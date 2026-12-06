@@ -46,7 +46,7 @@ const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x
 
 /* ================= state ================= */
 const SETTINGS0 = {units:"lb", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
-let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.ROBERT_PROFILE)), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
+let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
 let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [];
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 const saveState = () => RWDB.put("kv", "state", S).catch(warnSave);
@@ -59,7 +59,8 @@ const saveActive = () => RWDB.put("kv", "active", ACTIVE).catch(warnSave);
 const saveFood = d => RWDB.put("meals", d, FOOD[d] || []).catch(warnSave);
 function warnSave(e) { console.error(e); toast("Couldn't save to this device's storage. Free up space or check private browsing."); }
 async function load() {
-  const st = await RWDB.get("kv", "state"); if (st) S = Object.assign(S, st, {settings:{...SETTINGS0, ...(st.settings || {})}});
+  const st = await RWDB.get("kv", "state");
+  if (st) S = Object.assign(S, st, {settings:{...SETTINGS0, ...(st.settings || {})}, profile:{...S.profile, ...st.profile}});
   (S.customEx || []).forEach(registerEx);
   for (const [k, v] of await RWDB.all("programs")) PROGS[k] = v;
   SESS = (await RWDB.all("sessions")).map(x => x[1]).sort((a, b) => b.start - a.start);
@@ -142,9 +143,11 @@ async function activateProgram(id, startDate = null) {
 }
 function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog()) {
   const f = p?.preferences;
-  return f ? {...S.profile, goals:[f.goal], experience:f.experience, sessionMin:Number(f.minutes),
-    daysPerWeek:Number(f.days), equipment:f.gear, limits:f.limits, noBodyweight:f.noBodyweight,
-    avoid:f.avoid || "", limitNotes:""} : S.profile;
+  return f ? {...S.profile, goals:[f.goal || S.profile.goals?.[0]], experience:f.experience || S.profile.experience,
+    sessionMin:Number(f.minutes) || S.profile.sessionMin, daysPerWeek:Number(f.days) || S.profile.daysPerWeek,
+    equipment:f.gear || S.profile.equipment, limits:[...new Set([...(S.profile.limits || []), ...(f.limits || [])])],
+    noBodyweight:!!(f.noBodyweight || S.profile.noBodyweight), avoid:[S.profile.avoid,f.avoid].filter(Boolean).join(", ")
+  } : S.profile;
 }
 function curWeek(p = prog()) { if (!p) return 1; const days = Math.floor((new Date() - parseYmd(S.startDate)) / 864e5); return Math.max(1, Math.min(p.weeksTotal || 12, Math.floor(days / 7) + 1)); }
 const blockFor = (p, wk) => p.blocks.find(b => b.weeks.includes(wk)) || p.blocks[p.blocks.length - 1];
@@ -1216,7 +1219,7 @@ function workoutReviewData(session) {
   }
   return {
     name:String(session.name).slice(0,120), durationSeconds:Math.max(0, Math.round((session.end - session.start) / 1000)),
-    workingSets:session.setCount, volumeLb:session.volumeLb, goals:profile.goals, avoidanceRules:profile.limits,
+    workingSets:session.setCount, volumeLb:session.volumeLb, goals:S.profile.goals, programGoal:profile.goals?.[0], avoidanceRules:profile.limits,
     limitations:profile.limitNotes, workoutNote:session.workoutNote, workoutCountsNewestWeekFirst:workoutCounts,
     exercises:session.exercises.map(e => {
       const prior = !e.skipped && past.find(s => s.exercises.some(x =>
@@ -1652,10 +1655,94 @@ VIEWS.tools.after = () => {
 };
 
 /* ================= SETTINGS / MORE / CONNECT / FUEL / COACH ================= */
-VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["plan","Program & routines"],["build","Build a program"],["review","Program review"],["photos","Private progress photos"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fuel","Nutrition"],["coach","AI coach"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
+const FITNESS_LIMITS = {spine:"Spine loading", knee:"Knee stress", shoulder:"Shoulder stress", wrist:"Wrist stress", impact:"High-impact movements"};
+const FITNESS_ACTIVITY = {sedentary:"Mostly sitting", light:"Lightly active", moderate:"Moderately active", high:"Very active"};
+function fitnessProfileContext(profile = S.profile) {
+  const result = {};
+  for (const key of ["age","heightIn","weightLb","goalWeightLb","bodyFatPct"]) {
+    const value = Number(profile[key]);
+    if (Number.isFinite(value) && value > 0) result[key] = value;
+  }
+  if (profile.activity) result.dailyActivity = profile.activity;
+  return result;
+}
+function profileFields(profile, metric) {
+  const numeric = (key,label,min,max,step,value=profile[key]) =>
+    `<label class="f">${label}<input name="${key}" type="number" inputmode="decimal" min="${min}" max="${max}" step="${step}" value="${esc(value ?? "")}"></label>`;
+  const options = (entries,value) => Object.entries(entries).map(([key,label]) => `<option value="${esc(key)}" ${String(value ?? "") === key ? "selected" : ""}>${esc(label)}</option>`).join("");
+  const checkboxList = (name,entries,selected) => `<div class="checks">${Object.entries(entries).map(([key,label]) =>
+    `<label><input type="checkbox" name="${name}" value="${esc(key)}" ${selected?.includes(key) ? "checked" : ""}> ${esc(label)}</label>`).join("")}</div>`;
+  const converted = (value, factor) => Number(value) > 0 ? Number((Number(value) * factor).toFixed(2)) : "";
+  const heightUnit = metric ? "cm" : "in", weightUnit = metric ? "kg" : "lb";
+  const food = profile.foodPreferences || {};
+  return `<form id="fitnessProfile" class="stack">
+    <section class="card stack"><h3>Goals and training</h3><div class="grid2">
+      <label class="f">Primary goal<select name="goal">${options(RW.FITNESS_GOALS,profile.goals?.[0] || "general")}</select></label>
+      <label class="f">Training experience<select name="experience">${options({new:"New or returning",experienced:"Experienced"},profile.experience)}</select></label>
+      <label class="f">Workouts per week<select name="daysPerWeek">${[2,3,4,5].map(day => `<option ${day === Number(profile.daysPerWeek) ? "selected" : ""}>${day}</option>`).join("")}</select></label>
+      ${numeric("sessionMin","Minutes per workout",15,90,5,profile.sessionMin || 45)}
+      <label class="f">Daily activity outside workouts<select name="activity">${options({"":"Prefer not to say", ...FITNESS_ACTIVITY}, profile.activity)}</select></label>
+    </div><label class="f">What do you want to accomplish?<input name="outcome" maxlength="220" placeholder="Example: improve my squat or walk 30 minutes comfortably" value="${esc(profile.outcome)}"></label>
+      <b>Other goals</b>${checkboxList("otherGoals", RW.FITNESS_GOALS, profile.goals?.slice(1))}
+      <label class="f">Exercises to prioritize<input name="prefer" maxlength="180" value="${esc(profile.prefer)}"></label>
+      <b>Available equipment</b>${checkboxList("equipment", RW.EQUIP, profile.equipment)}
+    </section>
+    <section class="card stack"><h3>Body measurements</h3><div class="grid2">
+      ${numeric("age","Age",18,120,1)}
+      ${numeric("heightIn",`Height (${heightUnit})`,metric ? 90 : 35,metric ? 250 : 100,0.01,converted(profile.heightIn,metric ? 2.54 : 1))}
+      ${numeric("weightLb",`Current weight (${weightUnit})`,metric ? 25 : 55,metric ? 450 : 1000,0.01,converted(profile.weightLb,metric ? KG : 1))}
+      ${numeric("goalWeightLb",`Goal weight (${weightUnit})`,metric ? 25 : 55,metric ? 450 : 1000,0.01,converted(profile.goalWeightLb,metric ? KG : 1))}
+      ${numeric("bodyFatPct","Estimated body fat (%)",1,80,0.1)}
+    </div><p class="small mute">Enter measurements you know. You can update them anytime.</p></section>
+    <section class="card stack"><h3>Movement limitations</h3>${checkboxList("limits",FITNESS_LIMITS,profile.limits)}
+      <label class="switch"><input type="checkbox" name="noBodyweight" ${profile.noBodyweight ? "checked" : ""}> Exclude bodyweight strength exercises</label>
+      <label class="f">Exercises to avoid<input name="avoid" maxlength="220" placeholder="Separate exercise names with commas" value="${esc(profile.avoid)}"></label>
+      <label class="f">Restrictions or recovery considerations<textarea name="limitNotes" rows="3" maxlength="400">${esc(profile.limitNotes)}</textarea></label>
+    </section>
+    <section class="card stack"><h3>Food preferences</h3>
+      <label class="f">Eating style<select name="diet">${options(RW.FOOD_STYLES,food.diet || "any")}</select></label>
+      <b>Food exclusions</b>${checkboxList("exclusions",Object.fromEntries(RW.FOOD_EXCLUSIONS.map(name => [name,name])),food.exclusions)}
+      <label class="f">Other foods to exclude<input name="foodAvoid" maxlength="180" placeholder="Separate foods with commas" value="${esc(food.avoid)}"></label>
+      <label class="f">Budget, cooking time or preferred foods<input name="foodNeeds" maxlength="180" placeholder="Example: quick lunches, low-cost staples" value="${esc(food.needs)}"></label>
+      <div class="grid2">${numeric("calories","Daily calorie target (optional)",1,10000,1,food.calories)}${numeric("protein","Daily protein target (g, optional)",1,500,1,food.protein)}</div>
+      <p class="small mute">Add targets you already follow. If you need a personalized weight-management estimate, see the <a href="https://www.niddk.nih.gov/health-information/weight-management/body-weight-planner" rel="noreferrer">NIDDK Body Weight Planner</a>.</p>
+    </section>
+    <div class="row"><button class="btn pri">Save fitness profile</button></div>
+  </form>`;
+}
+VIEWS.profile = () => `<div class="stack"><h1>Fitness profile</h1><p class="mute">Your profile is saved on this device. Workout and meal planners use relevant details when you request AI help and have allowed AI features.</p>${profileFields(S.profile,S.settings.units === "kg")}</div>`;
+function profileFromForm(form, metric, previous) {
+  const number = name => { const value = Number(form.get(name)); return Number.isFinite(value) && value > 0 ? value : ""; };
+  const scale = (name,factor) => number(name) ? Number((number(name) * factor).toFixed(3)) : "";
+  const text = (name,max) => String(form.get(name) || "").trim().slice(0,max);
+  const select = (name,options,fallback) => Object.hasOwn(options,form.get(name)) ? form.get(name) : fallback;
+  const selected = (name,options) => [...new Set(form.getAll(name).filter(key => options.includes(key)))];
+  const primary = select("goal",RW.FITNESS_GOALS,"general");
+  return {...previous, profileUpdatedAt:Date.now(), goals:[primary,...selected("otherGoals",Object.keys(RW.FITNESS_GOALS)).filter(goal => goal !== primary)], age:number("age"),
+    heightIn:scale("heightIn",metric ? 1 / 2.54 : 1), weightLb:scale("weightLb",metric ? 1 / KG : 1),
+    goalWeightLb:scale("goalWeightLb",metric ? 1 / KG : 1), bodyFatPct:number("bodyFatPct"),
+    activity:select("activity",FITNESS_ACTIVITY,""), experience:form.get("experience") === "experienced" ? "experienced" : "new",
+    daysPerWeek:number("daysPerWeek") || 3, sessionMin:number("sessionMin") || 45,
+    outcome:text("outcome",220), prefer:text("prefer",180), equipment:selected("equipment",Object.keys(RW.EQUIP)),
+    limits:selected("limits",Object.keys(FITNESS_LIMITS)), noBodyweight:form.has("noBodyweight"), avoid:text("avoid",220), limitNotes:text("limitNotes",400),
+    foodPreferences:{diet:select("diet",RW.FOOD_STYLES,"any"), exclusions:selected("exclusions",RW.FOOD_EXCLUSIONS),
+      avoid:text("foodAvoid",180), needs:text("foodNeeds",180), calories:number("calories"), protein:number("protein")}};
+}
+VIEWS.profile.after = () => {
+  const form = $("#fitnessProfile");
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const profile = profileFromForm(new FormData(form),S.settings.units === "kg",S.profile);
+    try { await RWDB.put("kv", "state", {...S,profile}); }
+    catch (error) { warnSave(error); return; }
+    S.profile = profile;
+    toast("Fitness profile saved");
+  };
+};
+VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["profile","Fitness profile"],["plan","Program & routines"],["build","Build a program"],["review","Program review"],["photos","Private progress photos"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fuel","Nutrition"],["coach","AI coach"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
   <p class="small mute">Repwright gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
-  return `<div class="stack"><h1>Settings</h1>
+  return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
   <div class="card stack"><h3>Units & equipment</h3><div class="grid2"><label class="f">Display units<select data-setv="units"><option ${st.units === "lb" ? "selected" : ""}>lb</option><option ${st.units === "kg" ? "selected" : ""}>kg</option></select></label><label class="f">Bar weight (lb)<input type="text" inputmode="decimal" data-setv="bar" value="${st.bar}"></label><label class="f">Default rest (s)<input type="text" inputmode="numeric" data-setv="restDefault" value="${st.restDefault}"></label></div>
   <p class="small mute" style="margin:0">Changing units only changes how weights are shown — every set keeps the unit it was logged in.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
@@ -1824,13 +1911,16 @@ function importFoodCsv(t) { const rows = parseCSV(t); const hd = rows.shift().ma
 
 /* ---- Nutrition (beta) ---- */
 let fuelDate = ymd(), pendingFood = null;
-function targets() { const p = S.profile; const lb = +p.weightLb, inch = +p.heightIn, age = +p.age; let cal = 2400; if (lb && inch && age) { cal = (10 * lb * KG + 6.25 * inch * 2.54 - 5 * age + (p.sex === "female" ? -161 : 5)) * ({sedentary:1.2, light:1.375, moderate:1.55, high:1.725}[p.activity] || 1.55); if ((p.goals || []).includes("fatloss")) cal -= 400; } const g = +p.goalWeightLb || lb || 190; return {cal:rnd(cal, 10), protein:Math.round(g), fat:Math.round(g * .3), carbs:Math.max(50, Math.round((cal - g * 4 - g * .3 * 9) / 4)), est:!(lb && inch && age)}; }
+function targets() {
+  const values = S.profile.foodPreferences || {};
+  return {cal:Number(values.calories) || 0, protein:Number(values.protein) || 0};
+}
 VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty">Nutrition is hidden. Turn it on in <a href="#settings">Settings</a>.</div>`;
   const t = targets(), items = FOOD[fuelDate] || []; const tot = items.reduce((a, f) => ({cal:a.cal + (+f.cal || 0), protein:a.protein + (+f.protein || 0)}), {cal:0, protein:0});
   return `<div class="stack"><div class="row between"><h1>Nutrition <span class="tag">Beta</span></h1><div class="row"><button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button><span class="num" style="font-size:20px">${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</span><button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button></div></div>
-  <div class="card grid2"><div class="kpi"><span class="v">${Math.round(tot.cal)}<span class="small mute"> / ${t.cal}</span></span><span class="l">Calories${t.est ? " (target is a placeholder — add age/height/weight in Profile)" : ""}</span><div class="bar"><i style="width:${Math.min(100, tot.cal / t.cal * 100)}%"></i></div></div><div class="kpi"><span class="v">${Math.round(tot.protein)}<span class="small mute"> / ${t.protein} g</span></span><span class="l">Protein</span><div class="bar"><i style="width:${Math.min(100, tot.protein / t.protein * 100)}%;background:var(--ok)"></i></div></div></div>
+  <div class="card grid2">${[["Calories",tot.cal,t.cal,""],["Protein",tot.protein,t.protein," g"]].map(([label,logged,target,unit]) => `<div class="kpi"><span class="v">${Math.round(logged)}${unit}${target ? `<span class="small mute"> / ${target}${unit}</span>` : ""}</span><span class="l">${label}</span>${target ? `<div class="bar"><i style="width:${Math.min(100, logged / target * 100)}%"></i></div>` : ""}</div>`).join("")}</div>
   <div class="card stack"><b>Add food</b><div class="row" style="flex-wrap:nowrap"><input type="text" id="mealText" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
-  <div class="row"><button class="btn pri" data-premium="mealPlanner">Meal planner</button><label class="btn" style="cursor:pointer">${ic("camera",18)} Meal photo<input type="file" accept="image/*" id="mealPhoto" hidden></label><button class="btn" data-act="manualFood">Manual entry</button><button class="btn" data-premium="barcode">Scan barcode</button><button class="btn" data-premium="savedMeals">Saved meals</button></div>
+  <div class="row"><button class="btn pri" data-premium="mealPlanner">Meal planner</button><a class="btn" href="#profile">Fitness profile</a><label class="btn" style="cursor:pointer">${ic("camera",18)} Meal photo<input type="file" accept="image/*" id="mealPhoto" hidden></label><button class="btn" data-act="manualFood">Manual entry</button><button class="btn" data-premium="barcode">Scan barcode</button><button class="btn" data-premium="savedMeals">Saved meals</button></div>
   <p class="small mute" style="margin:0">Photo and description estimates use AI with your consent. The photo goes to ${providerLabel()} for this estimate and Repwright does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
   <div id="foodAI"></div>
   <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${Math.round(f.protein || 0)}P · ${Math.round(f.carbs || 0)}C · ${Math.round(f.fat || 0)}F · ${esc(f.src || "")}</span></span><span class="num" style="font-size:20px">${Math.round(f.cal || 0)}</span><button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
@@ -1874,7 +1964,7 @@ function coachSystem() { const P = S.profile, p = prog(), wk = curWeek(), b = p 
   return `You are Repwright Coach, a practical strength coach. Be direct and brief. Never diagnose injuries or say an exercise is safe for someone's specific condition; for pain, tell them to stop the movement and contact their doctor or physical therapist; for numbness, weakness, or bladder/bowel changes, urgent care. Respect these avoidance rules strictly: ${(P.limits || []).join(", ") || "none"} — ${P.limitNotes || ""}. ${P.noBodyweight ? "User dislikes bodyweight-only exercises." : ""}
 Today (${DOWL[new Date().getDay()]}, ${ymd()}, local time in ${Intl.DateTimeFormat().resolvedOptions().timeZone}): ${coachWorkoutContext(p)}
 Use today's workout context as the source of truth. Refer to the known session by name when relevant. Ask about the user's workout only if there is no active, scheduled, or logged session and their request needs that detail.
-Goals: ${(P.goals || []).join(", ")}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.
+Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets}x${i.reps}`).join(", ")).join(" | ") : ""}
 Recent sessions:\n${recent || "none"}
 You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
@@ -1892,7 +1982,7 @@ function liveCoach() {
 }
 VIEWS.coach = () => `<div class="stack" style="padding-bottom:80px"><div class="row between"><h1>Coach <span class="tag">Beta</span></h1>${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
   <div class="row"><button class="btn pri" data-act="liveCoach">Talk to Coach</button><a class="btn" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a><a class="btn" href="#settings">Coach voice settings</a></div>
-  <p class="small mute" style="margin:0">Uses AI (opt-in). Sends your plan, avoidance rules and last 5 sessions with each message — no food, photos or measurements.</p>
+  <p class="small mute" style="margin:0">Uses AI (opt-in). Sends your plan, avoidance rules and last 5 sessions with each message — no food, photos or body measurements.</p>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("") || `<div class="seg" style="flex-wrap:wrap">${["I only have 25 minutes today — what should I keep?","The cable tower is taken. What do I swap?","I missed Tuesday. What now?","My lower back feels tight — what should I change today?"].map(q => `<button data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`}</div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask your coach" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button></form></div>`;
 VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => { e.preventDefault(); const v = $("#coachIn").value.trim(); if (v) ask(v); }; };
@@ -2383,7 +2473,7 @@ const guide = RWGuidedSession.install({
 RWPremium.install({
   VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-  prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
+  prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
   completeSet, saveActive, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
 
