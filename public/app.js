@@ -257,7 +257,7 @@ VIEWS.today = () => {
   const wkStart = mondayOf(new Date()).getTime();
   const done = SESS.filter(s => s.start >= wkStart).length;
   const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
-  if (S.pause) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button></div></section>`;
+  if (S.pause) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><a class="btn" href="#coach">Open AI Coach</a></div></section>`;
   const missed = missedThisWeek() || [];
   const missedHtml = missed.length ? `<div class="card stack" style="margin-top:14px"><b>You missed ${missed.map(r => `${esc(r.d.name)} (${DOW[r.d.dow]})`).join(" and ")}</b><p class="small mute" style="margin:0">No need to make it all up. Pick one:</p>${missed.slice(0, 1).map(r => `<div class="row"><button class="btn" data-act="startDay" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today instead</button><button class="btn ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${missed.map(m => m.d.dow).join(",")}">Skip it, keep the plan</button></div>`).join("")}</div>` : "";
   return `${imp}
@@ -268,8 +268,12 @@ VIEWS.today = () => {
       <div class="row"><button class="btn pri big" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}">${ic("train",20)} Start workout</button><a class="btn" href="#plan">Preview</a></div>`
     : `<div class="wk">${p ? "NO SESSION SCHEDULED" : "NO PROGRAM YET"}</div><h1>${p ? "Rest day" : "Ready when you are"}</h1><div class="meta">${p ? "Walk 8,000–10,000 steps, or start a blank workout." : "Import your program or log a blank workout."}</div><div class="row"><button class="btn pri big" data-act="startEmpty">${ic("plus",20)} Start blank workout</button></div>`}
   </section>
+  <section class="card stack" aria-label="AI Coach and programs" style="margin-top:14px">
+    <h2>AI Coach</h2><p class="small mute" style="margin:0">Tell the coach what you want to achieve, or build a plan yourself.</p>
+    <div class="row"><a class="btn pri" href="#coach">Open AI Coach</a><a class="btn" href="#build">Build a program</a><a class="btn" href="#build/manual">Build my own</a></div>
+  </section>
   ${missedHtml}
-  <div class="row" style="margin-top:12px"><a class="btn sm pri" href="#coach">AI Coach</a><a class="btn sm" href="#build">Build a routine</a><button class="btn sm" data-premium="music">Workout music</button></div>
+  <div class="row" style="margin-top:12px"><button class="btn sm" data-premium="music">Workout music</button></div>
   ${p && !ACTIVE ? `<p class="small mute" style="margin:10px 2px 0">Proposed changes: none. ${p.revisions && p.revisions.length ? `Last edit: ${esc(p.revisions[0].label)}.` : ""}</p>` : ""}
   <div class="quick">
     <a href="#checkin" class="qa">${ic("progress",24)}<b>Weekly check-in</b><span>${done} of ${planned} sessions this week</span></a>
@@ -867,7 +871,7 @@ Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.ma
 Recent sessions:\n${recent || "none"}
 You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
 VIEWS.coach = () => `<div class="stack" style="padding-bottom:80px"><div class="row between"><h1>Coach <span class="tag">Beta</span></h1>${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
-  <div class="row"><button class="btn" data-premium="voiceCoach">Voice settings & preview</button></div>
+  <div class="row"><a class="btn pri" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a><button class="btn" data-premium="voiceCoach">Voice settings & preview</button></div>
   <p class="small mute" style="margin:0">Uses AI (opt-in). Sends your plan, avoidance rules and last 5 sessions with each message — no food, photos or measurements.</p>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("") || `<div class="seg" style="flex-wrap:wrap">${["I only have 25 minutes today — what should I keep?","The cable tower is taken. What do I swap?","I missed Tuesday. What now?","My lower back feels tight — what should I change today?"].map(q => `<button data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`}</div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask your coach" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button></form></div>`;

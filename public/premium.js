@@ -411,7 +411,7 @@ window.RWPremium = (() => {
       }
     }
 
-    let planDraft = null, builder = null;
+    let planDraft = null, builder = null, manualDays = null;
     const plansByDay = {2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6]};
     const blockWeeks = [4,6,8,12];
     const availableGear = ["db","bn","bb","rk","cb","mc","sm","kb","bd","pb","lp","bk","rw","el","tm","lm"];
@@ -429,8 +429,11 @@ window.RWPremium = (() => {
     VIEWS.build = () => {
       builder ||= builderDefaults();
       const cfg = builder;
+      const manual = routeArg() === "manual";
+      if (planDraft && (planDraft.source === "Manually built") !== manual) planDraft = null;
       const days = cfg.weekdays || plansByDay[Number(cfg.days)];
-      return `<div class="stack"><div><h1>Build a program</h1><p class="mute">Review every session before adding it. Your other programs stay available.</p></div>
+      return `<div class="stack"><div><h1>${manual ? "Build my own program" : "Build a program with Coach"}</h1><p class="mute">Review every session before adding it. Your other programs stay available.</p></div>
+        <div class="row"><a class="btn" href="#build">Coach builder</a><a class="btn" href="#build/manual">Manual builder</a></div>
         <div class="card stack"><div class="grid2">
           <label class="f">Primary goal<select id="rwBuildGoal">${Object.entries(metricLabels).map(([k,v]) => option(k,v,cfg.goal)).join("")}</select></label>
           <label class="f">Experience<select id="rwBuildExperience">${option("new","New or returning",cfg.experience)}${option("experienced","Experienced",cfg.experience)}</select></label>
@@ -438,6 +441,7 @@ window.RWPremium = (() => {
           <label class="f">Time per session<select id="rwBuildMinutes">${[15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90].map(n => option(String(n),n+" min",cfg.minutes)).join("")}</select></label>
           <label class="f">Program length<select id="rwBuildWeeks">${blockWeeks.map(n => option(String(n),n+" weeks",cfg.weeks)).join("")}</select></label>
         </div><label class="f">What do you want to accomplish?<input id="rwBuildOutcome" maxlength="220" placeholder="Example: do my first pull-up" value="${esc(cfg.outcome)}"></label>
+        <p class="small mute">Type your goal or tap the microphone on your iPhone keyboard to dictate it.</p>
         <label class="f">Exercises you want to prioritize<input id="rwBuildPrefer" maxlength="180" placeholder="Exercise names, separated by commas" value="${esc(cfg.prefer)}"></label>
         <fieldset class="fs"><legend>Available days</legend><div class="checks">${weekdays.map((name, i) => `<label><input type="checkbox" data-rw-weekday value="${i}" ${days.includes(i) ? "checked" : ""}> ${name}</label>`).join("")}</div></fieldset>
         <fieldset class="fs"><legend>Equipment to use</legend><div class="checks">${availableGear.filter(g => RW.EQUIP[g]).map(g => `<label><input type="checkbox" data-rw-gear value="${g}" ${cfg.gear.includes(g) ? "checked" : ""}> ${esc(RW.EQUIP[g])}</label>`).join("")}</div></fieldset>
@@ -445,7 +449,9 @@ window.RWPremium = (() => {
           <label><input type="checkbox" id="rwNoBodyweight" ${cfg.noBodyweight ? "checked" : ""}> Exclude bodyweight strength exercises</label></div>
           <label class="f">Avoid these exercise names (comma separated)<input id="rwBuildAvoid" type="text" maxlength="220" value="${esc(cfg.avoid)}"></label>
           <p class="small mute">Exclusions filter the catalog. They don’t determine whether a movement is suitable for a particular injury.</p></fieldset>
-        <div class="row">${btn("buildRules","Build offline")}${aiReady() ? btn("buildAI","Design with AI") : ""}</div></div>
+        <div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with AI") + btn("buildRules","Build offline") : btn("buildRules","Build offline")}</div>
+        ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</div>
+        ${manual && manualDays ? manualPanel() : ""}
         ${planDraft ? `<div class="card stack"><h3>${esc(planDraft.name)}</h3><p>${esc(planDraft.desc)}</p>${planDraft.blocks[0].days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}</span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}<p class="small mute">Progress only when all working sets reach the upper target with steady technique and manageable effort. Change the routine or rest times in Plan after saving.</p>${btn("applyPlan","Save and activate this program")}</div>` : ""}</div>`;
     };
     function readBuilder(isDayCount = false) {
@@ -461,7 +467,11 @@ window.RWPremium = (() => {
       return form;
     }
     VIEWS.build.after = () => {
-      $("#rwBuildDays").onchange = () => { builder = readBuilder(true); planDraft = null; render(); };
+      $("#rwBuildDays").onchange = () => { builder = readBuilder(true); manualDays = null; planDraft = null; render(); };
+      for (const input of $$("[data-manual-name], [data-manual-key]")) input.addEventListener("input", () => {
+        if (input.dataset.manualName != null) manualDays[+input.dataset.manualName].name = input.value;
+        else manualDays[+input.dataset.manualDay].items[+input.dataset.manualItem][input.dataset.manualKey] = input.value;
+      });
       for (const input of $$("#view input, #view select")) input.addEventListener("input", () => {
         builder = readBuilder(input.id === "rwBuildDays");
         planDraft = null;
@@ -480,6 +490,39 @@ window.RWPremium = (() => {
       const priority = x => Number(preferred.some(term => x.n.toLowerCase().includes(term)));
       return EX.filter(x => !x.custom && allowed(x, prof) && !avoid.some(term => x.n.toLowerCase().includes(term)))
         .sort((a,b) => priority(b) - priority(a));
+    }
+    function manualPanel() {
+      return `<section id="rwManualEditor" class="card stack"><h3>Choose your exercises</h3>
+        ${manualDays.map((day, i) => `<div class="card stack"><h4>${weekdays[day.dow]}</h4>
+        <label class="f">Session name<input data-manual-name="${i}" maxlength="40" value="${esc(day.name)}"></label>
+        ${day.items.map((item,j) => `<div class="grid2"><label class="f">Exercise<select data-manual-day="${i}" data-manual-item="${j}" data-manual-key="exId">${buildCandidates(builder).map(x=>option(x.id,x.n,item.exId)).join("")}</select></label>
+        <label class="f">Sets<input type="number" min="1" max="12" data-manual-day="${i}" data-manual-item="${j}" data-manual-key="sets" value="${item.sets}"></label>
+        <label class="f">Reps or time<input maxlength="20" data-manual-day="${i}" data-manual-item="${j}" data-manual-key="reps" value="${esc(item.reps)}"></label>
+        <label class="f">Rest (seconds)<input type="number" min="0" max="600" data-manual-day="${i}" data-manual-item="${j}" data-manual-key="rest" value="${item.rest}"></label>
+        ${btn("manualRemove","Remove exercise", `data-day="${i}" data-item="${j}"`)}</div>`).join("")}
+        ${btn("manualAdd","Add exercise", `data-day="${i}"`)}</div>`).join("")}
+        ${btn("manualPreview","Preview my program")}</section>`;
+    }
+    function previewManual() {
+      const cfg = readBuilder();
+      const candidates = new Map(buildCandidates(cfg).map(x => [x.id,x]));
+      if (!manualDays || manualDays.length !== +cfg.days || manualDays.some(d => !cfg.weekdays.includes(d.dow))) throw new Error("Set up your workout days again to match your schedule.");
+      const days = manualDays.map(day => {
+        if (!day.name.trim() || !day.items.length) throw new Error("Name each session and add at least one exercise.");
+        const items = day.items.map(item => {
+          const x = candidates.get(item.exId);
+          if (!x || !Number.isInteger(+item.sets) || +item.sets < 1 || +item.sets > 12 || !item.reps.trim() ||
+              !Number.isInteger(+item.rest) || +item.rest < 0 || +item.rest > 600) throw new Error("Check exercise eligibility, sets, reps or time, and rest.");
+          return {...movementFor(x,cfg), sets:+item.sets, reps:item.reps.trim(), rest:+item.rest};
+        });
+        if (estMinutes({items}) > +cfg.minutes) throw new Error(`${day.name} exceeds your session time. Edit the sets, rest, or time limit.`);
+        return {dow:day.dow, name:day.name.trim(), items};
+      });
+      const weeks = +cfg.weeks;
+      const blocks = [{name:"My routine", note:"", weeks:Array.from({length:weeks},(_,i)=>i+1), days}];
+      planDraft = {id:uid(),name:"My training program",weeksTotal:weeks,source:"Manually built",desc:`${days.length} sessions per week`,
+        blocks,original:copy(blocks),revisions:[],preferences:cfg};
+      render();
     }
     function movementFor(x, cfg) {
       if (x.p === "cardio") return {ex:x.n, exId:x.id, kind:"cardio", sets:1, reps:`${Math.min(18, Math.max(6, Math.floor(+cfg.minutes / 3)))} min`, rest:0, load:"Steady effort", note:""};
@@ -858,6 +901,26 @@ window.RWPremium = (() => {
       if (!button) return;
       const action = button.dataset.premium;
       try {
+        if (action === "manualDraft") {
+          builder = readBuilder();
+          if (builder.weekdays.length !== +builder.days) return toast(`Choose exactly ${builder.days} weekdays.`);
+          if (!buildCandidates(builder).length) return toast("No exercises match your equipment and exclusions.");
+          manualDays = builder.weekdays.map((dow,i)=>({dow,name:`Workout ${i+1}`,items:[]}));
+          planDraft = null; render(); $("#rwManualEditor")?.scrollIntoView(); return;
+        }
+        if (action === "manualAdd" || action === "manualRemove") {
+          const day = manualDays?.[+button.dataset.day];
+          if (!day) return;
+          if (action === "manualRemove") day.items.splice(+button.dataset.item,1);
+          else {
+            const x = buildCandidates(builder)[0];
+            if (!x) return toast("No matching exercises.");
+            if (day.items.length >= 16) return toast("This session already has 16 exercises.");
+            day.items.push(movementFor(x,builder));
+          }
+          planDraft = null; render(); return;
+        }
+        if (action === "manualPreview") return previewManual();
         if (action === "voiceCoach") return voiceCoach();
         if (action === "music") return musicDialog();
         if (action === "photoReview") return reviewPhotos();
