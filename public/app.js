@@ -2800,7 +2800,6 @@ function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
 }
 function liveCoach(previewOnly = false) {
-  const context = previewOnly ? "" : coachSystem();
   let unavailable = "";
   if (S.settings.coachMicMuted) unavailable = "Coach’s microphone is muted. Unmute it in Settings to start a conversation.";
   else if (!SERVER.online) unavailable = "Live Coach needs an internet connection. Reopen it when you’re online.";
@@ -2821,7 +2820,7 @@ function liveCoach(previewOnly = false) {
   } : null;
   const releaseGuidance = guide.holdConversation();
   window.RWLiveCoach.open({
-    sheet, closeSheet, context, onDispose:releaseGuidance, style:S.voiceStyle, voice:RWGuided.preferredVoice(S),
+    sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, style:S.voiceStyle, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
     unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && canAsk, speechTurn,
     commandTurn:commandEnabled ? releaseGuidance.command : undefined,

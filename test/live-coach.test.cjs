@@ -33,9 +33,27 @@ test("Live Coach rejects non-audio offers and reports unavailable OpenAI quota",
   await assert.rejects(startCoachCall(provider, {sdp:offer}, async () => new Response(null, {status:429})), {status:429});
 });
 
-test("Live Coach negotiates audio, can mute it, and closes capture in the background", async () => {
+test("Live Coach closes capture on background, idle and session limits, and refreshes workout context on restart", async () => {
   const nodes = new Map();
   const listeners = new Map();
+  const timers = new Map();
+  const requests = [];
+  let time = 0, nextTimer = 0, workout = "Two sets left.";
+  const schedule = (callback, delay) => {
+    const id = ++nextTimer;
+    timers.set(id, {callback, deadline:time + delay});
+    return id;
+  };
+  function advance(ms) {
+    const until = time + ms;
+    for (let next; (next = [...timers].sort((a,b) => a[1].deadline - b[1].deadline)[0]) && next[1].deadline <= until;) {
+      const [id, timer] = next;
+      timers.delete(id);
+      time = timer.deadline;
+      timer.callback();
+    }
+    time = until;
+  }
   const track = {enabled:true, stop() { this.stopped = true; }};
   const stream = {getAudioTracks:() => [track], getTracks:() => [track]};
   const signal = {};
@@ -45,7 +63,8 @@ test("Live Coach negotiates audio, can mute it, and closes capture in the backgr
     });
     return nodes.get(selector);
   }};
-  const channel = {send(data) { this.firstEvent = JSON.parse(data); }, close() { this.closed = true; }};
+  const sent = [];
+  const channel = {send(data) { sent.push(JSON.parse(data)); }, close() { this.closed = true; }};
   class Peer {
     createDataChannel() { return channel; }
     addTrack(input, origin) { assert.equal(input, track); assert.equal(origin, stream); }
@@ -57,20 +76,21 @@ test("Live Coach negotiates audio, can mute it, and closes capture in the backgr
   const document = {body:{}, hidden:false, addEventListener:(event, handler) => listeners.set(event, handler)};
   const window = {RTCPeerConnection:Peer, addEventListener() {}};
   runInNewContext(readFileSync(require.resolve("../public/live-coach.js"), "utf8"), {
-    window, document, RTCPeerConnection:Peer, AbortController, setTimeout, clearTimeout,
+    window, document, RTCPeerConnection:Peer, AbortController, setTimeout:schedule, clearTimeout:id=>timers.delete(id),
     MutationObserver:class { observe() {} },
     navigator:{mediaDevices:{getUserMedia:async () => stream}},
     fetch:async (url, req) => {
       assert.equal(url, "/api/live-coach");
       assert.equal(req.headers["x-rw-pass"], "app-pass");
-      assert.equal(JSON.parse(req.body).voice, "cedar");
+      requests.push(JSON.parse(req.body));
+      assert.equal(requests.at(-1).voice, "cedar");
       return new Response(answer);
     },
   });
-  window.RWLiveCoach.open({sheet:() => dialog, passcode:"app-pass", voice:"cedar"});
+  window.RWLiveCoach.open({sheet:() => dialog, passcode:"app-pass", voice:"cedar", context:()=>workout});
   assert.equal(track.stopped, undefined);
   await nodes.get("#liveCoachStart").onclick();
-  assert.equal(channel.firstEvent.type, "response.create");
+  assert.equal(sent[0].type, "response.create");
   channel.onmessage({data:JSON.stringify({type:"input_audio_buffer.speech_started"})});
   assert.match(nodes.get("#liveCoachStatus").textContent, /Listening/);
   nodes.get("#liveCoachMute").onclick();
@@ -82,6 +102,35 @@ test("Live Coach negotiates audio, can mute it, and closes capture in the backgr
   assert.equal(track.stopped, true);
   assert.equal(signal.peerClosed, true);
   assert.equal(channel.closed, true);
+  assert.equal(timers.size, 0);
+
+  document.hidden = false;
+  workout = "One set left.";
+  delete track.stopped;
+  await nodes.get("#liveCoachStart").onclick();
+  assert.deepEqual(requests.map(({context,greet})=>({context,greet})), [
+    {context:"Two sets left.",greet:true}, {context:"One set left.",greet:false},
+  ]);
+  assert.equal(sent.length, 1);
+  advance(55000);
+  channel.onmessage({data:JSON.stringify({type:"input_audio_buffer.speech_stopped"})});
+  advance(55000);
+  assert.equal(track.stopped, undefined);
+  channel.onmessage({data:JSON.stringify({type:"session.updated"})});
+  advance(5000);
+  assert.equal(track.stopped, true);
+  assert.match(nodes.get("#liveCoachStatus").textContent, /minute without conversation/);
+  assert.equal(timers.size, 0);
+
+  delete track.stopped;
+  await nodes.get("#liveCoachStart").onclick();
+  for (let minute = 0; minute < 24; minute++) {
+    channel.onmessage({data:JSON.stringify({type:"output_audio_buffer.stopped"})});
+    advance(30000);
+  }
+  assert.equal(track.stopped, true);
+  assert.match(nodes.get("#liveCoachStatus").textContent, /conversation limit/);
+  assert.equal(timers.size, 0);
 });
 
 test("Live Coach pairs automatic presets with different delivery directions and keeps them for the greeting", async () => {
@@ -99,6 +148,12 @@ test("Live Coach pairs automatic presets with different delivery directions and 
   assert.match(samples.intense.instructions,/project hard and loud.*punchy rhythm/);
   assert.match(samples.gymBro.instructions,/audible grin.*brighter bounce/);
   assert.match(samples.intense.instructions,/first turn give a brief AI introduction/);
+  await startCoachCall({name:"openai",key:"fixture"},{sdp:offer,greet:false},async (_,request)=>{
+    const session = JSON.parse(request.body.get("session"));
+    assert.match(session.instructions,/Skip the introduction and greeting/);
+    assert.doesNotMatch(session.instructions,/first turn give a brief AI introduction/);
+    return new Response(answer);
+  });
 });
 
 test("tap to speak opens one native listening window and voices only the matching answer", async () => {

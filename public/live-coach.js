@@ -1,4 +1,7 @@
 window.RWLiveCoach = (() => {
+  const LIVE_IDLE_SECONDS = 60;
+  const LIVE_LIMIT_MINUTES = 12;
+
   function open({sheet, closeSheet, context, style, voice, voiceSetting, passcode, unavailable, previewOnly = false,
     previewAvailable = true, replyAudioAvailable = previewAvailable, speechTurn, commandTurn, pendingCommand, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose}) {
     const catalog = window.RWGuided;
@@ -11,7 +14,7 @@ window.RWLiveCoach = (() => {
       <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button></div>
       ${previewOnly ? '<p class="small mute">Each style reads the same line so you can compare its delivery.</p>' : ''}
       ${previewOnly ? "" : `<p>${commandTurn ? "Log a set, change your rest, or ask a workout question." : "Start a two-way conversation about your workout."}</p>
-      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Start live voice shares microphone audio and workout context with OpenAI until you mute or end the call. <a href="#settings/coach">Coach settings</a></p>`}
+      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
       ${!previewOnly && pendingCommand ? `<div class="row" id="liveCoachPending" hidden>
@@ -58,6 +61,7 @@ window.RWLiveCoach = (() => {
     const blocked = unavailable || (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia
       ? "Live voice needs microphone and WebRTC support. Open Repwright on your iPhone or in Safari." : "");
     let call = null, playback = null, speech = null;
+    let greeted = false;
     const history = [];
     function controls() {
       const busy = !!(call || speech);
@@ -202,6 +206,8 @@ window.RWLiveCoach = (() => {
       call = null;
       if (previous) {
         clearTimeout(previous.timeout);
+        clearTimeout(previous.idleTimer);
+        clearTimeout(previous.limitTimer);
         previous.abort.abort();
         previous.stream?.getTracks().forEach(track => track.stop());
         previous.events?.close();
@@ -212,6 +218,13 @@ window.RWLiveCoach = (() => {
       mute.hidden = end.hidden = true;
       controls();
       status.textContent = message;
+    }
+
+    function startIdleCountdown(current) {
+      clearTimeout(current.idleTimer);
+      current.idleTimer = setTimeout(() => {
+        if (call === current) stop("Live voice ended after a minute without conversation. Start it again when you’re ready.");
+      }, LIVE_IDLE_SECONDS * 1000);
     }
 
     async function play(current) {
@@ -227,9 +240,11 @@ window.RWLiveCoach = (() => {
       if (call || speech || blocked || locallyMuted || previewOnly) return;
       stopPlayback();
       const selected = selection();
-      const current = {abort:new AbortController()};
+      const current = {abort:new AbortController(), greet:!greeted};
       call = current;
-      current.timeout = setTimeout(() => stop("The voice connection timed out. Try again."), 30000);
+      current.timeout = setTimeout(() => {
+        if (call === current) stop("The voice connection timed out. Try again.");
+      }, 30000);
       controls();
       end.hidden = false;
       status.textContent = "Waiting for microphone access…";
@@ -260,21 +275,28 @@ window.RWLiveCoach = (() => {
         events.onopen = () => {
           if (call !== current) return;
           clearTimeout(current.timeout);
+          startIdleCountdown(current);
+          current.limitTimer = setTimeout(() => {
+            if (call === current) stop("Live voice reached its conversation limit. Start it again when you’re ready.");
+          }, LIVE_LIMIT_MINUTES * 60000);
           mute.hidden = false;
           mute.textContent = "Mute mic";
           mute.setAttribute("aria-pressed", "false");
           status.textContent = "Connected. Ask your coach a question.";
-          events.send(JSON.stringify({type:"response.create"}));
+          if (current.greet) {
+            events.send(JSON.stringify({type:"response.create"}));
+            greeted = true;
+          }
         };
         events.onmessage = event => {
           if (call !== current) return;
           let data;
           try { data = JSON.parse(event.data); } catch { return; }
           switch (data.type) {
-            case "input_audio_buffer.speech_started": status.textContent = "Listening…"; break;
-            case "input_audio_buffer.speech_stopped": status.textContent = "Coach is thinking…"; break;
-            case "output_audio_buffer.started": status.textContent = "Coach is speaking…"; break;
-            case "output_audio_buffer.stopped": status.textContent = "Connected. Ask a follow-up anytime."; break;
+            case "input_audio_buffer.speech_started": startIdleCountdown(current); status.textContent = "Listening…"; break;
+            case "input_audio_buffer.speech_stopped": startIdleCountdown(current); status.textContent = "Coach is thinking…"; break;
+            case "output_audio_buffer.started": startIdleCountdown(current); status.textContent = "Coach is speaking…"; break;
+            case "output_audio_buffer.stopped": startIdleCountdown(current); status.textContent = "Connected. Ask a follow-up anytime."; break;
             case "error": stop("The voice service ended the conversation. Try again."); break;
           }
         };
@@ -286,7 +308,7 @@ window.RWLiveCoach = (() => {
           method:"POST",
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
           signal:current.abort.signal,
-          body:JSON.stringify({sdp:peer.localDescription.sdp, context, ...selected}),
+          body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof context === "function" ? context() : context, greet:current.greet, ...selected}),
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));
