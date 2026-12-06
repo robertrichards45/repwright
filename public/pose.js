@@ -1,13 +1,15 @@
 // Camera coach UI. Runs pose tracking on the phone (MediaPipe, on-device). Nothing is uploaded.
 import {createSquatAnalyzer, frameStatus} from "./squat.mjs";
 import {createPushupAnalyzer, pushupFrame} from "./pushup.mjs";
+import {createPlankAnalyzer, plankFrame} from "./plank.mjs";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let landmarker = null, stream = null, raf = 0, rec = null, recChunks = [], recStart = 0, wakeLock = null;
 
 const SUPPORT = `<table class="reptable"><thead><tr><th>Exercise · angle</th><th>Status</th></tr></thead><tbody>
 <tr><td>Bodyweight squat · side view</td><td><span class="tag ok">Rep count, lowering time, bottom pause, depth consistency</span></td></tr>
 <tr><td>Bodyweight squat · front view</td><td><span class="tag warn">Rep count only</span></td></tr>
-<tr><td>Push-up · side view</td><td><span class="tag">Beta · rep count and elbow angle</span></td></tr></tbody></table>`;
+<tr><td>Push-up · side view</td><td><span class="tag">Beta · rep count and elbow angle</span></td></tr>
+<tr><td>Plank · side view</td><td><span class="tag">Beta · hold time and hip position</span></td></tr></tbody></table>`;
 const GUIDE = `<svg class="guide-fig" viewBox="0 0 420 150" role="img" aria-label="Camera placement: phone at hip height, 6 to 10 feet away, pointing at your side">
 <rect x="0" y="128" width="420" height="4" fill="var(--line)"/>
 <g fill="none" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"><circle cx="330" cy="30" r="11" fill="var(--ink)"/><path d="M330 42v40M330 82l-6 44M330 82l8 44M330 52l-16 18"/></g>
@@ -37,8 +39,9 @@ window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#ca
 
 export function mountCoach(root, ctx) {
   const opt = {facing:"user", voice:ctx.settings.voiceCues !== false, record:false};
-  opt.exercise = ctx.exercise === "push-up" ? "push-up" : "bodyweight-squat";
+  opt.exercise = ["push-up","plank"].includes(ctx.exercise) ? ctx.exercise : "bodyweight-squat";
   const isPushup = () => opt.exercise === "push-up";
+  const isPlank = () => opt.exercise === "plank";
   intro();
   function intro() {
     stop();
@@ -46,13 +49,21 @@ export function mountCoach(root, ctx) {
     <p class="mute" style="margin:0">Counts your reps and measures what the camera can actually see: lowering time, pauses and depth consistency. Analysis runs on this phone — nothing is uploaded.</p>
     <div class="card">${SUPPORT}</div>
     <div class="card stack"><h3>Set up</h3>${GUIDE}<ul class="small" style="margin:0"><li>Phone at hip height, 6–10 ft away, your <b>side</b> facing it</li><li>Whole body in frame, head to feet, with a little space</li><li>Even light from the front, nothing bright behind you</li><li>Fitted clothes help it find your hips and knees</li></ul></div>
-    <div class="card stack"><label class="f">Exercise<select id="camExercise"><option value="bodyweight-squat" ${isPushup() ? "" : "selected"}>Bodyweight squat</option><option value="push-up" ${isPushup() ? "selected" : ""}>Push-up · side view</option></select></label><fieldset class="fs"><legend>Camera</legend><label class="radio"><input type="radio" name="fc" value="user" checked> Front (selfie) camera — see yourself</label><label class="radio"><input type="radio" name="fc" value="environment"> Rear camera — better quality</label></fieldset>
+    <div class="card stack"><label class="f">Exercise<select id="camExercise"><option value="bodyweight-squat" ${!isPushup() && !isPlank() ? "selected" : ""}>Bodyweight squat</option><option value="push-up" ${isPushup() ? "selected" : ""}>Push-up · side view</option><option value="plank" ${isPlank() ? "selected" : ""}>Plank · side view</option></select></label><fieldset class="fs"><legend>Camera</legend><label class="radio"><input type="radio" name="fc" value="user" checked> Front (selfie) camera — see yourself</label><label class="radio"><input type="radio" name="fc" value="environment"> Rear camera — better quality</label></fieldset>
     <label class="switch"><input type="checkbox" id="optVoice" ${opt.voice ? "checked" : ""}> Voice countdown and short cues</label>
     <label class="switch"><input type="checkbox" id="optRec"> Save a clip of this set on this phone (for slow-motion review)</label>
     <button class="btn pri big" id="go">Open camera</button>
     <p class="small mute" style="margin:0">The camera is only requested when you tap this. If you'd rather not, you can still log your set by hand.</p></div>
     <div id="clips"></div>`;
     root.querySelector("#go").onclick = () => { opt.exercise = root.querySelector("#camExercise").value; opt.facing = root.querySelector("input[name=fc]:checked").value; opt.voice = root.querySelector("#optVoice").checked; opt.record = root.querySelector("#optRec").checked; say("Camera coach ready.", opt.voice); openCam(); };
+    const exercisePicker = root.querySelector("#camExercise");
+    const clipOption = root.querySelector("#optRec");
+    const refreshOptions = () => {
+      clipOption.disabled = exercisePicker.value === "plank";
+      if (clipOption.disabled) clipOption.checked = false;
+    };
+    exercisePicker.onchange = refreshOptions;
+    refreshOptions();
     listClips();
   }
   async function openCam() {
@@ -61,6 +72,7 @@ export function mountCoach(root, ctx) {
     <div class="row" style="margin-top:12px"><button class="btn pri big" id="startSet" disabled>Start set (5 s countdown)</button><button class="btn" id="flip">Switch camera</button><button class="btn ghost" id="cancel">Close</button></div>
     <p class="small mute" id="hint">The set ends by itself after you stand still for 6 seconds, or tap End set.</p>`;
     const msg = t => { const m = root.querySelector("#msg"); if (m) m.textContent = t; };
+    if (isPlank()) root.querySelector("#hint").textContent = "Use a floor-level side view. Tap End set when you finish the hold.";
     root.querySelector("#cancel").onclick = intro;
     root.querySelector("#flip").onclick = () => { opt.facing = opt.facing === "user" ? "environment" : "user"; openCam(); };
     try {
@@ -87,7 +99,7 @@ export function mountCoach(root, ctx) {
       if (!stream) return; raf = requestAnimationFrame(loop);
       const now = performance.now(); if (now - last < 66 || vid.readyState < 2) return; last = now;
       const r = landmarker.detectForVideo(vid, now); const lm = r.landmarks && r.landmarks[0];
-      const st = (isPushup() ? pushupFrame : frameStatus)(lm, vid.videoWidth, vid.videoHeight);
+      const st = (isPlank() ? plankFrame : isPushup() ? pushupFrame : frameStatus)(lm, vid.videoWidth, vid.videoHeight);
       drawSkeleton(cv, vid, lm, st.ok);
       const pill = root.querySelector("#viewPill"), m = root.querySelector("#msg");
       if (st.ok) { goodFor++; pill.textContent = st.view === "side" ? "Side view ✓" : "Front view · counting only"; m.textContent = goodFor > 8 ? "Full body visible ✓  Tap Start set when ready." : "Hold still…"; }
@@ -108,11 +120,22 @@ export function mountCoach(root, ctx) {
     const cv = root.querySelector("#cv"); const pill = root.querySelector("#repPill"); pill.hidden = false;
     const startBtn = root.querySelector("#startSet"); startBtn.disabled = false; startBtn.textContent = "End set";
     let ended = false, last = 0, lostSaid = 0; const t0 = performance.now();
-    const A = isPushup() ? createPushupAnalyzer() : createSquatAnalyzer({cuesEnabled:true, onCue:c => { say(c.text, opt.voice); root.querySelector("#msg").textContent = c.text; }});
-    if (opt.record && window.MediaRecorder) {
+    const A = isPlank() ? createPlankAnalyzer() : isPushup() ? createPushupAnalyzer() : createSquatAnalyzer({cuesEnabled:true, onCue:c => { say(c.text, opt.voice); root.querySelector("#msg").textContent = c.text; }});
+    if (opt.record && !isPlank() && window.MediaRecorder) {
       try { const type = ["video/mp4", "video/webm;codecs=vp9", "video/webm"].find(t => MediaRecorder.isTypeSupported(t)); rec = new MediaRecorder(stream, type ? {mimeType:type} : undefined); recChunks = []; rec.ondataavailable = e => e.data.size && recChunks.push(e.data); rec.start(1000); recStart = performance.now(); } catch { rec = null; }
     }
-    const end = () => { if (ended) return; ended = true; cancelAnimationFrame(raf); const s = A.summary(); say(`Set complete. ${s.reps.length} reps.`, opt.voice); finish(s); };
+    const end = () => {
+      if (ended) return;
+      ended = true; cancelAnimationFrame(raf);
+      const summary = A.summary();
+      if (isPlank()) {
+        stop();
+        root.innerHTML = `<h1>Plank review</h1><div class="card stack"><b>${summary.tracked.toFixed(1)} seconds clearly tracked</b>${summary.pointers.map(t=>`<p>${esc(t)}</p>`).join("")}</div><button class="btn" id="again">Check another set</button>`;
+        root.querySelector("#again").onclick = intro;
+        return;
+      }
+      say(`Set complete. ${summary.reps.length} reps.`, opt.voice); finish(summary);
+    };
     startBtn.onclick = end;
     const loop = () => {
       if (!stream || ended) return; raf = requestAnimationFrame(loop);
@@ -123,7 +146,8 @@ export function mountCoach(root, ctx) {
       const m = root.querySelector("#msg");
       if (!out.status.ok) { m.textContent = out.status.msg; if (out.lost > 1.5 && now - lostSaid > 6000) { say(out.status.msg, opt.voice); lostSaid = now; } }
       else if (out.event && out.event.type === "rep") { pill.textContent = `${A.count} rep${A.count === 1 ? "" : "s"}`; if (!out.event.cue) m.textContent = `Rep ${A.count}`; }
-      if (A.count > 0 && out.standing > 6) end();
+      if (isPlank()) pill.textContent = `${Math.floor(out.elapsed)} s elapsed`;
+      else if (A.count > 0 && out.standing > 6) end();
     };
     loop();
   }
