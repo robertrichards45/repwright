@@ -1,4 +1,5 @@
 (function(root) {
+  const blockedByFeedback = feedback => feedback?.stoppedEarly || ["hard","pain"].includes(feedback?.effort);
   function suggest(sessions, exerciseId, target, programId) {
     const match = /^\s*(\d+)\s*[-–]\s*(\d+)\s*$/.exec(String(target?.reps || ""));
     const required = Number(target?.sets);
@@ -10,7 +11,8 @@
       if (programId && session.programId !== programId) continue;
       const exercise = session.exercises?.find(e => e.exId === exerciseId);
       if (!exercise) continue;
-      if (exercise.skipped || exercise.kind !== "strength") return null;
+      if (exercise.skipped || exercise.kind !== "strength" || blockedByFeedback(exercise.feedback) ||
+          exercise.sets?.some(set => blockedByFeedback(set.feedback))) return null;
       const sets = exercise.sets?.filter(z => z.done && z.t === "n") || [];
       if (sets.length < required) return null;
       const weight = Number(sets[0].w), unit = sets[0].u;

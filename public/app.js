@@ -444,49 +444,81 @@ function makeExercise(item) {
   return {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || ""}, planned:item.exId || x.id,
     sets:Array.from({length:Math.max(1, n)}, () => ({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}))};
 }
-function applyExerciseFeedback(workout, units) {
-  const prior = SESS.filter(session => (session.programId || null) === (workout.programId || null));
-  for (const exercise of workout.exercises) {
-    const comparable = prior.flatMap(session => session.exercises.filter(e => e.exId === exercise.exId && e.kind === exercise.kind)).slice(0,2);
-    const [last, previous] = comparable;
-    if (!last || last.skipped || last.feedback?.effort === "pain" || last.sets.some(z => z.feedback?.effort === "pain")) continue;
-    if (exercise.kind === "cardio" && !cardioInterval(exercise.target)) {
-      const target = cardioSeconds(exercise.target?.reps);
-      const actual = Math.round(last.sets.reduce((sum,z) => sum + (z.done ? Number(z.min) || 0 : 0),0) * 60);
-      if (exercise.sets.length === 1 && last.feedback?.stoppedEarly && actual >= 120 && actual <= target - 60) {
-        exercise.target.reps = `${Number((actual / 60).toFixed(2))} min`;
-        exercise.feedbackAdjustment = `Adjusted to ${runClock(actual)} after you stopped early last time.`;
-      }
-      continue;
-    }
-    if (exercise.kind !== "strength" || exercise.sets.some(z => z.w !== "")) continue;
-    const movement = exOf(exercise.exId);
-    if (movement.r != null && riskFor(movement, trainingProfile(PROGS[workout.programId])) !== "ok") continue;
-    const lastSets = last.sets.filter(z => z.done && z.t === "n");
-    const loading = lastSets.at(-1);
-    if (!loading || loading.u !== units) continue;
-    const target = String(exercise.target?.reps || "").match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/);
-    const reps = Number(target?.[2] || target?.[1]);
-    const earlier = previous?.sets.filter(z => z.done && z.t === "n") || [];
-    const metTarget = sets => reps > 0 && sets.length >= exercise.sets.length && sets.every(z =>
-      z.u === units && Number(z.w) === Number(loading.w) && Number(z.r) >= reps && !(Number(z.rpe) > 7) &&
-      !["hard", "pain"].includes(z.feedback?.effort));
-    const hard = last.feedback?.effort === "hard" || lastSets.filter(z => z.feedback?.effort === "hard").length >= 2;
-    const easy = last.feedback?.effort === "easy" || lastSets.filter(z => z.feedback?.effort === "easy").length >= 2;
-    const increase = !hard && easy && previous && !previous.skipped && !["hard", "pain"].includes(previous.feedback?.effort) &&
-      metTarget(lastSets) && metTarget(earlier);
-    if (!hard && !increase) continue;
-    const change = RWGuided.loadProposal(loading, !!increase);
-    if (!change) continue;
-    for (const set of exercise.sets) if (set.t === "n") set.w = String(change.weight);
-    exercise.feedbackAdjustment = `${change.weight} ${units} suggested from ${increase ? "your last two comparable workouts" : "your last effort feedback"}.`;
+function feedbackProposal(workout, exercise) {
+  if (exercise.feedbackDecision || exercise.feedbackAdjustment || !canChangeFeedbackTarget(workout,exercise)) return null;
+  const movement = exOf(exercise.exId);
+  if (movement.r != null && riskFor(movement,trainingProfile(PROGS[workout.programId])) !== "ok") return null;
+  const prior = SESS.filter(session => !session.completionOnly && (session.programId ?? null) === (workout.programId ?? null) &&
+    session.start < workout.start && session.start >= workout.start - 28 * 864e5);
+  const comparable = prior.map(session => ({date:session.start,exercise:session.exercises.find(e =>
+    e.exId === exercise.exId && e.kind === exercise.kind)})).filter(item => item.exercise).slice(0,2);
+  const [latest, earlier] = comparable;
+  const last = latest?.exercise;
+  if (!last || last.skipped || exerciseReportedPain(last)) return null;
+  if (exercise.kind === "cardio" && exercise.sets.length === 1 && !cardioInterval(exercise.target)) {
+    const planned = cardioSeconds(exercise.target?.reps);
+    const actual = last.sets.length === 1 && last.sets[0].done && !last.sets[0].interval ? Math.round(Number(last.sets[0].min) * 60) : 0;
+    if (last.feedback?.stoppedEarly && actual >= 120 && actual <= planned - 60) return {
+      type:"duration", value:`${Number((actual / 60).toFixed(2))} min`, label:runClock(actual),
+      reason:`You stopped at ${runClock(actual)} last time. Today’s target is ${runClock(planned)}.`, dates:[latest.date],
+    };
   }
+  if (exercise.kind !== "strength" || exercise.sets.some(set => set.t === "n" && set.w != null && set.w !== "")) return null;
+  const lastSets = last.sets.filter(set => set.done && set.t === "n");
+  const load = lastSets.at(-1);
+  const units = S.settings.units;
+  if (!load || load.u !== units) return null;
+  const hard = last.feedback?.effort === "hard" || lastSets.filter(set => set.feedback?.effort === "hard").length >= 2;
+  const easy = last.feedback?.effort === "easy" || lastSets.filter(set => set.feedback?.effort === "easy").length >= 2;
+  const match = String(exercise.target?.reps || "").match(/^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/);
+  const ceiling = Number(match?.[2] || match?.[1]);
+  const required = exercise.sets.filter(set => set.t === "n").length;
+  const metTarget = evidence => {
+    const sets = evidence.sets.filter(set => set.done && set.t === "n");
+    return !evidence.skipped && !exerciseReportedPain(evidence) && !evidence.feedback?.stoppedEarly &&
+      !["hard","pain"].includes(evidence.feedback?.effort) && ceiling > 0 && required > 0 && sets.length >= required &&
+      sets.every(set => set.u === units && Number(set.w) === Number(load.w) && Number(set.r) >= ceiling &&
+        !set.feedback?.stoppedEarly && !["hard","pain"].includes(set.feedback?.effort) &&
+        ((set.rpe == null || set.rpe === "") ? ["easy","right"].includes(set.feedback?.effort || evidence.feedback?.effort) :
+          Number(set.rpe) >= 1 && Number(set.rpe) <= 7));
+  };
+  const increase = !hard && easy && earlier && ymd(new Date(latest.date)) !== ymd(new Date(earlier.date)) &&
+    metTarget(last) && metTarget(earlier.exercise);
+  if (!hard && !increase) return null;
+  const change = RWGuided.loadProposal(load,!!increase);
+  if (!change) return null;
+  return {type:"load", value:String(change.weight), label:`${change.weight} ${units}`,
+    reason:increase ? `You reached ${ceiling} reps at ${load.w} ${units} in two recent workouts. You reported that the last workout felt easy.` :
+      `You reported that your last work at ${load.w} ${units} felt hard.`,
+    dates:increase ? [latest.date,earlier.date] : [latest.date]};
+}
+function canChangeFeedbackTarget(workout, exercise) {
+  return !workout.interval && !workout.outdoorRun && !exercise.skipped && !exerciseReportedPain(exercise) &&
+    !exercise.sets.some(set => recordedSet(exercise,set));
+}
+function feedbackTargetEditor(workout, exercise) {
+  const proposal = feedbackProposal(workout,exercise);
+  if (!proposal) return;
+  const target = guidedWorkoutKey(workout);
+  const dialog = sheet(`<h3>${esc(exercise.name)}</h3>
+    <p>${esc(proposal.reason)}</p><p>Suggested for this workout <strong>${esc(proposal.label)}</strong></p>
+    <div class="row"><button class="btn pri" id="useFeedbackTarget">Use for this workout</button>
+    <button class="btn" id="keepFeedbackTarget">Keep current target</button><button class="btn ghost" data-act="close">Cancel</button></div>`);
+  async function choose(decision) {
+    const buttons = dialog.querySelectorAll("button");
+    buttons.forEach(button => { button.disabled = true; });
+    const result = await dispatchGuidedAction({type:"apply_feedback_adjustment",target,exercise:exercise.uid,proposal,decision});
+    if (dialog.isConnected) closeSheet();
+    toast(result.ok ? decision === "apply" ? "Workout target updated." : "Current target kept." :
+      result.reason === "storage" ? "Couldn’t save the workout target." : "The workout changed. Review the target again.");
+  }
+  dialog.querySelector("#useFeedbackTarget").onclick = () => choose("apply");
+  dialog.querySelector("#keepFeedbackTarget").onclick = () => choose("keep");
 }
 async function startDay(wk, dow) {
   const p = prog(); const d = dayFor(p, wk, dow); if (!d) return;
   ACTIVE = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:(d.items.find(i => i.kind === "warmup") || {}).note || "", swaps:[]};
   guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
-  applyExerciseFeedback(ACTIVE, S.settings.units);
   const recentTargets = S.voiceAdapt ? S.voiceRepPreferences?.[p.id] : null;
   for (const exercise of ACTIVE.exercises) {
     const hint = recentTargets?.[exercise.exId];
@@ -502,7 +534,6 @@ async function startBlank(from) {
   ACTIVE = {id:uid(), name:from ? from.name : "Workout", start:Date.now(), exercises:[], swaps:[]};
   if (from) ACTIVE.exercises = from.exercises.filter(e => !e.skipped).map(e => { const ex = makeExercise({exId:e.exId, sets:e.sets.filter(z => z.t !== "w").length || 3, reps:"", rest:S.settings.restDefault}); return ex; });
   guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
-  applyExerciseFeedback(ACTIVE, S.settings.units);
   await saveActive(); native({type:"keepAwake", on:true}); guide.autoStart?.(); go("train");
 }
 function setLabelSeq(e) { let n = 0; return e.sets.map(z => z.t === "w" ? "W" : z.t === "d" ? "D" : String(++n)); }
@@ -675,12 +706,15 @@ function exCard(e, ei) {
   const planned = e.kind === "cardio" ? plannedCardio(e) : null;
   const swapped = e.planned && e.planned !== e.exId;
   const tgtReps = e.target ? String(e.target.reps).match(/\d+/) : null;
+  const adjustment = feedbackProposal(ACTIVE,e);
   return `<div class="card exc" id="ex-${e.uid}">
     ${e.group ? `<span class="tag">Superset ${esc(e.group)}</span>` : ""}
     <div class="hd"><div class="grow"><button class="nm" data-act="exDetail" data-ex="${esc(e.exId)}">${esc(e.name)}</button>
     <div class="tgt">${e.target ? `Target ${esc(e.target.sets)} × ${esc(e.target.reps)} · ${esc(e.target.load || "")} · rest ${Math.round((e.target.rest || 0) / 6) / 10} min` : "No target — log what you do"}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${e.feedbackAdjustment ? `<p class="small mute">${esc(e.feedbackAdjustment)}</p>` : ""}
+    ${adjustment ? `<div class="row"><span class="small mute">Coach suggests ${esc(adjustment.label)} today.</span><button class="btn sm" data-act="reviewFeedbackTarget" data-ei="${ei}">Review target</button></div>` : ""}
+    ${e.feedbackDecision?.previous && canChangeFeedbackTarget(ACTIVE,e) ? `<button class="btn sm ghost" data-act="undoFeedbackTarget" data-ei="${ei}">Undo target change</button>` : ""}
     ${recentEnjoyment(e.exId) === "different" && e.sets.some(set=>!recordedSet(e,set)) ? `<div class="row"><span class="small mute">You wanted a different exercise last time.</span><button class="btn sm" data-act="swapEx" data-ei="${ei}">See alternatives</button></div>` : ""}
     ${!e.sets.some(z => z.done) && notesFor(e.exId).some(n => n.pinned) ? `<div class="pins">${notesFor(e.exId).filter(n => n.pinned).map(n => `<div class="pin">📌 ${esc(n.text)}</div>`).join("")}</div>` : ""}
     ${x.r != null && riskFor(x) !== "ok" ? `<p class="small" style="color:var(--warn);margin:6px 0 0">This exercise conflicts with your avoidance rules (${esc((S.profile.limits || []).join(", "))}). Consider swapping it.</p>` : ""}
@@ -1243,6 +1277,47 @@ async function dispatchGuidedAction(action) {
       } finally { finishingWorkout = false; }
     }
     const draft = JSON.parse(expected);
+    if (action.type === "apply_feedback_adjustment" || action.type === "undo_feedback_adjustment") {
+      const index = workout.exercises.findIndex(exercise => exercise.uid === action.exercise);
+      const exercise = workout.exercises[index], updated = draft.exercises[index];
+      if (!exercise || !canChangeFeedbackTarget(workout,exercise)) return {ok:false,reason:"changed"};
+      if (action.type === "undo_feedback_adjustment") {
+        const decision = exercise.feedbackDecision;
+        if (!decision?.previous) return {ok:false,reason:"changed"};
+        if (decision.type === "duration") {
+          if (exercise.target.reps !== decision.value) return {ok:false,reason:"changed"};
+          updated.target.reps = decision.previous.reps;
+        } else {
+          if (exercise.sets.filter(set => set.t === "n").length !== decision.previous.length ||
+              decision.previous.some(original => !exercise.sets.some(set => set.id === original.id && set.t === "n" &&
+                set.w === decision.value && set.u === decision.units))) return {ok:false,reason:"changed"};
+          for (const old of decision.previous) Object.assign(updated.sets.find(set => set.id === old.id),{w:old.w,u:old.u});
+        }
+        delete updated.feedbackAdjustment;
+        updated.feedbackDecision = {kept:true};
+      } else {
+        const proposal = feedbackProposal(workout,exercise);
+        if (!proposal || JSON.stringify(proposal) !== JSON.stringify(action.proposal) ||
+            !["apply","keep"].includes(action.decision)) return {ok:false,reason:"changed"};
+        if (action.decision === "keep") updated.feedbackDecision = {kept:true};
+        else {
+          const units = S.settings.units;
+          const previous = proposal.type === "duration" ? {reps:exercise.target.reps} :
+            exercise.sets.filter(set => set.t === "n").map(({id,w,u}) => ({id,w:w ?? "",u:u || units}));
+          if (proposal.type === "duration") updated.target.reps = proposal.value;
+          else for (const set of updated.sets) if (set.t === "n") { set.w = proposal.value; set.u = units; }
+          updated.feedbackDecision = {type:proposal.type,value:proposal.value,units,previous};
+          updated.feedbackAdjustment = `Applied ${proposal.label} for this workout. ${proposal.reason}`;
+        }
+      }
+      if (!await RWDB.compareAndPutActive(expected,draft) || ACTIVE !== workout || guidedWorkoutKey(workout) !== expected) {
+        return {ok:false,reason:"changed"};
+      }
+      if (!updated.feedbackAdjustment) delete exercise.feedbackAdjustment;
+      Object.assign(exercise,updated);
+      render();
+      return {ok:true};
+    }
     const now = Date.now();
     const last = lastGuidedEdits.has(action.type) ? lastLoggedSet(workout) : null;
     const cancelRest = action.type === "undo_last_set" && last && restEnd > now && restFor === last.exercise.name;
@@ -3083,6 +3158,7 @@ function applySwap(e, x) {
   e.kind = kindOf(x);
   delete e.feedback;
   delete e.feedbackAdjustment;
+  delete e.feedbackDecision;
   e.sets.forEach(z => { if (!z.done) { Object.assign(z,{w:"",r:"",rpe:"",min:"",dist:"",hr:""}); delete z.feedback; } });
 }
 function withOpenSets(exercise,count) {
@@ -3343,6 +3419,15 @@ document.addEventListener("click", async e => {
     case "edCancel": editBuf = null; break;
     case "restoreRev": { const p = prog(); const r = p.revisions[+b.dataset.i]; snapshot(p, "restore of an earlier version"); p.blocks = JSON.parse(JSON.stringify(r.blocks)); await saveProgram(p); toast("Restored"); go("plan"); break; }
     case "restoreOrig": { const p = prog(); snapshot(p, "restore of the original"); p.blocks = JSON.parse(JSON.stringify(p.original)); await saveProgram(p); toast("Original restored"); go("plan"); break; }
+    case "reviewFeedbackTarget": if (A?.exercises[ei]) feedbackTargetEditor(A,A.exercises[ei]); break;
+    case "undoFeedbackTarget": {
+      const e = A?.exercises[ei];
+      if (e) {
+        const result = await dispatchGuidedAction({type:"undo_feedback_adjustment",target:guidedWorkoutKey(A),exercise:e.uid});
+        toast(result.ok ? "Workout target restored." : "The workout changed. Check the current target.");
+      }
+      break;
+    }
     case "setType": { const z = A.exercises[ei].sets[si]; z.t = z.t === "n" ? "w" : z.t === "w" ? "d" : "n"; await saveActive(); render(); break; }
     case "copyPrev": { const e2 = A.exercises[ei]; const pv = prevSetsFor(e2.exId); const labs = setLabelSeq(e2); const idx = e2.sets.slice(0, si + 1).filter(z => z.t !== "w").length - 1; const p0 = pv && pv.sets[idx]; if (p0) { const z = e2.sets[si]; z.w = p0.w; z.u = p0.u; z.r = p0.r; z.min = p0.min || ""; if (e2.kind !== "cardio") z.dist = p0.dist || ""; await saveActive(); render(); } break; }
     case "reviewIncrease": {

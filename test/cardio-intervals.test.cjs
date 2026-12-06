@@ -89,7 +89,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
   },
   feedback(note) { return saveExerciseFeedback(ACTIVE,ACTIVE.exercises[0],null,note); },
   note(note) { ACTIVE.workoutNote = note; },
-  applyPrior(workout, prior) { SESS = prior; applyExerciseFeedback(workout,'lb'); },
+  suggestFrom(workout, exercise, prior) { SESS = prior; return feedbackProposal(workout,exercise); },
   ai({online = true, consent = true} = {}) {
     SERVER = {online, ai:online, checked:true, provider:online ? 'openai' : null};
     S.settings.aiConsent = consent;
@@ -350,7 +350,7 @@ test('explicitly unmarking a cardio set keeps it out of the finished workout', a
   assert.doesNotMatch(text, /Avg\. heart rate 146 bpm/);
 });
 
-test('steady cardio records actual time, requests feedback, and seeds a shorter future session', async () => {
+test('steady cardio records actual time and offers a shorter target for review', async () => {
   const app = logger();
   app.setup();
   app.steady();
@@ -367,8 +367,9 @@ test('steady cardio records actual time, requests feedback, and seeds a shorter 
   assert.match(app.sheet(), /Elliptical: 16:00 logged against a 20:00 target \(4:00 short\)/);
   assert.match(app.sheet(), /consider starting with the 16:00 you completed today/);
   const exercise = {exId:'elliptical', kind:'cardio', target:{sets:1,reps:'20 min',rest:0}, sets:[{w:''}]};
-  app.applyPrior({exercises:[exercise]}, [app.session()]);
-  assert.equal(exercise.target.reps, '16 min');
+  const proposal = app.suggestFrom({start:app.session().start + 864e5,exercises:[exercise]},exercise,[app.session()]);
+  assert.equal(proposal.value, '16 min');
+  assert.equal(exercise.target.reps, '20 min');
 });
 
 test("the local recap distinguishes pain, short logged sets, and the dates workouts were actually recorded", () => {
@@ -413,17 +414,45 @@ test("a post-workout review prefers a comparable entry from the same plan", () =
 
 test('lifting adjustments require repeat evidence for an increase and respect pain feedback', () => {
   const app = logger();
+  const now = +new Date(2026,11,6);
   const bench = () => ({exId:'bench', kind:'strength', target:{sets:2,reps:'8'}, sets:[{t:'n', w:''},{t:'n',w:''}]});
-  const past = effort => ({exercises:[{...bench(),feedback:{effort},sets:[{t:'n', done:true, w:'135',u:'lb',r:'8'},{t:'n',done:true,w:'135',u:'lb',r:'8'}]}]});
-  const one = bench(), two = bench(), pain = bench(), hard = bench();
-  app.applyPrior({exercises:[one]}, [past('easy')]);
-  app.applyPrior({exercises:[two]}, [past('easy'),past('right')]);
-  app.applyPrior({exercises:[pain]}, [past('pain'),past('easy')]);
-  app.applyPrior({exercises:[hard]}, [past('hard')]);
-  assert.equal(one.sets[0].w, '');
-  assert.equal(two.sets[0].w, '140');
-  assert.equal(pain.sets[0].w, '');
-  assert.equal(hard.sets[0].w, '130');
+  const past = (effort, days = 2) => ({start:now - days * 864e5,exercises:[
+    {...bench(),feedback:{effort},sets:[{t:'n',done:true,w:'135',u:'lb',r:'8'},{t:'n',done:true,w:'135',u:'lb',r:'8'}]},
+  ]});
+  const exercise = bench(), workout = {start:now,exercises:[exercise]};
+  const suggest = (...prior) => app.suggestFrom(workout,exercise,prior);
+  assert.equal(suggest(past("easy")),null);
+  assert.equal(suggest(past("easy"),past("right",5)).value,"140");
+  assert.equal(suggest(past("easy"),past("right")),null);
+  assert.equal(suggest(past("easy"),past("right",35)),null);
+  assert.equal(suggest(past("easy"),past(undefined,5)),null);
+  assert.equal(suggest(past("pain"),past("easy",5)),null);
+  assert.equal(suggest(past("hard")).value,"130");
+  assert.equal(exercise.sets[0].w,"");
+});
+
+test("a suggested target saves only on approval, can be undone, and rejects a stale tab", async () => {
+  const app = logger();
+  app.setup();
+  app.steady();
+  const workout = app.active(), exercise = workout.exercises[0];
+  const prior = {start:workout.start - 864e5,exercises:[{...exercise,feedback:{stoppedEarly:true},
+    sets:[{t:"n",done:true,min:"16"}]}]};
+  const proposal = app.suggestFrom(workout,exercise,[prior]);
+  assert.equal(proposal.value,"16 min");
+  await app.persist();
+  const choose = () => app.dispatchGuidedAction({type:"apply_feedback_adjustment",target:app.workoutTarget(),
+    exercise:exercise.uid,proposal,decision:"apply"});
+  app.otherTab({...JSON.parse(app.workoutTarget()),workoutNote:"Edited in another tab"});
+  assert.equal((await choose()).ok,false);
+  assert.equal(exercise.target.reps,"20 min");
+  await app.persist();
+  assert.equal((await choose()).ok,true);
+  assert.equal(exercise.target.reps,"16 min");
+  await app.load();
+  assert.equal(app.active().exercises[0].target.reps,"16 min");
+  assert.equal((await app.dispatchGuidedAction({type:"undo_feedback_adjustment",target:app.workoutTarget(),exercise:exercise.uid})).ok,true);
+  assert.equal(app.active().exercises[0].target.reps,"20 min");
 });
 
 test('weekly check-in credits Saturday cardio and dates imported workouts independently', () => {

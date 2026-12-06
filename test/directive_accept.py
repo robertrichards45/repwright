@@ -243,9 +243,36 @@ async def main():
         await expect(page.get_by_role("heading",name="History",exact=True)).to_be_visible()
         await expect(page.get_by_text("Bike workout 1",exact=True)).to_have_count(0)
         assert len(requests) == 3
+
+        await page.evaluate("""async () => {
+          const now = Date.now();
+          const exercise = {uid:'next-bike',exId:'elliptical',name:'Elliptical',kind:'cardio',
+            target:{sets:1,reps:'20 min',rest:0},sets:[{id:'bike-set',t:'n',min:'',w:'',u:'lb',r:'',dist:'',done:false}]};
+          await window.RWDB.put('sessions','previous-bike', {
+            id:'previous-bike',name:'Prior ride',start:now-86400000,end:now-85440000,
+            exercises:[{...exercise,feedback:{effort:'hard',stoppedEarly:true},
+              sets:[{id:'prior-bike-set',t:'n',done:true,min:'16'}]}],source:'repwright',
+          });
+          await window.RWDB.put('kv','active', {
+            id:'next-ride',name:'Next ride',start:now,exercises:[exercise],swaps:[],
+          });
+        }""")
+        await page.goto(BASE + "/#train")
+        await page.reload()
+        await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("20 min")
+        await page.get_by_role("button",name="Review target",exact=True).click()
+        await expect(page.locator("#sheet")).to_contain_text("You stopped at 16:00 last time.")
+        await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("20 min")
+        await page.get_by_role("button",name="Use for this workout",exact=True).click()
+        await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("16 min")
+        await page.reload()
+        await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("16 min")
+        await page.get_by_role("button",name="Undo target change",exact=True).click()
+        await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("20 min")
+        assert len(requests) == 3
         assert not errors, errors
         await browser.close()
-        print("PASS Chromium at phone widths 320/390/430: shared Coach, offline confirmation, feedback, finish, screenshot deduplication and stale review protection")
+        print("PASS Chromium at phone widths 320/390/430: Coach, screenshot deduplication, stale review protection, target confirmation and undo")
 
 
 if __name__ == "__main__":
