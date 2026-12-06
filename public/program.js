@@ -90,6 +90,8 @@ RW.makeStarterProgram = function () {
 RW.FITNESS_GOALS = {general:"General health and fitness", fatloss:"Fat loss", muscle:"Build muscle", bodybuilding:"Bodybuilding", strength:"Get stronger", powerlifting:"Powerlifting", conditioning:"Endurance and conditioning", consistency:"Build a routine"};
 RW.FOOD_STYLES = {any:"No specific style", vegetarian:"Vegetarian", vegan:"Vegan", pescatarian:"Pescatarian"};
 RW.FOOD_EXCLUSIONS = ["milk","eggs","fish","shellfish","peanuts","tree nuts","wheat","soy","sesame","oats","gluten"];
+RW.TRAINING_LEVELS = {new:"Beginner", returning:"Returning after a break", intermediate:"Intermediate", experienced:"Experienced", advanced:"Advanced", competitive:"Competitive amateur", professional:"Professional"};
+RW.TRAINING_SEX = {"":"Prefer not to say", female:"Female", male:"Male", another:"Another or unspecified"};
 RW.DEFAULT_PROFILE = {
   age:"", heightIn:"", weightLb:"", goalWeightLb:"", bodyFatPct:"", activity:"", goals:["general"],
   experience:"new", daysPerWeek:3, sessionMin:45, equipment:[], limits:[], limitNotes:"", noBodyweight:false,

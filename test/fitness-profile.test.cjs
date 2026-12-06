@@ -3,8 +3,8 @@ const {readFileSync} = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
 
-function app() {
-  const listeners = [], elements = new Map();
+function app({aiCall} = {}) {
+  const listeners = [], elements = new Map(), selected = new Map();
   let markup = '';
   const RW = {}, VIEWS = {};
   const window = {RW, addEventListener() {}};
@@ -14,19 +14,25 @@ function app() {
   });
   for (const name of ['data.js','program.js']) vm.runInContext(readFileSync(require.resolve(`../public/${name}`),'utf8'), context);
   const logger = readFileSync(require.resolve('../public/app.js'),'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${logger}\nwindow.test = {profileFromForm, fitnessProfileContext, targets, state:() => S};\n}`, context);
+  vm.runInContext(`${logger}\nwindow.test = {profileFromForm, fitnessProfileContext, targets, EX, exOf, allowed, estMinutes, state:() => S};\n}`, context);
   vm.runInContext(readFileSync(require.resolve('../public/premium.js'),'utf8'), context);
-  window.RWPremium.install({VIEWS, state:() => ({S:window.test.state()}), route:() => 'build', routeArg:() => '',
-    esc:String, ymd:() => '2026-12-06', aiReady:() => false, $:selector => {
+  const {EX,exOf,allowed,estMinutes,fitnessProfileContext} = window.test;
+  window.RWPremium.install({VIEWS, EX, exOf, allowed, estMinutes, fitnessProfileContext, aiCall, uid:()=>'draft', fmtDate:()=>'Dec 6',
+    render() { markup = VIEWS.build(); }, $$:selector => selected.get(selector) || [], state:() => ({S:window.test.state()}), route:() => 'build', routeArg:() => '',
+    esc:String, parseYmd:value=>new Date(value+'T00:00:00Z'), ymd:date=>date ? date.toISOString().slice(0,10) : '2026-12-06', aiReady:() => Boolean(aiCall), $:selector => {
       if (!elements.has(selector)) elements.set(selector, {});
       return elements.get(selector);
     },
     sheet(html) { markup = html; return {}; },
     toast(message) { throw new Error(message); },
   });
-  return {RW, ...window.test, VIEWS, async mealPlanner() {
-    await listeners.at(-1)({target:{closest:() => ({dataset:{premium:'mealPlanner'}})}});
+  async function action(type) {
+    await listeners.at(-1)({target:{closest:() => ({dataset:{premium:type}})}});
     return markup;
+  }
+  return {RW, ...window.test, VIEWS, action, mealPlanner:() => action('mealPlanner'), form(values, checks) {
+    for (const [id,value] of Object.entries(values)) elements.set(`#${id}`,{value,checked:false});
+    for (const [attr,values] of Object.entries(checks)) selected.set(`[${attr}]:checked`,values.map(value=>({value})));
   }};
 }
 
@@ -75,4 +81,49 @@ test('workout and meal planners prefill from the current profile', async () => {
   assert.equal(targets().protein,115);
   state().profile = {...state().profile, goals:['fatloss']};
   assert.match(VIEWS.build(), /value="fatloss" selected/);
+});
+
+test('advanced AI builder includes intake answers and shows distinct validated phases and research sources', async () => {
+  const id = 'barbell-bench-press';
+  let request;
+  let reps = 3;
+  const harness = app({aiCall:async body=>{
+    request = body;
+    const day = (min,sets,rir) => ({name:'Bench emphasis',items:[{id,sets,repsMin:min,repsMax:min+1,restSeconds:150,rir}]});
+    return {json:{blocks:[{name:'Base',note:'Repeat with good control',days:[day(5,3,3),day(6,3,3)]},
+      {name:'Strength',note:'Keep reps in reserve',days:[day(reps,4,2),day(5,4,2)]}],rationale:'Build bench specificity',benchmark:'Repeat a top set'},
+    research:{status:'updated',checkedAt:'2026-12-06T00:00:00Z',sources:[{id:'41843416',title:'ACSM position stand'}]}};
+  }});
+  const values = {rwBuildGoal:'powerlifting',rwBuildExperience:'professional',rwBuildDays:'2',rwBuildMinutes:'60',rwBuildWeeks:'6',
+    rwBuildAvoid:'',rwBuildPrefer:'bench',rwBuildOutcome:'A stronger bench',rwBuildSplit:'full',rwBuildRecovery:'good',
+    rwBuildSex:'female',rwBuildSexNotes:'Symptoms can affect sleep',rwBuildHistory:'Recent bench at 100 kg',rwBuildRecentSets:'12',rwBuildEvent:'2027-02-01',rwNoBodyweight:''};
+  const checks = {'data-rw-weekday':['1','4'],'data-rw-gear':['bb','rk','bn']};
+  harness.VIEWS.build();
+  harness.form(values,checks);
+  const page = await harness.action('buildAI');
+  assert.equal(request.task,'trainingPlan');
+  assert.match(request.prompt,/"sex":"female".*Symptoms can affect sleep.*Recent bench at 100 kg.*2027-02-01/);
+  assert.match(page,/Base · Weeks 1, 2, 3/);
+  assert.match(page,/Strength · Weeks 4, 5, 6/);
+  assert.match(page,/4 × 3–4/);
+  assert.match(page,/PubMed last checked Dec 6/);
+  assert.match(page,/pubmed.ncbi.nlm.nih.gov\/41843416/);
+  harness.form({...values,rwBuildExperience:'new'},checks);
+  await assert.rejects(harness.action('buildAI'),/outside the program limits/);
+});
+
+test('offline regeneration varies exercise choices with the selected split and equipment', async () => {
+  const harness = app();
+  harness.VIEWS.build();
+  harness.form({rwBuildGoal:'bodybuilding',rwBuildExperience:'advanced',rwBuildDays:'3',rwBuildMinutes:'60',rwBuildWeeks:'8',
+    rwBuildAvoid:'',rwBuildPrefer:'',rwBuildOutcome:'',rwBuildSplit:'ppl',rwBuildRecovery:'good',rwBuildSex:'',rwBuildSexNotes:'',
+    rwBuildHistory:'',rwBuildRecentSets:'12',rwBuildEvent:'',rwNoBodyweight:''},
+  {'data-rw-weekday':['1','3','5'],'data-rw-gear':['bb','rk','bn','db','cb']});
+  const original = await harness.action('buildRules');
+  const alternate = await harness.action('buildRules');
+  assert.match(original,/Monday · Push/);
+  assert.match(original,/Wednesday · Pull/);
+  assert.match(original,/Friday · Legs/);
+  assert.match(alternate,/Progression and review · Weeks 5, 6, 7, 8/);
+  assert.notEqual(alternate,original);
 });

@@ -1678,9 +1678,9 @@ function profileFields(profile, metric) {
   return `<form id="fitnessProfile" class="stack">
     <section class="card stack"><h3>Goals and training</h3><div class="grid2">
       <label class="f">Primary goal<select name="goal">${options(RW.FITNESS_GOALS,profile.goals?.[0] || "general")}</select></label>
-      <label class="f">Training experience<select name="experience">${options({new:"New or returning",experienced:"Experienced"},profile.experience)}</select></label>
-      <label class="f">Workouts per week<select name="daysPerWeek">${[2,3,4,5].map(day => `<option ${day === Number(profile.daysPerWeek) ? "selected" : ""}>${day}</option>`).join("")}</select></label>
-      ${numeric("sessionMin","Minutes per workout",15,90,5,profile.sessionMin || 45)}
+      <label class="f">Training experience<select name="experience">${options(RW.TRAINING_LEVELS,profile.experience)}</select></label>
+      <label class="f">Workouts per week<select name="daysPerWeek">${[1,2,3,4,5,6].map(day => `<option ${day === Number(profile.daysPerWeek) ? "selected" : ""}>${day}</option>`).join("")}</select></label>
+      ${numeric("sessionMin","Minutes per workout",15,120,5,profile.sessionMin || 45)}
       <label class="f">Daily activity outside workouts<select name="activity">${options({"":"Prefer not to say", ...FITNESS_ACTIVITY}, profile.activity)}</select></label>
     </div><label class="f">What do you want to accomplish?<input name="outcome" maxlength="220" placeholder="Example: improve my squat or walk 30 minutes comfortably" value="${esc(profile.outcome)}"></label>
       <b>Other goals</b>${checkboxList("otherGoals", RW.FITNESS_GOALS, profile.goals?.slice(1))}
@@ -1689,6 +1689,7 @@ function profileFields(profile, metric) {
     </section>
     <section class="card stack"><h3>Body measurements</h3><div class="grid2">
       ${numeric("age","Age",18,120,1)}
+      <label class="f">Sex for training context (optional)<select name="trainingSex">${options(RW.TRAINING_SEX,profile.trainingSex)}</select></label>
       ${numeric("heightIn",`Height (${heightUnit})`,metric ? 90 : 35,metric ? 250 : 100,0.01,converted(profile.heightIn,metric ? 2.54 : 1))}
       ${numeric("weightLb",`Current weight (${weightUnit})`,metric ? 25 : 55,metric ? 450 : 1000,0.01,converted(profile.weightLb,metric ? KG : 1))}
       ${numeric("goalWeightLb",`Goal weight (${weightUnit})`,metric ? 25 : 55,metric ? 450 : 1000,0.01,converted(profile.goalWeightLb,metric ? KG : 1))}
@@ -1698,6 +1699,7 @@ function profileFields(profile, metric) {
       <label class="switch"><input type="checkbox" name="noBodyweight" ${profile.noBodyweight ? "checked" : ""}> Exclude bodyweight strength exercises</label>
       <label class="f">Exercises to avoid<input name="avoid" maxlength="220" placeholder="Separate exercise names with commas" value="${esc(profile.avoid)}"></label>
       <label class="f">Restrictions or recovery considerations<textarea name="limitNotes" rows="3" maxlength="400">${esc(profile.limitNotes)}</textarea></label>
+      <label class="f">Sex-specific training considerations (optional)<textarea name="sexNotes" rows="2" maxlength="300" placeholder="Example: cycle-related symptoms or menopause-related recovery changes">${esc(profile.sexNotes)}</textarea></label>
     </section>
     <section class="card stack"><h3>Food preferences</h3>
       <label class="f">Eating style<select name="diet">${options(RW.FOOD_STYLES,food.diet || "any")}</select></label>
@@ -1721,7 +1723,8 @@ function profileFromForm(form, metric, previous) {
   return {...previous, profileUpdatedAt:Date.now(), goals:[primary,...selected("otherGoals",Object.keys(RW.FITNESS_GOALS)).filter(goal => goal !== primary)], age:number("age"),
     heightIn:scale("heightIn",metric ? 1 / 2.54 : 1), weightLb:scale("weightLb",metric ? 1 / KG : 1),
     goalWeightLb:scale("goalWeightLb",metric ? 1 / KG : 1), bodyFatPct:number("bodyFatPct"),
-    activity:select("activity",FITNESS_ACTIVITY,""), experience:form.get("experience") === "experienced" ? "experienced" : "new",
+    activity:select("activity",FITNESS_ACTIVITY,""), experience:select("experience",RW.TRAINING_LEVELS,"new"),
+    trainingSex:select("trainingSex",RW.TRAINING_SEX,""), sexNotes:text("sexNotes",300),
     daysPerWeek:number("daysPerWeek") || 3, sessionMin:number("sessionMin") || 45,
     outcome:text("outcome",220), prefer:text("prefer",180), equipment:selected("equipment",Object.keys(RW.EQUIP)),
     limits:selected("limits",Object.keys(FITNESS_LIMITS)), noBodyweight:form.has("noBodyweight"), avoid:text("avoid",220), limitNotes:text("limitNotes",400),
