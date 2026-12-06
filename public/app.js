@@ -269,7 +269,7 @@ VIEWS.today = () => {
     : `<div class="wk">${p ? "NO SESSION SCHEDULED" : "NO PROGRAM YET"}</div><h1>${p ? "Rest day" : "Ready when you are"}</h1><div class="meta">${p ? "Walk 8,000–10,000 steps, or start a blank workout." : "Import your program or log a blank workout."}</div><div class="row"><button class="btn pri big" data-act="startEmpty">${ic("plus",20)} Start blank workout</button></div>`}
   </section>
   ${missedHtml}
-  <div class="row" style="margin-top:12px"><a class="btn sm" href="#build">Build a routine</a><button class="btn sm" data-premium="music">Workout music</button></div>
+  <div class="row" style="margin-top:12px"><a class="btn sm pri" href="#coach">AI Coach</a><a class="btn sm" href="#build">Build a routine</a><button class="btn sm" data-premium="music">Workout music</button></div>
   ${p && !ACTIVE ? `<p class="small mute" style="margin:10px 2px 0">Proposed changes: none. ${p.revisions && p.revisions.length ? `Last edit: ${esc(p.revisions[0].label)}.` : ""}</p>` : ""}
   <div class="quick">
     <a href="#checkin" class="qa">${ic("progress",24)}<b>Weekly check-in</b><span>${done} of ${planned} sessions this week</span></a>
@@ -383,11 +383,16 @@ VIEWS.train = () => {
   }
   const busy = A.exercises.filter(e => !e.skipped);
   const next = nextOpenSet();
+  const progression = busy.filter(e => e.kind === "strength").map(e => ({
+    exercise:e, evidence:RWProgression.suggest(SESS, e.exId, e.target, A.programId)
+  })).filter(x => x.evidence);
   return `<div class="stack logger">
   <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2><span class="small mute num" id="elapsed">${fmtDur(Date.now() - A.start)}</span></div>
   <div class="row"><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
   <div class="row"><button class="btn sm" data-premium="voiceCoach">Hands-free coach</button><button class="btn sm" data-premium="music">Workout music</button></div>
+  ${progression.length ? `<details class="card"><summary><b>Progression suggestions</b></summary>
+  ${progression.map(({exercise,evidence}) => `<p><b>${esc(exercise.name)}</b> · Consider the smallest load increase your equipment allows. You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
   ${A.warmupNote ? `<details class="card"><summary><b>Warm-up</b> <span class="small mute">· 10 min</span></summary><p class="small" style="margin:8px 0 0">${esc(A.warmupNote)}</p></details>` : ""}
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
   <button class="btn block" data-act="addEx">${ic("plus",18)} Add exercise</button>
@@ -862,6 +867,7 @@ Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.ma
 Recent sessions:\n${recent || "none"}
 You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
 VIEWS.coach = () => `<div class="stack" style="padding-bottom:80px"><div class="row between"><h1>Coach <span class="tag">Beta</span></h1>${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
+  <div class="row"><button class="btn" data-premium="voiceCoach">Voice settings & preview</button></div>
   <p class="small mute" style="margin:0">Uses AI (opt-in). Sends your plan, avoidance rules and last 5 sessions with each message — no food, photos or measurements.</p>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("") || `<div class="seg" style="flex-wrap:wrap">${["I only have 25 minutes today — what should I keep?","The cable tower is taken. What do I swap?","I missed Tuesday. What now?","My lower back feels tight — what should I change today?"].map(q => `<button data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`}</div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask your coach" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button></form></div>`;
@@ -877,7 +883,28 @@ async function ask(q) {
 /* ================= CAMERA COACH (on-device; module loaded on demand) ================= */
 VIEWS.camera = () => `<div id="camRoot" class="stack"><h1>Camera coach</h1><p class="mute">Loading…</p></div>`;
 VIEWS.camera.after = async () => {
-  try { const m = await import("./pose.js"); m.mountCoach($("#camRoot"), {settings:S.settings, onUseReps:reps => { if (!ACTIVE) { toast(`${reps} reps counted`); return; } let e = ACTIVE.exercises.find(x => x.exId === "bodyweight-squat"); if (!e) { e = makeExercise({exId:"bodyweight-squat", sets:1, reps:"", rest:90}); ACTIVE.exercises.push(e); } const z = e.sets.find(s => !s.done) || (e.sets.push({id:uid(), t:"n", w:"", u:S.settings.units, r:"", done:false}), e.sets[e.sets.length - 1]); z.r = reps; saveActive(); toast(`Logged ${reps} reps to your workout`); go("train"); }, hasActive:!!ACTIVE, onSaveCue:async t => { await addNote("bodyweight-squat", t, "camera"); toast("Saved as a pinned note for squats"); }}); }
+  try {
+    const m = await import("./pose.js");
+    const root = $("#camRoot");
+    if (!root) return;
+    m.mountCoach(root, {settings:S.settings, exercise:routeArg(), hasActive:!!ACTIVE,
+      onUseReps:async (reps, exerciseId) => {
+        if (!ACTIVE) return toast(`${reps} reps counted`);
+        let e = ACTIVE.exercises.find(x => x.exId === exerciseId && !x.skipped);
+        if (!e) {
+          e = makeExercise({exId:exerciseId, sets:1, reps:"", rest:90});
+          ACTIVE.exercises.push(e);
+        }
+        let set = e.sets.find(s => !s.done && s.r === "" && s.w === "");
+        if (!set) { set = {id:uid(), t:"n", w:"", u:S.settings.units, r:"", done:false}; e.sets.push(set); }
+        set.r = String(reps);
+        await saveActive();
+        toast(`${reps} reps added. Review and complete the set in your workout.`);
+        go("train");
+      },
+      onSaveCue:async (t, exerciseId) => { await addNote(exerciseId, t, "camera"); toast("Saved as a pinned note"); }
+    });
+  }
   catch (e) { console.error(e); $("#camRoot").innerHTML = `<h1>Camera coach</h1><div class="card">The camera coach couldn't load (${esc(e.message)}). Your workout log isn't affected.</div>`; }
 };
 

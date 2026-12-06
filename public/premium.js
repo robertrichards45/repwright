@@ -58,6 +58,7 @@ window.RWPremium = (() => {
           <label class="f">Milestone<select id="ppMark">${milestones.map(v => option(v, v, "None")).join("")}</select></label>
           <label class="f">Note<input id="ppNote" type="text" maxlength="220" placeholder="Lighting, framing or setup"></label>
         </div><div class="row"><label class="btn">Take photo<input id="ppCamera" type="file" accept="image/*" capture="user" hidden></label><label class="btn">Choose photo<input id="ppFile" type="file" accept="image/*" hidden></label></div>
+        ${btn("timedPhoto", "Timed camera")}
         <p class="small mute">Match lighting, distance, stance and camera angle. Photos stay on this device until you explicitly share a pair for analysis or export an encrypted backup.</p></div>
         ${photos ? `<div class="card stack"><h3>Compare two dates</h3><div class="grid2"><label class="f">First photo<select id="ppBefore">${photoChoices(beforeId)}</select></label><label class="f">Second photo<select id="ppAfter">${photoChoices(afterId)}</select></label></div>${comparePanel()}</div>
           <div class="card list"><h3>Timeline</h3>${photos.length ? photos.map(p => `<div class="li rw-photo-entry">${photoImage(p, "rw-photo-thumb")}<span class="grow"><b>${esc(p.angle)} · ${esc(p.date)}</b><span class="small mute">${esc([p.milestone === "None" ? "" : p.milestone, p.note].filter(Boolean).join(" · "))}</span></span>${btn("deletePhoto", "Delete", `data-id="${esc(p.id)}"`)}</div>`).join("") : "<p class='small mute'>Your first photo will appear here.</p>"}</div>
@@ -71,26 +72,83 @@ window.RWPremium = (() => {
       for (const id of ["#ppFile", "#ppCamera"]) $(id).onchange = async e => {
         const file = e.target.files?.[0];
         if (!file) return;
-        const date = $("#ppDate").value, angle = $("#ppAngle").value, milestone = $("#ppMark").value, note = $("#ppNote").value.trim();
+        const fields = photoFields();
         e.target.value = "";
-        if (!dateValid(date) || date > ymd() || !photoAngles.includes(angle)) return toast("Choose a valid date and camera view.");
-        if (file.size > 30 * 1024 * 1024) return toast("Choose a photo under 30 MB.");
-        try {
-          const blob = await shrink(file, 1600);
-          if (!blob || blob.type !== "image/jpeg") throw new Error("Invalid image");
-          await loadPhotos();
-          const photo = {id:uid(), date, angle, milestone, note, created:Date.now(), blob};
-          await RWDB.put("progressPhotos", photo.id, photo);
-          photos.push(photo);
-          photos.sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
-          if (route() === "photos") render();
-          toast("Progress photo saved on this device.");
-        } catch { toast("Couldn’t save the photo. Try a smaller image or check device storage."); }
+        try { await saveProgressPhoto(file, fields); }
+        catch (error) { toast(error.message || "Couldn’t save the photo."); }
       };
       if ($("#ppBefore")) $("#ppBefore").onchange = e => { beforeId = e.target.value; render(); };
       if ($("#ppAfter")) $("#ppAfter").onchange = e => { afterId = e.target.value; render(); };
       if ($("#ppRestore")) $("#ppRestore").onchange = e => { const file = e.target.files?.[0]; if (file) archiveDialog(file); };
     };
+    function photoFields() {
+      return {date:$("#ppDate").value, angle:$("#ppAngle").value, milestone:$("#ppMark").value, note:$("#ppNote").value.trim()};
+    }
+    async function saveProgressPhoto(file, fields) {
+      if (!dateValid(fields.date) || fields.date > ymd() || !photoAngles.includes(fields.angle)) throw new Error("Choose a valid date and camera view.");
+      if (file.size > 30 * 1024 * 1024) throw new Error("Choose a photo under 30 MB.");
+      const blob = await shrink(file, 1600);
+      if (!blob || blob.type !== "image/jpeg") throw new Error("Couldn’t read this image.");
+      await loadPhotos();
+      const photo = {id:uid(), ...fields, created:Date.now(), blob};
+      await RWDB.put("progressPhotos", photo.id, photo);
+      photos.push(photo);
+      photos.sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
+      if (route() === "photos") render();
+      toast("Progress photo saved on this device.");
+    }
+    async function timedPhoto() {
+      if (!navigator.mediaDevices?.getUserMedia) return toast("Use Take photo on this device.");
+      const fields = photoFields();
+      const dialog = sheet(`<h3>Timed progress photo</h3><p>Stand fully in frame. After the countdown, review the photo before saving.</p>
+        <video id="rwTimedVideo" autoplay playsinline muted style="width:100%;max-height:55vh"></video>
+        <img id="rwTimedPreview" alt="Captured photo preview" hidden style="width:100%;max-height:55vh;object-fit:contain">
+        <p id="rwTimedStatus" role="status">Opening camera…</p>
+        <div class="row"><button id="rwTimedStart" class="btn" disabled>Start 10-second timer</button><button id="rwTimedSave" class="btn pri" disabled>Save photo</button><button class="btn" data-act="close">Cancel</button></div>`);
+      const video = $("#rwTimedVideo", dialog), preview = $("#rwTimedPreview", dialog), status = $("#rwTimedStatus", dialog);
+      const start = $("#rwTimedStart", dialog), save = $("#rwTimedSave", dialog);
+      let stream, image, previewURL, timer;
+      const stopCamera = () => stream?.getTracks().forEach(track => track.stop());
+      const cleanup = new MutationObserver(() => {
+        if (dialog.isConnected) return;
+        stopCamera(); clearInterval(timer); if (previewURL) URL.revokeObjectURL(previewURL);
+        cleanup.disconnect();
+      });
+      cleanup.observe(document.body, {childList:true});
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:{ideal:"user"}}});
+        if (!dialog.isConnected) { stopCamera(); return; }
+        video.srcObject = stream;
+        await video.play();
+        start.disabled = false;
+        status.textContent = "Camera ready.";
+      } catch { stopCamera(); status.textContent = "Camera unavailable. You can still choose a photo."; return; }
+      start.onclick = () => {
+        start.disabled = true;
+        let seconds = 10;
+        status.textContent = `Photo in ${seconds} seconds`;
+        timer = setInterval(() => {
+          if (--seconds > 0) { status.textContent = `Photo in ${seconds} seconds`; return; }
+          clearInterval(timer);
+          const frame = document.createElement("canvas");
+          frame.width = video.videoWidth; frame.height = video.videoHeight;
+          if (!frame.width || !frame.height) { start.disabled = false; status.textContent = "No camera frame was available. Try again."; return; }
+          frame.getContext("2d").drawImage(video, 0, 0);
+          frame.toBlob(blob => {
+            if (!dialog.isConnected) return;
+            if (!blob) { start.disabled = false; status.textContent = "Couldn’t capture the photo. Try again."; return; }
+            image = blob; stopCamera(); video.hidden = true;
+            previewURL = URL.createObjectURL(blob); preview.src = previewURL; preview.hidden = false;
+            save.disabled = false; status.textContent = "Photo captured. Save it or cancel.";
+          }, "image/jpeg", .9);
+        }, 1000);
+      };
+      save.onclick = async () => {
+        save.disabled = true;
+        try { await saveProgressPhoto(image, fields); closeSheet(); }
+        catch (error) { status.textContent = error.message; save.disabled = false; }
+      };
+    }
     async function reviewPhotos() {
       const a = photoById(beforeId), b = photoById(afterId);
       if (!a || !b || a.id === b.id || a.angle !== b.angle) return;
@@ -607,7 +665,6 @@ window.RWPremium = (() => {
     }
     function voiceCoach() {
       const {S, ACTIVE} = state();
-      if (!ACTIVE) return toast("Start a workout first.");
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       let pending = null, recognition = null;
       const styles = {calm:"Calm", motivational:"Motivational", intense:"Intense", gymBro:"Gym Bro"};
@@ -620,6 +677,7 @@ window.RWPremium = (() => {
       <div class="grid2"><label class="f">Coaching style<select id="rwVoiceStyle">${Object.entries(styles).map(([id,label])=>option(id,label,S.voiceStyle || "motivational")).join("")}</select></label>
       <label class="f">Voice<select id="rwVoiceEngine">${option("device","Device voice",S.voiceEngine || "device")}${canCloudVoice ? ["marin","cedar","coral"].map(v=>option(v,"AI voice · "+v,S.voiceEngine)).join("") : ""}</select></label></div>
       <p class="small mute">AI voices are generated by OpenAI. Only preset encouragement lines are sent for voice playback.</p><button class="btn" id="rwVoicePreview">Preview voice</button>
+      <audio id="rwCoachAudio" controls preload="none" hidden aria-label="Play generated coach voice" style="width:100%"></audio>
       <p id="rwVoiceStatus" role="status">${SpeechRecognition ? "Tap Listen to use the microphone." : "Speech recognition is unavailable here. You can type a command."}</p>
       <div class="row"><button class="btn" id="rwVoiceListen" ${SpeechRecognition ? "" : "disabled"}>Listen</button><button class="btn" id="rwVoiceConfirm" disabled>Confirm set</button><button class="btn" id="rwVoiceDone">Done</button></div>
       <label class="f">Type a command<input id="rwVoiceText" maxlength="120"></label><button class="btn" id="rwVoiceRun">Run command</button>`);
@@ -638,7 +696,11 @@ window.RWPremium = (() => {
       function stopPlayback() {
         playbackRequest?.abort();
         playbackRequest = null;
-        coachPlayback?.pause();
+        if (coachPlayback) {
+          coachPlayback.pause();
+          coachPlayback.removeAttribute("src");
+          coachPlayback.hidden = true;
+        }
         if (playbackURL) URL.revokeObjectURL(playbackURL);
         coachPlayback = null; playbackURL = null;
       }
@@ -649,26 +711,38 @@ window.RWPremium = (() => {
         stopPlayback();
         const controller = new AbortController();
         playbackRequest = controller;
+        status.textContent = "Generating AI voice…";
         try {
           const response = await fetch("/api/voice", {method:"POST", signal:AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
             headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":"openai"},
             body:JSON.stringify({style, voice:selectedVoice})});
-          if (!response.ok) throw new Error("Voice unavailable");
+          if (!response.ok) {
+            if (response.status === 401) { status.textContent = "Enter your Repwright passcode in More → Settings → AI features."; return; }
+            throw new Error("Voice unavailable");
+          }
           const blob = await response.blob();
           if (!dialog.isConnected || controller.signal.aborted) return;
           playbackURL = URL.createObjectURL(blob);
-          coachPlayback = new Audio(playbackURL);
+          coachPlayback = $("#rwCoachAudio", dialog);
+          coachPlayback.src = playbackURL;
+          coachPlayback.hidden = false;
           status.textContent = encouragement[style];
-          await coachPlayback.play();
+          if (!document.hidden) {
+            try { await coachPlayback.play(); }
+            catch { status.textContent = "AI voice is ready. Tap Play on the audio player."; }
+          }
         } catch {
           if (controller.signal.aborted) return;
           stopPlayback();
-          if (dialog.isConnected) await say(encouragement[style]);
+          if (dialog.isConnected) {
+            await say(encouragement[style]);
+            status.textContent = "AI voice unavailable. Tried the device voice.";
+          }
         }
       }
       const next = () => {
         const current = state().ACTIVE;
-        if (current?.id !== ACTIVE.id) return null;
+        if (!ACTIVE || current?.id !== ACTIVE.id) return null;
         for (const [ei, e] of current.exercises.entries()) {
           if (e.skipped || e.kind !== "strength") continue;
           const si = e.sets.findIndex(z => !z.done);
@@ -679,6 +753,7 @@ window.RWPremium = (() => {
       async function command(raw, handsFree = false) {
         const input = raw.trim().toLowerCase().replace(/[.!?]$/, "");
         if (input === "stop") { recognition?.abort(); stopPlayback(); window.speechSynthesis?.cancel(); pending = null; confirmButton.disabled = true; status.textContent = "Stopped."; return; }
+        if (!ACTIVE) { status.textContent = "Start a workout to log sets or adjust reps."; return; }
         if (input === "cancel") { pending = null; confirmButton.disabled = true; return say("Canceled. Your set wasn’t logged."); }
         if (input === "confirm") {
           const n = next(), entry = pending;
@@ -786,6 +861,7 @@ window.RWPremium = (() => {
         if (action === "voiceCoach") return voiceCoach();
         if (action === "music") return musicDialog();
         if (action === "photoReview") return reviewPhotos();
+        if (action === "timedPhoto") return timedPhoto();
         if (action === "exportPhotos") return archiveDialog();
         if (action === "deletePhoto") {
           const photo = photoById(button.dataset.id);
