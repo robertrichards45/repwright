@@ -57,8 +57,35 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print com.apple.developer.healthkit' "$entitlements" | grep -Fx true
           /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.healthkit bool true' Repwright-HealthKit.entitlements
           codesign --force --sign - --entitlements Repwright-HealthKit.entitlements "$app/$exe"
-          codesign -d --entitlements - "$app/$exe" > packaged-entitlements.plist
-          /usr/libexec/PlistBuddy -c 'Print com.apple.developer.healthkit' packaged-entitlements.plist | grep -Fx true
+          python3 - "$app/$exe" <<'PYTHON'
+          import pathlib
+          import plistlib
+          import struct
+          import sys
+
+          binary = pathlib.Path(sys.argv[1]).read_bytes()
+          assert binary[:4] == b"\xcf\xfa\xed\xfe", "Expected a thin 64-bit Mach-O"
+          commands = struct.unpack_from("<I", binary, 16)[0]
+          offset = 32
+          for _ in range(commands):
+              command, size = struct.unpack_from("<II", binary, offset)
+              if command == 0x1D:  # LC_CODE_SIGNATURE
+                  signature, _ = struct.unpack_from("<II", binary, offset + 8)
+                  magic, _, count = struct.unpack_from(">III", binary, signature)
+                  assert magic == 0xFADE0CC0
+                  for index in range(count):
+                      slot, relative = struct.unpack_from(">II", binary, signature + 12 + index * 8)
+                      if slot == 5:  # CSSLOT_ENTITLEMENTS (XML)
+                          blob = signature + relative
+                          magic, length = struct.unpack_from(">II", binary, blob)
+                          assert magic == 0xFADE7171
+                          entitlements = plistlib.loads(binary[blob + 8:blob + length])
+                          assert entitlements.get("com.apple.developer.healthkit") is True
+                          print("Embedded HealthKit entitlement verified")
+                          sys.exit(0)
+              offset += size
+          sys.exit("Missing embedded HealthKit entitlement")
+          PYTHON
           zip -qry Repwright.ipa Payload
           unzip -tq Repwright.ipa
       - uses: actions/upload-artifact@v4
