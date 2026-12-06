@@ -11,6 +11,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
+import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback } from './guided-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
@@ -39,7 +40,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', guidedCoach: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', guidedCoach: true, heartRateImport: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -86,6 +87,39 @@ export default function App() {
         if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio);
         if (m.type === 'guidedStop') stopGuidedNative();
         if (m.type === 'guidedStopCue') stopGuidedPlayback();
+        return;
+      }
+      if (m.type === 'importHeartRate') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || m.id.length > 80) return;
+        const { id, from, to } = m;
+        const send = (value: object) => emitGuided('rw-heart-rate', { id, ...value });
+        if (!Number.isFinite(from) || !Number.isFinite(to) || from <= 0 || to <= from || to > Date.now() + 60000 || to - from > 8 * 3600000) {
+          send({ error: 'That cardio set has no valid time range.' });
+          return;
+        }
+        try {
+          if (!(await isHealthDataAvailable())) {
+            send({ error: 'Apple Health is unavailable on this device.' });
+            return;
+          }
+          const heartRate = 'HKQuantityTypeIdentifierHeartRate';
+          await requestAuthorization({ toRead: [heartRate] });
+          const samples = await queryQuantitySamples(heartRate, {
+            filter: { date: { startDate: new Date(from), endDate: new Date(to), strictStartDate: true, strictEndDate: true } },
+            limit: 0, unit: 'count/min',
+          });
+          const watchSamples = samples
+            .filter(sample => /^watch/i.test(sample.sourceRevision.productType || '') || /watch/i.test(sample.device?.model || ''))
+            .map(sample => sample.quantity)
+            .filter(bpm => Number.isFinite(bpm) && bpm > 0);
+          if (!watchSamples.length) {
+            send({ error: 'No Apple Watch readings found. Check Health permissions and try again after your Watch syncs.' });
+            return;
+          }
+          send({ bpm: Math.round(watchSamples.reduce((sum, bpm) => sum + bpm, 0) / watchSamples.length) });
+        } catch {
+          send({ error: 'Repwright could not read Apple Health. Check its Health permissions and app signing.' });
+        }
         return;
       }
       switch (m.type) {

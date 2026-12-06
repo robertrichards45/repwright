@@ -631,7 +631,8 @@ VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="card empty">Session not found.</div>`;
   return `<div class="stack"><div><span class="tag">${esc(fmtDate(s.start))}</span><h1 style="margin-top:8px">${esc(s.name)}</h1><p class="mute">${s.end ? fmtDur(s.end - s.start) + " · " : ""}${s.setCount || 0} working sets · ${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()} ${S.settings.units} volume</p></div>
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
-  ${s.exercises.map(e => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${z.min || ""} min ${z.dist || ""}${z.hr ? " · " + esc(z.hr) + " bpm" : ""}` : `${z.w !== "" ? fmtW(z.w, z.u) + "×" : ""}${z.r}`}${z.rpe ? " @" + z.rpe : ""}`).join(" · ")}</div></div>`).join("")}
+  ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${z.min || ""} min ${z.dist || ""}${z.hr ? " · " + esc(z.hr) + " bpm" : ""}
+    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.w !== "" ? fmtW(z.w, z.u) + "×" : ""}${z.r}`}${z.rpe ? " @" + z.rpe : ""}`).join(" · ")}</div></div>`).join("")}
   <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Copy as text</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
 };
 function weekData(offset) {
@@ -1232,6 +1233,31 @@ document.addEventListener("click", async e => {
     case "shareMake": { const o = {prog:$("#shProg").checked, logs:$("#shLogs").checked, from:$("#shFrom").value, to:$("#shTo").value, notes:$("#shNotes").checked, limits:$("#shLimits").checked}; download(`training-share-${ymd()}.html`, shareHtml(o), "text/html"); break; }
     case "copy": { const t = $("#" + b.dataset.from); try { await navigator.clipboard.writeText(t.value); toast("Copied"); } catch { t.select(); toast("Selected — copy it"); } break; }
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
+    case "importHeartRate": {
+      const session = SESS.find(s => s.id === routeArg());
+      const exercise = session?.exercises[ei];
+      const set = exercise?.sets[si];
+      if (!window.RW_NATIVE?.heartRateImport || exercise?.kind !== "cardio" || !set?.at || set.hr || !(Number(set.min) > 0)) break;
+      const id = uid();
+      const from = Math.max(session.start, set.at - Number(set.min) * 60000);
+      b.disabled = true;
+      const cleanup = () => { clearTimeout(timeout); window.removeEventListener("rw-heart-rate", onResult); b.disabled = false; };
+      const timeout = setTimeout(() => { cleanup(); toast("Apple Health took too long to respond."); }, 60000);
+      async function onResult(event) {
+        if (event.detail?.id !== id) return;
+        cleanup();
+        if (event.detail.error) return toast(event.detail.error);
+        const bpm = event.detail.bpm;
+        if (!Number.isInteger(bpm) || bpm <= 0 || bpm > 300 || !SESS.includes(session) || set.hr) return;
+        set.hr = String(bpm);
+        await saveSession(session);
+        render();
+        toast("Apple Watch average heart rate saved.");
+      }
+      window.addEventListener("rw-heart-rate", onResult);
+      native({type:"importHeartRate", id, from, to:set.at});
+      break;
+    }
     case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
     case "repeat": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startBlank(SESS.find(s => s.id === b.dataset.id)); break;
