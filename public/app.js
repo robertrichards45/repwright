@@ -3066,7 +3066,9 @@ function liveCoach(previewOnly = false) {
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
     unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && canAsk, speechTurn,
     commandTurn:commandEnabled ? releaseGuidance.command : undefined,
-    pendingCommand:commandEnabled ? releaseGuidance.pending : undefined, onDeviceCheckIn:canDictate, native,
+    pendingCommand:commandEnabled ? releaseGuidance.pending : undefined,
+    feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,observe:releaseGuidance.observeFeedback} : undefined,
+    onDeviceCheckIn:canDictate,native,
     onSelection:(style,voice) => { S.voiceStyle = style; S.voiceEngine = voice; void saveState(); },
   });
 }

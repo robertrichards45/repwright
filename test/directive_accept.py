@@ -108,9 +108,13 @@ async def main():
             await expect(page.locator("#liveCoachStatus")).to_contain_text("10 minutes")
             await page.locator("#liveCoachConfirm").click()
             await expect(page.locator("tr.done")).to_have_count(index + 2)
+            if index == remaining - 1:
+                await expect(page.locator("#liveCoachFeedbackQuestion")).to_contain_text("How did that exercise feel overall?")
+                await page.locator("#liveCoachFeedbackText").fill("It felt too hard")
+                await page.get_by_role("button",name="Save feedback",exact=True).click()
+                await expect(page.locator("#liveCoachStatus")).to_contain_text("I saved how that felt")
+                await expect(page.locator("#liveCoachFeedback")).to_be_hidden()
             await page.locator("#liveCoachClose").click()
-        await expect(page.locator("#guidedStatus")).to_contain_text("How did that exercise feel overall?")
-        await submit(page,"It felt too hard")
         await page.wait_for_function("""async () => {
           const active = await window.RWDB.get('kv','active');
           return active?.exercises[0]?.feedback?.effort === 'hard';
@@ -334,7 +338,7 @@ async def main():
         await expect(page.get_by_role("button",name="Review increase",exact=True)).to_be_visible()
         assert not errors, errors
         await browser.close()
-        print("PASS Chromium at phone widths 320/390/430: Coach, screenshot deduplication, stale review protection, target and weekly load revalidation")
+        print("PASS Chromium at phone widths 320/390/430: in-panel workout feedback, screenshot deduplication, stale review protection and target revalidation")
 
 
 if __name__ == "__main__":

@@ -53,6 +53,7 @@ window.RWGuidedSession = (() => {
       if (!enabled()) return () => {};
       const scope = session;
       const token = {};
+      const ownsPanel = () => session === scope && scope.conversation === token && enabled();
       if (currentPrompt() && prompted.type !== "confirmation") scope.deferredPrompt = prompted;
       scope.conversation = token;
       clearPrompt();
@@ -63,7 +64,7 @@ window.RWGuidedSession = (() => {
       native({type:"guidedStop"});
       status("Your workout will continue during the Coach conversation.");
       const release = () => {
-        if (session !== scope || scope.conversation !== token || !enabled()) return;
+        if (!ownsPanel()) return;
         delete scope.conversation;
         const {S} = state();
         const style = S.voiceStyle || "motivational", voice = RWGuided.preferredVoice(S);
@@ -75,16 +76,39 @@ window.RWGuidedSession = (() => {
         status(micMuted() ? "Coach’s microphone is muted." : "Coach is ready.");
         const deferred = scope.deferredPrompt;
         delete scope.deferredPrompt;
-        const workout = state().ACTIVE;
         if (document.hidden) { scope.restCueDue = false; return; }
-        if (deferred && deferred.workout === workout && deferred.valid() &&
-            (!deferred.exercise || (workout.exercises.includes(deferred.exercise) && !deferred.exercise.skipped &&
-              (!deferred.set || deferred.exercise.sets.includes(deferred.set))))) void askPrompt(deferred);
+        if (validPromptTarget(deferred)) void askPrompt(deferred);
         else if (scope.restCueDue && state().restEnd <= Date.now()) void nextCue(true);
         scope.restCueDue = false;
       };
-      release.pending = () => session === scope && scope.conversation === token && enabled() && scope.pending?.expiry > Date.now()
+      release.pending = () => ownsPanel() && scope.pending?.expiry > Date.now()
         ? scope.pending.description : "";
+      const feedback = () => ownsPanel() && !scope.quiet && !document.hidden && validPromptTarget(scope.deferredPrompt)
+        ? scope.deferredPrompt : null;
+      release.feedback = () => {
+        const target = feedback();
+        return target ? {key:target, question:target.question, kind:target.type, name:target.exercise?.name} : null;
+      };
+      release.observeFeedback = listener => { token.refreshFeedback = listener; };
+      release.answerFeedback = async (key,text,signal) => {
+        const deferred = feedback();
+        if (!deferred || deferred !== key || signal.aborted) return {text:"That check-in expired. Check for a new prompt."};
+        if (scope.localTurn || scope.applying) return {text:"Coach is finishing your last command."};
+        const turn = scope.localTurn = {signal,text:""};
+        delete scope.deferredPrompt;
+        const target = prompted = {...deferred, controller:new AbortController()};
+        try {
+          await answerPrompt(text,target);
+          return {text:turn.text || "Check the workout for the result."};
+        } finally {
+          if (prompted === target) {
+            clearPrompt();
+            if (ownsPanel() && !scope.deferredPrompt && validPromptTarget(deferred)) scope.deferredPrompt = deferred;
+          }
+          scope.localTurn = null;
+          token.refreshFeedback?.();
+        }
+      };
       release.command = async (text, signal) => {
         if (RWGuided.parse(text).type === "question") return null;
         if (session !== scope || scope.conversation !== token || signal.aborted) return {text:"The workout changed."};
@@ -139,11 +163,14 @@ window.RWGuidedSession = (() => {
         if (session === scope && request === controller && !controller.signal.aborted) status(text + " (Audio unavailable.)");
       }
     }
-    function currentPrompt(target = prompted) {
+    function validPromptTarget(target) {
       const workout = state().ACTIVE;
-      return available() && target && prompted === target && workout === target.workout &&
+      return target && workout === target.workout &&
         (!target.exercise || (workout.exercises.includes(target.exercise) && !target.exercise.skipped)) &&
         (!target.set || target.exercise.sets.includes(target.set)) && target.valid();
+    }
+    function currentPrompt(target = prompted) {
+      return available() && prompted === target && validPromptTarget(target);
     }
     function clearPrompt() {
       if (!prompted) return;
@@ -183,6 +210,7 @@ window.RWGuidedSession = (() => {
       if (!enabled() || session.quiet || document.hidden || !options.valid() || options.exercise?.skipped) return false;
       if (session.conversation) {
         session.deferredPrompt = {...options, workout:state().ACTIVE};
+        session.conversation.refreshFeedback?.();
         return false;
       }
       clearPrompt();
@@ -290,6 +318,7 @@ window.RWGuidedSession = (() => {
       if (!enabled() || session.quiet) return;
       if (session.conversation) {
         if (rest) session.restCueDue = true;
+        session.conversation.refreshFeedback?.();
         return;
       }
       if (rest && prompted?.type === "effort") clearPrompt();
@@ -544,10 +573,12 @@ window.RWGuidedSession = (() => {
       if (command.type === "mute_coach_mic") { setMicMuted(true); return; }
       if (command.type === "pause_coach" || command.type === "resume_coach") {
         clearPrompt();
+        delete session.deferredPrompt;
         session.pending = null;
         session.question?.abort();
         silence();
         session.quiet = state().S.settings.guideQuiet = command.type === "pause_coach";
+        session.conversation?.refreshFeedback?.();
         void saveState();
         render();
         return reply(session.quiet ? "Coach is quiet. Ask me to resume coaching when you’re ready." : "Coach is ready.",true);
@@ -696,7 +727,12 @@ window.RWGuidedSession = (() => {
         toast("Saved guided load removed from future workouts.");
       }
     }
-    return {open, stop, setMicMuted, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate:clearPrompt, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
+    function clearHeartRate() {
+      clearPrompt();
+      if (session?.deferredPrompt?.type === "heartRate") delete session.deferredPrompt;
+      session?.conversation?.refreshFeedback?.();
+    }
+    return {open, stop, setMicMuted, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
   }
   return {install};
 })();

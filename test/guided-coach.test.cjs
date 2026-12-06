@@ -173,6 +173,23 @@ test("cardio prompts play before dictation and a reading only updates the prompt
   receive({detail:{id:messages.at(-1).id, text:"skip"}});
   assert.equal(second.hr, undefined);
   assert.equal(writes, 1);
+  const panel = guide.holdConversation();
+  await guide.askHeartRate(exercise,second,() => true);
+  const expiredFeedback = panel.feedback();
+  guide.clearHeartRate();
+  await guide.askHeartRate(exercise,second,() => true);
+  const activeFeedback = panel.feedback();
+  assert.notEqual(activeFeedback.key,expiredFeedback.key);
+  const signal = new AbortController().signal;
+  assert.match((await panel.answerFeedback(expiredFeedback.key,"165",signal)).text,/expired/);
+  assert.equal(second.hr,undefined);
+  assert.match((await panel.answerFeedback(activeFeedback.key,"a guess",signal)).text,/heart rate as a number/);
+  assert.equal(panel.feedback().key,activeFeedback.key);
+  assert.match((await panel.answerFeedback(activeFeedback.key,"151 bpm",signal)).text,/Saved 151 bpm/);
+  assert.equal(second.hr,"151");
+  assert.equal(panel.feedback(),null);
+  assert.equal(writes,2);
+  panel();
 });
 
 test("exercise feedback interprets an early cardio stop and motivation names the current exercise", () => {

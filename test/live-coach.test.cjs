@@ -222,3 +222,40 @@ test("shared Coach routes recognized native check-ins locally before considering
   assert.deepEqual(received,["log six","Why rest?"]);
   assert.equal(nodes.get("#liveCoachStatus").textContent,"Rest between hard sets.");
 });
+
+test("a spoken feedback answer stays on device and keeps the prompt captured at the start of dictation", async () => {
+  const nodes = new Map(), listeners = new Map(), native = [], spoken = [];
+  const key = {};
+  let target = {key,kind:"heartRate",name:"Bike",question:"What was your average heart rate?"};
+  let refresh;
+  const dialog = {isConnected:true,querySelector(id) {
+    if (!nodes.has(id)) nodes.set(id,{pause(){},setAttribute(){}});
+    return nodes.get(id);
+  }};
+  const window = {addEventListener:(event,handler)=>listeners.set(event,handler),
+    SpeechSynthesisUtterance:class { constructor(text) { this.text = text; } },
+    speechSynthesis:{speak(cue) { spoken.push(cue.text); }, cancel() {}},
+  };
+  const document = {body:{},hidden:false,addEventListener(){}};
+  runInNewContext(readFileSync(require.resolve("../public/live-coach.js"),"utf8"),{
+    window, document, navigator:{}, AbortController, setTimeout, clearTimeout, MutationObserver:class{observe(){}},
+    fetch:() => assert.fail("Feedback audio must stay on device"),
+  });
+  window.RWLiveCoach.open({sheet:()=>dialog,onDeviceCheckIn:true,replyAudioAvailable:true,
+    commandTurn:async () => assert.fail("Feedback should not run as a workout command"),
+    speechTurn:async () => assert.fail("Feedback should not reach the cloud"),
+    native:message=>native.push(message),feedback:{
+      get:()=>target,observe:listener=>{ refresh = listener; },
+      answer:async (received,text)=>{
+        assert.equal(text,"151");
+        return {text:received === key ? "That check-in expired." : "Wrong prompt"};
+      },
+    }});
+  const button = nodes.get("#liveCoachFeedbackSpeak");
+  button.onclick();
+  target = {...target,key:{}};
+  refresh();
+  await listeners.get("rw-guided-result")({detail:{id:native.at(-1).id,text:"151"}});
+  assert.equal(nodes.get("#liveCoachStatus").textContent,"That check-in expired.");
+  assert.deepEqual(spoken,["That check-in expired."]);
+});
