@@ -1,0 +1,95 @@
+import asyncio
+from base64 import b64decode
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from playwright.async_api import async_playwright
+
+
+async def main():
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, accept_downloads=True)
+        p = await ctx.new_page()
+        errors = []
+        p.on("pageerror", lambda error: errors.append(str(error)))
+        base = "http://localhost:3123/"
+
+        await p.goto(base + "#build")
+        await p.locator("[data-premium=buildRules]").click()
+        await p.get_by_text("Save and activate this program").wait_for()
+        await p.locator("[data-premium=applyPlan]").click()
+        await p.get_by_text("Check balance", exact=True).click()
+        await p.get_by_text("Primary muscles").wait_for()
+        await p.goto(base + "#review")
+        await p.get_by_text("Not enough comparable evidence").wait_for()
+        await p.goto(base + "#plan")
+        await p.get_by_role("link", name="Edit", exact=True).first.click()
+        await p.locator("[data-premium=saveBlock]").click()
+        await p.locator("#rwBlockName").fill("Test block")
+        await p.locator("[data-premium=commitBlock]").click()
+        await p.locator("[data-premium=insertBlock]").click()
+        await p.get_by_text("Test block", exact=True).wait_for()
+        await p.locator("[data-premium=useBlock]").click()
+        await p.locator("[data-premium=editBalance]").click()
+        await p.get_by_text("Balance with your unsaved edits").wait_for()
+        print("PASS offline plan builder, program review, reusable block and balance preview")
+
+        photo = b64decode(await p.evaluate("""() => {
+          const c = document.createElement('canvas'); c.width = c.height = 64;
+          const x = c.getContext('2d'); x.fillStyle = '#4b535e'; x.fillRect(0, 0, 64, 64);
+          return c.toDataURL('image/png').split(',')[1];
+        }"""))
+        await p.goto(base + "#photos")
+        for date in ["2025-11-01", "2025-11-08"]:
+            await p.locator("#ppDate").fill(date)
+            await p.locator("#ppFile").set_input_files({"name": "example.png", "mimeType": "image/png", "buffer": photo})
+            await p.get_by_text(f"Front · {date}", exact=True).wait_for()
+        await p.evaluate("navigator.serviceWorker.ready")
+        await ctx.set_offline(True)
+        await p.reload()
+        await p.get_by_text("Front · 2025-11-08", exact=True).wait_for()
+        await p.locator("#ppBefore").select_option(index=2)
+        await p.locator("#ppAfter").select_option(index=1)
+        await p.get_by_text("7 days apart", exact=False).wait_for()
+        await p.locator("[data-premium=exportPhotos]").click()
+        await p.locator("#ppArchivePassword").fill("temporary-test-password")
+        with TemporaryDirectory() as tmp:
+            async with p.expect_download() as dl:
+                await p.locator("#ppArchiveGo").click()
+            archive = Path(tmp, "photos.json")
+            await (await dl.value).save_as(archive)
+            for _ in range(2):
+                await p.locator("[data-premium=deletePhoto]").first.click()
+                await p.locator("[data-premium=confirmPhotoDelete]").click()
+            await p.get_by_text("Your first photo will appear here.").wait_for()
+            await p.locator("#ppRestore").set_input_files(str(archive))
+            await p.locator("#ppArchivePassword").fill("temporary-test-password")
+            await p.locator("#ppArchiveGo").click()
+            await p.get_by_text("Front · 2025-11-01", exact=True).wait_for()
+            await p.get_by_text("Front · 2025-11-08", exact=True).wait_for()
+        await ctx.set_offline(False)
+        print("PASS local photo capture upload, offline reload, comparison, encrypted export, delete and restore")
+
+        await p.goto(base + "#fuel")
+        await p.locator("[data-premium=barcode]").click()
+        await p.route("**/api/barcode/*", lambda route: route.fulfill(json={
+            "name": "Test food", "serving": "50 g",
+            "nutrition": {"cal": 108, "protein": 5, "carbs": 10, "fat": 3}
+        }))
+        await p.locator("#rwBarcodeCode").fill("3017620422003")
+        await p.locator("#rwBarcodeLookup").click()
+        await p.locator("#rwBarcodeLog").wait_for()
+        assert await p.locator("#rwBarcode_cal").input_value() == "54"
+        await p.locator("#rwBarcodeLog").click()
+        await p.get_by_text("Test food (50 g)", exact=True).wait_for()
+        await p.locator("[data-premium=savedMeals]").click()
+        await p.locator("#rwMealName").fill("Lunch")
+        await p.locator("[data-premium=saveMeal]").click()
+        await p.locator("[data-premium=logSavedMeal]").click()
+        assert await p.get_by_text("Test food (50 g)", exact=True).count() == 2
+        print("PASS barcode nutrition scaling and reusable meals")
+        assert not errors, errors
+        await browser.close()
+
+
+asyncio.run(main())

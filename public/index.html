@@ -82,6 +82,7 @@ h3{font-size:21px;font-weight:600}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;box-shadow:var(--shadow)}
 .stack{display:grid;gap:14px}.stack>.tag,.card>.tag{justify-self:start;width:max-content}
 .card+.hero,.hero+.card{margin-top:14px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row.between{justify-content:space-between}
+.rw-photo-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}.rw-photo-pair figure{margin:0;min-width:0}.rw-photo-pair img{width:100%;height:clamp(160px,47vw,370px);object-fit:contain;background:var(--card2);border-radius:10px}.rw-photo-pair figcaption{font-size:.875rem;color:var(--mute)}.rw-photo-thumb{width:52px;height:64px;object-fit:cover;border-radius:8px}.rw-photo-entry .btn{min-height:40px;padding-inline:10px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--card2);font-weight:600;cursor:pointer;text-decoration:none;color:var(--ink)}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
@@ -226,6 +227,7 @@ details>summary{cursor:pointer}
 <script src="data.js"></script>
 <script src="program.js"></script>
 <script src="guides.js"></script>
+<script src="premium.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

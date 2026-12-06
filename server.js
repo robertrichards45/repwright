@@ -4,12 +4,14 @@ const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual } = require("node:crypto");
 const { selectProvider, requestCompletion, ProviderError } = require("./ai-provider");
+const { lookup, barcodeValid } = require("./barcode");
 
 const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
 const PUB = path.join(__dirname, "public");
 const MP = path.join(__dirname, "node_modules", "@mediapipe", "tasks-vision");
+const ZX = path.join(__dirname, "node_modules", "@zxing", "browser", "umd", "zxing-browser.min.js");
 const CACHE = path.join(__dirname, ".cache");
 const POSE_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task";
 const POSE_FILE = path.join(CACHE, "pose_landmarker_lite.task");
@@ -100,6 +102,17 @@ http.createServer(async (req, res) => {
       ok:true, ai:!!(PROVIDER && PASS), passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
       provider:PASS ? PROVIDER?.name || null : null
     }, undefined, {"Cache-Control":"no-store"});
+    if (p.startsWith("/api/barcode/") && req.method === "GET") {
+      const code = p.slice("/api/barcode/".length);
+      if (!barcodeValid(code)) return send(res, 400, {error:"Enter a valid UPC, EAN or GTIN barcode."});
+      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      if (limited("barcode:" + ip)) return send(res, 429, {error:"Too many barcode lookups. Try again in a minute."});
+      try {
+        const product = await lookup(code);
+        if (!product) return send(res, 404, {error:"No usable nutrition entry was found. You can log it manually."});
+        return send(res, 200, product);
+      } catch { return send(res, 502, {error:"The food database is unavailable. Enter the label values manually."}); }
+    }
     if (p === "/api/ai" && req.method === "POST") {
       if (!PROVIDER || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -120,6 +133,7 @@ http.createServer(async (req, res) => {
       if (!fs.existsSync(POSE_FILE)) await ensurePoseModel();
       return serveFile(res, POSE_FILE, "public, max-age=2592000");
     }
+    if (p === "/vendor/barcode-0.2.1.js") return serveFile(res, ZX, "public, max-age=2592000, immutable");
     if (p.startsWith("/vendor/mediapipe/")) {
       const f = path.normalize(path.join(MP, p.slice("/vendor/mediapipe/".length)));
       if (!f.startsWith(MP + path.sep)) return send(res, 403, "Forbidden", "text/plain");

@@ -101,6 +101,18 @@ const blobToB64 = b => new Promise((res, rej) => { const fr = new FileReader(); 
 
 /* ================= programs ================= */
 const prog = () => PROGS[S.activeProgramId] || null;
+function activateProgram(id, startDate = null) {
+  S.programDates ||= {};
+  if (S.activeProgramId) S.programDates[S.activeProgramId] = S.startDate;
+  S.activeProgramId = id;
+  S.startDate = startDate || S.programDates[id] || ymd(mondayOf(new Date()));
+}
+function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog()) {
+  const f = p?.preferences;
+  return f ? {...S.profile, goals:[f.goal], experience:f.experience, sessionMin:Number(f.minutes),
+    daysPerWeek:Number(f.days), equipment:f.gear, limits:f.limits, noBodyweight:f.noBodyweight,
+    avoid:f.avoid || "", limitNotes:""} : S.profile;
+}
 function curWeek(p = prog()) { if (!p) return 1; const days = Math.floor((new Date() - parseYmd(S.startDate)) / 864e5); return Math.max(1, Math.min(p.weeksTotal || 12, Math.floor(days / 7) + 1)); }
 const blockFor = (p, wk) => p.blocks.find(b => b.weeks.includes(wk)) || p.blocks[p.blocks.length - 1];
 const dayFor = (p, wk, dow) => { const b = blockFor(p, wk); return b && b.days.find(d => d.dow === dow); };
@@ -163,7 +175,7 @@ function toast(t, undoFn) {
 }
 function sheet(html) { closeSheet(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; bg.addEventListener("click", e => { if (e.target === bg) closeSheet(); }); document.body.appendChild(bg); const f = bg.querySelector("button,input,select,textarea"); if (f && f.tagName !== "BUTTON") f.focus(); return bg; }
 function closeSheet() { const s = $("#sheet"); if (s) s.remove(); }
-function riskFor(x, prof = S.profile) {
+function riskFor(x, prof = trainingProfile()) {
   const L = prof.limits || []; let r = "ok";
   const bump = v => { if (v === "bad" || (v === "warn" && r === "ok")) r = v; };
   if (L.includes("spine")) { if (x.r >= 3 || /F/.test(x.f)) bump("bad"); else if (x.r === 2 || /X|I/.test(x.f)) bump("warn"); }
@@ -173,9 +185,10 @@ function riskFor(x, prof = S.profile) {
   if (L.includes("impact") && /I/.test(x.f)) bump("bad");
   return r;
 }
-function allowed(x, prof = S.profile, strict = true) {
+function allowed(x, prof = trainingProfile(), strict = true) {
   if (!hasEquip(x.e, prof.equipment || [])) return false;
   if (prof.noBodyweight && /B/.test(x.f) && !["cardio","mobility"].includes(x.p)) return false;
+  if (String(prof.avoid || "").toLowerCase().split(",").some(term => term.trim() && x.n.toLowerCase().includes(term.trim()))) return false;
   const r = riskFor(x, prof); return strict ? r === "ok" : r !== "bad";
 }
 // Tags describe the user's own avoidance rules, never a safety guarantee.
@@ -211,7 +224,7 @@ const routeArg = () => decodeURIComponent((location.hash || "").split("/").slice
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); }
 let lastRoute = null;
 function render() {
-  const r = route(); const tabMap = {pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", plan:"train", edit:"train", camera:"train", tools:"train"};
+  const r = route(); const tabMap = {pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
@@ -273,12 +286,13 @@ VIEWS.import = () => {
 let planWeek = null;
 VIEWS.plan = () => {
   const p = prog();
-  if (!p) return `<h1>Plan</h1><div class="card empty">No program yet.<br><br><a class="btn pri" href="#import">Import My Program</a></div>`;
+  if (!p) return `<h1>Plan</h1><div class="card empty">No program yet.<br><br><div class="row"><a class="btn pri" href="#import">Import My Program</a><a class="btn" href="#build">Build a program</a></div></div>`;
   const wk = planWeek || curWeek(); const b = blockFor(p, wk);
   return `<div class="stack">
   <div><span class="tag">${esc(p.source || "Program")}</span><h1 style="margin-top:8px">${esc(p.name)}</h1><p class="mute" style="margin:6px 0 0">${esc(p.desc || "")}</p></div>
   <div class="seg" role="tablist" aria-label="Week">${Array.from({length:p.weeksTotal}, (_, i) => i + 1).map(w => `<button role="tab" aria-selected="${w === wk}" class="${w === wk ? "on" : ""}" data-act="planWeek" data-wk="${w}">Wk ${w}${w === curWeek() ? " •" : ""}</button>`).join("")}</div>
   <div class="card"><h3>${esc(b.name)}</h3><p class="mute small" style="margin:.4em 0 0">${esc(b.note || "")}</p></div>
+  <div class="row"><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#review">Program review</a><a class="btn sm" href="#build">Build a program</a></div>
   ${b.days.slice().sort((a, c) => ((a.dow + 6) % 7) - ((c.dow + 6) % 7)).map(d => `<div class="card">
     <div class="row between"><div><span class="tag">${DOWL[d.dow]}</span><h3 style="margin-top:6px">${esc(d.name)}</h3><span class="small mute">about ${estMinutes(d)} min incl. rest</span></div>
     <div class="row"><a class="btn sm" href="#edit/${b.weeks[0]}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
@@ -295,14 +309,14 @@ VIEWS.edit = () => {
   const p = prog(); if (!p) return VIEWS.plan();
   const [wk, dow] = routeArg().split(":").map(Number); const b = blockFor(p, wk); const d = b.days.find(x => x.dow === dow);
   if (!d) return `<div class="card empty">That day isn't in the plan.</div>`;
-  if (!editBuf || editBuf.key !== routeArg()) editBuf = {key:routeArg(), day:JSON.parse(JSON.stringify(d))};
+  if (!editBuf || editBuf.key !== routeArg() || editBuf.programId !== p.id) editBuf = {key:routeArg(), programId:p.id, day:JSON.parse(JSON.stringify(d))};
   const D = editBuf.day;
   return `<div class="stack"><div><span class="tag">${esc(b.name)}</span><h1 style="margin-top:8px">Edit ${esc(d.name)}</h1><p class="small mute">Changes apply to this phase. The original plan and every earlier version stay in Edit history.</p></div>
   <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
     <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(it.sets)}"></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
     <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label></div>`).join("")}
-  <button class="btn block" data-act="edAdd">${ic("plus",18)} Add exercise</button>
+  <div class="row"><button class="btn" data-act="edAdd">${ic("plus",18)} Add exercise</button><button class="btn" data-premium="saveBlock">Save a workout block</button><button class="btn" data-premium="insertBlock">Insert a workout block</button><button class="btn" data-premium="editBalance">Preview balance</button></div>
   <div class="row sticky-actions"><button class="btn pri" data-act="edSave">Save changes</button><button class="btn" data-act="edDup">Duplicate this day</button><a class="btn ghost" href="#plan" data-act="edCancel">Cancel</a></div></div>`;
 };
 VIEWS.revisions = () => {
@@ -478,6 +492,7 @@ VIEWS.progress = () => {
   const lifted = [...new Set(SESS.flatMap(s => s.exercises.filter(e => e.kind === "strength" && !e.skipped).map(e => e.exId)))];
   if (!progEx || !lifted.includes(progEx)) progEx = lifted[0] || null;
   return `<div class="stack"><div class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></div>
+  <div class="row"><a class="btn sm" href="#photos">Progress photos</a><a class="btn sm" href="#review">Program review</a></div>
   <div class="grid2"><a class="card qa2" href="#verdict">${ic("spark",26)}<b>Am I making progress?</b><span class="small mute">A direct verdict with the evidence</span></a><a class="card qa2" href="#checkin">${ic("progress",26)}<b>Weekly check-in</b><span class="small mute">Planned vs done, next steps</span></a></div>
   <div class="card"><div class="row between"><button class="btn sm" data-act="calNav" data-d="-1" aria-label="Previous month">‹</button><h3>${m.toLocaleDateString(undefined, {month:"long", year:"numeric"})}</h3><button class="btn sm" data-act="calNav" data-d="1" aria-label="Next month">›</button></div>
   <div class="cal" role="grid">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === ymd() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
@@ -586,7 +601,7 @@ VIEWS.verdict = () => {
   ${dn.length ? `<p style="margin:8px 0 0;color:var(--warn)"><b>Moved the wrong way</b></p>${dn.map(r => `<div class="small">• ${line(r)}</div>`).join("")}` : ""}
   ${res.some(r => r.st === "ins") ? `<p class="small mute" style="margin:8px 0 0">Not enough comparable data yet: ${res.filter(r => r.st === "ins").map(r => esc(exOf(r.id).n)).join(", ")}.</p>` : ""}
   ${cons !== null ? `<p class="small mute" style="margin:8px 0 0">Consistency: ${doneN} of ${plannedN} planned lifting sessions (${cons}%).</p>` : ""}</div>
-  <div class="card"><span class="small mute">Visible change (photos)</span><h3 class="verdict mute">Insufficient evidence</h3><p class="small" style="margin:6px 0 0">There are no comparable progress photos yet, so I can't say whether anything looks different. The private photo journal is coming in a later update.</p>
+  <div class="card"><span class="small mute">Visible change (photos)</span><h3 class="verdict mute">Review your selected photos</h3><p class="small" style="margin:6px 0 0">Training results do not establish visible change. Review two matching views separately in your private journal.</p><p><a class="btn sm" href="#photos">Compare progress photos</a></p>
   ${S.settings.bodyOn ? `<p class="small" style="margin:8px 0 0">${waistOK ? `Waist: ${bodyPts[0].waist} in (${esc(fmtDate(parseYmd(bodyPts[0].date)))}) → ${bodyPts[bodyPts.length - 1].waist} in (${esc(fmtDate(parseYmd(bodyPts[bodyPts.length - 1].date)))}).` : `Waist measurements: not enough data (need 2 entries at least 2 weeks apart).`}</p>` : ""}</div>
   <div class="card ai"><b>Next step</b><p style="margin:6px 0 0">${esc(step)}</p></div>
   <p class="small mute">Estimated 1RM is calculated from reps and weight (Epley formula). It's for comparison only, not a tested max.</p></div>`;
@@ -686,7 +701,7 @@ VIEWS.tools.after = () => {
 };
 
 /* ================= SETTINGS / MORE / CONNECT / FUEL / COACH ================= */
-VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["plan","Program & routines"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fuel","Nutrition (beta)"],["coach","AI coach (beta)"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
+VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["plan","Program & routines"],["build","Build a program"],["review","Program review"],["photos","Private progress photos"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fuel","Nutrition"],["coach","AI coach"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
   <p class="small mute">Repwright gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><h1>Settings</h1>
@@ -711,8 +726,9 @@ async function restoreBackup(d) {
 }
 VIEWS.about = () => `<div class="stack"><h1>This release</h1>
   <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV/JSON/Strong export</li><li>Strong CSV & share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
-  <div class="card"><h3>Beta (needs your API key on the server)</h3><ul class="small"><li>AI coach chat, meal photo/description estimates</li></ul></div>
-  <div class="card"><h3>Not yet available</h3><ul class="small"><li>AI program adaptation with accept/undo, recovery check-ins</li><li>Cross-device sync & accounts</li><li>Apple Health, Lose It! live sync, Alice integration (needs Alice's import format)</li><li>Barcode scanning, saved meals</li><li>Notebook, travel pause, trainer share, progress photos, balance preview, building blocks, watch/lock-screen controls</li><li>Demo videos</li></ul></div></div>`;
+  <div class="card"><h3>Planning and nutrition</h3><ul class="small"><li>Offline program designer, weekly balance preview, program reviews and reusable workout blocks</li><li>Private progress photo journal with encrypted backup and optional visual review</li><li>Barcode photo scanning and lookup, saved meals, manual logging and Lose It! CSV import</li><li>Notebook, return week after a pause, trainer export and session-adjustment previews</li></ul></div>
+  <div class="card"><h3>AI features</h3><ul class="small"><li>Optional coaching, plan generation, session adjustments, meal estimates and visual progress comparisons</li></ul></div>
+  <div class="card"><h3>Not yet available</h3><ul class="small"><li>Cross-device sync and accounts</li><li>Apple Health, watch controls, and live sync with Strong, Lose It! or Alice</li><li>Exercise demo videos and camera coaching for additional movements</li></ul></div></div>`;
 VIEWS.body = () => S.settings.bodyOn ? `<div class="stack"><h1>Body</h1><div class="card stack"><div class="grid2">${[["weight","Weight (lb)"],["waist","Waist (in)"],["arm","Arm, flexed (in)"],["chest","Chest (in)"]].map(([k, l]) => `<label class="f">${l}<input type="text" inputmode="decimal" id="b_${k}"></label>`).join("")}</div><button class="btn pri" data-act="logBody">Save today</button></div>
   <div class="card"><h3>Weight</h3><div class="fig" id="wFig"></div></div><div class="card"><h3>Waist</h3><div class="fig" id="waFig"></div></div>
   <div class="card list">${S.body.map((b, i) => `<div class="li"><span class="grow"><b>${esc(fmtDate(parseYmd(b.date)))}</b><span class="small mute">${["weight","waist","arm","chest"].filter(k => b[k]).map(k => `${k} ${b[k]}`).join(" · ")}</span></span><button class="btn sm ghost" data-act="delBody" data-i="${i}" aria-label="Delete">✕</button></div>`).join("") || `<div class="empty">No measurements yet.</div>`}</div></div>` : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
@@ -797,7 +813,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   return `<div class="stack"><div class="row between"><h1>Nutrition <span class="tag">Beta</span></h1><div class="row"><button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button><span class="num" style="font-size:20px">${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</span><button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button></div></div>
   <div class="card grid2"><div class="kpi"><span class="v">${Math.round(tot.cal)}<span class="small mute"> / ${t.cal}</span></span><span class="l">Calories${t.est ? " (target is a placeholder — add age/height/weight in Profile)" : ""}</span><div class="bar"><i style="width:${Math.min(100, tot.cal / t.cal * 100)}%"></i></div></div><div class="kpi"><span class="v">${Math.round(tot.protein)}<span class="small mute"> / ${t.protein} g</span></span><span class="l">Protein</span><div class="bar"><i style="width:${Math.min(100, tot.protein / t.protein * 100)}%;background:var(--ok)"></i></div></div></div>
   <div class="card stack"><b>Add food</b><div class="row" style="flex-wrap:nowrap"><input type="text" id="mealText" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
-  <div class="row"><label class="btn" style="cursor:pointer">${ic("camera",18)} Meal photo<input type="file" accept="image/*" id="mealPhoto" hidden></label><button class="btn" data-act="manualFood">Manual entry</button></div>
+  <div class="row"><label class="btn" style="cursor:pointer">${ic("camera",18)} Meal photo<input type="file" accept="image/*" id="mealPhoto" hidden></label><button class="btn" data-act="manualFood">Manual entry</button><button class="btn" data-premium="barcode">Scan barcode</button><button class="btn" data-premium="savedMeals">Saved meals</button></div>
   <p class="small mute" style="margin:0">Photo and description estimates use AI with your consent. The photo goes to ${providerLabel()} for this estimate and Repwright does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
   <div id="foodAI"></div>
   <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${Math.round(f.protein || 0)}P · ${Math.round(f.carbs || 0)}C · ${Math.round(f.fat || 0)}F · ${esc(f.src || "")}</span></span><span class="num" style="font-size:20px">${Math.round(f.cal || 0)}</span><button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
@@ -846,7 +862,7 @@ VIEWS.camera.after = async () => {
 const COMPOUND = new Set(["squat","legpress","lunge","hinge","glute","hpush","ipush","vpush","hpull","vpull","carry"]);
 const roleOf = e => e.role || (e.kind === "cardio" ? "cardio" : COMPOUND.has(exOf(e.exId).p) ? "acc" : "iso");
 const EQUIP_PROFILES0 = {home:null, gym:["bb","rk","bn","db","cb","lp","mc","sm","kb","bd","pb","dp","ez","tb","lm","bk","el","tm","st"], travel:["db","bd","bk","tm","el"]};
-function equipFor(profile) { const ps = S.equipProfiles || {}; if (profile === "home" || !profile) return S.profile.equipment || []; return ps[profile] || EQUIP_PROFILES0[profile] || []; }
+function equipFor(profile) { const ps = S.equipProfiles || {}; if (profile === "home" || !profile) return trainingProfile().equipment || []; return ps[profile] || EQUIP_PROFILES0[profile] || []; }
 function sessionMinutes(exs) { return Math.round(exs.filter(e => !e.skipped).reduce((a, e) => a + e.sets.filter(z => !z.done).length * (0.75 + ((e.target && e.target.rest) || S.settings.restDefault) / 60), 0) + exs.filter(e => !e.skipped).reduce((a, e) => a + e.sets.filter(z => z.done).length * 0, 0)); }
 const started = e => e.sets.some(z => z.done);
 function cloneEx(exs) { return JSON.parse(JSON.stringify(exs)); }
@@ -854,8 +870,7 @@ function cloneEx(exs) { return JSON.parse(JSON.stringify(exs)); }
 function validateSwap(toId, eq, exs, fromUid) {
   const x = EXI.get(toId); if (!x) return "not in the exercise library";
   if (!hasEquip(x.e, eq)) return "needs equipment you don't have here";
-  if (riskFor(x) !== "ok") return "conflicts with your avoidance rules";
-  if (S.profile.noBodyweight && /B/.test(x.f) && !["cardio","mobility"].includes(x.p)) return "is a bodyweight exercise (you've excluded those)";
+  if (!allowed(x, {...trainingProfile(), equipment:eq})) return "conflicts with your avoidance rules";
   if (exs.some(e => e.exId === toId && e.uid !== fromUid && !e.skipped)) return "is already in today's session";
   return null;
 }
@@ -881,7 +896,7 @@ function proposeShort(mins) {
   return {title:`Fit today into ${mins} minutes`, after:exs, diff, explain:`Kept ${main ? main.name + " (your main lift, which drives the goal of this session) and " : ""}the most important support work. Cardio goes first, then sets on small isolation exercises. Estimated time now about ${sessionMinutes(exs)} min including rest${sessionMinutes(exs) > mins ? " — still over, but cutting more would drop the main lift" : ""}.`};
 }
 function proposeEquip(missing, label) {
-  const exs = cloneEx(ACTIVE.exercises); const eq = (label === "travel" ? equipFor("travel") : (S.profile.equipment || []).filter(k => !missing.includes(k))); const diff = [];
+  const exs = cloneEx(ACTIVE.exercises); const eq = (label === "travel" ? equipFor("travel") : equipFor("home").filter(k => !missing.includes(k))); const diff = [];
   for (const e of exs) {
     if (e.skipped || started(e)) continue; const x = exOf(e.exId);
     if (hasEquip(x.e, eq)) continue;
@@ -906,7 +921,7 @@ async function acceptProposal(thenEdit) {
   if (thenEdit) toast("Applied — edit anything below; Undo is in the toast");
 }
 async function aiAdjust(request, mins) {
-  const P0 = ACTIVE; const eq = S.activeEquip ? equipFor(S.activeEquip) : (S.profile.equipment || []);
+  const P0 = ACTIVE; const eq = equipFor(S.activeEquip || "home");
   const allowedNames = EX.filter(x => !validateSwap(x.id, eq, [], null)).map(x => x.n);
   const cur = P0.exercises.map(e => ({name:e.name, sets:e.sets.length, done:e.sets.filter(z => z.done).length, target:e.target ? `${e.target.sets}x${e.target.reps}` : "", main:e.role === "main", skipped:!!e.skipped}));
   const body = {task:"json", system:"You adapt one training session. You never diagnose, never claim an exercise is safe for a condition, and only use the exercise names provided.", prompt:`User request: "${String(request).replace(/"/g, "'")}". ${mins ? `Time limit: ${mins} minutes including rest.` : ""}
@@ -933,7 +948,7 @@ function adjustSheet() {
   const m = sessionMinutes(ACTIVE.exercises);
   sheet(`<h3>Adjust today</h3><p class="small mute">Changes apply to today only and you'll see exactly what changes before anything happens. Currently about ${m} min left including rest.</p>
   <div class="card stack" style="gap:8px"><b>Short on time</b><div class="row" style="flex-wrap:nowrap"><select id="adjMin">${[15,20,25,30,40,45,60].map(x => `<option ${x === 25 ? "selected" : ""}>${x}</option>`).join("")}</select><span>minutes</span><button class="btn pri" data-act="adjShort">Fit it</button></div></div>
-  <div class="card stack" style="gap:8px"><b>Equipment taken or missing</b><div class="checks">${(S.profile.equipment || []).filter(k => !["bw"].includes(k)).map(k => `<label><input type="checkbox" data-miss="${k}"> ${esc(RW.EQUIP[k])}</label>`).join("")}</div><button class="btn" data-act="adjEquip">Swap around it</button></div>
+  <div class="card stack" style="gap:8px"><b>Equipment taken or missing</b><div class="checks">${equipFor("home").filter(k => k !== "bw").map(k => `<label><input type="checkbox" data-miss="${k}"> ${esc(RW.EQUIP[k])}</label>`).join("")}</div><button class="btn" data-act="adjEquip">Swap around it</button></div>
   <div class="card stack" style="gap:8px"><b>Hotel / travel version</b><p class="small mute" style="margin:0">Uses your travel equipment: ${equipFor("travel").map(k => esc(RW.EQUIP[k])).join(", ")}.</p><button class="btn" data-act="adjTravel">Build travel version</button></div>
   ${aiReady() ? `<div class="card ai stack" style="gap:8px"><b>Ask the coach</b><input type="text" id="adjAsk" placeholder="e.g. my lower back is tight, keep it light"><button class="btn" data-act="adjAI">Suggest changes</button><p class="small mute" style="margin:0">AI suggestions are checked against the library, your equipment, your avoidance rules and the time limit before they're shown.</p></div>` : ""}`);
 }
@@ -1010,7 +1025,7 @@ document.addEventListener("click", async e => {
     case "repeat": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startBlank(SESS.find(s => s.id === b.dataset.id)); break;
     case "doImport": { AMBIG.forEach(q => { const r = $(`input[name=amb_${q.k}]:checked`); if (r) impChoices[q.k] = r.value; }); const p = buildMyProgram(impChoices); PROGS[p.id] = p; S.activeProgramId = p.id; S.imported = true; const mon = mondayOf(new Date()); if (impChoices.start === "next") mon.setDate(mon.getDate() + 7); S.startDate = ymd(mon); await saveProgram(p); await saveState(); toast("My Program imported"); go("today"); break; }
     case "planWeek": planWeek = +b.dataset.wk; render(); break;
-    case "saveProgSettings": S.startDate = $("#startDate").value || S.startDate; S.activeProgramId = $("#progSel").value; planWeek = null; await saveState(); toast("Saved"); render(); break;
+    case "saveProgSettings": { const id = $("#progSel").value; const entered = $("#startDate").value; activateProgram(id, id === S.activeProgramId || entered !== S.startDate ? entered : null); planWeek = null; await saveState(); toast("Saved"); render(); break; }
     case "dupProgram": { const p = prog(); const c = JSON.parse(JSON.stringify(p)); c.id = uid(); c.name = p.name + " (copy)"; c.revisions = []; c.original = JSON.parse(JSON.stringify(p.blocks)); PROGS[c.id] = c; await saveProgram(c); toast("Duplicated — choose it under Active program"); render(); break; }
     case "edMove": { const D = editBuf.day, i = +b.dataset.i, j = i + +b.dataset.d; if (j >= 0 && j < D.items.length) [D.items[i], D.items[j]] = [D.items[j], D.items[i]]; render(); break; }
     case "edDel": editBuf.day.items.splice(+b.dataset.i, 1); render(); break;
@@ -1102,6 +1117,13 @@ document.addEventListener("change", async e => {
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; }
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFn(); } });
+
+RWPremium.install({
+  VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
+  sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
+  prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, saveState, saveProgram, saveFood, activateProgram,
+  state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate})
+});
 
 /* ================= boot ================= */
 (async () => {
