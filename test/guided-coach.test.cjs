@@ -161,3 +161,54 @@ test("cardio prompts play before dictation and a reading only updates the prompt
   assert.equal(second.hr, undefined);
   assert.equal(writes, 1);
 });
+
+test("exercise feedback interprets an early cardio stop and motivation names the current exercise", () => {
+  const result = RWGuided.parseFeedback('I stopped four minutes early because it felt too hard.');
+  assert.equal(result.earlyMinutes, 4);
+  assert.equal(result.effort, 'hard');
+  assert.equal(result.stoppedEarly, true);
+  assert.equal(RWGuided.parseFeedback('I stopped at 16 minutes').actualMinutes, 16);
+  assert.match(RWGuided.exerciseEncouragement('intense', 1, {name:'Elliptical',kind:'cardio'}), /Elliptical.*rhythm/);
+  assert.match(RWGuided.exerciseEncouragement('calm', 0, {name:'Bench press',kind:'strength'}), /Bench press.*rep controlled/);
+});
+
+test("guided coach asks for lifting set feedback in rest and for feedback after the full exercise", async () => {
+  const settings = new Map(), listeners = new Map(), prompts = [], messages = [], answers = [];
+  const window = {
+    RW_NATIVE:{guidedCoach:true}, addEventListener:(type, fn) => listeners.set(type, fn),
+    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+    speechSynthesis:{speak(cue) { prompts.push(cue.text); cue.onend(); }},
+  };
+  const document = {hidden:false, addEventListener() {}, querySelector:() => null};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {
+    window, document, RWGuided, AbortController, setTimeout, clearTimeout,
+  });
+  const first = {id:'first',done:true}, second = {id:'second',done:false};
+  const exercise = {name:'Bench press',kind:'strength',sets:[first,second]};
+  const ACTIVE = {id:'workout',exercises:[exercise]}, S = {settings:{}};
+  const restEnd = Date.now() + 60000;
+  const guide = window.RWGuidedSession.install({
+    state:() => ({ACTIVE,S,SERVER:{online:false},restEnd}), currentSet:() => ({e:exercise,si:1}),
+    setNumber:() => 2, sheet:() => ({querySelector(selector) {
+      if (!settings.has(selector)) settings.set(selector,{checked:selector === '#guideEffort'});
+      return settings.get(selector);
+    }}),
+    native:message => messages.push(message), closeSheet() {}, render() {}, saveState() {}, esc:x=>x,
+    saveFeedback:(e,set,text) => { answers.push({e,set,text}); return true; },
+  });
+  guide.open();
+  settings.get('#guideStart').onclick();
+  guide.afterSet(first,exercise);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(prompts.at(-1), /that set feel/);
+  const receive = listeners.get('rw-guided-result');
+  receive({detail:{id:messages.at(-1).id,text:'Too hard but I got all my reps.'}});
+  assert.equal(answers[0].set, first);
+  second.done = true;
+  guide.afterSet(second,exercise);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(prompts.at(-1), /exercise feel overall/);
+  receive({detail:{id:messages.at(-1).id,text:'It felt about right overall.'}});
+  assert.equal(answers[1].set, undefined);
+  assert.equal(answers[1].e, exercise);
+});

@@ -52,6 +52,23 @@
     return Number.isInteger(bpm) && remainder >= 0 && bpm > 0 && bpm <= 300 ? bpm : null;
   }
 
+  function parseFeedback(input) {
+    const note = String(input || "").trim().slice(0,400);
+    const text = note.toLowerCase().replaceAll("’", "'");
+    const stopped = /\b(?:stopp?ed|ended|cut it short|could(?:n't| not) finish|had to stop)\b/.test(text);
+    const pain = /\b(?:pain(?:ful)?|hurt(?:s|ing)?|sharp|dizz(?:y|iness))\b/.test(text.replace(/\b(?:no|without) pain\b/g, ""));
+    let effort = "";
+    if (pain) effort = "pain";
+    else if (/\b(?:too hard|too long|very hard|struggled|exhausted|tough|hard|gassed)\b/.test(text)) effort = "hard";
+    else if (/\b(?:too easy|very easy|easy|lighter)\b/.test(text)) effort = "easy";
+    else if (/\b(?:about right|just right|felt good|manageable|comfortable|fine|good)\b/.test(text)) effort = "right";
+    const minutesEarly = text.match(/\b(\d+(?:\.\d+)?|[a-z]+)\s+minutes? early\b/);
+    const minutesDone = text.match(/\b(?:stopped at|stopped after|did|finished)\s+(\d+(?:\.\d+)?|[a-z]+)\s+minutes?\b(?!\s+early)/);
+    return {note, effort, stoppedEarly:stopped || !!minutesEarly,
+      earlyMinutes:minutesEarly ? Math.max(0,readNumber(minutesEarly[1])) : 0,
+      actualMinutes:minutesDone ? Math.max(0,readNumber(minutesDone[1])) : 0};
+  }
+
   function loadProposal(set, easy, camera) {
     const current = Number(set?.w);
     const reps = Number(set?.r);
@@ -83,6 +100,19 @@
     return lines[index % lines.length];
   }
 
+  function exerciseEncouragement(style, index, exercise) {
+    if (!exercise) return encouragement(style,index);
+    const name = exercise.name;
+    const focus = exercise.kind === "cardio" ? ["keep your effort steady", "find a rhythm you can maintain", "stay with your own pace"]
+      : exercise.kind === "strength" ? ["keep each rep controlled", "set up the same way for each rep", "finish each rep with the same form"]
+      : ["keep the movement controlled", "take your time with the setup", "find a repeatable rhythm"];
+    const cue = focus[index % focus.length];
+    if (style === "intense") return `${name}. Lock in and ${cue}!`;
+    if (style === "gymBro") return `You’ve got this on ${name}. Just ${cue}.`;
+    if (style === "calm") return `Take your time on ${name}, and ${cue}.`;
+    return `Good work on ${name}. Keep going and ${cue}.`;
+  }
+
   const voices = ["marin", "cedar", "coral"];
 
   function preferredVoice(settings) {
@@ -91,7 +121,7 @@
     return "marin";
   }
 
-  const api = {parse, parseHeartRate, loadProposal, cameraEvidence, encouragement, voices, preferredVoice};
+  const api = {parse, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement, voices, preferredVoice};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -2,13 +2,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
+const RWGuided = require('../public/guided-coach');
 
 function logger({fetch} = {}) {
   let now = 1_000_000;
   const saved = new Map();
   const nodes = new Map();
   const clickHandlers = new Map();
-  const prompts = [];
+  const prompts = [], completed = [];
   let sheet;
   const context = vm.createContext({
     Date: class extends Date { static now() { return now; } },
@@ -25,7 +26,7 @@ function logger({fetch} = {}) {
         return nodes.get(selector);
       },
     },
-    setTimeout() {}, clearTimeout() {}, fetch, AbortSignal,
+    setTimeout() {}, clearTimeout() {}, fetch, AbortSignal, RWGuided,
     location:{hash:'#train'}, navigator:{onLine:true},
     RW:{EX_RAW:[], ROBERT_PROFILE:{}, GUIDES:{}},
     RWDB:{
@@ -34,7 +35,7 @@ function logger({fetch} = {}) {
       async all(store) { return [...saved].filter(([key]) => key.startsWith(`${store}/`)).map(([key, value]) => [key.slice(store.length+1), structuredClone(value)]); },
       async del(store, key) { saved.delete(`${store}/${key}`); },
     },
-    RWGuidedSession:{install:() => ({controls:() => '', enabled:() => false, cardioTick() {}, stop() {}, afterSet() {},
+    RWGuidedSession:{install:() => ({controls:() => '', enabled:() => false, cardioTick() {}, stop() {}, afterSet:(set, exercise) => completed.push({set, exercise}),
       askHeartRate:(_exercise, set, valid) => prompts.push({set, valid}),
     })},
     RWPremium:{install() {}},
@@ -43,6 +44,14 @@ function logger({fetch} = {}) {
   vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml,
   shareData(plan, session) { PROGS = { [plan.id]:plan }; S.activeProgramId = plan.id; SESS = [session]; },
   heartRate(bpm, si = 0) { ACTIVE.exercises[0].sets[si].hr = bpm; },
+  steady() {
+    ACTIVE.exercises[0] = {uid:'elliptical', exId:'elliptical', name:'Elliptical', kind:'cardio',
+      target:{sets:1,reps:'20 min',rest:0}, sets:[{id:'steady', t:'n'}]};
+    render();
+  },
+  feedback(note) { return saveExerciseFeedback(ACTIVE,ACTIVE.exercises[0],null,note); },
+  note(note) { ACTIVE.workoutNote = note; },
+  applyPrior(workout, prior) { SESS = prior; applyExerciseFeedback(workout,'lb'); },
   ai({online = true, consent = true} = {}) {
     SERVER = {online, ai:online, checked:true, provider:online ? 'openai' : null};
     S.settings.aiConsent = consent;
@@ -57,7 +66,7 @@ function logger({fetch} = {}) {
   const appTest = context.window.test;
   // The timer runs through the same delegated click handler and renderer as a normal workout.
   return {
-    ...appTest, prompts,
+    ...appTest, prompts, completed,
     advance(seconds) { now += seconds * 1000; appTest.tickFn(); },
     view:() => nodes.get('#view').innerHTML,
     sheet:() => sheet?.innerHTML,
@@ -143,12 +152,15 @@ test('finishing automatically analyzes the saved log once and shows the review i
   }});
   app.setup();
   app.ai();
+  app.note('Kept an even rhythm.');
   await app.click('startIntervals');
   app.advance(180);
   await Promise.all([app.click('finishW'), app.click('finishW')]);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(requests.length, 1);
   assert.match(requests[0].prompt, /"durationSeconds":180/);
+  assert.match(requests[0].prompt, /Kept an even rhythm/);
+  assert.match(requests[0].prompt, /"workoutCountsNewestWeekFirst":\[1,0,0,0\]/);
   assert.match(requests[0].prompt, /"intervalSeconds":\{"work":30,"recovery":60\}/);
   assert.match(app.sheet(), /Coach review/);
   assert.equal(app.session().coachReview.status, 'ready');
@@ -245,4 +257,38 @@ test('explicitly unmarking a cardio set keeps it out of the finished workout', a
   const text = app.sessionText(app.session());
   assert.match(text, /153 bpm avg/);
   assert.doesNotMatch(text, /146 bpm avg/);
+});
+
+test('steady cardio records actual time, requests feedback, and seeds a shorter future session', async () => {
+  const app = logger();
+  app.setup();
+  app.steady();
+  assert.match(app.view(), /Start cardio/);
+  await app.click('startIntervals');
+  app.advance(16 * 60);
+  await app.click('stopIntervals');
+  assert.equal(app.completed[0].exercise.name, 'Elliptical');
+  assert.equal(app.completed[0].set.min, '16.00');
+  assert.ok(app.feedback('I stopped four minutes early because it felt too hard.'));
+  await app.click('finishW');
+  assert.equal(app.session().exercises[0].feedback.effort, 'hard');
+  assert.equal(app.session().exercises[0].sets[0].min, '16');
+  const exercise = {exId:'elliptical', kind:'cardio', target:{sets:1,reps:'20 min',rest:0}, sets:[{w:''}]};
+  app.applyPrior({exercises:[exercise]}, [app.session()]);
+  assert.equal(exercise.target.reps, '16 min');
+});
+
+test('lifting adjustments require repeat evidence for an increase and respect pain feedback', () => {
+  const app = logger();
+  const bench = () => ({exId:'bench', kind:'strength', target:{sets:2,reps:'8'}, sets:[{t:'n', w:''},{t:'n',w:''}]});
+  const past = effort => ({exercises:[{...bench(),feedback:{effort},sets:[{t:'n', done:true, w:'135',u:'lb',r:'8'},{t:'n',done:true,w:'135',u:'lb',r:'8'}]}]});
+  const one = bench(), two = bench(), pain = bench(), hard = bench();
+  app.applyPrior({exercises:[one]}, [past('easy')]);
+  app.applyPrior({exercises:[two]}, [past('easy'),past('right')]);
+  app.applyPrior({exercises:[pain]}, [past('pain'),past('easy')]);
+  app.applyPrior({exercises:[hard]}, [past('hard')]);
+  assert.equal(one.sets[0].w, '');
+  assert.equal(two.sets[0].w, '140');
+  assert.equal(pain.sets[0].w, '');
+  assert.equal(hard.sets[0].w, '130');
 });
