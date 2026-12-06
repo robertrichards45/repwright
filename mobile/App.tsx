@@ -2,7 +2,7 @@
 // Native extras the web can't do reliably: rest-timer notifications when the phone is locked,
 // haptics, keeping the screen awake during a workout, and real file export via the share sheet.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View, ActivityIndicator } from 'react-native';
+import { Pressable, Text, View, ActivityIndicator, Linking } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import * as Haptics from 'expo-haptics';
@@ -110,7 +110,13 @@ export default function App() {
         onError={(e: any) => setFailed(e.nativeEvent.description || 'Network error')}
         onHttpError={(e: any) => { if (e.nativeEvent.statusCode >= 500) setFailed(`Server error ${e.nativeEvent.statusCode}`); }}
         onContentProcessDidTerminate={() => ref.current?.reload()}
-        onShouldStartLoadWithRequest={(req: any) => req.url.startsWith(APP_URL) || req.url.startsWith('about:') || req.url.startsWith('blob:')}
+        onShouldStartLoadWithRequest={(req: any) => {
+          if (req.url === 'https://open.spotify.com/' || req.url === 'https://music.apple.com/') {
+            void Linking.openURL(req.url).catch(() => {});
+            return false;
+          }
+          return req.url.startsWith(APP_URL) || req.url.startsWith('about:') || req.url.startsWith('blob:');
+        }}
       />
       {loading && <View style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0b0d11' } as any}><ActivityIndicator color="#e0392b" size="large" /></View>}
     </View>

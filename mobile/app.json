@@ -2,7 +2,7 @@
   "expo": {
     "name": "Repwright",
     "slug": "repwright",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -10,7 +10,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.robert.repwright",
-      "buildNumber": "2",
+      "buildNumber": "3",
       "infoPlist": {
         "CFBundleDisplayName": "Repwright",
         "NSCameraUsageDescription": "Repwright's camera coach watches your squat set to count reps and measure depth and lowering speed. Analysis runs on your iPhone; nothing is uploaded.",

@@ -42,3 +42,11 @@ Build a Program supports equipment and exclusion filters, schedule selection, of
 Nutrition includes barcode photo reading, Open Food Facts lookup, editable servings in grams, and saved meals.
 
 Known remaining features include cross-device accounts and sync, Apple Health, Apple Watch controls, direct Alice integration, additional camera movements and licensed exercise demonstration videos. These require further implementation or provider/device access. Physical iPhone camera accuracy has not been verified.
+
+## Version 1.2
+
+The routine builder accepts a specific outcome and preferred exercises. AI previews explain the structure and suggest a benchmark. Equipment and movement exclusions still gate all exercise selections. Free-text goals and preferences are shared with the AI provider only when using the AI builder with consent.
+
+Workout Music plays audio files selected from the device. It also opens Spotify or Apple Music, where the user can choose what plays. The iPhone wrapper supports these links in version 1.2 and later.
+
+The original handoff also calls for actionable lock-screen controls, additional exercise demos and camera movements, and a hands-free progress-photo countdown. Current integrations are Strong file import and export, Lose It! CSV import, and calendar file export. Direct Alice, Strong and Lose It! sync remain open.
