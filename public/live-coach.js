@@ -1,11 +1,8 @@
 window.RWLiveCoach = (() => {
-  function open({sheet, closeSheet, context, style, voice, saveVoice, passcode, unavailable}) {
+  function open({sheet, closeSheet, context, style, voice, passcode, unavailable}) {
     const dialog = sheet(`<h3>Live Coach</h3>
       <p>Ask about your workout, form, exercise swaps, or what to do next. You can interrupt the coach by speaking.</p>
       <p class="small mute">Starting a conversation sends your microphone audio and training context to OpenAI. The microphone stays on until you mute it, end the conversation, or leave this screen.</p>
-      <label class="f" id="liveCoachVoiceLabel">Coach voice<select id="liveCoachVoice">
-        <option value="marin">Marin</option><option value="cedar">Cedar</option><option value="coral">Coral</option>
-      </select></label>
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
       <div class="row"><button class="btn pri" id="liveCoachStart">Start conversation</button>
@@ -13,10 +10,6 @@ window.RWLiveCoach = (() => {
         <button class="btn" id="liveCoachMute" aria-pressed="false" hidden>Mute mic</button>
         <button class="btn" id="liveCoachEnd" hidden>End conversation</button>
         <button class="btn ghost" id="liveCoachClose">Close</button></div>`);
-    const voiceLabel = dialog.querySelector("#liveCoachVoiceLabel");
-    const voicePicker = dialog.querySelector("#liveCoachVoice");
-    if (["marin", "cedar", "coral"].includes(voice)) voicePicker.value = voice;
-    voicePicker.onchange = () => saveVoice(voicePicker.value);
     const audio = dialog.querySelector("#liveCoachAudio");
     const status = dialog.querySelector("#liveCoachStatus");
     const start = dialog.querySelector("#liveCoachStart");
@@ -39,7 +32,7 @@ window.RWLiveCoach = (() => {
       }
       audio.pause();
       audio.srcObject = null;
-      start.hidden = voiceLabel.hidden = false;
+      start.hidden = false;
       mute.hidden = end.hidden = sound.hidden = true;
       status.textContent = message;
     }
@@ -58,8 +51,7 @@ window.RWLiveCoach = (() => {
       const current = {abort:new AbortController()};
       call = current;
       current.timeout = setTimeout(() => stop("The voice connection timed out. Try again."), 30000);
-      const selectedVoice = voicePicker.value;
-      start.hidden = voiceLabel.hidden = true;
+      start.hidden = true;
       end.hidden = false;
       status.textContent = "Waiting for microphone access…";
       try {
@@ -117,7 +109,7 @@ window.RWLiveCoach = (() => {
           method:"POST",
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
           signal:current.abort.signal,
-          body:JSON.stringify({sdp:peer.localDescription.sdp, context, style, voice:selectedVoice}),
+          body:JSON.stringify({sdp:peer.localDescription.sdp, context, style, voice}),
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));

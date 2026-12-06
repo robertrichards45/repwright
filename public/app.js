@@ -750,10 +750,17 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
+  <div class="card stack"><h3>Coach voice</h3><div class="grid2">
+    <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries({calm:"Calm",motivational:"Motivational",intense:"Intense",gymBro:"Gym Bro"}).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+    <label class="f">Workout voice<select id="coachVoiceSetting">${RWGuided.voices.map(value => `<option value="${value}" ${RWGuided.preferredVoice(S) === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
+  </div><p class="small mute">Applies when you start a new coach session. Guided and Live Coach use Marin if Device voice is selected.</p><button class="btn" data-premium="voiceCoach">Open voice set logging and preview</button></div>
   <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Stored only on this device. Export regularly — clearing Safari data deletes it.</p><div class="row"><button class="btn" data-act="backup">Export backup</button><label class="btn" style="cursor:pointer">Restore backup<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
-VIEWS.settings.after = () => { const r = $("#restore"); if (r) r.onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); if (d.app !== "Repwright") throw new Error("Not a Repwright backup"); await restoreBackup(d); toast("Backup restored"); render(); } catch (er) { toast(er.message); } }; };
+VIEWS.settings.after = () => {
+  $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
+  $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
+  const r = $("#restore"); if (r) r.onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); if (d.app !== "Repwright") throw new Error("Not a Repwright backup"); await restoreBackup(d); toast("Backup restored"); render(); } catch (er) { toast(er.message); } }; };
 async function restoreBackup(d) {
   const {aiPass, aiConsent, aiConsentProvider} = S.settings;
   S = Object.assign(S, d.state, {settings:{...SETTINGS0, ...d.state?.settings, aiPass, aiConsent, aiConsentProvider}});
@@ -909,12 +916,11 @@ function liveCoach() {
   else if (!S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
   window.RWLiveCoach.open({
     sheet, closeSheet, context, style:S.voiceStyle, voice:RWGuided.preferredVoice(S),
-    saveVoice:voice => { S.voiceEngine = voice; saveState(); },
     passcode:S.settings.aiPass, unavailable,
   });
 }
 VIEWS.coach = () => `<div class="stack" style="padding-bottom:80px"><div class="row between"><h1>Coach <span class="tag">Beta</span></h1>${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
-  <div class="row"><button class="btn pri" data-act="liveCoach">Talk to Coach</button><a class="btn" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a><button class="btn" data-premium="voiceCoach">Voice set logging settings</button></div>
+  <div class="row"><button class="btn pri" data-act="liveCoach">Talk to Coach</button><a class="btn" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a><a class="btn" href="#settings">Coach voice settings</a></div>
   <p class="small mute" style="margin:0">Uses AI (opt-in). Sends your plan, avoidance rules and last 5 sessions with each message — no food, photos or measurements.</p>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("") || `<div class="seg" style="flex-wrap:wrap">${["I only have 25 minutes today — what should I keep?","The cable tower is taken. What do I swap?","I missed Tuesday. What now?","My lower back feels tight — what should I change today?"].map(q => `<button data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`}</div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask your coach" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button></form></div>`;

@@ -35,7 +35,7 @@ test("weight coaching limits increments and holds increases when clear reps slow
 });
 
 test("guided check-in requires confirmation, uses the active set, and saves an accepted load for the next workout", async () => {
-  const S = {settings:{units:"lb"}};
+  const S = {settings:{units:"lb"},voiceStyle:"intense",voiceEngine:"cedar"};
   const z = {id:"set-1", t:"n", w:"100", r:"", u:"lb"};
   const next = {id:"set-2", t:"n", w:"100", r:"", u:"lb"};
   const e = {uid:"exercise-1", exId:"bench", name:"Bench press", kind:"strength", target:{reps:"6–8"}, sets:[z,next]};
@@ -43,7 +43,7 @@ test("guided check-in requires confirmation, uses the active set, and saves an a
   const state = {S, ACTIVE, SERVER:{online:false}, restEnd:0};
   const ui = new Map();
   const nodes = {querySelector(selector) {
-    if (!ui.has(selector)) ui.set(selector, {value:selector === "#guideStyle" ? "calm" : "marin", checked:false});
+    if (!ui.has(selector)) ui.set(selector, {checked:false});
     return ui.get(selector);
   }};
   const window = {addEventListener() {}};
@@ -63,6 +63,8 @@ test("guided check-in requires confirmation, uses the active set, and saves an a
   });
   guide.open();
   ui.get("#guideStart").onclick();
+  assert.equal(S.voiceStyle, "intense");
+  assert.equal(S.voiceEngine, "cedar");
   guide.reviewCamera(e, z, {trackedPct:90,reps:[.5,.55,.89,.95].map(ascent => ({ascent}))});
   assert.match(guide.controls(), /slowed down/);
   await guide.submit("too hard");

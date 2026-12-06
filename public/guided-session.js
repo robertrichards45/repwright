@@ -118,11 +118,8 @@ window.RWGuidedSession = (() => {
     function open() {
       if (!state().ACTIVE) return toast("Start a workout to use Guided Coach.");
       const {S} = state();
-      const styles = {calm:"Calm", motivational:"Motivational", intense:"Intense", gymBro:"Gym Bro"};
       const settings = sheet(`<h3>Guided Coach</h3><p>Hear the next set and rest cues. Check in from the workout or ask Siri to run a shortcut named “Workout Coach Check-in” that opens <code>repwright://coach/check-in</code>. Repwright opens its mic briefly for each check-in.</p>
         <p class="small mute">For a noisy gym, use headphones with a microphone close to your mouth. Check-ins use on-device dictation on the updated iPhone app. Spoken coaching sends the cue text to OpenAI.</p>
-        <div class="grid2"><label class="f">Coaching style<select id="guideStyle">${Object.entries(styles).map(([k,v])=>`<option value="${k}" ${(S.voiceStyle || "motivational") === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-        <label class="f">Voice<select id="guideVoice">${RWGuided.voices.map(v=>`<option value="${v}" ${RWGuided.preferredVoice(S) === v ? "selected" : ""}>${v[0].toUpperCase() + v.slice(1)}</option>`).join("")}</select></label></div>
         <label class="switch"><input type="checkbox" id="guideSpoken" ${audioReady() ? "checked" : ""}> Speak workout cues</label>
         <label class="switch"><input type="checkbox" id="guideCardio"> Encourage me during cardio</label>
         <p class="small mute">${audioReady() ? "Music can keep playing during spoken cues in the updated iPhone app." : "You can use text now. Spoken cues require an OpenAI connection and app passcode."}</p>
@@ -131,13 +128,10 @@ window.RWGuidedSession = (() => {
         const A = state().ACTIVE;
         if (!A) { closeSheet(); return; }
         session = {
-          workout:A.id, style:settings.querySelector("#guideStyle").value, voice:settings.querySelector("#guideVoice").value,
+          workout:A.id, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S),
           spoken:settings.querySelector("#guideSpoken").checked, cardio:settings.querySelector("#guideCardio").checked,
           line:Math.floor(Math.random() * 6), status:"Guided Coach is ready.", history:[],
         };
-        if (session.spoken) S.voiceEngine = session.voice;
-        S.voiceStyle = session.style;
-        void saveState();
         closeSheet(); render();
         void loadEncouragement(session);
         if (!state().restEnd) void nextCue();
