@@ -127,3 +127,59 @@ test('offline regeneration varies exercise choices with the selected split and e
   assert.match(alternate,/Progression and review · Weeks 5, 6, 7, 8/);
   assert.notEqual(alternate,original);
 });
+
+function enjoymentForm(note, overrides = {}) {
+  return {rwBuildGoal:'fatloss',rwBuildExperience:'new',rwBuildDays:'3',rwBuildMinutes:'35',rwBuildWeeks:'6',
+    rwBuildAvoid:'',rwBuildPrefer:'',rwBuildOutcome:'A routine I can keep doing',rwBuildSplit:'auto',rwBuildRecovery:'good',rwBuildSex:'',rwBuildSexNotes:'',
+    rwBuildHistory:'',rwBuildRecentSets:'',rwBuildEvent:'',rwBuildActivities:note,rwNoBodyweight:'',rwOnlyActivities:'',rwNoWeights:'',...overrides};
+}
+const enjoymentGear = {'data-rw-weekday':['1','3','5'],'data-rw-gear':['bb','db','rk','bn','mc','bk','bd']};
+const partnerNote = 'She doesn’t like lifting weights. She likes riding the bike, doing Insanity, and resistance training.';
+
+test('a starter fat-loss plan uses cycling, original intervals and resistance without adding weightlifting', async () => {
+  const harness = app();
+  harness.VIEWS.build();
+  harness.form(enjoymentForm(partnerNote),enjoymentGear);
+  const page = await harness.action('buildRules');
+  assert.match(page,/Spin bike — steady/);
+  assert.match(page,/Low-impact bodyweight interval circuit/);
+  assert.match(page,/Band (?:squat|seated row|chest press|hip hinge)/);
+  assert.match(page,/20 s brisk/);
+  assert.match(page,/Weights and strength machines are excluded/);
+  assert.doesNotMatch(page,/Barbell bench press|Conventional deadlift|Dumbbell /);
+  assert.doesNotMatch(page,/Powerlifting-specific progress needs/);
+});
+
+test('only weightlifting is honored and a conflicting powerlifting goal calls out missing lifts', async () => {
+  const harness = app();
+  harness.VIEWS.build();
+  harness.form(enjoymentForm('I only like weightlifting.'),enjoymentGear);
+  const lifting = await harness.action('buildRules');
+  assert.match(lifting,/Activity choices: weights and strength machines/);
+  assert.doesNotMatch(lifting,/Spin bike|Low-impact bodyweight interval circuit|Band seated row/);
+  harness.form(enjoymentForm('I only like riding the bike.',{rwBuildGoal:'powerlifting'}),enjoymentGear);
+  const conflicting = await harness.action('buildRules');
+  assert.match(conflicting,/Powerlifting-specific progress needs practice/);
+  assert.match(conflicting,/Spin bike — steady/);
+  assert.doesNotMatch(conflicting,/Barbell bench press|Conventional deadlift/);
+});
+
+test('the AI receives the same preference and exclusion rules as the offline planner', async () => {
+  let sent;
+  const harness = app({aiCall:async request=>{
+    sent = request;
+    const day = items => ({name:'Preferred session',items});
+    const rows = [day([{id:'spin-bike-steady',minutes:20}]),
+      day([{id:'low-impact-bodyweight-interval-circuit',sets:4,workSeconds:20,restSeconds:60}]),
+      day([{id:'band-seated-row',sets:2,repsMin:8,repsMax:10,restSeconds:60,rir:4}])];
+    return {json:{blocks:[{name:'Start',days:rows},{name:'Progress',days:rows}]}};
+  }});
+  harness.VIEWS.build();
+  harness.form(enjoymentForm(partnerNote),enjoymentGear);
+  const page = await harness.action('buildAI');
+  assert.match(sent.prompt,/"excludeWeights":true/);
+  assert.match(sent.prompt,/low-impact-bodyweight-interval-circuit/);
+  const eligible = sent.prompt.split('Allowed exercises (ID: pattern): ').at(-1).split('. Return JSON')[0];
+  assert.doesNotMatch(eligible,/barbell-bench-press|:.*\/weights/);
+  assert.match(page,/4 × 20 s brisk/);
+});

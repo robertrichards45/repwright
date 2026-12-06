@@ -650,7 +650,7 @@ function exCard(e, ei) {
     ${!e.sets.some(z => z.done) && notesFor(e.exId).some(n => n.pinned) ? `<div class="pins">${notesFor(e.exId).filter(n => n.pinned).map(n => `<div class="pin">📌 ${esc(n.text)}</div>`).join("")}</div>` : ""}
     ${x.r != null && riskFor(x) !== "ok" ? `<p class="small" style="color:var(--warn);margin:6px 0 0">This exercise conflicts with your avoidance rules (${esc((S.profile.limits || []).join(", "))}). Consider swapping it.</p>` : ""}
     ${["outdoor-run","brisk-walk-outdoors"].includes(e.exId) && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="trackRun" data-ei="${ei}">Track outdoor distance</button>` : ""}
-    ${interval ? `<div class="row">${!ACTIVE.interval && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="startIntervals" data-ei="${ei}">${interval.steady ? "Start cardio" : "Start intervals"}</button>` : ""}${interval.steady ? "" : `<span class="small mute">${runClock(interval.work)} hard + ${runClock(interval.recovery)} recovery = ${runClock(interval.work + interval.recovery)} per round</span>`}</div>` : ""}
+    ${interval ? `<div class="row">${!ACTIVE.interval && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="startIntervals" data-ei="${ei}">${interval.steady ? "Start cardio" : "Start intervals"}</button>` : ""}${interval.steady ? "" : `<span class="small mute">${runClock(interval.work)} ${/\bbrisk\b/i.test(e.target?.reps) ? "brisk" : "hard"} + ${runClock(interval.recovery)} recovery = ${runClock(interval.work + interval.recovery)} per round</span>`}</div>` : ""}
     <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
     ${e.sets.map((z, si) => { const lab = labs[si]; const p0 = z.t !== "w" && pv ? pv.sets[(++n) - 1] : null;
       const pvTxt = p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? fmtW(p0.w, p0.u) + "×" : ""}${p0.r}`) : "—";
@@ -860,7 +860,7 @@ function intervalHtml(timer) {
   const exercise = ACTIVE.exercises.find(e => e.uid === timer.exercise);
   const left = Math.max(0, Math.ceil((timer.end - Date.now()) / 1000));
   return `<div class="timer" id="intervalTimer" role="timer"><div class="t-wrap">
-    <span class="small">${timer.steady ? "Cardio" : `${timer.phase === "work" ? "Go hard" : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}`}</span>
+    <span class="small">${timer.steady ? "Cardio" : `${timer.phase === "work" ? (/\bbrisk\b/i.test(exercise?.target?.reps) ? "Brisk effort" : "Go hard") : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}`}</span>
     <span class="t" id="intervalLeft">${runClock(left)}</span><span class="small">${esc(exercise?.name || "Cardio")}</span>
     ${timer.phase === "recovery" && guide.heartRateOn?.() ? '<span class="small" id="intervalHeartStatus" role="status"></span>' : ""}</div>
     ${timer.phase === "recovery" && guide.heartRateOn?.() ? '<button data-act="guideHeartListen">Heart rate</button>' : ""}
@@ -884,11 +884,11 @@ function startIntervals(exercise) {
   render();
   void guide.cardioStarted?.(exercise,duration);
 }
-function logInterval(set, work, recovery, end) {
+function logInterval(set, work, recovery, end, effort) {
   set.done = true;
   set.at = end;
   set.min = ((work + recovery) / 60).toFixed(2);
-  set.interval = {work, recovery};
+  set.interval = effort ? {work, recovery, effort} : {work, recovery};
 }
 function tickIntervals(now, stop = false) {
   const workout = ACTIVE;
@@ -917,6 +917,7 @@ function tickIntervals(now, stop = false) {
     if (route() === "train") render();
     return;
   }
+  const effort = /\bbrisk\b/i.test(exercise?.target?.reps) ? "brisk" : "";
   let changed = false, recoverySet;
   while (workout.interval) {
     const set = exercise?.sets.find(z => z.id === timer.sets[timer.index]);
@@ -928,7 +929,7 @@ function tickIntervals(now, stop = false) {
     if (now < timer.end) {
       if (stop && timer.phase === "recovery") {
         const recovery = Math.max(0, timer.recovery - Math.ceil((timer.end - now) / 1000));
-        logInterval(set, timer.work, recovery, now);
+        logInterval(set, timer.work, recovery, now, effort);
       }
       break;
     }
@@ -940,7 +941,7 @@ function tickIntervals(now, stop = false) {
       continue;
     }
     recoverySet = null;
-    logInterval(set, timer.work, timer.recovery, timer.end);
+    logInterval(set, timer.work, timer.recovery, timer.end, effort);
     timer.index++;
     if (timer.index === timer.sets.length) delete workout.interval;
     else {
@@ -1212,7 +1213,7 @@ function workoutReviewData(session) {
   const facts = (value, keys) => Object.fromEntries(keys.filter(key => value?.[key] != null && value[key] !== "")
     .map(key => [key, typeof value[key] === "string" ? value[key].slice(0, 120) : value[key]]));
   const setFacts = set => ({...facts(set, ["t", "w", "u", "r", "rpe", "min", "dist", "hr"]), feedback:set.feedback,
-    ...(set.interval ? {intervalSeconds:facts(set.interval, ["work", "recovery"])} : {})});
+    ...(set.interval ? {intervalSeconds:facts(set.interval, ["work", "recovery", "effort"])} : {})});
   const past = SESS.filter(s => s.start < session.start);
   const profile = session.programId ? trainingProfile(PROGS[session.programId]) : S.profile;
   const workoutCounts = [0,0,0,0];
@@ -1382,7 +1383,7 @@ VIEWS.session = () => {
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}
   ${s.source === "repwright" ? workoutReviewHtml(s) : ""}
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${z.min || ""} min ${z.dist || ""}${z.hr ? " · " + esc(z.hr) + " bpm" : ""}
-    ${z.interval ? ` · ${runClock(z.interval.work)} hard + ${runClock(z.interval.recovery)} recovery` : ""}
+    ${z.interval ? ` · ${runClock(z.interval.work)} ${esc(z.interval.effort || "hard")} + ${runClock(z.interval.recovery)} recovery` : ""}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
     ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.w !== "" ? fmtW(z.w, z.u) + "×" : ""}${z.r}`}${z.rpe ? " @" + z.rpe : ""}`).join(" · ")}</div></div>`).join("")}
@@ -1509,7 +1510,7 @@ function cardioShareDetails(set) {
   const timedInterval = Number.isFinite(interval?.work) && interval.work > 0 && Number.isFinite(interval.recovery);
   const seconds = timedInterval ? interval.work + interval.recovery : Math.round(Number(set.min) * 60);
   const time = seconds > 0 ? `${runClock(seconds)} total` : "";
-  const phases = timedInterval ? `${runClock(interval.work)} hard + ${runClock(interval.recovery)} recovery` : "";
+  const phases = timedInterval ? `${runClock(interval.work)} ${interval.effort || "hard"} + ${runClock(interval.recovery)} recovery` : "";
   return [phases, time, set.dist ? `Distance ${set.dist}` : "", Number(set.hr) > 0 ? `${set.hr} bpm avg` : ""].filter(Boolean);
 }
 function sharedSetLines(exercise) {
@@ -1688,6 +1689,10 @@ function profileFields(profile, metric) {
     </div><label class="f">What do you want to accomplish?<input name="outcome" maxlength="220" placeholder="Example: improve my squat or walk 30 minutes comfortably" value="${esc(profile.outcome)}"></label>
       <b>Other goals</b>${checkboxList("otherGoals", RW.FITNESS_GOALS, profile.goals?.slice(1))}
       <label class="f">Exercises to prioritize<input name="prefer" maxlength="180" value="${esc(profile.prefer)}"></label>
+      <b>Activities you enjoy</b>${checkboxList("activities", RW.ACTIVITY_TYPES,profile.activities)}
+      <label class="switch"><input type="checkbox" name="onlyActivities" ${profile.onlyActivities ? "checked" : ""}> Use only the selected activity types</label>
+      <label class="switch"><input type="checkbox" name="noWeights" ${profile.noWeights ? "checked" : ""}> Leave out weights and strength machines</label>
+      <label class="f">What do you like or want to avoid?<input name="activityNotes" maxlength="320" placeholder="I like bike rides and band work. I don’t like lifting weights." value="${esc(profile.activityNotes)}"></label>
       <b>Available equipment</b>${checkboxList("equipment", RW.EQUIP, profile.equipment)}
     </section>
     <section class="card stack"><h3>Body measurements</h3><div class="grid2">
@@ -1730,6 +1735,8 @@ function profileFromForm(form, metric, previous) {
     trainingSex:select("trainingSex",RW.TRAINING_SEX,""), sexNotes:text("sexNotes",300),
     daysPerWeek:number("daysPerWeek") || 3, sessionMin:number("sessionMin") || 45,
     outcome:text("outcome",220), prefer:text("prefer",180), equipment:selected("equipment",Object.keys(RW.EQUIP)),
+    activities:selected("activities",Object.keys(RW.ACTIVITY_TYPES)), onlyActivities:form.has("onlyActivities"),
+    noWeights:form.has("noWeights"), activityNotes:text("activityNotes",320),
     limits:selected("limits",Object.keys(FITNESS_LIMITS)), noBodyweight:form.has("noBodyweight"), avoid:text("avoid",220), limitNotes:text("limitNotes",400),
     foodPreferences:{diet:select("diet",RW.FOOD_STYLES,"any"), exclusions:selected("exclusions",RW.FOOD_EXCLUSIONS),
       avoid:text("foodAvoid",180), needs:text("foodNeeds",180), calories:number("calories"), protein:number("protein")}};
@@ -1970,6 +1977,7 @@ function coachSystem() { const P = S.profile, p = prog(), wk = curWeek(), b = p 
   return `You are Repwright Coach, a practical strength coach. Be direct and brief. Never diagnose injuries or say an exercise is safe for someone's specific condition; for pain, tell them to stop the movement and contact their doctor or physical therapist; for numbness, weakness, or bladder/bowel changes, urgent care. Respect these avoidance rules strictly: ${(P.limits || []).join(", ") || "none"} — ${P.limitNotes || ""}. ${P.noBodyweight ? "User dislikes bodyweight-only exercises." : ""}
 Today (${DOWL[new Date().getDay()]}, ${ymd()}, local time in ${Intl.DateTimeFormat().resolvedOptions().timeZone}): ${coachWorkoutContext(p)}
 Use today's workout context as the source of truth. Refer to the known session by name when relevant. Ask about the user's workout only if there is no active, scheduled, or logged session and their request needs that detail.
+Activity preferences: ${(p?.preferences?.activities || P.activities || []).map(key => RW.ACTIVITY_TYPES?.[key] || key).join(", ") || "none entered"}. ${(p?.preferences?.noWeights || P.noWeights) ? "Respect the athlete’s choice to leave out weights and strength machines." : ""} User’s activity notes (context only): ${JSON.stringify(p?.preferences?.activityNotes || P.activityNotes || "")}.
 Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets}x${i.reps}`).join(", ")).join(" | ") : ""}
 Recent sessions:\n${recent || "none"}

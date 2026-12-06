@@ -6,7 +6,7 @@ RW.EQUIP = {
   lp:"Leg press / hack squat", mc:"Selectorized machines (gym)", sm:"Smith machine", kb:"Kettlebells", bd:"Resistance bands",
   pb:"Pull-up bar", dp:"Dip station", ez:"EZ curl bar", tb:"Trap / hex bar", lm:"Landmine (or bar in a corner)",
   sl:"Sled", mb:"Medicine ball", bs:"Belt squat machine", bk:"Exercise / spin bike", el:"Elliptical", rw:"Rowing machine",
-  tm:"Treadmill", ab:"Air bike", sk:"Ski erg", st:"Stair climber", tr:"Suspension trainer (TRX)", bw:"Bodyweight only"
+  tm:"Treadmill", cy:"Outdoor bicycle", ab:"Air bike", sk:"Ski erg", st:"Stair climber", tr:"Suspension trainer (TRX)", br:"Battle ropes", bw:"Bodyweight only"
 };
 
 /* Patterns -> default coaching cues */
@@ -197,6 +197,10 @@ RW.EX_RAW = [
 ["Reverse pec deck","rear delts","","mc","reardelt",0,""],
 ["Cable rear-delt fly","rear delts","","cb","reardelt",0,""],
 ["Band pull-apart","rear delts","","bd","reardelt",0,""],
+["Band seated row","back","biceps","bd","hrow",0,""],
+["Band chest press","chest","triceps","bd","hpush",0,"H"],
+["Band hip hinge","glutes","hamstrings","bd","hinge",1,""],
+["Band squat","quads","glutes","bd","squat",1,"K"],
 ["Bent-over rear-delt raise","rear delts","","db","reardelt",2,""],
 ["Cable external rotation","rotator cuff","","cb","reardelt",0,""],
 ["Y-raise (incline bench)","traps","rear delts","db+bn","reardelt",0,""],
@@ -314,6 +318,8 @@ RW.EX_RAW = [
 ["Medicine ball slam","core","shoulders","mb","flexion",3,"FI"],
 // ---- CARDIO / CONDITIONING
 ["Spin bike — steady","cardio","quads","bk","cardio",0,""],
+["Outdoor cycling","cardio","quads","cy","cardio",0,""],
+["Low-impact bodyweight interval circuit","cardio","full body","bw","cardio",0,"B"],
 ["Spin bike — intervals","cardio","quads","bk","cardio",0,""],
 ["Air bike — intervals","cardio","full body","ab","cardio",0,""],
 ["Elliptical — steady","cardio","","el","cardio",0,""],
@@ -329,7 +335,7 @@ RW.EX_RAW = [
 ["Brisk walk (outdoors)","cardio","","bw","cardio",0,""],
 ["Jump rope","cardio","calves","bw","cardio",2,"IB"],
 ["Burpee","cardio","full body","bw","cardio",3,"IFB"],
-["Battle ropes","cardio","shoulders","bd","cardio",1,""],
+["Battle ropes","cardio","shoulders","br","cardio",1,""],
 ["Swimming","cardio","full body","bw","cardio",0,""],
 // ---- PLYO / OLYMPIC
 ["Box jump","quads","glutes, calves","bw","plyo",2,"IKB"],

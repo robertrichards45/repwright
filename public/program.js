@@ -92,6 +92,7 @@ RW.FOOD_STYLES = {any:"No specific style", vegetarian:"Vegetarian", vegan:"Vegan
 RW.FOOD_EXCLUSIONS = ["milk","eggs","fish","shellfish","peanuts","tree nuts","wheat","soy","sesame","oats","gluten"];
 RW.TRAINING_LEVELS = {new:"Beginner", returning:"Returning after a break", intermediate:"Intermediate", experienced:"Experienced", advanced:"Advanced", competitive:"Competitive amateur", professional:"Professional"};
 RW.TRAINING_SEX = {"":"Prefer not to say", female:"Female", male:"Male", another:"Another or unspecified"};
+RW.ACTIVITY_TYPES = {cycling:"Cycling", intervals:"Interval or circuit workouts", bands:"Resistance bands", bodyweight:"Bodyweight strength", weights:"Weights and strength machines", cardio:"Other cardio"};
 RW.DEFAULT_PROFILE = {
   age:"", heightIn:"", weightLb:"", goalWeightLb:"", bodyFatPct:"", activity:"", goals:["general"],
   experience:"new", daysPerWeek:3, sessionMin:45, equipment:[], limits:[], limitNotes:"", noBodyweight:false,

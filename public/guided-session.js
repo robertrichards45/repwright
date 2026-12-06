@@ -269,7 +269,7 @@ window.RWGuidedSession = (() => {
     function cardioStarted(exercise, duration) {
       if (!enabled() || !session.cardio) return;
       session.cardioAt = Date.now() + 120000;
-      const target = duration.steady ? `You have ${Number((duration.work / 60).toFixed(2))} minutes.` : `Go hard for ${duration.work} seconds, then recover for ${duration.recovery}.`;
+      const target = duration.steady ? `You have ${Number((duration.work / 60).toFixed(2))} minutes.` : `Go ${/\bbrisk\b/i.test(exercise.target?.reps) ? "at a brisk pace" : "hard"} for ${duration.work} seconds, then recover for ${duration.recovery}.`;
       return say(`${exercise.name}. ${target}`);
     }
     function beginGuidance(workout, options) {
