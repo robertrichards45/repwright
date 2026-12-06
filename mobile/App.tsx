@@ -2,7 +2,7 @@
 // Native extras the web can't do reliably: rest-timer notifications when the phone is locked,
 // haptics, keeping the screen awake during a workout, and real file export via the share sheet.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View, ActivityIndicator, Linking } from 'react-native';
+import { Pressable, Text, View, ActivityIndicator, Linking, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import * as Haptics from 'expo-haptics';
@@ -11,6 +11,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
+import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback } from './guided-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
 const VERSION = Constants.expoConfig?.version ?? '';
@@ -38,16 +39,55 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', guidedCoach: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const ready = useRef(false);
+  const pendingCheckIn = useRef(false);
+  const emitGuided = useCallback((name: string, value?: object) => {
+    ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
+  }, []);
+  const checkIn = useCallback(() => {
+    if (!ready.current || !pendingCheckIn.current || AppState.currentState !== 'active') return;
+    pendingCheckIn.current = false;
+    setTimeout(() => {
+      if (ready.current && AppState.currentState === 'active') emitGuided('rw-guided-wake');
+      else pendingCheckIn.current = true;
+    }, 350);
+  }, [emitGuided]);
+  useEffect(() => {
+    let mounted = true;
+    const link = (url: string | null | undefined) => {
+      if (!mounted || (url !== 'repwright://coach/check-in' && url !== 'repwright://coach/check-in/')) return;
+      pendingCheckIn.current = true;
+      checkIn();
+    };
+    const urls = Linking.addEventListener('url', event => link(event.url));
+    const appState = AppState.addEventListener('change', state => {
+      if (state === 'active') checkIn();
+      else if (state === 'background') stopGuidedNative();
+    });
+    void Linking.getInitialURL().then(link).catch(() => {});
+    return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
+  }, [checkIn]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
+      if (['guidedReady', 'guidedListen', 'guidedCue', 'guidedStop', 'guidedStopCue'].includes(m.type)) {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
+        if (m.type === 'guidedReady') { ready.current = true; checkIn(); }
+        if (m.type === 'guidedListen') {
+          await listenOnce(result => emitGuided('rw-guided-result', { ...result, id: m.id }));
+        }
+        if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio);
+        if (m.type === 'guidedStop') stopGuidedNative();
+        if (m.type === 'guidedStopCue') stopGuidedPlayback();
+        return;
+      }
       switch (m.type) {
         case 'haptic':
           if (m.style === 'success') await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -69,7 +109,7 @@ export default function App() {
         }
       }
     } catch (err) { console.warn('bridge', m?.type, err); }
-  }, []);
+  }, [checkIn, emitGuided]);
 
   useEffect(() => () => { deactivateKeepAwake('workout'); }, []);
 
@@ -106,6 +146,7 @@ export default function App() {
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
         setSupportMultipleWindows={false}
+        onLoadStart={() => { ready.current = false; stopGuidedNative(); }}
         onLoadEnd={() => setLoading(false)}
         onError={(e: any) => setFailed(e.nativeEvent.description || 'Network error')}
         onHttpError={(e: any) => { if (e.nativeEvent.statusCode >= 500) setFailed(`Server error ${e.nativeEvent.statusCode}`); }}

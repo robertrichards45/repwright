@@ -5,7 +5,7 @@ const path = require("path");
 const { timingSafeEqual } = require("node:crypto");
 const { selectProvider, requestCompletion, ProviderError } = require("./ai-provider");
 const { lookup, barcodeValid } = require("./barcode");
-const { coachAudio } = require("./coach-voice");
+const { coachAudio, guidedSpeech } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 
 const PORT = process.env.PORT || 3000;
@@ -115,7 +115,7 @@ http.createServer(async (req, res) => {
         return send(res, 200, product);
       } catch { return send(res, 502, {error:"The food database is unavailable. Enter the label values manually."}); }
     }
-    if (["/api/ai", "/api/voice", "/api/live-coach"].includes(p) && req.method === "POST") {
+    if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice"].includes(p) && req.method === "POST") {
       if (!PROVIDER || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
       if (limited(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
@@ -133,10 +133,11 @@ http.createServer(async (req, res) => {
         const sdp = await startCoachCall(PROVIDER, body);
         return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
       }
-      if (p === "/api/voice") {
+      if (p === "/api/voice" || p === "/api/guided-voice") {
         if (PROVIDER.name !== "openai") return send(res, 503, {error:"AI voice requires OpenAI."});
         try {
-          const audio = await coachAudio(PROVIDER, body.style, body.voice);
+          const audio = p === "/api/voice" ? await coachAudio(PROVIDER, body.style, body.voice)
+            : await guidedSpeech(PROVIDER, body.style, body.voice, body.text);
           return audio ? send(res, 200, audio, "audio/mpeg", {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});
         } catch { return send(res, 502, {error:"AI voice unavailable."}); }
       }

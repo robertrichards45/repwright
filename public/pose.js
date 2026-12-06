@@ -142,7 +142,7 @@ export function mountCoach(root, ctx) {
         root.querySelector("#again").onclick = intro;
         return;
       }
-      say(`Set complete. ${summary.reps.length} reps.`, opt.voice); finish(summary);
+      finish(summary);
     };
     startBtn.onclick = end;
     const loop = () => {
@@ -167,6 +167,8 @@ export function mountCoach(root, ctx) {
       if (recChunks.length) { clipId = "clip-" + Date.now(); const blob = new Blob(recChunks, {type:recChunks[0].type || "video/mp4"}); await RWDB.put("clips", clipId, {id:clipId, at:Date.now(), ex:exerciseNames[opt.exercise], reps:s.reps.map(r => ({n:r.n, t:r.t0})), blob, offset:0}); }
     }
     stop();
+    say(`Set complete. ${s.reps.length} reps.`, opt.voice);
+    ctx.onReview?.(s, opt.exercise);
     const good = s.reps.filter(r => !r.lowConf);
     root.innerHTML = `<h1>Set review</h1>
     <div class="card"><div class="row between"><div class="kpi"><span class="cam-reps">${s.reps.length}</span><span class="l">reps counted${s.partials ? ` · ${s.partials} partial movement${s.partials > 1 ? "s" : ""} not counted` : ""}</span></div><span class="tag ${s.view === "side" ? "ok" : "warn"}">${s.view === "side" ? "Side view" : "Front view · count only"}</span></div></div>
