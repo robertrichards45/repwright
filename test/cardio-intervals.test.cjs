@@ -62,7 +62,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
     RWPremium:{install() {}},
   });
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, workoutReviewData, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
+  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, workoutReviewData, workoutLogRecap, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
   actionTarget() { return guidedSetKey(ACTIVE,nextOpenSet()); },
   addLibraryExercise(exercise) { registerEx(exercise); },
   workoutTarget() { return guidedWorkoutKey(ACTIVE); },
@@ -195,6 +195,7 @@ test('finishing automatically analyzes the saved log once and shows the review i
   assert.match(requests[0].prompt, /Kept an even rhythm/);
   assert.match(requests[0].prompt, /"workoutCountsNewestWeekFirst":\[1,0,0,0\]/);
   assert.match(requests[0].prompt, /"intervalSeconds":\{"work":30,"recovery":60\}/);
+  assert.match(requests[0].prompt, /"timedRounds":2,"workSeconds":60,"recoverySeconds":120/);
   assert.match(app.sheet(), /Coach review/);
   assert.equal(app.session().coachReview.status, 'ready');
   await app.load();
@@ -216,6 +217,8 @@ test('an offline finish saves a pending review and sends it when the approved pr
   await app.click('finishW');
   assert.equal(app.session().coachReview.status, 'pending');
   assert.equal(requests, 0);
+  assert.match(app.sheet(), /1:00 work \+ 2:00 recovery across 2 timed rounds/);
+  assert.match(app.sheet(), /review will run when AI is available/);
   app.ai({consent:false});
   app.resumeWorkoutReviews();
   assert.equal(requests, 0);
@@ -306,9 +309,51 @@ test('steady cardio records actual time, requests feedback, and seeds a shorter 
   await app.click('finishW');
   assert.equal(app.session().exercises[0].feedback.effort, 'hard');
   assert.equal(app.session().exercises[0].sets[0].min, '16');
+  assert.match(app.sheet(), /Elliptical: 16:00 logged against a 20:00 target \(4:00 short\)/);
+  assert.match(app.sheet(), /consider starting with the 16:00 you completed today/);
   const exercise = {exId:'elliptical', kind:'cardio', target:{sets:1,reps:'20 min',rest:0}, sets:[{w:''}]};
   app.applyPrior({exercises:[exercise]}, [app.session()]);
   assert.equal(exercise.target.reps, '16 min');
+});
+
+test("the local recap distinguishes pain, short logged sets, and the dates workouts were actually recorded", () => {
+  const app = logger();
+  const today = +new Date(2026,11,6,12);
+  const session = {id:"today",name:"Training",start:today,end:today + 1800000,
+    unloggedExercises:["Row machine"],exercises:[
+      {name:"Bench press",kind:"strength",target:{sets:3,reps:"8–12"},sets:[
+        {done:true,t:"w",r:"4"},{done:true,t:"n",r:"6"},{done:true,t:"n",r:""},
+      ]},
+      {name:"Elliptical",kind:"cardio",target:{sets:1,reps:"20 min",rest:0},feedback:{stoppedEarly:true,effort:"pain"},
+        sets:[{done:true,t:"n",min:16}]},
+    ]};
+  const entry = (id, start) => ({id,start,exercises:[]});
+  app.remember([session,entry("morning",+new Date(2026,11,6,8)),entry("monday",+new Date(2026,10,30,8)),
+    entry("outside",+new Date(2026,10,29,23)),entry("later",+new Date(2026,11,6,16))]);
+  const recap = app.workoutLogRecap(session);
+  assert.match(recap,/Elliptical: you reported pain/);
+  assert.doesNotMatch(recap,/consider starting/);
+  assert.match(recap,/Bench press: 1 set below the 8-rep target minimum/);
+  assert.match(recap,/2 of 3 planned sets logged/);
+  assert.match(recap,/No work logged for Row machine/);
+  assert.match(recap,/3 workouts across 2 training days/);
+});
+
+test("a post-workout review prefers a comparable entry from the same plan", () => {
+  const app = logger();
+  const lift = weight => ({exId:"bench",name:"Bench press",kind:"strength",sets:[{t:"n",done:true,w:weight,u:"lb",r:8}]});
+  const ride = {exId:"bike",name:"Bike",kind:"cardio",sets:[{t:"n",done:true,min:20}]};
+  const completed = (id, day, programId, exercises) =>
+    ({id,name:"Training",start:+new Date(2026,11,day,12),programId,exercises});
+  const current = completed("current",6,"plan-a",[lift(140)]);
+  const unrelated = completed("unrelated",5,"plan-a",[ride]);
+  const differentPlan = completed("different-plan",4,"plan-b",[lift(200)]);
+  const comparable = completed("comparable",3,"plan-a",[lift(135)]);
+  app.remember([current,unrelated,differentPlan,comparable]);
+  const evidence = app.workoutReviewData(current).exercises[0];
+  assert.equal(evidence.previousSessionDate,"2026-12-03");
+  assert.equal(evidence.previousSameProgram,true);
+  assert.equal(evidence.previousSets[0].w,135);
 });
 
 test('lifting adjustments require repeat evidence for an increase and respect pain feedback', () => {
