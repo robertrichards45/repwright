@@ -96,6 +96,10 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
     render();
   },
   feedback(note) { return saveExerciseFeedback(ACTIVE,ACTIVE.exercises[0],null,note); },
+  promptAnswer(type,value) {
+    const exercise = ACTIVE.exercises[0];
+    return saveGuidedPromptAnswer({workout:ACTIVE,exercise,set:type==="heartRate" ? exercise.sets[0] : undefined,type,valid:()=>true},value);
+  },
   note(note) { ACTIVE.workoutNote = note; },
   suggestFrom(workout, exercise, prior) { SESS = prior; return feedbackProposal(workout,exercise); },
   ai({online = true, consent = true} = {}) {
@@ -379,6 +383,43 @@ test('steady cardio records actual time and offers a shorter target for review',
   const proposal = app.suggestFrom({start:app.session().start + 864e5,exercises:[exercise]},exercise,[app.session()]);
   assert.equal(proposal.value, '16 min');
   assert.equal(exercise.target.reps, '20 min');
+});
+
+test("guided heart rate keeps a newer reading and acknowledges only a saved retry", async () => {
+  const app = logger();
+  app.setup();
+  app.steady();
+  await app.persist();
+  const newer = JSON.parse(app.workoutTarget());
+  newer.exercises[0].sets[0].hr = "160";
+  app.otherTab(newer);
+  assert.equal((await app.promptAnswer("heartRate","148")).reason,"changed");
+  assert.equal(app.active().exercises[0].sets[0].hr,undefined);
+  assert.equal(app.sets()[0].hr,"160");
+  await app.load();
+  assert.equal((await app.promptAnswer("heartRate","148")).reason,"changed");
+  app.steady();
+  await app.persist();
+  app.failSave();
+  assert.equal((await app.promptAnswer("heartRate","148")).reason,"storage");
+  assert.equal(app.active().exercises[0].sets[0].hr,undefined);
+  assert.equal((await app.promptAnswer("heartRate","148")).ok,true);
+  assert.equal(app.sets()[0].hr,"148");
+});
+
+test("guided effort saves an adjusted duration and feedback together or neither", async () => {
+  const app = logger();
+  app.setup();
+  app.steady();
+  await app.persist();
+  const note = "I stopped four minutes early because it felt too hard.";
+  app.failSave();
+  assert.equal((await app.promptAnswer("effort",note)).reason,"storage");
+  assert.equal(app.active().exercises[0].feedback,undefined);
+  assert.equal(app.sets()[0].min,undefined);
+  assert.equal((await app.promptAnswer("effort",note)).ok,true);
+  assert.equal(app.active().exercises[0].feedback.effort,"hard");
+  assert.equal(app.sets()[0].min,"16");
 });
 
 test("the local recap distinguishes pain, short logged sets, and the dates workouts were actually recorded", () => {

@@ -119,6 +119,28 @@ async def main():
           const active = await window.RWDB.get('kv','active');
           return active?.exercises[0]?.feedback?.effort === 'hard';
         }""")
+        await page.get_by_role("button",name="Edit feedback",exact=True).click()
+        await page.get_by_role("button",name="Tell the coach",exact=True).click()
+        await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+        await expect(page.locator("#liveCoachFeedbackQuestion")).to_contain_text("How did that exercise feel overall?")
+        second = await context.new_page()
+        await second.goto(BASE + "/#train")
+        await second.locator('input[data-in="hr"]').first.fill("156")
+        await second.wait_for_function("""async () => {
+          const active = await window.RWDB.get('kv','active');
+          return active?.exercises[0]?.sets[0]?.hr === '156';
+        }""")
+        await page.locator("#liveCoachFeedbackText").fill("It felt easy.")
+        await page.get_by_role("button",name="Save feedback",exact=True).click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Your answer wasn’t saved")
+        await page.locator("#liveCoachClose").click()
+        await page.reload()
+        await expect(page.locator('input[data-in="hr"]').first).to_have_value("156")
+        assert await page.evaluate("""async () => {
+          const active = await window.RWDB.get('kv','active');
+          return active?.exercises[0]?.feedback?.effort === 'hard';
+        }""")
+        await second.close()
         await submit(page,"finish my workout")
         await page.locator('[data-act="guideConfirm"]').click()
         await expect(page.get_by_role("heading",name="Workout complete")).to_be_visible()
@@ -338,7 +360,7 @@ async def main():
         await expect(page.get_by_role("button",name="Review increase",exact=True)).to_be_visible()
         assert not errors, errors
         await browser.close()
-        print("PASS Chromium at phone widths 320/390/430: in-panel workout feedback, screenshot deduplication, stale review protection and target revalidation")
+        print("PASS Chromium at phone widths 320/390/430: in-panel feedback, stale feedback protection, screenshot deduplication and target revalidation")
 
 
 if __name__ == "__main__":

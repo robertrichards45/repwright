@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, setNumber, previousLoad, dispatchAction, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, saveHeartRate, saveFeedback} = api;
+    const {state, currentSet, setNumber, previousLoad, dispatchAction, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
@@ -266,7 +266,7 @@ window.RWGuidedSession = (() => {
       return askPrompt({type:"effort", exercise, set, valid:() => set.done && state().restEnd === rest && Date.now() < rest,
         question:"How did that set feel? Too easy, about right, too hard, or say skip."});
     }
-    function answerPrompt(text, target = prompted) {
+    async function answerPrompt(text, target = prompted) {
       if (!currentPrompt(target)) return;
       if (target.type === "heartRate") return logHeartRate(text,target);
       if (/^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim())) {
@@ -285,11 +285,26 @@ window.RWGuidedSession = (() => {
       if (!parsed.effort && !parsed.stoppedEarly && !parsed.actualMinutes && !/^(?:i |it felt |my )/i.test(parsed.note)) {
         return status("Say how it felt, tell me why you stopped, or say skip.");
       }
-      if (saveFeedback?.(target.exercise, target.set, parsed.note)) {
+      if (await persistPromptAnswer(target,parsed.note)) {
+        if (prompted !== target) return;
         endPrompt(target);
         render();
         return say(parsed.effort === "pain" ? "I saved that. Stop the movement if it hurts." : "Got it. I saved how that felt for your next workout.");
       }
+    }
+    async function persistPromptAnswer(target,value) {
+      let result;
+      try { result = await savePromptAnswer(target,value); }
+      catch { result = {ok:false,reason:"storage"}; }
+      if (result.ok) return true;
+      if (prompted !== target) return false;
+      if (result.reason === "changed") {
+        clearPrompt();
+        status("The workout changed. Your answer wasn’t saved. Reload before trying again.");
+      } else {
+        status(result.reason === "busy" ? "Coach is saving another update. Try again." : "Couldn’t save your feedback. Try again.");
+      }
+      return false;
     }
     async function logHeartRate(text, target) {
       if (!currentPrompt(target) || target.type !== "heartRate") return;
@@ -301,13 +316,7 @@ window.RWGuidedSession = (() => {
       const bpm = RWGuided.parseHeartRate(text);
       if (!bpm) return status("Say your heart rate as a number, or say skip.");
       const value = String(bpm);
-      target.set.hr = value;
-      try { await saveHeartRate(); }
-      catch {
-        if (target.set.hr === value) delete target.set.hr;
-        if (prompted === target) status("Couldn’t save heart rate. Try again.");
-        return;
-      }
+      if (!await persistPromptAnswer(target,value)) return;
       if (prompted === target) {
         status(`Saved ${bpm} bpm.`);
         endPrompt(target);

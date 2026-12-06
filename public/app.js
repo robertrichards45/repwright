@@ -1499,7 +1499,7 @@ function lastStrengthSet(workout) {
     exercise.sets.filter(set => set.done && set.at).map(set => ({exercise,set}))).sort((a,b) => b.set.at - a.set.at)[0];
 }
 const ENJOYMENT = {again:"I would do this again", different:"I’d prefer a different exercise"};
-function saveExerciseFeedback(session, exercise, set, input, effort, stoppedEarly, actualMinutes, enjoyment) {
+function applyExerciseFeedback(exercise, set, input, {effort, stoppedEarly, actualMinutes, enjoyment, at} = {}) {
   const parsed = RWGuided.parseFeedback(input);
   const feedback = {effort:parsed.effort === "pain" ? "pain" : effort || parsed.effort, note:parsed.note, stoppedEarly:stoppedEarly ?? ((set || exercise).feedback?.stoppedEarly || parsed.stoppedEarly) };
   feedback.stoppedEarly ||= parsed.stoppedEarly;
@@ -1514,13 +1514,49 @@ function saveExerciseFeedback(session, exercise, set, input, effort, stoppedEarl
       const row = exercise.sets[0];
       row.min = String(actual);
       row.done = true;
-      if (session === ACTIVE && !row.at) row.at = Date.now();
+      if (at != null && !row.at) row.at = at;
       feedback.stoppedEarly ||= planned > actual;
     }
   }
-  if (session === ACTIVE) void saveActive();
+  return true;
+}
+function saveExerciseFeedback(session, exercise, set, input, effort, stoppedEarly, actualMinutes, enjoyment) {
+  const active = session === ACTIVE;
+  if (!applyExerciseFeedback(exercise,set,input,{effort,stoppedEarly,actualMinutes,enjoyment,at:active ? Date.now() : undefined})) return false;
+  if (active) void saveActive();
   else void saveReviewableWorkoutEdit(session);
   return true;
+}
+async function saveGuidedPromptAnswer(target,value) {
+  const {workout,exercise,set,type} = target;
+  if (guidedWrite) return {ok:false,reason:"busy"};
+  const index = workout?.exercises.indexOf(exercise) ?? -1;
+  const setIndex = set && index >= 0 ? exercise.sets.indexOf(set) : -1;
+  if (ACTIVE !== workout || index < 0 || exercise.skipped || (set && setIndex < 0) || !target.valid()) {
+    return {ok:false,reason:"changed"};
+  }
+  const expected = guidedWorkoutKey(workout), draft = JSON.parse(expected);
+  const updated = draft.exercises[index], updatedSet = updated.sets[setIndex];
+  if (type === "heartRate") {
+    if (!updatedSet || updatedSet.hr || !/^\d{1,3}$/.test(value) || Number(value) < 1 || Number(value) > 300) {
+      return {ok:false,reason:"changed"};
+    }
+    updatedSet.hr = value;
+  } else if (type !== "effort" || !applyExerciseFeedback(updated,updatedSet,value,{at:Date.now()})) {
+    return {ok:false,reason:"invalid"};
+  }
+  guidedWrite = true;
+  try {
+    if (!await RWDB.compareAndPutActive(expected,draft) || ACTIVE !== workout || guidedWorkoutKey(workout) !== expected) {
+      return {ok:false,reason:"changed"};
+    }
+    const {sets,...fields} = updated;
+    Object.assign(exercise,fields);
+    sets.forEach((entry,i) => Object.assign(exercise.sets[i],entry));
+    return {ok:true};
+  } catch {
+    return {ok:false,reason:"storage"};
+  } finally { guidedWrite = false; }
 }
 function feedbackEditor(session, exercise, set) {
   if (!session || !exercise) return;
@@ -3706,8 +3742,7 @@ const guide = RWGuidedSession.install({
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
   dispatchAction:dispatchGuidedAction, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
-  saveHeartRate:() => RWDB.put("kv", "active", ACTIVE),
-  saveFeedback:(exercise,set,note) => ACTIVE && saveExerciseFeedback(ACTIVE,exercise,set,note),
+  savePromptAnswer:saveGuidedPromptAnswer,
 });
 
 RWPremium.install({

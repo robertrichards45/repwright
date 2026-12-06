@@ -152,7 +152,7 @@ test("cardio prompts play before dictation and a reading only updates the prompt
       if (message.type === "guidedListen") assert.ok(played.length, "dictation opens only after the prompt");
       messages.push(message);
     },
-    saveHeartRate:async () => { writes++; },
+    savePromptAnswer:async (target,value) => { target.set.hr = value; writes++; return {ok:true}; },
   });
   guide.open();
   controls.get("#guideStart").onclick();
@@ -232,7 +232,7 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
       return settings.get(selector);
     }}),
     native:message => messages.push(message), closeSheet() {}, render() {}, saveState() {}, esc:x=>x,
-    saveFeedback:(e,set,text) => { answers.push({e,set,text}); return true; },
+    savePromptAnswer:async ({exercise:e,set},text) => { answers.push({e,set,text}); return {ok:true}; },
   });
   guide.open();
   settings.get('#guideStart').onclick();
