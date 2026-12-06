@@ -55,7 +55,7 @@ jobs:
           entitlements=$(find ios -maxdepth 2 -name '*.entitlements' -print -quit)
           test -n "$entitlements"
           /usr/libexec/PlistBuddy -c 'Print com.apple.developer.healthkit' "$entitlements" | grep -Fx true
-          cp "$entitlements" Repwright-HealthKit.entitlements
+          /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.healthkit bool true' Repwright-HealthKit.entitlements
           codesign --force --sign - --entitlements Repwright-HealthKit.entitlements "$app/$exe"
           codesign -d --entitlements - "$app/$exe" > packaged-entitlements.plist
           /usr/libexec/PlistBuddy -c 'Print com.apple.developer.healthkit' packaged-entitlements.plist | grep -Fx true

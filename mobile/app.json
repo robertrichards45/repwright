@@ -25,7 +25,8 @@
     "plugins": [
       ["@kingstinct/react-native-healthkit", {
         "NSHealthShareUsageDescription": "Repwright reads Apple Watch heart rate for a cardio set when you import it or turn on automatic import.",
-        "NSHealthUpdateUsageDescription": false
+        "NSHealthUpdateUsageDescription": false,
+        "background": false
       }],
       ["expo-audio", {"enableBackgroundRecording": false, "enableBackgroundPlayback": false, "recordAudioAndroid": false}],
       ["expo-speech-recognition", {
