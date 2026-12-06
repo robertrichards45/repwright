@@ -361,6 +361,7 @@ function makeExercise(item) {
 async function startDay(wk, dow) {
   const p = prog(); const d = dayFor(p, wk, dow); if (!d) return;
   ACTIVE = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:(d.items.find(i => i.kind === "warmup") || {}).note || "", swaps:[]};
+  guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
   const recentTargets = S.voiceAdapt ? S.voiceRepPreferences?.[p.id] : null;
   for (const exercise of ACTIVE.exercises) {
     const hint = recentTargets?.[exercise.exId];
@@ -375,6 +376,7 @@ async function startDay(wk, dow) {
 async function startBlank(from) {
   ACTIVE = {id:uid(), name:from ? from.name : "Workout", start:Date.now(), exercises:[], swaps:[]};
   if (from) ACTIVE.exercises = from.exercises.filter(e => !e.skipped).map(e => { const ex = makeExercise({exId:e.exId, sets:e.sets.filter(z => z.t !== "w").length || 3, reps:"", rest:S.settings.restDefault}); return ex; });
+  guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
   await saveActive(); native({type:"keepAwake", on:true}); go("train");
 }
 function setLabelSeq(e) { let n = 0; return e.sets.map(z => z.t === "w" ? "W" : z.t === "d" ? "D" : String(++n)); }
@@ -395,7 +397,8 @@ VIEWS.train = () => {
   <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2><span class="small mute num" id="elapsed">${fmtDur(Date.now() - A.start)}</span></div>
   <div class="row"><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
-  <div class="row"><button class="btn sm" data-premium="voiceCoach">Hands-free coach</button><button class="btn sm" data-premium="music">Workout music</button></div>
+  <div class="row"><button class="btn sm pri" data-act="liveCoach">Talk to Coach</button><button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div>
+  ${guide.controls()}
   ${progression.length ? `<details class="card"><summary><b>Progression suggestions</b></summary>
   ${progression.map(({exercise,evidence}) => `<p><b>${esc(exercise.name)}</b> · Consider the smallest load increase your equipment allows. You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
   ${A.warmupNote ? `<details class="card"><summary><b>Warm-up</b> <span class="small mute">· 10 min</span></summary><p class="small" style="margin:8px 0 0">${esc(A.warmupNote)}</p></details>` : ""}
@@ -437,6 +440,7 @@ function exCard(e, ei) {
 function timerHtml() { const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
 function tickFn() {
   const el = $("#elapsed"); if (el && ACTIVE) el.textContent = fmtDur(Date.now() - ACTIVE.start);
+  guide.cardioTick(Date.now());
   if (!restEnd) return;
   const left = Math.round((restEnd - Date.now()) / 1000); let t = $("#timer");
   if (left <= 0) { if (t) t.remove(); restEnd = 0; haptic("success"); if (ACTIVE) { ACTIVE.restEnd = 0; saveActive(); } restDone(); return; }
@@ -445,6 +449,7 @@ function tickFn() {
 }
 let actx = null;
 function restDone() {
+  if (guide.enabled()) void guide.nextCue(true);
   if (S.settings.sound) try { if (actx) { const o = actx.createOscillator(), g = actx.createGain(); o.connect(g); g.connect(actx.destination); o.frequency.value = 880; g.gain.setValueAtTime(.3, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .7); o.start(); o.stop(actx.currentTime + .7); } } catch {}
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
   if (S.settings.notify && document.hidden && "Notification" in window && Notification.permission === "granted") navigator.serviceWorker?.ready.then(r => r.showNotification("Rest's over", {body:"Time for your next set.", tag:"rest", silent:false})).catch(() => {});
@@ -464,6 +469,7 @@ async function completeSet(ei, si, {usePlaceholders = true} = {}) {
     z.done = true; z.at = Date.now(); haptic("light"); startRest(e);
   } else { z.done = false; delete z.at; }
   await saveActive(); render();
+  if (z.done) guide.afterSet();
   toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked", async () => { Object.assign(z, JSON.parse(before)); if (!z.done) { restEnd = 0; } await saveActive(); render(); });
 }
 function warmupSets(work, unit) {
@@ -488,7 +494,7 @@ async function finishWorkout() {
   }
   const sess = {...A, exercises:kept, volumeLb:Math.round(vol), setCount:sets, prs, source:"repwright"}; delete sess.restEnd; delete sess.restFor;
   SESS.unshift(sess); await saveSession(sess);
-  ACTIVE = null; restEnd = 0; await RWDB.del("kv", "active"); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
+  ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
   S.recent = [...new Set(kept.map(e => e.exId).concat(S.recent))].slice(0, 20); saveState();
   const swaps = (A.swaps || []).filter(s => s.from !== s.to);
   sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${fmtDur(sess.end - sess.start)}</p>
@@ -871,8 +877,29 @@ Goals: ${(P.goals || []).join(", ")}. Equipment: ${(P.equipment || []).map(k => 
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets}x${i.reps}`).join(", ")).join(" | ") : ""}
 Recent sessions:\n${recent || "none"}
 You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
+function liveCoach() {
+  const workout = ACTIVE && {
+    name:ACTIVE.name, units:S.settings.units,
+    exercises:ACTIVE.exercises.filter(e => !e.skipped).map(e => ({
+      name:e.name, target:e.target,
+      completed:e.sets.filter(z => z.done).map(z => ({reps:z.r, load:z.w, unit:z.u, effort:z.rpe})),
+      remaining:e.sets.filter(z => !z.done).length,
+    })),
+  };
+  const context = coachSystem() + (workout ? "\nCurrent workout snapshot: " + JSON.stringify(workout) : "");
+  let unavailable = "";
+  if (!SERVER.online) unavailable = "Live Coach needs an internet connection. Reopen it when you’re online.";
+  else if (!SERVER.checked) unavailable = "Repwright is checking the AI connection. Close this and try again in a moment.";
+  else if (!SERVER.ai || SERVER.provider !== "openai") unavailable = "Live Coach requires an OpenAI connection.";
+  else if (!S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
+  window.RWLiveCoach.open({
+    sheet, closeSheet, context, style:S.voiceStyle, voice:S.liveCoachVoice || S.voiceEngine,
+    saveVoice:voice => { S.liveCoachVoice = voice; saveState(); },
+    passcode:S.settings.aiPass, unavailable,
+  });
+}
 VIEWS.coach = () => `<div class="stack" style="padding-bottom:80px"><div class="row between"><h1>Coach <span class="tag">Beta</span></h1>${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
-  <div class="row"><a class="btn pri" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a><button class="btn" data-premium="voiceCoach">Voice settings & preview</button></div>
+  <div class="row"><button class="btn pri" data-act="liveCoach">Talk to Coach</button><a class="btn" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a><button class="btn" data-premium="voiceCoach">Voice set logging settings</button></div>
   <p class="small mute" style="margin:0">Uses AI (opt-in). Sends your plan, avoidance rules and last 5 sessions with each message — no food, photos or measurements.</p>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("") || `<div class="seg" style="flex-wrap:wrap">${["I only have 25 minutes today — what should I keep?","The cable tower is taken. What do I swap?","I missed Tuesday. What now?","My lower back feels tight — what should I change today?"].map(q => `<button data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`}</div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask your coach" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button></form></div>`;
@@ -907,6 +934,7 @@ VIEWS.camera.after = async () => {
         toast(`${reps} reps added. Review and complete the set in your workout.`);
         go("train");
       },
+      onReview:(summary, exerciseId) => guide.reviewCamera(exerciseId, summary),
       onSaveCue:async (t, exerciseId) => { await addNote(exerciseId, t, "camera"); toast("Saved as a pinned note"); }
     });
   }
@@ -1096,7 +1124,7 @@ document.addEventListener("click", async e => {
     case "copyPrev": { const e2 = A.exercises[ei]; const pv = prevSetsFor(e2.exId); const labs = setLabelSeq(e2); const idx = e2.sets.slice(0, si + 1).filter(z => z.t !== "w").length - 1; const p0 = pv && pv.sets[idx]; if (p0) { const z = e2.sets[si]; z.w = p0.w; z.u = p0.u; z.r = p0.r; z.min = p0.min || ""; z.dist = p0.dist || ""; await saveActive(); render(); } break; }
     case "doneSet": completeSet(ei, si); break;
     case "addSet": { const ss = A.exercises[ei].sets; const l = ss[ss.length - 1] || {}; ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
-    case "rest": if (b.dataset.d === "skip") { restEnd = 0; A && (A.restEnd = 0); const t = $("#timer"); if (t) t.remove(); native({type:"restCancel"}); } else { restEnd += +b.dataset.d * 1000; A && (A.restEnd = restEnd); native({type:"restStart", seconds:Math.max(0, (restEnd - Date.now()) / 1000), title:restFor}); } if (A) saveActive(); tickFn(); break;
+    case "rest": if (b.dataset.d === "skip") { restEnd = 0; A && (A.restEnd = 0); const t = $("#timer"); if (t) t.remove(); native({type:"restCancel"}); if (guide.enabled()) void guide.nextCue(); } else { restEnd += +b.dataset.d * 1000; A && (A.restEnd = restEnd); native({type:"restStart", seconds:Math.max(0, (restEnd - Date.now()) / 1000), title:restFor}); } if (A) saveActive(); tickFn(); break;
     case "warmups": { const e2 = A.exercises[ei]; const first = e2.sets.find(z => z.t !== "w" && z.w !== "") ; const pv = prevSetsFor(e2.exId); const work = first ? toLb(+first.w, first.u) : pv && pv.sets[0] ? toLb(+pv.sets[0].w, pv.sets[0].u) : 0;
       if (!work) { toast("Enter your working weight first"); break; } const ws = warmupSets(work, "lb"); if (!ws.length) { toast("Working weight is at or below the bar"); break; }
       e2.sets = e2.sets.filter(z => !(z.t === "w" && !z.done)); e2.sets.unshift(...ws.map(w => ({id:uid(), t:"w", w:S.settings.units === "kg" ? rnd(w.w * KG, .5) : w.w, u:S.settings.units, r:w.r, rpe:"", done:false}))); await saveActive(); render(); toast(`Added ${ws.length} warm-up sets (not counted in records)`); break; }
@@ -1107,15 +1135,15 @@ document.addEventListener("click", async e => {
     case "busySwap": case "swapEx": { const e2 = A.exercises[ei]; closeSheet(); pickExercise("Swap for today", {pattern:exOf(e2.exId).p || null, exclude:A.exercises.map(x => x.exId)}, async id => { const from = e2.exId; const nx = exOf(id); A.swaps = A.swaps || []; A.swaps.push({from:e2.planned || from, to:id}); e2.exId = id; e2.name = nx.n; e2.kind = kindOf(nx); e2.sets.forEach(z => { if (!z.done) { z.w = ""; z.r = ""; } }); await saveActive(); render(); toast(`Swapped to ${nx.n} for today`); }); break; }
     case "pain": { const e2 = A.exercises[ei]; e2.skipped = "pain"; await saveActive(); closeSheet(); render(); sheet(`<h3>Stopped ${esc(e2.name)}</h3><p>Good call. Don't push through pain. If it doesn't settle, or you notice numbness, tingling, weakness, or pain running down a leg, contact your doctor or physical therapist. Loss of bladder or bowel control or numbness in the groin needs emergency care.</p><p class="small mute">Repwright won't suggest a "safe" replacement for an injury. You can continue with the rest of your session if you feel fine.</p><button class="btn pri" data-act="close">OK</button>`); break; }
     case "unskip": delete A.exercises[ei].skipped; await saveActive(); render(); break;
-    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button><button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
+    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
-    case "addEx": pickExercise("Add exercise", {}, async id => { const x = exOf(id); A.exercises.push(makeExercise({exId:id, sets:3, reps:"", rest:S.settings.restDefault})); await saveActive(); render(); }); break;
-    case "addToActive": closeSheet(); ACTIVE.exercises.push(makeExercise({exId:b.dataset.ex, sets:3, reps:"", rest:S.settings.restDefault})); await saveActive(); go("train"); break;
+    case "addEx": pickExercise("Add exercise", {}, async id => { const e = makeExercise({exId:id, sets:3, reps:"", rest:S.settings.restDefault}); guide.applySaved({programId:A.programId, exercises:[e]}, S.guidedLoads, S.settings.units); A.exercises.push(e); await saveActive(); render(); }); break;
+    case "addToActive": { closeSheet(); const e = makeExercise({exId:b.dataset.ex, sets:3, reps:"", rest:S.settings.restDefault}); guide.applySaved({programId:ACTIVE.programId, exercises:[e]}, S.guidedLoads, S.settings.units); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
     case "finishW": { const any = A.exercises.some(x => x.sets.some(z => z.done)); if (!any) { sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`); break; } finishWorkout(); break; }
     case "cancelW": sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
-    case "discardActive": native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
+    case "discardActive": native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex); break;
     case "fav": { const id = b.dataset.ex; S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id]; await saveState(); exDetail(id); break; }
     case "customEx": pickExercise("Find or create an exercise", {}, id => exDetail(id)); break;
@@ -1152,6 +1180,14 @@ document.addEventListener("click", async e => {
     case "addPending": { $$("[data-pf]").forEach(i => { const f = pendingFood[+i.dataset.pf]; f[i.dataset.k] = i.dataset.k === "name" ? i.value : +i.value || 0; }); (FOOD[fuelDate] = FOOD[fuelDate] || []).push(...pendingFood); pendingFood = null; await saveFood(fuelDate); render(); toast("Saved"); break; }
     case "clearPending": pendingFood = null; $("#foodAI").innerHTML = ""; break;
     case "delFood": FOOD[fuelDate].splice(+b.dataset.i, 1); await saveFood(fuelDate); render(); break;
+    case "liveCoach": if (guide.enabled()) guide.stop(); liveCoach(); break;
+    case "guideStart": guide.open(); break;
+    case "guideListen": guide.listen(); break;
+    case "guideType": guide.type(); break;
+    case "guideConfirm": await guide.submit("confirm"); break;
+    case "guideCancel": await guide.submit("cancel"); break;
+    case "guideStop": guide.stop(); break;
+    case "guideForget": if (A?.exercises[ei]) guide.forgetLoad(A.exercises[ei]); closeSheet(); break;
     case "ask": ask(b.dataset.q); break;
     case "clearChat": CHAT = []; RWDB.put("kv", "chat", CHAT); render(); break;
     case "logBody": { const e2 = {date:ymd()}; ["weight","waist","arm","chest"].forEach(k => { const v = $("#b_" + k).value; if (v) e2[k] = +v; }); if (Object.keys(e2).length < 2) break; S.body = [e2, ...S.body.filter(x => x.date !== e2.date)].sort((x, y) => x.date < y.date ? 1 : -1); if (e2.weight) S.profile.weightLb = e2.weight; await saveState(); render(); toast("Saved"); break; }
@@ -1173,6 +1209,18 @@ document.addEventListener("change", async e => {
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFn(); } });
 
+const guide = RWGuidedSession.install({
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet,
+  setNumber:(e,si) => setLabelSeq(e)[si],
+  previousLoad:(e,si,unit) => {
+    if (e.sets[si].t !== "n") return null;
+    const comparable = e.sets.slice(0,si).findLast(z => z.done && z.t === "n")
+      || prevSetsFor(e.exId)?.sets.filter(z => z.t === "n")[e.sets.slice(0,si).filter(z => z.t === "n").length];
+    return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
+  },
+  completeSet, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64,
+});
+
 RWPremium.install({
   VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
@@ -1185,6 +1233,7 @@ RWPremium.install({
   try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; return; }
   if (ACTIVE && ACTIVE.restEnd > Date.now()) { restEnd = ACTIVE.restEnd; restFor = ACTIVE.restFor || ""; }
   render(); tick = setInterval(tickFn, 1000);
+  native({type:"guidedReady"});
   if (ACTIVE) native({type:"keepAwake", on:true});
   checkServer();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(err => console.warn("sw", err));

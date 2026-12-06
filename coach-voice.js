@@ -8,15 +8,24 @@ const voices = new Set(["marin","cedar","coral"]);
 
 async function coachAudio(provider, style, voice, request = fetch) {
   if (!Object.hasOwn(styles, style) || !voices.has(voice)) return null;
-  const cue = styles[style];
+  return renderSpeech(provider, styles[style].text, styles[style].tone, voice, request);
+}
+
+async function guidedSpeech(provider, style, voice, text, request = fetch) {
+  if (typeof text !== "string" || !text.trim() || text.length > 500 || !voices.has(voice)) return null;
+  const {tone} = Object.hasOwn(styles, style) ? styles[style] : styles.motivational;
+  return renderSpeech(provider, text.trim(), tone + " Sound conversational. Avoid shouting or dramatic pauses.", voice, request);
+}
+
+async function renderSpeech(provider, text, tone, voice, request) {
   const reply = await request("https://api.openai.com/v1/audio/speech", {
     method:"POST",
     headers:{Authorization:`Bearer ${provider.key}`, "Content-Type":"application/json"},
-    body:JSON.stringify({model:"gpt-4o-mini-tts", voice, input:cue.text, instructions:cue.tone, response_format:"mp3"}),
+    body:JSON.stringify({model:"gpt-4o-mini-tts", voice, input:text, instructions:tone, response_format:"mp3"}),
     signal:AbortSignal.timeout(12000)
   });
   if (!reply.ok) throw new Error("Voice provider unavailable");
   return Buffer.from(await reply.arrayBuffer());
 }
 
-module.exports = {coachAudio};
+module.exports = {coachAudio, guidedSpeech};
