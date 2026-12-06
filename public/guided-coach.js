@@ -113,15 +113,19 @@
     return `Good work on ${name}. Keep going and ${cue}.`;
   }
 
-  const voices = ["marin", "cedar", "coral"];
+  const voices = ["marin", "cedar", "coral", "verse", "sage", "ash", "alloy", "ballad", "echo", "shimmer"];
+  const styleVoices = {calm:"sage", motivational:"marin", intense:"cedar", gymBro:"verse"};
+  const styleLabels = {calm:"Calm", motivational:"Motivational", intense:"Intense", gymBro:"Gym Bro"};
 
   function preferredVoice(settings) {
     if (voices.includes(settings.voiceEngine)) return settings.voiceEngine;
     if (!settings.voiceEngine && voices.includes(settings.liveCoachVoice)) return settings.liveCoachVoice;
-    return "marin";
+    if (settings.voiceEngine === "device") return "marin";
+    return styleVoices[settings.voiceStyle] || styleVoices.motivational;
   }
 
-  const api = {parse, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement, voices, preferredVoice};
+  const api = {parse, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+    voices, styleVoices, styleLabels, preferredVoice};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
 })(typeof window !== "undefined" ? window : globalThis);

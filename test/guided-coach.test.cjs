@@ -212,3 +212,18 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
   assert.equal(answers[1].set, undefined);
   assert.equal(answers[1].e, exercise);
 });
+
+test("voice comparison keeps the words constant while changing voice and delivery", async () => {
+  const {coachAudio} = require('../coach-voice');
+  const captures = [];
+  for (const style of ['intense','gymBro']) await coachAudio({key:'fixture'},style,'auto',async (_,request)=> {
+    captures.push(JSON.parse(request.body));
+    return new Response('mock mp3');
+  });
+  assert.equal(captures[0].input,captures[1].input);
+  assert.equal(captures[0].voice,'cedar');
+  assert.equal(captures[1].voice,'verse');
+  assert.match(captures[0].instructions,/gritty edge.*punchy rhythm/);
+  assert.match(captures[1].instructions,/audible grin.*brighter bounce/);
+  assert.equal(RWGuided.preferredVoice({voiceStyle:'gymBro',voiceEngine:'auto'}),'verse');
+});

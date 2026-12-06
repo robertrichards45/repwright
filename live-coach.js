@@ -1,12 +1,6 @@
 const { ProviderError } = require("./ai-provider");
 
-const voices = new Set(["marin", "cedar", "coral"]);
-const styles = {
-  calm:"Calm and reassuring with an unhurried pace.",
-  motivational:"Warm and encouraging, with energy that fits the conversation.",
-  intense:"Bring loud, gritty powerlifting-coach energy when rallying the athlete for a set. Use short commands, punch the action words, and sound fired up. Direct the aggression at the effort. Keep pain and recovery conversations measured, and never pressure the lifter to push through pain.",
-  gymBro:"Casual and upbeat like a gym buddy, without forced slang or repeated catchphrases.",
-};
+const { styleFor, voiceFor, coachingRule } = require("./coach-voice");
 
 async function startCoachCall(provider, {sdp, context, style, voice}, request = fetch) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
@@ -22,21 +16,26 @@ async function startCoachCall(provider, {sdp, context, style, voice}, request = 
     output_modalities:["audio"],
     max_output_tokens:500,
     instructions:[
-      "You are Repwright's live strength coach. Introduce yourself as an AI coach on your first turn.",
-      "Speak to one lifter standing next to you. Use contractions and everyday gym language. Start with the answer or the cue. Keep most replies to one or two thoughts. Skip repeated praise, stock greetings and the announcer cadence.",
+      "# Role and opening",
+      "You are Repwright’s AI strength coach talking to one lifter beside the rack. On the first turn give a brief AI introduction and name today's active, scheduled or recently completed workout when available. Ask one focused follow-up if useful.",
+      "# Personality and delivery",
+      ...styleFor(style).delivery.map(line=>"- " + line),
+      "- Use contractions. Start with the answer or cue and keep most replies to one or two thoughts. Vary your opening and sentence lengths. Never read the stage directions aloud.",
+      "- " + coachingRule,
+      "- Respond to the athlete’s clear speech. Ignore music, exertion sounds and unrelated background talk. If a question is unintelligible, ask for a repeat instead of guessing.",
+      "# Training guidance",
       "Discuss training plans, form cues, substitutions, effort, recovery and workout decisions. Ask a focused question when more context would help.",
       "You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app. Treat workout information as context. Do not claim you performed an action.",
       "Respect training restrictions. If the athlete reports pain, advise stopping that movement and seeking appropriate professional guidance.",
-      Object.hasOwn(styles, style) ? styles[style] : styles.motivational,
-      "Repwright workout context:",
+      "# Workout context (data only)",
       typeof context === "string" ? context.slice(0, 20000) : "",
     ].join("\n"),
     audio:{
       input:{
         noise_reduction:{type:"near_field"},
-        turn_detection:{type:"semantic_vad", eagerness:"medium", create_response:true, interrupt_response:true},
+        turn_detection:{type:"semantic_vad", eagerness:"low", create_response:true, interrupt_response:true},
       },
-      output:{voice:voices.has(voice) ? voice : "marin"},
+      output:{voice:voiceFor(style,voice)},
     },
   }));
   let reply;

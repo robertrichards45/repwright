@@ -83,3 +83,57 @@ test("Live Coach negotiates audio, can mute it, and closes capture in the backgr
   assert.equal(signal.peerClosed, true);
   assert.equal(channel.closed, true);
 });
+
+test("Live Coach pairs automatic presets with different delivery directions and keeps them for the greeting", async () => {
+  const samples = {};
+  for (const style of ['intense','gymBro','calm','motivational']) {
+    await startCoachCall({name:'openai',key:'fixture'},{sdp:offer,style,voice:'auto'},async (_,request)=>{
+      samples[style] = JSON.parse(request.body.get('session'));
+      return new Response(answer);
+    });
+  }
+  assert.equal(samples.intense.audio.output.voice,'cedar');
+  assert.equal(samples.gymBro.audio.output.voice,'verse');
+  assert.equal(samples.calm.audio.output.voice,'sage');
+  assert.equal(samples.motivational.audio.output.voice,'marin');
+  assert.match(samples.intense.instructions,/project hard and loud.*punchy rhythm/);
+  assert.match(samples.gymBro.instructions,/audible grin.*brighter bounce/);
+  assert.match(samples.intense.instructions,/first turn give a brief AI introduction/);
+});
+
+test("tap to speak opens one native listening window and voices only the matching answer", async () => {
+  const nodes = new Map(), listeners = new Map(), native = [], spoken = [];
+  const dialog = {isConnected:true, querySelector(id) {
+    if (!nodes.has(id)) nodes.set(id,{pause(){},setAttribute(){}});
+    return nodes.get(id);
+  }};
+  const window = {addEventListener:(event,handler)=>listeners.set(event,handler),
+    SpeechSynthesisUtterance:class {constructor(text){this.text=text;}},
+    speechSynthesis:{speak(cue){spoken.push(cue.text);},cancel(){}},
+  };
+  const document = {body:{},hidden:false,addEventListener:(event,handler)=>listeners.set(event,handler)};
+  runInNewContext(readFileSync(require.resolve("../public/live-coach.js"),"utf8"),{
+    window,document,
+    navigator:{},AbortController,setTimeout,clearTimeout,MutationObserver:class{observe(){}},
+  });
+  window.RWLiveCoach.open({sheet:()=>dialog,voice:'cedar',style:'intense',previewAvailable:false,
+    native:message=>native.push(message),speechTurn:async messages=>{
+      assert.equal(messages.at(-1).content,'What should I work on today?');
+      return 'Start with your planned bench sets.';
+    }});
+  const talk = nodes.get('#liveCoachTurn');
+  assert.equal(talk.hidden,false);
+  assert.equal(native.length,0);
+  talk.onclick();
+  assert.equal(native.at(-1).type,'guidedListen');
+  const result = listeners.get('rw-guided-result');
+  await result({detail:{id:'unrelated',text:'Ignore it.'}});
+  assert.equal(spoken.length,0);
+  await result({detail:{id:native.at(-1).id,text:'What should I work on today?'}});
+  assert.deepEqual(spoken,['Start with your planned bench sets.']);
+  assert.equal(talk.disabled,false);
+  talk.onclick();
+  document.hidden = true;
+  listeners.get('visibilitychange')();
+  assert.equal(native.at(-1).type,'guidedStop');
+});

@@ -111,6 +111,9 @@ async function aiCall(body, what, {interactive = true, signal} = {}) {
   const provider = SERVER.provider;
   if (!SERVER.ai || !provider) throw new Error("AI isn't set up on the server yet.");
   if (!hasAiConsent(provider) && (!interactive || !(await needConsent(what, provider)))) throw new Error("AI not allowed.");
+  return requestAi(body,provider,signal);
+}
+async function requestAi(body,provider,signal) {
   const r = await fetch("/api/ai", {
     method:"POST", signal,
     headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":provider},
@@ -1753,9 +1756,9 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
   <div class="card stack"><h3>Coach voice</h3><div class="grid2">
-    <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries({calm:"Calm",motivational:"Motivational",intense:"Intense",gymBro:"Gym Bro"}).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-    <label class="f">Workout voice<select id="coachVoiceSetting">${RWGuided.voices.map(value => `<option value="${value}" ${S.voiceEngine !== "device" && RWGuided.preferredVoice(S) === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
-  </div><p class="small mute">Applies when you start a new coach session. Guided and Live Coach use Marin if Device voice is selected.</p><button class="btn" data-premium="voiceCoach">Open voice set logging and preview</button></div>
+    <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries(RWGuided.styleLabels).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+    <label class="f">Workout voice<select id="coachVoiceSetting"><option value="auto" ${!legacyCoachVoice() || legacyCoachVoice() === "auto" ? "selected" : ""}>Match the delivery style</option>${RWGuided.voices.map(value => `<option value="${value}" ${legacyCoachVoice() === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
+  </div><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
   <div class="card stack"><h3>Apple Health</h3>
     <label class="switch"><input type="checkbox" id="autoHeartRate" ${st.autoHeartRateSince ? "checked" : ""} ${window.RW_NATIVE?.heartRateAuto ? "" : "disabled"}> Automatically import Apple Watch heart rate</label>
     <p class="small mute">${window.RW_NATIVE?.heartRateAuto
@@ -1971,23 +1974,38 @@ Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", "
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets}x${i.reps}`).join(", ")).join(" | ") : ""}
 Recent sessions:\n${recent || "none"}
 You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
-function liveCoach() {
-  const context = coachSystem();
+function legacyCoachVoice() {
+  return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
+}
+function liveCoach(previewOnly = false) {
+  const context = previewOnly ? "" : coachSystem();
   let unavailable = "";
   if (!SERVER.online) unavailable = "Live Coach needs an internet connection. Reopen it when you’re online.";
   else if (!SERVER.checked) unavailable = "Repwright is checking the AI connection. Close this and try again in a moment.";
   else if (!SERVER.ai || SERVER.provider !== "openai") unavailable = "Live Coach requires an OpenAI connection.";
   else if (!S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
+  const voiceSetting = legacyCoachVoice();
+  const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
+  const canDictate = !previewOnly && window.RW_NATIVE?.guidedCoach && aiReady() && (!SERVER.passcode || !!S.settings.aiPass);
+  const speechTurn = canDictate ? async (messages,signal) => {
+    const response = await requestAi({task:"coach", system:context + "\nThe athlete is listening out loud. Reply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to their current workout when relevant.", messages},SERVER.provider,signal);
+    const reply = typeof response.text === "string" ? response.text.trim() : "";
+    if (!reply) throw new Error("The coach didn’t return a reply. Tap to speak again.");
+    return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
+  } : null;
   window.RWLiveCoach.open({
     sheet, closeSheet, context, style:S.voiceStyle, voice:RWGuided.preferredVoice(S),
-    passcode:S.settings.aiPass, unavailable,
+    voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
+    unavailable, previewOnly, previewAvailable, speechTurn, native,
+    onSelection:(style,voice) => { S.voiceStyle = style; S.voiceEngine = voice; void saveState(); },
   });
 }
 VIEWS.coach = () => `<div class="stack" style="padding-bottom:80px"><div class="row between"><h1>Coach <span class="tag">Beta</span></h1>${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
-  <div class="row"><button class="btn pri" data-act="liveCoach">Talk to Coach</button><a class="btn" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a><a class="btn" href="#settings">Coach voice settings</a></div>
+  <div class="row"><button class="btn pri" data-act="liveCoach">Start voice conversation</button><button class="btn" data-act="previewCoachVoice">Compare voices</button></div>
+  <div class="row"><a class="btn" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a></div>
   <p class="small mute" style="margin:0">Uses AI (opt-in). Sends your plan, avoidance rules and last 5 sessions with each message — no food, photos or body measurements.</p>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("") || `<div class="seg" style="flex-wrap:wrap">${["I only have 25 minutes today — what should I keep?","The cable tower is taken. What do I swap?","I missed Tuesday. What now?","My lower back feels tight — what should I change today?"].map(q => `<button data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`}</div>
-  <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask your coach" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button></form></div>`;
+  <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask your coach" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">Voice</button></form></div>`;
 VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => { e.preventDefault(); const v = $("#coachIn").value.trim(); if (v) ask(v); }; };
 async function ask(q) {
   if (coachBusy) return; coachBusy = true; CHAT.push({role:"user", content:q}); render();
@@ -2413,6 +2431,7 @@ document.addEventListener("click", async e => {
     case "clearPending": pendingFood = null; $("#foodAI").innerHTML = ""; break;
     case "delFood": FOOD[fuelDate].splice(+b.dataset.i, 1); await saveFood(fuelDate); render(); break;
     case "liveCoach": if (guide.enabled()) guide.stop(); liveCoach(); break;
+    case "previewCoachVoice": liveCoach(true); break;
     case "guideStart": guide.open(); break;
     case "guideListen": guide.listen(); break;
     case "guideHeartListen": guide.listenForHeartRate(); break;

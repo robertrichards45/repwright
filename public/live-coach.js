@@ -1,11 +1,21 @@
 window.RWLiveCoach = (() => {
-  function open({sheet, closeSheet, context, style, voice, passcode, unavailable}) {
-    const dialog = sheet(`<h3>Live Coach</h3>
-      <p>Ask about your workout, form, exercise swaps, or what to do next. You can interrupt the coach by speaking.</p>
-      <p class="small mute">Starting a conversation sends your microphone audio and training context to OpenAI. The microphone stays on until you mute it, end the conversation, or leave this screen.</p>
+  function open({sheet, closeSheet, context, style, voice, voiceSetting, passcode, unavailable, previewOnly = false,
+    previewAvailable = true, speechTurn, native, onSelection}) {
+    const catalog = window.RWGuided;
+    const styles = catalog?.styleLabels || {calm:"Calm",motivational:"Motivational",intense:"Intense",gymBro:"Gym Bro"};
+    const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
+    const options = (keys, label) => keys.map(key=>`<option value="${key}">${label(key)}</option>`).join("");
+    const dialog = sheet(`<h3>${previewOnly ? "Coach voice" : "Talk to Coach"}</h3>
+      <div class="grid2"><label class="f">Delivery<select id="liveCoachStyle">${options(Object.keys(styles),key=>styles[key])}</select></label>
+        <label class="f">Voice<select id="liveCoachVoice"><option value="auto">Match the delivery style</option>${options(voices,key=>key[0].toUpperCase()+key.slice(1))}</select></label></div>
+      <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button></div>
+      ${previewOnly ? '<p class="small mute">Each style reads the same line so you can compare its delivery.</p>' : ''}
+      ${previewOnly ? "" : `<p>Start a two-way conversation about your workout. Speak naturally and interrupt the coach whenever you need to.</p>
+      <p class="small mute">Live voice sends microphone audio and workout context to OpenAI. Mute or end the call to close the mic. Tap to speak uses iPhone dictation for one question at a time and sends its transcript to your configured AI.</p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
-      <div class="row"><button class="btn pri" id="liveCoachStart">Start conversation</button>
+      <div class="row"><button class="btn pri" id="liveCoachStart" ${previewOnly ? "hidden" : ""}>Start live voice</button>
+        <button class="btn" id="liveCoachTurn" ${previewOnly || !speechTurn ? "hidden" : ""}>Tap to speak</button>
         <button class="btn" id="liveCoachSound" hidden>Enable speaker</button>
         <button class="btn" id="liveCoachMute" aria-pressed="false" hidden>Mute mic</button>
         <button class="btn" id="liveCoachEnd" hidden>End conversation</button>
@@ -16,9 +26,111 @@ window.RWLiveCoach = (() => {
     const sound = dialog.querySelector("#liveCoachSound");
     const mute = dialog.querySelector("#liveCoachMute");
     const end = dialog.querySelector("#liveCoachEnd");
+    const styleSelect = dialog.querySelector("#liveCoachStyle");
+    const voiceSelect = dialog.querySelector("#liveCoachVoice");
+    const preview = dialog.querySelector("#liveCoachPreview");
+    const turn = dialog.querySelector("#liveCoachTurn");
+    styleSelect.value = Object.hasOwn(styles,style) ? style : "motivational";
+    voiceSelect.value = voiceSetting === "auto" ? "auto" : voices.includes(voice) ? voice : "auto";
+    const selection = () => ({style:styleSelect.value, voice:voiceSelect.value === "auto" ? catalog?.styleVoices[styleSelect.value] || "marin" : voiceSelect.value});
+    styleSelect.onchange = voiceSelect.onchange = () => {
+      if (call || speech) return;
+      stopPlayback();
+      if (previewAvailable) status.textContent = "";
+      onSelection?.(styleSelect.value,voiceSelect.value);
+    };
     const blocked = unavailable || (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia
       ? "Live voice needs microphone and WebRTC support. Open Repwright on your iPhone or in Safari." : "");
-    let call = null;
+    let call = null, playback = null, speech = null;
+    const history = [];
+    function controls() {
+      const busy = !!(call || speech);
+      start.hidden = previewOnly || !!call;
+      turn.hidden = previewOnly || !speechTurn || !!call;
+      turn.disabled = !!speech;
+      preview.disabled = busy || !previewAvailable;
+      voiceSelect.disabled = styleSelect.disabled = busy;
+    }
+    function stopPlayback() {
+      playback?.controller.abort();
+      if (playback?.url) URL.revokeObjectURL(playback.url);
+      if (playback?.device) window.speechSynthesis.cancel();
+      playback = null;
+      audio.pause();
+      audio.srcObject = null;
+      if (audio.getAttribute?.("src")) audio.removeAttribute("src");
+      sound.hidden = true;
+    }
+    async function speak(message, settings) {
+      stopPlayback();
+      const current = playback = {controller:new AbortController()};
+      if (previewAvailable) {
+        try {
+          const response = await fetch(message ? "/api/guided-voice" : "/api/voice", {method:"POST",
+            headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
+            signal:AbortSignal.any([current.controller.signal,AbortSignal.timeout(15000)]),
+            body:JSON.stringify({...settings,text:message}),
+          });
+          if (!response.ok) throw new Error(response.status === 401 ? "Enter your Repwright passcode in Settings → AI features." : "The AI voice could not play.");
+          const blob = await response.blob();
+          if (playback !== current || !dialog.isConnected || document.hidden) return;
+          current.url = URL.createObjectURL(blob);
+          audio.src = current.url;
+          try { await audio.play(); } catch { if (playback === current) sound.hidden = false; }
+          return current;
+        } catch (error) {
+          if (playback !== current || current.controller.signal.aborted) return;
+          if (!message) throw error;
+        }
+      }
+      if (message && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+        const cue = new window.SpeechSynthesisUtterance(message);
+        cue.rate = settings.style === "calm" ? .86 : settings.style === "intense" ? 1.09 : 1;
+        current.device = true;
+        window.speechSynthesis.speak(cue);
+      }
+    }
+    function stopSpeech() {
+      if (!speech) return;
+      if (speech.listening) native({type:"guidedStop"});
+      clearTimeout(speech.timeout);
+      speech.controller.abort();
+      speech = null;
+    }
+    function listenOnce() {
+      if (!speechTurn || speech || call || document.hidden) return;
+      stopPlayback();
+      const current = speech = {controller:new AbortController(), listening:true, id:`voice-${Date.now()}-${Math.random()}`};
+      controls();
+      status.textContent = "Listening for one question…";
+      current.timeout = setTimeout(() => {
+        if (speech !== current) return;
+        stopSpeech(); controls();
+        status.textContent = "Mic off. Tap to speak when you’re ready.";
+      },18000);
+      native({type:"guidedListen", id:current.id});
+    }
+    async function receiveSpeech(event) {
+      const current = speech;
+      if (!current?.listening || current.id !== event.detail?.id) return;
+      clearTimeout(current.timeout);
+      current.listening = false;
+      const words = event.detail.text;
+      try {
+        if (!words) { status.textContent = event.detail.notice || "No question heard. Tap to try again."; return; }
+        status.textContent = "Coach is thinking…";
+        const messages = [...history,{role:"user",content:words}].slice(-10);
+        const result = await speechTurn(messages,current.controller.signal);
+        if (current !== speech || document.hidden || !dialog.isConnected) return;
+        history.splice(0,history.length,...messages,{role:"assistant",content:result});
+        status.textContent = result;
+        await speak(result,selection());
+      } catch (error) {
+        if (speech === current) status.textContent = error.message || "Couldn’t reply. Tap to try again.";
+      } finally {
+        if (speech === current) { speech = null; controls(); }
+      }
+    }
 
     function stop(message) {
       const previous = call;
@@ -30,10 +142,10 @@ window.RWLiveCoach = (() => {
         previous.events?.close();
         previous.peer?.close();
       }
-      audio.pause();
-      audio.srcObject = null;
-      start.hidden = false;
-      mute.hidden = end.hidden = sound.hidden = true;
+      stopSpeech();
+      stopPlayback();
+      mute.hidden = end.hidden = true;
+      controls();
       status.textContent = message;
     }
 
@@ -47,11 +159,13 @@ window.RWLiveCoach = (() => {
     }
 
     async function connect() {
-      if (call || blocked) return;
+      if (call || speech || blocked || previewOnly) return;
+      stopPlayback();
+      const selected = selection();
       const current = {abort:new AbortController()};
       call = current;
       current.timeout = setTimeout(() => stop("The voice connection timed out. Try again."), 30000);
-      start.hidden = true;
+      controls();
       end.hidden = false;
       status.textContent = "Waiting for microphone access…";
       try {
@@ -85,9 +199,7 @@ window.RWLiveCoach = (() => {
           mute.textContent = "Mute mic";
           mute.setAttribute("aria-pressed", "false");
           status.textContent = "Connected. Ask your coach a question.";
-          events.send(JSON.stringify({type:"response.create", response:{
-            instructions:"Briefly introduce yourself as Repwright’s AI coach. Use the supplied Today context in your greeting. Name the active or scheduled session, acknowledge a completed session, or mention the next scheduled day if today is open. Ask one specific follow-up if useful. Only ask what the athlete is training today if the app has no workout information for today and you need it.",
-          }}));
+          events.send(JSON.stringify({type:"response.create"}));
         };
         events.onmessage = event => {
           if (call !== current) return;
@@ -109,7 +221,7 @@ window.RWLiveCoach = (() => {
           method:"POST",
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
           signal:current.abort.signal,
-          body:JSON.stringify({sdp:peer.localDescription.sdp, context, style, voice}),
+          body:JSON.stringify({sdp:peer.localDescription.sdp, context, ...selected}),
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));
@@ -127,9 +239,23 @@ window.RWLiveCoach = (() => {
     }
 
     start.disabled = !!blocked;
-    status.textContent = blocked || "Ready when you are.";
+    status.textContent = (!previewOnly && blocked) || (!previewAvailable && previewOnly ? "An OpenAI connection and app passcode are needed for voice samples." : "");
+    controls();
     start.onclick = connect;
-    sound.onclick = () => { if (call) void play(call); };
+    turn.onclick = listenOnce;
+    preview.onclick = async () => {
+      if (call || speech || !previewAvailable) return;
+      const settings = selection();
+      status.textContent = "Generating sample…";
+      try {
+        const sample = await speak(null,settings);
+        if (!call && !speech && sample && playback === sample) status.textContent = `${styles[settings.style]} · ${settings.voice}`;
+      } catch (error) { if (!call && !speech) status.textContent = error.message; }
+    };
+    sound.onclick = async () => {
+      if (call) void play(call);
+      else if (playback) { try { await audio.play(); sound.hidden = true; } catch {} }
+    };
     mute.onclick = () => {
       const tracks = call?.stream?.getAudioTracks();
       if (!tracks?.length) return;
@@ -140,7 +266,7 @@ window.RWLiveCoach = (() => {
     };
     end.onclick = () => stop("Conversation ended.");
     dialog.querySelector("#liveCoachClose").onclick = closeSheet;
-    const background = () => { if (document.hidden && call) stop("Conversation ended when Repwright left the foreground."); };
+    const background = () => { if (document.hidden && (call || speech || playback)) stop("Voice stopped when Repwright left the foreground."); };
     const observer = new MutationObserver(() => { if (!dialog.isConnected) dispose(); });
     function leave() {
       if (dialog.isConnected) closeSheet();
@@ -151,11 +277,13 @@ window.RWLiveCoach = (() => {
       observer.disconnect();
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);
+      window.removeEventListener("rw-guided-result", receiveSpeech);
       document.removeEventListener("visibilitychange", background);
     }
     observer.observe(document.body, {childList:true});
     window.addEventListener("hashchange", leave);
     window.addEventListener("pagehide", leave);
+    window.addEventListener("rw-guided-result", receiveSpeech);
     document.addEventListener("visibilitychange", background);
   }
   return {open};

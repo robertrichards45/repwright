@@ -902,7 +902,7 @@ window.RWPremium = (() => {
       let pending = null, recognition = null;
       const encouragement = {calm:"Set logged. Take a steady breath and use your planned rest.", motivational:"Set logged. Strong work! Recover, reset, and give the next set your best.", intense:"Set logged. Stay focused. Own the rest, then bring your best to the next set.", gymBro:"Let’s go, bro! Set logged. Catch your breath. Same plan, clean reps on the next one."};
       const canCloudVoice = state().SERVER.ai && state().SERVER.provider === "openai";
-      const savedVoice = S.voiceEngine || RWGuided.preferredVoice(S);
+      const savedVoice = S.voiceEngine === "device" ? "device" : RWGuided.preferredVoice(S);
       let coachPlayback = null, playbackURL = null, playbackRequest = null;
       const dialog = sheet(`<h3>Hands-free coach</h3><p class="small mute">Say “log 8 reps at 60 pounds”, “confirm”, “cancel”, “too easy”, “too hard” or “stop”. Speech recognition may send audio to your device’s speech service.</p>
       <label class="switch"><input type="checkbox" id="rwVoicePush" ${S.voicePush ? "checked" : ""}> Spoken encouragement</label>
@@ -939,7 +939,7 @@ window.RWPremium = (() => {
       }
       async function playCloudVoice(message, hearConfirmation = false) {
         const style = S.voiceStyle || "motivational";
-        const selectedVoice = S.voiceEngine || savedVoice;
+        const selectedVoice = RWGuided.preferredVoice(S);
 
         if (!canCloudVoice) { status.textContent = "Your selected AI voice needs an OpenAI connection."; return; }
         stopPlayback();
