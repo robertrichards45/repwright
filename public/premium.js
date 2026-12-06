@@ -841,6 +841,7 @@ window.RWPremium = (() => {
       const confirmButton = $("#rwVoiceConfirm", dialog);
       const say = async (message, hearConfirmation = false) => {
         status.textContent = message;
+        if (savedVoice !== "device") return playCloudVoice(message, hearConfirmation);
         if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
           if (hearConfirmation && dialog.isConnected) listen();
           return;
@@ -853,6 +854,7 @@ window.RWPremium = (() => {
         playbackRequest?.abort();
         playbackRequest = null;
         if (coachPlayback) {
+          coachPlayback.onended = null;
           coachPlayback.pause();
           coachPlayback.removeAttribute("src");
           coachPlayback.hidden = true;
@@ -860,19 +862,19 @@ window.RWPremium = (() => {
         if (playbackURL) URL.revokeObjectURL(playbackURL);
         coachPlayback = null; playbackURL = null;
       }
-      async function playEncouragement() {
+      async function playCloudVoice(message, hearConfirmation = false) {
         const style = S.voiceStyle || "motivational";
         const selectedVoice = S.voiceEngine || savedVoice;
-        if (selectedVoice === "device") return say(encouragement[style]);
+
         if (!canCloudVoice) { status.textContent = "Your selected AI voice needs an OpenAI connection."; return; }
         stopPlayback();
         const controller = new AbortController();
         playbackRequest = controller;
         status.textContent = "Generating AI voice…";
         try {
-          const response = await fetch("/api/voice", {method:"POST", signal:AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+          const response = await fetch(message ? "/api/guided-voice" : "/api/voice", {method:"POST", signal:AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
             headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":"openai"},
-            body:JSON.stringify({style, voice:selectedVoice})});
+            body:JSON.stringify({style, voice:selectedVoice, text:message})});
           if (!response.ok) {
             if (response.status === 401) { status.textContent = "Enter your Repwright passcode in More → Settings → AI features."; return; }
             throw new Error("Voice unavailable");
@@ -883,7 +885,8 @@ window.RWPremium = (() => {
           coachPlayback = $("#rwCoachAudio", dialog);
           coachPlayback.src = playbackURL;
           coachPlayback.hidden = false;
-          status.textContent = encouragement[style];
+          status.textContent = message || encouragement[style];
+          if (hearConfirmation) coachPlayback.onended = () => { if (dialog.isConnected && pending) listen(); };
           if (!document.hidden) {
             try { await coachPlayback.play(); }
             catch { status.textContent = "AI voice is ready. Tap Play on the audio player."; }
@@ -895,6 +898,9 @@ window.RWPremium = (() => {
             status.textContent = "Your selected AI voice is unavailable right now.";
           }
         }
+      }
+      function playEncouragement() {
+        return savedVoice === "device" ? say(encouragement[S.voiceStyle || "motivational"]) : playCloudVoice();
       }
       const next = () => {
         const current = state().ACTIVE;

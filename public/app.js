@@ -423,6 +423,7 @@ function exCard(e, ei) {
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${!e.sets.some(z => z.done) && notesFor(e.exId).some(n => n.pinned) ? `<div class="pins">${notesFor(e.exId).filter(n => n.pinned).map(n => `<div class="pin">📌 ${esc(n.text)}</div>`).join("")}</div>` : ""}
     ${x.r != null && riskFor(x) !== "ok" ? `<p class="small" style="color:var(--warn);margin:6px 0 0">This exercise conflicts with your avoidance rules (${esc((S.profile.limits || []).join(", "))}). Consider swapping it.</p>` : ""}
+    ${["outdoor-run","brisk-walk-outdoors"].includes(e.exId) && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="trackRun" data-ei="${ei}">Track outdoor distance</button>` : ""}
     <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
     ${e.sets.map((z, si) => { const lab = labs[si]; const p0 = z.t !== "w" && pv ? pv.sets[(++n) - 1] : null;
       const pvTxt = p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? fmtW(p0.w, p0.u) + "×" : ""}${p0.r}`) : "—";
@@ -434,8 +435,84 @@ function exCard(e, ei) {
       ${rpe ? `<td><input inputmode="decimal" type="text" value="${esc(z.rpe)}" placeholder="8" data-in="rpe" data-ei="${ei}" data-si="${si}" aria-label="RPE set ${lab}" class="rpe"></td>` : ""}
       <td><button class="ck" data-act="doneSet" data-ei="${ei}" data-si="${si}" aria-label="${z.done ? "Undo" : "Complete"} set ${lab}" aria-pressed="${z.done}">${ic("check",20)}</button></td></tr>`; }).join("")}
     </tbody></table>
+    ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
     <div class="row"><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} Set</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
+}
+function trackRun(exercise) {
+  if (!navigator.geolocation) return toast("GPS is unavailable here.");
+  const workout = ACTIVE;
+  const set = exercise.sets.find(z => !z.done);
+  if (!set) return;
+  const dialog = sheet(`<h3>Outdoor GPS</h3><p class="small mute">Allow precise location and keep Repwright open with the screen on. Only distance and time are saved.</p>
+    <p id="runStatus" role="status">Waiting for a GPS signal…</p>
+    <div class="row"><button class="btn pri" id="saveRun" disabled>Stop and log activity</button><button class="btn" data-act="close">Discard</button></div>`);
+  const status = dialog.querySelector("#runStatus");
+  const save = dialog.querySelector("#saveRun");
+  const metric = S.settings.units === "kg";
+  const divisor = metric ? 1000 : 1609.344;
+  const unit = metric ? "km" : "mi";
+  let watch, previous, anchor, wakeLock, stopped = false, meters = 0, seconds = 0;
+  void navigator.wakeLock?.request("screen").then(lock => {
+    if (stopped) void lock.release();
+    else wakeLock = lock;
+  }).catch(() => {});
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    void wakeLock?.release().catch(() => {});
+    navigator.geolocation.clearWatch(watch);
+    document.removeEventListener("visibilitychange", visibility);
+    window.removeEventListener("hashchange", leave);
+    observer.disconnect();
+  }
+  function visibility() {
+    previous = anchor = null;
+    if (document.hidden) status.textContent = "GPS paused while Repwright is in the background.";
+  }
+  function leave() { stop(); if (dialog.isConnected) closeSheet(); }
+  const observer = new MutationObserver(() => { if (!dialog.isConnected) stop(); });
+  observer.observe(document.body, {childList:true});
+  document.addEventListener("visibilitychange", visibility);
+  window.addEventListener("hashchange", leave);
+  watch = navigator.geolocation.watchPosition(position => {
+    if (stopped || document.hidden || !dialog.isConnected) return;
+    const {latitude, longitude, accuracy} = position.coords;
+    if (accuracy > 25) { status.textContent = "Waiting for a more accurate GPS signal…"; return; }
+    const point = {latitude, longitude, time:position.timestamp};
+    if (previous && anchor) {
+      const elapsed = (point.time - previous.time) / 1000;
+      if (elapsed <= 0) return;
+      const rad = Math.PI / 180;
+      const a = Math.sin((latitude - anchor.latitude) * rad / 2) ** 2 +
+        Math.cos(latitude * rad) * Math.cos(anchor.latitude * rad) *
+        Math.sin((longitude - anchor.longitude) * rad / 2) ** 2;
+      const segment = 12742000 * Math.asin(Math.sqrt(Math.min(1, a)));
+      if (elapsed <= 30) {
+        seconds += elapsed;
+        if (segment >= 6 && segment / ((point.time - anchor.time) / 1000) <= 12) {
+          meters += segment;
+          anchor = point;
+        }
+      } else anchor = point;
+    } else anchor = point;
+    previous = point;
+    save.disabled = meters < 10;
+    status.textContent = `${(meters / divisor).toFixed(2)} ${unit} · ${Math.floor(seconds / 60)}:${pad(Math.floor(seconds % 60))}`;
+  }, error => {
+    previous = anchor = null;
+    status.textContent = error.code === 1 ? "Location access is blocked. Allow it in your device or browser settings." : "GPS signal lost. Move into the open.";
+    if (error.code === 1) stop();
+  }, {enableHighAccuracy:true, maximumAge:0, timeout:15000});
+  save.onclick = async () => {
+    stop();
+    closeSheet();
+    const ei = workout.exercises.indexOf(exercise), si = exercise.sets.indexOf(set);
+    if (ACTIVE !== workout || ei < 0 || si < 0 || set.done || exercise.skipped) return toast("The workout changed. Activity wasn’t logged.");
+    set.min = (seconds / 60).toFixed(2);
+    set.dist = `${(meters / divisor).toFixed(2)} ${unit}`;
+    await completeSet(ei, si, {usePlaceholders:false});
+  };
 }
 function timerHtml() { const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
 function tickFn() {
@@ -554,7 +631,7 @@ VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="card empty">Session not found.</div>`;
   return `<div class="stack"><div><span class="tag">${esc(fmtDate(s.start))}</span><h1 style="margin-top:8px">${esc(s.name)}</h1><p class="mute">${s.end ? fmtDur(s.end - s.start) + " · " : ""}${s.setCount || 0} working sets · ${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()} ${S.settings.units} volume</p></div>
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
-  ${s.exercises.map(e => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${z.min || ""} min ${z.dist || ""}` : `${z.w !== "" ? fmtW(z.w, z.u) + "×" : ""}${z.r}`}${z.rpe ? " @" + z.rpe : ""}`).join(" · ")}</div></div>`).join("")}
+  ${s.exercises.map(e => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${z.min || ""} min ${z.dist || ""}${z.hr ? " · " + esc(z.hr) + " bpm" : ""}` : `${z.w !== "" ? fmtW(z.w, z.u) + "×" : ""}${z.r}`}${z.rpe ? " @" + z.rpe : ""}`).join(" · ")}</div></div>`).join("")}
   <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Copy as text</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
 };
 function weekData(offset) {
@@ -646,7 +723,7 @@ VIEWS.verdict = () => {
   <p class="small mute">Estimated 1RM is calculated from reps and weight (Epley formula). It's for comparison only, not a tested max.</p></div>`;
 };
 function csvEsc(c) { return /[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : c; }
-function exportSetsCsv() { const rows = [["date","time","workout","exercise","exercise_id","set","type","weight","unit","reps","rpe","minutes","distance","notes"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); s.exercises.forEach(e => { const labs = setLabelSeq(e); e.sets.forEach((z, i) => rows.push([ymd(d), `${pad(d.getHours())}:${pad(d.getMinutes())}`, s.name, e.name, e.exId, labs[i], z.t === "w" ? "warmup" : z.t === "d" ? "drop" : "working", z.w, z.u || "", z.r, z.rpe || "", z.min || "", z.dist || "", e.skipped ? "skipped:" + e.skipped : ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
+function exportSetsCsv() { const rows = [["date","time","workout","exercise","exercise_id","set","type","weight","unit","reps","rpe","minutes","distance","notes","average_heart_rate_bpm"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); s.exercises.forEach(e => { const labs = setLabelSeq(e); e.sets.forEach((z, i) => rows.push([ymd(d), `${pad(d.getHours())}:${pad(d.getMinutes())}`, s.name, e.name, e.exId, labs[i], z.t === "w" ? "warmup" : z.t === "d" ? "drop" : "working", z.w, z.u || "", z.r, z.rpe || "", z.min || "", z.dist || "", e.skipped ? "skipped:" + e.skipped : "", z.hr || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
 function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { let n = 0; e.sets.forEach(z => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(++n), z.w ? (z.u === "kg" ? +z.w : +z.w) : 0, parseInt(z.r) || 0, z.dist || 0, z.min ? +z.min * 60 : 0, "", "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
 function sessionText(s) { const d = new Date(s.start); return `${s.name}\n${d.toLocaleDateString(undefined, {weekday:"long", year:"numeric", month:"long", day:"numeric"})} at ${pad(d.getHours())}:${pad(d.getMinutes())}\n\n` + s.exercises.filter(e => !e.skipped).map(e => { let n = 0, k = 0; return e.name + "\n" + e.sets.map(z => z.t === "w" ? `W${++k}: ${fmtW(z.w, z.u)} ${S.settings.units} × ${z.r} [Warm-up]` : `Set ${++n}: ${z.w !== "" ? fmtW(z.w, z.u) + " " + S.settings.units + " × " : ""}${z.r}${z.w === "" ? " reps" : ""}`).join("\n"); }).join("\n\n"); }
 function download(name, text, type = "text/plain") {
@@ -752,7 +829,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
   <div class="card stack"><h3>Coach voice</h3><div class="grid2">
     <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries({calm:"Calm",motivational:"Motivational",intense:"Intense",gymBro:"Gym Bro"}).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-    <label class="f">Workout voice<select id="coachVoiceSetting">${RWGuided.voices.map(value => `<option value="${value}" ${RWGuided.preferredVoice(S) === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
+    <label class="f">Workout voice<select id="coachVoiceSetting">${RWGuided.voices.map(value => `<option value="${value}" ${S.voiceEngine !== "device" && RWGuided.preferredVoice(S) === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
   </div><p class="small mute">Applies when you start a new coach session. Guided and Live Coach use Marin if Device voice is selected.</p><button class="btn" data-premium="voiceCoach">Open voice set logging and preview</button></div>
   <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
@@ -901,7 +978,7 @@ function coachWorkoutContext(p) {
 }
 function coachSystem() { const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk); const recent = SESS.slice(0, 5).map(s => `${fmtDate(s.start)} ${s.name}: ` + s.exercises.filter(e => !e.skipped).map(e => `${e.name} ${e.sets.filter(z => z.t !== "w").map(z => (z.w !== "" ? fmtW(z.w, z.u) + "x" : "") + z.r).join(",")}`).join("; ")).join("\n");
   return `You are Repwright Coach, a practical strength coach. Be direct and brief. Never diagnose injuries or say an exercise is safe for someone's specific condition; for pain, tell them to stop the movement and contact their doctor or physical therapist; for numbness, weakness, or bladder/bowel changes, urgent care. Respect these avoidance rules strictly: ${(P.limits || []).join(", ") || "none"} — ${P.limitNotes || ""}. ${P.noBodyweight ? "User dislikes bodyweight-only exercises." : ""}
-Today (${ymd()}): ${coachWorkoutContext(p)}
+Today (${DOWL[new Date().getDay()]}, ${ymd()}, local time in ${Intl.DateTimeFormat().resolvedOptions().timeZone}): ${coachWorkoutContext(p)}
 Use today's workout context as the source of truth. Refer to the known session by name when relevant. Ask about the user's workout only if there is no active, scheduled, or logged session and their request needs that detail.
 Goals: ${(P.goals || []).join(", ")}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets}x${i.reps}`).join(", ")).join(" | ") : ""}
@@ -940,7 +1017,37 @@ VIEWS.camera.after = async () => {
     const m = await import("./pose.js");
     const root = $("#camRoot");
     if (!root) return;
-    m.mountCoach(root, {settings:S.settings, exercise:routeArg(), hasActive:!!ACTIVE,
+    let controller, audio, audioUrl;
+    function stopCue() {
+      controller?.abort();
+      audio?.pause();
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      audioUrl = null;
+      window.speechSynthesis?.cancel();
+    }
+    async function speakCue(text) {
+      stopCue();
+      if (S.voiceEngine === "device") {
+        if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+        return;
+      }
+      if (/^(?:[1-5]|Go)$/.test(text) || !SERVER.online || SERVER.provider !== "openai" || !S.settings.aiPass) return;
+      const cue = controller = new AbortController();
+      try {
+        const res = await fetch("/api/guided-voice", {
+          method:"POST", signal:AbortSignal.any([cue.signal, AbortSignal.timeout(5000)]),
+          headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
+          body:JSON.stringify({text, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S)}),
+        });
+        if (!res.ok) return;
+        const blob = await res.blob();
+        if (cue.signal.aborted || !root.isConnected || document.hidden) return;
+        audioUrl = URL.createObjectURL(blob);
+        audio = new Audio(audioUrl);
+        await audio.play();
+      } catch {}
+    }
+    m.mountCoach(root, {settings:S.settings, exercise:routeArg(), hasActive:!!ACTIVE, speakCue, stopCue,
       onUseReps:async (reps, exerciseId, summary) => {
         if (!ACTIVE) return toast(`${reps} reps counted`);
         let e = ACTIVE.exercises.find(x => x.exId === exerciseId && !x.skipped);
@@ -1125,6 +1232,7 @@ document.addEventListener("click", async e => {
     case "shareMake": { const o = {prog:$("#shProg").checked, logs:$("#shLogs").checked, from:$("#shFrom").value, to:$("#shTo").value, notes:$("#shNotes").checked, limits:$("#shLimits").checked}; download(`training-share-${ymd()}.html`, shareHtml(o), "text/html"); break; }
     case "copy": { const t = $("#" + b.dataset.from); try { await navigator.clipboard.writeText(t.value); toast("Copied"); } catch { t.select(); toast("Selected — copy it"); } break; }
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
+    case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
     case "repeat": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startBlank(SESS.find(s => s.id === b.dataset.id)); break;
     case "doImport": { AMBIG.forEach(q => { const r = $(`input[name=amb_${q.k}]:checked`); if (r) impChoices[q.k] = r.value; }); const p = buildMyProgram(impChoices); PROGS[p.id] = p; S.activeProgramId = p.id; S.imported = true; const mon = mondayOf(new Date()); if (impChoices.start === "next") mon.setDate(mon.getDate() + 7); S.startDate = ymd(mon); await saveProgram(p); await saveState(); toast("My Program imported"); go("today"); break; }
@@ -1220,7 +1328,7 @@ document.addEventListener("click", async e => {
 });
 document.addEventListener("input", e => {
   const t = e.target;
-  if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; z[t.dataset.in] = t.value; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
+  if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; if (t.dataset.in === "hr") t.value = t.value.replace(/\D/g, "").slice(0, 3); z[t.dataset.in] = t.value; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; return; }
 });
 document.addEventListener("change", async e => {

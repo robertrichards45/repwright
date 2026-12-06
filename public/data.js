@@ -325,6 +325,7 @@ RW.EX_RAW = [
 ["Rowing machine — intervals","cardio","back, legs","rw","cardio",2,"F"],
 ["Ski erg","cardio","lats, core","sk","cardio",2,"F"],
 ["Stair climber","cardio","glutes, quads","st","cardio",0,""],
+["Outdoor run","cardio","","bw","cardio",2,"I"],
 ["Brisk walk (outdoors)","cardio","","bw","cardio",0,""],
 ["Jump rope","cardio","calves","bw","cardio",2,"IB"],
 ["Burpee","cardio","full body","bw","cardio",3,"IFB"],

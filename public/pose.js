@@ -4,7 +4,7 @@ import {createPushupAnalyzer, pushupFrame} from "./pushup.mjs";
 import {createPlankAnalyzer, plankFrame} from "./plank.mjs";
 import {createBarbellAnalyzer, benchFrame, deadliftFrame} from "./barbell-form.mjs";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let landmarker = null, stream = null, raf = 0, rec = null, recChunks = [], recStart = 0, wakeLock = null;
+let landmarker = null, stream = null, raf = 0, rec = null, recChunks = [], recStart = 0, wakeLock = null, stopCue;
 
 const SUPPORT = `<table class="reptable"><thead><tr><th>Exercise · angle</th><th>Status</th></tr></thead><tbody>
 <tr><td>Bodyweight squat · side view</td><td><span class="tag ok">Rep count, lowering time, bottom pause, depth consistency</span></td></tr>
@@ -22,7 +22,6 @@ const GUIDE = `<svg class="guide-fig" viewBox="0 0 420 150" role="img" aria-labe
 <text x="186" y="76" text-anchor="middle" font-size="13" fill="var(--ink)" font-weight="700">6–10 ft · side view</text>
 <text x="48" y="146" text-anchor="middle" font-size="11" fill="var(--mute)">hip height</text></svg>`;
 
-function say(text, on) { if (!on || !("speechSynthesis" in window)) return; try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; speechSynthesis.speak(u); } catch {} }
 async function loadModel(status) {
   if (landmarker) return landmarker;
   status("Loading the on-device pose model (first time only, about 6 MB)…");
@@ -37,11 +36,13 @@ function stop() {
   if (rec && rec.state !== "inactive") try { rec.stop(); } catch {}
   if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-  try { speechSynthesis.cancel(); } catch {}
+  stopCue?.();
 }
 window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#camera")) stop(); });
 
 export function mountCoach(root, ctx) {
+  stopCue = ctx.stopCue;
+  const say = (text, enabled) => { if (enabled) void ctx.speakCue?.(text); };
   const opt = {facing:"user", voice:ctx.settings.voiceCues !== false, record:false};
   opt.exercise = Object.hasOwn(exerciseNames,ctx.exercise) ? ctx.exercise : "bodyweight-squat";
   const isPushup = () => opt.exercise === "push-up";
