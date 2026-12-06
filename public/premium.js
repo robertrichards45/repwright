@@ -3,7 +3,7 @@ window.RWPremium = (() => {
     const {
       VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
       sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview, completeSet, saveActive, state
+      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, state
     } = api;
     const copy = value => JSON.parse(JSON.stringify(value));
     const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`;
@@ -337,7 +337,7 @@ window.RWPremium = (() => {
       } else if (metric === "conditioning") {
         guidance = "Repeat the same route or machine using the same distance unit and log effort. A faster time may reflect a harder effort.";
         const cardinal = list => list.flatMap(s => (s.exercises || []).flatMap(e => e.kind !== "cardio" || e.skipped ? [] :
-          (e.sets || []).filter(z => z.done && +z.min > 0 && +z.dist > 0).map(z => ({name:e.name, exercise:e.exId, minutes:+z.min, dist:+z.dist, date:s.start}))));
+          (e.sets || []).filter(z => z.done && +z.min > 0 && +z.dist > 0 && cardioDistance(e,z)?.mode === "round").map(z => ({name:e.name, exercise:e.exId, minutes:+z.min, dist:+z.dist, date:s.start}))));
         const afterward = cardinal(late);
         for (const prior of cardinal(early)) {
           const current = afterward.find(x => x.exercise === prior.exercise && Math.abs(x.dist - prior.dist) < .01);
@@ -540,44 +540,7 @@ window.RWPremium = (() => {
       ["core","carry","mobility"], ["cardio"]
     ];
     const isPowerlift = exercise => /^(?:back squat|barbell bench press|conventional deadlift)$/i.test(exercise.n);
-    const weightWords = /\b(?:lift(?:ing|s)?(?: free)? weights?|weight[ -]?lifting|weight training|free weights?|weights?|dumbbells?|barbells?|strength machines?)\b|\blifting(?=\s*(?:[,.!?;]|$))/;
-    function withActivityPreferences(cfg) {
-      const note = (cfg.activityNotes || "").toLowerCase().replaceAll("’", "'");
-      const negative = /\b(?:don'?t (?:like|want|do|enjoy)|doesn'?t (?:like|want|do|enjoy)|hate|dislike|avoid|never|no|without|skip)\b[^,.!?;]*(?=[,.!?;]|$)/g;
-      const clauses = note.split(/\b(?:but|however|although|and(?=\s+(?:(?:i|she|he|they)\s+)?(?:like|love|prefer|enjoy)s?\b))\b/);
-      const denied = clauses.flatMap(clause=>clause.match(negative) || []);
-      const positive = clauses.map(clause=>clause.replace(negative," ")).join(" ");
-      const noWeights = cfg.noWeights || denied.some(clause=>weightWords.test(clause) || /\bresistance training\b/.test(clause));
-      const only = cfg.onlyActivities || /\bonly\s+(?:(?:like|want|prefer)\s+|(?:do|train|lift)\b|(?:resistance|weights?|weight[ -]?lifting|cycling|cardio|bodyweight|intervals?|bands?)\b)/.test(positive);
-      const modes = new Set(cfg.activities || []);
-      if (/\b(?:cycling|bik(?:e|es|ing)|bicycle|spinning)\b/.test(positive)) modes.add("cycling");
-      if (/\b(?:hiit|insanity|circuits?|intervals?)\b/.test(positive)) modes.add("intervals");
-      if (/\b(?:bands?|banded|resistance training)\b/.test(positive)) modes.add("bands");
-      if (/\b(?:body[ -]?weight|calisthenics|resistance training)\b/.test(positive)) modes.add("bodyweight");
-      if (weightWords.test(positive)) modes.add("weights");
-      if (/\b(?:walk(?:ing)?|running|jogging|swimming|elliptical|rowing|cardio)\b/.test(positive)) modes.add("cardio");
-      if (only && /\bcardio\b/.test(positive) && !/\bstrength\b/.test(positive)) { modes.add("cycling"); modes.add("intervals"); }
-      const avoided = denied.join(" ");
-      const excludedActivities = [noWeights ? "weights" : "",
-        /\b(?:cycling|bik(?:e|es|ing)|bicycle|spinning)\b/.test(avoided) ? "cycling" : "",
-        /\b(?:hiit|insanity|circuits?|intervals?)\b/.test(avoided) ? "intervals" : "",
-        /\b(?:bands?|banded|resistance training)\b/.test(avoided) ? "bands" : "",
-        /\b(?:body[ -]?weight|calisthenics|resistance training)\b/.test(avoided) ? "bodyweight" : ""].filter(Boolean);
-      return {...cfg,activities:[...modes].filter(mode=>Object.hasOwn(RW.ACTIVITY_TYPES,mode) && !excludedActivities.includes(mode)),
-        onlyActivities:only,noWeights,excludedActivities};
-    }
-    function exerciseModes(x, gear) {
-      if (x.p === "cardio") {
-        const cycling = /(?:^|[+|])(?:bk|ab|cy)(?:$|[+|])/.test(x.e);
-        if (/interval|circuit/i.test(x.n)) return cycling ? ["cycling","intervals"] : ["intervals"];
-        return cycling ? ["cycling"] : ["cardio"];
-      }
-      const gearModes = x.e.split("|").filter(part=>part.split("+").every(key=>!key || key === "bw" || gear.includes(key)));
-      if (gearModes.some(part=>part.split("+").includes("bd"))) return ["bands"];
-      if (!/\b(?:weighted|barbell|dumbbell|cable|machine|kettlebell)\b/i.test(x.n) &&
-          gearModes.some(part=>part.split("+").every(key=>["","bw","pb","bn","dp","tr"].includes(key)))) return ["bodyweight"];
-      return ["weights"];
-    }
+    const {withActivityPreferences, exerciseModes} = RW;
     function preferredActivity(x,cfg) { return exerciseModes(x,cfg.gear).some(mode=>cfg.activities.includes(mode)); }
     function buildCandidates(cfg) {
       const prof = {equipment:cfg.gear, limits:cfg.limits, noBodyweight:cfg.noBodyweight};
@@ -586,8 +549,7 @@ window.RWPremium = (() => {
       const priority = x => 4 * Number(cfg.goal === "powerlifting" && !cfg.noWeights && isPowerlift(x)) +
         3 * Number(preferred.some(term => x.n.toLowerCase().includes(term))) + 2 * Number(preferredActivity(x,cfg));
       return EX.filter(x => !x.custom && allowed(x, prof) && !avoid.some(term => x.n.toLowerCase().includes(term)) &&
-        !exerciseModes(x,cfg.gear).some(mode=>cfg.excludedActivities.includes(mode)) &&
-        (!cfg.onlyActivities || preferredActivity(x,cfg)))
+        RW.activityAllowed(x,cfg.gear,[cfg]))
         .sort((a,b) => priority(b) - priority(a));
     }
     const resistanceGoal = cfg => ["strength","muscle","bodybuilding"].includes(cfg.goal);

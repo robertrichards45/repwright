@@ -27,6 +27,7 @@ function logger({fetch} = {}) {
       },
     },
     setTimeout() {}, clearTimeout() {}, fetch, AbortSignal, RWGuided,
+    FileReader:class {readAsDataURL() {this.result='data:image/jpeg;base64,AA==';this.onload();}},
     location:{hash:'#train'}, navigator:{onLine:true},
     RW:{EX_RAW:[], ROBERT_PROFILE:{}, GUIDES:{}},
     RWDB:{
@@ -41,7 +42,9 @@ function logger({fetch} = {}) {
     RWPremium:{install() {}},
   });
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml,
+  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, workoutReviewData, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance,
+  screenshot(file) { shrink = async () => file; return readWorkoutScreenshot(file); },
+  schedule(plan, sessions, startDate) { PROGS = {[plan.id]:plan}; S.activeProgramId = plan.id; S.startDate = startDate; SESS = sessions; },
   shareData(plan, session) { PROGS = { [plan.id]:plan }; S.activeProgramId = plan.id; SESS = [session]; },
   heartRate(bpm, si = 0) { ACTIVE.exercises[0].sets[si].hr = bpm; },
   steady() {
@@ -203,7 +206,7 @@ test('stopping in recovery saves the hard effort and the heart rate for sharing'
   await app.click('finishW');
   const session = app.session();
   assert.deepEqual(session.exercises[0].sets[0].interval, {work:30, recovery:12});
-  assert.match(app.sessionText(session), /Set 1: 0:30 hard \+ 0:12 recovery · 0:42 total · 148 bpm avg/);
+  assert.match(app.sessionText(session), /Round 1: Work 0:30 \(hard\) · Recovery 0:12 · Round time 0:42 · Avg\. heart rate 148 bpm/);
   assert.equal(session.exercises[0].sets.length, 1);
 });
 
@@ -214,7 +217,7 @@ test('finishing retains entered cardio data without inventing measurements for e
   await app.click('finishW');
   const session = app.session();
   assert.equal(session.exercises[0].sets.length, 1);
-  assert.match(app.sessionText(session), /Set 1: 152 bpm avg/);
+  assert.match(app.sessionText(session), /Set 1: Avg\. heart rate 152 bpm/);
   assert.doesNotMatch(app.sessionText(session), /1:30|Set 2/);
 });
 
@@ -235,8 +238,8 @@ test('completed-workout shares include actual lifting and cardio data while plan
   app.shareData(plan, session);
   for (const text of [app.sessionText(session), app.shareHtml({logs:true, from:'2026-12-06', to:'2026-12-06'})]) {
     assert.match(text, /102\.25 kg × 8/);
-    assert.match(text, /0:30 hard \+ 1:00 recovery · 1:30 total · Distance 0\.40 mi · 148 bpm avg/);
-    assert.match(text, /0:30 total · 118 bpm avg/);
+    assert.match(text, /Work 0:30 \(hard\) · Recovery 1:00 · Round time 1:30 · Cumulative distance at this round 0\.40 mi · Avg\. heart rate 148 bpm/);
+    assert.match(text, /Duration 0:30 · Avg\. heart rate 118 bpm/);
   }
   for (const text of [app.planText(plan), app.shareHtml({prog:true, from:'2026-12-06', to:'2026-12-06'})]) {
     assert.doesNotMatch(text, /102\.25|225|215|205|148 bpm/);
@@ -255,8 +258,8 @@ test('explicitly unmarking a cardio set keeps it out of the finished workout', a
   app.heartRate('153', 1);
   await app.click('finishW');
   const text = app.sessionText(app.session());
-  assert.match(text, /153 bpm avg/);
-  assert.doesNotMatch(text, /146 bpm avg/);
+  assert.match(text, /Avg\. heart rate 153 bpm/);
+  assert.doesNotMatch(text, /Avg\. heart rate 146 bpm/);
 });
 
 test('steady cardio records actual time, requests feedback, and seeds a shorter future session', async () => {
@@ -291,4 +294,99 @@ test('lifting adjustments require repeat evidence for an increase and respect pa
   assert.equal(two.sets[0].w, '140');
   assert.equal(pain.sets[0].w, '');
   assert.equal(hard.sets[0].w, '130');
+});
+
+test('weekly check-in credits Saturday cardio and dates imported workouts independently', () => {
+  const app = logger();
+  const plan = {id:'cardio-plan', weeksTotal:2, blocks:[{weeks:[1,2],days:[
+    {dow:3,name:'Cardio',items:[]},{dow:6,name:'Cardio',items:[]},
+  ]}]};
+  const saturday = {id:'sat', start:+new Date(2026,11,6,11), name:'Cardio', programId:plan.id, wk:1, dow:6, exercises:[]};
+  const otherPlan = {...saturday,id:'other',programId:'different-plan',dow:3};
+  app.schedule(plan,[saturday,otherPlan],'2026-11-30');
+  const wk = app.weekData(0,new Date(2026,11,6));
+  assert.equal(wk.rows[0].s,undefined);
+  assert.equal(wk.rows[1].s.id,'sat');
+  assert.equal(wk.extra[0].id,'other');
+  const drafts = app.readPastWorkouts(JSON.stringify({workouts:[
+    {name:'Cardio',date:'2026-12-02',durationSeconds:1200,exercises:[{name:'Elliptical',kind:'cardio',sets:[{hr:146,min:20}]}]},
+    {name:'Powerlifting',date:'2026-12-04',exercises:[{name:'Bench press',sets:[{w:225,r:8}]}]},
+  ]}),'history.json');
+  drafts[0].dow = '3';
+  const [one,two] = drafts.map(app.buildPastSession);
+  app.schedule(plan,[saturday,one,two,otherPlan],'2026-11-30');
+  const imported = app.weekData(0,new Date(2026,11,6));
+  assert.equal(imported.rows[0].s.id,one.id);
+  assert.equal(imported.rows[1].s.id,'sat');
+  assert.equal(imported.extra.some(s=>s.id === two.id),true);
+  assert.equal(new Date(two.start).getDate(),4);
+  assert.equal(two.volumeLb,1800);
+  assert.equal(one.end-one.start,1200000);
+  assert.equal(one.exercises[0].sets[0].hr,146);
+  assert.equal(app.samePastWorkout(one,app.buildPastSession(drafts[0])),true);
+});
+
+test('past workout parsers preserve separate days, dates, actual units, and missing facts', () => {
+  const app = logger();
+  const csv = ['Date,Workout Name,Exercise Name,Weight kg,Reps,Duration,Heart Rate',
+    '2026-12-01 10:00:00,Strength,Bench Press,80,8,42m,','2026-12-04 11:00:00,Ride,Spin Bike,,,20m,150'].join('\n');
+  const [lift,ride] = app.readPastWorkouts(csv,'workouts.csv');
+  assert.equal(lift.date,'2026-12-01');
+  assert.equal(lift.exercises[0].sets[0].u,'kg');
+  assert.equal(lift.durationSeconds,2520);
+  assert.equal(ride.date,'2026-12-04');
+  assert.equal(ride.exercises[0].sets[0].hr,150);
+  const [template] = app.readPastWorkouts('Starter split\nSaturday · Leg day\n• Squat — 3 × 8');
+  assert.equal(template.date,'');
+  assert.equal(template.exercises[0].sets.length,0);
+  template.date = '2026-12-05';
+  assert.equal(app.buildPastSession(template).completionOnly,true);
+  const [manual] = app.readPastWorkouts('Evening ride\nBike — 20 minutes');
+  assert.equal(manual.exercises[0].sets[0].min,20);
+});
+
+test('cardio shares name the exercise and label cumulative readings without summing them', () => {
+  const app = logger();
+  const exercise = {name:'Spin bike sprints',kind:'cardio',distanceUnit:'mi',
+    sets:[0.3,0.6,1.2].map((dist,i) => ({t:'n',done:true,dist,hr:140+i,min:1.5,interval:{work:30,recovery:60}}))};
+  const session = {name:'Cardio',start:+new Date(2026,11,5,10),end:+new Date(2026,11,5,10,30),exercises:[exercise]};
+  const text = app.sessionText(session);
+  assert.match(text,/Spin bike sprints\nRound 1: Work 0:30/);
+  assert.match(text,/Cumulative distance at this round 0\.3 mi · Avg\. heart rate 140 bpm/);
+  assert.match(text,/Final logged cumulative distance: 1\.2 mi/);
+  assert.doesNotMatch(text,/2\.1 mi/);
+  const evidence = app.workoutReviewData(session).exercises[0];
+  assert.equal(evidence.finalLoggedCumulativeDistance,'1.2 mi');
+  assert.equal(evidence.sets[1].distance.mode,'cumulative');
+  assert.equal(evidence.sets[1].distance.value,'0.6 mi');
+  const [restored] = app.readPastWorkouts(text);
+  assert.equal(restored.exercises[0].distanceMode,'cumulative');
+  assert.equal(restored.exercises[0].sets[1].hr,141);
+  exercise.distanceMode = 'round';
+  assert.doesNotMatch(app.sessionText(session),/Final logged cumulative/);
+  assert.match(app.sessionText(session),/Distance for this effort 0\.3 mi/);
+});
+
+test('one uploaded screenshot can return three workouts and flags the unknown date for review', async () => {
+  let request;
+  const app = logger({fetch:async (_url, options)=>{
+    request = JSON.parse(options.body);
+    return {ok:true,json:async()=>({json:{workouts:[
+      {name:'Ride',date:'2026-12-01',exercises:[{name:'Spin bike',kind:'cardio',distanceMode:'cumulative',
+        sets:[{min:1.5,dist:'0.3 mi',hr:143,interval:{work:30,recovery:60}}]}]},
+      {name:'Upper body',date:'2026-12-03',exercises:[{name:'Bench Press',sets:[{w:185,r:6,u:'lb'}]}]},
+      {name:'Elliptical',date:null,dateLabel:'Saturday, Dec 5',durationSeconds:960,exercises:[{name:'Elliptical',kind:'cardio',sets:[{min:16}]}]},
+    ]}})};
+  }});
+  app.ai();
+  const drafts = await app.screenshot({name:'strong.png'});
+  assert.deepEqual(Array.from(drafts,d=>d.date),['2026-12-01','2026-12-03','']);
+  assert.equal(drafts[2].dateLabel,'Saturday, Dec 5');
+  assert.equal(drafts[0].exercises[0].sets[0].hr,143);
+  assert.equal(drafts[1].exercises[0].sets[0].w,185);
+  assert.throws(()=>app.buildPastSession(drafts[2]),/Choose the actual workout date/);
+  drafts[2].date='2026-12-05';
+  assert.equal(app.buildPastSession(drafts[2]).exercises[0].sets[0].min,16);
+  assert.equal(request.images[0],'AA==');
+  assert.match(request.system,/separate dates/);
 });

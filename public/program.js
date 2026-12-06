@@ -97,3 +97,49 @@ RW.DEFAULT_PROFILE = {
   age:"", heightIn:"", weightLb:"", goalWeightLb:"", bodyFatPct:"", activity:"", goals:["general"],
   experience:"new", daysPerWeek:3, sessionMin:45, equipment:[], limits:[], limitNotes:"", noBodyweight:false,
 };
+
+(function () {
+  const weightWords = /\b(?:lift(?:ing|s)?(?: free)? weights?|weight[ -]?lifting|weight training|free weights?|weights?|dumbbells?|barbells?|strength machines?)\b|\blifting(?=\s*(?:[,.!?;]|$))/;
+  RW.withActivityPreferences = function (cfg) {
+    const note = (cfg.activityNotes || "").toLowerCase().replaceAll("’", "'");
+    const negative = /\b(?:don'?t (?:like|want|do|enjoy)|doesn'?t (?:like|want|do|enjoy)|hate|dislike|avoid|never|no|without|skip)\b[^,.!?;]*(?=[,.!?;]|$)/g;
+    const clauses = note.split(/\b(?:but|however|although|and(?=\s+(?:(?:i|she|he|they)\s+)?(?:like|love|prefer|enjoy)s?\b))\b/);
+    const denied = clauses.flatMap(clause=>clause.match(negative) || []);
+    const positive = clauses.map(clause=>clause.replace(negative," ")).join(" ");
+    const noWeights = cfg.noWeights || denied.some(clause=>weightWords.test(clause) || /\bresistance training\b/.test(clause));
+    const only = cfg.onlyActivities || /\bonly\s+(?:(?:like|want|prefer)\s+|(?:do|train|lift)\b|(?:resistance|weights?|weight[ -]?lifting|cycling|cardio|bodyweight|intervals?|bands?)\b)/.test(positive);
+    const modes = new Set(cfg.activities || []);
+    if (/\b(?:cycling|bik(?:e|es|ing)|bicycle|spinning)\b/.test(positive)) modes.add("cycling");
+    if (/\b(?:hiit|insanity|circuits?|intervals?)\b/.test(positive)) modes.add("intervals");
+    if (/\b(?:bands?|banded|resistance training)\b/.test(positive)) modes.add("bands");
+    if (/\b(?:body[ -]?weight|calisthenics|resistance training)\b/.test(positive)) modes.add("bodyweight");
+    if (weightWords.test(positive)) modes.add("weights");
+    if (/\b(?:walk(?:ing)?|running|jogging|swimming|elliptical|rowing|cardio)\b/.test(positive)) modes.add("cardio");
+    if (only && /\bcardio\b/.test(positive) && !/\bstrength\b/.test(positive)) { modes.add("cycling"); modes.add("intervals"); }
+    const avoided = denied.join(" ");
+    const excludedActivities = [noWeights ? "weights" : "",
+      /\b(?:cycling|bik(?:e|es|ing)|bicycle|spinning)\b/.test(avoided) ? "cycling" : "",
+      /\b(?:hiit|insanity|circuits?|intervals?)\b/.test(avoided) ? "intervals" : "",
+      /\b(?:bands?|banded|resistance training)\b/.test(avoided) ? "bands" : "",
+      /\b(?:body[ -]?weight|calisthenics|resistance training)\b/.test(avoided) ? "bodyweight" : ""].filter(Boolean);
+    return {...cfg,activities:[...modes].filter(mode=>Object.hasOwn(RW.ACTIVITY_TYPES,mode) && !excludedActivities.includes(mode)),
+      onlyActivities:only,noWeights,excludedActivities};
+  };
+  RW.exerciseModes = function (x, gear = []) {
+    if (x.p === "cardio") {
+      const cycling = /(?:^|[+|])(?:bk|ab|cy)(?:$|[+|])/.test(x.e);
+      if (/interval|circuit/i.test(x.n)) return cycling ? ["cycling","intervals"] : ["intervals"];
+      return cycling ? ["cycling"] : ["cardio"];
+    }
+    const gearModes = x.e.split("|").filter(part=>part.split("+").every(key=>!key || key === "bw" || gear.includes(key)));
+    if (gearModes.some(part=>part.split("+").includes("bd"))) return ["bands"];
+    if (!/\b(?:weighted|barbell|dumbbell|cable|machine|kettlebell)\b/i.test(x.n) &&
+        gearModes.some(part=>part.split("+").every(key=>["","bw","pb","bn","dp","tr"].includes(key)))) return ["bodyweight"];
+    return ["weights"];
+  };
+  RW.activityAllowed = function (exercise, equipment, rules) {
+    const choices = RW.exerciseModes(exercise, equipment);
+    return rules.every(rule => !choices.some(mode => rule.excludedActivities.includes(mode)) &&
+      (!rule.onlyActivities || choices.some(mode => rule.activities.includes(mode))));
+  };
+})();
