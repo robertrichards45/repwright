@@ -48,16 +48,18 @@ test("guided check-in requires confirmation, uses the active set, and saves an a
   }};
   const window = {addEventListener() {}};
   const document = {hidden:false, addEventListener() {}, querySelector:() => null};
-  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {window,document,RWGuided});
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {window,document,RWGuided,clearTimeout});
   const guide = window.RWGuidedSession.install({
     state:() => state,
     currentSet:() => z.done ? {e, ei:0, si:1} : {e, ei:0, si:0},
     setNumber:(_,i) => i+1,
     previousLoad:() => 100,
-    completeSet:async (_,si,options) => {
-      assert.equal(options.usePlaceholders, false);
-      const set = e.sets[si];
-      set.done = true; set.at = Date.now(); set.rpe = "7";
+    actionTarget:(_,next) => next.e.sets[next.si].id,
+    dispatchAction:async ({type,target,values}) => {
+      assert.equal(type,"log_set");
+      const set = e.sets.find(item => item.id === target);
+      Object.assign(set,values,{done:true,at:Date.now(),rpe:"7"});
+      return {ok:true};
     },
     saveState:async () => {}, render() {}, sheet:() => nodes, closeSheet() {}, toast() {}, esc:x=>x, native() {},
   });
@@ -72,6 +74,12 @@ test("guided check-in requires confirmation, uses the active set, and saves an a
   assert.equal(S.guidedLoads, undefined);
   await guide.submit("I did six");
   assert.equal(z.done, undefined);
+  const release = guide.holdConversation();
+  await guide.submit("confirm set");
+  assert.equal(z.done,undefined);
+  assert.match(guide.controls(),/workout will continue/);
+  release();
+  assert.match(guide.controls(),/Coach is ready/);
   await guide.submit("confirm set");
   assert.equal(z.done, true);
   assert.equal(z.r, "6");

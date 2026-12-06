@@ -1047,14 +1047,16 @@ function restDone() {
   timerSignal(880);
   if (S.settings.notify && document.hidden && "Notification" in window && Notification.permission === "granted") navigator.serviceWorker?.ready.then(r => r.showNotification("Rest's over", {body:"Time for your next set.", tag:"rest", silent:false})).catch(() => {});
 }
-function startRest(e) {
+function startRest(e, notify = true) {
   // In a superset, rest only after the last exercise of the group for that round.
   if (e.group) { const grp = ACTIVE.exercises.filter(x => x.group === e.group && !x.skipped); const last = grp[grp.length - 1]; if (last !== e) return; }
   const sec = e.kind === "cardio" && e.target ? e.target.rest ?? S.settings.restDefault : e.target?.rest || S.settings.restDefault;
   if (!sec) return;
-  restEnd = Date.now() + sec * 1000; restFor = e.name; ACTIVE.restEnd = restEnd; ACTIVE.restFor = restFor; native({type:"restStart", seconds:sec, title:nextOpenSet() ? nextOpenSet().e.name : e.name});
+  restEnd = Date.now() + sec * 1000; restFor = e.name; ACTIVE.restEnd = restEnd; ACTIVE.restFor = restFor;
+  if (notify) native({type:"restStart", seconds:sec, title:nextOpenSet()?.e.name || e.name});
 }
-async function completeSet(ei, si, {usePlaceholders = true, strict = false} = {}) {
+async function completeSet(ei, si, {usePlaceholders = true, strict = false, values} = {}) {
+  const workout = ACTIVE;
   if (ACTIVE.interval) {
     const message = "Stop the interval timer or finish the rounds before logging another set.";
     if (strict) throw new Error(message);
@@ -1062,7 +1064,14 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false} = {}
   }
   const e = ACTIVE.exercises[ei], z = e.sets[si]; const before = JSON.stringify(z);
   const previousRest = {restEnd, restFor};
+  const originalRest = {restEnd:workout.restEnd, restFor:workout.restFor};
+  const restoreSet = () => {
+    const original = JSON.parse(before);
+    for (const key of Object.keys(z)) if (!Object.hasOwn(original,key)) delete z[key];
+    Object.assign(z,original);
+  };
   if (!z.done) {
+    if (values) Object.assign(z,values);
     const row = $(`#ex-${e.uid} tbody tr:nth-child(${si + 1})`);
     if (usePlaceholders && e.kind === "cardio" && si < Number(e.target?.sets)) {
       const planned = plannedCardio(e);
@@ -1071,27 +1080,69 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false} = {}
       row.querySelectorAll("input[data-in]").forEach(inp => { if (!inp.value && inp.placeholder) z[inp.dataset.in] = inp.placeholder; });
     }
     if (e.kind === "strength" && z.w !== "" && z.u !== S.settings.units) z.u = S.settings.units;
-    z.done = true; z.at = Date.now(); haptic("light"); startRest(e);
+    z.done = true; z.at = Date.now();
+    if (!strict) haptic("light");
+    startRest(e,!strict);
   } else {
     z.done = false;
     delete z.at;
     if (e.kind === "cardio") z.excludeFromWorkout = true;
   }
   if (strict) {
-    try { await RWDB.put("kv", "active", ACTIVE); }
+    try { await RWDB.put("kv", "active", workout); }
     catch (error) {
-      Object.assign(z, JSON.parse(before));
-      if (!z.done) delete z.at;
-      ({restEnd, restFor} = previousRest);
-      Object.assign(ACTIVE, previousRest);
-      const remaining = Math.ceil((restEnd - Date.now()) / 1000);
-      native(remaining > 0 ? {type:"restStart", seconds:remaining, title:restFor} : {type:"restCancel"});
+      restoreSet();
+      if (ACTIVE === workout) {
+        ({restEnd, restFor} = previousRest);
+        for (const key of Object.keys(originalRest)) {
+          if (originalRest[key] === undefined) delete workout[key];
+          else workout[key] = originalRest[key];
+        }
+        render();
+      }
       throw error;
+    }
+    if (ACTIVE !== workout) return;
+    if (z.done) {
+      haptic("light");
+      const remaining = Math.ceil((restEnd - Date.now()) / 1000);
+      if (restEnd !== previousRest.restEnd && remaining > 0) {
+        native({type:"restStart", seconds:remaining, title:nextOpenSet()?.e.name || e.name});
+      }
     }
   } else await saveActive();
   render();
   if (z.done) guide.afterSet(z, e);
-  toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked", async () => { Object.assign(z, JSON.parse(before)); if (!z.done) { restEnd = 0; if (e.kind === "cardio") z.excludeFromWorkout = true; } await saveActive(); render(); });
+  toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked", async () => {
+    if (ACTIVE !== workout) return;
+    restoreSet();
+    if (!z.done) { restEnd = 0; if (e.kind === "cardio") z.excludeFromWorkout = true; }
+    await saveActive();
+    render();
+  });
+}
+function guidedSetKey(workout, next) {
+  const set = next?.e.sets[next.si];
+  if (!workout || !set) return null;
+  return JSON.stringify([workout.id,next.e.uid,next.e.exId,next.e.kind,set.id,set.t,set.w,set.u,set.r,set.min,set.dist,set.hr,set.done]);
+}
+async function dispatchGuidedAction(action) {
+  const next = nextOpenSet(), set = next?.e.sets[next.si];
+  if (action?.type !== "log_set" || !ACTIVE || !set || set.done || ACTIVE.interval ||
+      restEnd > Date.now() || action.target !== guidedSetKey(ACTIVE,next)) return {ok:false, reason:"changed"};
+  const values = action.values;
+  const numberInRange = (value, min, max) => typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value)
+    && +value >= min && +value <= max;
+  if (next.e.kind === "cardio") {
+    if (!values || Object.keys(values).length !== 1 || !numberInRange(values.min,.1,1440)) return {ok:false, reason:"invalid"};
+  } else if (next.e.kind === "strength") {
+    if (!values || Object.keys(values).length !== 3 || values.u !== S.settings.units ||
+        !(values.w === "" || numberInRange(values.w,0,2000)) || !numberInRange(values.r,1,200) ||
+        !Number.isInteger(+values.r)) return {ok:false, reason:"invalid"};
+  } else return {ok:false, reason:"invalid"};
+  try { await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values}); }
+  catch { return {ok:false, reason:"storage"}; }
+  return {ok:true};
 }
 function warmupSets(work, unit) {
   const bar = unit === "kg" ? rnd(S.settings.bar * KG, 0.5) : S.settings.bar; const step = smallestStep(unit);
@@ -2496,13 +2547,14 @@ function liveCoach(previewOnly = false) {
   const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
   const canDictate = !previewOnly && window.RW_NATIVE?.guidedCoach && aiReady() && (!SERVER.passcode || !!S.settings.aiPass);
   const speechTurn = canDictate ? async (messages,signal) => {
-    const response = await requestAi({task:"coach", system:context + "\nThe athlete is listening out loud. Reply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to their current workout when relevant.", messages},SERVER.provider,signal);
+    const response = await requestAi({task:"coach", system:coachSystem() + "\nThe athlete is listening out loud. Reply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to their current workout when relevant.", messages},SERVER.provider,signal);
     const reply = typeof response.text === "string" ? response.text.trim() : "";
     if (!reply) throw new Error("The coach didn’t return a reply. Tap to speak again.");
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
+  const releaseGuidance = guide.holdConversation();
   window.RWLiveCoach.open({
-    sheet, closeSheet, context, style:S.voiceStyle, voice:RWGuided.preferredVoice(S),
+    sheet, closeSheet, context, onDispose:releaseGuidance, style:S.voiceStyle, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
     unavailable, previewOnly, previewAvailable, speechTurn, native,
     onSelection:(style,voice) => { S.voiceStyle = style; S.voiceEngine = voice; void saveState(); },
@@ -3055,7 +3107,7 @@ document.addEventListener("click", async e => {
     case "addPending": { $$("[data-pf]").forEach(i => { const f = pendingFood[+i.dataset.pf]; f[i.dataset.k] = i.dataset.k === "name" ? i.value : +i.value || 0; }); (FOOD[fuelDate] = FOOD[fuelDate] || []).push(...pendingFood); pendingFood = null; await saveFood(fuelDate); render(); toast("Saved"); break; }
     case "clearPending": pendingFood = null; $("#foodAI").innerHTML = ""; break;
     case "delFood": FOOD[fuelDate].splice(+b.dataset.i, 1); await saveFood(fuelDate); render(); break;
-    case "liveCoach": if (guide.enabled()) guide.stop(); liveCoach(); break;
+    case "liveCoach": liveCoach(); break;
     case "previewCoachVoice": liveCoach(true); break;
     case "guideStart": guide.open(); break;
     case "guideListen": guide.listen(); break;
@@ -3132,7 +3184,7 @@ const guide = RWGuidedSession.install({
       || prevSetsFor(e.exId)?.sets.filter(z => z.t === "n")[e.sets.slice(0,si).filter(z => z.t === "n").length];
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
-  completeSet, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
+  dispatchAction:dispatchGuidedAction, actionTarget:guidedSetKey, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
   saveHeartRate:() => RWDB.put("kv", "active", ACTIVE),
   saveFeedback:(exercise,set,note) => ACTIVE && saveExerciseFeedback(ACTIVE,exercise,set,note),
 });

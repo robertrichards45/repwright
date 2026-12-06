@@ -41,7 +41,7 @@ function openAIInput(messages) {
   }));
 }
 
-async function requestCompletion(provider, {system, messages, maxTokens, json = false}, request = fetch) {
+async function requestCompletion(provider, {system, messages, maxTokens, json = false, onUsage}, request = fetch) {
   const headers = {"Content-Type":"application/json"};
   let body;
   if (provider.name === "openai") {
@@ -59,26 +59,33 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
     headers["anthropic-version"] = "2023-06-01";
     body = {model:provider.model, max_tokens:maxTokens, system, messages};
   }
-  let response;
+  const started = Date.now();
+  let status = "failed", result;
   try {
-    response = await request(PROVIDER_URL[provider.name], {
-      method:"POST", headers, body:JSON.stringify(body), signal:AbortSignal.timeout(65000)
-    });
-  } catch {
-    throw new ProviderError("The AI provider couldn’t be reached. Try again.");
+    let response;
+    try {
+      response = await request(PROVIDER_URL[provider.name], {
+        method:"POST", headers, body:JSON.stringify(body), signal:AbortSignal.timeout(65000)
+      });
+    } catch {
+      throw new ProviderError("The AI provider couldn’t be reached. Try again.");
+    }
+    if (response.status === 429) throw new ProviderError("The AI provider is rate-limited or out of quota. Try again later or check your API account.", 429);
+    if (!response.ok) throw new ProviderError("The AI provider rejected the request. Check the key, model, and API account in Railway.");
+    result = await response.json().catch(() => null);
+    let text = "";
+    if (provider.name === "openai" && result?.status === "completed" && Array.isArray(result.output)) {
+      text = result.output.flatMap(item => item.type === "message" && Array.isArray(item.content) ? item.content : [])
+        .filter(part => part.type === "output_text" && typeof part.text === "string").map(part => part.text).join("\n");
+    } else if (provider.name === "anthropic" && Array.isArray(result?.content)) {
+      text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
+    }
+    status = text.trim() ? "completed" : "incomplete";
+    if (status === "incomplete") throw new ProviderError("The AI provider didn’t return a complete answer. Try a shorter request.");
+    return text;
+  } finally {
+    if (onUsage) await onUsage({status, model:result?.model || provider.model, usage:result?.usage, latencyMs:Date.now() - started});
   }
-  if (response.status === 429) throw new ProviderError("The AI provider is rate-limited or out of quota. Try again later or check your API account.", 429);
-  if (!response.ok) throw new ProviderError("The AI provider rejected the request. Check the key, model, and API account in Railway.");
-  const result = await response.json().catch(() => null);
-  let text = "";
-  if (provider.name === "openai" && result?.status === "completed" && Array.isArray(result.output)) {
-    text = result.output.flatMap(item => item.type === "message" && Array.isArray(item.content) ? item.content : [])
-      .filter(part => part.type === "output_text" && typeof part.text === "string").map(part => part.text).join("\n");
-  } else if (provider.name === "anthropic" && Array.isArray(result?.content)) {
-    text = result.content.filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
-  }
-  if (!text.trim()) throw new ProviderError("The AI provider didn’t return a complete answer. Try a shorter request.");
-  return text;
 }
 
 module.exports = { selectProvider, requestCompletion, ProviderError };

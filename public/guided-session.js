@@ -1,11 +1,12 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, setNumber, previousLoad, completeSet, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, saveHeartRate, saveFeedback} = api;
+    const {state, currentSet, setNumber, previousLoad, dispatchAction, actionTarget, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, saveHeartRate, saveFeedback} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
+    const available = () => enabled() && !session.conversation;
     const canListen = () => !!window.RW_NATIVE?.guidedCoach;
-    const heartRateOn = () => enabled() && session.askHeartRate && canListen();
+    const heartRateOn = () => available() && session.askHeartRate && canListen();
     const audioReady = () => {
       const {S,SERVER} = state();
       return SERVER.online && SERVER.ai && SERVER.provider === "openai" && !!S.settings.aiPass;
@@ -25,10 +26,36 @@ window.RWGuidedSession = (() => {
       clearPrompt();
       clearTimeout(listenTimer);
       session.lineRequest?.abort();
+      session.question?.abort();
       silence();
       native({type:"guidedStop"});
       session = null;
       render();
+    }
+    function holdConversation() {
+      if (!enabled()) return () => {};
+      const scope = session;
+      const token = {};
+      scope.conversation = token;
+      clearPrompt();
+      clearTimeout(listenTimer);
+      scope.listening = null;
+      scope.question?.abort();
+      silence();
+      native({type:"guidedStop"});
+      status("Your workout will continue during the Coach conversation.");
+      return () => {
+        if (session !== scope || scope.conversation !== token || !enabled()) return;
+        delete scope.conversation;
+        const {S} = state();
+        const style = S.voiceStyle || "motivational", voice = RWGuided.preferredVoice(S);
+        if (style !== scope.style || voice !== scope.voice) {
+          scope.style = style;
+          scope.voice = voice;
+          scope.promptAudio?.clear();
+        }
+        status("Coach is ready.");
+      };
     }
     function status(text) {
       if (!enabled()) return;
@@ -51,7 +78,7 @@ window.RWGuidedSession = (() => {
       return blob;
     }
     async function say(text) {
-      if (!enabled()) return;
+      if (!available()) return;
       status(text);
       if (!session.spoken || session.listening || document.hidden || !audioReady()) return;
       silence();
@@ -73,7 +100,7 @@ window.RWGuidedSession = (() => {
     }
     function currentPrompt(target = prompted) {
       const workout = state().ACTIVE;
-      return enabled() && target && prompted === target && workout === target.workout &&
+      return available() && target && prompted === target && workout === target.workout &&
         workout.exercises.includes(target.exercise) && !target.exercise.skipped &&
         (!target.set || target.exercise.sets.includes(target.set)) && target.valid();
     }
@@ -113,7 +140,7 @@ window.RWGuidedSession = (() => {
     }
     async function askPrompt(options) {
       clearPrompt();
-      if (!enabled() || document.hidden || !options.valid() || options.exercise.skipped) return false;
+      if (!available() || document.hidden || !options.valid() || options.exercise.skipped) return false;
       const scope = session;
       const target = prompted = {...options, workout:state().ACTIVE, controller:new AbortController()};
       const signal = target.controller.signal;
@@ -234,7 +261,7 @@ window.RWGuidedSession = (() => {
       return `Next up, ${e.name}, set ${setNumber(e, si)}.${z.r || e.target?.reps ? " Aim for " + (z.r || e.target.reps) + " reps." : ""}${z.w !== "" ? " Load " + z.w + " " + (z.u === "kg" ? "kilograms" : "pounds") + "." : ""}`;
     }
     function nextCue(rest = false) {
-      if (!enabled()) return;
+      if (!available()) return;
       if (rest && prompted?.type === "effort") clearPrompt();
       if (currentPrompt()) return;
       const n = currentSet();
@@ -243,7 +270,7 @@ window.RWGuidedSession = (() => {
       return say(opening + describe(n));
     }
     function afterSet(set, exercise) {
-      if (!enabled()) return;
+      if (!available()) return;
       const finished = exercise && exercise.sets.every(z => z.done);
       if (exercise?.kind === "cardio" && heartRateOn() && !set.hr) {
         void askHeartRate(exercise, set, () => set.done, finished ? () => exerciseDone(exercise) : undefined);
@@ -342,7 +369,7 @@ window.RWGuidedSession = (() => {
       };
     }
     function listen() {
-      if (!enabled() || session.listening || session.applying || document.hidden || !canListen()) return;
+      if (!available() || session.listening || session.applying || document.hidden || !canListen()) return;
       const prompt = currentPrompt() ? prompted : null;
       prompt?.controller.abort();
       silence();
@@ -413,11 +440,17 @@ window.RWGuidedSession = (() => {
       }
       const n = currentSet();
       if (!n || old.set !== targetKey(n) || state().restEnd) { render(); return say("The next set or rest timer changed. Check in again."); }
-      const z = n.e.sets[n.si];
-      Object.assign(z, old.values);
-      session.applying = true;
-      try { await completeSet(n.ei, n.si, {usePlaceholders:false}); }
-      finally { if (enabled()) session.applying = false; }
+      const scope = session;
+      scope.applying = true;
+      let result;
+      try { result = await dispatchAction({type:"log_set", target:old.target, values:old.values}); }
+      finally { scope.applying = false; }
+      if (session !== scope || !enabled()) return;
+      if (!result.ok) {
+        render();
+        return say(result.reason === "storage" ? "That set couldn’t be saved. Check in again to retry."
+          : "That set changed or its values are invalid. Check in again.");
+      }
       if (!enabled() || currentPrompt()) return;
       const rest = state().restEnd;
       const text = rest ? `Got it. Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : "Logged. " + describe(currentSet());
@@ -425,7 +458,7 @@ window.RWGuidedSession = (() => {
       return say(text);
     }
     async function submit(text) {
-      if (!enabled() || !text || session.applying) return;
+      if (!available() || !text || session.applying) return;
       if (currentPrompt()) return answerPrompt(text);
       const {ACTIVE,S} = state();
       const command = RWGuided.parse(text);
@@ -436,7 +469,7 @@ window.RWGuidedSession = (() => {
       if (command.type === "set" || command.type === "cardio") {
         if (!n || state().restEnd) return say("Wait for the rest timer or check your remaining sets.");
         if (command.type === "cardio" && n.e.kind === "cardio") {
-          return propose({kind:"set", set:targetKey(n), values:{min:String(command.minutes)}}, `${n.e.name}, ${command.minutes} minutes. Confirm or cancel.`);
+          return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), values:{min:String(command.minutes)}}, `${n.e.name}, ${command.minutes} minutes. Confirm or cancel.`);
         }
         if (command.type !== "set" || n.e.kind !== "strength") return say("That check-in doesn’t match the next exercise. Use the workout fields for this set.");
         const z = n.e.sets[n.si];
@@ -447,7 +480,7 @@ window.RWGuidedSession = (() => {
         if (load === null || (load !== "" && !Number.isFinite(load))) return say("What weight did you use? Say the reps and weight together, or say bodyweight.");
         const amount = load === "" ? " at bodyweight" : ` at ${load} ${unit === "kg" ? "kilograms" : "pounds"}`;
         const usingHistory = command.load === null && !command.bodyweight && z.w === "";
-        return propose({kind:"set", set:targetKey(n), values:{w:String(load), r:String(command.reps), u:unit}},
+        return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), values:{w:String(load), r:String(command.reps), u:unit}},
           `${n.e.name}, ${command.reps} reps${amount}${usingHistory ? ", using the last logged load" : ""}. Confirm or cancel.`);
       }
       if (command.type === "effort") {
@@ -471,16 +504,19 @@ window.RWGuidedSession = (() => {
       if (!command.text) return;
       if (!state().SERVER.ai || !state().SERVER.online) return say("I can take set check-ins here. Training questions need an AI connection.");
       const scope = session;
+      const controller = new AbortController();
+      scope.question?.abort();
+      scope.question = controller;
       status("Thinking…");
       try {
         const messages = [...scope.history, {role:"user", content:command.text}].slice(-8);
         const system = coachSystem() + "\nReply in one or two conversational sentences, without markdown. You cannot log sets or change weights. The next set in the workout log is: " + describe(n);
-        const answer = await aiCall({task:"coach", system, messages}, "guided workout questions");
-        if (session !== scope || !enabled()) return;
+        const answer = await aiCall({task:"coach", system, messages}, "guided workout questions", {signal:controller.signal});
+        if (session !== scope || !available() || controller.signal.aborted) return;
         scope.history = [...messages, {role:"assistant", content:answer.text}].slice(-8);
         return say(answer.text);
       } catch {
-        if (session === scope && enabled()) status("The coach couldn’t answer that right now.");
+        if (session === scope && available() && !controller.signal.aborted) status("The coach couldn’t answer that right now.");
       }
     }
     function reviewCamera(exercise, set, summary) {
@@ -508,7 +544,7 @@ window.RWGuidedSession = (() => {
         toast("Saved guided load removed from future workouts.");
       }
     }
-    return {open, stop, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate:clearPrompt, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
+    return {open, stop, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate:clearPrompt, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
   }
   return {install};
 })();

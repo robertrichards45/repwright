@@ -1,6 +1,6 @@
 window.RWLiveCoach = (() => {
   function open({sheet, closeSheet, context, style, voice, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, speechTurn, native, onSelection}) {
+    previewAvailable = true, speechTurn, native, onSelection, onDispose}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || {calm:"Calm",motivational:"Motivational",intense:"Intense",gymBro:"Gym Bro"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -272,13 +272,17 @@ window.RWLiveCoach = (() => {
       if (dialog.isConnected) closeSheet();
       dispose();
     }
+    let disposed = false;
     function dispose() {
+      if (disposed) return;
+      disposed = true;
       stop("Conversation ended.");
       observer.disconnect();
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("rw-guided-result", receiveSpeech);
       document.removeEventListener("visibilitychange", background);
+      onDispose?.();
     }
     observer.observe(document.body, {childList:true});
     window.addEventListener("hashchange", leave);

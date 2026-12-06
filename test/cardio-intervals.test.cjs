@@ -6,7 +6,7 @@ const RWGuided = require('../public/guided-coach');
 const RWWorkoutScreenshot = require('../public/workout-screenshot');
 
 function logger({fetch, tiles = 3} = {}) {
-  let now = 1_000_000;
+  let now = 1_000_000, failNextActiveWrite = false;
   const saved = new Map();
   const nodes = new Map();
   const clickHandlers = new Map();
@@ -32,7 +32,13 @@ function logger({fetch, tiles = 3} = {}) {
     location:{hash:'#train'}, navigator:{onLine:true},
     RW:{EX_RAW:[], ROBERT_PROFILE:{}, GUIDES:{}},
     RWDB:{
-      async put(store, key, value) { saved.set(`${store}/${key}`, structuredClone(value)); },
+      async put(store, key, value) {
+        if (store === "kv" && key === "active" && failNextActiveWrite) {
+          failNextActiveWrite = false;
+          throw new Error("storage unavailable");
+        }
+        saved.set(`${store}/${key}`, structuredClone(value));
+      },
       async get(store, key) { return structuredClone(saved.get(`${store}/${key}`)); },
       async all(store) { return [...saved].filter(([key]) => key.startsWith(`${store}/`)).map(([key, value]) => [key.slice(store.length+1), structuredClone(value)]); },
       async del(store, key) { saved.delete(`${store}/${key}`); },
@@ -43,7 +49,10 @@ function logger({fetch, tiles = 3} = {}) {
     RWPremium:{install() {}},
   });
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, workoutReviewData, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance,
+  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, workoutReviewData, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
+  actionTarget() { return guidedSetKey(ACTIVE,nextOpenSet()); },
+  editDraft() { ACTIVE.exercises[0].sets[0].min = "3"; },
+  active() { return ACTIVE; },
   screenshot(file) { return readWorkoutScreenshot(file); },
   remember(sessions) { SESS = sessions; },
   schedule(plan, sessions, startDate) { PROGS = {[plan.id]:plan}; S.activeProgramId = plan.id; S.startDate = startDate; SESS = sessions; },
@@ -72,6 +81,7 @@ function logger({fetch, tiles = 3} = {}) {
   // The timer runs through the same delegated click handler and renderer as a normal workout.
   return {
     ...appTest, prompts, completed,
+    failSave() { failNextActiveWrite = true; },
     advance(seconds) { now += seconds * 1000; appTest.tickFn(); },
     view:() => nodes.get('#view').innerHTML,
     sheet:() => sheet?.innerHTML,
@@ -440,4 +450,39 @@ test('a missed screenshot section stays marked after a retry', async () => {
   const scan = await RWWorkoutScreenshot.extract(tiles, request);
   assert.deepEqual(scan.unreadable,[2]);
   assert.equal(scan.total,3);
+});
+
+test('guided set rejects a stale proposal, an unsupported action, and an invalid metric', async () => {
+  const app = logger();
+  app.setup();
+  const original = app.actionTarget();
+  app.editDraft();
+  const values = {min:"4"};
+  const result = await app.dispatchGuidedAction({type:"log_set",target:original,values});
+  assert.equal(result.reason,"changed");
+  assert.equal(app.active().exercises[0].sets[0].min,"3");
+  const target = app.actionTarget();
+  assert.equal((await app.dispatchGuidedAction({type:"finish_workout",target,values})).ok,false);
+  assert.equal((await app.dispatchGuidedAction({type:"log_set",target,values:{min:"999999"}})).reason,"invalid");
+  assert.equal(app.completed.length,0);
+});
+
+test('guided set restores an active workout on failed storage and commits only once on retry', async () => {
+  const app = logger();
+  app.setup();
+  const target = app.actionTarget();
+  const action = {type:"log_set",target,values:{min:"4"}};
+  app.failSave();
+  assert.equal((await app.dispatchGuidedAction(action)).reason,"storage");
+  assert.equal(app.actionTarget(),target);
+  assert.equal(app.active().restEnd,undefined);
+  assert.equal(app.active().exercises[0].sets[0].min,undefined);
+  assert.equal(app.completed.length,0);
+  const [first, duplicate] = await Promise.all([app.dispatchGuidedAction(action),app.dispatchGuidedAction(action)]);
+  assert.equal(first.ok,true);
+  assert.equal(duplicate.ok,false);
+  await app.load();
+  assert.equal(app.active().exercises[0].sets[0].done,true);
+  assert.equal(app.active().exercises[0].sets[0].min,"4");
+  assert.equal(app.completed.length,1);
 });
