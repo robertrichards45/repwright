@@ -139,9 +139,10 @@ test("cardio prompts play before dictation and a reading only updates the prompt
   });
   const first = {id:"first"}, second = {id:"second"}, exercise = {kind:"cardio", sets:[first, second]};
   const ACTIVE = {id:"workout", exercises:[exercise]};
+  const S = {settings:{}};
   let writes = 0;
   const guide = window.RWGuidedSession.install({
-    state:() => ({S:{settings:{}}, ACTIVE, SERVER:{online:false}}), currentSet:() => ({e:exercise, si:1}),
+    state:() => ({S, ACTIVE, SERVER:{online:false}}), currentSet:() => ({e:exercise, si:1}),
     sheet:() => ({querySelector(selector) {
       if (!controls.has(selector)) controls.set(selector, {checked:selector === "#guideHeartRate"});
       return controls.get(selector);
@@ -189,6 +190,13 @@ test("cardio prompts play before dictation and a reading only updates the prompt
   assert.equal(second.hr,"151");
   assert.equal(panel.feedback(),null);
   assert.equal(writes,2);
+  const third = {id:"third"};
+  exercise.sets.push(third);
+  await guide.askHeartRate(exercise,third,() => true);
+  const mute = await panel.answerFeedback(panel.feedback().key,"stop listening",signal);
+  assert.equal(mute.muted,true);
+  assert.equal(S.settings.coachMicMuted,true);
+  assert.equal(third.hr,undefined);
   panel();
 });
 

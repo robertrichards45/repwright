@@ -259,3 +259,62 @@ test("a spoken feedback answer stays on device and keeps the prompt captured at 
   assert.equal(nodes.get("#liveCoachStatus").textContent,"That check-in expired.");
   assert.deepEqual(spoken,["That check-in expired."]);
 });
+
+test("automatic feedback waits for the prompt, limits capture, and stops when the round changes", async () => {
+  const nodes = new Map(), listeners = new Map(), native = [], timers = new Map(), readings = [];
+  let refresh, nextTimer = 0, target = null;
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const dialog = {isConnected:true,querySelector(id) {
+    if (!nodes.has(id)) nodes.set(id,{pause(){},setAttribute(){}});
+    return nodes.get(id);
+  }};
+  const window = {addEventListener:(event,handler)=>listeners.set(event,handler)};
+  const document = {body:{},hidden:false,addEventListener(){}};
+  runInNewContext(readFileSync(require.resolve("../public/live-coach.js"),"utf8"),{
+    window, document, navigator:{}, AbortController, MutationObserver:class { observe() {} },
+    setTimeout:(callback,delay)=>{ const id = ++nextTimer; timers.set(id,{callback,delay}); return id; },
+    clearTimeout:id=>timers.delete(id),
+    fetch:()=>assert.fail("Hands-free feedback must stay on device"),
+  });
+  window.RWLiveCoach.open({sheet:()=>dialog,onDeviceCheckIn:true,native:message=>native.push(message),feedback:{
+    get:()=>target,observe:listener=>{ refresh = listener; },
+    speak:(key,signal)=>new Promise(resolve=>readings.push({key,signal,resolve})),
+    answer:()=>assert.fail("A late response reached the feedback logger"),
+  }});
+  async function show() {
+    target = {key:{},kind:"heartRate",name:"Bike",question:"What was your average heart rate?",handsFree:true};
+    refresh();
+    await settle();
+  }
+  await show();
+  assert.equal(readings.length,1);
+  assert.deepEqual(native,[]);
+  readings[0].resolve(true);
+  await settle();
+  const firstListen = native.at(-1);
+  assert.equal(firstListen.type,"guidedListen");
+  assert.equal([...timers.values()][0].delay,10000);
+
+  await show();
+  assert.equal(native.at(-1).type,"guidedStop");
+  assert.equal(timers.size,0);
+  assert.equal(readings.length,2);
+  await listeners.get("rw-guided-result")({detail:{id:firstListen.id,text:"151"}});
+
+  nodes.get("#liveCoachFeedbackStop").onclick();
+  assert.equal(readings[1].signal.aborted,true);
+  readings[1].resolve(true);
+  await settle();
+  refresh();
+  await settle();
+  assert.equal(readings.length,2);
+  assert.equal(native.filter(message=>message.type === "guidedListen").length,1);
+
+  await show();
+  readings[2].resolve(true);
+  await settle();
+  [...timers.values()][0].callback();
+  assert.equal(native.at(-1).type,"guidedStop");
+  assert.match(nodes.get("#liveCoachStatus").textContent,/Mic off/);
+  assert.equal(timers.size,0);
+});

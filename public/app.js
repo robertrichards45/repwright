@@ -3067,7 +3067,8 @@ function liveCoach(previewOnly = false) {
     unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && canAsk, speechTurn,
     commandTurn:commandEnabled ? releaseGuidance.command : undefined,
     pendingCommand:commandEnabled ? releaseGuidance.pending : undefined,
-    feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,observe:releaseGuidance.observeFeedback} : undefined,
+    feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
+      observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback} : undefined,
     onDeviceCheckIn:canDictate,native,
     onSelection:(style,voice) => { S.voiceStyle = style; S.voiceEngine = voice; void saveState(); },
   });

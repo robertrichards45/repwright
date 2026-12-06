@@ -77,7 +77,7 @@ window.RWGuidedSession = (() => {
         const deferred = scope.deferredPrompt;
         delete scope.deferredPrompt;
         if (document.hidden) { scope.restCueDue = false; return; }
-        if (validPromptTarget(deferred)) void askPrompt(deferred);
+        if (validPromptTarget(deferred)) void askPrompt({...deferred,textOnly:!!deferred.panelSpoken});
         else if (scope.restCueDue && state().restEnd <= Date.now()) void nextCue(true);
         scope.restCueDue = false;
       };
@@ -87,12 +87,21 @@ window.RWGuidedSession = (() => {
         ? scope.deferredPrompt : null;
       release.feedback = () => {
         const target = feedback();
-        return target ? {key:target, question:target.question, kind:target.type, name:target.exercise?.name} : null;
+        return target ? {key:target, question:target.question, kind:target.type, name:target.exercise?.name,
+          handsFree:scope.spoken && canListen() && !micMuted()} : null;
+      };
+      release.speakFeedback = (key,signal) => {
+        const target = feedback();
+        if (!target || target !== key || !scope.spoken || !canListen() || micMuted()) return false;
+        target.panelSpoken = true;
+        return speakOnDevice([target.exercise?.name,target.question].filter(Boolean).join(". "),signal,scope.style);
       };
       release.observeFeedback = listener => { token.refreshFeedback = listener; };
       release.answerFeedback = async (key,text,signal) => {
         const deferred = feedback();
         if (!deferred || deferred !== key || signal.aborted) return {text:"That check-in expired. Check for a new prompt."};
+        const command = RWGuided.parse(text).type;
+        if (command === "mute_coach_mic" || command === "pause_coach") return release.command(text,signal);
         if (scope.localTurn || scope.applying) return {text:"Coach is finishing your last command."};
         const turn = scope.localTurn = {signal,text:""};
         delete scope.deferredPrompt;
@@ -187,11 +196,12 @@ window.RWGuidedSession = (() => {
       clearPrompt();
       target.followUp?.();
     }
-    function speakOnDevice(text, signal) {
+    function speakOnDevice(text, signal, style) {
       const synthesis = window.speechSynthesis;
       if (!synthesis || !window.SpeechSynthesisUtterance || signal.aborted) return false;
       return new Promise(resolve => {
         const cue = new window.SpeechSynthesisUtterance(text);
+        if (style) cue.rate = style === "calm" ? .86 : style === "intense" ? 1.09 : 1;
         const timeout = setTimeout(abort, 7500);
         function finish(spoken) {
           clearTimeout(timeout);
@@ -218,7 +228,7 @@ window.RWGuidedSession = (() => {
       const target = prompted = {...options, workout:state().ACTIVE, controller:new AbortController()};
       const signal = target.controller.signal;
       status(target.question);
-      if (!canListen() || scope.listening || micMuted()) return true;
+      if (options.textOnly || !canListen() || scope.listening || micMuted()) return true;
       silence();
       let spoken = false;
       if (audioReady()) {
@@ -378,6 +388,7 @@ window.RWGuidedSession = (() => {
       const settings = sheet(`<h3>Guided Coach</h3><p>Hear the next set and rest cues. Check in from the workout or ask Siri to run a shortcut named “Workout Coach Check-in” that opens <code>repwright://coach/check-in</code>. Repwright opens its mic briefly for each check-in.</p>
         <p class="small mute">For a noisy gym, use headphones with a microphone close to your mouth. Check-ins use on-device dictation on the updated iPhone app. Spoken coaching sends the cue text to OpenAI.</p>
         <label class="switch"><input type="checkbox" id="guideSpoken" ${(S.settings.guideSpoken ?? audioReady()) ? "checked" : ""}> Speak workout cues</label>
+        ${canListen() ? '<p class="small mute">In the Coach panel, spoken feedback questions open a brief on-device listening window after the question finishes.</p>' : ""}
         <label class="switch"><input type="checkbox" id="guideCardio" ${S.settings.guideCardio !== false ? "checked" : ""}> Encourage me during cardio</label>
         <label class="switch"><input type="checkbox" id="guideEffort" ${S.settings.guideEffort !== false ? "checked" : ""}> Ask how lifting sets and completed exercises felt</label>
         <p class="small mute">When enabled, feedback prompts carry into future workouts.</p>
