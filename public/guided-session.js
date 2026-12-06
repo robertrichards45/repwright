@@ -4,10 +4,10 @@ window.RWGuidedSession = (() => {
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
-    const available = () => enabled() && !session.conversation;
+    const available = () => enabled() && (!session.conversation || !!session.localTurn);
     const canListen = () => !!window.RW_NATIVE?.guidedCoach;
     const micMuted = () => !!state().S.settings.coachMicMuted;
-    const heartRateOn = () => available() && session.askHeartRate && canListen() && !micMuted();
+    const heartRateOn = () => enabled() && session.askHeartRate && canListen() && !micMuted();
     const audioReady = () => {
       const {S,SERVER} = state();
       return SERVER.online && SERVER.ai && SERVER.provider === "openai" && !!S.settings.aiPass;
@@ -53,6 +53,7 @@ window.RWGuidedSession = (() => {
       if (!enabled()) return () => {};
       const scope = session;
       const token = {};
+      if (currentPrompt() && prompted.type !== "confirmation") scope.deferredPrompt = prompted;
       scope.conversation = token;
       clearPrompt();
       clearTimeout(listenTimer);
@@ -61,7 +62,7 @@ window.RWGuidedSession = (() => {
       silence();
       native({type:"guidedStop"});
       status("Your workout will continue during the Coach conversation.");
-      return () => {
+      const release = () => {
         if (session !== scope || scope.conversation !== token || !enabled()) return;
         delete scope.conversation;
         const {S} = state();
@@ -72,11 +73,34 @@ window.RWGuidedSession = (() => {
           scope.promptAudio?.clear();
         }
         status(micMuted() ? "Coach’s microphone is muted." : "Coach is ready.");
+        const deferred = scope.deferredPrompt;
+        delete scope.deferredPrompt;
+        const workout = state().ACTIVE;
+        if (document.hidden) { scope.restCueDue = false; return; }
+        if (deferred && deferred.workout === workout && deferred.valid() &&
+            (!deferred.exercise || (workout.exercises.includes(deferred.exercise) && !deferred.exercise.skipped &&
+              (!deferred.set || deferred.exercise.sets.includes(deferred.set))))) void askPrompt(deferred);
+        else if (scope.restCueDue && state().restEnd <= Date.now()) void nextCue(true);
+        scope.restCueDue = false;
       };
+      release.pending = () => session === scope && scope.conversation === token && enabled() && scope.pending?.expiry > Date.now()
+        ? scope.pending.description : "";
+      release.command = async (text, signal) => {
+        if (RWGuided.parse(text).type === "question") return null;
+        if (session !== scope || scope.conversation !== token || signal.aborted) return {text:"The workout changed."};
+        if (scope.localTurn || scope.applying) return {text:"Coach is finishing your last command."};
+        const turn = scope.localTurn = {signal,text:""};
+        try {
+          await submit(text);
+          return {text:turn.text || "Check the workout screen for the result.", muted:micMuted()};
+        } finally { scope.localTurn = null; }
+      };
+      return release;
     }
     function status(text) {
       if (!enabled()) return;
       session.status = text;
+      if (session.localTurn) session.localTurn.text = text;
       const output = document.querySelector("#guidedStatus");
       if (output) output.textContent = text;
       const intervalOutput = document.querySelector("#intervalHeartStatus");
@@ -97,7 +121,7 @@ window.RWGuidedSession = (() => {
     async function say(text, explicit = false) {
       if (!available()) return;
       status(text);
-      if ((!explicit && session.quiet) || !session.spoken || session.listening || document.hidden || !audioReady()) return;
+      if (session.conversation || (!explicit && session.quiet) || !session.spoken || session.listening || document.hidden || !audioReady()) return;
       silence();
       const scope = session;
       const controller = request = new AbortController();
@@ -156,8 +180,12 @@ window.RWGuidedSession = (() => {
       });
     }
     async function askPrompt(options) {
+      if (!enabled() || session.quiet || document.hidden || !options.valid() || options.exercise?.skipped) return false;
+      if (session.conversation) {
+        session.deferredPrompt = {...options, workout:state().ACTIVE};
+        return false;
+      }
       clearPrompt();
-      if (!available() || session.quiet || document.hidden || !options.valid() || options.exercise?.skipped) return false;
       const scope = session;
       const target = prompted = {...options, workout:state().ACTIVE, controller:new AbortController()};
       const signal = target.controller.signal;
@@ -259,7 +287,11 @@ window.RWGuidedSession = (() => {
       return `Next up, ${e.name}, set ${setNumber(e, si)}.${z.r || e.target?.reps ? " Aim for " + (z.r || e.target.reps) + " reps." : ""}${z.w !== "" ? " Load " + z.w + " " + (z.u === "kg" ? "kilograms" : "pounds") + "." : ""}`;
     }
     function nextCue(rest = false) {
-      if (!available() || session.quiet) return;
+      if (!enabled() || session.quiet) return;
+      if (session.conversation) {
+        if (rest) session.restCueDue = true;
+        return;
+      }
       if (rest && prompted?.type === "effort") clearPrompt();
       if (currentPrompt()) return;
       const n = currentSet();
@@ -268,7 +300,7 @@ window.RWGuidedSession = (() => {
       return say(opening + describe(n));
     }
     function afterSet(set, exercise) {
-      if (!available()) return;
+      if (!enabled()) return;
       const finished = exercise && exercise.sets.every(z => z.done);
       if (exercise?.kind === "cardio" && heartRateOn() && !set.hr) {
         void askHeartRate(exercise, set, () => set.done, finished ? () => exerciseDone(exercise) : undefined);
@@ -356,8 +388,9 @@ window.RWGuidedSession = (() => {
     }
     function controls() {
       if (!enabled()) return `<button class="btn sm pri" data-act="guideStart">Guided Coach</button>`;
-      return `<div class="card stack"><b>Guided Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>
+      return `<div class="card stack"><b>Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>
         <div class="row">${canListen() && !micMuted() ? '<button class="btn sm pri" data-act="guideListen">Voice check-in</button>' : ''}
+        <button class="btn sm" data-act="liveCoach">Talk to Coach</button>
         <button class="btn sm" data-act="guideType">Type check-in</button>
         ${canListen() ? `<button class="btn sm ghost" data-act="guideMicToggle">${micMuted() ? "Unmute microphone" : "Mute microphone"}</button>` : ""}
         ${!session.pending && cameraSet() ? '<button class="btn sm" data-act="guideHard">Too hard</button><button class="btn sm" data-act="guideRight">About right</button><button class="btn sm" data-act="guideEasy">Too easy</button>' : ''}
@@ -375,7 +408,7 @@ window.RWGuidedSession = (() => {
       };
     }
     function listen() {
-      if (!available() || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
+      if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       const prompt = currentPrompt() ? prompted : null;
       prompt?.controller.abort();
       silence();
@@ -425,10 +458,10 @@ window.RWGuidedSession = (() => {
       status("Mic off. Check in again when ready.");
     });
     function propose(change, text) {
-      const pending = session.pending = {...change, expiry:Date.now() + 90000};
+      const pending = session.pending = {...change, description:text, expiry:Date.now() + 90000};
       status(text);
       render();
-      if (session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
+      if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
         return askPrompt({type:"confirmation", question:text,
           valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry});
@@ -503,7 +536,7 @@ window.RWGuidedSession = (() => {
       return say(text);
     }
     async function submit(text) {
-      if (!available() || !text || session.applying) return;
+      if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       const {ACTIVE,S} = state();
       const reply = message => say(message,true);
       const command = RWGuided.parse(text);

@@ -198,7 +198,7 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 .thumbbar .tb-main{flex-wrap:nowrap}
 .thumbbar .tb-info{flex:1;min-width:0;display:grid;line-height:1.2}
 .thumbbar .tb-info b{overflow-wrap:anywhere}
-.thumbbar .btn{flex-shrink:0}
+.thumbbar .btn{flex-shrink:0;min-height:44px}
 @media(min-width:900px){.thumbbar{left:96px;bottom:0}}
 .thumbbar .timer{position:static;transform:none;width:auto;box-shadow:none}
 .timer .t-wrap{display:grid;flex:1;line-height:1.1}.timer .t-wrap .small{opacity:.75}
@@ -211,6 +211,7 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 @media(max-width:420px){.bars .bl{font-size:9px;writing-mode:vertical-rl;transform:rotate(180deg)}}
 .verdict{font-size:32px;margin-top:4px}.verdict.ok{color:var(--ok)}.verdict.warn{color:var(--warn)}.verdict.bad{color:var(--acc)}.verdict.mute{color:var(--mute)}
 table.pct{width:100%;border-collapse:collapse}table.pct td{padding:8px 4px;border-top:1px solid var(--line)}table.pct td.num{text-align:right;font-size:20px}
+.coach-entry{flex-wrap:nowrap}
 .composer{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));background:var(--bg);padding:8px 0;flex-wrap:nowrap}
 .sticky-actions{position:sticky;bottom:calc(70px + env(safe-area-inset-bottom));background:var(--bg);padding:10px 0}
 details>summary{cursor:pointer}

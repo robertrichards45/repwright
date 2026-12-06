@@ -41,11 +41,35 @@ async def main():
         await page.locator('#pickList [data-pick="spin-bike-steady"]').click()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideStart").click()
-        await submit(page, "I did ten minutes")
-        await expect(page.locator("#guidedStatus")).to_contain_text("10 minutes")
-        await expect(page.locator('tr.done')).to_have_count(0)
-        await page.locator('[data-act="guideConfirm"]').click()
+        async def coach_turn(words):
+            await page.locator("#liveCoachText").fill(words)
+            await page.locator("#liveCoachSend").click()
+
+        panel_requests = []
+        page.on("request", lambda request: panel_requests.append(request.url)
+                if request.url.startswith(BASE + "/api/") and request.method == "POST" else None)
+        for width in (320, 390, 430):
+            await page.set_viewport_size({"width": width, "height": 844})
+            button = page.locator("#thumbbar").get_by_role("button", name="Coach", exact=True)
+            await expect(button).to_be_visible()
+            assert (await button.bounding_box())["height"] >= 44
+            assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        await page.locator("#thumbbar").get_by_role("button",name="Coach",exact=True).click()
+        await coach_turn("Why should I flatten my back?")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("General questions need an internet connection")
+        await coach_turn("I did ten minutes")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("10 minutes")
+        await expect(page.locator("tr.done")).to_have_count(0)
+        await page.locator("#liveCoachCancel").click()
+        await expect(page.locator("#liveCoachPending")).to_be_hidden()
+        await expect(page.locator("tr.done")).to_have_count(0)
+        await coach_turn("I did ten minutes")
+        await page.locator("#liveCoachConfirm").click()
+        await expect(page.locator("#liveCoachPending")).to_be_hidden()
         await expect(page.locator("tr.done")).to_have_count(1)
+        assert not panel_requests, panel_requests
+        await page.locator("#liveCoachClose").click()
+        await expect(page.locator("#guidedStatus")).to_be_visible()
         await expect(page.locator('input[data-in="min"]').first).to_have_value("10")
         await page.reload()
         await expect(page.locator("tr.done")).to_have_count(1)
@@ -74,6 +98,23 @@ async def main():
         await submit(page,"I did ten minutes")
         await page.locator('[data-act="guideConfirm"]').click()
         await expect(page.locator("tr.done")).to_have_count(1)
+        remaining = await page.locator("tbody tr:not(.done)").count()
+        assert remaining > 0
+        for index in range(remaining):
+            if await page.locator('#timer [data-d="skip"]').is_visible():
+                await page.locator('#timer [data-d="skip"]').click()
+            await page.locator("#thumbbar").get_by_role("button",name="Coach",exact=True).click()
+            await coach_turn("I did ten minutes")
+            await expect(page.locator("#liveCoachStatus")).to_contain_text("10 minutes")
+            await page.locator("#liveCoachConfirm").click()
+            await expect(page.locator("tr.done")).to_have_count(index + 2)
+            await page.locator("#liveCoachClose").click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("How did that exercise feel overall?")
+        await submit(page,"It felt too hard")
+        await page.wait_for_function("""async () => {
+          const active = await window.RWDB.get('kv','active');
+          return active?.exercises[0]?.feedback?.effort === 'hard';
+        }""")
         await submit(page,"finish my workout")
         await page.locator('[data-act="guideConfirm"]').click()
         await expect(page.get_by_role("heading",name="Workout complete")).to_be_visible()
@@ -111,7 +152,7 @@ async def main():
         await expect(page.get_by_text("Bike workout 2",exact=True)).to_be_visible()
         assert not errors, errors
         await browser.close()
-        print("PASS local Chromium mobile viewport: confirmation, reload, stale-tab rejection, undo, finish and multi-file screenshot import with mocked extraction")
+        print("PASS Chromium at phone widths 320/390/430: shared Coach, offline confirmation, reload, stale-tab rejection, undo, cardio feedback, finish and screenshot batch")
 
 
 if __name__ == "__main__":

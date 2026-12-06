@@ -347,8 +347,8 @@ VIEWS.today = () => {
     : `<div class="wk">${p ? "NO SESSION SCHEDULED" : "NO PROGRAM YET"}</div><h1>${p ? "Rest day" : "Ready when you are"}</h1><div class="meta">${p ? "Walk 8,000–10,000 steps, or start a blank workout." : "Import your program or log a blank workout."}</div><div class="row"><button class="btn pri big" data-act="startEmpty">${ic("plus",20)} Start blank workout</button></div>`}
   </section>
   <section class="card stack" aria-label="AI Coach and programs" style="margin-top:14px">
-    <h2>AI Coach</h2><p class="small mute" style="margin:0">Tell the coach what you want to achieve, or build a plan yourself.</p>
-    <div class="row"><a class="btn pri" href="#coach">Open AI Coach</a><a class="btn" href="#build">Build a program</a><a class="btn" href="#build/manual">Build my own</a><a class="btn" href="#plan">Saved plans</a><a class="btn" href="#review">Weekly review</a></div>
+    <h2>AI Coach</h2><p class="small mute" style="margin:0">${esc(RWGuided.styleLabels[S.voiceStyle] || "Motivational")} · ${S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Workout guidance on" : "Ready when opened"}</p>
+    <div class="row">${guide.enabled() ? '<button class="btn pri" data-act="liveCoach">Open AI Coach</button>' : '<a class="btn pri" href="#coach">Open AI Coach</a>'}<a class="btn" href="#settings/coach">Coach settings</a><a class="btn" href="#build">Build a program</a><a class="btn" href="#build/manual">Build my own</a><a class="btn" href="#plan">Saved plans</a><a class="btn" href="#review">Weekly review</a></div>
   </section>
   ${missedHtml}
   ${imp}
@@ -524,8 +524,10 @@ VIEWS.train = () => {
   <div class="row"><button class="btn sm" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button><a class="btn sm" href="#plan">Switch plan</a><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
   ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
-  <div class="row"><button class="btn sm pri" data-act="liveCoach">Talk to Coach</button><button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div>
   ${guide.controls()}
+  <details class="card"><summary>Workout audio</summary><div class="row">
+    ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
+    <button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div></details>
   ${progression.length ? `<details class="card"><summary><b>Progression suggestions</b></summary>
   ${progression.map(({exercise,evidence}) => `<p><b>${esc(exercise.name)}</b> · Consider the smallest load increase your equipment allows. You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
   ${A.warmupNote ? `<details class="card"><summary><b>Warm-up</b> <span class="small mute">· 10 min</span></summary><p class="small" style="margin:8px 0 0">${esc(A.warmupNote)}</p></details>` : ""}
@@ -623,7 +625,7 @@ function nextSetBar({e, ei, si}) {
   const action = interval ? "startIntervals" : e.kind === "strength" ? "quickLog" : "jumpSet";
   return `<div class="tb-info"><span class="small mute">Next set · ${esc(setLabelSeq(e)[si])}</span><b>${esc(e.name)}</b>
     ${previous ? `<span class="small mute">${esc(previous)}</span>` : ""}</div>
-    <button class="btn sm" data-act="${guide.enabled() ? (window.RW_NATIVE?.guidedCoach ? "guideListen" : "guideType") : "guideStart"}">${guide.enabled() ? "Check in" : "Coach"}</button>
+    <button class="btn sm" data-act="${guide.enabled() ? "liveCoach" : "guideStart"}">Coach</button>
     <button class="btn pri" data-act="${action}" data-ei="${ei}" data-si="${si}">${interval ? interval.steady ? "Start cardio" : "Start intervals" : e.kind === "strength" ? "Log set" : "Open set"}</button>`;
 }
 function quickLog(ei, si) {
@@ -2099,7 +2101,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
-  <div class="card stack"><h3>Coach voice</h3><div class="grid2">
+  <div class="card stack"><h3 id="coachSettingsHeading" tabindex="-1">Coach settings</h3><div class="grid2">
     <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries(RWGuided.styleLabels).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Workout voice<select id="coachVoiceSetting"><option value="auto" ${!legacyCoachVoice() || legacyCoachVoice() === "auto" ? "selected" : ""}>Match the delivery style</option>${RWGuided.voices.map(value => `<option value="${value}" ${legacyCoachVoice() === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
   </div><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
@@ -2117,6 +2119,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans and workouts. Progress photos have a separate encrypted backup.</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => {
+  if (routeArg() === "coach") $("#coachSettingsHeading").focus();
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
   $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
@@ -2806,9 +2809,12 @@ function liveCoach(previewOnly = false) {
   else if (!S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
   const voiceSetting = legacyCoachVoice();
   const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
-  const canDictate = !previewOnly && !S.settings.coachMicMuted && window.RW_NATIVE?.guidedCoach && aiReady() && (!SERVER.passcode || !!S.settings.aiPass);
-  const speechTurn = canDictate ? async (messages,signal) => {
-    const response = await requestAi({task:"coach", system:coachSystem() + "\nThe athlete is listening out loud. Reply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to their current workout when relevant.", messages},SERVER.provider,signal);
+  const commandEnabled = !previewOnly && guide.enabled();
+  const canAsk = !previewOnly && aiReady() && hasAiConsent(SERVER.provider) && (!SERVER.passcode || !!S.settings.aiPass);
+  const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach && (commandEnabled || canAsk);
+  const speechTurn = canAsk && (canDictate || commandEnabled) ? async (messages,signal) => {
+    const response = await aiCall({task:"coach", system:coachSystem() + "\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.", messages},
+      "Coach questions", {interactive:false,signal});
     const reply = typeof response.text === "string" ? response.text.trim() : "";
     if (!reply) throw new Error("The coach didn’t return a reply. Tap to speak again.");
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
@@ -2817,7 +2823,9 @@ function liveCoach(previewOnly = false) {
   window.RWLiveCoach.open({
     sheet, closeSheet, context, onDispose:releaseGuidance, style:S.voiceStyle, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
-    unavailable, previewOnly, previewAvailable, speechTurn, native,
+    unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && canAsk, speechTurn,
+    commandTurn:commandEnabled ? releaseGuidance.command : undefined,
+    pendingCommand:commandEnabled ? releaseGuidance.pending : undefined, onDeviceCheckIn:canDictate, native,
     onSelection:(style,voice) => { S.voiceStyle = style; S.voiceEngine = voice; void saveState(); },
   });
 }

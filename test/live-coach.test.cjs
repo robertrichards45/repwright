@@ -137,3 +137,33 @@ test("tap to speak opens one native listening window and voices only the matchin
   listeners.get('visibilitychange')();
   assert.equal(native.at(-1).type,'guidedStop');
 });
+
+test("shared Coach routes recognized native check-ins locally before considering a cloud question", async () => {
+  const nodes = new Map(), listeners = new Map(), sent = [], received = [];
+  const dialog = {isConnected:true, querySelector(id) {
+    if (!nodes.has(id)) nodes.set(id,{pause(){},setAttribute(){},focus(){}});
+    return nodes.get(id);
+  }};
+  const document = {body:{},hidden:false,addEventListener(){}};
+  const window = {addEventListener:(name,callback)=>listeners.set(name,callback)};
+  runInNewContext(readFileSync(require.resolve("../public/live-coach.js"),"utf8"), {
+    window, document, navigator:{}, AbortController, setTimeout, clearTimeout, MutationObserver:class {observe(){}},
+  });
+  window.RWLiveCoach.open({sheet:()=>dialog,previewAvailable:false,onDeviceCheckIn:true,
+    native:event=>sent.push(event),commandTurn:async text=>{
+      received.push(text);
+      if (text === "log six") return {text:"Confirm six reps."};
+      return null;
+    },speechTurn:async messages=>{
+      assert.deepEqual(Array.from(messages,message=>message.content),["Why rest?"]);
+      return "Rest between hard sets.";
+    }});
+  const talk = nodes.get("#liveCoachTurn"), nativeResult = listeners.get("rw-guided-result");
+  talk.onclick();
+  await nativeResult({detail:{id:sent.at(-1).id,text:"log six"}});
+  assert.equal(nodes.get("#liveCoachStatus").textContent,"Confirm six reps.");
+  talk.onclick();
+  await nativeResult({detail:{id:sent.at(-1).id,text:"Why rest?"}});
+  assert.deepEqual(received,["log six","Why rest?"]);
+  assert.equal(nodes.get("#liveCoachStatus").textContent,"Rest between hard sets.");
+});
