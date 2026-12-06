@@ -40,7 +40,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', guidedCoach: true, heartRateImport: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', guidedCoach: true, heartRateImport: true, heartRateAuto: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -48,6 +48,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const ready = useRef(false);
   const pendingCheckIn = useRef(false);
+  const healthAuthorization = useRef<Promise<unknown> | null>(null);
   const emitGuided = useCallback((name: string, value?: object) => {
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
   }, []);
@@ -68,12 +69,14 @@ export default function App() {
     };
     const urls = Linking.addEventListener('url', event => link(event.url));
     const appState = AppState.addEventListener('change', state => {
-      if (state === 'active') checkIn();
-      else if (state === 'background') stopGuidedNative();
+      if (state === 'active') {
+        checkIn();
+        if (ready.current) emitGuided('rw-health-resume');
+      } else if (state === 'background') stopGuidedNative();
     });
     void Linking.getInitialURL().then(link).catch(() => {});
     return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
-  }, [checkIn]);
+  }, [checkIn, emitGuided]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
@@ -89,11 +92,11 @@ export default function App() {
         if (m.type === 'guidedStopCue') stopGuidedPlayback();
         return;
       }
-      if (m.type === 'importHeartRate') {
+      if (m.type === 'importHeartRate' || m.type === 'authorizeHeartRate') {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || m.id.length > 80) return;
         const { id, from, to } = m;
         const send = (value: object) => emitGuided('rw-heart-rate', { id, ...value });
-        if (!Number.isFinite(from) || !Number.isFinite(to) || from <= 0 || to <= from || to > Date.now() + 60000 || to - from > 8 * 3600000) {
+        if (m.type === 'importHeartRate' && (!Number.isFinite(from) || !Number.isFinite(to) || from <= 0 || to <= from || to > Date.now() + 60000 || to - from > 8 * 3600000)) {
           send({ error: 'That cardio set has no valid time range.' });
           return;
         }
@@ -103,7 +106,15 @@ export default function App() {
             return;
           }
           const heartRate = 'HKQuantityTypeIdentifierHeartRate';
-          await requestAuthorization({ toRead: [heartRate] });
+          healthAuthorization.current ||= requestAuthorization({ toRead: [heartRate] }).catch(error => {
+            healthAuthorization.current = null;
+            throw error;
+          });
+          await healthAuthorization.current;
+          if (m.type === 'authorizeHeartRate') {
+            send({ authorized: true });
+            return;
+          }
           const samples = await queryQuantitySamples(heartRate, {
             filter: { date: { startDate: new Date(from), endDate: new Date(to), strictStartDate: true, strictEndDate: true } },
             limit: 0, unit: 'count/min',
@@ -113,7 +124,7 @@ export default function App() {
             .map(sample => sample.quantity)
             .filter(bpm => Number.isFinite(bpm) && bpm > 0);
           if (!watchSamples.length) {
-            send({ error: 'No Apple Watch readings found. Check Health permissions and try again after your Watch syncs.' });
+            send({ retryable: true, error: 'No Apple Watch readings found. Check Health permissions and try again after your Watch syncs.' });
             return;
           }
           send({ bpm: Math.round(watchSamples.reduce((sum, bpm) => sum + bpm, 0) / watchSamples.length) });

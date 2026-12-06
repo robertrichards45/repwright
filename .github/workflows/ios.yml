@@ -52,10 +52,19 @@ jobs:
           exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.robert.repwright
           xcrun lipo "$app/$exe" -verify_arch arm64
+          entitlements=$(find ios -maxdepth 2 -name '*.entitlements' -print -quit)
+          test -n "$entitlements"
+          /usr/libexec/PlistBuddy -c 'Print com.apple.developer.healthkit' "$entitlements" | grep -Fx true
+          cp "$entitlements" Repwright-HealthKit.entitlements
+          codesign --force --sign - --entitlements Repwright-HealthKit.entitlements "$app/$exe"
+          codesign -d --entitlements - "$app/$exe" > packaged-entitlements.plist
+          /usr/libexec/PlistBuddy -c 'Print com.apple.developer.healthkit' packaged-entitlements.plist | grep -Fx true
           zip -qry Repwright.ipa Payload
           unzip -tq Repwright.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Repwright-iPhone-IPA
-          path: mobile/Repwright.ipa
+          path: |
+            mobile/Repwright.ipa
+            mobile/Repwright-HealthKit.entitlements
           if-no-files-found: error

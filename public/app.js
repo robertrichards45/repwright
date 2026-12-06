@@ -558,6 +558,63 @@ function warmupSets(work, unit) {
 }
 const smallestStep = unit => { const pl = S.settings.plates.filter(Boolean); const m = pl.length ? Math.min(...pl) * 2 : 5; return unit === "kg" ? rnd(m * KG, .5) || 1 : m; };
 function platesFor(target, bar, avail) { let side = (target - bar) / 2; const out = []; if (side < 0) return {out, left:side}; for (const p of avail.slice().sort((a, b) => b - a)) while (side >= p - 1e-9) { out.push(p); side -= p; } return {out, left:Math.round(side * 100) / 100}; }
+function heartRateRequest(message) {
+  return new Promise(resolve => {
+    const id = uid();
+    const timeout = setTimeout(() => finish({error:"Apple Health took too long to respond."}), 60000);
+    function finish(result) {
+      clearTimeout(timeout);
+      window.removeEventListener("rw-heart-rate", onResult);
+      resolve(result);
+    }
+    function onResult(event) { if (event.detail?.id === id) finish(event.detail); }
+    window.addEventListener("rw-heart-rate", onResult);
+    native({...message, id});
+  });
+}
+const heartRateImports = new Set();
+async function importHeartRate(session, set, automatic = false) {
+  if (!set?.at || set.hr || !(Number(set.min) > 0) || heartRateImports.has(set)) return {};
+  const from = Math.max(session.start, set.at - Number(set.min) * 60000);
+  heartRateImports.add(set);
+  try {
+    const result = await heartRateRequest({type:"importHeartRate", from, to:set.at});
+    if (result.error) return result;
+    if (!Number.isInteger(result.bpm) || result.bpm <= 0 || result.bpm > 300 || !SESS.includes(session) || set.hr ||
+        (automatic && (!S.settings.autoHeartRateSince || set.at < S.settings.autoHeartRateSince))) return {};
+    set.hr = String(result.bpm);
+    await saveSession(session);
+    return {saved:true};
+  } finally { heartRateImports.delete(set); }
+}
+let syncingHeartRate = false, heartRateRetry = false;
+async function syncHeartRate() {
+  if (!window.RW_NATIVE?.heartRateAuto || !S.settings.autoHeartRateSince || document.hidden) return;
+  if (syncingHeartRate) { heartRateRetry = true; return; }
+  syncingHeartRate = true;
+  try {
+    do {
+      heartRateRetry = false;
+      const cutoff = Math.max(S.settings.autoHeartRateSince, Date.now() - 7 * 86400000);
+      let updated = false;
+      for (const session of [...SESS]) {
+        if (!(session.end >= cutoff) || session.source !== "repwright") continue;
+        for (const exercise of session.exercises) {
+          if (exercise.kind !== "cardio") continue;
+          for (const set of exercise.sets) {
+            if (!S.settings.autoHeartRateSince || document.hidden) return;
+            if (set.at < cutoff) continue;
+            const result = await importHeartRate(session, set, true);
+            if (result.error && !result.retryable) return;
+            updated ||= !!result.saved;
+          }
+        }
+      }
+      if (updated && (route() === "session" || route() === "history")) render();
+    } while (heartRateRetry);
+  } finally { syncingHeartRate = false; }
+}
+
 async function finishWorkout() {
   const A = ACTIVE; A.end = Date.now();
   for (const e of A.exercises) e.sets = e.sets.filter(z => z.done);
@@ -571,6 +628,7 @@ async function finishWorkout() {
   }
   const sess = {...A, exercises:kept, volumeLb:Math.round(vol), setCount:sets, prs, source:"repwright"}; delete sess.restEnd; delete sess.restFor;
   SESS.unshift(sess); await saveSession(sess);
+  void syncHeartRate();
   ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
   S.recent = [...new Set(kept.map(e => e.exId).concat(S.recent))].slice(0, 20); saveState();
   const swaps = (A.swaps || []).filter(s => s.from !== s.to);
@@ -832,6 +890,10 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries({calm:"Calm",motivational:"Motivational",intense:"Intense",gymBro:"Gym Bro"}).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Workout voice<select id="coachVoiceSetting">${RWGuided.voices.map(value => `<option value="${value}" ${S.voiceEngine !== "device" && RWGuided.preferredVoice(S) === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
   </div><p class="small mute">Applies when you start a new coach session. Guided and Live Coach use Marin if Device voice is selected.</p><button class="btn" data-premium="voiceCoach">Open voice set logging and preview</button></div>
+  ${window.RW_NATIVE?.heartRateAuto ? `<div class="card stack"><h3>Apple Health</h3>
+    <label class="switch"><input type="checkbox" id="autoHeartRate" ${st.autoHeartRateSince ? "checked" : ""}> Automatically import Apple Watch heart rate</label>
+    <p class="small mute">After cardio, Repwright checks Apple Health for heart rate during your logged set. It checks again when you reopen Repwright, for up to seven days.</p>
+  </div>` : ""}
   <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Stored only on this device. Export regularly — clearing Safari data deletes it.</p><div class="row"><button class="btn" data-act="backup">Export backup</button><label class="btn" style="cursor:pointer">Restore backup<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
@@ -1236,26 +1298,12 @@ document.addEventListener("click", async e => {
     case "importHeartRate": {
       const session = SESS.find(s => s.id === routeArg());
       const exercise = session?.exercises[ei];
-      const set = exercise?.sets[si];
-      if (!window.RW_NATIVE?.heartRateImport || exercise?.kind !== "cardio" || !set?.at || set.hr || !(Number(set.min) > 0)) break;
-      const id = uid();
-      const from = Math.max(session.start, set.at - Number(set.min) * 60000);
+      if (!window.RW_NATIVE?.heartRateImport || exercise?.kind !== "cardio") break;
       b.disabled = true;
-      const cleanup = () => { clearTimeout(timeout); window.removeEventListener("rw-heart-rate", onResult); b.disabled = false; };
-      const timeout = setTimeout(() => { cleanup(); toast("Apple Health took too long to respond."); }, 60000);
-      async function onResult(event) {
-        if (event.detail?.id !== id) return;
-        cleanup();
-        if (event.detail.error) return toast(event.detail.error);
-        const bpm = event.detail.bpm;
-        if (!Number.isInteger(bpm) || bpm <= 0 || bpm > 300 || !SESS.includes(session) || set.hr) return;
-        set.hr = String(bpm);
-        await saveSession(session);
-        render();
-        toast("Apple Watch average heart rate saved.");
-      }
-      window.addEventListener("rw-heart-rate", onResult);
-      native({type:"importHeartRate", id, from, to:set.at});
+      const result = await importHeartRate(session, exercise.sets[si]);
+      if (b.isConnected) b.disabled = false;
+      if (result.error) toast(result.error);
+      else if (result.saved) { render(); toast("Apple Watch average heart rate saved."); }
       break;
     }
     case "trackRun": trackRun(A.exercises[ei]); break;
@@ -1359,13 +1407,26 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("change", async e => {
   const t = e.target;
+  if (t.id === "autoHeartRate") {
+    if (!window.RW_NATIVE?.heartRateAuto) return;
+    if (t.checked) {
+      t.disabled = true;
+      const result = await heartRateRequest({type:"authorizeHeartRate"});
+      t.disabled = false;
+      if (result.error) { t.checked = false; toast(result.error); return; }
+    }
+    S.settings.autoHeartRateSince = t.checked ? Date.now() : 0;
+    await saveState();
+    return;
+  }
   if (t.dataset.set) { S.settings[t.dataset.set] = t.checked; if (t.dataset.set === "aiConsent") S.settings.aiConsentProvider = t.checked ? SERVER.provider : null; if (t.dataset.set === "notify" && t.checked && "Notification" in window) { const p = await Notification.requestPermission(); if (p !== "granted") { S.settings.notify = false; t.checked = false; toast("Notifications not allowed"); } } await saveState(); render(); }
   if (t.dataset.setv) { const k = t.dataset.setv; S.settings[k] = ["bar","restDefault"].includes(k) ? +t.value || 0 : t.value; await saveState(); render(); }
   if (t.dataset.travel) { S.equipProfiles = S.equipProfiles || {}; const cur = equipFor("travel"); S.equipProfiles.travel = t.checked ? [...new Set([...cur, t.dataset.travel])] : cur.filter(k => k !== t.dataset.travel); await saveState(); }
   if (t.dataset.plate) { const p = +t.dataset.plate; S.settings.plates = t.checked ? [...new Set([...S.settings.plates, p])].sort((a, b) => b - a) : S.settings.plates.filter(x => x !== p); await saveState(); }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; }
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFn(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFn(); void syncHeartRate(); } });
+window.addEventListener("rw-health-resume", () => void syncHeartRate());
 
 const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet,
@@ -1392,6 +1453,7 @@ RWPremium.install({
   if (ACTIVE && ACTIVE.restEnd > Date.now()) { restEnd = ACTIVE.restEnd; restFor = ACTIVE.restFor || ""; }
   render(); tick = setInterval(tickFn, 1000);
   native({type:"guidedReady"});
+  void syncHeartRate();
   if (ACTIVE) native({type:"keepAwake", on:true});
   checkServer();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(err => console.warn("sw", err));
