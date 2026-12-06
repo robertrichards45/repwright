@@ -2,7 +2,7 @@
 // Native extras the web can't do reliably: rest-timer notifications when the phone is locked,
 // haptics, keeping the screen awake during a workout, and real file export via the share sheet.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View, ActivityIndicator, Linking, AppState } from 'react-native';
+import { Pressable, Text, View, ActivityIndicator, Linking, AppState, Share } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import * as Haptics from 'expo-haptics';
@@ -11,6 +11,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
+import { outdoorRunCommand } from './run-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback } from './guided-native';
 
@@ -40,7 +41,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', guidedCoach: true, heartRateImport: true, heartRateAuto: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', guidedCoach: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -133,6 +134,17 @@ export default function App() {
         }
         return;
       }
+      if (['runStart', 'runStatus', 'runStop', 'runClear'].includes(m.type)) {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || !/^[a-z0-9:-]{1,100}$/i.test(m.id) ||
+            typeof m.request !== 'string' || m.request.length > 40) return;
+        try {
+          const result = await outdoorRunCommand(m.type, m.id, m.unit === 'km' ? 'km' : 'mi');
+          emitGuided('rw-run-result', {...result, request:m.request});
+        } catch (error) {
+          emitGuided('rw-run-result', {error:error instanceof Error ? error.message : 'Outdoor GPS is unavailable.', request:m.request});
+        }
+        return;
+      }
       switch (m.type) {
         case 'haptic':
           if (m.style === 'success') await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -144,6 +156,11 @@ export default function App() {
           break;
         case 'restStart': await scheduleRest(Number(m.seconds) || 0, String(m.title || '')); break;
         case 'restCancel': await cancelRest(); break;
+        case 'shareText':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.message === 'string' && m.message.length <= 100000) {
+            await Share.share({message:m.message}, {subject:String(m.title || 'Repwright').slice(0,160)});
+          }
+          break;
         case 'share': {
           const name = String(m.filename || 'repwright-export.txt').replace(/[^\w.\-]+/g, '_');
           const f = new File(Paths.cache, name);

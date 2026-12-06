@@ -30,6 +30,19 @@ window.RWDB = (() => {
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
+    putBackup: async changes => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(Object.keys(changes), "readwrite");
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = () => reject(tx.error);
+        try {
+          for (const [store, entries] of Object.entries(changes)) {
+            for (const [key, value] of entries) tx.objectStore(store).put(value, key);
+          }
+        } catch (error) { tx.abort(); reject(error); }
+      });
+    },
     del: (store, key) => tx(store, "readwrite", s => { s.delete(key); }),
     all: (store) => tx(store, "readonly", async s => { const keys = await req(s.getAllKeys()); const vals = await req(s.getAll()); return keys.map((k, i) => [k, vals[i]]); }),
     clear: (store) => tx(store, "readwrite", s => { s.clear(); }),

@@ -76,22 +76,29 @@ export function createSquatAnalyzer({onCue = () => {}, cuesEnabled = true} = {})
     const good = reps.filter(r => !r.lowConf);
     const view = views.side >= views.front ? "side" : "front";
     const pointers = [];
+    let focus = null;
     if (reps.length < 2) pointers.push(reps.length ? "Only 1 rep was tracked, so there's nothing to compare yet." : "No complete reps were tracked.");
     else if (view !== "side") pointers.push("This was filmed from the front. From this angle I can count reps, but depth and lowering speed need a side view.");
     else {
       const k = Math.ceil(good.length / 2), early = good.slice(0, k), late = good.slice(k);
       if (late.length && early.length) {
         const e = median(early.map(r => r.minAngle)), l2 = late.filter(r => r.minAngle > e + 10);
-        if (l2.length >= Math.max(1, Math.ceil(late.length / 2))) pointers.push(`Rep${l2.length > 1 ? "s" : ""} ${l2.map(r => r.n).join(", ")} ${l2.length > 1 ? "were" : "was"} shallower than reps ${early.map(r => r.n).join(", ")} (about ${Math.round(median(l2.map(r => r.minAngle)) - e)}° less knee bend).`);
+        if (l2.length >= Math.max(1, Math.ceil(late.length / 2))) {
+          focus = {rep:l2[0].n, cue:"Keep your depth consistent with your first reps, within your comfortable range."};
+          pointers.push(`Rep${l2.length > 1 ? "s" : ""} ${l2.map(r => r.n).join(", ")} ${l2.length > 1 ? "were" : "was"} shallower than reps ${early.map(r => r.n).join(", ")} (about ${Math.round(median(l2.map(r => r.minAngle)) - e)}° less knee bend).`);
+        }
       }
       if (good.length >= 3) {
         const md = median(good.slice(0, Math.ceil(good.length / 2)).map(r => r.descent)); const fast = good.filter(r => r.descent < md * 0.6 && r.descent < 1.0);
-        if (fast.length) pointers.push(`Rep${fast.length > 1 ? "s" : ""} ${fast.map(r => r.n).join(", ")} came down faster (${fast.map(r => r.descent.toFixed(1) + " s").join(", ")}) than your usual ${md.toFixed(1)} s.`);
+        if (fast.length) {
+          focus ||= {rep:fast[0].n, cue:"Match the controlled lowering pace of your earlier reps."};
+          pointers.push(`Rep${fast.length > 1 ? "s" : ""} ${fast.map(r => r.n).join(", ")} came down faster (${fast.map(r => r.descent.toFixed(1) + " s").join(", ")}) than your usual ${md.toFixed(1)} s.`);
+        }
       }
       if (!pointers.length && good.length >= 2) pointers.push(`Depth and lowering speed were consistent across all ${good.length} tracked reps.`);
     }
     const low = reps.filter(r => r.lowConf).map(r => r.n);
-    return {reps, partials:partials.length, view, pointers:pointers.slice(0, 2), lowConfReps:low, cues:cueLog, trackedPct:frames ? Math.round(okFrames / frames * 100) : 0};
+    return {reps, partials:partials.length, view, pointers:pointers.slice(0, 2), lowConfReps:low, cues:cueLog, focus, trackedPct:frames ? Math.round(okFrames / frames * 100) : 0};
   }
   return {push, summary, get count() { return reps.length; }};
 }

@@ -321,6 +321,7 @@ VIEWS.plan = () => {
   const savedPlans = `<div class="card stack"><div class="row between"><h3>Saved plans</h3><a class="btn sm" href="#build">Build a program</a></div>
     ${Object.values(PROGS).length ? `<div class="list">${Object.values(PROGS).map(saved => `<div class="li row between">
       <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span></span>
+      <button class="btn sm ghost" data-act="sharePlan" data-id="${esc(saved.id)}" aria-label="Share ${esc(saved.name)}">Share</button>
       ${saved.id === p?.id ? '<span class="tag ok">Active</span>' : `<button class="btn sm" data-act="switchPlan" data-id="${esc(saved.id)}" aria-label="Activate ${esc(saved.name)}">Activate</button>`}
     </div>`).join("")}</div>` : `<p class="mute">You haven’t saved a plan yet.</p><a class="btn" href="#import">Import My Program</a>`}
     ${ACTIVE ? '<p class="small mute">You can switch plans during a workout. Finish your current session from Train.</p>' : ""}
@@ -417,6 +418,7 @@ VIEWS.train = () => {
   return `<div class="stack logger">
   <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2><span class="small mute num" id="elapsed">${fmtDur(Date.now() - A.start)}</span></div>
   <div class="row"><a class="btn sm" href="#plan">Switch plan</a><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
+  ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
   <div class="row"><button class="btn sm pri" data-act="liveCoach">Talk to Coach</button><button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div>
   ${guide.controls()}
@@ -575,11 +577,123 @@ function exCard(e, ei) {
     <div class="row"><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} Set</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
 }
-function trackRun(exercise) {
-  if (!navigator.geolocation) return toast("GPS is unavailable here.");
+function runClock(seconds) {
+  return `${Math.floor(seconds / 60)}:${pad(Math.floor(seconds % 60))}`;
+}
+function runRequest(type, id, unit, timeoutMs = 8000) {
+  return new Promise(resolve => {
+    const request = uid();
+    const timer = setTimeout(() => finish({error:"GPS didn’t respond. Try opening the tracker again."}), timeoutMs);
+    function finish(result) {
+      clearTimeout(timer);
+      window.removeEventListener("rw-run-result", onResult);
+      resolve(result);
+    }
+    function onResult(event) { if (event.detail?.request === request) finish(event.detail); }
+    window.addEventListener("rw-run-result", onResult);
+    native({type,id,unit,request});
+  });
+}
+function trackNativeRun(exercise, set) {
   const workout = ACTIVE;
-  const set = exercise.sets.find(z => !z.done);
-  if (!set) return;
+  const id = `${workout.id}:${set.id}`;
+  if (workout.outdoorRun && workout.outdoorRun.id !== id) return toast("Finish or discard your other outdoor run first.");
+  const unit = S.settings.units === "kg" ? "km" : "mi";
+  const dialog = sheet(`<h3>Outdoor workout</h3><p class="small mute">Allow precise location and Always access to keep tracking while the iPhone is locked. Only time, distance and splits are kept in your log.</p>
+    <p id="nativeRunStatus" role="status">Connecting to GPS…</p>
+    <div class="row"><button class="btn pri" id="nativeRunSave" disabled>Stop and log</button><button class="btn" id="nativeRunDiscard" disabled>Discard run</button>
+    <button class="btn ghost" data-act="close">Close tracker</button></div>
+    <button class="btn sm" id="foregroundRun" hidden>Use screen-on tracking</button>`);
+  const status = dialog.querySelector("#nativeRunStatus");
+  const save = dialog.querySelector("#nativeRunSave");
+  const discard = dialog.querySelector("#nativeRunDiscard");
+  const foreground = dialog.querySelector("#foregroundRun");
+  let pending = false;
+  function show(result) {
+    if (result.error) { status.textContent = result.error; return; }
+    const distance = result.meters / (result.unit === "km" ? 1000 : 1609.344);
+    const pace = distance > .02 ? ` · ${runClock(result.seconds / distance)}/${result.unit}` : "";
+    const latest = result.splits.at(-1);
+    const split = latest ? ` · Last split ${runClock(latest - (result.splits.at(-2) || 0))}` : "";
+    status.textContent = result.started
+      ? `${distance.toFixed(2)} ${result.unit} · ${runClock(result.seconds)}${pace}${split}${result.running ? "" : " · stopped"}`
+      : "Waiting for an accurate GPS signal…";
+    save.disabled = result.meters < 10;
+    discard.disabled = false;
+  }
+  const poll = setInterval(async () => {
+    if (!dialog.isConnected) { clearInterval(poll); return; }
+    if (document.hidden || pending || foreground.hidden === false || !workout.outdoorRun) return;
+    pending = true;
+    const result = await runRequest("runStatus", id, unit);
+    pending = false;
+    if (dialog.isConnected && Number.isFinite(result.meters)) show(result);
+  }, 2000);
+  foreground.onclick = () => trackRun(exercise, true);
+  save.onclick = async () => {
+    clearInterval(poll);
+    save.disabled = discard.disabled = true;
+    const stopped = await runRequest("runStop", id, unit);
+    if (stopped.error) { show(stopped); save.disabled = discard.disabled = false; return; }
+    const ei = workout.exercises.indexOf(exercise), si = exercise.sets.indexOf(set);
+    if (ACTIVE !== workout || ei < 0 || si < 0 || set.done || exercise.skipped || exercise.kind !== "cardio") {
+      status.textContent = "This set changed. Discard the GPS recording or reopen its original cardio set.";
+      discard.disabled = false; return;
+    }
+    const original = {...set};
+    const recording = workout.outdoorRun;
+    const distance = stopped.meters / (stopped.unit === "km" ? 1000 : 1609.344);
+    set.min = (stopped.seconds / 60).toFixed(2);
+    set.dist = `${distance.toFixed(2)} ${stopped.unit}`;
+    set.run = {unit:stopped.unit, seconds:stopped.seconds, meters:stopped.meters, splits:stopped.splits, from:stopped.started, to:stopped.ended};
+    delete workout.outdoorRun;
+    try {
+      await completeSet(ei, si, {usePlaceholders:false, strict:true});
+    } catch (error) {
+      Object.assign(set, original);
+      if (!Object.hasOwn(original, "run")) delete set.run;
+      workout.outdoorRun = recording;
+      warnSave(error);
+      save.disabled = discard.disabled = false;
+      return;
+    }
+    closeSheet();
+    const clear = await runRequest("runClear", id, unit);
+    if (clear.error) toast(clear.error);
+  };
+  discard.onclick = async () => {
+    clearInterval(poll);
+    save.disabled = discard.disabled = true;
+    const result = await runRequest("runClear", id, unit);
+    if (result.error) { show(result); discard.disabled = false; return; }
+    if (ACTIVE === workout) { delete workout.outdoorRun; await saveActive(); }
+    closeSheet(); render();
+  };
+  void (async () => {
+    pending = true;
+    const result = await runRequest("runStart", id, unit, 120000);
+    pending = false;
+    if (result.error) {
+      if (dialog.isConnected) {
+        show(result);
+        foreground.hidden = !!workout.outdoorRun;
+        discard.disabled = !workout.outdoorRun;
+      }
+      return;
+    }
+    if (ACTIVE !== workout) { await runRequest("runClear", id, unit); return; }
+    workout.outdoorRun = {id, exercise:exercise.uid, set:set.id, unit:result.unit};
+    await saveActive();
+    if (dialog.isConnected) show(result);
+  })();
+}
+function trackRun(exercise, foreground = false) {
+  const workout = ACTIVE;
+  const pending = workout.outdoorRun;
+  const set = pending?.exercise === exercise.uid ? exercise.sets.find(z => z.id === pending.set) : exercise.sets.find(z => !z.done);
+  if (!set || set.done) return;
+  if (!foreground && window.RW_NATIVE?.outdoorRun) return trackNativeRun(exercise, set);
+  if (!navigator.geolocation) return toast("GPS is unavailable here.");
   const dialog = sheet(`<h3>Outdoor GPS</h3><p class="small mute">Allow precise location and keep Repwright open with the screen on. Only distance and time are saved.</p>
     <p id="runStatus" role="status">Waiting for a GPS signal…</p>
     <div class="row"><button class="btn pri" id="saveRun" disabled>Stop and log activity</button><button class="btn" data-act="close">Discard</button></div>`);
@@ -634,7 +748,8 @@ function trackRun(exercise) {
     } else anchor = point;
     previous = point;
     save.disabled = meters < 10;
-    status.textContent = `${(meters / divisor).toFixed(2)} ${unit} · ${Math.floor(seconds / 60)}:${pad(Math.floor(seconds % 60))}`;
+    const distance = meters / divisor;
+    status.textContent = `${distance.toFixed(2)} ${unit} · ${runClock(seconds)}${distance > .02 ? " · " + runClock(seconds / distance) + "/" + unit : ""}`;
   }, error => {
     previous = anchor = null;
     status.textContent = error.code === 1 ? "Location access is blocked. Allow it in your device or browser settings." : "GPS signal lost. Move into the open.";
@@ -673,15 +788,28 @@ function startRest(e) {
   const sec = e.target && e.target.rest ? e.target.rest : S.settings.restDefault; if (!sec) return;
   restEnd = Date.now() + sec * 1000; restFor = e.name; ACTIVE.restEnd = restEnd; ACTIVE.restFor = restFor; native({type:"restStart", seconds:sec, title:nextOpenSet() ? nextOpenSet().e.name : e.name});
 }
-async function completeSet(ei, si, {usePlaceholders = true} = {}) {
+async function completeSet(ei, si, {usePlaceholders = true, strict = false} = {}) {
   const e = ACTIVE.exercises[ei], z = e.sets[si]; const before = JSON.stringify(z);
+  const previousRest = {restEnd, restFor};
   if (!z.done) {
     const row = $(`#ex-${e.uid} tbody tr:nth-child(${si + 1})`);
     if (row && usePlaceholders) { row.querySelectorAll("input[data-in]").forEach(inp => { if (!inp.value && inp.placeholder) z[inp.dataset.in] = inp.placeholder; }); }
     if (e.kind === "strength" && z.w !== "" && z.u !== S.settings.units) z.u = S.settings.units;
     z.done = true; z.at = Date.now(); haptic("light"); startRest(e);
   } else { z.done = false; delete z.at; }
-  await saveActive(); render();
+  if (strict) {
+    try { await RWDB.put("kv", "active", ACTIVE); }
+    catch (error) {
+      Object.assign(z, JSON.parse(before));
+      if (!z.done) delete z.at;
+      ({restEnd, restFor} = previousRest);
+      Object.assign(ACTIVE, previousRest);
+      const remaining = Math.ceil((restEnd - Date.now()) / 1000);
+      native(remaining > 0 ? {type:"restStart", seconds:remaining, title:restFor} : {type:"restCancel"});
+      throw error;
+    }
+  } else await saveActive();
+  render();
   if (z.done) guide.afterSet(z);
   toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked", async () => { Object.assign(z, JSON.parse(before)); if (!z.done) { restEnd = 0; } await saveActive(); render(); });
 }
@@ -711,10 +839,10 @@ function heartRateRequest(message) {
 const heartRateImports = new Set();
 async function importHeartRate(session, set, automatic = false) {
   if (!set?.at || set.hr || !(Number(set.min) > 0) || heartRateImports.has(set)) return {};
-  const from = Math.max(session.start, set.at - Number(set.min) * 60000);
+  const from = Math.max(session.start, set.run?.from || (set.at - Number(set.min) * 60000));
   heartRateImports.add(set);
   try {
-    const result = await heartRateRequest({type:"importHeartRate", from, to:set.at});
+    const result = await heartRateRequest({type:"importHeartRate", from, to:set.run?.to || set.at});
     if (result.error) return result;
     if (!Number.isInteger(result.bpm) || result.bpm <= 0 || result.bpm > 300 || !SESS.includes(session) || set.hr ||
         (automatic && (!S.settings.autoHeartRateSince || set.at < S.settings.autoHeartRateSince))) return {};
@@ -772,7 +900,7 @@ async function finishWorkout() {
   <div class="grid2" style="margin:12px 0"><div class="kpi"><span class="v">${sets}</span><span class="l">Working sets (warm-ups not counted)</span></div><div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div></div>
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
   ${swaps.length && A.programId && PROGS[A.programId] ? `<div class="card stack" style="margin-top:12px"><b>You swapped exercises today.</b><p class="small mute" style="margin:0">Your saved routine is unchanged. Apply any swap permanently?</p>${swaps.map((s, i) => `<label class="radio"><input type="checkbox" data-swap="${i}"> ${esc(exOf(s.from).n)} → ${esc(exOf(s.to).n)} (all phases, ${DOWL[A.dow]})</label>`).join("")}<button class="btn" id="applySwaps">Apply selected</button></div>` : ""}
-  <div class="row" style="margin-top:12px"><button class="btn pri" data-act="close">Done</button><a class="btn" href="#session/${sess.id}" data-act="close">View session</a></div>`);
+  <div class="row" style="margin-top:12px"><button class="btn pri" data-act="close">Done</button><button class="btn" data-act="copyText" data-id="${esc(sess.id)}">Share workout</button><a class="btn" href="#session/${sess.id}" data-act="close">View session</a></div>`);
   const ap = $("#applySwaps"); if (ap) ap.onclick = () => { const p = PROGS[A.programId]; const sel = $$("[data-swap]:checked").map(i => swaps[+i.dataset.swap]); if (!sel.length) return closeSheet(); snapshot(p, `swap ${sel.map(s => exOf(s.from).n + " → " + exOf(s.to).n).join(", ")}`); for (const s of sel) for (const b of p.blocks) for (const d of b.days) if (d.dow === A.dow) for (const it of d.items) if ((it.exId || exOf(it.ex).id) === s.from) { it.ex = exOf(s.to).n; it.exId = s.to; } saveProgram(p); toast("Routine updated (undo in Edit history)"); closeSheet(); };
   render();
 }
@@ -819,15 +947,17 @@ VIEWS.progress.after = () => {
   const sel = $("#progEx"); if (sel) sel.onchange = () => { progEx = sel.value; render(); };
   if (progEx) { const pts = []; SESS.slice().reverse().forEach(s => { let b = 0; s.exercises.filter(e => e.exId === progEx).forEach(e => e.sets.forEach(z => { if (z.t !== "w") b = Math.max(b, e1rm(toLb(+z.w, z.u), +z.r)); })); if (b) pts.push([s.start, Math.round(S.settings.units === "kg" ? b * KG : b)]); }); lineChart($("#exFig"), pts, {yLabel:"Estimated 1RM"}); }
 };
-VIEWS.history = () => `<div class="stack"><div class="row between"><h1>History</h1><a class="btn sm" href="#connect">Import from Strong</a></div>
+VIEWS.history = () => `<div class="stack"><div class="row between"><h1>History</h1><div class="row"><button class="btn sm" data-act="shareDay">Share a day</button><a class="btn sm" href="#connect">Import from Strong</a></div></div>
   ${SESS.length ? `<div class="card list">${SESS.slice(0, 300).map(s => `<a class="li" href="#session/${s.id}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(s.start))}${s.end ? " · " + fmtDur(s.end - s.start) : ""} · ${s.setCount || 0} sets${s.source === "strong" ? " · from Strong" : ""}</span></span>${(s.prs || []).length ? `<span class="tag gold">${s.prs.length} PR</span>` : ""}›</a>`).join("")}</div>` : `<div class="card empty">No workouts yet. Finish a session or import your Strong history.</div>`}</div>`;
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="card empty">Session not found.</div>`;
   return `<div class="stack"><div><span class="tag">${esc(fmtDate(s.start))}</span><h1 style="margin-top:8px">${esc(s.name)}</h1><p class="mute">${s.end ? fmtDur(s.end - s.start) + " · " : ""}${s.setCount || 0} working sets · ${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()} ${S.settings.units} volume</p></div>
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${z.min || ""} min ${z.dist || ""}${z.hr ? " · " + esc(z.hr) + " bpm" : ""}
+    ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
+      ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
     ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.w !== "" ? fmtW(z.w, z.u) + "×" : ""}${z.r}`}${z.rpe ? " @" + z.rpe : ""}`).join(" · ")}</div></div>`).join("")}
-  <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Copy as text</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
+  <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Share workout</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
 };
 function weekData(offset) {
   const p = prog(); const ws = mondayOf(new Date()); ws.setDate(ws.getDate() + 7 * offset); const we = new Date(ws); we.setDate(we.getDate() + 7);
@@ -920,7 +1050,54 @@ VIEWS.verdict = () => {
 function csvEsc(c) { return /[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : c; }
 function exportSetsCsv() { const rows = [["date","time","workout","exercise","exercise_id","set","type","weight","unit","reps","rpe","minutes","distance","notes","average_heart_rate_bpm"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); s.exercises.forEach(e => { const labs = setLabelSeq(e); e.sets.forEach((z, i) => rows.push([ymd(d), `${pad(d.getHours())}:${pad(d.getMinutes())}`, s.name, e.name, e.exId, labs[i], z.t === "w" ? "warmup" : z.t === "d" ? "drop" : "working", z.w, z.u || "", z.r, z.rpe || "", z.min || "", z.dist || "", e.skipped ? "skipped:" + e.skipped : "", z.hr || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
 function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { let n = 0; e.sets.forEach(z => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(++n), z.w ? (z.u === "kg" ? +z.w : +z.w) : 0, parseInt(z.r) || 0, z.dist || 0, z.min ? +z.min * 60 : 0, "", "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
-function sessionText(s) { const d = new Date(s.start); return `${s.name}\n${d.toLocaleDateString(undefined, {weekday:"long", year:"numeric", month:"long", day:"numeric"})} at ${pad(d.getHours())}:${pad(d.getMinutes())}\n\n` + s.exercises.filter(e => !e.skipped).map(e => { let n = 0, k = 0; return e.name + "\n" + e.sets.map(z => z.t === "w" ? `W${++k}: ${fmtW(z.w, z.u)} ${S.settings.units} × ${z.r} [Warm-up]` : `Set ${++n}: ${z.w !== "" ? fmtW(z.w, z.u) + " " + S.settings.units + " × " : ""}${z.r}${z.w === "" ? " reps" : ""}`).join("\n"); }).join("\n\n"); }
+function planText(plan) {
+  const lines = [plan.name, `${plan.weeksTotal} weeks`];
+  for (const block of plan.blocks) {
+    lines.push("", `${block.name} · Weeks ${block.weeks.join(", ")}`);
+    for (const day of [...block.days].sort((a, b) => (a.dow + 6) % 7 - (b.dow + 6) % 7)) {
+      lines.push(`${DOWL[day.dow]} · ${day.name}`);
+      for (const item of day.items) {
+        if (item.kind === "warmup") continue;
+        lines.push(`• ${item.ex} — ${item.sets} × ${item.reps}${item.load ? " · " + item.load : ""}${item.rest ? " · rest " + item.rest + "s" : ""}`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+function sessionText(s) { const d = new Date(s.start); return `${s.name}\n${d.toLocaleDateString(undefined, {weekday:"long", year:"numeric", month:"long", day:"numeric"})} at ${pad(d.getHours())}:${pad(d.getMinutes())}\n\n` + s.exercises.filter(e => !e.skipped).map(e => { let n = 0, k = 0; return e.name + "\n" + e.sets.filter(z => z.done).map(z => e.kind === "cardio"
+  ? `Set ${++n}: ${[z.min && z.min + " min", z.dist && z.dist].filter(Boolean).join(" · ") || "completed"}`
+  : e.kind === "time" || e.kind === "carry"
+    ? `Set ${++n}: ${z.r || "completed"}${z.w ? " · " + fmtW(z.w, z.u) + " " + S.settings.units : ""}`
+    : z.t === "w" ? `W${++k}: ${fmtW(z.w, z.u)} ${S.settings.units} × ${z.r} [Warm-up]` : `Set ${++n}: ${z.w !== "" ? fmtW(z.w, z.u) + " " + S.settings.units + " × " : ""}${z.r}${z.w === "" ? " reps" : ""}`).join("\n"); }).join("\n\n"); }
+function shareTextSheet(title, text, date = null) {
+  const dialog = sheet(`<h3>${esc(title)}</h3>
+    ${date ? `<label class="f">Workout date<input type="date" id="shareDayDate" value="${esc(date)}" max="${ymd()}"></label>` : ""}
+    <label class="f">Preview<textarea id="shareText" rows="10">${esc(text)}</textarea></label>
+    <div class="row"><button class="btn pri" id="shareNow">Share</button><button class="btn" data-act="copy" data-from="shareText">Copy text</button><button class="btn" id="shareFile">Share text file</button><button class="btn ghost" data-act="close">Close</button></div>`);
+  const preview = dialog.querySelector("#shareText");
+  const day = dialog.querySelector("#shareDayDate");
+  const share = dialog.querySelector("#shareNow");
+  const file = dialog.querySelector("#shareFile");
+  const filename = () => `${slug(title)}${day?.value ? "-" + day.value : ""}.txt`;
+  function refresh() {
+    preview.value = SESS.filter(session => ymd(new Date(session.start)) === day.value).slice().reverse().map(sessionText).join("\n\n");
+    share.disabled = file.disabled = !preview.value;
+    preview.placeholder = "No completed workouts on this date.";
+  }
+  if (day) { day.onchange = refresh; refresh(); }
+  preview.oninput = () => { share.disabled = file.disabled = !preview.value.trim(); };
+  file.onclick = () => { if (preview.value.trim()) download(filename(), preview.value); };
+  share.onclick = async () => {
+    const message = preview.value.trim();
+    if (!message) return;
+    if (window.RW_NATIVE?.textShare) { native({type:"shareText", title, message}); return; }
+    if (navigator.share) {
+      try { await navigator.share({title, text:message}); return; }
+      catch (error) { if (error.name === "AbortError") return; }
+    }
+    download(filename(), message);
+  };
+}
 function download(name, text, type = "text/plain") {
   if (NATIVE()) { native({type:"share", filename:name, data:text, mime:type}); return; }
   try { const b = new Blob([text], {type}); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); toast("Saved " + name); }
@@ -1036,19 +1213,64 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </div>
   <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
-  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Stored only on this device. Export regularly — clearing Safari data deletes it.</p><div class="row"><button class="btn" data-act="backup">Export backup</button><label class="btn" style="cursor:pointer">Restore backup<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
+  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans and workouts. Progress photos have a separate encrypted backup.</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => {
   $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
-  const r = $("#restore"); if (r) r.onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); if (d.app !== "Repwright") throw new Error("Not a Repwright backup"); await restoreBackup(d); toast("Backup restored"); render(); } catch (er) { toast(er.message); } }; };
-async function restoreBackup(d) {
-  const {aiPass, aiConsent, aiConsentProvider} = S.settings;
-  S = Object.assign(S, d.state, {settings:{...SETTINGS0, ...d.state?.settings, aiPass, aiConsent, aiConsentProvider}});
-  for (const p of d.programs || []) { PROGS[p.id] = p; await saveProgram(p); }
-  for (const s of d.sessions || []) if (!SESS.some(x => x.id === s.id)) { SESS.push(s); await saveSession(s); }
-  SESS.sort((a, b) => b.start - a.start);
-  for (const [k, v] of Object.entries(d.meals || {})) { FOOD[k] = v; await saveFood(k); }
-  await saveState();
+  $("#restore").onchange = async event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    event.target.value = "";
+    try {
+      const backup = JSON.parse(await file.text());
+      if (backup.app !== "Repwright" || backup.version !== 1 ||
+          !Array.isArray(backup.programs) || !Array.isArray(backup.sessions) ||
+          backup.programs.some(p => typeof p?.id !== "string" || p.id === "__proto__" || !Array.isArray(p.blocks) || !p.blocks.length) ||
+          backup.sessions.some(s => typeof s?.id !== "string" || !Number.isFinite(s.start) || !Array.isArray(s.exercises))) {
+        throw new Error("This file isn’t a supported Repwright backup.");
+      }
+      const dialog = sheet(`<h3>Restore backup</h3><p>${backup.programs.length} plans and ${backup.sessions.length} workouts in this backup. Existing records with the same ID stay on this device.</p>
+        <label class="switch"><input type="checkbox" id="restorePreferences"> Restore preferences and choose the backup’s active plan</label>
+        <div class="row"><button class="btn pri" id="restoreConfirm">Restore</button><button class="btn" data-act="close">Cancel</button></div>`);
+      const confirm = dialog.querySelector("#restoreConfirm");
+      confirm.onclick = async () => {
+        confirm.disabled = true;
+        try {
+          await restoreBackup(backup, dialog.querySelector("#restorePreferences").checked);
+          closeSheet(); render(); toast("Backup restored.");
+        } catch (error) { warnSave(error); if (confirm.isConnected) confirm.disabled = false; }
+      };
+    } catch (error) { toast(error.message); }
+  };
+};
+async function restoreBackup(d, preferences) {
+  const programs = new Map(d.programs.filter(p => !Object.hasOwn(PROGS, p.id)).map(p => [p.id,p]));
+  const existingSessions = new Set(SESS.map(session => session.id));
+  const sessions = new Map(d.sessions.filter(s => !existingSessions.has(s.id)).map(s => [s.id,s]));
+  const meals = Object.entries(d.meals || {}).filter(([key,value]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && !Object.hasOwn(FOOD,key) && Array.isArray(value));
+  const localSettings = S.settings;
+  const settings = preferences ? {...localSettings, ...d.state?.settings,
+    aiPass:localSettings.aiPass, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider,
+    autoHeartRateSince:localSettings.autoHeartRateSince} : localSettings;
+  const importedState = preferences ? Object.fromEntries(Object.entries(d.state || {}).filter(([key]) => key !== "__proto__")) : {};
+  const next = {...S, ...importedState, settings,
+    customEx:[...new Map([...(d.state?.customEx || []), ...(S.customEx || [])].map(exercise => [exercise.id, exercise])).values()],
+    programDates:{...d.state?.programDates, ...S.programDates},
+    imported:S.imported || !!d.state?.imported,
+  };
+  if (next.activeProgramId && !programs.has(next.activeProgramId) && !Object.hasOwn(PROGS,next.activeProgramId)) {
+    next.activeProgramId = S.activeProgramId;
+    next.startDate = S.startDate;
+    next.pause = S.pause;
+  }
+  await RWDB.putBackup({programs, sessions, meals, kv:[["state",next]]});
+  Object.assign(S,next);
+  for (const [id,program] of programs) PROGS[id] = program;
+  for (const exercise of S.customEx) registerEx(exercise);
+  SESS.push(...sessions.values());
+  SESS.sort((a,b) => b.start - a.start);
+  for (const [date,items] of meals) FOOD[date] = items;
+  planWeek = null;
 }
 VIEWS.about = () => `<div class="stack"><h1>This release</h1>
   <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV/JSON/Strong export</li><li>Strong CSV & share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
@@ -1446,6 +1668,19 @@ document.addEventListener("click", async e => {
       else if (result.saved) { render(); toast("Apple Watch average heart rate saved."); }
       break;
     }
+    case "resumeRun": {
+      const pending = A?.outdoorRun;
+      if (!pending) break;
+      const exercise = A.exercises.find(x => x.uid === pending.exercise);
+      const set = exercise?.sets.find(z => z.id === pending.set);
+      if (set && !set.done && !exercise.skipped && exercise.kind === "cardio") trackNativeRun(exercise, set);
+      else {
+        const result = await runRequest("runClear", pending.id, pending.unit);
+        if (result.error) toast(result.error);
+        else { delete A.outdoorRun; await saveActive(); render(); toast("GPS recording cleared because its workout set changed."); }
+      }
+      break;
+    }
     case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
     case "repeat": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startBlank(SESS.find(s => s.id === b.dataset.id)); break;
@@ -1534,8 +1769,8 @@ document.addEventListener("click", async e => {
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
     case "addEx": pickExercise("Add exercise", {}, async id => { const e = makeExercise({exId:id, sets:3, reps:"", rest:S.settings.restDefault}); A.exercises.push(e); await saveActive(); render(); }); break;
     case "addToActive": { closeSheet(); const e = makeExercise({exId:b.dataset.ex, sets:3, reps:"", rest:S.settings.restDefault}); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
-    case "finishW": { const any = A.exercises.some(x => x.sets.some(z => z.done)); if (!any) { sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`); break; } finishWorkout(); break; }
-    case "cancelW": sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
+    case "finishW": { if (A.outdoorRun) { toast("Stop and log your outdoor run before finishing."); break; } const any = A.exercises.some(x => x.sets.some(z => z.done)); if (!any) { sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`); break; } finishWorkout(); break; }
+    case "cancelW": if (A.outdoorRun) { toast("Discard the outdoor run from its tracker first."); break; } sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
     case "discardActive": native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex); break;
     case "fav": { const id = b.dataset.ex; S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id]; await saveState(); exDetail(id); break; }
@@ -1556,7 +1791,9 @@ document.addEventListener("click", async e => {
     }
     case "wipe": sheet(`<h3>Delete all Repwright data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
     case "wipeYes": await RWDB.wipe(); location.hash = "#today"; location.reload(); break;
-    case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); sheet(`<h3>Workout as text</h3><textarea id="cpy" style="min-height:240px">${esc(sessionText(s))}</textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-act="copy" data-from="cpy">Copy</button><button class="btn" data-act="close">Close</button></div>`); break; }
+    case "sharePlan": { const p = PROGS[b.dataset.id]; if (p) shareTextSheet(p.name, planText(p)); break; }
+    case "shareDay": shareTextSheet("Daily workout recap", "", ymd()); break;
+    case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
     case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); go("history"); toast("Session deleted", async () => { SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
     case "pasteStrong": sheet(`<h3>Paste a Strong workout</h3><p class="small mute">In Strong: open a workout → Share → Copy text, then paste here.</p><textarea id="stx" style="min-height:200px"></textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-act="importPaste">Preview import</button></div><div id="pastePrev"></div>`); break;
     case "importPaste": { const w = parseStrongText($("#stx").value); if (!w.exercises.length) { toast("Couldn't find any sets in that text"); break; } const dupe = SESS.some(s => s.id === w.id || sessionKey(s) === sessionKey(w)); $("#pastePrev").innerHTML = `<div class="card" style="margin-top:10px"><b>${esc(w.name)}</b> · ${esc(new Date(w.start).toLocaleString())}<div class="small mute">${w.exercises.map(e => `${esc(e.name)} (${e.sets.length} sets)${byName(e.name) ? "" : " — not in library, kept as-is"}`).join("<br>")}</div>${dupe ? `<p class="small" style="color:var(--warn)">Already imported — skipping to avoid a duplicate.</p>` : `<button class="btn pri" id="pasteGo" style="margin-top:8px">Import</button>`}</div>`; const g = $("#pasteGo"); if (g) g.onclick = async () => { SESS.push(w); SESS.sort((x, y) => y.start - x.start); await saveSession(w); await saveState(); closeSheet(); toast("Imported"); go("session/" + w.id); }; break; }

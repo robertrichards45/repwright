@@ -3,7 +3,7 @@
     "name": "Repwright",
     "slug": "repwright",
     "scheme": "repwright",
-    "version": "1.4.1",
+    "version": "1.5.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -11,7 +11,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.robert.repwright",
-      "buildNumber": "7",
+      "buildNumber": "8",
       "infoPlist": {
         "CFBundleDisplayName": "Repwright",
         "NSCameraUsageDescription": "Repwright's camera coach watches your squat set to count reps and measure depth and lowering speed. Analysis runs on your iPhone; nothing is uploaded.",
@@ -23,6 +23,11 @@
       }
     },
     "plugins": [
+      ["expo-location", {
+        "isIosBackgroundLocationEnabled": true,
+        "locationWhenInUsePermission": "Repwright uses your location during an outdoor workout you start.",
+        "locationAlwaysAndWhenInUsePermission": "Repwright tracks your distance and pace while your screen is locked during an outdoor workout you start."
+      }],
       ["@kingstinct/react-native-healthkit", {
         "NSHealthShareUsageDescription": "Repwright reads Apple Watch heart rate for a cardio set when you import it or turn on automatic import.",
         "NSHealthUpdateUsageDescription": false,
