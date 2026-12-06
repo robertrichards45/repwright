@@ -3,10 +3,10 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual } = require("node:crypto");
+const { selectProvider, requestCompletion, ProviderError } = require("./ai-provider");
 
 const PORT = process.env.PORT || 3000;
-const KEY = process.env.ANTHROPIC_API_KEY || "";
-const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
+const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
 const PUB = path.join(__dirname, "public");
 const MP = path.join(__dirname, "node_modules", "@mediapipe", "tasks-vision");
@@ -60,35 +60,35 @@ function extractJson(t) {
   if (s < 0 || e < 0) throw new Error("The AI didn't return structured data.");
   return JSON.parse(t.slice(s, e + 1));
 }
-async function claude(system, messages, maxTokens) {
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method:"POST",
-    headers:{"content-type":"application/json", "x-api-key":KEY, "anthropic-version":"2023-06-01"},
-    body:JSON.stringify({model:MODEL, max_tokens:maxTokens, system, messages}),
-    signal:AbortSignal.timeout(65000)
-  });
-  const j = await r.json();
-  if (!r.ok) throw new Error((j.error && j.error.message) || ("AI error " + r.status));
-  return (j.content || []).filter(b => b.type === "text").map(b => b.text).join("");
-}
-
 // Each task sends only what that feature needs.
 async function aiTask(b) {
   const sys = String(b.system || "").slice(0, 20000);
   switch (b.task) {
     case "coach": {
-      const msgs = (b.messages || []).slice(-14).map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:String(m.content).slice(0, 6000)}));
-      return {text: await claude(sys, msgs, 1500)};
+      if (!Array.isArray(b.messages)) throw new ProviderError("Send at least one coach message.", 400);
+      const messages = b.messages.slice(-14).filter(m => m && typeof m.content === "string")
+        .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content.slice(0, 6000)}));
+      if (!messages.length) throw new ProviderError("Send at least one coach message.", 400);
+      return {text: await requestCompletion(PROVIDER, {system:sys, messages, maxTokens:1500})};
     }
     case "json": {
       const content = [];
-      for (const img of (b.images || []).slice(0, 8)) content.push({type:"image", source:{type:"base64", media_type:"image/jpeg", data:String(img)}});
+      if (b.images && !Array.isArray(b.images)) throw new ProviderError("Invalid photo input.", 400);
+      for (const img of (b.images || []).slice(0, 8)) {
+        if (typeof img !== "string" || !/^[a-z\d+/]+={0,2}$/i.test(img)) throw new ProviderError("Invalid photo input.", 400);
+        content.push({type:"image", source:{type:"base64", media_type:"image/jpeg", data:img}});
+      }
       content.push({type:"text", text:String(b.prompt).slice(0, 60000) + "\n\nReturn ONLY the JSON object, no other text."});
-      const t = await claude(sys || "You return precise JSON only.", [{role:"user", content}], Math.min(+b.maxTokens || 4000, 16000));
+      const t = await requestCompletion(PROVIDER, {
+        system:sys || "You return precise JSON only.", messages:[{role:"user", content}],
+        maxTokens:Math.max(32, Math.min(Math.floor(+b.maxTokens || 4000), 16000)), json:true
+      });
       return {json: extractJson(t)};
     }
-    case "text": return {text: await claude(sys, [{role:"user", content:String(b.prompt).slice(0, 20000)}], 1200)};
-    default: throw new Error("Unknown task");
+    case "text": return {text: await requestCompletion(PROVIDER, {
+      system:sys, messages:[{role:"user", content:String(b.prompt).slice(0, 20000)}], maxTokens:1200
+    })};
+    default: throw new ProviderError("Unknown AI task.", 400);
   }
 }
 
@@ -96,9 +96,12 @@ http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x");
     const p = decodeURIComponent(url.pathname);
-    if (p === "/api/health") return send(res, 200, {ok:true, ai:!!(KEY && PASS), passcode:!!PASS, model:KEY && PASS ? MODEL : null}, undefined, {"Cache-Control":"no-store"});
+    if (p === "/api/health") return send(res, 200, {
+      ok:true, ai:!!(PROVIDER && PASS), passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
+      provider:PASS ? PROVIDER?.name || null : null
+    }, undefined, {"Cache-Control":"no-store"});
     if (p === "/api/ai" && req.method === "POST") {
-      if (!KEY || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
+      if (!PROVIDER || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
       if (limited(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
       const supplied = Buffer.from(String(req.headers["x-rw-pass"] || ""));
@@ -106,7 +109,11 @@ http.createServer(async (req, res) => {
       if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
         return send(res, 401, {error:"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
+      if (req.headers["x-rw-provider"] !== PROVIDER.name) {
+        return send(res, 409, {error:"The AI provider has changed. Close and reopen Repwright to review the updated AI settings."});
+      }
       const body = await readBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid AI request."});
       return send(res, 200, await aiTask(body));
     }
     if (p === "/vendor/pose_landmarker_lite.task") {
@@ -125,7 +132,8 @@ http.createServer(async (req, res) => {
     return serveFile(res, f, nc);
   } catch (e) {
     if (e instanceof URIError) return send(res, 400, {error:"Invalid request URL."});
+    if (e instanceof ProviderError) return send(res, e.status, {error:e.message});
     console.error("request failed:", e.message);
     return send(res, 500, {error:"Repwright couldn’t complete that request."});
   }
-}).listen(PORT, () => console.log("Repwright on :" + PORT, KEY ? "(AI on)" : "(AI off)"));
+}).listen(PORT, () => console.log("Repwright on :" + PORT, PROVIDER && PASS ? `(AI: ${PROVIDER.name})` : "(AI off)"));

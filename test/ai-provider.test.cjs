@@ -1,0 +1,65 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { selectProvider, requestCompletion, ProviderError } = require("../ai-provider");
+
+const text = {type:"output_text", text:"A useful next step."};
+const result = {status:"completed", output:[{type:"message", content:[text]}]};
+
+test("OpenAI is selected independently of the Anthropic model", () => {
+  const provider = selectProvider({OPENAI_API_KEY:" fixture ", ANTHROPIC_API_KEY:"other", ANTHROPIC_MODEL:"other-model"});
+  assert.deepEqual(provider, {name:"openai", key:"fixture", model:"gpt-4.1-mini"});
+  assert.equal(selectProvider({ANTHROPIC_API_KEY:"fixture", ANTHROPIC_MODEL:"override"}).model, "override");
+  assert.equal(selectProvider({}), null);
+});
+
+test("OpenAI coach retains roles and does not request response storage", async () => {
+  const provider = selectProvider({OPENAI_API_KEY:"fixture"});
+  const messages = [{role:"assistant", content:"Earlier reply."}, {role:"user", content:"Make it shorter."}];
+  const actual = await requestCompletion(provider, {system:"Coach instructions", messages, maxTokens:1500}, async (url, req) => {
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    assert.equal(req.headers.Authorization, "Bearer fixture");
+    const body = JSON.parse(req.body);
+    assert.deepEqual(body.input, messages);
+    assert.equal(body.store, false);
+    assert.equal(body.max_output_tokens, 1500);
+    return Response.json(result);
+  });
+  assert.equal(actual, text.text);
+});
+
+test("OpenAI meal photos use vision input and JSON mode", async () => {
+  const provider = selectProvider({OPENAI_API_KEY:"fixture"});
+  const messages = [{role:"user", content:[
+    {type:"image", source:{media_type:"image/jpeg", data:"abc="}},
+    {type:"text", text:"Estimate this meal. Return JSON."}
+  ]}];
+  await requestCompletion(provider, {system:"Make an estimate", messages, maxTokens:1500, json:true}, async (_, req) => {
+    const body = JSON.parse(req.body);
+    assert.deepEqual(body.input[0].content, [
+      {type:"input_image", image_url:"data:image/jpeg;base64,abc=", detail:"auto"},
+      {type:"input_text", text:"Estimate this meal. Return JSON."}
+    ]);
+    assert.equal(body.text.format.type, "json_object");
+    return Response.json(result);
+  });
+});
+
+test("incomplete responses and provider outages report explicit errors", async () => {
+  const provider = selectProvider({OPENAI_API_KEY:"fixture"});
+  const options = {system:"", messages:[{role:"user", content:"Hi"}], maxTokens:100};
+  await assert.rejects(requestCompletion(provider, options, async () => Response.json({status:"incomplete"})), ProviderError);
+  await assert.rejects(requestCompletion(provider, options, async () => new Response(null, {status:429})),
+                       error => error instanceof ProviderError && error.status === 429);
+});
+
+test("Anthropic remains compatible when configured by itself", async () => {
+  const provider = selectProvider({ANTHROPIC_API_KEY:"fixture"});
+  const messages = [{role:"user", content:"Help me plan a workout."}];
+  const reply = await requestCompletion(provider, {system:"Training advice", messages, maxTokens:1500}, async (url, req) => {
+    assert.equal(url, "https://api.anthropic.com/v1/messages");
+    assert.equal(req.headers["x-api-key"], "fixture");
+    assert.deepEqual(JSON.parse(req.body).messages, messages);
+    return Response.json({content:[{type:"text", text:"Start with one movement."}]});
+  });
+  assert.equal(reply, "Start with one movement.");
+});

@@ -30,7 +30,7 @@ const guideOf = x => RW.GUIDES[x.n] || null;
 const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.p === "core" && /plank|hold|carry/i.test(x.n)) ? "time" : "strength";
 
 /* ================= state ================= */
-const SETTINGS0 = {units:"lb", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {units:"lb", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.ROBERT_PROFILE)), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
 let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [];
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
@@ -50,7 +50,18 @@ async function load() {
   CHAT = (await RWDB.get("kv", "chat")) || [];
 }
 async function checkServer() {
-  try { const r = await fetch("/api/health", {cache:"no-store"}); const j = await r.json(); SERVER = {ai:!!j.ai, passcode:!!j.passcode, checked:true, online:true}; }
+  try {
+    const r = await fetch("/api/health", {cache:"no-store"});
+    if (!r.ok) throw new Error("Repwright is unavailable");
+    const j = await r.json();
+    const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
+    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, checked:true, online:true};
+    if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
+      S.settings.aiConsent = false;
+      S.settings.aiConsentProvider = null;
+      await saveState();
+    }
+  }
   catch { SERVER = {ai:false, checked:true, online:false}; }
   render();
 }
@@ -63,19 +74,25 @@ function native(msg) { try { if (window.ReactNativeWebView) window.ReactNativeWe
 const haptic = style => native({type:"haptic", style});
 /* ================= AI (server-side, opt-in) ================= */
 function aiReady() { return SERVER.ai && SERVER.online; }
-function needConsent(what) {
+function providerLabel(provider = SERVER.provider) { return provider === "openai" ? "OpenAI" : provider === "anthropic" ? "Anthropic" : "the configured AI provider"; }
+function needConsent(what, provider) {
   return new Promise(res => {
-    if (S.settings.aiConsent) return res(true);
-    sheet(`<h3>Use AI for ${esc(what)}?</h3><p>This sends only the data this feature needs (for example the meal photo, or your plan and recent sets) to Anthropic's Claude through your Repwright server. Nothing is sent until you agree. Photos aren't stored on the server.</p><p class="small mute">You can turn this off any time in Settings.</p><div class="row"><button class="btn pri" id="cYes">Allow AI features</button><button class="btn" id="cNo">Not now</button></div>`);
-    $("#cYes").onclick = () => { S.settings.aiConsent = true; saveState(); closeSheet(); res(true); };
+    if (S.settings.aiConsent && S.settings.aiConsentProvider === provider) return res(true);
+    sheet(`<h3>Use AI for ${esc(what)}?</h3><p>This sends the data needed for this feature (for example a meal photo or your recent sets) to ${providerLabel(provider)} through your Repwright server. Repwright does not store your photos on its server.</p><p class="small mute">You can turn this off in Settings.</p><div class="row"><button class="btn pri" id="cYes">Allow AI features</button><button class="btn" id="cNo">Not now</button></div>`);
+    $("#cYes").onclick = () => { S.settings.aiConsent = true; S.settings.aiConsentProvider = provider; saveState(); closeSheet(); res(true); };
     $("#cNo").onclick = () => { closeSheet(); res(false); };
   });
 }
 async function aiCall(body, what) {
   if (!SERVER.online) throw new Error("You're offline — AI features need a connection. Everything else works offline.");
-  if (!SERVER.ai) throw new Error("AI isn't set up on the server yet.");
-  if (!(await needConsent(what))) throw new Error("AI not allowed.");
-  const r = await fetch("/api/ai", {method:"POST", headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || ""}, body:JSON.stringify(body)});
+  const provider = SERVER.provider;
+  if (!SERVER.ai || !provider) throw new Error("AI isn't set up on the server yet.");
+  if (!(await needConsent(what, provider))) throw new Error("AI not allowed.");
+  const r = await fetch("/api/ai", {
+    method:"POST",
+    headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":provider},
+    body:JSON.stringify(body)
+  });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || "AI request failed (" + r.status + ")");
   return j;
@@ -679,11 +696,19 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
-  <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? "AI is set up" : "no API key yet"}. ${SERVER.passcode ? "This server requires a passcode." : ""}</p>${tg("aiConsent", "Allow AI features (sends only the data each feature needs to Anthropic)")}
-  ${SERVER.passcode ? `<label class="f">App passcode<input type="text" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
+  <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
+  ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Stored only on this device. Export regularly — clearing Safari data deletes it.</p><div class="row"><button class="btn" data-act="backup">Export backup</button><label class="btn" style="cursor:pointer">Restore backup<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => { const r = $("#restore"); if (r) r.onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); if (d.app !== "Repwright") throw new Error("Not a Repwright backup"); await restoreBackup(d); toast("Backup restored"); render(); } catch (er) { toast(er.message); } }; };
-async function restoreBackup(d) { S = Object.assign(S, d.state); for (const p of d.programs || []) { PROGS[p.id] = p; await saveProgram(p); } for (const s of d.sessions || []) if (!SESS.some(x => x.id === s.id)) { SESS.push(s); await saveSession(s); } SESS.sort((a, b) => b.start - a.start); for (const [k, v] of Object.entries(d.meals || {})) { FOOD[k] = v; await saveFood(k); } await saveState(); }
+async function restoreBackup(d) {
+  const {aiPass, aiConsent, aiConsentProvider} = S.settings;
+  S = Object.assign(S, d.state, {settings:{...SETTINGS0, ...d.state?.settings, aiPass, aiConsent, aiConsentProvider}});
+  for (const p of d.programs || []) { PROGS[p.id] = p; await saveProgram(p); }
+  for (const s of d.sessions || []) if (!SESS.some(x => x.id === s.id)) { SESS.push(s); await saveSession(s); }
+  SESS.sort((a, b) => b.start - a.start);
+  for (const [k, v] of Object.entries(d.meals || {})) { FOOD[k] = v; await saveFood(k); }
+  await saveState();
+}
 VIEWS.about = () => `<div class="stack"><h1>This release</h1>
   <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV/JSON/Strong export</li><li>Strong CSV & share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
   <div class="card"><h3>Beta (needs your API key on the server)</h3><ul class="small"><li>AI coach chat, meal photo/description estimates</li></ul></div>
@@ -773,7 +798,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   <div class="card grid2"><div class="kpi"><span class="v">${Math.round(tot.cal)}<span class="small mute"> / ${t.cal}</span></span><span class="l">Calories${t.est ? " (target is a placeholder — add age/height/weight in Profile)" : ""}</span><div class="bar"><i style="width:${Math.min(100, tot.cal / t.cal * 100)}%"></i></div></div><div class="kpi"><span class="v">${Math.round(tot.protein)}<span class="small mute"> / ${t.protein} g</span></span><span class="l">Protein</span><div class="bar"><i style="width:${Math.min(100, tot.protein / t.protein * 100)}%;background:var(--ok)"></i></div></div></div>
   <div class="card stack"><b>Add food</b><div class="row" style="flex-wrap:nowrap"><input type="text" id="mealText" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
   <div class="row"><label class="btn" style="cursor:pointer">${ic("camera",18)} Meal photo<input type="file" accept="image/*" id="mealPhoto" hidden></label><button class="btn" data-act="manualFood">Manual entry</button></div>
-  <p class="small mute" style="margin:0">Photo and description estimates use AI (opt-in): the photo is sent to Anthropic for this one estimate and isn't kept on the server. You review and edit before anything is saved. Manual entry always works offline.</p></div>
+  <p class="small mute" style="margin:0">Photo and description estimates use AI with your consent. The photo goes to ${providerLabel()} for this estimate and Repwright does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
   <div id="foodAI"></div>
   <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${Math.round(f.protein || 0)}P · ${Math.round(f.carbs || 0)}C · ${Math.round(f.fat || 0)}F · ${esc(f.src || "")}</span></span><span class="num" style="font-size:20px">${Math.round(f.cal || 0)}</span><button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
 VIEWS.fuel.after = () => { const f = $("#mealPhoto"); if (f) f.onchange = e => { const file = e.target.files[0]; e.target.value = ""; if (file) mealAI({photo:file}); }; };
@@ -1029,7 +1054,15 @@ document.addEventListener("click", async e => {
     case "calcBump": calc.target = Math.max(0, (+calc.target || 0) + +b.dataset.d); $("#calcBody").innerHTML = calcBody(); break;
     case "exportCsv": download(`repwright-sets-${ymd()}.csv`, exportSetsCsv(), "text/csv"); break;
     case "exportStrong": download(`repwright-strong-format-${ymd()}.csv`, exportStrongCsv(), "text/csv"); break;
-    case "backup": download(`repwright-backup-${ymd()}.json`, JSON.stringify({app:"Repwright", version:1, exported:new Date().toISOString(), state:S, programs:Object.values(PROGS), sessions:SESS, meals:FOOD}, null, 1), "application/json"); break;
+    case "backup": {
+      const settings = {...S.settings};
+      delete settings.aiPass;
+      delete settings.aiConsent;
+      delete settings.aiConsentProvider;
+      const backup = {app:"Repwright", version:1, exported:new Date().toISOString(), state:{...S, settings}, programs:Object.values(PROGS), sessions:SESS, meals:FOOD};
+      download(`repwright-backup-${ymd()}.json`, JSON.stringify(backup, null, 1), "application/json");
+      break;
+    }
     case "wipe": sheet(`<h3>Delete all Repwright data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
     case "wipeYes": await RWDB.wipe(); location.hash = "#today"; location.reload(); break;
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); sheet(`<h3>Workout as text</h3><textarea id="cpy" style="min-height:240px">${esc(sessionText(s))}</textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-act="copy" data-from="cpy">Copy</button><button class="btn" data-act="close">Close</button></div>`); break; }
@@ -1062,7 +1095,7 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("change", async e => {
   const t = e.target;
-  if (t.dataset.set) { S.settings[t.dataset.set] = t.checked; if (t.dataset.set === "notify" && t.checked && "Notification" in window) { const p = await Notification.requestPermission(); if (p !== "granted") { S.settings.notify = false; t.checked = false; toast("Notifications not allowed"); } } await saveState(); render(); }
+  if (t.dataset.set) { S.settings[t.dataset.set] = t.checked; if (t.dataset.set === "aiConsent") S.settings.aiConsentProvider = t.checked ? SERVER.provider : null; if (t.dataset.set === "notify" && t.checked && "Notification" in window) { const p = await Notification.requestPermission(); if (p !== "granted") { S.settings.notify = false; t.checked = false; toast("Notifications not allowed"); } } await saveState(); render(); }
   if (t.dataset.setv) { const k = t.dataset.setv; S.settings[k] = ["bar","restDefault"].includes(k) ? +t.value || 0 : t.value; await saveState(); render(); }
   if (t.dataset.travel) { S.equipProfiles = S.equipProfiles || {}; const cur = equipFor("travel"); S.equipProfiles.travel = t.checked ? [...new Set([...cur, t.dataset.travel])] : cur.filter(k => k !== t.dataset.travel); await saveState(); }
   if (t.dataset.plate) { const p = +t.dataset.plate; S.settings.plates = t.checked ? [...new Set([...S.settings.plates, p])].sort((a, b) => b - a) : S.settings.plates.filter(x => x !== p); await saveState(); }

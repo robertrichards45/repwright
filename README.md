@@ -18,14 +18,16 @@ The iPhone app wraps the web app and adds rest notifications on the lock screen,
 ## Server settings (Railway → service → Variables)
 | Variable | Purpose |
 |---|---|
-| `ANTHROPIC_API_KEY` | Turns on the AI coach, AI session adjustments and meal estimates. Never sent to the phone. |
+| `OPENAI_API_KEY` | Enables the AI coach, session adjustments and meal estimates with OpenAI. Takes precedence if both providers have keys. |
+| `OPENAI_MODEL` | Optional vision-capable model override. Defaults to `gpt-4.1-mini`. |
+| `ANTHROPIC_API_KEY` | Alternative provider for the same features. |
 | `APP_PASSCODE` | Required on AI requests so strangers can't use your key. Enter it once in Repwright → Settings → AI. |
 | `ANTHROPIC_MODEL` | Optional model override. |
 
 ## Data & privacy
 - Workouts, programs, notes, food logs and clips are stored **only on the device** (IndexedDB). Export backups from Progress or Settings.
 - Camera analysis runs on the phone (MediaPipe). Nothing is uploaded.
-- AI features are opt-in and send only what each feature needs.
+- AI features are opt-in per provider and send only what each feature needs. API keys stay on the server.
 
 ## Tests
 - `npm test` — squat analysis (rep counting, cues, reframing, front view, partial reps)

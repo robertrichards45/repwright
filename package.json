@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/squat.test.mjs"
+    "test": "node test/squat.test.mjs && node --test test/ai-provider.test.cjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.14"
