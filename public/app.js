@@ -19,13 +19,24 @@ const firstNum = s => { const m = String(s ?? "").match(/\d+(\.\d+)?/); return m
 
 /* ================= exercise library ================= */
 const EX = RW.EX_RAW.map(([n, m, s, e, p, r, f]) => ({id:slug(n), n, m, s, e, p, r, f:f || ""}));
+const knownNames = new Set(EX.map(x => slug(x.n)));
+const refMuscles = {abdominals:"core", quadriceps:"quads", lats:"lats", "middle back":"upper back", "lower back":"lower back", shoulders:"shoulders"};
+for (const [sourceId,n,primary,secondary,equipment,level,category,instructions] of window.RW_EXERCISE_REFERENCE || []) {
+  const key = slug(n);
+  if (!key || knownNames.has(key)) continue;
+  knownNames.add(key);
+  const muscle = name => refMuscles[name] || name;
+  EX.push({id:"ref-"+slug(sourceId), n, m:muscle(primary[0] || "other"), s:secondary.map(muscle).join(", "),
+    e:"", p:category === "stretching" ? "mobility" : category === "cardio" ? "cardio" : "", r:null, f:"",
+    reference:true, equipment, level, instructions});
+}
 const EXI = new Map(EX.map(x => [x.id, x]));
 const EXN = new Map(EX.map(x => [x.n.toLowerCase(), x]));
 function registerEx(x) { if (!EXI.has(x.id)) { EX.push(x); EXI.set(x.id, x); EXN.set(x.n.toLowerCase(), x); } }
 const byName = n => EXN.get(String(n).toLowerCase());
 const exOf = (idOrName) => EXI.get(idOrName) || byName(idOrName) || {id:slug(idOrName), n:String(idOrName), m:"", s:"", e:"", p:"", r:null, f:"", custom:true};
 const hasEquip = (expr, eq) => !expr || expr.split("|").some(alt => alt.split("+").every(k => k === "bw" || eq.includes(k)));
-const difficulty = x => /olympic|plyo/.test(x.p) ? "advanced" : (/bb|tb/.test(x.e) && x.r >= 2) ? "intermediate" : "beginner";
+const difficulty = x => x.reference ? (x.level === "expert" ? "advanced" : x.level || "beginner") : /olympic|plyo/.test(x.p) ? "advanced" : (/bb|tb/.test(x.e) && x.r >= 2) ? "intermediate" : "beginner";
 const guideOf = x => RW.GUIDES[x.n] || null;
 const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.p === "core" && /plank|hold|carry/i.test(x.n)) ? "time" : "strength";
 
@@ -186,13 +197,14 @@ function riskFor(x, prof = trainingProfile()) {
   return r;
 }
 function allowed(x, prof = trainingProfile(), strict = true) {
+  if (x.reference) return false;
   if (!hasEquip(x.e, prof.equipment || [])) return false;
   if (prof.noBodyweight && /B/.test(x.f) && !["cardio","mobility"].includes(x.p)) return false;
   if (String(prof.avoid || "").toLowerCase().split(",").some(term => term.trim() && x.n.toLowerCase().includes(term.trim()))) return false;
   const r = riskFor(x, prof); return strict ? r === "ok" : r !== "bad";
 }
 // Tags describe the user's own avoidance rules, never a safety guarantee.
-const riskTag = x => { if (x.r == null) return ""; const r = riskFor(x); return r === "ok" ? `<span class="tag ok">Fits your rules</span>` : r === "warn" ? `<span class="tag warn">Caution</span>` : `<span class="tag bad">Excluded</span>`; };
+const riskTag = x => { if (x.reference) return '<span class="tag">Reference</span>'; if (x.r == null) return ""; const r = riskFor(x); return r === "ok" ? `<span class="tag ok">Fits your rules</span>` : r === "warn" ? `<span class="tag warn">Caution</span>` : `<span class="tag bad">Excluded</span>`; };
 const fmtW = (w, u) => { if (w === "" || w == null) return ""; const cur = S.settings.units; const v = u && u !== cur ? (cur === "kg" ? w * KG : w / KG) : +w; return String(rnd(v, cur === "kg" ? 0.5 : 0.5)).replace(/\.0$/, ""); };
 const toLb = (w, u) => u === "kg" ? w / KG : +w;
 function lineChart(el, pts, {color = "var(--acc)", yLabel = ""} = {}) {
@@ -344,6 +356,15 @@ function makeExercise(item) {
 async function startDay(wk, dow) {
   const p = prog(); const d = dayFor(p, wk, dow); if (!d) return;
   ACTIVE = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:(d.items.find(i => i.kind === "warmup") || {}).note || "", swaps:[]};
+  const recentTargets = S.voiceAdapt ? S.voiceRepPreferences?.[p.id] : null;
+  for (const exercise of ACTIVE.exercises) {
+    const hint = recentTargets?.[exercise.exId];
+    const range = String(exercise.target?.reps || "").match(/^\s*(\d+)\s*[-–]\s*(\d+)\s*$/);
+    if (exercise.kind !== "strength" || !hint || !range || Date.now() - hint.at > 21 * 86400000 ||
+        !Number.isInteger(hint.reps) || hint.reps < Number(range[1]) || hint.reps > Number(range[2])) continue;
+    for (const set of exercise.sets) set.r = String(hint.reps);
+    (ACTIVE.adjustLog ||= []).push({title:`${exercise.name}: ${hint.reps} reps from recent coach feedback`});
+  }
   await saveActive(); native({type:"keepAwake", on:true}); go("train");
 }
 async function startBlank(from) {
@@ -366,6 +387,7 @@ VIEWS.train = () => {
   <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2><span class="small mute num" id="elapsed">${fmtDur(Date.now() - A.start)}</span></div>
   <div class="row"><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
+  <div class="row"><button class="btn sm" data-premium="voiceCoach">Hands-free coach</button><button class="btn sm" data-premium="music">Workout music</button></div>
   ${A.warmupNote ? `<details class="card"><summary><b>Warm-up</b> <span class="small mute">· 10 min</span></summary><p class="small" style="margin:8px 0 0">${esc(A.warmupNote)}</p></details>` : ""}
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
   <button class="btn block" data-act="addEx">${ic("plus",18)} Add exercise</button>
@@ -423,11 +445,11 @@ function startRest(e) {
   const sec = e.target && e.target.rest ? e.target.rest : S.settings.restDefault; if (!sec) return;
   restEnd = Date.now() + sec * 1000; restFor = e.name; ACTIVE.restEnd = restEnd; ACTIVE.restFor = restFor; native({type:"restStart", seconds:sec, title:nextOpenSet() ? nextOpenSet().e.name : e.name});
 }
-async function completeSet(ei, si) {
+async function completeSet(ei, si, {usePlaceholders = true} = {}) {
   const e = ACTIVE.exercises[ei], z = e.sets[si]; const before = JSON.stringify(z);
   if (!z.done) {
     const row = $(`#ex-${e.uid} tbody tr:nth-child(${si + 1})`);
-    if (row) { row.querySelectorAll("input[data-in]").forEach(inp => { if (!inp.value && inp.placeholder) z[inp.dataset.in] = inp.dataset.in === "w" ? inp.placeholder : inp.placeholder; }); }
+    if (row && usePlaceholders) { row.querySelectorAll("input[data-in]").forEach(inp => { if (!inp.value && inp.placeholder) z[inp.dataset.in] = inp.placeholder; }); }
     if (e.kind === "strength" && z.w !== "" && z.u !== S.settings.units) z.u = S.settings.units;
     z.done = true; z.at = Date.now(); haptic("light"); startRest(e);
   } else { z.done = false; delete z.at; }
@@ -622,7 +644,7 @@ let libQ = "", libM = "all", libP = "all", libD = "all", libSafe = true, libFav 
 const PATTERNS = {squat:"Squat",legpress:"Leg press",lunge:"Lunge / single-leg",hinge:"Hinge",glute:"Glutes / hips",hamcurl:"Hamstring curl",legext:"Leg extension",calf:"Calves",hpush:"Horizontal press",ipush:"Incline press",vpush:"Overhead press",fly:"Chest fly",latraise:"Raises",reardelt:"Rear delt / cuff",shrug:"Shrug",hpull:"Row",vpull:"Vertical pull",biceps:"Biceps",triceps:"Triceps",forearm:"Grip / forearm",carry:"Carry / sled",core:"Core (bracing)",flexion:"Core (flexion)",cardio:"Conditioning",plyo:"Jumps / power",olympic:"Olympic lifts",mobility:"Mobility"};
 VIEWS.library = () => {
   const full = EX.filter(x => guideOf(x)).length;
-  return `<div class="stack"><div><h1>Exercise library</h1><p class="mute" style="margin:4px 0 0">${EX.length} exercises · ${full} with complete written guides (setup, cues, mistakes, substitutions) · others have movement-pattern cues · 0 with demo video yet.</p></div>
+  return `<div class="stack"><div><h1>Exercise library</h1><p class="mute" style="margin:4px 0 0">${EX.length} exercises · ${full} complete Repwright guides · ${EX.filter(x=>x.reference).length} additional reference entries. Reference entries include written instructions and are available for manual logging.</p></div>
   <input type="search" id="libQ" placeholder="Search names, aliases (RDL, OHP), muscles" value="${esc(libQ)}" autocomplete="off">
   <div class="grid3"><select id="libM" aria-label="Muscle"><option value="all">All muscles</option>${RW.MUSCLES.map(m => `<option ${m === libM ? "selected" : ""}>${m}</option>`).join("")}</select>
   <select id="libP" aria-label="Movement pattern"><option value="all">All patterns</option>${Object.entries(PATTERNS).map(([k, l]) => `<option value="${k}" ${k === libP ? "selected" : ""}>${l}</option>`).join("")}</select>
@@ -651,7 +673,7 @@ function exDetail(id) {
   sheet(`<div class="stack"><div><div class="row">${riskTag(x)}${x.m ? `<span class="tag">${esc(x.m)}</span>` : ""}<span class="tag">${difficulty(x)}</span>${g ? `<span class="tag ok">Full guide</span>` : `<span class="tag">Basic guide</span>`}</div><h2 style="margin-top:8px">${esc(x.n)}</h2>${x.s ? `<p class="mute small" style="margin:4px 0 0">Also works: ${esc(x.s)}</p>` : ""}</div>
   ${why ? `<p class="small" style="margin:0">${esc(why)}</p>` : ""}
   ${x.e ? `<p class="small mute" style="margin:0">Equipment: ${esc(x.e.split("|").map(a => a.split("+").map(k => RW.EQUIP[k] || k).join(" + ")).join("  or  "))}</p>` : ""}
-  <p class="small mute" style="margin:0">No demo video yet — written guide below.</p>
+  ${x.reference ? `<p class="small mute">Equipment: ${esc(x.equipment || "see instructions")}. This entry has no reviewed limitation tags. <a href="https://github.com/yuhonas/free-exercise-db" rel="noreferrer">Free Exercise DB</a></p><h3>Reference instructions</h3><ol>${x.instructions.map(step => `<li>${esc(step)}</li>`).join("")}</ol>` : '<p class="small mute" style="margin:0">No demo video yet — written guide below.</p>'}
   ${g ? `<div><h3>Setup</h3><ol>${g.setup.map(c => `<li>${esc(c)}</li>`).join("")}</ol></div>` : ""}
   ${cues.length ? `<div><h3>${g ? "Execution" : "Key cues"}</h3><ul>${cues.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
   ${g ? `<div><h3>Common mistakes</h3><ul>${g.mistakes.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
@@ -1123,7 +1145,7 @@ RWPremium.install({
   VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
   prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, saveState, saveProgram, saveFood, activateProgram,
-  state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate})
+  completeSet, saveActive, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
 
 /* ================= boot ================= */

@@ -49,4 +49,8 @@ The routine builder accepts a specific outcome and preferred exercises. AI previ
 
 Workout Music plays audio files selected from the device. It also opens Spotify or Apple Music, where the user can choose what plays. The iPhone wrapper supports these links in version 1.2 and later.
 
+Hands-free Coach confirms each strength set before logging it. Spoken encouragement and feedback-based rep adjustment are separate options. “Too easy” and “too hard” adjust only unfilled working sets within the programmed rep range. Recent feedback can prefill the next session in the same program, within that session’s rep range. Voice input depends on the browser or device speech service. Typed commands are available when that service is unavailable. AI-generated encouragement offers Calm, Motivational, Intense, and Gym Bro styles.
+
+The exercise library imports written reference entries from [Free Exercise DB](https://github.com/yuhonas/free-exercise-db), pinned to the source revision in `tools/import-exercise-library.mjs`. These entries support manual logging. Automatic programs and substitutions use Repwright’s reviewed catalog.
+
 The original handoff also calls for actionable lock-screen controls, additional exercise demos and camera movements, and a hands-free progress-photo countdown. Current integrations are Strong file import and export, Lose It! CSV import, and calendar file export. Direct Alice, Strong and Lose It! sync remain open.
