@@ -63,3 +63,15 @@ test("Anthropic remains compatible when configured by itself", async () => {
   });
   assert.equal(reply, "Start with one movement.");
 });
+
+test("OpenAI screenshot crops request high-detail vision", async () => {
+  const provider = selectProvider({OPENAI_API_KEY:"fixture"});
+  const messages = [{role:"user", content:[
+    {type:"image", detail:"high", source:{media_type:"image/jpeg", data:"abc="}},
+    {type:"text", text:"Read the visible set rows."}
+  ]}];
+  await requestCompletion(provider, {system:"Transcribe workout", messages, maxTokens:4500, json:true}, async (_, req) => {
+    assert.equal(JSON.parse(req.body).input[0].content[0].detail,"high");
+    return Response.json(result);
+  });
+});

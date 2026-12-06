@@ -89,7 +89,9 @@ async function aiTask(b) {
       if (b.images && !Array.isArray(b.images)) throw new ProviderError("Invalid photo input.", 400);
       for (const img of (b.images || []).slice(0, 8)) {
         if (typeof img !== "string" || !/^[a-z\d+/]+={0,2}$/i.test(img)) throw new ProviderError("Invalid photo input.", 400);
-        content.push({type:"image", source:{type:"base64", media_type:"image/jpeg", data:img}});
+        const image = {type:"image", source:{type:"base64", media_type:"image/jpeg", data:img}};
+        if (PROVIDER.name === "openai" && b.imageDetail === "high") image.detail = "high";
+        content.push(image);
       }
       content.push({type:"text", text:String(b.prompt).slice(0, 60000) + "\n\nReturn ONLY the JSON object, no other text."});
       const t = await requestCompletion(PROVIDER, {

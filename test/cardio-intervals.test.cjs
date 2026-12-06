@@ -3,8 +3,9 @@ const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
 const RWGuided = require('../public/guided-coach');
+const RWWorkoutScreenshot = require('../public/workout-screenshot');
 
-function logger({fetch} = {}) {
+function logger({fetch, tiles = 3} = {}) {
   let now = 1_000_000;
   const saved = new Map();
   const nodes = new Map();
@@ -13,7 +14,8 @@ function logger({fetch} = {}) {
   let sheet;
   const context = vm.createContext({
     Date: class extends Date { static now() { return now; } },
-    window:{addEventListener() {}, scrollTo() {}},
+    window:{addEventListener() {}, scrollTo() {}, RWWorkoutScreenshot:{...RWWorkoutScreenshot,
+      crops:async () => Array.from({length:tiles}, (_,i) => ({section:i+1, encoded:'AA=='}))}},
     document:{
       hidden:false, addEventListener:(event, fn) => clickHandlers.set(event, fn),
       querySelectorAll:() => [],
@@ -27,7 +29,6 @@ function logger({fetch} = {}) {
       },
     },
     setTimeout() {}, clearTimeout() {}, fetch, AbortSignal, RWGuided,
-    FileReader:class {readAsDataURL() {this.result='data:image/jpeg;base64,AA==';this.onload();}},
     location:{hash:'#train'}, navigator:{onLine:true},
     RW:{EX_RAW:[], ROBERT_PROFILE:{}, GUIDES:{}},
     RWDB:{
@@ -43,7 +44,8 @@ function logger({fetch} = {}) {
   });
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
   vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, workoutReviewData, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance,
-  screenshot(file) { shrink = async () => file; return readWorkoutScreenshot(file); },
+  screenshot(file) { return readWorkoutScreenshot(file); },
+  remember(sessions) { SESS = sessions; },
   schedule(plan, sessions, startDate) { PROGS = {[plan.id]:plan}; S.activeProgramId = plan.id; S.startDate = startDate; SESS = sessions; },
   shareData(plan, session) { PROGS = { [plan.id]:plan }; S.activeProgramId = plan.id; SESS = [session]; },
   heartRate(bpm, si = 0) { ACTIVE.exercises[0].sets[si].hr = bpm; },
@@ -367,26 +369,75 @@ test('cardio shares name the exercise and label cumulative readings without summ
   assert.match(app.sessionText(session),/Distance for this effort 0\.3 mi/);
 });
 
-test('one uploaded screenshot can return three workouts and flags the unknown date for review', async () => {
-  let request;
+test('a tall screenshot scans the entire height at readable scale with overlap', () => {
+  const width = 1200, height = 5400;
+  const tiles = RWWorkoutScreenshot.regions(width,height);
+  assert.equal(tiles[0].y,0);
+  assert.equal(tiles.at(-1).y + tiles.at(-1).height,height);
+  assert.ok(tiles.length > 3);
+  for (let i = 1; i < tiles.length; i++) {
+    assert.ok(tiles[i].y < tiles[i-1].y + tiles[i-1].height);
+    assert.ok(tiles[i].y > tiles[i-1].y);
+  }
+});
+
+test('one uploaded screenshot merges repeating rows and reads three workouts from top to bottom', async () => {
+  let request, calls = 0;
+  const requests = [];
+  const ride = {name:'Ride',date:'2026-12-01',durationSeconds:540,exercises:[{
+    name:'Spin bike',kind:'cardio',distanceMode:'cumulative',sets:[{label:'1',min:1.5,dist:'0.3 mi',hr:143,interval:{work:30,recovery:60}}]}]};
   const app = logger({fetch:async (_url, options)=>{
+    calls++;
     request = JSON.parse(options.body);
-    return {ok:true,json:async()=>({json:{workouts:[
-      {name:'Ride',date:'2026-12-01',exercises:[{name:'Spin bike',kind:'cardio',distanceMode:'cumulative',
-        sets:[{min:1.5,dist:'0.3 mi',hr:143,interval:{work:30,recovery:60}}]}]},
-      {name:'Upper body',date:'2026-12-03',exercises:[{name:'Bench Press',sets:[{w:185,r:6,u:'lb'}]}]},
-      {name:'Elliptical',date:null,dateLabel:'Saturday, Dec 5',durationSeconds:960,exercises:[{name:'Elliptical',kind:'cardio',sets:[{min:16}]}]},
+    requests.push(request);
+    if (request.images.length === 3) return {ok:true,json:async()=>({json:{sections:[
+      {section:1,workouts:[ride]},
+      {section:2,workouts:[
+        {continuesPrevious:true,exercises:[{name:'Spin bike',sets:[{label:'1',hr:143},{label:'2',min:1.5,dist:'0.6 mi',hr:149}]}]},
+        {name:'Upper body',date:'2026-12-03',exercises:[{name:'Bench Press',completedSetCount:2,sets:[{label:'1',w:185,r:6,u:'lb'}]}]},
+      ]},
     ]}})};
+    return {ok:true,json:async()=>({json:{sections:[{section:3,workouts:[
+      {name:'Elliptical',date:null,dateLabel:'Saturday, Dec 5',durationSeconds:960,exercises:[{name:'Elliptical',kind:'cardio',sets:[{min:16}]}]},
+    ]}]}})};
   }});
   app.ai();
-  const drafts = await app.screenshot({name:'strong.png'});
+  const file = new Blob(['sample long screenshot']);
+  const scan = await app.screenshot(file);
+  const drafts = scan.workouts;
   assert.deepEqual(Array.from(drafts,d=>d.date),['2026-12-01','2026-12-03','']);
   assert.equal(drafts[2].dateLabel,'Saturday, Dec 5');
   assert.equal(drafts[0].exercises[0].sets[0].hr,143);
+  assert.equal(drafts[0].exercises[0].sets.length,2);
+  assert.equal(drafts[0].exercises[0].sets[1].hr,149);
+  assert.equal(drafts[1].exercises[0].sets.length,2);
+  assert.equal(drafts[1].exercises[0].sets[1].w,'');
   assert.equal(drafts[1].exercises[0].sets[0].w,185);
   assert.throws(()=>app.buildPastSession(drafts[2]),/Choose the actual workout date/);
   drafts[2].date='2026-12-05';
-  assert.equal(app.buildPastSession(drafts[2]).exercises[0].sets[0].min,16);
+  const sessions = drafts.map(app.buildPastSession);
+  assert.equal(sessions[2].exercises[0].sets[0].min,16);
   assert.equal(request.images[0],'AA==');
-  assert.match(request.system,/separate dates/);
+  assert.equal(requests[0].imageDetail,'high');
+  assert.equal(calls,2);
+  assert.match(request.prompt,/section.*3/);
+  app.remember([sessions[0]]);
+  const partial = await app.screenshot(new Blob(['sample long screenshot']));
+  assert.equal(partial.alreadySaved,1);
+  assert.equal(partial.workouts[0].include,false);
+  assert.equal(partial.workouts[1].include,true);
+  assert.equal(app.samePastWorkout(sessions[0],app.buildPastSession(partial.workouts[0])),true);
+  app.remember(sessions);
+  const duplicate = await app.screenshot(new Blob(['sample long screenshot']));
+  assert.equal(duplicate.alreadySaved,3);
+  assert.equal(duplicate.workouts.length,0);
+  assert.equal(calls,4);
+});
+
+test('a missed screenshot section stays marked after a retry', async () => {
+  const tiles = Array.from({length:3}, (_,i) => ({section:i+1}));
+  const request = async (batch) => ({sections:batch.filter(t=>t.section !== 2).map(t=>({section:t.section,workouts:[]}))});
+  const scan = await RWWorkoutScreenshot.extract(tiles, request);
+  assert.deepEqual(scan.unreadable,[2]);
+  assert.equal(scan.total,3);
 });

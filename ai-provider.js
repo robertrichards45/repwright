@@ -34,7 +34,7 @@ function openAIInput(messages) {
     content: typeof content === "string" ? content : content.map(part => {
       if (part.type === "image") {
         const {media_type, data} = part.source;
-        return {type:"input_image", image_url:`data:${media_type};base64,${data}`, detail:"auto"};
+        return {type:"input_image", image_url:`data:${media_type};base64,${data}`, detail:part.detail === "high" ? "high" : "auto"};
       }
       return {type:"input_text", text:part.text};
     })
