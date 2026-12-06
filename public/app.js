@@ -830,6 +830,12 @@ function startIntervals(exercise) {
   void saveActive();
   render();
 }
+function logInterval(set, work, recovery, end) {
+  set.done = true;
+  set.at = end;
+  set.min = ((work + recovery) / 60).toFixed(2);
+  set.interval = {work, recovery};
+}
 function tickIntervals(now, stop = false) {
   const workout = ACTIVE;
   const timer = workout?.interval;
@@ -843,7 +849,13 @@ function tickIntervals(now, stop = false) {
       changed = true;
       break;
     }
-    if (now < timer.end) break;
+    if (now < timer.end) {
+      if (stop && timer.phase === "recovery") {
+        const recovery = Math.max(0, timer.recovery - Math.ceil((timer.end - now) / 1000));
+        logInterval(set, timer.work, recovery, now);
+      }
+      break;
+    }
     changed = true;
     if (timer.phase === "work") {
       timer.phase = "recovery";
@@ -852,10 +864,7 @@ function tickIntervals(now, stop = false) {
       continue;
     }
     recoverySet = null;
-    set.done = true;
-    set.at = timer.end;
-    set.min = ((timer.work + timer.recovery) / 60).toFixed(2);
-    set.interval = {work:timer.work, recovery:timer.recovery};
+    logInterval(set, timer.work, timer.recovery, timer.end);
     timer.index++;
     if (timer.index === timer.sets.length) delete workout.interval;
     else {
@@ -951,7 +960,11 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false} = {}
     }
     if (e.kind === "strength" && z.w !== "" && z.u !== S.settings.units) z.u = S.settings.units;
     z.done = true; z.at = Date.now(); haptic("light"); startRest(e);
-  } else { z.done = false; delete z.at; }
+  } else {
+    z.done = false;
+    delete z.at;
+    if (e.kind === "cardio") z.excludeFromWorkout = true;
+  }
   if (strict) {
     try { await RWDB.put("kv", "active", ACTIVE); }
     catch (error) {
@@ -966,7 +979,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false} = {}
   } else await saveActive();
   render();
   if (z.done) guide.afterSet(z, e);
-  toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked", async () => { Object.assign(z, JSON.parse(before)); if (!z.done) { restEnd = 0; } await saveActive(); render(); });
+  toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked", async () => { Object.assign(z, JSON.parse(before)); if (!z.done) { restEnd = 0; if (e.kind === "cardio") z.excludeFromWorkout = true; } await saveActive(); render(); });
 }
 function warmupSets(work, unit) {
   const bar = unit === "kg" ? rnd(S.settings.bar * KG, 0.5) : S.settings.bar; const step = smallestStep(unit);
@@ -1112,10 +1125,15 @@ function resumeWorkoutReviews() {
   if (!canReviewWorkout()) return;
   for (const session of SESS) if (session.coachReview?.status === "pending" && session.coachReview.provider === SERVER.provider) void reviewWorkout(session);
 }
+function recordedSet(exercise, set) {
+  return set.done || (exercise.kind === "cardio" && !set.excludeFromWorkout &&
+    (Number(set.min) > 0 || Number(set.hr) > 0 || parseFloat(set.dist) > 0));
+}
 let finishingWorkout = false;
 async function finishWorkout() {
   const A = ACTIVE, end = Date.now();
-  const kept = A.exercises.map(e => ({...e, sets:e.sets.filter(z => z.done)})).filter(e => e.sets.length || e.skipped);
+  const kept = A.exercises.map(e => ({...e, sets:e.sets.filter(z => recordedSet(e, z))
+    .map(z => z.done ? z : {...z, done:true})})).filter(e => e.sets.length || e.skipped);
   const prs = []; let vol = 0, sets = 0;
   for (const e of kept) {
     if (e.kind !== "strength") { sets += e.sets.filter(z => z.t !== "w").length; continue; }
@@ -1291,25 +1309,64 @@ VIEWS.verdict = () => {
 function csvEsc(c) { return /[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : c; }
 function exportSetsCsv() { const rows = [["date","time","workout","exercise","exercise_id","set","type","weight","unit","reps","rpe","minutes","distance","notes","average_heart_rate_bpm"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); s.exercises.forEach(e => { const labs = setLabelSeq(e); e.sets.forEach((z, i) => rows.push([ymd(d), `${pad(d.getHours())}:${pad(d.getMinutes())}`, s.name, e.name, e.exId, labs[i], z.t === "w" ? "warmup" : z.t === "d" ? "drop" : "working", z.w, z.u || "", z.r, z.rpe || "", z.min || "", z.dist || "", e.skipped ? "skipped:" + e.skipped : "", z.hr || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
 function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { let n = 0; e.sets.forEach(z => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(++n), z.w ? (z.u === "kg" ? +z.w : +z.w) : 0, parseInt(z.r) || 0, z.dist || 0, z.min ? +z.min * 60 : 0, "", "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
+function planItemText(item) {
+  const target = [item.sets, item.reps].map(value => String(value ?? "")
+    .replace(/(?:\s+(?:at|with)\s+|\s*@\s*)?\b\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:lbs?|pounds?|kg|kilograms?)\b/gi, "")
+    .trim()).filter(Boolean).join(" × ");
+  return [target, item.rest > 0 ? `Rest ${runClock(Number(item.rest))}` : "", item.group ? `Superset ${item.group}` : ""]
+    .filter(Boolean).join(" · ");
+}
+function plannedDays(block) {
+  return [...block.days].sort((a, b) => (a.dow + 6) % 7 - (b.dow + 6) % 7);
+}
 function planText(plan) {
   const lines = [plan.name, `${plan.weeksTotal} weeks`];
   for (const block of plan.blocks) {
     lines.push("", `${block.name} · Weeks ${block.weeks.join(", ")}`);
-    for (const day of [...block.days].sort((a, b) => (a.dow + 6) % 7 - (b.dow + 6) % 7)) {
+    for (const day of plannedDays(block)) {
       lines.push(`${DOWL[day.dow]} · ${day.name}`);
       for (const item of day.items) {
-        if (item.kind === "warmup") continue;
-        lines.push(`• ${item.ex} — ${item.sets} × ${item.reps}${item.load ? " · " + item.load : ""}${item.rest ? " · rest " + item.rest + "s" : ""}`);
+        const target = planItemText(item);
+        lines.push(`• ${item.ex}${target ? " — " + target : ""}`);
       }
     }
   }
   return lines.join("\n");
 }
-function sessionText(s) { const d = new Date(s.start); return `${s.name}\n${d.toLocaleDateString(undefined, {weekday:"long", year:"numeric", month:"long", day:"numeric"})} at ${pad(d.getHours())}:${pad(d.getMinutes())}\n\n` + s.exercises.filter(e => !e.skipped).map(e => { let n = 0, k = 0; return e.name + "\n" + e.sets.filter(z => z.done).map(z => e.kind === "cardio"
-  ? `Set ${++n}: ${[z.min && z.min + " min", z.dist && z.dist].filter(Boolean).join(" · ") || "completed"}`
-  : e.kind === "time" || e.kind === "carry"
-    ? `Set ${++n}: ${z.r || "completed"}${z.w ? " · " + fmtW(z.w, z.u) + " " + S.settings.units : ""}`
-    : z.t === "w" ? `W${++k}: ${fmtW(z.w, z.u)} ${S.settings.units} × ${z.r} [Warm-up]` : `Set ${++n}: ${z.w !== "" ? fmtW(z.w, z.u) + " " + S.settings.units + " × " : ""}${z.r}${z.w === "" ? " reps" : ""}`).join("\n"); }).join("\n\n"); }
+function cardioShareDetails(set) {
+  const interval = set.interval;
+  const timedInterval = Number.isFinite(interval?.work) && interval.work > 0 && Number.isFinite(interval.recovery);
+  const seconds = timedInterval ? interval.work + interval.recovery : Math.round(Number(set.min) * 60);
+  const time = seconds > 0 ? `${runClock(seconds)} total` : "";
+  const phases = timedInterval ? `${runClock(interval.work)} hard + ${runClock(interval.recovery)} recovery` : "";
+  return [phases, time, set.dist ? `Distance ${set.dist}` : "", Number(set.hr) > 0 ? `${set.hr} bpm avg` : ""].filter(Boolean);
+}
+function sharedSetLines(exercise) {
+  let working = 0, warmup = 0, drop = 0;
+  return exercise.sets.filter(set => recordedSet(exercise, set)).map(set => {
+    const label = set.t === "w" ? `W${++warmup}` : set.t === "d" ? `D${++drop}` : `Set ${++working}`;
+    const weight = set.w != null && set.w !== "" ? `${set.w} ${set.u || S.settings.units}` : "";
+    const movement = exercise.kind === "strength"
+      ? [weight, set.r].filter(value => value != null && value !== "").join(" × ") + (!weight && set.r ? " reps" : "")
+      : [set.r, weight].filter(Boolean).join(" · ");
+    const details = exercise.kind === "cardio" ? cardioShareDetails(set) : [movement];
+    if (set.rpe) details.push(`RPE ${set.rpe}`);
+    if (set.t === "w") details.push("Warm-up");
+    if (set.t === "d") details.push("Drop set");
+    return `${label}: ${details.filter(Boolean).join(" · ") || "Completed"}`;
+  });
+}
+function sessionText(s) {
+  const d = new Date(s.start);
+  const date = `${d.toLocaleDateString(undefined, {weekday:"long", year:"numeric", month:"long", day:"numeric"})} at ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const headings = [s.name, date];
+  if (s.end > s.start) headings.push(`Workout time ${workoutDuration(s.end - s.start)}`);
+  const exercises = s.exercises.map(e => {
+    const lines = sharedSetLines(e);
+    return lines.length ? [e.name, ...lines].join("\n") : "";
+  }).filter(Boolean);
+  return [headings.join("\n"), ...exercises].join("\n\n");
+}
 function shareTextSheet(title, text, date = null) {
   const dialog = sheet(`<h3>${esc(title)}</h3>
     ${date ? `<label class="f">Workout date<input type="date" id="shareDayDate" value="${esc(date)}" max="${ymd()}"></label>` : ""}
@@ -1865,19 +1922,25 @@ VIEWS.pause = () => {
 /* ---- trainer handoff ---- */
 VIEWS.share = () => { const t = new Date(); const f = new Date(t); f.setDate(f.getDate() - 28);
   return `<div class="stack"><h1>Share with a trainer</h1><p class="mute">Creates a read-only page (one file) you can send by email or text. They can view it in any browser but can't change anything.</p>
-  <div class="card stack"><label class="switch"><input type="checkbox" id="shProg" checked> Include my current program</label><label class="switch"><input type="checkbox" id="shLogs" checked> Include training logs</label>
+  <div class="card stack"><label class="switch"><input type="checkbox" id="shProg" checked> Include my current program</label><label class="switch"><input type="checkbox" id="shLogs"> Include completed workouts (weights, cardio, and heart rate)</label>
   <div class="grid2"><label class="f">From<input type="date" id="shFrom" value="${ymd(f)}"></label><label class="f">To<input type="date" id="shTo" value="${ymd(t)}"></label></div>
-  <label class="switch"><input type="checkbox" id="shNotes"> Include my exercise notes</label><label class="switch"><input type="checkbox" id="shLimits" checked> Include my avoidance rules (so they don't suggest excluded lifts)</label>
+  <label class="switch"><input type="checkbox" id="shNotes"> Include my exercise notes</label><label class="switch"><input type="checkbox" id="shLimits"> Include my avoidance rules (so they don't suggest excluded lifts)</label>
   <p class="small mute" style="margin:0">Never included: meal logs, body measurements, camera clips, photos, your name or other personal details.</p>
   <button class="btn pri" data-act="shareMake">Create share file</button></div></div>`; };
 function shareHtml(o) {
   const p = prog(); const from = parseYmd(o.from).getTime(), to = parseYmd(o.to).getTime() + 864e5;
   const logs = o.logs ? SESS.filter(s => s.start >= from && s.start < to).slice().reverse() : [];
-  const progHtml = o.prog && p ? `<h2>Program: ${esc(p.name)}</h2><p>${esc(p.desc || "")}</p>${p.blocks.map(b => `<h3>${esc(b.name)}</h3>${b.days.map(d => `<h4>${DOWL[d.dow]} · ${esc(d.name)}</h4><table>${d.items.filter(i => i.kind !== "warmup").map(i => `<tr><td>${esc(i.ex)}</td><td>${esc(i.sets)} × ${esc(i.reps)}</td><td>${esc(i.load || "")}</td><td>${i.rest ? Math.round(i.rest / 60 * 10) / 10 + " min rest" : ""}</td></tr>`).join("")}</table>`).join("")}`).join("")}` : "";
-  const logHtml = logs.length ? `<h2>Training log (${esc(fmtDate(from))} – ${esc(fmtDate(to - 864e5))})</h2>${logs.map(s => `<h4>${esc(fmtDate(s.start))} · ${esc(s.name)}</h4><table>${s.exercises.map(e => `<tr><td>${esc(e.name)}${e.skipped ? ` (${e.skipped === "pain" ? "stopped: pain" : "skipped"})` : ""}</td><td>${e.sets.map(z => `${z.t === "w" ? "W " : ""}${e.kind === "cardio" ? `${z.min || ""} min ${z.dist || ""}` : `${z.w !== "" ? fmtW(z.w, z.u) + " " + S.settings.units + " × " : ""}${z.r}`}${z.rpe ? " @RPE " + z.rpe : ""}`).join(", ")}</td></tr>`).join("")}</table>`).join("")}` : (o.logs ? "<p>No sessions in this range.</p>" : "");
+  const progHtml = o.prog && p ? `<h2>Program: ${esc(p.name)}</h2>${p.blocks.map(b => `<h3>${esc(b.name)}</h3>${plannedDays(b).map(d =>
+    `<h4>${DOWL[d.dow]} · ${esc(d.name)}</h4><table>${d.items.map(item => `<tr><td>${esc(item.ex)}</td><td>${esc(planItemText(item))}</td></tr>`).join("")}</table>`).join("")}`).join("")}` : "";
+  const logHtml = logs.length ? `<h2>Training log (${esc(fmtDate(from))} – ${esc(fmtDate(to - 864e5))})</h2>${logs.map(s =>
+    `<h4>${esc(fmtDate(s.start))} · ${esc(s.name)}${s.end > s.start ? ` · ${workoutDuration(s.end - s.start)} total` : ""}</h4><table>${s.exercises.map(e => {
+      const lines = sharedSetLines(e);
+      if (!lines.length && !e.skipped) return "";
+      return `<tr><td>${esc(e.name)}${e.skipped ? ` (${e.skipped === "pain" ? "stopped: pain" : "skipped"})` : ""}</td><td>${lines.map(esc).join("<br>")}</td></tr>`;
+    }).join("")}</table>`).join("")}` : (o.logs ? "<p>No sessions in this range.</p>" : "");
   const notes = o.notes ? Object.entries(S.notes || {}).filter(([, v]) => v.length).map(([id, v]) => `<li><b>${esc(exOf(id).n)}:</b> ${v.map(n => esc(n.text)).join("; ")}</li>`).join("") : "";
   const lim = o.limits ? `<p><b>Avoidance rules:</b> ${esc((S.profile.limits || []).join(", "))}. ${esc(S.profile.limitNotes || "")}</p>` : "";
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Training share (read-only)</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:860px;margin:0 auto;padding:20px;color:#14171c}h1{font-size:26px}h2{margin-top:28px;border-bottom:2px solid #e0392b;padding-bottom:4px}table{width:100%;border-collapse:collapse;margin:6px 0 14px}td{border-top:1px solid #ddd;padding:6px 4px;vertical-align:top}.m{color:#666;font-size:13px}</style></head><body><h1>Training share</h1><p class="m">Read-only export from Repwright, created ${esc(new Date().toLocaleString())}. Weights in ${S.settings.units}. Estimated values are labeled as estimates.</p>${lim}${progHtml}${logHtml}${notes ? `<h2>Exercise notes</h2><ul>${notes}</ul>` : ""}</body></html>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Training share (read-only)</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:860px;margin:0 auto;padding:20px;color:#14171c}h1{font-size:26px}h2{margin-top:28px;border-bottom:2px solid #e0392b;padding-bottom:4px}table{width:100%;border-collapse:collapse;margin:6px 0 14px}td{border-top:1px solid #ddd;padding:6px 4px;vertical-align:top}.m{color:#666;font-size:13px}</style></head><body><h1>Training share</h1><p class="m">Read-only export from Repwright, created ${esc(new Date().toLocaleString())}.</p>${lim}${progHtml}${logHtml}${notes ? `<h2>Exercise notes</h2><ul>${notes}</ul>` : ""}</body></html>`;
 }
 
 /* ================= events ================= */
@@ -2023,7 +2086,7 @@ document.addEventListener("click", async e => {
       if (A.interval) tickIntervals(Date.now());
       if (A.interval) { toast("Stop the interval timer or finish the rounds before finishing the workout."); break; }
       if (A.outdoorRun) { toast("Stop and log your outdoor run before finishing."); break; }
-      if (!A.exercises.some(x => x.sets.some(z => z.done))) {
+      if (!A.exercises.some(e => e.sets.some(z => recordedSet(e, z)))) {
         sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`);
         break;
       }
@@ -2096,7 +2159,7 @@ document.addEventListener("click", async e => {
 });
 document.addEventListener("input", e => {
   const t = e.target;
-  if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; if (t.dataset.in === "hr") t.value = t.value.replace(/\D/g, "").slice(0, 3); z[t.dataset.in] = t.value; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
+  if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; if (t.dataset.in === "hr") t.value = t.value.replace(/\D/g, "").slice(0, 3); z[t.dataset.in] = t.value; delete z.excludeFromWorkout; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; return; }
 });
 document.addEventListener("change", async e => {
