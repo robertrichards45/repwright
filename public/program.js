@@ -83,7 +83,7 @@ RW.makeStarterProgram = function () {
       {ex:"Chest-supported dumbbell row", sets:"Work up", reps:"5", load:"Heaviest 5", rest:180, note:TEST, kind:"test"}]}
   ]});
   return {id:"robert-12wk", name:"Spine-Friendly Strength, Muscle & Fat Loss", source:"Built with Claude",
-    desc:"12 weeks · 4 lifting + 2 cardio days · home gym · protects 3 herniated discs, stenosis and spinal arthritis.",
+    desc:"12 weeks · 4 lifting + 2 cardio days · home gym · emphasizes supported movements and controlled loading.",
     weeksTotal:12, blocks};
 };
 
@@ -91,6 +91,6 @@ RW.ROBERT_PROFILE = {
   name:"", sex:"male", age:"", heightIn:"", weightLb:"", goalWeightLb:"", activity:"moderate",
   goals:["strength","muscle","fatloss"], experience:"experienced", daysPerWeek:4, sessionMin:70,
   equipment:["bb","rk","bn","db","cb","lp","pb","bk","el","rw","lm"],
-  limits:["spine"], limitNotes:"3 herniated discs, spinal stenosis, arthritis in the spine. No heavy load on the back, no loaded spinal flexion/twisting.",
+  limits:["spine"], limitNotes:"Avoid heavy loading on the back and loaded spinal bending or twisting.",
   noBodyweight:true, units:"lb"
 };

@@ -32,3 +32,13 @@ The iPhone app wraps the web app and adds rest notifications on the lock screen,
 ## Tests
 - `npm test` — squat analysis (rep counting, cues, reframing, front view, partial reps)
 - `test/accept.py`, `test/stage2.py` — browser acceptance tests (Playwright) against a local server on port 3123
+
+## Version 1.1
+
+Progress photos, dated comparisons, optional AI visual reviews, and password-encrypted photo exports are under Progress Photos in More. Photos stay in a separate local store and are excluded from ordinary training backups and trainer exports. Save an encrypted photo archive before deleting the app or clearing its data.
+
+Build a Program supports equipment and exclusion filters, schedule selection, offline generation, and optional AI design. Review validates exercise IDs, restrictions, and estimated session time before activation. Program Reviews compare the first two and latest two available non-overlapping weeks. Plan includes a working-set balance view. Reusable blocks can be saved and inserted from the day editor.
+
+Nutrition includes barcode photo reading, Open Food Facts lookup, editable servings in grams, and saved meals.
+
+Known remaining features include cross-device accounts and sync, Apple Health, Apple Watch controls, direct Alice integration, additional camera movements and licensed exercise demonstration videos. These require further implementation or provider/device access. Physical iPhone camera accuracy has not been verified.

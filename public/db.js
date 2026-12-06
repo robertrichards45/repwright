@@ -1,14 +1,18 @@
 /* Repwright local database (IndexedDB). Every write is awaited so a set is on disk the moment it's entered. */
 window.RWDB = (() => {
-  const NAME = "repwright", VER = 1;
-  const STORES = ["kv", "programs", "sessions", "meals", "clips"];
+  const NAME = "repwright", VER = 2;
+  const STORES = ["kv", "programs", "sessions", "meals", "clips", "progressPhotos"];
   let dbp = null;
   function open() {
     if (dbp) return dbp;
     dbp = new Promise((res, rej) => {
       const r = indexedDB.open(NAME, VER);
       r.onupgradeneeded = () => { const d = r.result; for (const s of STORES) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
-      r.onsuccess = () => res(r.result);
+      r.onsuccess = () => {
+        const db = r.result;
+        db.onversionchange = () => { db.close(); dbp = null; };
+        res(db);
+      };
       r.onerror = () => rej(r.error);
     });
     return dbp;
@@ -17,7 +21,7 @@ window.RWDB = (() => {
     const d = await open();
     return new Promise((res, rej) => {
       const t = d.transaction(store, mode); const s = t.objectStore(store); let out;
-      Promise.resolve(fn(s)).then(v => { out = v; });
+      try { Promise.resolve(fn(s)).then(v => { out = v; }, rej); } catch (e) { rej(e); }
       t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
   }
@@ -25,6 +29,7 @@ window.RWDB = (() => {
   return {
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
+    putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
     del: (store, key) => tx(store, "readwrite", s => { s.delete(key); }),
     all: (store) => tx(store, "readonly", async s => { const keys = await req(s.getAllKeys()); const vals = await req(s.getAll()); return keys.map((k, i) => [k, vals[i]]); }),
     clear: (store) => tx(store, "readwrite", s => { s.clear(); }),
