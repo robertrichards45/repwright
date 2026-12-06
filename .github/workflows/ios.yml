@@ -1,0 +1,61 @@
+name: Repwright iPhone IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+      - name: Test the squat analysis
+        run: npm test
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+      - name: Check and generate the iPhone app
+        working-directory: mobile
+        env:
+          CI: '1'
+        run: |
+          npx tsc --noEmit
+          npx expo prebuild --platform ios --clean
+      - name: Compile and package for Sideloadly
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          workspace=$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)
+          scheme=$(basename "$workspace" .xcworkspace)
+          if ! xcodebuild -workspace "$workspace" -scheme "$scheme" \
+              -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+              -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" > build-ios.log 2>&1; then
+            grep -n -i -C 3 'error:' build-ios.log | tail -n 100 || true
+            tail -n 50 build-ios.log
+            exit 1
+          fi
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/*.app Payload/
+          app=$(find Payload -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.robert.repwright
+          xcrun lipo "$app/$exe" -verify_arch arm64
+          zip -qry Repwright.ipa Payload
+          unzip -tq Repwright.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Repwright-iPhone-IPA
+          path: mobile/Repwright.ipa
+          if-no-files-found: error

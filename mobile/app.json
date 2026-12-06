@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "Repwright",
+    "slug": "repwright",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#0b0d11",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.robert.repwright",
+      "buildNumber": "1",
+      "infoPlist": {
+        "CFBundleDisplayName": "Repwright",
+        "NSCameraUsageDescription": "Repwright's camera coach watches your squat set to count reps and measure depth and lowering speed. Analysis runs on your iPhone; nothing is uploaded.",
+        "NSMicrophoneUsageDescription": "Repwright doesn't record sound. iOS asks for this because the camera coach uses the camera.",
+        "NSPhotoLibraryUsageDescription": "Repwright lets you pick a meal photo or a progress photo when you choose to.",
+        "WKAppBoundDomains": ["repwright-production.up.railway.app"],
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "plugins": [
+      ["expo-notifications", {}],
+      ["expo-splash-screen", { "image": "./assets/splash-icon.png", "imageWidth": 160, "backgroundColor": "#0b0d11", "resizeMode": "contain" }]
+    ],
+    "extra": { "appUrl": "https://repwright-production.up.railway.app/" }
+  }
+}

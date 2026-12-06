@@ -1,0 +1,32 @@
+# Repwright
+
+Personal strength-training app: offline workout logger, your imported program, progress reviews, exercise library, plate/warm-up calculator, and an on-device camera coach for bodyweight squats.
+
+## Install on your iPhone (same way as Alice)
+1. Every push to `main` builds an unsigned `Repwright.ipa` on GitHub's Mac runners (Actions → "Repwright iPhone IPA").
+2. Open the successful run, download the `Repwright-iPhone-IPA` artifact, and unzip it. On Robert's PC the versioned IPA goes in `C:\Users\rober\OneDrive\Desktop\App Builds`.
+3. On your PC, open **Sideloadly**, plug in your iPhone, drag in `Repwright.ipa`, sign in with your Apple ID, **Start**.
+4. On the iPhone: Settings → General → VPN & Device Management → trust your Apple ID. Free Apple IDs need a re-sign every 7 days.
+
+The iPhone app wraps the web app and adds rest notifications on the lock screen, haptics, keep-screen-awake during workouts, and the share sheet for exports. You can also use the web app directly: open the Railway link in Safari → Share → Add to Home Screen.
+
+## Run it on your Windows PC
+1. Install Node.js 18 or newer (nodejs.org).
+2. In this folder: `npm install` then `npm start`
+3. Open http://localhost:3000
+
+## Server settings (Railway → service → Variables)
+| Variable | Purpose |
+|---|---|
+| `ANTHROPIC_API_KEY` | Turns on the AI coach, AI session adjustments and meal estimates. Never sent to the phone. |
+| `APP_PASSCODE` | Required on AI requests so strangers can't use your key. Enter it once in Repwright → Settings → AI. |
+| `ANTHROPIC_MODEL` | Optional model override. |
+
+## Data & privacy
+- Workouts, programs, notes, food logs and clips are stored **only on the device** (IndexedDB). Export backups from Progress or Settings.
+- Camera analysis runs on the phone (MediaPipe). Nothing is uploaded.
+- AI features are opt-in and send only what each feature needs.
+
+## Tests
+- `npm test` — squat analysis (rep counting, cues, reframing, front view, partial reps)
+- `test/accept.py`, `test/stage2.py` — browser acceptance tests (Playwright) against a local server on port 3123

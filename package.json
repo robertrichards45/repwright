@@ -1,0 +1,17 @@
+{
+  "name": "repwright",
+  "version": "1.0.0",
+  "description": "Repwright training app",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/squat.test.mjs"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^0.10.14"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  }
+}

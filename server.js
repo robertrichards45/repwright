@@ -1,0 +1,131 @@
+// Repwright server: serves the installable web app and proxies AI requests so the API key never reaches the phone.
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const { timingSafeEqual } = require("node:crypto");
+
+const PORT = process.env.PORT || 3000;
+const KEY = process.env.ANTHROPIC_API_KEY || "";
+const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
+const PASS = process.env.APP_PASSCODE || "";
+const PUB = path.join(__dirname, "public");
+const MP = path.join(__dirname, "node_modules", "@mediapipe", "tasks-vision");
+const CACHE = path.join(__dirname, ".cache");
+const POSE_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task";
+const POSE_FILE = path.join(CACHE, "pose_landmarker_lite.task");
+
+const TYPES = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css",".json":"application/json",".webmanifest":"application/manifest+json",".png":"image/png",".svg":"image/svg+xml",".wasm":"application/wasm",".task":"application/octet-stream",".ico":"image/x-icon"};
+
+// Download the pose model once so the phone loads it from this server (and the service worker can cache it for offline use).
+async function ensurePoseModel() {
+  try {
+    if (fs.existsSync(POSE_FILE) && fs.statSync(POSE_FILE).size > 1e6) return;
+    fs.mkdirSync(CACHE, {recursive:true});
+    const r = await fetch(POSE_URL);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    fs.writeFileSync(POSE_FILE, Buffer.from(await r.arrayBuffer()));
+    console.log("pose model cached", fs.statSync(POSE_FILE).size, "bytes");
+  } catch (e) { console.warn("pose model download failed:", e.message); }
+}
+ensurePoseModel();
+
+// Simple per-IP rate limit for AI calls.
+const hits = new Map();
+function limited(ip) {
+  const now = Date.now(), w = (hits.get(ip) || []).filter(t => now - t < 60000);
+  w.push(now); hits.set(ip, w); return w.length > 20;
+}
+
+function send(res, code, body, type = "application/json", extra = {}) {
+  res.writeHead(code, {"Content-Type":type, "X-Content-Type-Options":"nosniff", "Referrer-Policy":"no-referrer", ...extra});
+  res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+function serveFile(res, file, cache) {
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return send(res, 404, "Not found", "text/plain");
+    res.writeHead(200, {"Content-Type":TYPES[path.extname(file)] || "application/octet-stream", "Content-Length":st.size, "Cache-Control":cache, "X-Content-Type-Options":"nosniff"});
+    fs.createReadStream(file).pipe(res);
+  });
+}
+function readBody(req, max = 12e6) {
+  return new Promise((resolve, reject) => {
+    let n = 0; const chunks = [];
+    req.on("data", c => { n += c.length; if (n > max) { reject(new Error("too large")); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString() || "{}")); } catch (e) { reject(e); } });
+    req.on("error", reject);
+  });
+}
+function extractJson(t) {
+  const s = t.indexOf("{"), e = t.lastIndexOf("}");
+  if (s < 0 || e < 0) throw new Error("The AI didn't return structured data.");
+  return JSON.parse(t.slice(s, e + 1));
+}
+async function claude(system, messages, maxTokens) {
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method:"POST",
+    headers:{"content-type":"application/json", "x-api-key":KEY, "anthropic-version":"2023-06-01"},
+    body:JSON.stringify({model:MODEL, max_tokens:maxTokens, system, messages}),
+    signal:AbortSignal.timeout(65000)
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error((j.error && j.error.message) || ("AI error " + r.status));
+  return (j.content || []).filter(b => b.type === "text").map(b => b.text).join("");
+}
+
+// Each task sends only what that feature needs.
+async function aiTask(b) {
+  const sys = String(b.system || "").slice(0, 20000);
+  switch (b.task) {
+    case "coach": {
+      const msgs = (b.messages || []).slice(-14).map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:String(m.content).slice(0, 6000)}));
+      return {text: await claude(sys, msgs, 1500)};
+    }
+    case "json": {
+      const content = [];
+      for (const img of (b.images || []).slice(0, 8)) content.push({type:"image", source:{type:"base64", media_type:"image/jpeg", data:String(img)}});
+      content.push({type:"text", text:String(b.prompt).slice(0, 60000) + "\n\nReturn ONLY the JSON object, no other text."});
+      const t = await claude(sys || "You return precise JSON only.", [{role:"user", content}], Math.min(+b.maxTokens || 4000, 16000));
+      return {json: extractJson(t)};
+    }
+    case "text": return {text: await claude(sys, [{role:"user", content:String(b.prompt).slice(0, 20000)}], 1200)};
+    default: throw new Error("Unknown task");
+  }
+}
+
+http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, "http://x");
+    const p = decodeURIComponent(url.pathname);
+    if (p === "/api/health") return send(res, 200, {ok:true, ai:!!(KEY && PASS), passcode:!!PASS, model:KEY && PASS ? MODEL : null}, undefined, {"Cache-Control":"no-store"});
+    if (p === "/api/ai" && req.method === "POST") {
+      if (!KEY || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
+      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      if (limited(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
+      const supplied = Buffer.from(String(req.headers["x-rw-pass"] || ""));
+      const expected = Buffer.from(PASS);
+      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+        return send(res, 401, {error:"Wrong or missing app passcode. Enter it in Settings → AI."});
+      }
+      const body = await readBody(req);
+      return send(res, 200, await aiTask(body));
+    }
+    if (p === "/vendor/pose_landmarker_lite.task") {
+      if (!fs.existsSync(POSE_FILE)) await ensurePoseModel();
+      return serveFile(res, POSE_FILE, "public, max-age=2592000");
+    }
+    if (p.startsWith("/vendor/mediapipe/")) {
+      const f = path.normalize(path.join(MP, p.slice("/vendor/mediapipe/".length)));
+      if (!f.startsWith(MP + path.sep)) return send(res, 403, "Forbidden", "text/plain");
+      return serveFile(res, f, "public, max-age=2592000");
+    }
+    let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
+    if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
+    if (!fs.existsSync(f)) f = path.join(PUB, "index.html");
+    const nc = /\.(html|js|webmanifest)$/.test(f) ? "no-cache" : "public, max-age=86400";
+    return serveFile(res, f, nc);
+  } catch (e) {
+    if (e instanceof URIError) return send(res, 400, {error:"Invalid request URL."});
+    console.error("request failed:", e.message);
+    return send(res, 500, {error:"Repwright couldn’t complete that request."});
+  }
+}).listen(PORT, () => console.log("Repwright on :" + PORT, KEY ? "(AI on)" : "(AI off)"));
