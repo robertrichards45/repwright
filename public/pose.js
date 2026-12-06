@@ -2,6 +2,7 @@
 import {createSquatAnalyzer, frameStatus} from "./squat.mjs";
 import {createPushupAnalyzer, pushupFrame} from "./pushup.mjs";
 import {createPlankAnalyzer, plankFrame} from "./plank.mjs";
+import {createBarbellAnalyzer, benchFrame, deadliftFrame} from "./barbell-form.mjs";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let landmarker = null, stream = null, raf = 0, rec = null, recChunks = [], recStart = 0, wakeLock = null;
 
@@ -9,7 +10,10 @@ const SUPPORT = `<table class="reptable"><thead><tr><th>Exercise · angle</th><t
 <tr><td>Bodyweight squat · side view</td><td><span class="tag ok">Rep count, lowering time, bottom pause, depth consistency</span></td></tr>
 <tr><td>Bodyweight squat · front view</td><td><span class="tag warn">Rep count only</span></td></tr>
 <tr><td>Push-up · side view</td><td><span class="tag">Beta · rep count and elbow angle</span></td></tr>
-<tr><td>Plank · side view</td><td><span class="tag">Beta · hold time and hip position</span></td></tr></tbody></table>`;
+<tr><td>Plank · side view</td><td><span class="tag">Beta · hold time and hip position</span></td></tr>
+<tr><td>Barbell bench press · side view</td><td><span class="tag">Beta · rep count and bottom elbow angle</span></td></tr>
+<tr><td>Conventional deadlift · side view</td><td><span class="tag">Beta · rep count and starting torso angle</span></td></tr></tbody></table>`;
+const exerciseNames = {"bodyweight-squat":"Bodyweight squat","push-up":"Push-up","plank":"Plank","barbell-bench-press":"Barbell bench press","conventional-deadlift":"Conventional deadlift"};
 const GUIDE = `<svg class="guide-fig" viewBox="0 0 420 150" role="img" aria-label="Camera placement: phone at hip height, 6 to 10 feet away, pointing at your side">
 <rect x="0" y="128" width="420" height="4" fill="var(--line)"/>
 <g fill="none" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"><circle cx="330" cy="30" r="11" fill="var(--ink)"/><path d="M330 42v40M330 82l-6 44M330 82l8 44M330 52l-16 18"/></g>
@@ -39,9 +43,11 @@ window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#ca
 
 export function mountCoach(root, ctx) {
   const opt = {facing:"user", voice:ctx.settings.voiceCues !== false, record:false};
-  opt.exercise = ["push-up","plank"].includes(ctx.exercise) ? ctx.exercise : "bodyweight-squat";
+  opt.exercise = Object.hasOwn(exerciseNames,ctx.exercise) ? ctx.exercise : "bodyweight-squat";
   const isPushup = () => opt.exercise === "push-up";
   const isPlank = () => opt.exercise === "plank";
+  const isBench = () => opt.exercise === "barbell-bench-press";
+  const isDeadlift = () => opt.exercise === "conventional-deadlift";
   intro();
   function intro() {
     stop();
@@ -49,7 +55,7 @@ export function mountCoach(root, ctx) {
     <p class="mute" style="margin:0">Counts your reps and measures what the camera can actually see: lowering time, pauses and depth consistency. Analysis runs on this phone — nothing is uploaded.</p>
     <div class="card">${SUPPORT}</div>
     <div class="card stack"><h3>Set up</h3>${GUIDE}<ul class="small" style="margin:0"><li>Phone at hip height, 6–10 ft away, your <b>side</b> facing it</li><li>Whole body in frame, head to feet, with a little space</li><li>Even light from the front, nothing bright behind you</li><li>Fitted clothes help it find your hips and knees</li></ul></div>
-    <div class="card stack"><label class="f">Exercise<select id="camExercise"><option value="bodyweight-squat" ${!isPushup() && !isPlank() ? "selected" : ""}>Bodyweight squat</option><option value="push-up" ${isPushup() ? "selected" : ""}>Push-up · side view</option><option value="plank" ${isPlank() ? "selected" : ""}>Plank · side view</option></select></label><fieldset class="fs"><legend>Camera</legend><label class="radio"><input type="radio" name="fc" value="user" checked> Front (selfie) camera — see yourself</label><label class="radio"><input type="radio" name="fc" value="environment"> Rear camera — better quality</label></fieldset>
+    <div class="card stack"><label class="f">Exercise<select id="camExercise">${Object.entries(exerciseNames).map(([id,name])=>`<option value="${id}" ${opt.exercise === id ? "selected" : ""}>${name}</option>`).join("")}</select></label><fieldset class="fs"><legend>Camera</legend><label class="radio"><input type="radio" name="fc" value="user" checked> Front (selfie) camera — see yourself</label><label class="radio"><input type="radio" name="fc" value="environment"> Rear camera — better quality</label></fieldset>
     <label class="switch"><input type="checkbox" id="optVoice" ${opt.voice ? "checked" : ""}> Voice countdown and short cues</label>
     <label class="switch"><input type="checkbox" id="optRec"> Save a clip of this set on this phone (for slow-motion review)</label>
     <button class="btn pri big" id="go">Open camera</button>
@@ -73,6 +79,8 @@ export function mountCoach(root, ctx) {
     <p class="small mute" id="hint">The set ends by itself after you stand still for 6 seconds, or tap End set.</p>`;
     const msg = t => { const m = root.querySelector("#msg"); if (m) m.textContent = t; };
     if (isPlank()) root.querySelector("#hint").textContent = "Use a floor-level side view. Tap End set when you finish the hold.";
+    if (isBench()) root.querySelector("#hint").textContent = "Film from bench height, with the near arm and torso visible. Keep the phone clear of the equipment and lifter.";
+    if (isDeadlift()) root.querySelector("#hint").textContent = "Film from the side with shoulders, hips, knees and ankles visible. Start from the normal setup. Only complete rises from a visible starting position count.";
     root.querySelector("#cancel").onclick = intro;
     root.querySelector("#flip").onclick = () => { opt.facing = opt.facing === "user" ? "environment" : "user"; openCam(); };
     try {
@@ -99,7 +107,7 @@ export function mountCoach(root, ctx) {
       if (!stream) return; raf = requestAnimationFrame(loop);
       const now = performance.now(); if (now - last < 66 || vid.readyState < 2) return; last = now;
       const r = landmarker.detectForVideo(vid, now); const lm = r.landmarks && r.landmarks[0];
-      const st = (isPlank() ? plankFrame : isPushup() ? pushupFrame : frameStatus)(lm, vid.videoWidth, vid.videoHeight);
+      const st = (isBench() ? benchFrame : isDeadlift() ? deadliftFrame : isPlank() ? plankFrame : isPushup() ? pushupFrame : frameStatus)(lm, vid.videoWidth, vid.videoHeight);
       drawSkeleton(cv, vid, lm, st.ok);
       const pill = root.querySelector("#viewPill"), m = root.querySelector("#msg");
       if (st.ok) { goodFor++; pill.textContent = st.view === "side" ? "Side view ✓" : "Front view · counting only"; m.textContent = goodFor > 8 ? "Full body visible ✓  Tap Start set when ready." : "Hold still…"; }
@@ -120,7 +128,7 @@ export function mountCoach(root, ctx) {
     const cv = root.querySelector("#cv"); const pill = root.querySelector("#repPill"); pill.hidden = false;
     const startBtn = root.querySelector("#startSet"); startBtn.disabled = false; startBtn.textContent = "End set";
     let ended = false, last = 0, lostSaid = 0; const t0 = performance.now();
-    const A = isPlank() ? createPlankAnalyzer() : isPushup() ? createPushupAnalyzer() : createSquatAnalyzer({cuesEnabled:true, onCue:c => { say(c.text, opt.voice); root.querySelector("#msg").textContent = c.text; }});
+    const A = isBench() || isDeadlift() ? createBarbellAnalyzer(opt.exercise) : isPlank() ? createPlankAnalyzer() : isPushup() ? createPushupAnalyzer() : createSquatAnalyzer({cuesEnabled:true, onCue:c => { say(c.text, opt.voice); root.querySelector("#msg").textContent = c.text; }});
     if (opt.record && !isPlank() && window.MediaRecorder) {
       try { const type = ["video/mp4", "video/webm;codecs=vp9", "video/webm"].find(t => MediaRecorder.isTypeSupported(t)); rec = new MediaRecorder(stream, type ? {mimeType:type} : undefined); recChunks = []; rec.ondataavailable = e => e.data.size && recChunks.push(e.data); rec.start(1000); recStart = performance.now(); } catch { rec = null; }
     }
@@ -156,7 +164,7 @@ export function mountCoach(root, ctx) {
     if (rec) {
       const recRef = rec; rec = null;
       await new Promise(r => { recRef.onstop = r; try { recRef.stop(); } catch { r(); } });
-      if (recChunks.length) { clipId = "clip-" + Date.now(); const blob = new Blob(recChunks, {type:recChunks[0].type || "video/mp4"}); await RWDB.put("clips", clipId, {id:clipId, at:Date.now(), ex:isPushup() ? "Push-up" : "Bodyweight squat", reps:s.reps.map(r => ({n:r.n, t:r.t0})), blob, offset:0}); }
+      if (recChunks.length) { clipId = "clip-" + Date.now(); const blob = new Blob(recChunks, {type:recChunks[0].type || "video/mp4"}); await RWDB.put("clips", clipId, {id:clipId, at:Date.now(), ex:exerciseNames[opt.exercise], reps:s.reps.map(r => ({n:r.n, t:r.t0})), blob, offset:0}); }
     }
     stop();
     const good = s.reps.filter(r => !r.lowConf);
@@ -167,12 +175,15 @@ export function mountCoach(root, ctx) {
     ${clipId ? `<div class="card stack" id="clipBox"></div>` : ""}
     <div class="row"><button class="btn pri" id="useReps" ${s.reps.length ? "" : "disabled"}>${ctx.hasActive ? `Log ${s.reps.length} reps to my workout` : "Done"}</button><button class="btn" id="again">Another set</button></div>`;
     root.querySelector("#again").onclick = intro;
-    if (isPushup()) {
+    if (isPushup() || isBench() || isDeadlift()) {
       const table = [...root.querySelectorAll("table")].find(t => t.querySelector("th"));
       if (table) {
-        table.querySelector("th:last-child").textContent = "Elbow angle at bottom";
-        table.parentElement.querySelector("p").textContent = "The elbow angle helps compare reps recorded from the same side view.";
-        for (const row of table.rows) row.deleteCell(2);
+        table.querySelector("th:last-child").textContent = isDeadlift() ? "Starting torso angle" : "Elbow angle at bottom";
+        table.parentElement.querySelector("p").textContent = "Compare only reps filmed from the same fixed side view. The camera does not track bar path or determine lift safety.";
+        for (const row of table.rows) {
+          row.deleteCell(2);
+          if (isDeadlift()) row.deleteCell(1);
+        }
       }
     }
     root.querySelectorAll("[data-save]").forEach(b => b.onclick = () => { ctx.onSaveCue(s.pointers[+b.dataset.save], opt.exercise); b.disabled = true; b.textContent = "Saved"; });
