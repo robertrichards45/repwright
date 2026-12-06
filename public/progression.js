@@ -24,6 +24,14 @@
     if (new Date(evidence[0].date).toDateString() === new Date(evidence[1].date).toDateString()) return null;
     return evidence;
   }
-  if (typeof module !== "undefined") module.exports = {suggest};
-  else root.RWProgression = {suggest};
+  function weeklyEvidence(sessions, exerciseId, target, programId, now = Date.now()) {
+    if (!programId) return null;
+    const day = 86400000;
+    const recent = sessions.filter(session => session.start >= now - 28 * day && session.start <= now);
+    const evidence = suggest(recent, exerciseId, target, programId);
+    return evidence && evidence[0].date >= now - 7 * day ? evidence : null;
+  }
+  const api = {suggest, weeklyEvidence};
+  if (typeof module !== "undefined") module.exports = api;
+  else root.RWProgression = api;
 })(typeof window !== "undefined" ? window : globalThis);

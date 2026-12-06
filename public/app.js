@@ -284,7 +284,7 @@ VIEWS.today = () => {
   </section>
   <section class="card stack" aria-label="AI Coach and programs" style="margin-top:14px">
     <h2>AI Coach</h2><p class="small mute" style="margin:0">Tell the coach what you want to achieve, or build a plan yourself.</p>
-    <div class="row"><a class="btn pri" href="#coach">Open AI Coach</a><a class="btn" href="#build">Build a program</a><a class="btn" href="#build/manual">Build my own</a><a class="btn" href="#plan">Saved plans</a></div>
+    <div class="row"><a class="btn pri" href="#coach">Open AI Coach</a><a class="btn" href="#build">Build a program</a><a class="btn" href="#build/manual">Build my own</a><a class="btn" href="#plan">Saved plans</a><a class="btn" href="#review">Weekly review</a></div>
   </section>
   ${missedHtml}
   ${imp}
@@ -426,10 +426,125 @@ VIEWS.train = () => {
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
   <button class="btn block" data-act="addEx">${ic("plus",18)} Add exercise</button>
   </div>
-  <div class="thumbbar" id="thumbbar">${next ? `<div class="tb-info"><span class="small mute">Next set</span><b>${esc(next.e.name)} · ${esc(setLabelSeq(next.e)[next.si])}</b></div><button class="btn pri big" data-act="doneSet" data-ei="${next.ei}" data-si="${next.si}">${ic("check",22)} Complete</button>` : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri big" data-act="finishW">Finish</button>`}</div>
-  ${restEnd > Date.now() ? timerHtml() : ""}`;
+  <div class="thumbbar" id="thumbbar">
+    ${restEnd > Date.now() ? timerHtml() : ""}
+    <div class="row tb-main">${next ? nextSetBar(next) : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri" data-act="finishW">Finish</button>`}</div>
+  </div>`;
 };
 function nextOpenSet() { if (!ACTIVE) return null; for (let ei = 0; ei < ACTIVE.exercises.length; ei++) { const e = ACTIVE.exercises[ei]; if (e.skipped) continue; const si = e.sets.findIndex(z => !z.done); if (si >= 0) return {e, ei, si}; } return null; }
+function weeklyProposals(program) {
+  const choices = new Map();
+  const conflicting = new Set();
+  for (const day of blockFor(program, curWeek()).days) {
+    for (const item of day.items) {
+      const exercise = exOf(item.exId || item.ex);
+      if (item.kind === "warmup" || kindOf(exercise) !== "strength") continue;
+      const prior = choices.get(exercise.id);
+      if (prior && (String(prior.item.reps) !== String(item.reps) || Number(prior.item.sets) !== Number(item.sets))) conflicting.add(exercise.id);
+      choices.set(exercise.id, {exercise, item});
+    }
+  }
+  return [...choices.values()].flatMap(({exercise, item}) => {
+    if (conflicting.has(exercise.id)) return [];
+    const evidence = RWProgression.weeklyEvidence(SESS, exercise.id, item, program.id);
+    if (!evidence) return [];
+    const {weight, unit, ceiling} = evidence[0];
+    if (unit !== S.settings.units) return [];
+    const saved = S.guidedLoads?.[program.id]?.[exercise.id];
+    if (saved && saved.unit === unit && saved.weight !== weight) return [];
+    const suggestion = RWGuided.loadProposal({w:weight, r:ceiling, u:unit}, true, null);
+    if (!suggestion) return [];
+    const key = JSON.stringify(evidence.map(x => [x.date, x.weight, x.unit, x.ceiling, x.sets]));
+    if (S.weeklyDecisions?.[program.id]?.[exercise.id]?.key === key) return [];
+    return [{id:exercise.id, name:exercise.n, evidence, key, ...suggestion}];
+  });
+}
+function weeklyCoachReview(program) {
+  const recentSessions = SESS.filter(s => s.programId === program.id && s.start >= Date.now() - 7 * 86400000).length;
+  const suggestions = weeklyProposals(program);
+  const decisions = Object.entries(S.weeklyDecisions?.[program.id] || {});
+  return `<div class="card stack"><h3>Weekly Coach Review</h3>
+    <p class="small mute">${recentSessions} workouts logged for this plan in the last 7 days. You can record RPE in Log set.</p>
+    ${suggestions.map(change => `<div class="stack">
+      <b>${esc(change.name)} · ${change.evidence[0].weight} → ${change.weight} ${change.unit}</b>
+      <p class="small mute">On ${change.evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}, you hit ${change.evidence[0].ceiling}+ reps on every working set at RPE 7 or lower.</p>
+      <div class="row"><button class="btn sm pri" data-act="reviewIncrease" data-ex="${esc(change.id)}">Review increase</button><button class="btn sm" data-act="reviewDismiss" data-ex="${esc(change.id)}">Dismiss</button></div>
+    </div>`).join("") || '<p class="small mute">No new load changes suggested. Log two sessions on the same lift with working-set reps, weight, and RPE to build a comparison.</p>'}
+    ${decisions.map(([id, decision]) => `<div class="row between"><span class="small">${esc(decision.name)} · ${decision.status === "accepted" ? `Saved ${decision.weight} ${decision.unit} for future workouts` : "Dismissed"}</span>
+      <button class="btn sm ghost" data-act="${decision.status === "accepted" ? "reviewUndo" : "reviewShow"}" data-ex="${esc(id)}">${decision.status === "accepted" ? "Undo" : "Show again"}</button></div>`).join("")}
+  </div>`;
+}
+async function saveReviewDecision(program, change, status, weight) {
+  if (prog() !== program) return;
+  const decisions = {...S.weeklyDecisions, [program.id]:{...S.weeklyDecisions?.[program.id]}};
+  const loads = {...S.guidedLoads, [program.id]:{...S.guidedLoads?.[program.id]}};
+  const programDecisions = decisions[program.id], programLoads = loads[program.id];
+  const previous = programDecisions[change.id];
+  if (status === "clear") {
+    if (!previous) return;
+    if (previous.status === "accepted" && programLoads[change.id]?.reviewKey === previous.key) {
+      if (previous.previousLoad) programLoads[change.id] = previous.previousLoad;
+      else delete programLoads[change.id];
+    }
+    delete programDecisions[change.id];
+  } else {
+    const existing = programLoads[change.id];
+    programDecisions[change.id] = {name:change.name, key:change.key, status, weight, unit:change.unit};
+    if (status === "accepted") {
+      programDecisions[change.id].previousLoad = existing || null;
+      programLoads[change.id] = {weight, unit:change.unit, reviewKey:change.key};
+    }
+  }
+  try { await RWDB.put("kv", "state", {...S, weeklyDecisions:decisions, guidedLoads:loads}); }
+  catch (error) { warnSave(error); return; }
+  S.weeklyDecisions = decisions;
+  S.guidedLoads = loads;
+  render();
+  toast(status === "accepted" ? "Load saved for future workouts in this plan." : status === "dismissed" ? "Suggestion dismissed." : previous.status === "accepted" ? "Review change undone." : "Suggestion restored if the logged evidence still qualifies.");
+}
+function previousWorkingSet(e, si) {
+  if (e.sets[si].t !== "n") return null;
+  const ordinal = e.sets.slice(0, si).filter(set => set.t === "n").length;
+  return prevSetsFor(e.exId)?.sets.filter(set => set.t === "n")[ordinal] || null;
+}
+function nextSetBar({e, ei, si}) {
+  const prior = previousWorkingSet(e, si);
+  const previous = prior && e.kind === "strength" && prior.r
+    ? `Last: ${prior.w !== "" ? fmtW(prior.w, prior.u) + " " + S.settings.units + " × " : ""}${prior.r}`
+    : "";
+  const action = e.kind === "strength" ? "quickLog" : "jumpSet";
+  return `<div class="tb-info"><span class="small mute">Next set · ${esc(setLabelSeq(e)[si])}</span><b>${esc(e.name)}</b>
+    ${previous ? `<span class="small mute">${esc(previous)}</span>` : ""}</div>
+    <button class="btn sm" data-act="${guide.enabled() ? (window.RW_NATIVE?.guidedCoach ? "guideListen" : "guideType") : "guideStart"}">${guide.enabled() ? "Check in" : "Coach"}</button>
+    <button class="btn pri" data-act="${action}" data-ei="${ei}" data-si="${si}">${e.kind === "strength" ? "Log set" : "Open set"}</button>`;
+}
+function quickLog(ei, si) {
+  const workout = ACTIVE, exercise = workout?.exercises[ei], set = exercise?.sets[si];
+  if (!set || set.done || exercise.skipped || exercise.kind !== "strength") return;
+  const prior = previousWorkingSet(exercise, si);
+  const units = S.settings.units;
+  const load = set.w !== "" ? set : prior;
+  const weight = load ? (!load.u || load.u === units ? load.w : fmtW(load.w, load.u)) : "";
+  const reps = set.r || (set.t === "n" ? prior?.r || firstNum(exercise.target?.reps) || "" : "");
+  const dialog = sheet(`<h3>${esc(exercise.name)} · Set ${esc(setLabelSeq(exercise)[si])}</h3>
+    <form class="stack" id="quickSet">
+      <div class="grid2"><label class="f">Load (${units})<input name="weight" type="number" min="0" max="2000" step="any" inputmode="decimal" value="${esc(weight)}" placeholder="Bodyweight"></label>
+      <label class="f">Reps<input name="reps" type="number" min="1" max="999" inputmode="numeric" required value="${esc(reps)}"></label></div>
+      <label class="f">Effort (RPE, optional)<input name="rpe" type="number" min="1" max="10" step="0.5" inputmode="decimal" value="${esc(set.rpe || "")}"></label>
+      <div class="row"><button class="btn pri">Complete set</button><button class="btn" type="button" data-act="close">Cancel</button></div>
+    </form>`);
+  const form = dialog.querySelector("#quickSet");
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (ACTIVE !== workout || workout.exercises[ei] !== exercise || exercise.sets[si] !== set || exercise.skipped || set.done) {
+      closeSheet(); return toast("The next set changed. Open it again.");
+    }
+    const fields = new FormData(form);
+    Object.assign(set, {w:fields.get("weight"), u:units, r:fields.get("reps"), rpe:fields.get("rpe")});
+    closeSheet();
+    await completeSet(ei, si, {usePlaceholders:false});
+  };
+}
 function exCard(e, ei) {
   const x = exOf(e.exId); const pv = prevSetsFor(e.exId); const labs = setLabelSeq(e); let n = 0;
   if (e.skipped) return `<div class="card exc skipped"><div class="row between"><div><b>${esc(e.name)}</b><div class="small mute">${e.skipped === "pain" ? "Stopped — pain reported" : "Skipped"}</div></div><button class="btn sm" data-act="unskip" data-ei="${ei}">Undo</button></div></div>`;
@@ -542,7 +657,7 @@ function tickFn() {
   if (!restEnd) return;
   const left = Math.round((restEnd - Date.now()) / 1000); let t = $("#timer");
   if (left <= 0) { if (t) t.remove(); restEnd = 0; haptic("success"); if (ACTIVE) { ACTIVE.restEnd = 0; saveActive(); } restDone(); return; }
-  if (!t && route() === "train") { document.body.insertAdjacentHTML("beforeend", timerHtml()); t = $("#timer"); }
+  if (!t && route() === "train") $("#thumbbar")?.insertAdjacentHTML("afterbegin", timerHtml());
   const tl = $("#tleft"); if (tl) tl.textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
 }
 let actx = null;
@@ -1360,6 +1475,46 @@ document.addEventListener("click", async e => {
     case "restoreOrig": { const p = prog(); snapshot(p, "restore of the original"); p.blocks = JSON.parse(JSON.stringify(p.original)); await saveProgram(p); toast("Original restored"); go("plan"); break; }
     case "setType": { const z = A.exercises[ei].sets[si]; z.t = z.t === "n" ? "w" : z.t === "w" ? "d" : "n"; await saveActive(); render(); break; }
     case "copyPrev": { const e2 = A.exercises[ei]; const pv = prevSetsFor(e2.exId); const labs = setLabelSeq(e2); const idx = e2.sets.slice(0, si + 1).filter(z => z.t !== "w").length - 1; const p0 = pv && pv.sets[idx]; if (p0) { const z = e2.sets[si]; z.w = p0.w; z.u = p0.u; z.r = p0.r; z.min = p0.min || ""; z.dist = p0.dist || ""; await saveActive(); render(); } break; }
+    case "reviewIncrease": {
+      const program = prog();
+      const change = program && weeklyProposals(program).find(x => x.id === b.dataset.ex);
+      if (!change) break;
+      const min = change.evidence[0].weight;
+      const max = Math.floor(min * 110) / 100;
+      const dialog = sheet(`<h3>${esc(change.name)}</h3><p>Choose a load your equipment supports. The saved weight will prefill working sets in future workouts on this plan.</p>
+        <form class="stack" id="reviewLoad"><label class="f">New load (${change.unit})<input name="load" type="number" inputmode="decimal" step="any" min="${min}" max="${max}" value="${change.weight}" required></label>
+        <div class="row"><button class="btn pri">Confirm load</button><button class="btn" type="button" data-act="close">Cancel</button></div></form>`);
+      const form = dialog.querySelector("#reviewLoad");
+      form.onsubmit = event => {
+        event.preventDefault();
+        const load = Number(new FormData(form).get("load"));
+        if (!Number.isFinite(load) || load <= min || load > max) return toast("Choose a small increase above your current load.");
+        if (prog() !== program || !weeklyProposals(program).some(x => x.id === change.id && x.key === change.key)) {
+          closeSheet(); return toast("The recommendation changed. Review it again.");
+        }
+        closeSheet();
+        void saveReviewDecision(program, change, "accepted", load);
+      };
+      break;
+    }
+    case "reviewDismiss": {
+      const program = prog();
+      const change = program && weeklyProposals(program).find(x => x.id === b.dataset.ex);
+      if (change) { b.disabled = true; await saveReviewDecision(program, change, "dismissed"); if (b.isConnected) b.disabled = false; }
+      break;
+    }
+    case "reviewUndo": case "reviewShow": {
+      const program = prog();
+      if (program) { b.disabled = true; await saveReviewDecision(program, {id:b.dataset.ex}, "clear"); if (b.isConnected) b.disabled = false; }
+      break;
+    }
+    case "quickLog": quickLog(ei, si); break;
+    case "jumpSet": {
+      const row = $(`#ex-${A?.exercises[ei]?.uid} tbody tr:nth-child(${si + 1})`);
+      row?.scrollIntoView({block:"center"});
+      row?.querySelector("input")?.focus({preventScroll:true});
+      break;
+    }
     case "doneSet": completeSet(ei, si); break;
     case "addSet": { const ss = A.exercises[ei].sets; const l = ss[ss.length - 1] || {}; ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
     case "rest": if (b.dataset.d === "skip") { restEnd = 0; A && (A.restEnd = 0); const t = $("#timer"); if (t) t.remove(); native({type:"restCancel"}); if (guide.enabled()) void guide.nextCue(); } else { restEnd += +b.dataset.d * 1000; A && (A.restEnd = restEnd); native({type:"restStart", seconds:Math.max(0, (restEnd - Date.now()) / 1000), title:restFor}); } if (A) saveActive(); tickFn(); break;
@@ -1479,7 +1634,7 @@ const guide = RWGuidedSession.install({
 RWPremium.install({
   VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-  prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, saveState, saveProgram, saveFood, activateProgram,
+  prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
   completeSet, saveActive, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
 

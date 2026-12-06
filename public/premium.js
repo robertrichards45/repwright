@@ -3,7 +3,7 @@ window.RWPremium = (() => {
     const {
       VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
       sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, saveState, saveProgram, saveFood, activateProgram, completeSet, saveActive, state
+      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview, completeSet, saveActive, state
     } = api;
     const copy = value => JSON.parse(JSON.stringify(value));
     const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`;
@@ -366,7 +366,7 @@ window.RWPremium = (() => {
         for (const x of counts) outcomes.push(`<div class="li row between"><span>Week ${x.week}</span><b>${x.completed} logged · ${x.planned} scheduled so far</b></div>`);
         guidance = "Review the weeks where the plan and your schedule diverged. Change the time or days if that makes training easier to repeat.";
       }
-      return `<div class="stack"><div><h1>Program review</h1><p class="mute">${esc(p.name)} · ${sessions.length} logged program sessions</p></div><div class="card stack"><label class="f">Measure success by<select id="rwReviewMetric">${Object.entries(metricLabels).map(([k,v]) => option(k,v,metric)).join("")}</select></label>
+      return `<div class="stack"><div><h1>Program review</h1><p class="mute">${esc(p.name)} · ${sessions.length} logged program sessions</p></div>${weeklyCoachReview(p)}<div class="card stack"><label class="f">Measure success by<select id="rwReviewMetric">${Object.entries(metricLabels).map(([k,v]) => option(k,v,metric)).join("")}</select></label>
         <p class="small mute">Performance compares the first two weeks with the latest two available non-overlapping weeks. Extra workouts outside this program are excluded.</p></div>
         <div class="card list">${outcomes.join("") || "<h3>Not enough comparable evidence</h3><p class='small mute'>Keep logging repeat sessions or measurements for your chosen goal.</p>"}</div>
         <div class="card"><h3>Next step</h3><p>${guidance}</p><div class="row">${goLink("plan", "Review program")}${goLink("photos", "Compare photos")}</div></div></div>`;
