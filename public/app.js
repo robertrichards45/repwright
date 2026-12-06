@@ -469,7 +469,7 @@ async function completeSet(ei, si, {usePlaceholders = true} = {}) {
     z.done = true; z.at = Date.now(); haptic("light"); startRest(e);
   } else { z.done = false; delete z.at; }
   await saveActive(); render();
-  if (z.done) guide.afterSet();
+  if (z.done) guide.afterSet(z);
   toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked", async () => { Object.assign(z, JSON.parse(before)); if (!z.done) { restEnd = 0; } await saveActive(); render(); });
 }
 function warmupSets(work, unit) {
@@ -920,7 +920,7 @@ VIEWS.camera.after = async () => {
     const root = $("#camRoot");
     if (!root) return;
     m.mountCoach(root, {settings:S.settings, exercise:routeArg(), hasActive:!!ACTIVE,
-      onUseReps:async (reps, exerciseId) => {
+      onUseReps:async (reps, exerciseId, summary) => {
         if (!ACTIVE) return toast(`${reps} reps counted`);
         let e = ACTIVE.exercises.find(x => x.exId === exerciseId && !x.skipped);
         if (!e) {
@@ -933,8 +933,8 @@ VIEWS.camera.after = async () => {
         await saveActive();
         toast(`${reps} reps added. Review and complete the set in your workout.`);
         go("train");
+        guide.reviewCamera(e, set, summary);
       },
-      onReview:(summary, exerciseId) => guide.reviewCamera(exerciseId, summary),
       onSaveCue:async (t, exerciseId) => { await addNote(exerciseId, t, "camera"); toast("Saved as a pinned note"); }
     });
   }
@@ -1139,8 +1139,8 @@ document.addEventListener("click", async e => {
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
-    case "addEx": pickExercise("Add exercise", {}, async id => { const e = makeExercise({exId:id, sets:3, reps:"", rest:S.settings.restDefault}); guide.applySaved({programId:A.programId, exercises:[e]}, S.guidedLoads, S.settings.units); A.exercises.push(e); await saveActive(); render(); }); break;
-    case "addToActive": { closeSheet(); const e = makeExercise({exId:b.dataset.ex, sets:3, reps:"", rest:S.settings.restDefault}); guide.applySaved({programId:ACTIVE.programId, exercises:[e]}, S.guidedLoads, S.settings.units); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
+    case "addEx": pickExercise("Add exercise", {}, async id => { const e = makeExercise({exId:id, sets:3, reps:"", rest:S.settings.restDefault}); A.exercises.push(e); await saveActive(); render(); }); break;
+    case "addToActive": { closeSheet(); const e = makeExercise({exId:b.dataset.ex, sets:3, reps:"", rest:S.settings.restDefault}); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
     case "finishW": { const any = A.exercises.some(x => x.sets.some(z => z.done)); if (!any) { sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`); break; } finishWorkout(); break; }
     case "cancelW": sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
     case "discardActive": native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
@@ -1184,6 +1184,9 @@ document.addEventListener("click", async e => {
     case "guideStart": guide.open(); break;
     case "guideListen": guide.listen(); break;
     case "guideType": guide.type(); break;
+    case "guideHard": await guide.submit("too hard"); break;
+    case "guideRight": await guide.submit("about right"); break;
+    case "guideEasy": await guide.submit("too easy"); break;
     case "guideConfirm": await guide.submit("confirm"); break;
     case "guideCancel": await guide.submit("cancel"); break;
     case "guideStop": guide.stop(); break;

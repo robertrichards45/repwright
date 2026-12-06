@@ -99,9 +99,13 @@ window.RWGuidedSession = (() => {
       const opening = rest && n ? lead() + " " : "";
       return say(opening + describe(n));
     }
-    function afterSet() {
+    function afterSet(set) {
       if (!enabled()) return;
-      if (!state().restEnd && !session.applying) void nextCue();
+      const filmed = cameraSet();
+      if (filmed?.z === set) {
+        render();
+        void say(`How did that ${filmed.e.name} set feel? Too hard, about right, or too easy?`);
+      } else if (!state().restEnd && !session.applying) void nextCue();
     }
     function cardioTick(now) {
       if (!enabled() || !session.cardio || session.listening || state().restEnd || document.hidden) return;
@@ -136,11 +140,19 @@ window.RWGuidedSession = (() => {
         if (!state().restEnd) void nextCue();
       };
     }
+    function cameraSet() {
+      const camera = session.camera;
+      if (!camera || Date.now() - camera.at >= 180000) return null;
+      const e = state().ACTIVE.exercises.find(e => e.uid === camera.exercise && !e.skipped);
+      const z = e?.sets.find(z => z.id === camera.set && z.t === "n" && z.done);
+      return z ? {e,z} : null;
+    }
     function controls() {
       if (!enabled()) return `<button class="btn sm pri" data-act="guideStart">Guided Coach</button>`;
       return `<div class="card stack"><b>Guided Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>
         <div class="row">${canListen() ? '<button class="btn sm pri" data-act="guideListen">Voice check-in</button>' : ''}
         <button class="btn sm" data-act="guideType">Type check-in</button>
+        ${!session.pending && cameraSet() ? '<button class="btn sm" data-act="guideHard">Too hard</button><button class="btn sm" data-act="guideRight">About right</button><button class="btn sm" data-act="guideEasy">Too easy</button>' : ''}
         ${session.pending ? '<button class="btn sm" data-act="guideConfirm">Confirm</button><button class="btn sm" data-act="guideCancel">Cancel</button>' : ''}
         <button class="btn sm ghost" data-act="guideStop">End guidance</button></div></div>`;
     }
@@ -252,17 +264,22 @@ window.RWGuidedSession = (() => {
           `${n.e.name}, ${command.reps} reps${amount}${usingHistory ? ", using the last logged load" : ""}. Confirm or cancel.`);
       }
       if (command.type === "effort") {
-        const last = ACTIVE.exercises.flatMap(e => e.kind === "strength" && !e.skipped
+        const filmed = cameraSet();
+        if (session.camera && !filmed && Date.now() - session.camera.at < 180000)
+          return say("Complete the filmed set in your workout log before checking in.");
+        const camera = filmed ? session.camera.evidence : null;
+        if (session.camera) { session.camera = null; render(); }
+        if (command.easy === null) return say("Keep the current weight.");
+        const last = filmed || ACTIVE.exercises.flatMap(e => e.kind === "strength" && !e.skipped
           ? e.sets.filter(z => z.done && z.t === "n" && z.at).map(z => ({e,z})) : [])
           .sort((a,b) => b.z.at - a.z.at)[0];
-        const camera = last && session.camera?.exercise === last.e.exId && Date.now() - session.camera.at < 180000 ? session.camera.evidence : null;
         const targetReps = Number(String(last?.e.target?.reps || "").match(/^(\d+)/)?.[1]);
         const hitTarget = targetReps > 0 && Number(last?.z.r) >= targetReps;
         const result = last && (!command.easy || hitTarget) && RWGuided.loadProposal(last.z, command.easy, camera);
         if (!result) return say("Keep the current weight for now. I don’t have enough clear evidence to suggest a change.");
         const units = result.unit === "kg" ? "kilograms" : "pounds";
         return propose({kind:"load", exercise:last.e.uid, set:last.z.id, ...result},
-          `${last.e.name} felt ${command.easy ? "easy" : "hard"}. Consider going ${command.easy ? "up" : "down"} ${result.step} ${units}, to ${result.weight}. Confirm to use it next time, or cancel.`);
+          `${last.e.name} felt ${command.easy ? "easy" : "hard"}. Consider going ${command.easy ? "up" : "down"} ${result.step} ${units}, to ${result.weight}. Confirm to save it for a future workout, or cancel.`);
       }
       if (!command.text) return;
       if (!state().SERVER.ai || !state().SERVER.online) return say("I can take set check-ins here. Training questions need an AI connection.");
@@ -279,11 +296,13 @@ window.RWGuidedSession = (() => {
         if (session === scope && enabled()) status("The coach couldn’t answer that right now.");
       }
     }
-    function reviewCamera(exercise, summary) {
+    function reviewCamera(exercise, set, summary) {
       if (!enabled()) return;
       const evidence = RWGuided.cameraEvidence(summary);
-      session.camera = {exercise, evidence, at:Date.now()};
-      if (evidence?.slowing) void say("Your last reps slowed down on camera. Check how that set felt before changing the load.");
+      session.camera = evidence?.slowing && set.t === "n"
+        ? {exercise:exercise.uid, set:set.id, evidence, at:Date.now()}
+        : null;
+      if (session.camera) void say(`Your last reps of ${exercise.name} slowed down. Log this set, then tell me how it felt.`);
     }
     function applySaved(workout, saved, units) {
       for (const e of workout.exercises) {

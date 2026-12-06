@@ -168,7 +168,6 @@ export function mountCoach(root, ctx) {
     }
     stop();
     say(`Set complete. ${s.reps.length} reps.`, opt.voice);
-    ctx.onReview?.(s, opt.exercise);
     const good = s.reps.filter(r => !r.lowConf);
     root.innerHTML = `<h1>Set review</h1>
     <div class="card"><div class="row between"><div class="kpi"><span class="cam-reps">${s.reps.length}</span><span class="l">reps counted${s.partials ? ` · ${s.partials} partial movement${s.partials > 1 ? "s" : ""} not counted` : ""}</span></div><span class="tag ${s.view === "side" ? "ok" : "warn"}">${s.view === "side" ? "Side view" : "Front view · count only"}</span></div></div>
@@ -189,7 +188,7 @@ export function mountCoach(root, ctx) {
       }
     }
     root.querySelectorAll("[data-save]").forEach(b => b.onclick = () => { ctx.onSaveCue(s.pointers[+b.dataset.save], opt.exercise); b.disabled = true; b.textContent = "Saved"; });
-    root.querySelector("#useReps").onclick = () => ctx.hasActive ? ctx.onUseReps(s.reps.length, opt.exercise) : intro();
+    root.querySelector("#useReps").onclick = () => ctx.hasActive ? ctx.onUseReps(s.reps.length, opt.exercise, s) : intro();
     if (clipId) showClip(clipId, root.querySelector("#clipBox"));
   }
   async function showClip(id, box) {
