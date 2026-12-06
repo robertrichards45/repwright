@@ -194,9 +194,58 @@ async def main():
         await page.locator("#pastImage").set_input_files(picture("renamed.svg","green"))
         await expect(page.locator("#pastStatus")).to_contain_text("already imported")
         assert reads == 2
+        await page.locator("#sheet").get_by_role("button",name="Cancel",exact=True).click()
+
+        await context.unroute("**/api/ai",mock_race)
+        delayed_started = asyncio.Event()
+        release_delayed = asyncio.Event()
+        requests = []
+
+        async def mock_review(route):
+            prompt = route.request.post_data_json["prompt"]
+            requests.append(prompt)
+            if route.request.frame.page == page:
+                delayed_started.set()
+                await release_delayed.wait()
+                summary = "Delayed review for the old workout log."
+            else:
+                summary = "Review of the corrected workout log."
+            await route.fulfill(json={"json":{"summary":summary}})
+
+        async def open_review(tab, title):
+            await tab.goto(BASE + "/#history")
+            await tab.get_by_role("link",name=title).click()
+            await expect(tab.get_by_role("heading",name=title,exact=True)).to_be_visible()
+
+        await context.route("**/api/ai",mock_review)
+        for tab in (page,second):
+            await open_review(tab,"Intervals from screenshot")
+        await page.get_by_role("button",name="Analyze workout").click()
+        await asyncio.wait_for(delayed_started.wait(),timeout=8)
+        await second.get_by_text("Cardio distance settings",exact=True).click()
+        await second.locator('[data-distance-field="distanceUnit"]').select_option("km")
+        await expect(second.locator("[data-workout-review]")).to_contain_text("Review of the corrected workout log.")
+        release_delayed.set()
+        await expect(page.locator("[data-workout-review]")).to_contain_text("Review of the corrected workout log.")
+        assert len(requests) == 2
+        assert '"lastReading":"0.6 mi"' in requests[0]
+        assert '"lastReading":"0.6 km"' in requests[1]
+
+        delayed_started.clear()
+        release_delayed.clear()
+        for tab in (page,second):
+            await open_review(tab,"Bike workout 1")
+        await page.get_by_role("button",name="Analyze workout").click()
+        await asyncio.wait_for(delayed_started.wait(),timeout=8)
+        await second.get_by_role("button",name="Delete",exact=True).click()
+        await expect(second.get_by_role("heading",name="History",exact=True)).to_be_visible()
+        release_delayed.set()
+        await expect(page.get_by_role("heading",name="History",exact=True)).to_be_visible()
+        await expect(page.get_by_text("Bike workout 1",exact=True)).to_have_count(0)
+        assert len(requests) == 3
         assert not errors, errors
         await browser.close()
-        print("PASS Chromium at phone widths 320/390/430: shared Coach, offline confirmation, feedback, finish, screenshot batches, two-tab deduplication and interval corrections")
+        print("PASS Chromium at phone widths 320/390/430: shared Coach, offline confirmation, feedback, finish, screenshot deduplication and stale review protection")
 
 
 if __name__ == "__main__":

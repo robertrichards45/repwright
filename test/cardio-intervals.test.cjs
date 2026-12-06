@@ -53,6 +53,13 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
         return true;
       },
       async get(store, key) { return structuredClone(saved.get(`${store}/${key}`)); },
+      async saveWorkoutReview(id, expected, review) {
+        const key = "sessions/" + id;
+        const latest = saved.get(key);
+        if (!latest || JSON.stringify(latest) !== expected) return {saved:false,latest:structuredClone(latest)};
+        saved.set(key,structuredClone({...latest, coachReview:review}));
+        return {saved:true};
+      },
       async all(store) { return [...saved].filter(([key]) => key.startsWith(`${store}/`)).map(([key, value]) => [key.slice(store.length+1), structuredClone(value)]); },
       async del(store, key) { saved.delete(`${store}/${key}`); },
     },
@@ -99,6 +106,10 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
   return {
     ...appTest, prompts, completed,
     otherTab(workout) { saved.set("kv/active",structuredClone(workout)); },
+    otherTabSession(session) {
+      if (session) saved.set("sessions/workout",structuredClone(session));
+      else saved.delete("sessions/workout");
+    },
     failSave() { failNextActiveWrite = true; },
     advance(seconds) { now += seconds * 1000; appTest.tickFn(); },
     view:() => nodes.get('#view').innerHTML,
@@ -227,6 +238,50 @@ test('an offline finish saves a pending review and sends it when the approved pr
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(requests, 1);
   assert.equal(app.session().coachReview.status, 'ready');
+});
+
+test('review retry uses the revised notes instead of writing the delayed answer', async () => {
+  let release;
+  const requests = [];
+  const response = summary => ({ok:true,json:async () => ({json:{summary}})});
+  const app = logger({fetch:async (_, options) => {
+    requests.push(JSON.parse(options.body).prompt);
+    if (requests.length === 1) return new Promise(resolve => { release = resolve; });
+    return response("Review of the revised notes.");
+  }});
+  app.setup();
+  app.ai();
+  await app.click('startIntervals');
+  app.advance(180);
+  await app.click('finishW');
+  await new Promise(resolve => setImmediate(resolve));
+  app.otherTabSession({...app.session(),workoutNote:"Edited in another tab."});
+  release(response("Review of the old notes."));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length,2);
+  assert.match(requests[1],/Edited in another tab/);
+  assert.equal(app.session().workoutNote,"Edited in another tab.");
+  assert.equal(app.session().coachReview.summary,"Review of the revised notes.");
+});
+
+test('a late review failure cannot recreate a workout deleted during review', async () => {
+  let rejectReview;
+  let requests = 0;
+  const app = logger({fetch:async () => {
+    requests++;
+    return new Promise((_,reject) => { rejectReview = reject; });
+  }});
+  app.setup();
+  app.ai();
+  await app.click('startIntervals');
+  app.advance(180);
+  await app.click('finishW');
+  await new Promise(resolve => setImmediate(resolve));
+  app.otherTabSession(null);
+  rejectReview(new Error("provider unavailable"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.session(),undefined);
+  assert.equal(requests,1);
 });
 
 test('stopping in recovery saves the hard effort and the heart rate for sharing', async () => {

@@ -41,6 +41,19 @@ window.RWDB = (() => {
         } catch (error) { reject(error); }
       };
     })),
+    saveWorkoutReview: (id, expected, review) => tx("sessions", "readwrite", store => new Promise((resolve, reject) => {
+      const read = store.get(id);
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => {
+        const latest = read.result;
+        if (!latest || JSON.stringify(latest) !== expected) return resolve({saved:false,latest});
+        try {
+          const write = store.put({...latest, coachReview:review},id);
+          write.onerror = () => reject(write.error);
+          write.onsuccess = () => resolve({saved:true});
+        } catch (error) { reject(error); }
+      };
+    })),
     commitFinishedWorkout: async (expected, session) => {
       const db = await open();
       return new Promise((resolve, reject) => {
