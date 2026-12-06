@@ -65,6 +65,27 @@ window.RWDB = (() => {
         transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Workout target could not be saved."));
       });
     },
+    saveWeeklyReviewDecision: async (programId, decide) => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["kv","programs","sessions"],"readwrite");
+        const kv = transaction.objectStore("kv");
+        const state = kv.get("state");
+        const program = transaction.objectStore("programs").get(programId);
+        const history = transaction.objectStore("sessions").getAll();
+        let result;
+        history.onsuccess = () => {
+          try {
+            const sessions = history.result.sort((a,b) => b.start - a.start);
+            const changes = decide(state.result,program.result,sessions);
+            if (changes) kv.put({...state.result,...changes},"state");
+            result = {changes,sessions,state:state.result,program:program.result};
+          } catch (error) { reject(error); transaction.abort(); }
+        };
+        transaction.oncomplete = () => resolve(result);
+        transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Weekly review could not be saved."));
+      });
+    },
     saveWorkoutReview: (id, expected, review) => tx("sessions", "readwrite", store => new Promise((resolve, reject) => {
       const read = store.get(id);
       read.onerror = () => reject(read.error);

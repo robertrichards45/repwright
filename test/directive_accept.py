@@ -281,9 +281,60 @@ async def main():
         await page.get_by_role("button",name="Undo target change",exact=True).click()
         await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("20 min")
         assert len(requests) == 4
+
+        await page.evaluate("""async () => {
+          const now = Date.now(), programId = 'review-plan', exId = 'barbell-bench-press';
+          const name = 'Barbell bench press';
+          await window.RWDB.put('programs',programId,{id:programId,name:'Weekly review plan',weeksTotal:1,
+            blocks:[{name:'Build',weeks:[1],days:[{dow:1,name:'Bench',items:[{exId,ex:name,kind:'main',sets:2,reps:'8–12',rest:60}]}]}]});
+          const state = await window.RWDB.get('kv','state');
+          await window.RWDB.put('kv','state',{...state,activeProgramId:programId,startDate:new Date(now).toISOString().slice(0,10)});
+          for (const day of [1,4]) {
+            const id = 'weekly-' + day, start = now-day*86400000;
+            await window.RWDB.put('sessions',id,{id,programId,wk:1,dow:1,name:'Weekly bench ' + day,start,end:start+3600000,
+              exercises:[{uid:id,exId,name,kind:'strength',sets:Array.from({length:2},(_,i)=>({
+                id:id+'-'+i,t:'n',done:true,w:'135',u:'lb',r:'12',rpe:'7',
+              }))}],source:'repwright',setCount:2,volumeLb:3240});
+          }
+        }""")
+        await page.goto(BASE + "/#review")
+        await page.reload()
+        await page.get_by_role("button",name="Review increase",exact=True).click()
+        await expect(page.locator('#reviewLoad input')).to_have_value("140")
+        await second.reload()
+        await open_review(second,"Weekly bench 1")
+        await second.get_by_role("button",name="Add feedback",exact=True).click()
+        await second.locator('#exerciseFeedbackForm select[name="effort"]').select_option("pain")
+        await second.get_by_role("button",name="Save feedback",exact=True).click()
+        await expect(second.locator("[data-workout-review]")).to_contain_text("Review of the corrected workout log.")
+        await page.get_by_role("button",name="Confirm load",exact=True).click()
+        await expect(page.get_by_text("The weekly recommendation changed. Check your latest workout log or plan.",exact=True)).to_be_visible()
+        await expect(page.get_by_role("button",name="Review increase",exact=True)).to_have_count(0)
+        assert await page.evaluate("""async () => !(await window.RWDB.get('kv','state')).guidedLoads?.['review-plan']?.['barbell-bench-press']""")
+
+        await second.get_by_role("button",name="Edit feedback",exact=True).click()
+        await second.locator('#exerciseFeedbackForm select[name="effort"]').select_option("right")
+        await second.get_by_role("button",name="Save feedback",exact=True).click()
+        await expect(second.locator("[data-workout-review]")).to_contain_text("Review of the corrected workout log.")
+        await page.reload()
+        await page.get_by_role("button",name="Review increase",exact=True).click()
+        await second.evaluate("""async () => {
+          const state = await window.RWDB.get('kv','state');
+          await window.RWDB.put('kv','state',{...state, settings:{...state.settings,sound:false},
+            guidedLoads:{...state.guidedLoads,'other-plan':{row:{weight:100,unit:'lb'}}}});
+        }""")
+        await page.get_by_role("button",name="Confirm load",exact=True).click()
+        await expect(page.get_by_text("Saved 140 lb for future workouts",exact=False)).to_be_visible()
+        current = await page.evaluate("""async () => {
+          const state = await window.RWDB.get('kv','state');
+          return [state.settings.sound,state.guidedLoads['other-plan'].row.weight,state.guidedLoads['review-plan']['barbell-bench-press'].weight];
+        }""")
+        assert current == [False,100,140]
+        await page.get_by_role("button",name="Undo",exact=True).click()
+        await expect(page.get_by_role("button",name="Review increase",exact=True)).to_be_visible()
         assert not errors, errors
         await browser.close()
-        print("PASS Chromium at phone widths 320/390/430: Coach, screenshot deduplication, stale review protection, cross-tab target revalidation and undo")
+        print("PASS Chromium at phone widths 320/390/430: Coach, screenshot deduplication, stale review protection, target and weekly load revalidation")
 
 
 if __name__ == "__main__":

@@ -161,11 +161,11 @@ function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog(
   } : S.profile;
   return {...profile, activityRules:rules, preferredActivities};
 }
-function curWeek(p = prog()) { if (!p) return 1; return Math.max(1, Math.min(p.weeksTotal || 12, programWeekAt(new Date()))); }
+function curWeek(p = prog(), startDate = S.startDate) { if (!p) return 1; return Math.max(1, Math.min(p.weeksTotal || 12, programWeekAt(new Date(),startDate))); }
 const blockFor = (p, wk) => p.blocks.find(b => b.weeks.includes(wk)) || p.blocks[p.blocks.length - 1];
 const dayFor = (p, wk, dow) => { const b = blockFor(p, wk); return b && b.days.find(d => d.dow === dow); };
 const calendarDay = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5;
-const programWeekAt = date => Math.floor((calendarDay(mondayOf(date)) - calendarDay(mondayOf(parseYmd(S.startDate)))) / 7) + 1;
+const programWeekAt = (date, startDate = S.startDate) => Math.floor((calendarDay(mondayOf(date)) - calendarDay(mondayOf(parseYmd(startDate)))) / 7) + 1;
 const matchesPlanDay = (s, p, wk, dow) => s.programId === p.id && s.wk === wk && s.dow === dow;
 const isLift = d => !/^cardio$/i.test(d.name) && d.items.some(i => i.kind !== "cardio" && i.kind !== "warmup");
 function nextPlanned(p) {
@@ -574,10 +574,10 @@ VIEWS.train = () => {
   </div>`;
 };
 function nextOpenSet() { if (!ACTIVE) return null; for (let ei = 0; ei < ACTIVE.exercises.length; ei++) { const e = ACTIVE.exercises[ei]; if (e.skipped) continue; const si = e.sets.findIndex(z => !z.done); if (si >= 0) return {e, ei, si}; } return null; }
-function weeklyProposals(program) {
+function weeklyProposals(program, sessions = SESS, state = S) {
   const choices = new Map();
   const conflicting = new Set();
-  for (const day of blockFor(program, curWeek()).days) {
+  for (const day of blockFor(program,curWeek(program,state.startDate)).days) {
     for (const item of day.items) {
       const exercise = exOf(item.exId || item.ex);
       if (item.kind === "warmup" || kindOf(exercise) !== "strength") continue;
@@ -588,16 +588,16 @@ function weeklyProposals(program) {
   }
   return [...choices.values()].flatMap(({exercise, item}) => {
     if (conflicting.has(exercise.id)) return [];
-    const evidence = RWProgression.weeklyEvidence(SESS, exercise.id, item, program.id);
+    const evidence = RWProgression.weeklyEvidence(sessions, exercise.id, item, program.id);
     if (!evidence) return [];
     const {weight, unit, ceiling} = evidence[0];
-    if (unit !== S.settings.units) return [];
-    const saved = S.guidedLoads?.[program.id]?.[exercise.id];
+    if (unit !== state.settings?.units) return [];
+    const saved = state.guidedLoads?.[program.id]?.[exercise.id];
     if (saved && saved.unit === unit && saved.weight !== weight) return [];
     const suggestion = RWGuided.loadProposal({w:weight, r:ceiling, u:unit}, true, null);
     if (!suggestion) return [];
     const key = JSON.stringify(evidence.map(x => [x.date, x.weight, x.unit, x.ceiling, x.sets]));
-    if (S.weeklyDecisions?.[program.id]?.[exercise.id]?.key === key) return [];
+    if (state.weeklyDecisions?.[program.id]?.[exercise.id]?.key === key) return [];
     return [{id:exercise.id, name:exercise.n, evidence, key, ...suggestion}];
   });
 }
@@ -618,31 +618,57 @@ function weeklyCoachReview(program) {
 }
 async function saveReviewDecision(program, change, status, weight) {
   if (prog() !== program) return;
-  const decisions = {...S.weeklyDecisions, [program.id]:{...S.weeklyDecisions?.[program.id]}};
-  const loads = {...S.guidedLoads, [program.id]:{...S.guidedLoads?.[program.id]}};
-  const programDecisions = decisions[program.id], programLoads = loads[program.id];
-  const previous = programDecisions[change.id];
-  if (status === "clear") {
-    if (!previous) return;
-    if (previous.status === "accepted" && programLoads[change.id]?.reviewKey === previous.key) {
-      if (previous.previousLoad) programLoads[change.id] = previous.previousLoad;
-      else delete programLoads[change.id];
-    }
-    delete programDecisions[change.id];
-  } else {
-    const existing = programLoads[change.id];
-    programDecisions[change.id] = {name:change.name, key:change.key, status, weight, unit:change.unit};
-    if (status === "accepted") {
-      programDecisions[change.id].previousLoad = existing || null;
-      programLoads[change.id] = {weight, unit:change.unit, reviewKey:change.key};
-    }
+  const previous = S.weeklyDecisions?.[program.id]?.[change.id];
+  const priorLoad = S.guidedLoads?.[program.id]?.[change.id];
+  const expected = JSON.stringify([previous,priorLoad]);
+  let result;
+  try {
+    result = await RWDB.saveWeeklyReviewDecision(program.id,(state,savedProgram,sessions) => {
+      if (state?.activeProgramId !== program.id || !savedProgram) return null;
+      const decisions = {...state.weeklyDecisions, [program.id]:{...state.weeklyDecisions?.[program.id]}};
+      const loads = {...state.guidedLoads, [program.id]:{...state.guidedLoads?.[program.id]}};
+      const programDecisions = decisions[program.id], programLoads = loads[program.id];
+      const current = programDecisions[change.id], currentLoad = programLoads[change.id];
+      if (JSON.stringify([current,currentLoad]) !== expected) return null;
+      if (status === "clear") {
+        if (!current) return null;
+        if (current.status === "accepted" && currentLoad?.reviewKey === current.key) {
+          if (current.previousLoad) programLoads[change.id] = current.previousLoad;
+          else delete programLoads[change.id];
+        }
+        delete programDecisions[change.id];
+      } else {
+        if (!weeklyProposals(savedProgram,sessions,state).some(item => item.id === change.id && item.key === change.key)) return null;
+        programDecisions[change.id] = {name:change.name, key:change.key, status, weight, unit:change.unit};
+        if (status === "accepted") {
+          programDecisions[change.id].previousLoad = currentLoad || null;
+          programLoads[change.id] = {weight, unit:change.unit, reviewKey:change.key};
+        }
+      }
+      return {weeklyDecisions:decisions,guidedLoads:loads};
+    });
   }
-  try { await RWDB.put("kv", "state", {...S, weeklyDecisions:decisions, guidedLoads:loads}); }
   catch (error) { warnSave(error); return; }
-  S.weeklyDecisions = decisions;
-  S.guidedLoads = loads;
+  if (!result.changes) {
+    refreshSavedHistory(result.sessions);
+    if (result.state?.activeProgramId === program.id && prog() === program) {
+      if (result.program) PROGS[program.id] = result.program;
+      S.weeklyDecisions = result.state.weeklyDecisions;
+      S.guidedLoads = result.state.guidedLoads;
+    }
+    render();
+    return toast("The weekly recommendation changed. Check your latest workout log or plan.");
+  }
+  Object.assign(S,result.changes);
   render();
   toast(status === "accepted" ? "Load saved for future workouts in this plan." : status === "dismissed" ? "Suggestion dismissed." : previous.status === "accepted" ? "Review change undone." : "Suggestion restored if the logged evidence still qualifies.");
+}
+function refreshSavedHistory(sessions) {
+  const loaded = new Map(SESS.map(session => [session.id,session]));
+  SESS = sessions.map(session => {
+    const existing = loaded.get(session.id);
+    return JSON.stringify(existing) === JSON.stringify(session) ? existing : session;
+  });
 }
 function previousWorkingSet(e, si) {
   if (e.sets[si].t !== "n") return null;
@@ -1320,11 +1346,7 @@ async function dispatchGuidedAction(action) {
         return {ok:false,reason:"changed"};
       }
       if (result.sessions) {
-        const loaded = new Map(SESS.map(session => [session.id,session]));
-        SESS = result.sessions.map(session => {
-          const existing = loaded.get(session.id);
-          return JSON.stringify(existing) === JSON.stringify(session) ? existing : session;
-        });
+        refreshSavedHistory(result.sessions);
         render();
         return {ok:false,reason:"history"};
       }
