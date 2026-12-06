@@ -890,10 +890,14 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries({calm:"Calm",motivational:"Motivational",intense:"Intense",gymBro:"Gym Bro"}).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Workout voice<select id="coachVoiceSetting">${RWGuided.voices.map(value => `<option value="${value}" ${S.voiceEngine !== "device" && RWGuided.preferredVoice(S) === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
   </div><p class="small mute">Applies when you start a new coach session. Guided and Live Coach use Marin if Device voice is selected.</p><button class="btn" data-premium="voiceCoach">Open voice set logging and preview</button></div>
-  ${window.RW_NATIVE?.heartRateAuto ? `<div class="card stack"><h3>Apple Health</h3>
-    <label class="switch"><input type="checkbox" id="autoHeartRate" ${st.autoHeartRateSince ? "checked" : ""}> Automatically import Apple Watch heart rate</label>
-    <p class="small mute">After cardio, Repwright checks Apple Health for heart rate during your logged set. It checks again when you reopen Repwright, for up to seven days.</p>
-  </div>` : ""}
+  <div class="card stack"><h3>Apple Health</h3>
+    <label class="switch"><input type="checkbox" id="autoHeartRate" ${st.autoHeartRateSince ? "checked" : ""} ${window.RW_NATIVE?.heartRateAuto ? "" : "disabled"}> Automatically import Apple Watch heart rate</label>
+    <p class="small mute">${window.RW_NATIVE?.heartRateAuto
+      ? "After cardio, Repwright checks Apple Health for heart rate during your logged set. It checks again when you reopen Repwright, for up to seven days."
+      : window.RW_NATIVE?.platform === "ios"
+        ? "This installed Repwright build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install Repwright 1.4.1 HealthKit or later to enable this setting."
+        : "Open the installed Repwright HealthKit app on your iPhone to enable this setting."}</p>
+  </div>
   <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Stored only on this device. Export regularly — clearing Safari data deletes it.</p><div class="row"><button class="btn" data-act="backup">Export backup</button><label class="btn" style="cursor:pointer">Restore backup<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
@@ -1427,6 +1431,7 @@ document.addEventListener("change", async e => {
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFn(); void syncHeartRate(); } });
 window.addEventListener("rw-health-resume", () => void syncHeartRate());
+window.addEventListener("rw-native", () => { if (route() === "settings") render(); });
 
 const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet,
