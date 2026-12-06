@@ -19,6 +19,7 @@ The iPhone app wraps the web app and adds rest notifications on the lock screen,
 | Variable | Purpose |
 |---|---|
 | `OPENAI_API_KEY` | Enables the AI coach, session adjustments and meal estimates with OpenAI. Takes precedence if both providers have keys. |
+| `OPENAI_REALTIME_MODEL` | Optional Live Coach voice model override. Defaults to `gpt-realtime-1.5`. |
 | `OPENAI_MODEL` | Optional vision-capable model override. Defaults to `gpt-4.1-mini`. |
 | `ANTHROPIC_API_KEY` | Alternative provider for the same features. |
 | `APP_PASSCODE` | Required on AI requests so strangers can't use your key. Enter it once in Repwright → Settings → AI. |
@@ -54,5 +55,7 @@ Hands-free Coach confirms each strength set before logging it. Spoken encouragem
 The exercise library imports written reference entries from [Free Exercise DB](https://github.com/yuhonas/free-exercise-db), pinned to the source revision in `tools/import-exercise-library.mjs`. These entries support manual logging. Automatic programs and substitutions use Repwright’s reviewed catalog.
 
 The original handoff also calls for actionable lock-screen controls, additional exercise demos and camera movements, and a hands-free progress-photo countdown. Current integrations are Strong file import and export, Lose It! CSV import, and calendar file export. Direct Alice, Strong and Lose It! sync remain open.
+
+Live Coach is available from **Talk to Coach** on Coach and during a workout. It streams microphone audio to OpenAI only after you start a call. It can answer questions, follow up and take interruptions. It uses your training plan and recent workouts, plus a snapshot of the current workout when you start the conversation. Voice set logging stays available separately.
 
 The current web update adds the Today shortcut for AI Coach, a manual audio player for AI previews, a 10-second progress-photo camera timer, beta side-view push-up tracking, and load suggestions after two comparable sessions at manageable recorded effort.

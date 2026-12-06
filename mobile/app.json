@@ -14,7 +14,7 @@
       "infoPlist": {
         "CFBundleDisplayName": "Repwright",
         "NSCameraUsageDescription": "Repwright's camera coach watches your squat set to count reps and measure depth and lowering speed. Analysis runs on your iPhone; nothing is uploaded.",
-        "NSMicrophoneUsageDescription": "Repwright doesn't record sound. iOS asks for this because the camera coach uses the camera.",
+        "NSMicrophoneUsageDescription": "Repwright uses your microphone when you start a Live Coach conversation or tap Listen for voice set logging.",
         "NSPhotoLibraryUsageDescription": "Repwright lets you pick a meal photo or a progress photo when you choose to.",
         "WKAppBoundDomains": ["repwright-production.up.railway.app"],
         "ITSAppUsesNonExemptEncryption": false

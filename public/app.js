@@ -395,7 +395,7 @@ VIEWS.train = () => {
   <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2><span class="small mute num" id="elapsed">${fmtDur(Date.now() - A.start)}</span></div>
   <div class="row"><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
-  <div class="row"><button class="btn sm" data-premium="voiceCoach">Hands-free coach</button><button class="btn sm" data-premium="music">Workout music</button></div>
+  <div class="row"><button class="btn sm pri" data-act="liveCoach">Talk to Coach</button><button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div>
   ${progression.length ? `<details class="card"><summary><b>Progression suggestions</b></summary>
   ${progression.map(({exercise,evidence}) => `<p><b>${esc(exercise.name)}</b> · Consider the smallest load increase your equipment allows. You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
   ${A.warmupNote ? `<details class="card"><summary><b>Warm-up</b> <span class="small mute">· 10 min</span></summary><p class="small" style="margin:8px 0 0">${esc(A.warmupNote)}</p></details>` : ""}
@@ -871,8 +871,29 @@ Goals: ${(P.goals || []).join(", ")}. Equipment: ${(P.equipment || []).map(k => 
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets}x${i.reps}`).join(", ")).join(" | ") : ""}
 Recent sessions:\n${recent || "none"}
 You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
+function liveCoach() {
+  const workout = ACTIVE && {
+    name:ACTIVE.name, units:S.settings.units,
+    exercises:ACTIVE.exercises.filter(e => !e.skipped).map(e => ({
+      name:e.name, target:e.target,
+      completed:e.sets.filter(z => z.done).map(z => ({reps:z.r, load:z.w, unit:z.u, effort:z.rpe})),
+      remaining:e.sets.filter(z => !z.done).length,
+    })),
+  };
+  const context = coachSystem() + (workout ? "\nCurrent workout snapshot: " + JSON.stringify(workout) : "");
+  let unavailable = "";
+  if (!SERVER.online) unavailable = "Live Coach needs an internet connection. Reopen it when you’re online.";
+  else if (!SERVER.checked) unavailable = "Repwright is checking the AI connection. Close this and try again in a moment.";
+  else if (!SERVER.ai || SERVER.provider !== "openai") unavailable = "Live Coach requires an OpenAI connection.";
+  else if (!S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
+  window.RWLiveCoach.open({
+    sheet, closeSheet, context, style:S.voiceStyle, voice:S.liveCoachVoice || S.voiceEngine,
+    saveVoice:voice => { S.liveCoachVoice = voice; saveState(); },
+    passcode:S.settings.aiPass, unavailable,
+  });
+}
 VIEWS.coach = () => `<div class="stack" style="padding-bottom:80px"><div class="row between"><h1>Coach <span class="tag">Beta</span></h1>${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
-  <div class="row"><a class="btn pri" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a><button class="btn" data-premium="voiceCoach">Voice settings & preview</button></div>
+  <div class="row"><button class="btn pri" data-act="liveCoach">Talk to Coach</button><a class="btn" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a><button class="btn" data-premium="voiceCoach">Voice set logging settings</button></div>
   <p class="small mute" style="margin:0">Uses AI (opt-in). Sends your plan, avoidance rules and last 5 sessions with each message — no food, photos or measurements.</p>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("") || `<div class="seg" style="flex-wrap:wrap">${["I only have 25 minutes today — what should I keep?","The cable tower is taken. What do I swap?","I missed Tuesday. What now?","My lower back feels tight — what should I change today?"].map(q => `<button data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`}</div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask your coach" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button></form></div>`;
@@ -1152,6 +1173,7 @@ document.addEventListener("click", async e => {
     case "addPending": { $$("[data-pf]").forEach(i => { const f = pendingFood[+i.dataset.pf]; f[i.dataset.k] = i.dataset.k === "name" ? i.value : +i.value || 0; }); (FOOD[fuelDate] = FOOD[fuelDate] || []).push(...pendingFood); pendingFood = null; await saveFood(fuelDate); render(); toast("Saved"); break; }
     case "clearPending": pendingFood = null; $("#foodAI").innerHTML = ""; break;
     case "delFood": FOOD[fuelDate].splice(+b.dataset.i, 1); await saveFood(fuelDate); render(); break;
+    case "liveCoach": liveCoach(); break;
     case "ask": ask(b.dataset.q); break;
     case "clearChat": CHAT = []; RWDB.put("kv", "chat", CHAT); render(); break;
     case "logBody": { const e2 = {date:ymd()}; ["weight","waist","arm","chest"].forEach(k => { const v = $("#b_" + k).value; if (v) e2[k] = +v; }); if (Object.keys(e2).length < 2) break; S.body = [e2, ...S.body.filter(x => x.date !== e2.date)].sort((x, y) => x.date < y.date ? 1 : -1); if (e2.weight) S.profile.weightLb = e2.weight; await saveState(); render(); toast("Saved"); break; }
