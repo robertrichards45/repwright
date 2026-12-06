@@ -88,7 +88,7 @@ test("guided speech generates the actual cue with the selected coaching tone", a
     const body = JSON.parse(req.body);
     assert.equal(body.input,"Rest is over. Bench press, set two.");
     assert.equal(body.voice,"cedar");
-    assert.match(body.instructions,/firm, grounded speaking voice at normal speed/i);
+    assert.match(body.instructions,/project hard and loud/i);
     return new Response("mock audio");
   });
   assert.equal(result.toString(),"mock audio");

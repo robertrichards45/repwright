@@ -75,7 +75,7 @@ window.RWGuidedSession = (() => {
           headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
           body:JSON.stringify({
             task:"json", maxTokens:400,
-            system:"Write natural, distinct one-sentence coaching cues. Encourage steady effort and good technique. Never encourage training through pain or prescribe speed, weight, or intensity. Use contractions and ordinary gym language. Write each line as something a coach would say quietly to one lifter beside the rack. Skip slogans, shouty punctuation, and strings of abrupt one-word commands.",
+            system:"Write natural, distinct one-sentence coaching cues. Encourage steady effort and good technique. Never encourage training through pain or prescribe speed, weight, or intensity. Use contractions and ordinary gym language. Write each line as something a coach would say quietly to one lifter beside the rack. Use loud, punchy commands and emphatic punctuation for Intense. For other styles, keep the delivery conversational.",
             prompt:`For the ${current.style} coaching style, return eight varied workout encouragement lines of at most twelve words each as {"lines":["..."]}.`,
           }),
         });

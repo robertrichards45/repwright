@@ -4,7 +4,7 @@ const voices = new Set(["marin", "cedar", "coral"]);
 const styles = {
   calm:"Calm and reassuring with an unhurried pace.",
   motivational:"Warm and encouraging, with energy that fits the conversation.",
-  intense:"Speak with the quiet authority of a strength coach beside the rack. Put emphasis on one actionable cue and then ease off. Keep normal pacing and connected phrasing. No barking or pressure to push through pain.",
+  intense:"Bring loud, gritty powerlifting-coach energy when rallying the athlete for a set. Use short commands, punch the action words, and sound fired up. Direct the aggression at the effort. Keep pain and recovery conversations measured, and never pressure the lifter to push through pain.",
   gymBro:"Casual and upbeat like a gym buddy, without forced slang or repeated catchphrases.",
 };
 
