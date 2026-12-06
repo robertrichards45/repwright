@@ -712,7 +712,7 @@ async function restoreBackup(d) {
 VIEWS.about = () => `<div class="stack"><h1>This release</h1>
   <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV/JSON/Strong export</li><li>Strong CSV & share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
   <div class="card"><h3>Beta (needs your API key on the server)</h3><ul class="small"><li>AI coach chat, meal photo/description estimates</li></ul></div>
-  <div class="card"><h3>Not yet available</h3><ul class="small"><li>AI program adaptation with accept/undo, recovery check-ins</li><li>Cross-device sync & accounts</li><li>Apple Health, Lose It! live sync, Alice integration (needs Alice's import format)</li><li>Barcode scanning, saved meals</li><li>Notebook, travel pause, trainer share, progress photos, balance preview, building blocks, watch/lock-screen controls</li><li>Demo videos</li></ul></div></div>`;
+  <div class="card"><h3>Not yet available</h3><ul class="small"><li>AI program adaptation with accept/undo, recovery check-ins</li><li>Cross-device sync & accounts</li><li>Apple Health and Lose It! live sync</li><li>Barcode scanning, saved meals</li><li>Notebook, travel pause, trainer share, progress photos, balance preview, building blocks, watch/lock-screen controls</li><li>Demo videos</li></ul></div></div>`;
 VIEWS.body = () => S.settings.bodyOn ? `<div class="stack"><h1>Body</h1><div class="card stack"><div class="grid2">${[["weight","Weight (lb)"],["waist","Waist (in)"],["arm","Arm, flexed (in)"],["chest","Chest (in)"]].map(([k, l]) => `<label class="f">${l}<input type="text" inputmode="decimal" id="b_${k}"></label>`).join("")}</div><button class="btn pri" data-act="logBody">Save today</button></div>
   <div class="card"><h3>Weight</h3><div class="fig" id="wFig"></div></div><div class="card"><h3>Waist</h3><div class="fig" id="waFig"></div></div>
   <div class="card list">${S.body.map((b, i) => `<div class="li"><span class="grow"><b>${esc(fmtDate(parseYmd(b.date)))}</b><span class="small mute">${["weight","waist","arm","chest"].filter(k => b[k]).map(k => `${k} ${b[k]}`).join(" · ")}</span></span><button class="btn sm ghost" data-act="delBody" data-i="${i}" aria-label="Delete">✕</button></div>`).join("") || `<div class="empty">No measurements yet.</div>`}</div></div>` : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
@@ -728,7 +728,7 @@ VIEWS.connect = () => `<div class="stack"><div><h1>Connections</h1><p class="mut
    <div class="grid2"><label class="f">From<input type="date" id="calStart" value="${esc(ymd())}"></label><label class="f">Time<input type="time" id="calTime" value="18:00"></label><label class="f">Weeks<select id="calWeeks">${[1,2,4,8,12].map(w => `<option ${w === 4 ? "selected" : ""}>${w}</option>`).join("")}</select></label></div>
    <button class="btn" data-act="calPreview">Review events</button><div id="calPrev">${calPreview ? calPrevHtml() : ""}</div></div>
   <div class="card stack"><div class="row between"><h3>Lose It!</h3><span class="tag">One-way import</span></div><p class="small mute" style="margin:0">Lose It! doesn't offer a public API for other apps. If you have a CSV export from Lose It!, import it here; your Repwright food log can be exported as CSV.</p><div class="row"><label class="btn" style="cursor:pointer">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div></div>
-  <div class="card stack"><div class="row between"><h3>Alice (your app)</h3><span class="tag warn">Waiting on Alice's format</span></div><p class="small mute" style="margin:0">Repwright exports a full JSON backup Alice can read. To connect it properly, I need to know how Alice stores or accepts data.</p><button class="btn" data-act="backup">Export JSON for Alice</button></div>
+  <div class="card stack"><h3>Alice</h3><p class="small mute" style="margin:0">Save your training summary to Files, then open Alice → Settings → RepWright → Import training file.</p><div class="row"><button class="btn" data-act="aliceExport">Export for Alice</button>${window.RW_NATIVE?.alice ? '<button class="btn" data-act="openAlice">Open Alice</button>' : ''}</div></div>
   <div class="card stack"><div class="row between"><h3>Apple Health</h3><span class="tag warn">Needs a native iPhone app</span></div><p class="small mute" style="margin:0">Web apps can't read or write Apple Health. This needs a native build later.</p></div></div>`;
 VIEWS.connect.after = () => {
   $("#strongCsv").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { strongPreview = parseStrongCsv(await f.text()); render(); } catch (er) { toast(er.message); } };
@@ -1054,6 +1054,24 @@ document.addEventListener("click", async e => {
     case "calcBump": calc.target = Math.max(0, (+calc.target || 0) + +b.dataset.d); $("#calcBody").innerHTML = calcBody(); break;
     case "exportCsv": download(`repwright-sets-${ymd()}.csv`, exportSetsCsv(), "text/csv"); break;
     case "exportStrong": download(`repwright-strong-format-${ymd()}.csv`, exportStrongCsv(), "text/csv"); break;
+    case "openAlice": native({type:"openAlice"}); break;
+    case "aliceExport": {
+      const p = prog();
+      const programs = p ? [{
+        id:p.id, name:p.name, weeksTotal:p.weeksTotal,
+        blocks:p.blocks.map(b => ({
+          name:b.name, weeks:b.weeks,
+          days:b.days.map(d => ({dow:d.dow, name:d.name})),
+        })),
+      }] : [];
+      const training = {
+        app:"Repwright Training", version:1, exported:new Date().toISOString(),
+        state:{activeProgramId:S.activeProgramId, startDate:S.startDate}, programs,
+        sessions:SESS.map(s => ({name:s.name, start:s.start, setCount:s.setCount})),
+      };
+      download(`repwright-training-${ymd()}.json`, JSON.stringify(training), "application/json");
+      break;
+    }
     case "backup": {
       const settings = {...S.settings};
       delete settings.aiPass;

@@ -2,7 +2,7 @@
 // Native extras the web can't do reliably: rest-timer notifications when the phone is locked,
 // haptics, keeping the screen awake during a workout, and real file export via the share sheet.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View, ActivityIndicator } from 'react-native';
+import { Alert, Linking, Pressable, Text, View, ActivityIndicator } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import * as Haptics from 'expo-haptics';
@@ -38,17 +38,42 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const pageReady = useRef(false);
+  const todayPending = useRef(false);
+
+  const openPendingToday = useCallback(() => {
+    if (!pageReady.current || !todayPending.current || !ref.current) return;
+    todayPending.current = false;
+    ref.current.injectJavaScript("window.location.hash = '#today'; true;");
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const handle = (url: string | null | undefined) => {
+      if (!active || (url !== 'repwright://today' && url !== 'repwright://today/')) return;
+      todayPending.current = true;
+      openPendingToday();
+    };
+    const subscription = Linking.addEventListener('url', ({ url }) => handle(url));
+    Linking.getInitialURL().then(handle).catch(() => {});
+    return () => { active = false; subscription.remove(); };
+  }, [openPendingToday]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
       switch (m.type) {
+        case 'openAlice':
+          if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
+          try { await Linking.openURL('alice://repwright'); }
+          catch { Alert.alert('Could not open Alice', 'Install the updated Alice app, then try again.'); }
+          break;
         case 'haptic':
           if (m.style === 'success') await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           else if (m.style === 'warning') await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -63,7 +88,7 @@ export default function App() {
           const name = String(m.filename || 'repwright-export.txt').replace(/[^\w.\-]+/g, '_');
           const f = new File(Paths.cache, name);
           if (f.exists) f.delete();
-          f.create(); f.write(String(m.data ?? ''));
+          f.create(); await f.write(String(m.data ?? ''));
           if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri, { mimeType: m.mime || 'text/plain', dialogTitle: name });
           break;
         }
@@ -106,6 +131,8 @@ export default function App() {
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
         setSupportMultipleWindows={false}
+        onLoadStart={() => { pageReady.current = false; }}
+        onLoad={() => { pageReady.current = true; openPendingToday(); }}
         onLoadEnd={() => setLoading(false)}
         onError={(e: any) => setFailed(e.nativeEvent.description || 'Network error')}
         onHttpError={(e: any) => { if (e.nativeEvent.statusCode >= 500) setFailed(`Server error ${e.nativeEvent.statusCode}`); }}
