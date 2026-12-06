@@ -102,3 +102,62 @@ test("guided speech generates the actual cue with the selected coaching tone", a
   assert.equal(result.toString(),"mock audio");
   assert.equal(await guidedSpeech(provider,"calm","unknown","Test",() => assert.fail("Unexpected request")),null);
 });
+
+test("heart-rate dictation accepts common number formats and ignores unrelated speech", () => {
+  for (const phrase of ["148", "148 BPM", "My heart rate is one hundred and forty-eight", "one forty-eight", "one four eight"]) {
+    assert.equal(RWGuided.parseHeartRate(phrase), 148);
+  }
+  for (const phrase of ["I did 148 reps", "148 to 150", "0", "301 bpm", "one hundred and", "skip"]) {
+    assert.equal(RWGuided.parseHeartRate(phrase), null);
+  }
+});
+
+test("cardio prompts play before dictation and a reading only updates the prompted set", async () => {
+  const listeners = new Map(), controls = new Map(), messages = [], played = [];
+  const input = {value:""};
+  const window = {
+    RW_NATIVE:{guidedCoach:true}, addEventListener:(event, fn) => listeners.set(event, fn),
+    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+    speechSynthesis:{speak(cue) { played.push(cue.text); cue.onend(); }},
+  };
+  const document = {hidden:false, addEventListener() {}, querySelector:selector => selector.startsWith('input') ? input : null};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {
+    window, document, RWGuided, AbortController, setTimeout, clearTimeout,
+  });
+  const first = {id:"first"}, second = {id:"second"}, exercise = {kind:"cardio", sets:[first, second]};
+  const ACTIVE = {id:"workout", exercises:[exercise]};
+  let writes = 0;
+  const guide = window.RWGuidedSession.install({
+    state:() => ({S:{settings:{}}, ACTIVE, SERVER:{online:false}}), currentSet:() => ({e:exercise, si:1}),
+    sheet:() => ({querySelector(selector) {
+      if (!controls.has(selector)) controls.set(selector, {checked:selector === "#guideHeartRate"});
+      return controls.get(selector);
+    }}),
+    closeSheet() {}, render() {}, saveState() {}, esc:x=>x,
+    native(message) {
+      if (message.type === "guidedListen") assert.ok(played.length, "dictation opens only after the prompt");
+      messages.push(message);
+    },
+    saveHeartRate:async () => { writes++; },
+  });
+  guide.open();
+  controls.get("#guideStart").onclick();
+  await guide.askHeartRate(exercise, first, () => true);
+  assert.match(played[0], /average heart rate/);
+  const receive = listeners.get("rw-guided-result");
+  receive({detail:{id:messages.at(-1).id, text:"148 beats per minute"}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(first.hr, "148");
+  assert.equal(second.hr, undefined);
+  assert.equal(input.value, "148");
+  await guide.askHeartRate(exercise, second, () => true);
+  const expired = messages.at(-1).id;
+  guide.clearHeartRate();
+  assert.equal(messages.at(-1).type, "guidedStop");
+  receive({detail:{id:expired, text:"169"}});
+  assert.equal(second.hr, undefined);
+  await guide.askHeartRate(exercise, second, () => true);
+  receive({detail:{id:messages.at(-1).id, text:"skip"}});
+  assert.equal(second.hr, undefined);
+  assert.equal(writes, 1);
+});

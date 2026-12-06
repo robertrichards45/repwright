@@ -11,6 +11,10 @@ const mondayOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getD
 const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"], DOWL = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 const fmtDate = ms => new Date(ms).toLocaleDateString(undefined, {weekday:"short", month:"short", day:"numeric"});
 const fmtDur = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`; };
+const workoutDuration = ms => {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return seconds < 3600 ? runClock(seconds) : `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+};
 const e1rm = (w, r) => (!w || !r) ? 0 : r === 1 ? w : w * (1 + Math.min(r, 12) / 30);
 const rnd = (n, s = 1) => Math.round(n / s) * s;
 const slug = s => String(s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -149,17 +153,28 @@ function nextPlanned(p) {
   return null;
 }
 function snapshot(p, label) { p.revisions = p.revisions || []; p.revisions.unshift({at:Date.now(), label, blocks:JSON.parse(JSON.stringify(p.blocks))}); p.revisions = p.revisions.slice(0, 40); }
-function cardioInterval(target) {
-  const reps = String(target?.reps || "").trim();
+function cardioSeconds(reps) {
+  reps = String(reps || "").trim();
   const clock = reps.match(/^(\d+):([0-5]\d)(?=\s|$)/);
   const duration = reps.match(/^(\d+(?:\.\d+)?)\s*[-–]?\s*(seconds?|secs?|s|minutes?|mins?|m)\b/i);
-  const work = clock ? Number(clock[1]) * 60 + Number(clock[2]) : duration &&
+  const seconds = clock ? Number(clock[1]) * 60 + Number(clock[2]) : duration &&
     Math.round(Number(duration[1]) * (/^m/i.test(duration[2]) ? 60 : 1));
+  return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0;
+}
+function cardioInterval(target) {
+  const work = cardioSeconds(target?.reps);
   const recovery = Number(target?.rest);
-  if (Number.isSafeInteger(work) && work > 0 && Number.isSafeInteger(recovery) && recovery > 0) {
+  if (work && Number.isSafeInteger(recovery) && recovery > 0) {
     return {work, recovery};
   }
   return null;
+}
+function plannedCardio(e) {
+  const interval = cardioInterval(e.target);
+  const seconds = interval ? interval.work + interval.recovery : cardioSeconds(e.target?.reps);
+  const distance = String(e.target?.reps || "").trim().match(/^(\d+(?:\.\d+)?)\s*(mi(?:les?)?|km|kilomet(?:er|re)s?|met(?:er|re)s?)$/i);
+  const dist = distance && Number(distance[1]) > 0 ? distance[0] : "";
+  return {min:seconds ? (seconds / 60).toFixed(2) : "", dist};
 }
 function estMinutes(day) { return Math.round(day.items.reduce((a, i) => { const sets = typeof i.sets === "number" ? i.sets : 3; if (i.kind === "warmup") return a + 10; if (i.kind === "cardio") { const interval = cardioInterval(i); return a + (interval ? sets * (interval.work + interval.recovery) / 60 : firstNum(i.reps) && /min/.test(i.reps) ? firstNum(i.reps) : sets * 1.5); } return a + sets * (0.75 + (i.rest || 90) / 60); }, 0)); }
 
@@ -428,7 +443,7 @@ VIEWS.train = () => {
     exercise:e, evidence:RWProgression.suggest(SESS, e.exId, e.target, A.programId)
   })).filter(x => x.evidence);
   return `<div class="stack logger">
-  <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2><span class="small mute num" id="elapsed">${fmtDur(Date.now() - A.start)}</span></div>
+  <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2></div>
   <div class="row"><a class="btn sm" href="#plan">Switch plan</a><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
   ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
@@ -441,6 +456,7 @@ VIEWS.train = () => {
   <button class="btn block" data-act="addEx">${ic("plus",18)} Add exercise</button>
   </div>
   <div class="thumbbar" id="thumbbar">
+    <span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span>
     ${A.interval ? intervalHtml(A.interval) : `${restEnd > Date.now() ? timerHtml() : ""}
     <div class="row tb-main">${next ? nextSetBar(next) : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri" data-act="finishW">Finish</button>`}</div>`}
   </div>`;
@@ -566,6 +582,7 @@ function exCard(e, ei) {
   const cols = e.kind === "cardio" ? ["MIN","DIST"] : e.kind === "carry" || e.kind === "time" ? [S.settings.units.toUpperCase(),"REPS/TIME"] : [S.settings.units.toUpperCase(),"REPS"];
   const rpe = S.settings.showRpe && e.kind === "strength";
   const interval = e.kind === "cardio" && cardioInterval(e.target);
+  const planned = e.kind === "cardio" ? plannedCardio(e) : null;
   const swapped = e.planned && e.planned !== e.exId;
   const tgtReps = e.target ? String(e.target.reps).match(/\d+/) : null;
   return `<div class="card exc" id="ex-${e.uid}">
@@ -576,15 +593,16 @@ function exCard(e, ei) {
     ${!e.sets.some(z => z.done) && notesFor(e.exId).some(n => n.pinned) ? `<div class="pins">${notesFor(e.exId).filter(n => n.pinned).map(n => `<div class="pin">📌 ${esc(n.text)}</div>`).join("")}</div>` : ""}
     ${x.r != null && riskFor(x) !== "ok" ? `<p class="small" style="color:var(--warn);margin:6px 0 0">This exercise conflicts with your avoidance rules (${esc((S.profile.limits || []).join(", "))}). Consider swapping it.</p>` : ""}
     ${["outdoor-run","brisk-walk-outdoors"].includes(e.exId) && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="trackRun" data-ei="${ei}">Track outdoor distance</button>` : ""}
-    ${interval && !ACTIVE.interval && e.sets.some(z => !z.done) ? `<div class="row"><button class="btn sm" data-act="startIntervals" data-ei="${ei}">Start intervals</button><span class="small mute">${runClock(interval.work)} hard · ${runClock(interval.recovery)} recovery</span></div>` : ""}
+    ${interval ? `<div class="row">${!ACTIVE.interval && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="startIntervals" data-ei="${ei}">Start intervals</button>` : ""}<span class="small mute">${runClock(interval.work)} hard + ${runClock(interval.recovery)} recovery = ${runClock(interval.work + interval.recovery)} per round</span></div>` : ""}
     <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
     ${e.sets.map((z, si) => { const lab = labs[si]; const p0 = z.t !== "w" && pv ? pv.sets[(++n) - 1] : null;
       const pvTxt = p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? fmtW(p0.w, p0.u) + "×" : ""}${p0.r}`) : "—";
-      const ph = e.kind === "cardio" ? ["min","mi"] : [p0 ? fmtW(p0.w, p0.u) : "", p0 ? p0.r : (tgtReps ? tgtReps[0] : "")];
+      const fill = planned && !z.done && si < Number(e.target?.sets);
+      const ph = e.kind === "cardio" ? ["min", S.settings.units === "kg" ? "km" : "mi"] : [p0 ? fmtW(p0.w, p0.u) : "", p0 ? p0.r : (tgtReps ? tgtReps[0] : "")];
       return `<tr class="${z.done ? "done" : ""} ${z.t === "w" ? "warm" : ""}"><td><button class="typ ${z.t}" data-act="setType" data-ei="${ei}" data-si="${si}" aria-label="Set type ${lab}, tap to change">${lab}</button></td>
       <td><button class="pv" data-act="copyPrev" data-ei="${ei}" data-si="${si}" ${p0 ? "" : "disabled"} aria-label="Copy previous ${esc(pvTxt)}">${esc(pvTxt)}</button></td>
-      <td><input inputmode="decimal" type="text" value="${esc(e.kind === "cardio" ? z.min : fmtW(z.w, z.u))}" placeholder="${esc(ph[0])}" data-in="${e.kind === "cardio" ? "min" : "w"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[0]} set ${lab}"></td>
-      <td><input inputmode="${e.kind === "strength" ? "numeric" : "text"}" type="text" value="${esc(e.kind === "cardio" ? z.dist : z.r)}" placeholder="${esc(ph[1])}" data-in="${e.kind === "cardio" ? "dist" : "r"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[1]} set ${lab}"></td>
+      <td><input inputmode="decimal" type="text" value="${esc(planned ? (z.min || (fill ? planned.min : "")) : fmtW(z.w, z.u))}" placeholder="${esc(ph[0])}" data-in="${e.kind === "cardio" ? "min" : "w"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[0]} set ${lab}"></td>
+      <td><input inputmode="${e.kind === "strength" ? "numeric" : "text"}" type="text" value="${esc(planned ? (z.dist || (fill ? planned.dist : "")) : z.r)}" placeholder="${esc(ph[1])}" data-in="${e.kind === "cardio" ? "dist" : "r"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[1]} set ${lab}"></td>
       ${rpe ? `<td><input inputmode="decimal" type="text" value="${esc(z.rpe)}" placeholder="8" data-in="rpe" data-ei="${ei}" data-si="${si}" aria-label="RPE set ${lab}" class="rpe"></td>` : ""}
       <td><button class="ck" data-act="doneSet" data-ei="${ei}" data-si="${si}" aria-label="${z.done ? "Undo" : "Complete"} set ${lab}" aria-pressed="${z.done}">${ic("check",20)}</button></td></tr>`; }).join("")}
     </tbody></table>
@@ -786,7 +804,9 @@ function intervalHtml(timer) {
   const left = Math.max(0, Math.ceil((timer.end - Date.now()) / 1000));
   return `<div class="timer" id="intervalTimer" role="timer"><div class="t-wrap">
     <span class="small">${timer.phase === "work" ? "Go hard" : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}</span>
-    <span class="t" id="intervalLeft">${runClock(left)}</span><span class="small">${esc(exercise?.name || "Cardio")}</span></div>
+    <span class="t" id="intervalLeft">${runClock(left)}</span><span class="small">${esc(exercise?.name || "Cardio")}</span>
+    ${timer.phase === "recovery" && guide.heartRateOn?.() ? '<span class="small" id="intervalHeartStatus" role="status"></span>' : ""}</div>
+    ${timer.phase === "recovery" && guide.heartRateOn?.() ? '<button data-act="guideHeartListen">Heart rate</button>' : ""}
     <button data-act="stopIntervals">Stop</button></div>`;
 }
 function startIntervals(exercise) {
@@ -797,6 +817,7 @@ function startIntervals(exercise) {
   const sets = exercise.sets.filter(z => !z.done).map(z => z.id);
   if (!duration || !sets.length) return;
 
+  guide.clearHeartRate?.();
   restEnd = workout.restEnd = 0;
   native({type:"restCancel"});
   workout.interval = {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work", end:Date.now() + duration.work * 1000};
@@ -810,7 +831,7 @@ function tickIntervals(now, stop = false) {
   const timer = workout?.interval;
   if (!timer) return;
   const exercise = workout.exercises.find(e => e.uid === timer.exercise);
-  let changed = false;
+  let changed = false, recoverySet;
   while (workout.interval) {
     const set = exercise?.sets.find(z => z.id === timer.sets[timer.index]);
     if (!set || set.done || exercise.skipped || exercise.exId !== timer.exId) {
@@ -823,8 +844,10 @@ function tickIntervals(now, stop = false) {
     if (timer.phase === "work") {
       timer.phase = "recovery";
       timer.end += timer.recovery * 1000;
+      recoverySet = set;
       continue;
     }
+    recoverySet = null;
     set.done = true;
     set.at = timer.end;
     set.min = ((timer.work + timer.recovery) / 60).toFixed(2);
@@ -841,11 +864,16 @@ function tickIntervals(now, stop = false) {
     changed = true;
   }
   if (changed) {
+    guide.clearHeartRate?.();
     void saveActive();
     if (route() === "train") render();
     if (!stop && !document.hidden) {
       haptic("success");
       timerSignal(workout.interval?.phase === "recovery" ? 520 : 880);
+      if (recoverySet && workout.interval && timer.end - now >= 8000) {
+        void guide.askHeartRate?.(exercise, recoverySet, () => ACTIVE === workout && workout.interval === timer &&
+          timer.phase === "recovery" && timer.sets[timer.index] === recoverySet.id && Date.now() < timer.end);
+      }
       if (!workout.interval && timer.index === timer.sets.length) toast("Cardio intervals complete");
     }
   } else {
@@ -855,7 +883,7 @@ function tickIntervals(now, stop = false) {
 }
 function timerHtml() { const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
 function tickFn() {
-  const el = $("#elapsed"); if (el && ACTIVE) el.textContent = fmtDur(Date.now() - ACTIVE.start);
+  const el = $("#elapsed"); if (el && ACTIVE) el.textContent = workoutDuration(Date.now() - ACTIVE.start);
   if (ACTIVE?.interval) { tickIntervals(Date.now()); return; }
   guide.cardioTick(Date.now());
   if (!restEnd) return;
@@ -865,6 +893,25 @@ function tickFn() {
   const tl = $("#tleft"); if (tl) tl.textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
 }
 let actx = null;
+async function playWorkoutPrompt(blob, signal) {
+  if (!actx || signal.aborted) return false;
+  await actx.resume();
+  const buffer = await actx.decodeAudioData(await blob.arrayBuffer());
+  if (signal.aborted) return false;
+  const source = actx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(actx.destination);
+  return new Promise(resolve => {
+    const stop = () => source.stop();
+    source.onended = () => {
+      signal.removeEventListener("abort", stop);
+      source.disconnect();
+      resolve(!signal.aborted);
+    };
+    source.start();
+    signal.addEventListener("abort", stop, {once:true});
+  });
+}
 function timerSignal(frequency) {
   if (S.settings.sound) try { if (actx) { const o = actx.createOscillator(), g = actx.createGain(); o.connect(g); g.connect(actx.destination); o.frequency.value = frequency; g.gain.setValueAtTime(.3, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .7); o.start(); o.stop(actx.currentTime + .7); } } catch {}
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
@@ -877,7 +924,8 @@ function restDone() {
 function startRest(e) {
   // In a superset, rest only after the last exercise of the group for that round.
   if (e.group) { const grp = ACTIVE.exercises.filter(x => x.group === e.group && !x.skipped); const last = grp[grp.length - 1]; if (last !== e) return; }
-  const sec = e.target && e.target.rest ? e.target.rest : S.settings.restDefault; if (!sec) return;
+  const sec = e.kind === "cardio" && e.target ? e.target.rest ?? S.settings.restDefault : e.target?.rest || S.settings.restDefault;
+  if (!sec) return;
   restEnd = Date.now() + sec * 1000; restFor = e.name; ACTIVE.restEnd = restEnd; ACTIVE.restFor = restFor; native({type:"restStart", seconds:sec, title:nextOpenSet() ? nextOpenSet().e.name : e.name});
 }
 async function completeSet(ei, si, {usePlaceholders = true, strict = false} = {}) {
@@ -890,7 +938,13 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false} = {}
   const previousRest = {restEnd, restFor};
   if (!z.done) {
     const row = $(`#ex-${e.uid} tbody tr:nth-child(${si + 1})`);
-    if (row && usePlaceholders) { row.querySelectorAll("input[data-in]").forEach(inp => { if (!inp.value && inp.placeholder) z[inp.dataset.in] = inp.placeholder; }); }
+    if (usePlaceholders && e.kind === "cardio" && si < Number(e.target?.sets)) {
+      const planned = plannedCardio(e);
+      z.min ||= planned.min;
+      z.dist ||= planned.dist;
+    } else if (row && usePlaceholders && e.kind !== "cardio") {
+      row.querySelectorAll("input[data-in]").forEach(inp => { if (!inp.value && inp.placeholder) z[inp.dataset.in] = inp.placeholder; });
+    }
     if (e.kind === "strength" && z.w !== "" && z.u !== S.settings.units) z.u = S.settings.units;
     z.done = true; z.at = Date.now(); haptic("light"); startRest(e);
   } else { z.done = false; delete z.at; }
@@ -907,7 +961,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false} = {}
     }
   } else await saveActive();
   render();
-  if (z.done) guide.afterSet(z);
+  if (z.done) guide.afterSet(z, e);
   toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked", async () => { Object.assign(z, JSON.parse(before)); if (!z.done) { restEnd = 0; } await saveActive(); render(); });
 }
 function warmupSets(work, unit) {
@@ -993,7 +1047,7 @@ async function finishWorkout() {
   ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
   S.recent = [...new Set(kept.map(e => e.exId).concat(S.recent))].slice(0, 20); saveState();
   const swaps = (A.swaps || []).filter(s => s.from !== s.to);
-  sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${fmtDur(sess.end - sess.start)}</p>
+  sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${workoutDuration(sess.end - sess.start)} total</p>
   <div class="grid2" style="margin:12px 0"><div class="kpi"><span class="v">${sets}</span><span class="l">Working sets (warm-ups not counted)</span></div><div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div></div>
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
   ${swaps.length && A.programId && PROGS[A.programId] ? `<div class="card stack" style="margin-top:12px"><b>You swapped exercises today.</b><p class="small mute" style="margin:0">Your saved routine is unchanged. Apply any swap permanently?</p>${swaps.map((s, i) => `<label class="radio"><input type="checkbox" data-swap="${i}"> ${esc(exOf(s.from).n)} → ${esc(exOf(s.to).n)} (all phases, ${DOWL[A.dow]})</label>`).join("")}<button class="btn" id="applySwaps">Apply selected</button></div>` : ""}
@@ -1045,10 +1099,10 @@ VIEWS.progress.after = () => {
   if (progEx) { const pts = []; SESS.slice().reverse().forEach(s => { let b = 0; s.exercises.filter(e => e.exId === progEx).forEach(e => e.sets.forEach(z => { if (z.t !== "w") b = Math.max(b, e1rm(toLb(+z.w, z.u), +z.r)); })); if (b) pts.push([s.start, Math.round(S.settings.units === "kg" ? b * KG : b)]); }); lineChart($("#exFig"), pts, {yLabel:"Estimated 1RM"}); }
 };
 VIEWS.history = () => `<div class="stack"><div class="row between"><h1>History</h1><div class="row"><button class="btn sm" data-act="shareDay">Share a day</button><a class="btn sm" href="#connect">Import from Strong</a></div></div>
-  ${SESS.length ? `<div class="card list">${SESS.slice(0, 300).map(s => `<a class="li" href="#session/${s.id}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(s.start))}${s.end ? " · " + fmtDur(s.end - s.start) : ""} · ${s.setCount || 0} sets${s.source === "strong" ? " · from Strong" : ""}</span></span>${(s.prs || []).length ? `<span class="tag gold">${s.prs.length} PR</span>` : ""}›</a>`).join("")}</div>` : `<div class="card empty">No workouts yet. Finish a session or import your Strong history.</div>`}</div>`;
+  ${SESS.length ? `<div class="card list">${SESS.slice(0, 300).map(s => `<a class="li" href="#session/${s.id}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(s.start))}${s.end ? " · " + workoutDuration(s.end - s.start) : ""} · ${s.setCount || 0} sets${s.source === "strong" ? " · from Strong" : ""}</span></span>${(s.prs || []).length ? `<span class="tag gold">${s.prs.length} PR</span>` : ""}›</a>`).join("")}</div>` : `<div class="card empty">No workouts yet. Finish a session or import your Strong history.</div>`}</div>`;
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="card empty">Session not found.</div>`;
-  return `<div class="stack"><div><span class="tag">${esc(fmtDate(s.start))}</span><h1 style="margin-top:8px">${esc(s.name)}</h1><p class="mute">${s.end ? fmtDur(s.end - s.start) + " · " : ""}${s.setCount || 0} working sets · ${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()} ${S.settings.units} volume</p></div>
+  return `<div class="stack"><div><span class="tag">${esc(fmtDate(s.start))}</span><h1 style="margin-top:8px">${esc(s.name)}</h1><p class="mute">${s.end ? workoutDuration(s.end - s.start) + " total · " : ""}${s.setCount || 0} working sets · ${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()} ${S.settings.units} volume</p></div>
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${z.min || ""} min ${z.dist || ""}${z.hr ? " · " + esc(z.hr) + " bpm" : ""}
     ${z.interval ? ` · ${runClock(z.interval.work)} hard + ${runClock(z.interval.recovery)} recovery` : ""}
@@ -1913,6 +1967,7 @@ document.addEventListener("click", async e => {
     case "liveCoach": if (guide.enabled()) guide.stop(); liveCoach(); break;
     case "guideStart": guide.open(); break;
     case "guideListen": guide.listen(); break;
+    case "guideHeartListen": guide.listenForHeartRate(); break;
     case "guideType": guide.type(); break;
     case "guideHard": await guide.submit("too hard"); break;
     case "guideRight": await guide.submit("about right"); break;
@@ -1965,7 +2020,8 @@ const guide = RWGuidedSession.install({
       || prevSetsFor(e.exId)?.sets.filter(z => z.t === "n")[e.sets.slice(0,si).filter(z => z.t === "n").length];
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
-  completeSet, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64,
+  completeSet, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
+  saveHeartRate:() => RWDB.put("kv", "active", ACTIVE),
 });
 
 RWPremium.install({

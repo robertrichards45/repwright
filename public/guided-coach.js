@@ -21,6 +21,37 @@
     return {type:"question", text:input.trim()};
   }
 
+  function parseHeartRate(input) {
+    const text = input.trim().toLowerCase().replace(/[.!?]+$/, "").replace(/-/g, " ")
+      .replace(/^(?:my )?(?:average )?heart rate(?: is| was| of)?[,:]?\s+/, "")
+      .replace(/\s+(?:b\.?p\.?m|beats per minute)\.?$/, "");
+    if (/^\d{1,3}$/.test(text)) {
+      const bpm = Number(text);
+      return bpm > 0 && bpm <= 300 ? bpm : null;
+    }
+    const tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+    const words = text.split(/\s+/);
+    let hundreds = 0;
+    const first = smallNumbers.indexOf(words[0]);
+    if (first >= 1 && first <= 3 && words[1] === "hundred") {
+      hundreds = first * 100;
+      if (words[2] === "and" && words.length === 3) return null;
+      words.splice(0, words[2] === "and" ? 3 : 2);
+    } else if (first >= 1 && first <= 2 && tens.indexOf(words[1]) >= 2) {
+      hundreds = first * 100;
+      words.shift();
+    }
+    if (words.length === 3 && words.every(word => smallNumbers.indexOf(word) >= 0 && smallNumbers.indexOf(word) < 10)) {
+      return parseHeartRate(words.map(word => smallNumbers.indexOf(word)).join(""));
+    }
+    const tensIndex = tens.indexOf(words[0]);
+    const ones = words.length > 1 ? smallNumbers.indexOf(words[1]) : 0;
+    let remainder = words.length === 0 ? 0 : words.length === 1 ? smallNumbers.indexOf(words[0]) : -1;
+    if (tensIndex >= 2 && words.length <= 2 && ones >= 0 && ones < 10) remainder = tensIndex * 10 + ones;
+    const bpm = hundreds + remainder;
+    return Number.isInteger(bpm) && remainder >= 0 && bpm > 0 && bpm <= 300 ? bpm : null;
+  }
+
   function loadProposal(set, easy, camera) {
     const current = Number(set?.w);
     const reps = Number(set?.r);
@@ -60,7 +91,7 @@
     return "marin";
   }
 
-  const api = {parse, loadProposal, cameraEvidence, encouragement, voices, preferredVoice};
+  const api = {parse, parseHeartRate, loadProposal, cameraEvidence, encouragement, voices, preferredVoice};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
 })(typeof window !== "undefined" ? window : globalThis);

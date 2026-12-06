@@ -8,6 +8,7 @@ function logger() {
   const saved = new Map();
   const nodes = new Map();
   const clickHandlers = new Map();
+  const prompts = [];
   const context = vm.createContext({
     Date: class extends Date { static now() { return now; } },
     window:{addEventListener() {}, scrollTo() {}},
@@ -27,11 +28,13 @@ function logger() {
       async get(store, key) { return structuredClone(saved.get(`${store}/${key}`)); },
       async all() { return []; },
     },
-    RWGuidedSession:{install:() => ({controls:() => '', enabled:() => false, cardioTick() {}})},
+    RWGuidedSession:{install:() => ({controls:() => '', enabled:() => false, cardioTick() {},
+      askHeartRate:(_exercise, set, valid) => prompts.push({set, valid}),
+    })},
     RWPremium:{install() {}},
   });
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, setup() {
+  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, setup() {
     ACTIVE = {start:Date.now(), exercises:[{uid:'bike', exId:'spin-bike-intervals', name:'Spin bike — intervals', kind:'cardio',
       target:{sets:2, reps:'30 s hard', rest:60}, sets:[{id:'first', t:'n'}, {id:'second', t:'n'}]}]};
     S.settings.sound = false;
@@ -40,9 +43,10 @@ function logger() {
   const appTest = context.window.test;
   // The timer runs through the same delegated click handler and renderer as a normal workout.
   return {
-    ...appTest,
+    ...appTest, prompts,
     advance(seconds) { now += seconds * 1000; appTest.tickFn(); },
     view:() => nodes.get('#view').innerHTML,
+    elapsed:() => nodes.get('#elapsed')?.textContent,
     sets:() => saved.get('kv/active').exercises[0].sets,
     click(action) {
       const button = {dataset:{act:action, ei:'0'}};
@@ -55,17 +59,24 @@ test('an interval runs 30 seconds hard and 60 seconds recovery, including the fi
   const app = logger();
   app.setup();
   assert.match(app.view(), /Start intervals/);
+  assert.match(app.view(), /0:30 hard \+ 1:00 recovery = 1:30 per round/);
+  assert.match(app.view(), /value="1.50"[^>]*data-in="min"/);
+  assert.match(app.view(), /value=""[^>]*data-in="hr"/);
   await app.click('startIntervals');
   assert.match(app.view(), /Go hard · Round 1 of 2/);
   assert.match(app.view(), /0:30/);
   app.advance(30);
   assert.match(app.view(), /Recover · Round 1 of 2/);
   assert.match(app.view(), /1:00/);
+  assert.equal(app.prompts[0].set.id, "first");
+  assert.ok(app.prompts[0].valid());
   assert.ok(!app.sets()[0].done);
   await app.load();
   app.render();
   assert.match(app.view(), /Recover · Round 1 of 2/);
   app.advance(60);
+  assert.equal(app.elapsed(), "1:30");
+  assert.ok(!app.prompts[0].valid());
   assert.match(app.view(), /Go hard · Round 2 of 2/);
   assert.equal(app.sets()[0].min, '1.50');
   assert.deepEqual(app.sets()[0].interval, {work:30, recovery:60});
@@ -101,4 +112,7 @@ test('the timer uses the written duration and the program recovery', () => {
   }
   assert.equal(cardioInterval({reps:'20 min', rest:0}), null);
   assert.equal(cardioInterval({reps:'10 reps', rest:60}), null);
+  const {plannedCardio} = logger();
+  assert.equal(plannedCardio({target:{reps:'20 min', rest:0}}).min, "20.00");
+  assert.equal(plannedCardio({target:{reps:'2 miles', rest:0}}).dist, "2 miles");
 });
