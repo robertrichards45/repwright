@@ -444,13 +444,14 @@ function makeExercise(item) {
   return {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || ""}, planned:item.exId || x.id,
     sets:Array.from({length:Math.max(1, n)}, () => ({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}))};
 }
-function feedbackProposal(workout, exercise) {
+function feedbackProposal(workout, exercise, sessions = SESS) {
   if (exercise.feedbackDecision || exercise.feedbackAdjustment || !canChangeFeedbackTarget(workout,exercise)) return null;
   const movement = exOf(exercise.exId);
   if (movement.r != null && riskFor(movement,trainingProfile(PROGS[workout.programId])) !== "ok") return null;
-  const prior = SESS.filter(session => !session.completionOnly && (session.programId ?? null) === (workout.programId ?? null) &&
-    session.start < workout.start && session.start >= workout.start - 28 * 864e5);
-  const comparable = prior.map(session => ({date:session.start,exercise:session.exercises.find(e =>
+  const prior = sessions.filter(session => !session.completionOnly && (session.programId ?? null) === (workout.programId ?? null) &&
+    session.start < workout.start && session.start >= workout.start - 28 * 864e5)
+    .sort((a,b) => b.start - a.start || String(a.id).localeCompare(String(b.id)));
+  const comparable = prior.map(session => ({id:session.id,date:session.start,exercise:session.exercises.find(e =>
     e.exId === exercise.exId && e.kind === exercise.kind)})).filter(item => item.exercise).slice(0,2);
   const [latest, earlier] = comparable;
   const last = latest?.exercise;
@@ -460,7 +461,7 @@ function feedbackProposal(workout, exercise) {
     const actual = last.sets.length === 1 && last.sets[0].done && !last.sets[0].interval ? Math.round(Number(last.sets[0].min) * 60) : 0;
     if (last.feedback?.stoppedEarly && actual >= 120 && actual <= planned - 60) return {
       type:"duration", value:`${Number((actual / 60).toFixed(2))} min`, label:runClock(actual),
-      reason:`You stopped at ${runClock(actual)} last time. Today’s target is ${runClock(planned)}.`, dates:[latest.date],
+      reason:`You stopped at ${runClock(actual)} last time. Today’s target is ${runClock(planned)}.`, sources:[[latest.id,latest.date]],
     };
   }
   if (exercise.kind !== "strength" || exercise.sets.some(set => set.t === "n" && set.w != null && set.w !== "")) return null;
@@ -490,7 +491,7 @@ function feedbackProposal(workout, exercise) {
   return {type:"load", value:String(change.weight), label:`${change.weight} ${units}`,
     reason:increase ? `You reached ${ceiling} reps at ${load.w} ${units} in two recent workouts. You reported that the last workout felt easy.` :
       `You reported that your last work at ${load.w} ${units} felt hard.`,
-    dates:increase ? [latest.date,earlier.date] : [latest.date]};
+    sources:increase ? [[latest.id,latest.date],[earlier.id,earlier.date]] : [[latest.id,latest.date]]};
 }
 function canChangeFeedbackTarget(workout, exercise) {
   return !workout.interval && !workout.outdoorRun && !exercise.skipped && !exerciseReportedPain(exercise) &&
@@ -510,6 +511,7 @@ function feedbackTargetEditor(workout, exercise) {
     const result = await dispatchGuidedAction({type:"apply_feedback_adjustment",target,exercise:exercise.uid,proposal,decision});
     if (dialog.isConnected) closeSheet();
     toast(result.ok ? decision === "apply" ? "Workout target updated." : "Current target kept." :
+      result.reason === "history" ? "Recent workout feedback changed. Check the latest suggestion." :
       result.reason === "storage" ? "Couldn’t save the workout target." : "The workout changed. Review the target again.");
   }
   dialog.querySelector("#useFeedbackTarget").onclick = () => choose("apply");
@@ -1310,9 +1312,23 @@ async function dispatchGuidedAction(action) {
           updated.feedbackAdjustment = `Applied ${proposal.label} for this workout. ${proposal.reason}`;
         }
       }
-      if (!await RWDB.compareAndPutActive(expected,draft) || ACTIVE !== workout || guidedWorkoutKey(workout) !== expected) {
+      const appliesSuggestion = action.type === "apply_feedback_adjustment" && action.decision === "apply";
+      const result = appliesSuggestion ? await RWDB.compareAndPutFeedbackTarget(expected,draft,sessions =>
+        JSON.stringify(feedbackProposal(workout,exercise,sessions)) === JSON.stringify(action.proposal)) :
+        {saved:await RWDB.compareAndPutActive(expected,draft)};
+      if (ACTIVE !== workout || guidedWorkoutKey(workout) !== expected) {
         return {ok:false,reason:"changed"};
       }
+      if (result.sessions) {
+        const loaded = new Map(SESS.map(session => [session.id,session]));
+        SESS = result.sessions.map(session => {
+          const existing = loaded.get(session.id);
+          return JSON.stringify(existing) === JSON.stringify(session) ? existing : session;
+        });
+        render();
+        return {ok:false,reason:"history"};
+      }
+      if (!result.saved) return {ok:false,reason:"changed"};
       if (!updated.feedbackAdjustment) delete exercise.feedbackAdjustment;
       Object.assign(exercise,updated);
       render();

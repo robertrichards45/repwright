@@ -52,6 +52,14 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
         saved.set("kv/active",structuredClone(next));
         return true;
       },
+      async compareAndPutFeedbackTarget(expected,next,acceptsHistory) {
+        if (JSON.stringify(saved.get("kv/active")) !== expected) return {saved:false};
+        const sessions = [...saved].filter(([key]) => key.startsWith("sessions/"))
+          .map(([,session]) => structuredClone(session)).sort((a,b) => b.start - a.start);
+        if (!acceptsHistory(sessions)) return {saved:false,sessions};
+        saved.set("kv/active",structuredClone(next));
+        return {saved:true};
+      },
       async get(store, key) { return structuredClone(saved.get(`${store}/${key}`)); },
       async saveWorkoutReview(id, expected, review) {
         const key = "sessions/" + id;
@@ -106,6 +114,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
   return {
     ...appTest, prompts, completed,
     otherTab(workout) { saved.set("kv/active",structuredClone(workout)); },
+    otherTabHistory(session) { saved.set("sessions/" + session.id,structuredClone(session)); },
     otherTabSession(session) {
       if (session) saved.set("sessions/workout",structuredClone(session));
       else saved.delete("sessions/workout");
@@ -436,8 +445,9 @@ test("a suggested target saves only on approval, can be undone, and rejects a st
   app.setup();
   app.steady();
   const workout = app.active(), exercise = workout.exercises[0];
-  const prior = {start:workout.start - 864e5,exercises:[{...exercise,feedback:{stoppedEarly:true},
+  const prior = {id:"prior",start:workout.start - 864e5,exercises:[{...exercise,feedback:{stoppedEarly:true},
     sets:[{t:"n",done:true,min:"16"}]}]};
+  app.otherTabHistory(prior);
   const proposal = app.suggestFrom(workout,exercise,[prior]);
   assert.equal(proposal.value,"16 min");
   await app.persist();
@@ -447,12 +457,32 @@ test("a suggested target saves only on approval, can be undone, and rejects a st
   assert.equal((await choose()).ok,false);
   assert.equal(exercise.target.reps,"20 min");
   await app.persist();
+  app.otherTabHistory({...prior,coachReview:{status:"ready",summary:"A separate review finished."}});
   assert.equal((await choose()).ok,true);
   assert.equal(exercise.target.reps,"16 min");
   await app.load();
   assert.equal(app.active().exercises[0].target.reps,"16 min");
   assert.equal((await app.dispatchGuidedAction({type:"undo_feedback_adjustment",target:app.workoutTarget(),exercise:exercise.uid})).ok,true);
   assert.equal(app.active().exercises[0].target.reps,"20 min");
+});
+
+test("pain recorded in another tab invalidates an open feedback target suggestion", async () => {
+  const app = logger();
+  app.setup();
+  app.steady();
+  await app.persist();
+  const workout = app.active(), exercise = workout.exercises[0];
+  const prior = {id:"prior",start:workout.start - 864e5,exercises:[{
+    ...exercise,feedback:{stoppedEarly:true},sets:[{t:"n",done:true,min:"16"}],
+  }]};
+  const proposal = app.suggestFrom(workout,exercise,[prior]);
+  assert.equal(proposal.value,"16 min");
+  app.otherTabHistory({...prior,exercises:[{...prior.exercises[0],feedback:{stoppedEarly:true,effort:"pain"}}]});
+  const result = await app.dispatchGuidedAction({type:"apply_feedback_adjustment",target:app.workoutTarget(),
+    exercise:exercise.uid,proposal,decision:"apply"});
+  assert.equal(result.reason,"history");
+  assert.equal(app.active().exercises[0].target.reps,"20 min");
+  assert.doesNotMatch(app.view(),/Review target/);
 });
 
 test('weekly check-in credits Saturday cardio and dates imported workouts independently', () => {

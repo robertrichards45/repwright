@@ -263,16 +263,27 @@ async def main():
         await page.get_by_role("button",name="Review target",exact=True).click()
         await expect(page.locator("#sheet")).to_contain_text("You stopped at 16:00 last time.")
         await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("20 min")
+        await second.reload()
+        await open_review(second,"Prior ride")
+        await second.get_by_role("button",name="Edit feedback",exact=True).click()
+        await second.locator('#exerciseFeedbackForm input[name="minutes"]').fill("14")
+        await second.get_by_role("button",name="Save feedback",exact=True).click()
+        await expect(second.locator("[data-workout-review]")).to_contain_text("Review of the corrected workout log.")
         await page.get_by_role("button",name="Use for this workout",exact=True).click()
-        await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("16 min")
+        await expect(page.get_by_text("Recent workout feedback changed. Check the latest suggestion.",exact=True)).to_be_visible()
+        await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("20 min")
+        await page.get_by_role("button",name="Review target",exact=True).click()
+        await expect(page.locator("#sheet")).to_contain_text("You stopped at 14:00 last time.")
+        await page.get_by_role("button",name="Use for this workout",exact=True).click()
+        await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("14 min")
         await page.reload()
-        await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("16 min")
+        await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("14 min")
         await page.get_by_role("button",name="Undo target change",exact=True).click()
         await expect(page.locator("#ex-next-bike .tgt")).to_contain_text("20 min")
-        assert len(requests) == 3
+        assert len(requests) == 4
         assert not errors, errors
         await browser.close()
-        print("PASS Chromium at phone widths 320/390/430: Coach, screenshot deduplication, stale review protection, target confirmation and undo")
+        print("PASS Chromium at phone widths 320/390/430: Coach, screenshot deduplication, stale review protection, cross-tab target revalidation and undo")
 
 
 if __name__ == "__main__":

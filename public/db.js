@@ -41,6 +41,30 @@ window.RWDB = (() => {
         } catch (error) { reject(error); }
       };
     })),
+    compareAndPutFeedbackTarget: async (expected, next, acceptsHistory) => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["kv","sessions"],"readwrite");
+        const state = transaction.objectStore("kv");
+        let result = {saved:false};
+        const active = state.get("active");
+        active.onsuccess = () => {
+          if (JSON.stringify(active.result) !== expected) return;
+          // Keep the history read and workout write in the same transaction.
+          const history = transaction.objectStore("sessions").getAll();
+          history.onsuccess = () => {
+            try {
+              const sessions = history.result.sort((a,b) => b.start - a.start);
+              if (!acceptsHistory(sessions)) { result = {saved:false,sessions}; return; }
+              state.put(next,"active");
+              result = {saved:true};
+            } catch (error) { reject(error); transaction.abort(); }
+          };
+        };
+        transaction.oncomplete = () => resolve(result);
+        transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Workout target could not be saved."));
+      });
+    },
     saveWorkoutReview: (id, expected, review) => tx("sessions", "readwrite", store => new Promise((resolve, reject) => {
       const read = store.get(id);
       read.onerror = () => reject(read.error);
