@@ -624,7 +624,7 @@ window.RWPremium = (() => {
         if (musicSource) URL.revokeObjectURL(musicSource);
         musicSource = URL.createObjectURL(file);
         musicPlayer.src = musicSource;
-        void play();
+        status.textContent = "Audio selected. Tap Play / pause to start.";
       };
       $("#rwMusicPlay", dialog).onclick = () => {
         if (!musicSource) { status.textContent = "Choose an audio file first."; return; }
