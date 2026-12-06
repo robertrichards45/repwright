@@ -260,7 +260,7 @@ VIEWS.today = () => {
   if (S.pause) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><a class="btn" href="#coach">Open AI Coach</a></div></section>`;
   const missed = missedThisWeek() || [];
   const missedHtml = missed.length ? `<div class="card stack" style="margin-top:14px"><b>You missed ${missed.map(r => `${esc(r.d.name)} (${DOW[r.d.dow]})`).join(" and ")}</b><p class="small mute" style="margin:0">No need to make it all up. Pick one:</p>${missed.slice(0, 1).map(r => `<div class="row"><button class="btn" data-act="startDay" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today instead</button><button class="btn ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${missed.map(m => m.d.dow).join(",")}">Skip it, keep the plan</button></div>`).join("")}</div>` : "";
-  return `${imp}
+  return `
   <section class="hero" aria-label="Next session">
     <svg class="plate" viewBox="0 0 200 200" aria-hidden="true"><defs><radialGradient id="pg" cx=".35" cy=".3"><stop offset="0" stop-color="#ff6b5e"/><stop offset=".55" stop-color="#d2301f"/><stop offset="1" stop-color="#7d160c"/></radialGradient></defs><circle cx="100" cy="100" r="96" fill="url(#pg)"/><circle cx="100" cy="100" r="78" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="2"/><circle cx="100" cy="100" r="58" fill="none" stroke="#000" stroke-opacity=".18" stroke-width="10"/><circle cx="100" cy="100" r="22" fill="#1a1e26"/><circle cx="100" cy="100" r="13" fill="#0b0d11"/></svg>
     ${ACTIVE ? `<div class="wk">IN PROGRESS · ${fmtDur(Date.now() - ACTIVE.start)}</div><h1>${esc(ACTIVE.name)}</h1><div class="meta">${ACTIVE.exercises.reduce((a, e) => a + e.sets.filter(s => s.done).length, 0)} sets logged — pick up where you left off.</div><div class="row"><a class="btn pri big" href="#train">${ic("train",20)} Resume workout</a></div>`
@@ -273,6 +273,7 @@ VIEWS.today = () => {
     <div class="row"><a class="btn pri" href="#coach">Open AI Coach</a><a class="btn" href="#build">Build a program</a><a class="btn" href="#build/manual">Build my own</a></div>
   </section>
   ${missedHtml}
+  ${imp}
   <div class="row" style="margin-top:12px"><button class="btn sm" data-premium="music">Workout music</button></div>
   ${p && !ACTIVE ? `<p class="small mute" style="margin:10px 2px 0">Proposed changes: none. ${p.revisions && p.revisions.length ? `Last edit: ${esc(p.revisions[0].label)}.` : ""}</p>` : ""}
   <div class="quick">
