@@ -452,7 +452,7 @@ window.RWPremium = (() => {
         <div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with AI") + btn("buildRules","Build offline") : btn("buildRules","Build offline")}</div>
         ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</div>
         ${manual && manualDays ? manualPanel() : ""}
-        ${planDraft ? `<div class="card stack"><h3>${esc(planDraft.name)}</h3><p>${esc(planDraft.desc)}</p>${planDraft.blocks[0].days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}</span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}${evidenceReview(planDraft)}${btn("applyPlan","Save and activate this program")}</div>` : ""}</div>`;
+        ${planDraft ? `<div class="card stack"><h3>Review your plan</h3><label class="f">Plan name<input id="rwPlanName" maxlength="100" value="${esc(planDraft.name)}"></label><p>${esc(planDraft.desc)}</p>${planDraft.blocks[0].days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}</span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}${evidenceReview(planDraft)}<div class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</div></div>` : ""}</div>`;
     };
     function evidenceReview(plan) {
       const days = plan.blocks[0].days;
@@ -1073,17 +1073,27 @@ window.RWPremium = (() => {
           finally { button.disabled = false; }
           return;
         }
-        if (action === "applyPlan") {
+        if (action === "applyPlan" || action === "savePlanLater") {
           if (!planDraft) return;
-          const {S, PROGS} = state();
-          const next = planDraft;
+          const draft = planDraft;
+          const {S, PROGS, ACTIVE} = state();
+          const next = {...draft, name:$("#rwPlanName")?.value.trim() || draft.name};
           planDraft = null;
-          await saveProgram(next);
+          try { await saveProgram(next, true); }
+          catch (error) { planDraft = next; throw error; }
           PROGS[next.id] = next;
-          activateProgram(next.id, ymd(mondayOf(new Date())));
+          if (action === "savePlanLater") {
+            go("plan");
+            toast("Plan saved for later.");
+            return;
+          }
+          try { await activateProgram(next.id, ymd(mondayOf(new Date()))); }
+          catch (error) { go("plan"); toast("Plan saved. Couldn’t make it active. Try Activate under Saved plans."); return; }
           S.reviewMetric = next.preferences.goal;
           reviewMetric = next.preferences.goal;
-          await saveState(); go("plan"); toast("New program activated.");
+          await saveState();
+          go("today");
+          toast(ACTIVE ? "New plan is active. Finish your current workout when ready." : "New plan is active.");
           return;
         }
         if (action === "barcode") return barcodeDialog();

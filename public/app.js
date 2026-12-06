@@ -46,7 +46,10 @@ let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.ROBERT_PR
 let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [];
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 const saveState = () => RWDB.put("kv", "state", S).catch(warnSave);
-const saveProgram = p => RWDB.put("programs", p.id, p).catch(warnSave);
+const saveProgram = (p, strict = false) => {
+  const write = RWDB.put("programs", p.id, p);
+  return strict ? write : write.catch(warnSave);
+};
 const saveSession = s => RWDB.put("sessions", s.id, s).catch(warnSave);
 const saveActive = () => RWDB.put("kv", "active", ACTIVE).catch(warnSave);
 const saveFood = d => RWDB.put("meals", d, FOOD[d] || []).catch(warnSave);
@@ -112,11 +115,22 @@ const blobToB64 = b => new Promise((res, rej) => { const fr = new FileReader(); 
 
 /* ================= programs ================= */
 const prog = () => PROGS[S.activeProgramId] || null;
-function activateProgram(id, startDate = null) {
-  S.programDates ||= {};
-  if (S.activeProgramId) S.programDates[S.activeProgramId] = S.startDate;
-  S.activeProgramId = id;
-  S.startDate = startDate || S.programDates[id] || ymd(mondayOf(new Date()));
+async function activateProgram(id, startDate = null) {
+  const sameProgram = S.activeProgramId === id;
+  const programDates = {...S.programDates};
+  const programPauses = {...S.programPauses};
+  if (!sameProgram && S.activeProgramId) {
+    programDates[S.activeProgramId] = S.startDate;
+    programPauses[S.activeProgramId] = S.pause || null;
+  }
+  const changes = {
+    activeProgramId:id, programDates, programPauses,
+    startDate:startDate || (sameProgram ? S.startDate : programDates[id]) || ymd(mondayOf(new Date())),
+    pause:sameProgram ? S.pause : programPauses[id] || null,
+  };
+  await RWDB.put("kv", "state", {...S, ...changes});
+  Object.assign(S, changes);
+  if (!sameProgram) { planWeek = null; editBuf = null; }
 }
 function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog()) {
   const f = p?.preferences;
@@ -130,7 +144,7 @@ const dayFor = (p, wk, dow) => { const b = blockFor(p, wk); return b && b.days.f
 const isLift = d => !/^cardio$/i.test(d.name) && d.items.some(i => i.kind !== "cardio" && i.kind !== "warmup");
 function nextPlanned(p) {
   if (!p) return null;
-  const now = new Date(), doneToday = SESS.some(s => ymd(new Date(s.start)) === ymd(now));
+  const now = new Date(), doneToday = SESS.some(s => s.programId === p.id && ymd(new Date(s.start)) === ymd(now));
   for (let i = doneToday ? 1 : 0; i < 14; i++) { const d = new Date(now); d.setDate(d.getDate() + i); const wk = Math.max(1, Math.floor((d - parseYmd(S.startDate)) / 6048e5) + 1); if (wk > p.weeksTotal) return null; const day = dayFor(p, wk, d.getDay()); if (day) return {day, wk, date:d, inDays:i}; }
   return null;
 }
@@ -257,7 +271,7 @@ VIEWS.today = () => {
   const wkStart = mondayOf(new Date()).getTime();
   const done = SESS.filter(s => s.start >= wkStart).length;
   const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
-  if (S.pause) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><a class="btn" href="#coach">Open AI Coach</a></div></section>`;
+  if (S.pause && !ACTIVE) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><a class="btn" href="#coach">Open AI Coach</a></div></section>`;
   const missed = missedThisWeek() || [];
   const missedHtml = missed.length ? `<div class="card stack" style="margin-top:14px"><b>You missed ${missed.map(r => `${esc(r.d.name)} (${DOW[r.d.dow]})`).join(" and ")}</b><p class="small mute" style="margin:0">No need to make it all up. Pick one:</p>${missed.slice(0, 1).map(r => `<div class="row"><button class="btn" data-act="startDay" data-wk="${r.wk}" data-dow="${r.d.dow}">Do ${esc(r.d.name)} today instead</button><button class="btn ghost" data-act="missedSkip" data-key="${r.key}" data-dow="${missed.map(m => m.d.dow).join(",")}">Skip it, keep the plan</button></div>`).join("")}</div>` : "";
   return `
@@ -270,7 +284,7 @@ VIEWS.today = () => {
   </section>
   <section class="card stack" aria-label="AI Coach and programs" style="margin-top:14px">
     <h2>AI Coach</h2><p class="small mute" style="margin:0">Tell the coach what you want to achieve, or build a plan yourself.</p>
-    <div class="row"><a class="btn pri" href="#coach">Open AI Coach</a><a class="btn" href="#build">Build a program</a><a class="btn" href="#build/manual">Build my own</a></div>
+    <div class="row"><a class="btn pri" href="#coach">Open AI Coach</a><a class="btn" href="#build">Build a program</a><a class="btn" href="#build/manual">Build my own</a><a class="btn" href="#plan">Saved plans</a></div>
   </section>
   ${missedHtml}
   ${imp}
@@ -304,10 +318,18 @@ VIEWS.import = () => {
 let planWeek = null;
 VIEWS.plan = () => {
   const p = prog();
-  if (!p) return `<h1>Plan</h1><div class="card empty">No program yet.<br><br><div class="row"><a class="btn pri" href="#import">Import My Program</a><a class="btn" href="#build">Build a program</a></div></div>`;
+  const savedPlans = `<div class="card stack"><div class="row between"><h3>Saved plans</h3><a class="btn sm" href="#build">Build a program</a></div>
+    ${Object.values(PROGS).length ? `<div class="list">${Object.values(PROGS).map(saved => `<div class="li row between">
+      <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span></span>
+      ${saved.id === p?.id ? '<span class="tag ok">Active</span>' : `<button class="btn sm" data-act="switchPlan" data-id="${esc(saved.id)}" aria-label="Activate ${esc(saved.name)}">Activate</button>`}
+    </div>`).join("")}</div>` : `<p class="mute">You haven’t saved a plan yet.</p><a class="btn" href="#import">Import My Program</a>`}
+    ${ACTIVE ? '<p class="small mute">You can switch plans during a workout. Finish your current session from Train.</p>' : ""}
+  </div>`;
+  if (!p) return `<div class="stack"><h1>Plan</h1>${savedPlans}</div>`;
   const wk = planWeek || curWeek(); const b = blockFor(p, wk);
   return `<div class="stack">
   <div><span class="tag">${esc(p.source || "Program")}</span><h1 style="margin-top:8px">${esc(p.name)}</h1><p class="mute" style="margin:6px 0 0">${esc(p.desc || "")}</p></div>
+  ${savedPlans}
   <div class="seg" role="tablist" aria-label="Week">${Array.from({length:p.weeksTotal}, (_, i) => i + 1).map(w => `<button role="tab" aria-selected="${w === wk}" class="${w === wk ? "on" : ""}" data-act="planWeek" data-wk="${w}">Wk ${w}${w === curWeek() ? " •" : ""}</button>`).join("")}</div>
   <div class="card"><h3>${esc(b.name)}</h3><p class="mute small" style="margin:.4em 0 0">${esc(b.note || "")}</p></div>
   <div class="row"><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#review">Program review</a><a class="btn sm" href="#build">Build a program</a></div>
@@ -317,8 +339,7 @@ VIEWS.plan = () => {
     <div class="list" style="margin-top:6px">${d.items.map(it => `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b><span class="small mute">${esc(it.load || "")}${it.rest ? ` · rest ${Math.round(it.rest / 60 * 10) / 10} min` : ""}${it.note ? " · " + esc(it.note) : ""}</span></span><span class="num" style="font-size:20px;white-space:nowrap">${esc(it.sets)} × ${esc(it.reps)}</span></div>`).join("")}</div>
   </div>`).join("")}
   <div class="card stack"><h3>Program settings</h3>
-    <div class="grid2"><label class="f">Week 1 started on (a Monday)<input type="date" id="startDate" value="${esc(S.startDate)}"></label>
-    <label class="f">Active program<select id="progSel">${Object.values(PROGS).map(x => `<option value="${esc(x.id)}" ${x.id === p.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label></div>
+    <label class="f">Week 1 started on (a Monday)<input type="date" id="startDate" value="${esc(S.startDate)}"></label>
     <div class="row"><button class="btn" data-act="saveProgSettings">Save</button><button class="btn" data-act="dupProgram">Duplicate program</button><a class="btn" href="#revisions">Edit history & undo</a></div>
   </div></div>`;
 };
@@ -385,7 +406,7 @@ VIEWS.train = () => {
   if (!A) {
     const p = prog(); const wk = curWeek(); const b = p && blockFor(p, wk);
     return `<div class="stack"><h1>Train</h1>
-    ${b ? `<div class="card"><div class="row between"><h3>Week ${wk} sessions</h3><a class="btn sm ghost" href="#plan">Full plan</a></div><div class="list">${b.days.slice().sort((a, c) => ((a.dow + 6) % 7) - ((c.dow + 6) % 7)).map(d => `<button class="li" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${d.items.filter(i => i.kind !== "warmup").length} exercises · about ${estMinutes(d)} min</span></span>${ic("train")}</button>`).join("")}</div></div>` : ""}
+    ${b ? `<div class="card"><div class="row between"><h3>Week ${wk} sessions</h3><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a, c) => ((a.dow + 6) % 7) - ((c.dow + 6) % 7)).map(d => `<button class="li" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${d.items.filter(i => i.kind !== "warmup").length} exercises · about ${estMinutes(d)} min</span></span>${ic("train")}</button>`).join("")}</div></div>` : ""}
     <div class="row"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button><a class="btn" href="#history">Repeat a past session</a><a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
   }
   const busy = A.exercises.filter(e => !e.skipped);
@@ -395,7 +416,7 @@ VIEWS.train = () => {
   })).filter(x => x.evidence);
   return `<div class="stack logger">
   <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2><span class="small mute num" id="elapsed">${fmtDur(Date.now() - A.start)}</span></div>
-  <div class="row"><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
+  <div class="row"><a class="btn sm" href="#plan">Switch plan</a><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
   <div class="row"><button class="btn sm pri" data-act="liveCoach">Talk to Coach</button><button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div>
   ${guide.controls()}
@@ -1313,10 +1334,20 @@ document.addEventListener("click", async e => {
     case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
     case "repeat": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startBlank(SESS.find(s => s.id === b.dataset.id)); break;
-    case "doImport": { AMBIG.forEach(q => { const r = $(`input[name=amb_${q.k}]:checked`); if (r) impChoices[q.k] = r.value; }); const p = buildMyProgram(impChoices); PROGS[p.id] = p; S.activeProgramId = p.id; S.imported = true; const mon = mondayOf(new Date()); if (impChoices.start === "next") mon.setDate(mon.getDate() + 7); S.startDate = ymd(mon); await saveProgram(p); await saveState(); toast("My Program imported"); go("today"); break; }
+    case "doImport": { AMBIG.forEach(q => { const r = $(`input[name=amb_${q.k}]:checked`); if (r) impChoices[q.k] = r.value; }); const p = buildMyProgram(impChoices); PROGS[p.id] = p; S.imported = true; const mon = mondayOf(new Date()); if (impChoices.start === "next") mon.setDate(mon.getDate() + 7); await saveProgram(p); await activateProgram(p.id, ymd(mon)); await saveState(); toast("My Program imported"); go("today"); break; }
     case "planWeek": planWeek = +b.dataset.wk; render(); break;
-    case "saveProgSettings": { const id = $("#progSel").value; const entered = $("#startDate").value; activateProgram(id, id === S.activeProgramId || entered !== S.startDate ? entered : null); planWeek = null; await saveState(); toast("Saved"); render(); break; }
-    case "dupProgram": { const p = prog(); const c = JSON.parse(JSON.stringify(p)); c.id = uid(); c.name = p.name + " (copy)"; c.revisions = []; c.original = JSON.parse(JSON.stringify(p.blocks)); PROGS[c.id] = c; await saveProgram(c); toast("Duplicated — choose it under Active program"); render(); break; }
+    case "switchPlan": {
+      const plan = PROGS[b.dataset.id];
+      if (!plan || plan.id === S.activeProgramId) break;
+      b.disabled = true;
+      try { await activateProgram(plan.id); }
+      catch (error) { warnSave(error); b.disabled = false; break; }
+      render();
+      toast(`${plan.name} is active.`);
+      break;
+    }
+    case "saveProgSettings": { const entered = $("#startDate").value; if (entered) S.startDate = entered; planWeek = null; await saveState(); toast("Saved"); render(); break; }
+    case "dupProgram": { const p = prog(); const c = JSON.parse(JSON.stringify(p)); c.id = uid(); c.name = p.name + " (copy)"; c.revisions = []; c.original = JSON.parse(JSON.stringify(p.blocks)); PROGS[c.id] = c; await saveProgram(c); toast("Duplicated — activate it under Saved plans"); render(); break; }
     case "edMove": { const D = editBuf.day, i = +b.dataset.i, j = i + +b.dataset.d; if (j >= 0 && j < D.items.length) [D.items[i], D.items[j]] = [D.items[j], D.items[i]]; render(); break; }
     case "edDel": editBuf.day.items.splice(+b.dataset.i, 1); render(); break;
     case "edSwap": { const i = +b.dataset.i; const it = editBuf.day.items[i]; pickExercise("Swap exercise", {pattern:exOf(it.exId || it.ex).p || null}, id => { it.ex = exOf(id).n; it.exId = id; render(); }); break; }
