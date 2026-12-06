@@ -2022,9 +2022,39 @@ VIEWS.verdict = () => {
   <p class="small mute">Estimated 1RM is calculated from reps and weight (Epley formula). It's for comparison only, not a tested max.</p></div>`;
 };
 function csvEsc(c) { return /[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : c; }
-function exportSetsCsv() { const rows = [["date","time","workout","exercise","exercise_id","set","type","weight","unit","reps","rpe","minutes","distance","notes","average_heart_rate_bpm","distance_scope","distance_unit"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); s.exercises.forEach(e => { const labs = setLabelSeq(e); e.sets.forEach((z, i) => rows.push([ymd(d), `${pad(d.getHours())}:${pad(d.getMinutes())}`, s.name, e.name, e.exId, labs[i], z.t === "w" ? "warmup" : z.t === "d" ? "drop" : "working", z.w, z.u || "", z.r, z.rpe || "", z.min || "", z.dist || "", e.skipped ? "skipped:" + e.skipped : "", z.hr || "", e.kind === "cardio" ? cardioDistance(e,z)?.mode || "" : "", e.distanceUnit || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
+function exportSetsCsv() {
+  const rows = [["date","time","workout","exercise","exercise_id","set","type","weight","unit","reps","rpe","minutes","distance",
+    "notes","average_heart_rate_bpm","distance_scope","distance_unit","workout_id","exercise_order","exercise_kind",
+    "workout_duration_seconds","interval_work_seconds","interval_recovery_seconds","interval_effort","completed"]];
+  for (const workout of SESS.slice().reverse()) {
+    const date = new Date(workout.start);
+    const time = workout.dateOnly ? "" : `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const duration = workout.end > workout.start ? Math.round((workout.end - workout.start) / 1000) : "";
+    workout.exercises.forEach((exercise,index) => {
+      const labels = setLabelSeq(exercise);
+      exercise.sets.forEach((set,i) => {
+        const distance = exercise.kind === "cardio" ? cardioDistance(exercise,set) : null;
+        rows.push([ymd(date),time,workout.name,exercise.name,exercise.exId,labels[i],
+          set.t === "w" ? "warmup" : set.t === "d" ? "drop" : "working",set.w ?? "",set.u || "",set.r ?? "",
+          set.rpe ?? "",set.min ?? "",set.dist ?? "",exercise.skipped ? "skipped:" + exercise.skipped : "",set.hr ?? "",
+          distance?.mode || "",exercise.distanceUnit || "",workout.id || "",index + 1,exercise.kind,duration,
+          set.interval?.work ?? "",set.interval?.recovery ?? "",set.interval ? set.interval.effort ?? "hard" : "",
+          recordedSet(exercise,set) ? "yes" : "no"]);
+      });
+    });
+  }
+  return rows.map(row => row.map(csvEsc).join(",")).join("\n");
+}
 function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { let n = 0; e.sets.forEach(z => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(++n), z.w ? (z.u === "kg" ? +z.w : +z.w) : 0, parseInt(z.r) || 0, z.dist || 0, z.min ? +z.min * 60 : 0, "", "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
 function planItemText(item) {
+  const interval = (item.kind === "cardio" || kindOf(exOf(item.exId || item.ex)) === "cardio") && cardioInterval(item);
+  if (interval) {
+    const rounds = Number(item.sets);
+    const effort = /\b(brisk|easy|hard)\b/i.exec(String(item.reps))?.[1]?.toLowerCase();
+    return [Number.isInteger(rounds) && rounds > 0 ? `${rounds} ${rounds === 1 ? "round" : "rounds"}` : "",
+      `Work ${runClock(interval.work)}${effort ? " (" + effort + ")" : ""}`, `Recovery ${runClock(interval.recovery)}`,
+      item.group ? `Superset ${item.group}` : ""].filter(Boolean).join(" · ");
+  }
   const target = [item.sets, item.reps].map(value => String(value ?? "")
     .replace(/(?:\s+(?:at|with)\s+|\s*@\s*)?\b\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:lbs?|pounds?|kg|kilograms?)\b/gi, "")
     .trim()).filter(Boolean).join(" × ");
@@ -2101,7 +2131,8 @@ function cardioShareDetails(exercise, set, delta) {
   const timedInterval = Number.isFinite(interval?.work) && interval.work > 0 && Number.isFinite(interval.recovery);
   const seconds = timedInterval ? interval.work + interval.recovery : Math.round(Number(set.min) * 60);
   const time = seconds > 0 ? `${timedInterval ? "Round time" : "Duration"} ${runClock(seconds)}` : "";
-  const phases = timedInterval ? `Work ${runClock(interval.work)} (${interval.effort || "hard"}) · Recovery ${runClock(interval.recovery)}` : "";
+  const effort = interval?.effort ?? "hard";
+  const phases = timedInterval ? `Work ${runClock(interval.work)}${effort ? " (" + effort + ")" : ""} · Recovery ${runClock(interval.recovery)}` : "";
   const distance = cardioDistance(exercise,set);
   const scope = distance?.mode === "cumulative" ? "Cumulative distance at this round"
     : distance?.mode === "round" ? "Distance for this effort" : "Distance reading (scope unrecorded)";
@@ -2113,7 +2144,7 @@ function sharedSetLines(exercise) {
   const lines = exercise.sets.filter(set => recordedSet(exercise, set)).map(set => {
     const label = set.t === "w" ? `W${++warmup}` : set.t === "d" ? `D${++drop}` : `Set ${++working}`;
     const heading = exercise.kind === "cardio" && set.interval ? label.replace(/^Set /, "Round ") : label;
-    const weight = set.w != null && set.w !== "" ? `${set.w} ${set.u || S.settings.units}` : "";
+    const weight = set.w != null && set.w !== "" ? `${set.w} ${["lb","kg"].includes(set.u) ? set.u : "(unit unrecorded)"}` : "";
     const movement = exercise.kind === "strength"
       ? [weight, set.r != null && set.r !== "" ? set.r + " reps" : ""].filter(Boolean).join(" × ")
       : [set.r, weight].filter(Boolean).join(" · ");
@@ -2131,7 +2162,8 @@ function sharedSetLines(exercise) {
 }
 function sessionText(s) {
   const d = new Date(s.start);
-  const date = `${d.toLocaleDateString(undefined, {weekday:"long", year:"numeric", month:"long", day:"numeric"})} at ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const day = d.toLocaleDateString(undefined, {weekday:"long", year:"numeric", month:"long", day:"numeric"});
+  const date = s.dateOnly ? day : `${day} at ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const headings = [s.name, date];
   if (s.end > s.start) headings.push(`Workout time ${workoutDuration(s.end - s.start)}`);
   const exercises = s.exercises.map(e => {
@@ -2523,9 +2555,10 @@ function pastExercise(raw, preserveMissingUnit = false) {
   const sets = (Array.isArray(raw.sets) ? raw.sets : []).slice(0, 150).filter(z => z && z.done !== false).map(z => {
     const reps = String(z.r ?? "").trim();
     const interval = z.interval && pastNumber(z.interval.work, 86400) > 0 && pastNumber(z.interval.recovery, 86400) !== ""
-      ? {work:+z.interval.work, recovery:+z.interval.recovery, effort:z.interval.effort === "easy" ? "easy" : "hard"} : null;
+      ? {work:+z.interval.work, recovery:+z.interval.recovery,
+        effort:["easy","hard","brisk"].includes(z.interval.effort) ? z.interval.effort : ""} : null;
     const minutes = pastNumber(z.min, 1440);
-    return {id:uid(), t:["w","d"].includes(z.t) ? z.t : "n", w:pastNumber(z.w), u:z.u === "kg" ? "kg" : z.u === "lb" || !preserveMissingUnit ? "lb" : "",
+    return {id:uid(), t:["w","d"].includes(z.t) ? z.t : "n", w:pastNumber(z.w), u:["kg","lb"].includes(z.u) ? z.u : z.u == null && !preserveMissingUnit ? "lb" : "",
       r:/^\d{1,5}s$/.test(reps) ? reps : pastNumber(reps, 100000), rpe:pastNumber(z.rpe, 10),
       min:minutes === "" && interval ? (interval.work + interval.recovery) / 60 : minutes,
       dist:String(z.dist ?? "").trim().slice(0, 40), hr:pastNumber(z.hr, 300), ...(interval ? {interval} : {}), done:true};
@@ -2558,35 +2591,42 @@ function pastCsv(content) {
     reps:key("reps","repetitions"), min:key("minutes","duration minutes"), sec:key("seconds","duration seconds"),
     hr:key("average heart rate bpm","heart rate","heart rate bpm","bpm"), rpe:key("rpe"),
     dist:key("distance","distance km","distance miles"), distanceMode:key("distance scope"), distanceUnit:key("distance unit"), duration:key("duration","workout duration","workout duration seconds"),
+    id:key("workout id"), exerciseOrder:key("exercise order"), kind:key("exercise kind"), completed:key("completed"),
+    work:key("interval work seconds"), recovery:key("interval recovery seconds"), effort:key("interval effort"),
   };
   const workouts = new Map();
   for (const row of rows) {
     if (!row[exercise]?.trim() || /rest/i.test(row[columns.type] || "")) continue;
-    const time = row[columns.time]?.trim(), ds = row[date]?.trim() || "";
+    const get = k => row[columns[k]]?.trim() || "";
+    const time = get("time"), ds = row[date]?.trim() || "";
     const dateTime = time ? `${ds}T${time}` : ds.replace(/^(\d{4}-\d{2}-\d{2}) /, "$1T");
     const start = historicalDate(dateTime);
     if (ds && !start) continue;
     const name = row[columns.name]?.trim() || "Imported workout";
-    const id = `${dateTime}|${name}`;
+    const sourceId = get("id");
+    const id = sourceId ? `id:${sourceId}` : `${dateTime}|${name}`;
     if (!workouts.has(id)) {
       const duration = row[columns.duration]?.trim() || "";
       const seconds = /[a-z]/i.test(duration) ? (+(duration.match(/(\d+)h/i)?.[1] || 0) * 3600 +
         +(duration.match(/(\d+)m/i)?.[1] || 0) * 60 + +(duration.match(/(\d+)s/i)?.[1] || 0)) : Number(duration);
-      workouts.set(id,{name, ...(!start || /^\d{4}-\d{2}-\d{2}$/.test(dateTime) ? {date:ds} : {start:+start}),
+      workouts.set(id,{name, id:sourceId || undefined, ...(!start || /^\d{4}-\d{2}-\d{2}$/.test(dateTime) ? {date:ds} : {start:+start}),
         durationSeconds:seconds > 0 ? seconds : "", exercises:[]});
     }
     const workout = workouts.get(id), nm = row[exercise].trim();
-    let entry = workout.exercises.find(e => e.name === nm);
-    if (!entry) { entry = {name:nm, sets:[]}; workout.exercises.push(entry); }
-    const get = k => row[columns[k]]?.trim() || "";
+    const order = get("exerciseOrder");
+    let entry = workout.exercises.find(e => e.name === nm && e.order === order);
+    if (!entry) { entry = {name:nm, order, kind:get("kind"), sets:[]}; workout.exercises.push(entry); }
     const seconds = pastNumber(get("sec"), 86400), type = get("type");
-    if (!ds) continue;
+    if (!ds || get("completed").toLowerCase() === "no") continue;
     if (["cumulative","round","unknown"].includes(get("distanceMode"))) entry.distanceMode = get("distanceMode");
     if (["mi","km","m","yd"].includes(get("distanceUnit"))) entry.distanceUnit = get("distanceUnit");
+    const unit = get("unit") || headers[columns.weight] || "";
+    const work = pastNumber(get("work"),86400), recovery = pastNumber(get("recovery"),86400);
     entry.sets.push({t:/^w(arm|\d|$)/i.test(type) ? "w" : /^d/i.test(type) ? "d" : "n",
-      w:get("weight"), u:/kg/i.test(get("unit") || headers[columns.weight] || "") ? "kg" : "lb",
+      w:get("weight"), u:/\bkg\b/i.test(unit) ? "kg" : /\blbs?\b/i.test(unit) || columns.unit < 0 ? "lb" : "",
       r:get("reps") || (seconds > 0 ? seconds + "s" : ""), rpe:get("rpe"), hr:get("hr"),
-      min:get("min") || (seconds > 0 ? seconds / 60 : ""), dist:get("dist")});
+      min:get("min") || (seconds > 0 ? seconds / 60 : ""), dist:get("dist"),
+      ...(work > 0 && recovery !== "" ? {interval:{work,recovery,effort:get("effort").toLowerCase()}} : {})});
   }
   return [...workouts.values()].map(pastDraft);
 }
@@ -2608,14 +2648,14 @@ function pastText(content) {
   const raw = {name:lines.shift(), exercises:[]};
   let current;
   for (const line of lines) {
-    const dateLine = line.match(/^(?:[a-z]+,\s*)?([a-z]+ \d+, \d{4}) at (\d{1,2}):(\d{2})(?:\s*([ap])m)?$/i);
+    const dateLine = line.match(/^(?:[a-z]+,\s*)?([a-z]+ \d+, \d{4})(?: at (\d{1,2}):(\d{2})(?:\s*([ap])m)?)?$/i);
     if (dateLine) {
       const date = historicalDate(dateLine[1]);
-      if (date) {
+      if (date && dateLine[2] !== undefined) {
         const hour = +dateLine[2];
         date.setHours(dateLine[4] ? hour % 12 + (/p/i.test(dateLine[4]) ? 12 : 0) : hour, +dateLine[3]);
         raw.start = +date;
-      }
+      } else if (date) raw.date = ymd(date);
       continue;
     }
     const total = line.match(/^Workout time\s+(\d+):(\d{2})(?::(\d{2}))?/i);
@@ -2633,8 +2673,8 @@ function pastText(content) {
     }
     if (!current) continue;
     const detail = set ? set[2] : inline[2];
-    const weight = detail.match(/([\d.]+)\s*(lb|kg)s?\s*[×x]\s*(\d+)/i);
-    const labeledInterval = detail.match(/Work (\d+:\d{2}) \((hard|easy|brisk)\) · Recovery (\d+:\d{2})/i);
+    const weight = detail.match(/([\d.]+)\s*(lbs?\b|kg\b|\(unit unrecorded\))(?:\s*[×x]\s*(\d+))?/i);
+    const labeledInterval = detail.match(/Work (\d+:\d{2})(?: \((hard|easy|brisk)\))? · Recovery (\d+:\d{2})/i);
     const interval = labeledInterval || detail.match(/(\d+:\d{2}) (hard|easy) \+ (\d+:\d{2}) recovery/i);
     if (/Cumulative distance at this round/i.test(detail)) current.distanceMode = "cumulative";
     else if (/Distance for this effort/i.test(detail)) current.distanceMode = "round";
@@ -2644,10 +2684,11 @@ function pastText(content) {
     const seconds = interval ? cardioSeconds(interval[1]) + cardioSeconds(interval[3])
       : clock ? +clock[1] * 60 + +clock[2] : cardioSeconds(detail);
     const z = {t:/^w/i.test(set?.[1]) ? "w" : /^d/i.test(set?.[1]) ? "d" : "n",
-      w:weight?.[1], u:weight?.[2]?.toLowerCase(), r:weight?.[3] || detail.match(/(\d+)\s*reps\b/i)?.[1],
+      w:weight?.[1], u:weight && (weight[2].startsWith("(") ? "" : weight[2].toLowerCase().replace("lbs","lb")),
+      r:weight?.[3] || detail.match(/(\d+)\s*reps\b/i)?.[1],
       min:seconds > 0 ? seconds / 60 : "", hr:detail.match(/(\d+)\s*bpm\b/i)?.[1],
       rpe:detail.match(/RPE\s*([\d.]+)/i)?.[1], dist:detail.match(/(?:Cumulative distance at this round|Distance for this effort|Distance reading \(scope unrecorded\)|Distance) ([^·]+)/i)?.[1]};
-    if (interval) z.interval = {work:cardioSeconds(interval[1]), effort:interval[2].toLowerCase(), recovery:cardioSeconds(interval[3])};
+    if (interval) z.interval = {work:cardioSeconds(interval[1]), effort:interval[2]?.toLowerCase(), recovery:Number(interval[3].split(":")[0]) * 60 + Number(interval[3].split(":")[1])};
     if (set || z.w != null || z.r != null || z.min || z.hr != null) current.sets.push(z);
   }
   return [pastDraft(raw)];
@@ -2793,7 +2834,7 @@ function buildPastSession(draft) {
   const exercises = draft.exercises.length ? draft.exercises.map(exercise => pastExercise(exercise,!!draft.screenshotHash)).filter(Boolean)
     : day ? day.items.filter(i => i.kind !== "warmup").map(i => pastExercise({name:i.ex || exOf(i.exId).n, kind:i.kind})).filter(Boolean) : [];
   const sets = exercises.flatMap(e => e.sets.filter(z => z.t !== "w").map(z => ({e, z})));
-  const volume = sets.reduce((total, {e, z}) => total + (e.kind === "strength" ? toLb(+z.w || 0,z.u) * (+z.r || 0) : 0), 0);
+  const volume = sets.reduce((total, {e, z}) => total + (e.kind === "strength" && ["lb","kg"].includes(z.u) ? toLb(+z.w || 0,z.u) * (+z.r || 0) : 0), 0);
   return {id:"past-" + uid(), name, start:+date, ...(draft.durationSeconds > 0 ? {end:+date + draft.durationSeconds * 1000} : {}),
     source:"past-workout", dateOnly:!draft.time,
     ...(draft.screenshotHash ? {screenshotHash:draft.screenshotHash,screenshotTotal:draft.screenshotTotal, ...(draft.screenshotVisualHash ? {screenshotVisualHash:draft.screenshotVisualHash} : {})} : {}), ...(draft.inputId ? {importId:draft.inputId} : {}), ...(day ? {programId:plan.p.id,wk:plan.wk,dow:day.dow} : {}),

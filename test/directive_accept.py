@@ -312,7 +312,10 @@ async def main():
           const now = Date.now(), programId = 'review-plan', exId = 'barbell-bench-press';
           const name = 'Barbell bench press';
           await window.RWDB.put('programs',programId,{id:programId,name:'Weekly review plan',weeksTotal:1,
-            blocks:[{name:'Build',weeks:[1],days:[{dow:1,name:'Bench',items:[{exId,ex:name,kind:'main',sets:2,reps:'8–12',rest:60}]}]}]});
+            blocks:[{name:'Build',weeks:[1],days:[{dow:1,name:'Bench',items:[
+              {exId,ex:name,kind:'main',sets:2,reps:'8–12',rest:60,load:'225 lb'},
+              {exId:'spin-bike-intervals',ex:'Spin bike — intervals',kind:'cardio',sets:6,reps:'30 seconds hard',rest:60},
+            ]}]}]});
           const state = await window.RWDB.get('kv','state');
           await window.RWDB.put('kv','state',{...state,activeProgramId:programId,startDate:new Date(now).toISOString().slice(0,10)});
           for (const day of [1,4]) {
@@ -358,9 +361,26 @@ async def main():
         assert current == [False,100,140]
         await page.get_by_role("button",name="Undo",exact=True).click()
         await expect(page.get_by_role("button",name="Review increase",exact=True)).to_be_visible()
+
+        await page.goto(BASE + "/#plan")
+        await page.get_by_role("button",name="Share Weekly review plan",exact=True).click()
+        plan_text = await page.locator("#shareText").input_value()
+        assert "6 rounds · Work 0:30 (hard) · Recovery 1:00" in plan_text
+        assert "225 lb" not in plan_text
+        await page.locator("#sheet").get_by_role("button",name="Close",exact=True).click()
+        await open_review(page,"Weekly bench 1")
+        await page.get_by_role("button",name="Share workout",exact=True).click()
+        assert "135 lb × 12 reps" in await page.locator("#shareText").input_value()
+        await page.locator("#sheet").get_by_role("button",name="Close",exact=True).click()
+        await open_review(page,"Intervals from screenshot")
+        await page.get_by_role("button",name="Share workout",exact=True).click()
+        workout_text = await page.locator("#shareText").input_value()
+        assert "Avg. heart rate 140 bpm" in workout_text
+        assert "Final logged cumulative distance: 0.6 km" in workout_text
+        assert "Recovery 1:00" in workout_text
         assert not errors, errors
         await browser.close()
-        print("PASS Chromium at phone widths 320/390/430: in-panel feedback, stale feedback protection, screenshot deduplication and target revalidation")
+        print("PASS Chromium at phone widths 320/390/430: workout and plan share previews, guided feedback, screenshot deduplication and target revalidation")
 
 
 if __name__ == "__main__":

@@ -77,7 +77,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
     RWPremium:{install() {}},
   });
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, workoutReviewData, workoutLogRecap, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
+  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, exportSetsCsv, workoutReviewData, workoutLogRecap, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
   actionTarget() { return guidedSetKey(ACTIVE,nextOpenSet()); },
   addLibraryExercise(exercise) { registerEx(exercise); },
   workoutTarget() { return guidedWorkoutKey(ACTIVE); },
@@ -327,7 +327,7 @@ test('completed-workout shares include actual lifting and cardio data while plan
   const day = {dow:1, name:'Mixed training', items:[
     {ex:'Warm-up', sets:1, reps:'5 min', kind:'warmup'},
     {ex:'Bench press', sets:3, reps:'8 at 225 lbs', rest:90, load:'225 lb'},
-    {ex:'Bike intervals', sets:6, reps:'30 seconds hard', rest:60, note:'My weight was 215 lb'},
+    {ex:'Bike intervals', kind:'cardio', sets:6, reps:'30 seconds hard', rest:60, note:'My weight was 215 lb'},
   ]};
   const plan = {id:'mixed', name:'Mixed training', desc:'My last lift was 205 lb', weeksTotal:1, blocks:[{name:'Base', weeks:[1], days:[day]}]};
   const start = new Date(2026, 11, 6, 10).getTime();
@@ -345,7 +345,7 @@ test('completed-workout shares include actual lifting and cardio data while plan
   for (const text of [app.planText(plan), app.shareHtml({prog:true, from:'2026-12-06', to:'2026-12-06'})]) {
     assert.doesNotMatch(text, /102\.25|225|215|205|148 bpm/);
     assert.match(text, /3 × 8 · Rest 1:30/);
-    assert.match(text, /6 × 30 seconds hard · Rest 1:00/);
+    assert.match(text, /6 rounds · Work 0:30 \(hard\) · Recovery 1:00/);
     assert.match(text, /Warm-up/);
   }
 });
@@ -573,6 +573,57 @@ test('past workout parsers preserve separate days, dates, actual units, and miss
   assert.equal(app.buildPastSession(template).completionOnly,true);
   const [manual] = app.readPastWorkouts('Evening ride\nBike — 20 minutes');
   assert.equal(manual.exercises[0].sets[0].min,20);
+});
+
+test("sets CSV keeps date-only workouts, separate exercise entries, and interval work and recovery", () => {
+  const app = logger();
+  const start = +new Date(2026,11,5,12);
+  const source = {id:"original",name:"Mixed workout",start,end:start + 15 * 60000,dateOnly:true,exercises:[
+    {exId:"bike",name:"Spin bike",kind:"cardio",distanceMode:"cumulative",distanceUnit:"mi",sets:[
+      {done:true,t:"n",min:"1.50",dist:"0.30",hr:"143",interval:{work:30,recovery:60,effort:"brisk"}},
+      {done:true,t:"n",min:"0.50",dist:"0.40",hr:"150",interval:{work:30,recovery:0,effort:""}},
+    ]},
+    {exId:"bike",name:"Spin bike",kind:"cardio",distanceMode:"round",distanceUnit:"km",sets:[
+      {done:true,t:"n",min:"2",dist:"1.4"},
+    ]},
+    {exId:"bench",name:"Bench press",kind:"strength",sets:[
+      {done:true,t:"n",w:"80",u:"kg",r:"8"},
+      {done:true,t:"n",w:"90",u:"",r:"4"},
+      {done:false,t:"n",w:"100",u:"kg",r:"6"},
+    ]},
+  ]};
+  app.remember([source]);
+  const csv = app.exportSetsCsv();
+  assert.match(csv,/workout_duration_seconds,interval_work_seconds,interval_recovery_seconds,interval_effort,completed/);
+  const [draft] = app.readPastWorkouts(csv,"repwright-sets.csv");
+  assert.equal(draft.date,"2026-12-05");
+  assert.equal(draft.time,"");
+  assert.equal(draft.durationSeconds,900);
+  assert.equal(draft.inputId,source.id);
+  const [rounds,cooldown,bench] = draft.exercises;
+  assert.equal(rounds.distanceMode,"cumulative");
+  assert.equal(rounds.distanceUnit,"mi");
+  assert.equal(rounds.sets[0].interval.effort,"brisk");
+  assert.equal(rounds.sets[0].interval.recovery,60);
+  assert.equal(rounds.sets[1].interval.recovery,0);
+  assert.equal(rounds.sets[1].interval.effort,"");
+  assert.equal(rounds.sets[1].hr,150);
+  assert.equal(cooldown.distanceMode,"round");
+  assert.equal(cooldown.distanceUnit,"km");
+  assert.equal(bench.sets.length,2);
+  assert.equal(bench.sets[0].u,"kg");
+  assert.equal(bench.sets[1].u,"");
+  assert.equal(app.samePastWorkout(source,app.buildPastSession(draft)),true);
+  const share = app.sessionText(source);
+  assert.doesNotMatch(share,/at 12:00|100 kg/);
+  assert.match(share,/90 \(unit unrecorded\) × 4 reps/);
+  assert.match(share,/Work 0:30 · Recovery 0:00/);
+  const [fromText] = app.readPastWorkouts(share);
+  assert.equal(fromText.date,"2026-12-05");
+  assert.equal(fromText.time,"");
+  assert.equal(fromText.exercises[0].sets[1].interval.recovery,0);
+  assert.equal(fromText.exercises[2].sets[1].w,90);
+  assert.equal(fromText.exercises[2].sets[1].u,"");
 });
 
 test('cardio shares name the exercise and label cumulative readings without summing them', () => {
