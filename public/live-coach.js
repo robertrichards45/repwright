@@ -94,7 +94,7 @@ window.RWLiveCoach = (() => {
           mute.setAttribute("aria-pressed", "false");
           status.textContent = "Connected. Ask your coach a question.";
           events.send(JSON.stringify({type:"response.create", response:{
-            instructions:"Give a brief greeting as Repwright’s AI coach and ask what the athlete is working on today.",
+            instructions:"Briefly introduce yourself as Repwright’s AI coach. Use the supplied Today context in your greeting. Name the active or scheduled session, acknowledge a completed session, or mention the next scheduled day if today is open. Ask one specific follow-up if useful. Only ask what the athlete is training today if the app has no workout information for today and you need it.",
           }}));
         };
         events.onmessage = event => {

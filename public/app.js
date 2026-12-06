@@ -871,13 +871,7 @@ async function mealAI({photo, text}) {
 
 /* ---- Coach (beta) ---- */
 let coachBusy = false;
-function coachSystem() { const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk); const recent = SESS.slice(0, 5).map(s => `${fmtDate(s.start)} ${s.name}: ` + s.exercises.filter(e => !e.skipped).map(e => `${e.name} ${e.sets.filter(z => z.t !== "w").map(z => (z.w !== "" ? fmtW(z.w, z.u) + "x" : "") + z.r).join(",")}`).join("; ")).join("\n");
-  return `You are Repwright Coach, a practical strength coach. Be direct and brief. Never diagnose injuries or say an exercise is safe for someone's specific condition; for pain, tell them to stop the movement and contact their doctor or physical therapist; for numbness, weakness, or bladder/bowel changes, urgent care. Respect these avoidance rules strictly: ${(P.limits || []).join(", ") || "none"} — ${P.limitNotes || ""}. ${P.noBodyweight ? "User dislikes bodyweight-only exercises." : ""}
-Goals: ${(P.goals || []).join(", ")}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.
-Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets}x${i.reps}`).join(", ")).join(" | ") : ""}
-Recent sessions:\n${recent || "none"}
-You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
-function liveCoach() {
+function coachWorkoutContext(p) {
   const workout = ACTIVE && {
     name:ACTIVE.name, units:S.settings.units,
     exercises:ACTIVE.exercises.filter(e => !e.skipped).map(e => ({
@@ -886,7 +880,28 @@ function liveCoach() {
       remaining:e.sets.filter(z => !z.done).length,
     })),
   };
-  const context = coachSystem() + (workout ? "\nCurrent workout snapshot: " + JSON.stringify(workout) : "");
+  if (workout) return "Workout in progress: " + JSON.stringify(workout);
+  const today = ymd();
+  const completed = SESS.filter(s => ymd(new Date(s.start)) === today);
+  if (completed.length) return "Workouts already logged today: " + completed.map(s => s.name).join(", ");
+  if (S.pause) return "The program is paused.";
+  if (S.startDate && today < S.startDate) return "The program starts on " + S.startDate + ".";
+  const upcoming = nextPlanned(p);
+  if (!upcoming) return "No workout scheduled today.";
+  const {day, date, inDays} = upcoming;
+  const exercises = day.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets} × ${i.reps}`).join(", ");
+  return `${inDays === 0 ? "Scheduled for today" : "No workout scheduled today. Next session is " + ymd(date)}: ${day.name}. ${exercises}`;
+}
+function coachSystem() { const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk); const recent = SESS.slice(0, 5).map(s => `${fmtDate(s.start)} ${s.name}: ` + s.exercises.filter(e => !e.skipped).map(e => `${e.name} ${e.sets.filter(z => z.t !== "w").map(z => (z.w !== "" ? fmtW(z.w, z.u) + "x" : "") + z.r).join(",")}`).join("; ")).join("\n");
+  return `You are Repwright Coach, a practical strength coach. Be direct and brief. Never diagnose injuries or say an exercise is safe for someone's specific condition; for pain, tell them to stop the movement and contact their doctor or physical therapist; for numbness, weakness, or bladder/bowel changes, urgent care. Respect these avoidance rules strictly: ${(P.limits || []).join(", ") || "none"} — ${P.limitNotes || ""}. ${P.noBodyweight ? "User dislikes bodyweight-only exercises." : ""}
+Today (${ymd()}): ${coachWorkoutContext(p)}
+Use today's workout context as the source of truth. Refer to the known session by name when relevant. Ask about the user's workout only if there is no active, scheduled, or logged session and their request needs that detail.
+Goals: ${(P.goals || []).join(", ")}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.
+Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets}x${i.reps}`).join(", ")).join(" | ") : ""}
+Recent sessions:\n${recent || "none"}
+You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
+function liveCoach() {
+  const context = coachSystem();
   let unavailable = "";
   if (!SERVER.online) unavailable = "Live Coach needs an internet connection. Reopen it when you’re online.";
   else if (!SERVER.checked) unavailable = "Repwright is checking the AI connection. Close this and try again in a moment.";
