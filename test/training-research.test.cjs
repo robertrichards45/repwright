@@ -18,6 +18,7 @@ test('research lookup refreshes recent reviews, deduplicates requests and expose
   assert.equal(a,b);
   assert.equal(calls.length,2);
   assert.match(calls[0].searchParams.get('term'), /powerlifting\[Title\/Abstract\].*systematic review/i);
+  assert.match(calls[0].searchParams.get('term'), /training volume.*NOT \(creatine\[Title\]/i);
   assert.equal(a.status,'updated');
   assert.ok(a.sources.some(s => s.title === 'Training & recovery' && s.year === '2026' && s.summary.includes('recovery')));
   assert.ok(!a.sources.some(s => s.id === '23456789'));

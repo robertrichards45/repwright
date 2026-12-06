@@ -12,6 +12,8 @@ const goalTerms = {
   growth:'(bodybuilding[Title/Abstract] OR hypertrophy[Title/Abstract] OR "muscle growth"[Title/Abstract])',
   general:'(prescription[Title/Abstract] OR strength[Title/Abstract] OR hypertrophy[Title/Abstract] OR progression[Title/Abstract])',
 };
+const programmingTerms = '(powerlifting[Title] OR bodybuilding[Title] OR periodization[Title] OR taper*[Title] OR "training volume"[Title] OR "training frequency"[Title] OR "training load"[Title] OR "resistance training prescription"[Title] OR "resistance exercise prescription"[Title] OR "training to failure"[Title] OR "repetitions in reserve"[Title] OR "proximity to failure"[Title] OR "rest interval"[Title] OR "range of motion"[Title] OR "velocity-based"[Title] OR "cluster sets"[Title] OR "exercise order"[Title])';
+const offTopic = '(creatine[Title] OR supplement*[Title] OR "protein intake"[Title] OR rehabilitation[Title] OR disease[Title] OR patients[Title])';
 const baseURL = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/';
 const groupFor = goal => ['strength','powerlifting'].includes(goal) ? 'strength' : ['muscle','bodybuilding'].includes(goal) ? 'growth' : 'general';
 const text = xml => String(xml ?? '').replace(/<[^>]*>/g,' ').replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, entity => {
@@ -49,8 +51,8 @@ function createResearchLookup({fetcher = fetch, now = Date.now} = {}) {
       let value, ttl = DAY;
       try {
         const from = new Date(now() - 730 * DAY).toISOString().slice(0,10).replaceAll('-','/');
-        const term = `("resistance training"[Title/Abstract] OR "strength training"[Title/Abstract] OR powerlifting[Title/Abstract]) AND ${goalTerms[group]} AND (systematic review[pt] OR meta-analysis[pt] OR practice guideline[pt] OR randomized controlled trial[pt] OR "systematic review"[Title] OR randomized[Title]) AND ${from}:3000/12/31[dp] NOT (animals[mh] NOT humans[mh])`;
-        const search = await (await get('esearch.fcgi',{retmode:'json',retmax:'8',sort:'pub date',term})).json();
+        const term = `("resistance training"[Title/Abstract] OR "strength training"[Title/Abstract] OR powerlifting[Title/Abstract]) AND ${goalTerms[group]} AND ${programmingTerms} AND (systematic review[pt] OR meta-analysis[pt] OR practice guideline[pt] OR randomized controlled trial[pt] OR "systematic review"[Title] OR randomized[Title]) AND ${from}:3000/12/31[dp] NOT (animals[mh] NOT humans[mh]) NOT ${offTopic}`;
+        const search = await (await get('esearch.fcgi',{retmode:'json',retmax:'14',sort:'pub date',term})).json();
         if (search.error || !Array.isArray(search.esearchresult?.idlist)) throw new Error('No PubMed search result');
         const ids = search.esearchresult.idlist.filter(id => typeof id === 'string' && /^\d+$/.test(id) && !baseline.some(s => s.id === id));
         const candidates = ids.length ? parseArticles(await (await get('efetch.fcgi',{retmode:'xml',id:ids.join(',')})).text()).filter(article=>ids.includes(article.id)) : [];
