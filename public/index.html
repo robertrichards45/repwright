@@ -187,17 +187,21 @@ fieldset.fs{border:1px solid var(--line);border-radius:12px;padding:10px 12px;ma
 label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40px;cursor:pointer}label.radio input,label.switch input{width:20px;height:20px;accent-color:var(--acc);flex:none}
 .impday{margin:10px 0}.imp{width:100%;border-collapse:collapse;font-size:14px}.imp td{padding:6px 4px;border-top:1px solid var(--line)}.imp td.num{white-space:nowrap;text-align:right;font-size:17px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.logger{padding-bottom:150px}
+.logger{padding-bottom:195px}
 .sets .pv{background:none;border:0;color:var(--mute);font-size:13px;cursor:pointer;min-height:36px;padding:0 4px}.sets .pv:disabled{cursor:default}
 .sets .typ.w{color:var(--warn)}.sets .typ.d{color:var(--gold)}
 .sets tr.warm td input{border-style:dashed;border-color:var(--line)}
 .sets input.rpe{width:52px}
 .exc.skipped{opacity:.7}
 .thumbbar{position:fixed;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom));z-index:35;display:flex;align-items:center;gap:12px;padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left));background:color-mix(in srgb,var(--card) 95%,transparent);backdrop-filter:blur(14px);border-top:1px solid var(--line)}
-.thumbbar .tb-info{flex:1;display:grid;line-height:1.2}
+.thumbbar{display:grid;gap:6px}
+.thumbbar .tb-main{flex-wrap:nowrap}
+.thumbbar .tb-info{flex:1;min-width:0;display:grid;line-height:1.2}
+.thumbbar .tb-info b{overflow-wrap:anywhere}
+.thumbbar .btn{flex-shrink:0}
 @media(min-width:900px){.thumbbar{left:96px;bottom:0}}
-.timer{bottom:calc(140px + env(safe-area-inset-bottom))}.timer .t-wrap{display:grid;flex:1;line-height:1.1}.timer .t-wrap .small{opacity:.75}
-@media(min-width:900px){.timer{bottom:84px}}
+.thumbbar .timer{position:static;transform:none;width:auto;box-shadow:none}
+.timer .t-wrap{display:grid;flex:1;line-height:1.1}.timer .t-wrap .small{opacity:.75}
 .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px;text-align:center}
 .cal .ch{font-size:12px;color:var(--mute);font-weight:700}.cal .cd{display:grid;place-items:center;aspect-ratio:1;border-radius:10px;font:600 15px/1 var(--fd);color:var(--mute)}
 .cal .cd.on{background:var(--acc);color:#fff;text-decoration:none}.cal .cd.today{outline:2px solid var(--acc);color:var(--ink)}
@@ -227,7 +231,12 @@ details>summary{cursor:pointer}
 <script src="data.js"></script>
 <script src="program.js"></script>
 <script src="guides.js"></script>
+<script src="exercise-reference.js"></script>
+<script src="live-coach.js"></script>
+<script src="guided-coach.js"></script>
+<script src="guided-session.js"></script>
 <script src="premium.js"></script>
+<script src="progression.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

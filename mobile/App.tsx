@@ -2,7 +2,7 @@
 // Native extras the web can't do reliably: rest-timer notifications when the phone is locked,
 // haptics, keeping the screen awake during a workout, and real file export via the share sheet.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, Text, View, ActivityIndicator } from 'react-native';
+import { Pressable, Text, View, ActivityIndicator, Linking, AppState, Share, Alert } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import * as Haptics from 'expo-haptics';
@@ -11,6 +11,9 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
+import { outdoorRunCommand } from './run-native';
+import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples } from '@kingstinct/react-native-healthkit';
+import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback } from './guided-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
 const VERSION = Constants.expoConfig?.version ?? '';
@@ -38,36 +41,118 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const pageReady = useRef(false);
-  const todayPending = useRef(false);
-
-  const openPendingToday = useCallback(() => {
-    if (!pageReady.current || !todayPending.current || !ref.current) return;
-    todayPending.current = false;
-    ref.current.injectJavaScript("window.location.hash = '#today'; true;");
+  const ready = useRef(false);
+  const pendingCheckIn = useRef(false);
+  const pendingToday = useRef(false);
+  const healthAuthorization = useRef<Promise<unknown> | null>(null);
+  const emitGuided = useCallback((name: string, value?: object) => {
+    ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
   }, []);
-
+  const checkIn = useCallback(() => {
+    if (!ready.current || AppState.currentState !== 'active') return;
+    if (pendingToday.current && ref.current) {
+      pendingToday.current = false;
+      ref.current.injectJavaScript("window.location.hash = '#today'; true;");
+    }
+    if (!pendingCheckIn.current) return;
+    pendingCheckIn.current = false;
+    setTimeout(() => {
+      if (ready.current && AppState.currentState === 'active') emitGuided('rw-guided-wake');
+      else pendingCheckIn.current = true;
+    }, 350);
+  }, [emitGuided]);
   useEffect(() => {
-    let active = true;
-    const handle = (url: string | null | undefined) => {
-      if (!active || (url !== 'repwright://today' && url !== 'repwright://today/')) return;
-      todayPending.current = true;
-      openPendingToday();
+    let mounted = true;
+    const link = (url: string | null | undefined) => {
+      if (!mounted) return;
+      if (url === 'repwright://today' || url === 'repwright://today/') pendingToday.current = true;
+      else if (url === 'repwright://coach/check-in' || url === 'repwright://coach/check-in/') pendingCheckIn.current = true;
+      else return;
+      checkIn();
     };
-    const subscription = Linking.addEventListener('url', ({ url }) => handle(url));
-    Linking.getInitialURL().then(handle).catch(() => {});
-    return () => { active = false; subscription.remove(); };
-  }, [openPendingToday]);
+    const urls = Linking.addEventListener('url', event => link(event.url));
+    const appState = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        checkIn();
+        if (ready.current) emitGuided('rw-health-resume');
+      } else if (state === 'background') stopGuidedNative();
+    });
+    void Linking.getInitialURL().then(link).catch(() => {});
+    return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
+  }, [checkIn, emitGuided]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
+      if (['guidedReady', 'guidedListen', 'guidedCue', 'guidedStop', 'guidedStopCue'].includes(m.type)) {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
+        if (m.type === 'guidedReady') { ready.current = true; checkIn(); }
+        if (m.type === 'guidedListen') {
+          await listenOnce(result => emitGuided('rw-guided-result', { ...result, id: m.id }));
+        }
+        if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio);
+        if (m.type === 'guidedStop') stopGuidedNative();
+        if (m.type === 'guidedStopCue') stopGuidedPlayback();
+        return;
+      }
+      if (m.type === 'importHeartRate' || m.type === 'authorizeHeartRate') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || m.id.length > 80) return;
+        const { id, from, to } = m;
+        const send = (value: object) => emitGuided('rw-heart-rate', { id, ...value });
+        if (m.type === 'importHeartRate' && (!Number.isFinite(from) || !Number.isFinite(to) || from <= 0 || to <= from || to > Date.now() + 60000 || to - from > 8 * 3600000)) {
+          send({ error: 'That cardio set has no valid time range.' });
+          return;
+        }
+        try {
+          if (!(await isHealthDataAvailable())) {
+            send({ error: 'Apple Health is unavailable on this device.' });
+            return;
+          }
+          const heartRate = 'HKQuantityTypeIdentifierHeartRate';
+          healthAuthorization.current ||= requestAuthorization({ toRead: [heartRate] }).catch(error => {
+            healthAuthorization.current = null;
+            throw error;
+          });
+          await healthAuthorization.current;
+          if (m.type === 'authorizeHeartRate') {
+            send({ authorized: true });
+            return;
+          }
+          const samples = await queryQuantitySamples(heartRate, {
+            filter: { date: { startDate: new Date(from), endDate: new Date(to), strictStartDate: true, strictEndDate: true } },
+            limit: 0, unit: 'count/min',
+          });
+          const watchSamples = samples
+            .filter(sample => /^watch/i.test(sample.sourceRevision.productType || '') || /watch/i.test(sample.device?.model || ''))
+            .map(sample => sample.quantity)
+            .filter(bpm => Number.isFinite(bpm) && bpm > 0);
+          if (!watchSamples.length) {
+            send({ retryable: true, error: 'No Apple Watch readings found. Check Health permissions and try again after your Watch syncs.' });
+            return;
+          }
+          send({ bpm: Math.round(watchSamples.reduce((sum, bpm) => sum + bpm, 0) / watchSamples.length) });
+        } catch {
+          send({ error: 'Repwright could not read Apple Health. Check its Health permissions and app signing.' });
+        }
+        return;
+      }
+      if (['runStart', 'runStatus', 'runStop', 'runClear'].includes(m.type)) {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || !/^[a-z0-9:-]{1,100}$/i.test(m.id) ||
+            typeof m.request !== 'string' || m.request.length > 40) return;
+        try {
+          const result = await outdoorRunCommand(m.type, m.id, m.unit === 'km' ? 'km' : 'mi');
+          emitGuided('rw-run-result', {...result, request:m.request});
+        } catch (error) {
+          emitGuided('rw-run-result', {error:error instanceof Error ? error.message : 'Outdoor GPS is unavailable.', request:m.request});
+        }
+        return;
+      }
       switch (m.type) {
         case 'openAlice':
           if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
@@ -84,6 +169,11 @@ export default function App() {
           break;
         case 'restStart': await scheduleRest(Number(m.seconds) || 0, String(m.title || '')); break;
         case 'restCancel': await cancelRest(); break;
+        case 'shareText':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.message === 'string' && m.message.length <= 100000) {
+            await Share.share({message:m.message}, {subject:String(m.title || 'Repwright').slice(0,160)});
+          }
+          break;
         case 'share': {
           const name = String(m.filename || 'repwright-export.txt').replace(/[^\w.\-]+/g, '_');
           const f = new File(Paths.cache, name);
@@ -94,7 +184,7 @@ export default function App() {
         }
       }
     } catch (err) { console.warn('bridge', m?.type, err); }
-  }, []);
+  }, [checkIn, emitGuided]);
 
   useEffect(() => () => { deactivateKeepAwake('workout'); }, []);
 
@@ -131,13 +221,18 @@ export default function App() {
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
         setSupportMultipleWindows={false}
-        onLoadStart={() => { pageReady.current = false; }}
-        onLoad={() => { pageReady.current = true; openPendingToday(); }}
+        onLoadStart={() => { ready.current = false; stopGuidedNative(); }}
         onLoadEnd={() => setLoading(false)}
         onError={(e: any) => setFailed(e.nativeEvent.description || 'Network error')}
         onHttpError={(e: any) => { if (e.nativeEvent.statusCode >= 500) setFailed(`Server error ${e.nativeEvent.statusCode}`); }}
         onContentProcessDidTerminate={() => ref.current?.reload()}
-        onShouldStartLoadWithRequest={(req: any) => req.url.startsWith(APP_URL) || req.url.startsWith('about:') || req.url.startsWith('blob:')}
+        onShouldStartLoadWithRequest={(req: any) => {
+          if (req.url === 'https://open.spotify.com/' || req.url === 'https://music.apple.com/') {
+            void Linking.openURL(req.url).catch(() => {});
+            return false;
+          }
+          return req.url.startsWith(APP_URL) || req.url.startsWith('about:') || req.url.startsWith('blob:');
+        }}
       />
       {loading && <View style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0b0d11' } as any}><ActivityIndicator color="#e0392b" size="large" /></View>}
     </View>

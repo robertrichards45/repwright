@@ -19,6 +19,7 @@ The iPhone app wraps the web app and adds rest notifications on the lock screen,
 | Variable | Purpose |
 |---|---|
 | `OPENAI_API_KEY` | Enables the AI coach, session adjustments and meal estimates with OpenAI. Takes precedence if both providers have keys. |
+| `OPENAI_REALTIME_MODEL` | Optional Live Coach voice model override. Defaults to `gpt-realtime-1.5`. |
 | `OPENAI_MODEL` | Optional vision-capable model override. Defaults to `gpt-4.1-mini`. |
 | `ANTHROPIC_API_KEY` | Alternative provider for the same features. |
 | `APP_PASSCODE` | Required on AI requests so strangers can't use your key. Enter it once in Repwright → Settings → AI. |
@@ -42,3 +43,25 @@ Build a Program supports equipment and exclusion filters, schedule selection, of
 Nutrition includes barcode photo reading, Open Food Facts lookup, editable servings in grams, and saved meals.
 
 Known remaining features include cross-device accounts and sync, Apple Health, Apple Watch controls, direct Alice integration, additional camera movements and licensed exercise demonstration videos. These require further implementation or provider/device access. Physical iPhone camera accuracy has not been verified.
+
+## Version 1.2
+
+The routine builder accepts a specific outcome and preferred exercises. AI previews explain the structure and suggest a benchmark. Equipment and movement exclusions still gate all exercise selections. Free-text goals and preferences are shared with the AI provider only when using the AI builder with consent.
+
+Workout Music plays audio files selected from the device. It also opens Spotify or Apple Music, where the user can choose what plays. The iPhone wrapper supports these links in version 1.2 and later.
+
+Hands-free Coach confirms each strength set before logging it. Spoken encouragement and feedback-based rep adjustment are separate options. “Too easy” and “too hard” adjust only unfilled working sets within the programmed rep range. Recent feedback can prefill the next session in the same program, within that session’s rep range. Voice input depends on the browser or device speech service. Typed commands are available when that service is unavailable. AI-generated encouragement offers Calm, Motivational, Intense, and Gym Bro styles.
+
+The exercise library imports written reference entries from [Free Exercise DB](https://github.com/yuhonas/free-exercise-db), pinned to the source revision in `tools/import-exercise-library.mjs`. These entries support manual logging. Automatic programs and substitutions use Repwright’s reviewed catalog.
+
+The original handoff also calls for actionable lock-screen controls, additional exercise demos and camera movements, and a hands-free progress-photo countdown. Current integrations are Strong file import and export, Lose It! CSV import, and calendar file export. Direct Alice, Strong and Lose It! sync remain open.
+
+Live Coach is available from **Talk to Coach** on Coach and during a workout. It streams microphone audio to OpenAI only after you start a call. It can answer questions, follow up and take interruptions. It uses your training plan and recent workouts, plus a snapshot of the current workout when you start the conversation. Voice set logging stays available separately.
+
+Guided Coach is opt-in for each workout. Use Voice check-in in the updated iPhone app or add a shortcut called **Workout Coach Check-in** with one **Open URLs** action pointed at `repwright://coach/check-in`. Say “Siri, Workout Coach Check-in” while your iPhone is unlocked. After the check-in starts, say “I did six at 135 pounds.” Wake it again and say “confirm” to log the set. A custom phrase can invoke the same shortcut through iPhone Vocal Shortcuts. iOS listens for that phrase if you enable the feature. Repwright itself keeps its mic closed between check-ins.
+
+Use the microphone on a headset in a noisy gym. Repwright requires on-device dictation for guided voice commands, enables echo processing, and discards low-confidence recognition. A separate confirmation protects set logs and future load changes. Spoken cues mix with other iPhone audio. Guided voice, camera review, and periodic cardio cues run while Repwright is open. This mode has a typed check-in alongside the ordinary manual logger.
+
+After a lift, say “that felt too easy” or “that felt too hard” for a possible small load change. Repwright reads the completed set, program target, and available high-confidence camera timing before making a suggestion. Visible slowing prompts a check-in and can block an increase. The camera does not measure effort or identify the correct weight on its own. Confirmed suggestions prefill blank working sets for that exercise in future workouts of the same program. Use the exercise menu to forget a saved guided load.
+
+The current web update adds the Today shortcut for AI Coach, a manual audio player for AI previews, a 10-second progress-photo camera timer, beta side-view push-up tracking, and load suggestions after two comparable sessions at manageable recorded effort.

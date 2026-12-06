@@ -52,10 +52,46 @@ jobs:
           exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.robert.repwright
           xcrun lipo "$app/$exe" -verify_arch arm64
+          entitlements=$(find ios -maxdepth 2 -name '*.entitlements' -print -quit)
+          test -n "$entitlements"
+          /usr/libexec/PlistBuddy -c 'Print com.apple.developer.healthkit' "$entitlements" | grep -Fx true
+          /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.healthkit bool true' Repwright-HealthKit.entitlements
+          codesign --force --sign - --entitlements Repwright-HealthKit.entitlements "$app/$exe"
+          python3 - "$app/$exe" <<'PYTHON'
+          import pathlib
+          import plistlib
+          import struct
+          import sys
+
+          binary = pathlib.Path(sys.argv[1]).read_bytes()
+          assert binary[:4] == b"\xcf\xfa\xed\xfe", "Expected a thin 64-bit Mach-O"
+          commands = struct.unpack_from("<I", binary, 16)[0]
+          offset = 32
+          for _ in range(commands):
+              command, size = struct.unpack_from("<II", binary, offset)
+              if command == 0x1D:  # LC_CODE_SIGNATURE
+                  signature, _ = struct.unpack_from("<II", binary, offset + 8)
+                  magic, _, count = struct.unpack_from(">III", binary, signature)
+                  assert magic == 0xFADE0CC0
+                  for index in range(count):
+                      slot, relative = struct.unpack_from(">II", binary, signature + 12 + index * 8)
+                      if slot == 5:  # CSSLOT_ENTITLEMENTS (XML)
+                          blob = signature + relative
+                          magic, length = struct.unpack_from(">II", binary, blob)
+                          assert magic == 0xFADE7171
+                          entitlements = plistlib.loads(binary[blob + 8:blob + length])
+                          assert entitlements.get("com.apple.developer.healthkit") is True
+                          print("Embedded HealthKit entitlement verified")
+                          sys.exit(0)
+              offset += size
+          sys.exit("Missing embedded HealthKit entitlement")
+          PYTHON
           zip -qry Repwright.ipa Payload
           unzip -tq Repwright.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Repwright-iPhone-IPA
-          path: mobile/Repwright.ipa
+          path: |
+            mobile/Repwright.ipa
+            mobile/Repwright-HealthKit.entitlements
           if-no-files-found: error

@@ -87,10 +87,13 @@ RW.makeStarterProgram = function () {
     weeksTotal:12, blocks};
 };
 
-RW.ROBERT_PROFILE = {
-  name:"", sex:"male", age:"", heightIn:"", weightLb:"", goalWeightLb:"", activity:"moderate",
-  goals:["strength","muscle","fatloss"], experience:"experienced", daysPerWeek:4, sessionMin:70,
-  equipment:["bb","rk","bn","db","cb","lp","pb","bk","el","rw","lm"],
-  limits:["spine"], limitNotes:"Avoid heavy loading on the back and loaded spinal bending or twisting.",
-  noBodyweight:true, units:"lb"
+RW.FITNESS_GOALS = {general:"General health and fitness", fatloss:"Fat loss", muscle:"Build muscle", bodybuilding:"Bodybuilding", strength:"Get stronger", powerlifting:"Powerlifting", conditioning:"Endurance and conditioning", consistency:"Build a routine"};
+RW.FOOD_STYLES = {any:"No specific style", vegetarian:"Vegetarian", vegan:"Vegan", pescatarian:"Pescatarian"};
+RW.FOOD_EXCLUSIONS = ["milk","eggs","fish","shellfish","peanuts","tree nuts","wheat","soy","sesame","oats","gluten"];
+RW.TRAINING_LEVELS = {new:"Beginner", returning:"Returning after a break", intermediate:"Intermediate", experienced:"Experienced", advanced:"Advanced", competitive:"Competitive amateur", professional:"Professional"};
+RW.TRAINING_SEX = {"":"Prefer not to say", female:"Female", male:"Male", another:"Another or unspecified"};
+RW.ACTIVITY_TYPES = {cycling:"Cycling", intervals:"Interval or circuit workouts", bands:"Resistance bands", bodyweight:"Bodyweight strength", weights:"Weights and strength machines", cardio:"Other cardio"};
+RW.DEFAULT_PROFILE = {
+  age:"", heightIn:"", weightLb:"", goalWeightLb:"", bodyFatPct:"", activity:"", goals:["general"],
+  experience:"new", daysPerWeek:3, sessionMin:45, equipment:[], limits:[], limitNotes:"", noBodyweight:false,
 };

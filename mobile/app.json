@@ -3,7 +3,7 @@
     "name": "Repwright",
     "slug": "repwright",
     "scheme": "repwright",
-    "version": "1.1.0",
+    "version": "1.5.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -11,17 +11,33 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.robert.repwright",
-      "buildNumber": "2",
+      "buildNumber": "9",
       "infoPlist": {
         "CFBundleDisplayName": "Repwright",
         "NSCameraUsageDescription": "Repwright's camera coach watches your squat set to count reps and measure depth and lowering speed. Analysis runs on your iPhone; nothing is uploaded.",
-        "NSMicrophoneUsageDescription": "Repwright doesn't record sound. iOS asks for this because the camera coach uses the camera.",
+        "NSMicrophoneUsageDescription": "Repwright uses the microphone when you start Live Coach or a guided workout check-in.",
+        "NSLocationWhenInUseUsageDescription": "Repwright uses your location during outdoor GPS tracking to measure distance.",
         "NSPhotoLibraryUsageDescription": "Repwright lets you pick a meal photo or a progress photo when you choose to.",
         "WKAppBoundDomains": ["repwright-production.up.railway.app"],
         "ITSAppUsesNonExemptEncryption": false
       }
     },
     "plugins": [
+      ["expo-location", {
+        "isIosBackgroundLocationEnabled": true,
+        "locationWhenInUsePermission": "Repwright uses your location during an outdoor workout you start.",
+        "locationAlwaysAndWhenInUsePermission": "Repwright tracks your distance and pace while your screen is locked during an outdoor workout you start."
+      }],
+      ["@kingstinct/react-native-healthkit", {
+        "NSHealthShareUsageDescription": "Repwright reads Apple Watch heart rate for a cardio set when you import it or turn on automatic import.",
+        "NSHealthUpdateUsageDescription": false,
+        "background": false
+      }],
+      ["expo-audio", {"enableBackgroundRecording": false, "enableBackgroundPlayback": false, "recordAudioAndroid": false}],
+      ["expo-speech-recognition", {
+        "microphonePermission": "Repwright uses the microphone when you start Live Coach or a guided workout check-in.",
+        "speechRecognitionPermission": "Repwright recognizes your guided workout commands on this iPhone."
+      }],
       ["expo-notifications", {}],
       ["expo-splash-screen", { "image": "./assets/splash-icon.png", "imageWidth": 160, "backgroundColor": "#0b0d11", "resizeMode": "contain" }]
     ],
