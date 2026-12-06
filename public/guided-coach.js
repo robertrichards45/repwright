@@ -44,7 +44,7 @@
   const prompts = {
     calm:["Take a breath and reset.", "Set your position before you move.", "Stay smooth through the whole rep.", "One clean rep at a time.", "Find your rhythm again.", "Keep the pace you can control."],
     motivational:["Good work. Let’s build on it.", "Back in at your pace. Make this one count.", "Bring that same focus to the next set.", "You’re putting the work in. Stay with it.", "Reset and give me a clean first rep.", "Good rhythm. Keep it going."],
-    intense:["Reset. Lock in.", "Alright, back to work. Make every rep deliberate.", "Stay sharp. Clean start.", "Set your feet and get after it.", "Focus on the next rep. Nothing else.", "Hold the pace you planned. Keep moving."],
+    intense:["Take your setup, then give me one clean rep.", "Keep this one steady all the way through.", "Give yourself a second to get set.", "Plant your feet and make the first rep count.", "One rep at a time. Stay with it.", "Keep the same pace you started with."],
     gymBro:["Alright, we’re back. Smooth first rep.", "Let’s go. Set up like you mean it.", "Good work. Bring it back around.", "Keep that rhythm. You’ve got this.", "Dial in the setup. One clean rep.", "You’re doing the work. Stay with me."],
   };
   function encouragement(style, index) {

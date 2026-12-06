@@ -1,5 +1,5 @@
 // Repwright service worker: the app opens and logs workouts with no connection.
-const V = "rw-v14";
+const V = "rw-v15";
 const SHELL = ["./", "index.html", "db.js", "data.js", "program.js", "guides.js", "exercise-reference.js", "live-coach.js", "guided-coach.js", "guided-session.js", "premium.js", "app.js", "pose.js", "squat.mjs", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-180.png"];
 SHELL.push("progression.js", "pushup.mjs", "plank.mjs", "barbell-form.mjs");
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

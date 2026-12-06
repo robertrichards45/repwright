@@ -75,7 +75,7 @@ window.RWGuidedSession = (() => {
           headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
           body:JSON.stringify({
             task:"json", maxTokens:400,
-            system:"Write natural, distinct one-sentence coaching cues. Encourage steady effort and good technique. Never encourage training through pain or prescribe speed, weight, or intensity. No exclamation marks or catchphrases.",
+            system:"Write natural, distinct one-sentence coaching cues. Encourage steady effort and good technique. Never encourage training through pain or prescribe speed, weight, or intensity. Use contractions and ordinary gym language. Write each line as something a coach would say quietly to one lifter beside the rack. Skip slogans, shouty punctuation, and strings of abrupt one-word commands.",
             prompt:`For the ${current.style} coaching style, return eight varied workout encouragement lines of at most twelve words each as {"lines":["..."]}.`,
           }),
         });
@@ -234,7 +234,7 @@ window.RWGuidedSession = (() => {
       finally { if (enabled()) session.applying = false; }
       if (!enabled()) return;
       const rest = state().restEnd;
-      const text = rest ? `Logged. Rest for ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds.` : "Logged. " + describe(currentSet());
+      const text = rest ? `Got it. Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : "Logged. " + describe(currentSet());
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + 120000;
       return say(text);
     }
