@@ -149,7 +149,19 @@ function nextPlanned(p) {
   return null;
 }
 function snapshot(p, label) { p.revisions = p.revisions || []; p.revisions.unshift({at:Date.now(), label, blocks:JSON.parse(JSON.stringify(p.blocks))}); p.revisions = p.revisions.slice(0, 40); }
-function estMinutes(day) { return Math.round(day.items.reduce((a, i) => { const sets = typeof i.sets === "number" ? i.sets : 3; if (i.kind === "warmup") return a + 10; if (i.kind === "cardio") return a + (firstNum(i.reps) && /min/.test(i.reps) ? firstNum(i.reps) : sets * 1.5); return a + sets * (0.75 + (i.rest || 90) / 60); }, 0)); }
+function cardioInterval(target) {
+  const reps = String(target?.reps || "").trim();
+  const clock = reps.match(/^(\d+):([0-5]\d)(?=\s|$)/);
+  const duration = reps.match(/^(\d+(?:\.\d+)?)\s*[-–]?\s*(seconds?|secs?|s|minutes?|mins?|m)\b/i);
+  const work = clock ? Number(clock[1]) * 60 + Number(clock[2]) : duration &&
+    Math.round(Number(duration[1]) * (/^m/i.test(duration[2]) ? 60 : 1));
+  const recovery = Number(target?.rest);
+  if (Number.isSafeInteger(work) && work > 0 && Number.isSafeInteger(recovery) && recovery > 0) {
+    return {work, recovery};
+  }
+  return null;
+}
+function estMinutes(day) { return Math.round(day.items.reduce((a, i) => { const sets = typeof i.sets === "number" ? i.sets : 3; if (i.kind === "warmup") return a + 10; if (i.kind === "cardio") { const interval = cardioInterval(i); return a + (interval ? sets * (interval.work + interval.recovery) / 60 : firstNum(i.reps) && /min/.test(i.reps) ? firstNum(i.reps) : sets * 1.5); } return a + sets * (0.75 + (i.rest || 90) / 60); }, 0)); }
 
 /* ---- Import "My Program" (from our agreed plan), with ambiguities shown before applying ---- */
 const AMBIG = [
@@ -429,8 +441,8 @@ VIEWS.train = () => {
   <button class="btn block" data-act="addEx">${ic("plus",18)} Add exercise</button>
   </div>
   <div class="thumbbar" id="thumbbar">
-    ${restEnd > Date.now() ? timerHtml() : ""}
-    <div class="row tb-main">${next ? nextSetBar(next) : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri" data-act="finishW">Finish</button>`}</div>
+    ${A.interval ? intervalHtml(A.interval) : `${restEnd > Date.now() ? timerHtml() : ""}
+    <div class="row tb-main">${next ? nextSetBar(next) : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri" data-act="finishW">Finish</button>`}</div>`}
   </div>`;
 };
 function nextOpenSet() { if (!ACTIVE) return null; for (let ei = 0; ei < ACTIVE.exercises.length; ei++) { const e = ACTIVE.exercises[ei]; if (e.skipped) continue; const si = e.sets.findIndex(z => !z.done); if (si >= 0) return {e, ei, si}; } return null; }
@@ -514,11 +526,12 @@ function nextSetBar({e, ei, si}) {
   const previous = prior && e.kind === "strength" && prior.r
     ? `Last: ${prior.w !== "" ? fmtW(prior.w, prior.u) + " " + S.settings.units + " × " : ""}${prior.r}`
     : "";
-  const action = e.kind === "strength" ? "quickLog" : "jumpSet";
+  const interval = e.kind === "cardio" && cardioInterval(e.target);
+  const action = interval ? "startIntervals" : e.kind === "strength" ? "quickLog" : "jumpSet";
   return `<div class="tb-info"><span class="small mute">Next set · ${esc(setLabelSeq(e)[si])}</span><b>${esc(e.name)}</b>
     ${previous ? `<span class="small mute">${esc(previous)}</span>` : ""}</div>
     <button class="btn sm" data-act="${guide.enabled() ? (window.RW_NATIVE?.guidedCoach ? "guideListen" : "guideType") : "guideStart"}">${guide.enabled() ? "Check in" : "Coach"}</button>
-    <button class="btn pri" data-act="${action}" data-ei="${ei}" data-si="${si}">${e.kind === "strength" ? "Log set" : "Open set"}</button>`;
+    <button class="btn pri" data-act="${action}" data-ei="${ei}" data-si="${si}">${interval ? "Start intervals" : e.kind === "strength" ? "Log set" : "Open set"}</button>`;
 }
 function quickLog(ei, si) {
   const workout = ACTIVE, exercise = workout?.exercises[ei], set = exercise?.sets[si];
@@ -552,6 +565,7 @@ function exCard(e, ei) {
   if (e.skipped) return `<div class="card exc skipped"><div class="row between"><div><b>${esc(e.name)}</b><div class="small mute">${e.skipped === "pain" ? "Stopped — pain reported" : "Skipped"}</div></div><button class="btn sm" data-act="unskip" data-ei="${ei}">Undo</button></div></div>`;
   const cols = e.kind === "cardio" ? ["MIN","DIST"] : e.kind === "carry" || e.kind === "time" ? [S.settings.units.toUpperCase(),"REPS/TIME"] : [S.settings.units.toUpperCase(),"REPS"];
   const rpe = S.settings.showRpe && e.kind === "strength";
+  const interval = e.kind === "cardio" && cardioInterval(e.target);
   const swapped = e.planned && e.planned !== e.exId;
   const tgtReps = e.target ? String(e.target.reps).match(/\d+/) : null;
   return `<div class="card exc" id="ex-${e.uid}">
@@ -562,6 +576,7 @@ function exCard(e, ei) {
     ${!e.sets.some(z => z.done) && notesFor(e.exId).some(n => n.pinned) ? `<div class="pins">${notesFor(e.exId).filter(n => n.pinned).map(n => `<div class="pin">📌 ${esc(n.text)}</div>`).join("")}</div>` : ""}
     ${x.r != null && riskFor(x) !== "ok" ? `<p class="small" style="color:var(--warn);margin:6px 0 0">This exercise conflicts with your avoidance rules (${esc((S.profile.limits || []).join(", "))}). Consider swapping it.</p>` : ""}
     ${["outdoor-run","brisk-walk-outdoors"].includes(e.exId) && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="trackRun" data-ei="${ei}">Track outdoor distance</button>` : ""}
+    ${interval && !ACTIVE.interval && e.sets.some(z => !z.done) ? `<div class="row"><button class="btn sm" data-act="startIntervals" data-ei="${ei}">Start intervals</button><span class="small mute">${runClock(interval.work)} hard · ${runClock(interval.recovery)} recovery</span></div>` : ""}
     <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
     ${e.sets.map((z, si) => { const lab = labs[si]; const p0 = z.t !== "w" && pv ? pv.sets[(++n) - 1] : null;
       const pvTxt = p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? fmtW(p0.w, p0.u) + "×" : ""}${p0.r}`) : "—";
@@ -689,6 +704,7 @@ function trackNativeRun(exercise, set) {
 }
 function trackRun(exercise, foreground = false) {
   const workout = ACTIVE;
+  if (workout.interval) return toast("Stop the interval timer before starting GPS tracking.");
   const pending = workout.outdoorRun;
   const set = pending?.exercise === exercise.uid ? exercise.sets.find(z => z.id === pending.set) : exercise.sets.find(z => !z.done);
   if (!set || set.done) return;
@@ -765,9 +781,82 @@ function trackRun(exercise, foreground = false) {
     await completeSet(ei, si, {usePlaceholders:false});
   };
 }
+function intervalHtml(timer) {
+  const exercise = ACTIVE.exercises.find(e => e.uid === timer.exercise);
+  const left = Math.max(0, Math.ceil((timer.end - Date.now()) / 1000));
+  return `<div class="timer" id="intervalTimer" role="timer"><div class="t-wrap">
+    <span class="small">${timer.phase === "work" ? "Go hard" : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}</span>
+    <span class="t" id="intervalLeft">${runClock(left)}</span><span class="small">${esc(exercise?.name || "Cardio")}</span></div>
+    <button data-act="stopIntervals">Stop</button></div>`;
+}
+function startIntervals(exercise) {
+  const workout = ACTIVE;
+  if (workout.interval || exercise?.kind !== "cardio" || exercise.skipped) return;
+  if (workout.outdoorRun) return toast("Finish or discard your outdoor run first.");
+  const duration = cardioInterval(exercise.target);
+  const sets = exercise.sets.filter(z => !z.done).map(z => z.id);
+  if (!duration || !sets.length) return;
+
+  restEnd = workout.restEnd = 0;
+  native({type:"restCancel"});
+  workout.interval = {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work", end:Date.now() + duration.work * 1000};
+  void actx?.resume().catch(() => {});
+  timerSignal(880);
+  void saveActive();
+  render();
+}
+function tickIntervals(now, stop = false) {
+  const workout = ACTIVE;
+  const timer = workout?.interval;
+  if (!timer) return;
+  const exercise = workout.exercises.find(e => e.uid === timer.exercise);
+  let changed = false;
+  while (workout.interval) {
+    const set = exercise?.sets.find(z => z.id === timer.sets[timer.index]);
+    if (!set || set.done || exercise.skipped || exercise.exId !== timer.exId) {
+      delete workout.interval;
+      changed = true;
+      break;
+    }
+    if (now < timer.end) break;
+    changed = true;
+    if (timer.phase === "work") {
+      timer.phase = "recovery";
+      timer.end += timer.recovery * 1000;
+      continue;
+    }
+    set.done = true;
+    set.at = timer.end;
+    set.min = ((timer.work + timer.recovery) / 60).toFixed(2);
+    set.interval = {work:timer.work, recovery:timer.recovery};
+    timer.index++;
+    if (timer.index === timer.sets.length) delete workout.interval;
+    else {
+      timer.phase = "work";
+      timer.end += timer.work * 1000;
+    }
+  }
+  if (stop && workout.interval) {
+    delete workout.interval;
+    changed = true;
+  }
+  if (changed) {
+    void saveActive();
+    if (route() === "train") render();
+    if (!stop && !document.hidden) {
+      haptic("success");
+      timerSignal(workout.interval?.phase === "recovery" ? 520 : 880);
+      if (!workout.interval && timer.index === timer.sets.length) toast("Cardio intervals complete");
+    }
+  } else {
+    const display = $("#intervalLeft");
+    if (display) display.textContent = runClock(Math.ceil((timer.end - now) / 1000));
+  }
+}
 function timerHtml() { const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
 function tickFn() {
   const el = $("#elapsed"); if (el && ACTIVE) el.textContent = fmtDur(Date.now() - ACTIVE.start);
+  if (ACTIVE?.interval) { tickIntervals(Date.now()); return; }
   guide.cardioTick(Date.now());
   if (!restEnd) return;
   const left = Math.round((restEnd - Date.now()) / 1000); let t = $("#timer");
@@ -776,10 +865,13 @@ function tickFn() {
   const tl = $("#tleft"); if (tl) tl.textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
 }
 let actx = null;
+function timerSignal(frequency) {
+  if (S.settings.sound) try { if (actx) { const o = actx.createOscillator(), g = actx.createGain(); o.connect(g); g.connect(actx.destination); o.frequency.value = frequency; g.gain.setValueAtTime(.3, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .7); o.start(); o.stop(actx.currentTime + .7); } } catch {}
+  if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
+}
 function restDone() {
   if (guide.enabled()) void guide.nextCue(true);
-  if (S.settings.sound) try { if (actx) { const o = actx.createOscillator(), g = actx.createGain(); o.connect(g); g.connect(actx.destination); o.frequency.value = 880; g.gain.setValueAtTime(.3, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .7); o.start(); o.stop(actx.currentTime + .7); } } catch {}
-  if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
+  timerSignal(880);
   if (S.settings.notify && document.hidden && "Notification" in window && Notification.permission === "granted") navigator.serviceWorker?.ready.then(r => r.showNotification("Rest's over", {body:"Time for your next set.", tag:"rest", silent:false})).catch(() => {});
 }
 function startRest(e) {
@@ -789,6 +881,11 @@ function startRest(e) {
   restEnd = Date.now() + sec * 1000; restFor = e.name; ACTIVE.restEnd = restEnd; ACTIVE.restFor = restFor; native({type:"restStart", seconds:sec, title:nextOpenSet() ? nextOpenSet().e.name : e.name});
 }
 async function completeSet(ei, si, {usePlaceholders = true, strict = false} = {}) {
+  if (ACTIVE.interval) {
+    const message = "Stop the interval timer or finish the rounds before logging another set.";
+    if (strict) throw new Error(message);
+    return toast(message);
+  }
   const e = ACTIVE.exercises[ei], z = e.sets[si]; const before = JSON.stringify(z);
   const previousRest = {restEnd, restFor};
   if (!z.done) {
@@ -954,6 +1051,7 @@ VIEWS.session = () => {
   return `<div class="stack"><div><span class="tag">${esc(fmtDate(s.start))}</span><h1 style="margin-top:8px">${esc(s.name)}</h1><p class="mute">${s.end ? fmtDur(s.end - s.start) + " · " : ""}${s.setCount || 0} working sets · ${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()} ${S.settings.units} volume</p></div>
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${z.min || ""} min ${z.dist || ""}${z.hr ? " · " + esc(z.hr) + " bpm" : ""}
+    ${z.interval ? ` · ${runClock(z.interval.work)} hard + ${runClock(z.interval.recovery)} recovery` : ""}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
     ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.w !== "" ? fmtW(z.w, z.u) + "×" : ""}${z.r}`}${z.rpe ? " @" + z.rpe : ""}`).join(" · ")}</div></div>`).join("")}
@@ -1750,6 +1848,8 @@ document.addEventListener("click", async e => {
       row?.querySelector("input")?.focus({preventScroll:true});
       break;
     }
+    case "startIntervals": startIntervals(A?.exercises[ei]); break;
+    case "stopIntervals": tickIntervals(Date.now(), true); break;
     case "doneSet": completeSet(ei, si); break;
     case "addSet": { const ss = A.exercises[ei].sets; const l = ss[ss.length - 1] || {}; ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
     case "rest": if (b.dataset.d === "skip") { restEnd = 0; A && (A.restEnd = 0); const t = $("#timer"); if (t) t.remove(); native({type:"restCancel"}); if (guide.enabled()) void guide.nextCue(); } else { restEnd += +b.dataset.d * 1000; A && (A.restEnd = restEnd); native({type:"restStart", seconds:Math.max(0, (restEnd - Date.now()) / 1000), title:restFor}); } if (A) saveActive(); tickFn(); break;
@@ -1769,7 +1869,7 @@ document.addEventListener("click", async e => {
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
     case "addEx": pickExercise("Add exercise", {}, async id => { const e = makeExercise({exId:id, sets:3, reps:"", rest:S.settings.restDefault}); A.exercises.push(e); await saveActive(); render(); }); break;
     case "addToActive": { closeSheet(); const e = makeExercise({exId:b.dataset.ex, sets:3, reps:"", rest:S.settings.restDefault}); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
-    case "finishW": { if (A.outdoorRun) { toast("Stop and log your outdoor run before finishing."); break; } const any = A.exercises.some(x => x.sets.some(z => z.done)); if (!any) { sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`); break; } finishWorkout(); break; }
+    case "finishW": { if (A.interval) { tickIntervals(Date.now()); if (A.interval) { toast("Stop the interval timer or finish the rounds before finishing the workout."); break; } } if (A.outdoorRun) { toast("Stop and log your outdoor run before finishing."); break; } const any = A.exercises.some(x => x.sets.some(z => z.done)); if (!any) { sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`); break; } finishWorkout(); break; }
     case "cancelW": if (A.outdoorRun) { toast("Discard the outdoor run from its tracker first."); break; } sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
     case "discardActive": native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex); break;
@@ -1853,7 +1953,7 @@ document.addEventListener("change", async e => {
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; }
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFn(); void syncHeartRate(); } });
-window.addEventListener("rw-health-resume", () => void syncHeartRate());
+window.addEventListener("rw-health-resume", () => { tickFn(); void syncHeartRate(); });
 window.addEventListener("rw-native", () => { if (route() === "settings") render(); });
 
 const guide = RWGuidedSession.install({
@@ -1879,7 +1979,8 @@ RWPremium.install({
 (async () => {
   try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; return; }
   if (ACTIVE && ACTIVE.restEnd > Date.now()) { restEnd = ACTIVE.restEnd; restFor = ACTIVE.restFor || ""; }
-  render(); tick = setInterval(tickFn, 1000);
+  tickIntervals(Date.now());
+  render(); tick = setInterval(tickFn, 250);
   native({type:"guidedReady"});
   void syncHeartRate();
   if (ACTIVE) native({type:"keepAwake", on:true});

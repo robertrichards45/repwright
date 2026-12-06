@@ -1,0 +1,104 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+const vm = require('node:vm');
+
+function logger() {
+  let now = 1_000_000;
+  const saved = new Map();
+  const nodes = new Map();
+  const clickHandlers = new Map();
+  const context = vm.createContext({
+    Date: class extends Date { static now() { return now; } },
+    window:{addEventListener() {}, scrollTo() {}},
+    document:{
+      hidden:false, addEventListener:(event, fn) => clickHandlers.set(event, fn),
+      querySelectorAll:() => [], createElement:() => ({setAttribute() {}}), body:{appendChild() {}},
+      querySelector(selector) {
+        if (!nodes.has(selector)) nodes.set(selector, {});
+        return nodes.get(selector);
+      },
+    },
+    setTimeout() {}, clearTimeout() {},
+    location:{hash:'#train'}, navigator:{onLine:true},
+    RW:{EX_RAW:[], ROBERT_PROFILE:{}, GUIDES:{}},
+    RWDB:{
+      async put(store, key, value) { saved.set(`${store}/${key}`, structuredClone(value)); },
+      async get(store, key) { return structuredClone(saved.get(`${store}/${key}`)); },
+      async all() { return []; },
+    },
+    RWGuidedSession:{install:() => ({controls:() => '', enabled:() => false, cardioTick() {}})},
+    RWPremium:{install() {}},
+  });
+  const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
+  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, setup() {
+    ACTIVE = {start:Date.now(), exercises:[{uid:'bike', exId:'spin-bike-intervals', name:'Spin bike — intervals', kind:'cardio',
+      target:{sets:2, reps:'30 s hard', rest:60}, sets:[{id:'first', t:'n'}, {id:'second', t:'n'}]}]};
+    S.settings.sound = false;
+    render();
+  }};\n}`, context);
+  const appTest = context.window.test;
+  // The timer runs through the same delegated click handler and renderer as a normal workout.
+  return {
+    ...appTest,
+    advance(seconds) { now += seconds * 1000; appTest.tickFn(); },
+    view:() => nodes.get('#view').innerHTML,
+    sets:() => saved.get('kv/active').exercises[0].sets,
+    click(action) {
+      const button = {dataset:{act:action, ei:'0'}};
+      return clickHandlers.get('click')({target:{closest:() => button}});
+    },
+  };
+}
+
+test('an interval runs 30 seconds hard and 60 seconds recovery, including the final round', async () => {
+  const app = logger();
+  app.setup();
+  assert.match(app.view(), /Start intervals/);
+  await app.click('startIntervals');
+  assert.match(app.view(), /Go hard · Round 1 of 2/);
+  assert.match(app.view(), /0:30/);
+  app.advance(30);
+  assert.match(app.view(), /Recover · Round 1 of 2/);
+  assert.match(app.view(), /1:00/);
+  assert.ok(!app.sets()[0].done);
+  await app.load();
+  app.render();
+  assert.match(app.view(), /Recover · Round 1 of 2/);
+  app.advance(60);
+  assert.match(app.view(), /Go hard · Round 2 of 2/);
+  assert.equal(app.sets()[0].min, '1.50');
+  assert.deepEqual(app.sets()[0].interval, {work:30, recovery:60});
+  app.advance(89);
+  assert.match(app.view(), /Recover · Round 2 of 2/);
+  assert.match(app.view(), /0:01/);
+  assert.ok(!app.sets()[1].done);
+  app.advance(1);
+  assert.doesNotMatch(app.view(), /id="intervalTimer"/);
+  assert.ok(app.sets().every(set => set.done && set.min === '1.50'));
+});
+
+test('stopping preserves completed rounds and a restart runs only the remaining rounds', async () => {
+  const app = logger();
+  app.setup();
+  await app.click('startIntervals');
+  app.advance(100);
+  await app.click('stopIntervals');
+  assert.doesNotMatch(app.view(), /id="intervalTimer"/);
+  assert.ok(app.sets()[0].done);
+  assert.ok(!app.sets()[1].done);
+  await app.click('startIntervals');
+  assert.match(app.view(), /Go hard · Round 1 of 1/);
+  app.advance(90);
+  assert.ok(app.sets()[1].done);
+});
+
+test('the timer uses the written duration and the program recovery', () => {
+  const {cardioInterval} = logger();
+  for (const reps of ['30-second interval', '0:30 hard', '0.5 min']) {
+    assert.equal(cardioInterval({reps, rest:45}).work, 30);
+    assert.equal(cardioInterval({reps, rest:45}).recovery, 45);
+  }
+  assert.equal(cardioInterval({reps:'20 min', rest:0}), null);
+  assert.equal(cardioInterval({reps:'10 reps', rest:60}), null);
+});
