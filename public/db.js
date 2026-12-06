@@ -60,6 +60,30 @@ window.RWDB = (() => {
         transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Workout could not be saved."));
       });
     },
+    savePastWorkouts: (sessions, isDuplicate) => tx("sessions", "readwrite", store => {
+      // Check and write in one transaction so an open review in a second tab cannot add the same import.
+      const read = store.getAll();
+      return new Promise((resolve, reject) => {
+        read.onerror = () => reject(read.error);
+        read.onsuccess = () => {
+          const known = read.result;
+          const added = [], existing = [];
+          try {
+            for (const session of sessions) {
+              const duplicate = known.find(other => isDuplicate(other,session));
+              if (duplicate) { existing.push(duplicate); continue; }
+              store.add(session,session.id);
+              known.push(session);
+              added.push(session);
+            }
+            resolve({added,existing});
+          } catch (error) {
+            reject(error);
+            store.transaction.abort();
+          }
+        };
+      });
+    }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
     putBackup: async changes => {
       const db = await open();

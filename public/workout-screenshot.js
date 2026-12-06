@@ -104,6 +104,24 @@
       values.every(k => String(a[k] ?? "") === String(b[k] ?? ""));
   }
 
+  function sharesWorkoutDetails(a, b) {
+    const fields = ["w","r","min","dist","hr"];
+    return exerciseList(a).some(exercise => exerciseList(b).some(other => {
+      const sameId = exercise.exId && exercise.exId === other.exId;
+      if (!sameId && normalized(exercise.name) !== normalized(other.name)) return false;
+      return setList(exercise).some(set => setList(other).some(candidate => {
+        const common = fields.filter(field => hasValue(set[field]) && hasValue(candidate[field]));
+        if (!common.length || !common.every(field => String(set[field]) === String(candidate[field]))) return false;
+        if (common.includes("w") && set.u && candidate.u && set.u !== candidate.u) return false;
+        if (common.includes("dist") && exercise.distanceUnit && other.distanceUnit && exercise.distanceUnit !== other.distanceUnit) return false;
+        if (set.interval && candidate.interval && (set.interval.work !== candidate.interval.work ||
+            set.interval.recovery !== candidate.interval.recovery)) return false;
+        return set.t === candidate.t && (common.some(field => ["min","dist","hr"].includes(field)) ||
+          (common.includes("w") && common.includes("r")));
+      }));
+    }));
+  }
+
   function mergeExercise(target, incoming) {
     fill(target, incoming, ["kind","distanceMode","distanceUnit"]);
     if (target.distanceMode === "unknown" && incoming.distanceMode) target.distanceMode = incoming.distanceMode;
@@ -211,7 +229,7 @@
     return {workouts:combineSections(complete), unreadable, total:tiles.length};
   }
 
-  const api = {regions,crops,fingerprint,visualFingerprint,looksSimilar,combineSections,extract};
+  const api = {regions,crops,fingerprint,visualFingerprint,looksSimilar,sharesWorkoutDetails,combineSections,extract};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.RWWorkoutScreenshot = api;
 })();

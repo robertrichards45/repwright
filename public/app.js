@@ -655,13 +655,13 @@ function quickLog(ei, si) {
     await completeSet(ei, si, {usePlaceholders:false});
   };
 }
-function cardioDistanceFields(exercise, ei, id = "") {
-  const attributes = `data-distance-exercise="${ei}" data-session="${esc(id)}"`;
-  return `<div class="grid2"><label class="f">Distance reading<select ${attributes} data-distance-field="distanceMode">
+function cardioDistanceFields(exercise, ei, id = "", draft = false) {
+  const field = draft ? "data-field" : `data-distance-exercise="${ei}" data-session="${esc(id)}" data-distance-field`;
+  return `<div class="grid2"><label class="f">Distance reading<select ${field}="distanceMode">
     <option value="cumulative" ${cardioDistanceMode(exercise) === "cumulative" ? "selected" : ""}>Running machine total</option>
     <option value="round" ${cardioDistanceMode(exercise) === "round" ? "selected" : ""}>Distance for each effort</option>
     <option value="unknown" ${cardioDistanceMode(exercise) === "unknown" ? "selected" : ""}>Unspecified</option>
-  </select></label><label class="f">Distance unit<select ${attributes} data-distance-field="distanceUnit">
+  </select></label><label class="f">Distance unit<select ${field}="distanceUnit">
     ${[["","Choose unit"],["mi","Miles"],["km","Kilometers"],["m","Meters"],["yd","Yards"]].map(([value,label]) =>
       `<option value="${value}" ${(exercise.distanceUnit || "") === value ? "selected" : ""}>${label}</option>`).join("")}
   </select></label></div>`;
@@ -2254,7 +2254,7 @@ function pastNumber(value, max = 1e6) {
   const number = Number(value);
   return Number.isFinite(number) && number >= 0 && number <= max ? number : "";
 }
-function pastExercise(raw) {
+function pastExercise(raw, preserveMissingUnit = false) {
   const name = String(raw?.name || "").trim().slice(0, 160);
   if (!name) return null;
   const known = byName(name) || byName(RW.ALIASES?.[name.toLowerCase()]);
@@ -2263,7 +2263,7 @@ function pastExercise(raw) {
     const interval = z.interval && pastNumber(z.interval.work, 86400) > 0 && pastNumber(z.interval.recovery, 86400) !== ""
       ? {work:+z.interval.work, recovery:+z.interval.recovery, effort:z.interval.effort === "easy" ? "easy" : "hard"} : null;
     const minutes = pastNumber(z.min, 1440);
-    return {id:uid(), t:["w","d"].includes(z.t) ? z.t : "n", w:pastNumber(z.w), u:z.u === "kg" ? "kg" : "lb",
+    return {id:uid(), t:["w","d"].includes(z.t) ? z.t : "n", w:pastNumber(z.w), u:z.u === "kg" ? "kg" : z.u === "lb" || !preserveMissingUnit ? "lb" : "",
       r:/^\d{1,5}s$/.test(reps) ? reps : pastNumber(reps, 100000), rpe:pastNumber(z.rpe, 10),
       min:minutes === "" && interval ? (interval.work + interval.recovery) / 60 : minutes,
       dist:String(z.dist ?? "").trim().slice(0, 40), hr:pastNumber(z.hr, 300), ...(interval ? {interval} : {}), done:true};
@@ -2274,13 +2274,13 @@ function pastExercise(raw) {
   return {uid:uid(), ...(kind === "cardio" ? {distanceMode:["cumulative","round","unknown"].includes(raw.distanceMode) ? raw.distanceMode : "unknown",
     distanceUnit:["mi","km","m","yd"].includes(raw.distanceUnit) ? raw.distanceUnit : ""} : {}), exId:known?.id || "past-" + (slug(name) || uid()), name:known?.n || name, kind, sets};
 }
-function pastDraft(raw) {
+function pastDraft(raw, fromScreenshot = false) {
   const start = historicalDate(raw.start ?? raw.date), end = historicalDate(raw.end);
   return {name:String(raw.name || "").trim().slice(0, 120), date:start ? ymd(start) : "", dateLabel:String(raw.dateLabel || "").slice(0,100),
     time:/^([01]\d|2[0-3]):[0-5]\d$/.test(raw.time || "") ? raw.time : raw.start != null && start ? `${pad(start.getHours())}:${pad(start.getMinutes())}` : "",
     durationSeconds:pastNumber(raw.durationSeconds ?? (start && end > start ? (+end - +start) / 1000 : ""), 86400),
     workoutNote:String(raw.workoutNote || "").trim().slice(0, 4000),
-    exercises:(Array.isArray(raw.exercises) ? raw.exercises : []).slice(0, 100).map(pastExercise).filter(Boolean),
+    exercises:(Array.isArray(raw.exercises) ? raw.exercises : []).slice(0, 100).map(exercise => pastExercise(exercise,fromScreenshot === true)).filter(Boolean),
     inputId:typeof raw.id === "string" ? raw.id.slice(0, 160) : "", dow:"", include:true};
 }
 function pastCsv(content) {
@@ -2436,7 +2436,9 @@ async function readWorkoutScreenshot(file, progress = () => {}, knownHash, activ
 
 Previous crop's last workout, for continuation only: ${JSON.stringify(previous)}.
 
-Return {"sections":[{"section":1,"unreadable":false,"workouts":[{"continuesPrevious":false,"date":null,"dateLabel":"","time":null,"name":"","durationSeconds":null,"workoutNote":"","exercises":[{"name":"","kind":"strength","distanceMode":"unknown","completedSetCount":null,"sets":[{"label":"1","t":"n","w":null,"u":null,"r":null,"min":null,"dist":null,"hr":null,"rpe":null}]}]}]}]}.
+Return {"sections":[{"section":1,"unreadable":false,"workouts":[{"continuesPrevious":false,"date":null,"dateLabel":"","time":null,"name":"","durationSeconds":null,"workoutNote":"","exercises":[{"name":"","kind":"strength","distanceMode":"unknown","distanceUnit":null,"completedSetCount":null,"sets":[{"label":"1","t":"n","w":null,"u":null,"r":null,"min":null,"dist":null,"hr":null,"rpe":null}]}]}]}]}.
+
+Use cumulative only when the source identifies a running total and round only when it identifies a distance for each effort. Use mi, km, m or yd for a printed exercise-wide distance unit. Preserve explicit units on individual distance readings as printed. Leave a missing weight unit null.
 
 Copy a complete date as YYYY-MM-DD when the year is visible elsewhere in the screenshot or date heading, otherwise leave it null and retain dateLabel. Use 24-hour HH:MM, seconds for workout duration, minutes for each timed exercise or effort. Copy actual weight, unit, reps, duration, distance, average heart rate, and interval work and recovery seconds (as interval: {work, recovery, effort}) wherever shown. For a cardio exercise with one displayed effort, place the visible metrics on that effort. Use kind cardio, strength, time or carry. Workout title, workout duration, exercise name, and set count are separate fields. When Strong shows an exercise summary like '3 × Bench Press', put 'Bench Press' in name and 3 in completedSetCount if the prefix means completed sets. Keep sets empty when only the count is visible. Ignore planned sets and records or charts outside the workout. If a workout card is visible with its heading and date but no exercise rows, include the workout with an empty exercises array. Do not invent metrics or a year.`
     }, "reading workout screenshots", {interactive:false});
@@ -2449,7 +2451,7 @@ Copy a complete date as YYYY-MM-DD when the year is visible elsewhere in the scr
     const occurrence = (occurrences.get(key) || 0) + 1;
     occurrences.set(key,occurrence);
     const inputId = `screenshot:${hash}:${key}:${occurrence}`;
-    return {...pastDraft(workout), inputId, screenshotHash:hash, screenshotVisualHash:tiles.visualHash, screenshotTotal:result.unreadable.length ? null : result.workouts.length,
+    return {...pastDraft(workout,true), inputId, screenshotHash:hash, screenshotVisualHash:tiles.visualHash, screenshotTotal:result.unreadable.length ? null : result.workouts.length,
       include:!savedIds.has(inputId), alreadySaved:savedIds.has(inputId)};
   });
   return {...result, workouts, alreadySaved:workouts.filter(workout => workout.alreadySaved).length};
@@ -2491,16 +2493,19 @@ async function readScreenshotBatch(files,progress = () => {},active = () => true
     const sameDateTitle = entry => screenshotWorkoutKey({...entry,time:""}) === screenshotWorkoutKey({...draft,time:""});
     const similar = entry => reader.looksSimilar(entry.screenshotVisualHash,draft.screenshotVisualHash);
     const stored = SESS.filter(entry => entry.dateOnly || !draft.time || `${pad(new Date(entry.start).getHours())}:${pad(new Date(entry.start).getMinutes())}` === draft.time)
-      .map(entry=>({name:entry.name,date:ymd(new Date(entry.start)),screenshotVisualHash:entry.screenshotVisualHash,exercises:entry.exercises}));
-    const match = [...earlier,...stored].find(entry => sameDateTitle(entry) && similar(entry) &&
+      .map(entry=>({name:entry.name,date:ymd(new Date(entry.start)),time:entry.dateOnly ? "" : `${pad(new Date(entry.start).getHours())}:${pad(new Date(entry.start).getMinutes())}`,
+        screenshotVisualHash:entry.screenshotVisualHash,exercises:entry.exercises}));
+    const match = [...earlier,...stored].find(entry => sameDateTitle(entry) &&
       (!entry.time || !draft.time || entry.time === draft.time) &&
-      entry.exercises.some(exercise => draft.exercises.some(current => current.exId === exercise.exId)));
+      ((entry.time && draft.time) || reader.sharesWorkoutDetails(entry,draft) || (similar(entry) &&
+        entry.exercises.some(exercise => draft.exercises.some(current => current.exId === exercise.exId)))));
     if (match) {
       draft.include = false;
       draft.possibleDuplicate = true;
     }
   }
-  return {workouts, alreadySaved, repeated, total, unreadable, failures};
+  return {workouts, alreadySaved, repeated, total, unreadable, failures,
+    overlaps:workouts.filter(workout => workout.possibleDuplicate).length};
 }
 function pastPlanChoices(date) {
   const p = prog();
@@ -2518,7 +2523,12 @@ function buildPastSession(draft) {
   if (!name) throw new Error("Enter a workout name for every selected entry.");
   const time = (/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time) ? draft.time : "12:00").split(":").map(Number);
   date.setHours(time[0], time[1] || 0);
-  const exercises = draft.exercises.length ? draft.exercises.map(pastExercise).filter(Boolean)
+  if (draft.screenshotHash) {
+    const unresolved = draft.exercises.find(e => e.kind !== "cardio" &&
+      e.sets.some(set => pastNumber(set.w) > 0 && !["lb","kg"].includes(set.u)));
+    if (unresolved) throw new Error(`Choose lb or kg for each recorded weight in ${unresolved.name} before saving.`);
+  }
+  const exercises = draft.exercises.length ? draft.exercises.map(exercise => pastExercise(exercise,!!draft.screenshotHash)).filter(Boolean)
     : day ? day.items.filter(i => i.kind !== "warmup").map(i => pastExercise({name:i.ex || exOf(i.exId).n, kind:i.kind})).filter(Boolean) : [];
   const sets = exercises.flatMap(e => e.sets.filter(z => z.t !== "w").map(z => ({e, z})));
   const volume = sets.reduce((total, {e, z}) => total + (e.kind === "strength" ? toLb(+z.w || 0,z.u) * (+z.r || 0) : 0), 0);
@@ -2530,9 +2540,7 @@ function buildPastSession(draft) {
 }
 function samePastWorkout(other, session) {
   if (session.importId && (other.id === session.importId || other.importId === session.importId)) return true;
-  if (session.screenshotHash && other.screenshotHash === session.screenshotHash &&
-      ymd(new Date(other.start)) === ymd(new Date(session.start)) && other.name.toLowerCase() === session.name.toLowerCase() &&
-      session.dateOnly !== other.dateOnly) return true;
+  if (session.screenshotHash) return false;
   if (!other.dateOnly && !session.dateOnly && sessionKey(other) === sessionKey(session)) return true;
   if (ymd(new Date(other.start)) !== ymd(new Date(session.start)) || other.name.toLowerCase() !== session.name.toLowerCase()) return false;
   if (!other.dateOnly && !session.dateOnly) return false;
@@ -2550,7 +2558,7 @@ function pastWorkoutSheet(offset) {
     return `<div class="stack" data-set-index="${si}"><b class="small">${z.t === "w" ? "Warm-up" : z.t === "d" ? "Drop set" : "Set"} ${si + 1}</b>
     <div class="grid2">${cardio
       ? input("min", "Minutes", z.min, 'type="number" min="0" step="any"') + input("hr", "Heart rate (bpm)", z.hr, 'type="number" min="0" max="300"') + input("dist", "Distance", z.dist)
-      : input("w", "Weight", z.w, 'type="number" min="0" step="any"') + `<label class="f">Unit<select data-field="u"><option value="lb" ${z.u === "lb" ? "selected" : ""}>lb</option><option value="kg" ${z.u === "kg" ? "selected" : ""}>kg</option></select></label>` + input("r", e.kind === "strength" ? "Reps" : "Reps or time (e.g. 30s)", z.r)}
+      : input("w", "Weight", z.w, 'type="number" min="0" step="any"') + `<label class="f">Unit<select data-field="u">${screenshot ? '<option value="">Choose unit</option>' : ''}<option value="lb" ${z.u === "lb" ? "selected" : ""}>lb</option><option value="kg" ${z.u === "kg" ? "selected" : ""}>kg</option></select></label>` + input("r", e.kind === "strength" ? "Reps" : "Reps or time (e.g. 30s)", z.r)}
     ${input("rpe", "Effort (RPE)", z.rpe, 'type="number" min="0" max="10" step="any"')}
     ${z.interval ? input("work", "Work seconds", z.interval.work, 'type="number" min="1"') + input("recovery", "Recovery seconds", z.interval.recovery, 'type="number" min="0"') : ""}
     </div></div>`;
@@ -2562,7 +2570,7 @@ function pastWorkoutSheet(offset) {
   function draftHtml(draft, index) {
     return `<section class="card stack" data-draft="${index}">
       ${draft.alreadySaved ? '<p class="small mute">Already imported from this screenshot.</p>' : `<label class="radio"><input type="checkbox" data-field="include" ${draft.include ? "checked" : ""}> Include ${drafts.length > 1 ? "workout " + (index + 1) : "this workout"}</label>`}
-      ${draft.possibleDuplicate ? '<p class="small mute">Possible duplicate. Check the date and sets, then select it if this is a different workout.</p>' : ""}
+      ${draft.possibleDuplicate ? '<p class="small mute">Possible overlap with another workout. Check the date and sets. Select it only if it is a separate workout.</p>' : ""}
       <label class="f">Workout name<input data-field="name" value="${esc(draft.name)}" maxlength="120" placeholder="Evening ride"></label>
       <div class="grid2"><label class="f">Actual workout date<input type="date" data-field="date" max="${ymd()}" value="${esc(draft.date)}">${draft.dateLabel ? `<span class="small mute">Source: ${esc(draft.dateLabel)}</span>` : ""}</label>
       <label class="f">Start time (optional)<input type="time" data-field="time" value="${esc(draft.time)}"></label>
@@ -2571,6 +2579,7 @@ function pastWorkoutSheet(offset) {
       ${draft.exercises.length ? `<details ${screenshot ? "open" : ""}><summary>Review ${draft.exercises.length} exercise${draft.exercises.length === 1 ? "" : "s"}</summary><div class="stack">
       ${draft.exercises.map((e, ei) => `<details class="card stack" data-ex-index="${ei}"><summary>${esc(e.name)} · ${e.sets.length ? e.sets.length + " sets" : "completion only"}</summary>
       <label class="f">Exercise name<input data-field="exercise" value="${esc(e.name)}"></label>
+      ${e.kind === "cardio" && e.sets.some(set => set.dist) ? cardioDistanceFields(e,ei,"",true) : ""}
       ${e.sets.map((z, si) => setInput(e,z,si)).join("")}</details>`).join("")}</div></details>` : ""}
       <label class="f">Notes (optional)<textarea data-field="note" rows="2">${esc(draft.workoutNote)}</textarea></label>
     </section>`;
@@ -2594,7 +2603,7 @@ function pastWorkoutSheet(offset) {
       screenshot = !!scan;
       const exercises = rows.reduce((count, workout) => count + workout.exercises.length,0);
       notice = scan
-        ? `Found ${rows.length} workout${rows.length === 1 ? "" : "s"} and ${exercises} exercise${exercises === 1 ? "" : "s"} across ${scan.total} screenshot section${scan.total === 1 ? "" : "s"}. ${scan.unreadable.length ? "Could not read sections " + scan.unreadable.join(", ") + ". " : ""}${!exercises ? "Only workout headings were visible. Upload the workout detail screen for exercises and sets. " : ""}${scan.alreadySaved ? scan.alreadySaved + " already saved. " : ""}${scan.repeated ? scan.repeated + " repeated screenshots skipped. " : ""}${scan.failures?.length ? "Could not read screenshots " + scan.failures.join(", ") + ". " : ""}Review the dates and details before saving.`
+        ? `Found ${rows.length} workout${rows.length === 1 ? "" : "s"} and ${exercises} exercise${exercises === 1 ? "" : "s"} across ${scan.total} screenshot section${scan.total === 1 ? "" : "s"}. ${scan.unreadable.length ? "Could not read sections " + scan.unreadable.join(", ") + ". " : ""}${!exercises ? "Only workout headings were visible. Upload the workout detail screen for exercises and sets. " : ""}${scan.alreadySaved ? scan.alreadySaved + " already saved. " : ""}${scan.repeated ? scan.repeated + " repeated screenshots skipped. " : ""}${scan.overlaps ? scan.overlaps + " possible overlaps to review. " : ""}${scan.failures?.length ? "Could not read screenshots " + scan.failures.join(", ") + ". " : ""}Review the dates and details before saving.`
         : `${rows.length} workout${rows.length === 1 ? "" : "s"} found. Confirm the dates and review the details below.`;
       draw();
     }
@@ -2658,7 +2667,11 @@ function pastWorkoutSheet(offset) {
         const z = draft.exercises[Number(ex.dataset.exIndex)].sets[Number(set.dataset.setIndex)];
         if (field === "work" || field === "recovery") z.interval[field] = value;
         else z[field] = value;
-      } else if (ex) draft.exercises[Number(ex.dataset.exIndex)].name = value;
+      } else if (ex) {
+        const exercise = draft.exercises[Number(ex.dataset.exIndex)];
+        if (field === "exercise") exercise.name = value;
+        if (field === "distanceMode" || field === "distanceUnit") exercise[field] = value;
+      }
       else if (field === "include") draft.include = target.checked;
       else if (field === "duration") draft.durationSeconds = value === "" ? "" : Math.round(Number(value) * 60);
       else if (field === "note") draft.workoutNote = value.slice(0,4000);
@@ -2681,22 +2694,25 @@ function pastWorkoutSheet(offset) {
       el("pastSave").disabled = true;
       let saved = 0, duplicates = 0;
       try {
-        for (const s of sessions) {
-          if (SESS.some(other => samePastWorkout(other,s))) { duplicates++; continue; }
-          await RWDB.put("sessions", s.id, s);
-          SESS.push(s);
+        const result = await RWDB.savePastWorkouts(sessions,samePastWorkout);
+        saved = result.added.length;
+        duplicates = result.existing.length;
+        const known = new Set(SESS.map(session => session.id));
+        for (const s of [...result.added,...result.existing]) {
+          if (!known.has(s.id)) { SESS.push(s); known.add(s.id); }
+        }
+        for (const s of result.added) {
           for (const e of s.exercises) {
             if (EXI.has(e.exId)) continue;
             const exercise = {id:e.exId,n:e.name,m:"custom",s:"",e:"",p:e.kind === "cardio" ? "cardio" : "",r:null,f:"",custom:true};
             registerEx(exercise);
             S.customEx.push(exercise);
           }
-          saved++;
         }
         if (dialog.isConnected) closeSheet();
         toast(`Saved ${saved} workout${saved === 1 ? "" : "s"}${duplicates ? ` · skipped ${duplicates} duplicate${duplicates === 1 ? "" : "s"}` : ""}`);
       } catch {
-        status(`Saved ${saved} so far. Device storage could not save the remaining entries. You can retry without duplicating them.`);
+        status("Device storage could not save the selected workouts. You can retry without duplicating them.");
       } finally {
         SESS.sort((a,b) => b.start - a.start);
         if (saved) await saveState();

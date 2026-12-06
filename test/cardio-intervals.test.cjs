@@ -614,6 +614,52 @@ test("batch screenshot import skips exact copies and flags same-day visual match
   assert.equal(RWWorkoutScreenshot.looksSimilar("f100000000000000","0000000000000000"),false);
 });
 
+test("an edited crop can match saved workout details without a similar image", async () => {
+  const workout = {name:"Morning ride",date:"2026-12-03",time:"08:00",exercises:[
+    {name:"Bike",kind:"cardio",distanceMode:"cumulative",distanceUnit:"mi",sets:[{min:1.5,hr:130,dist:0.3},{min:1.5,hr:140,dist:0.6}]},
+  ]};
+  const records = [
+    {...workout,time:null},
+    {...workout,time:"17:00"},
+    {...workout,date:"2026-12-04"},
+  ];
+  const app = logger({tiles:1,visualHash:"ffffffffffffffff",fetch:async () => ({
+    ok:true,json:async () => ({json:{sections:[{section:1,workouts:records}]}}),
+  })});
+  app.ai();
+  const saved = app.buildPastSession({...workout,screenshotHash:"original",screenshotVisualHash:"0000000000000000",
+    dow:"",durationSeconds:"",workoutNote:"",inputId:"original-1"});
+  app.remember([saved]);
+  const result = await app.screenshotBatch([new Blob(["cropped and re-encoded"])]);
+  const [overlap,later,differentDay] = result.workouts;
+  assert.equal(result.overlaps,1);
+  assert.equal(overlap.possibleDuplicate,true);
+  assert.equal(overlap.include,false);
+  assert.equal(later.include,true);
+  assert.equal(differentDay.include,true);
+  const corrected = app.buildPastSession({...overlap,time:"08:00"});
+  assert.equal(app.samePastWorkout(saved,corrected),false);
+  assert.equal(corrected.exercises[0].distanceMode,"cumulative");
+  assert.equal(corrected.exercises[0].distanceUnit,"mi");
+  assert.deepEqual(Array.from(corrected.exercises[0].sets,set=>set.dist),["0.3","0.6"]);
+});
+
+test("screenshot weights with an unreadable unit need a choice in review", async () => {
+  const app = logger({tiles:1,fetch:async () => ({
+    ok:true,json:async () => ({json:{sections:[{section:1,workouts:[{
+      name:"Strength",date:"2026-12-03",exercises:[{name:"Bench press",kind:"strength",sets:[{w:50,r:8}]}],
+    }]}]}}),
+  })});
+  app.ai();
+  const [draft] = (await app.screenshot(new Blob(["strength screenshot"]))).workouts;
+  assert.equal(draft.exercises[0].sets[0].u,"");
+  assert.throws(() => app.buildPastSession(draft), /Choose lb or kg/);
+  draft.exercises[0].sets[0].u = "kg";
+  const saved = app.buildPastSession(draft);
+  assert.equal(saved.exercises[0].sets[0].u,"kg");
+  assert.equal(saved.exercises[0].sets[0].w,50);
+});
+
 test("validated cardio edits save the latest completed set without replacing interval timing", async () => {
   const app = logger();
   app.setup();

@@ -150,9 +150,51 @@ async def main():
         assert scans == 2
         await page.locator("#pastSave").click()
         await expect(page.get_by_text("Bike workout 2",exact=True)).to_be_visible()
+        second = await context.new_page()
+        await second.goto(BASE + "/#history")
+        await expect(second.get_by_text("Bike workout 2",exact=True)).to_be_visible()
+        reads = 0
+
+        async def mock_race(route):
+            nonlocal reads
+            reads += 1
+            await route.fulfill(json={"json":{"sections":[{"section":1,"workouts":[{
+                "name":"Intervals from screenshot", "date":"2026-12-05",
+                "exercises":[{"name":"Spin bike — steady","kind":"cardio","sets":[
+                    {"hr":130,"dist":0.3,"interval":{"work":30,"recovery":60}},
+                    {"hr":140,"dist":0.6,"interval":{"work":30,"recovery":60}},
+                ]}]
+            }]}]}})
+
+        await context.unroute("**/api/ai",mock_ai)
+        await context.route("**/api/ai",mock_race)
+        for tab in (page, second):
+            await tab.get_by_role("button", name="Add past workout", exact=True).click()
+            await tab.locator("#pastImage").set_input_files(picture("race.svg","green"))
+            await expect(tab.locator("#pastStatus")).to_contain_text("Found 1 workout and 1 exercise")
+            await tab.locator('[data-ex-index="0"] summary').click()
+            await tab.locator('[data-field="distanceMode"]').select_option("cumulative")
+            await tab.locator('[data-field="distanceUnit"]').select_option("mi")
+        assert reads == 2
+        await asyncio.gather(page.locator("#pastSave").click(),second.locator("#pastSave").click())
+        for tab in (page,second):
+            await expect(tab.locator("#sheet")).to_have_count(0)
+        imported = await page.evaluate("""async () => (await window.RWDB.all('sessions'))
+          .map(([,session]) => session).filter(session => session.name === 'Intervals from screenshot')""")
+        assert len(imported) == 1
+        exercise = imported[0]["exercises"][0]
+        assert exercise["distanceMode"] == "cumulative" and exercise["distanceUnit"] == "mi"
+        assert [entry["dist"] for entry in exercise["sets"]] == ["0.3","0.6"]
+        assert [entry["hr"] for entry in exercise["sets"]] == [130,140]
+        assert [entry["min"] for entry in exercise["sets"]] == [1.5,1.5]
+        await page.reload()
+        await page.get_by_role("button", name="Add past workout", exact=True).click()
+        await page.locator("#pastImage").set_input_files(picture("renamed.svg","green"))
+        await expect(page.locator("#pastStatus")).to_contain_text("already imported")
+        assert reads == 2
         assert not errors, errors
         await browser.close()
-        print("PASS Chromium at phone widths 320/390/430: shared Coach, offline confirmation, reload, stale-tab rejection, undo, cardio feedback, finish and screenshot batch")
+        print("PASS Chromium at phone widths 320/390/430: shared Coach, offline confirmation, feedback, finish, screenshot batches, two-tab deduplication and interval corrections")
 
 
 if __name__ == "__main__":
