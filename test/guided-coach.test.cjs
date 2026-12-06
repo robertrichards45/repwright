@@ -16,6 +16,12 @@ test("literal check-ins recognize a finished set without treating gym chatter as
   assert.equal(RWGuided.parse("I did ten minutes").minutes, 10);
 });
 
+test("workout coach honors the saved voice ahead of the legacy Live Coach choice", () => {
+  assert.equal(RWGuided.preferredVoice({voiceEngine:"cedar",liveCoachVoice:"coral"}), "cedar");
+  assert.equal(RWGuided.preferredVoice({liveCoachVoice:"coral"}), "coral");
+  assert.equal(RWGuided.preferredVoice({voiceEngine:"device",liveCoachVoice:"coral"}), "marin");
+});
+
 test("weight coaching limits increments and holds increases when clear reps slow", () => {
   const set = {w:"225", u:"lb", r:"6", rpe:"7"};
   const reps = [0.5, 0.55, 0.89, 0.95].map(ascent => ({ascent}));

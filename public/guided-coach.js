@@ -52,7 +52,15 @@
     return lines[index % lines.length];
   }
 
-  const api = {parse, loadProposal, cameraEvidence, encouragement};
+  const voices = ["marin", "cedar", "coral"];
+
+  function preferredVoice(settings) {
+    if (voices.includes(settings.voiceEngine)) return settings.voiceEngine;
+    if (!settings.voiceEngine && voices.includes(settings.liveCoachVoice)) return settings.liveCoachVoice;
+    return "marin";
+  }
+
+  const api = {parse, loadProposal, cameraEvidence, encouragement, voices, preferredVoice};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -908,8 +908,8 @@ function liveCoach() {
   else if (!SERVER.ai || SERVER.provider !== "openai") unavailable = "Live Coach requires an OpenAI connection.";
   else if (!S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
   window.RWLiveCoach.open({
-    sheet, closeSheet, context, style:S.voiceStyle, voice:S.liveCoachVoice || S.voiceEngine,
-    saveVoice:voice => { S.liveCoachVoice = voice; saveState(); },
+    sheet, closeSheet, context, style:S.voiceStyle, voice:RWGuided.preferredVoice(S),
+    saveVoice:voice => { S.voiceEngine = voice; saveState(); },
     passcode:S.settings.aiPass, unavailable,
   });
 }
