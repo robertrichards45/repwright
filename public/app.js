@@ -1939,7 +1939,7 @@ VIEWS.connect = () => `<div class="stack"><div><h1>Connections</h1><p class="mut
    <div class="grid2"><label class="f">From<input type="date" id="calStart" value="${esc(ymd())}"></label><label class="f">Time<input type="time" id="calTime" value="18:00"></label><label class="f">Weeks<select id="calWeeks">${[1,2,4,8,12].map(w => `<option ${w === 4 ? "selected" : ""}>${w}</option>`).join("")}</select></label></div>
    <button class="btn" data-act="calPreview">Review events</button><div id="calPrev">${calPreview ? calPrevHtml() : ""}</div></div>
   <div class="card stack"><div class="row between"><h3>Lose It!</h3><span class="tag">One-way import</span></div><p class="small mute" style="margin:0">Lose It! doesn't offer a public API for other apps. If you have a CSV export from Lose It!, import it here; your Repwright food log can be exported as CSV.</p><div class="row"><label class="btn" style="cursor:pointer">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div></div>
-  <div class="card stack"><div class="row between"><h3>Alice (your app)</h3><span class="tag warn">Waiting on Alice's format</span></div><p class="small mute" style="margin:0">Repwright exports a full JSON backup Alice can read. To connect it properly, I need to know how Alice stores or accepts data.</p><button class="btn" data-act="backup">Export JSON for Alice</button></div>
+  <div class="card stack"><h3>Alice</h3><p class="small mute" style="margin:0">Save your training summary to Files, then open Alice → Settings → RepWright → Import training file.</p><div class="row"><button class="btn" data-act="aliceExport">Export for Alice</button>${window.RW_NATIVE?.alice ? '<button class="btn" data-act="openAlice">Open Alice</button>' : ''}</div></div>
   <div class="card stack"><div class="row between"><h3>Apple Health</h3><span class="tag warn">Needs a native iPhone app</span></div><p class="small mute" style="margin:0">Web apps can't read or write Apple Health. This needs a native build later.</p></div></div>`;
 VIEWS.connect.after = () => {
   $("#strongCsv").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { strongPreview = parseStrongCsv(await f.text()); render(); } catch (er) { toast(er.message); } };
@@ -2938,6 +2938,24 @@ document.addEventListener("click", async e => {
     case "calcBump": calc.target = Math.max(0, (+calc.target || 0) + +b.dataset.d); $("#calcBody").innerHTML = calcBody(); break;
     case "exportCsv": download(`repwright-sets-${ymd()}.csv`, exportSetsCsv(), "text/csv"); break;
     case "exportStrong": download(`repwright-strong-format-${ymd()}.csv`, exportStrongCsv(), "text/csv"); break;
+    case "openAlice": native({type:"openAlice"}); break;
+    case "aliceExport": {
+      const p = prog();
+      const programs = p ? [{
+        id:p.id, name:p.name, weeksTotal:p.weeksTotal,
+        blocks:p.blocks.map(b => ({
+          name:b.name, weeks:b.weeks,
+          days:plannedDays(b).map(d => ({dow:d.dow, name:d.name})),
+        })),
+      }] : [];
+      const training = {
+        app:"Repwright Training", version:1, exported:new Date().toISOString(),
+        state:{activeProgramId:S.activeProgramId, startDate:S.startDate}, programs,
+        sessions:SESS.map(s => ({name:s.name, start:s.start, setCount:s.setCount})),
+      };
+      download(`repwright-training-${ymd()}.json`, JSON.stringify(training), "application/json");
+      break;
+    }
     case "backup": {
       const settings = {...S.settings};
       delete settings.aiPass;

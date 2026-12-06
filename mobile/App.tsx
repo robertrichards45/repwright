@@ -2,7 +2,7 @@
 // Native extras the web can't do reliably: rest-timer notifications when the phone is locked,
 // haptics, keeping the screen awake during a workout, and real file export via the share sheet.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View, ActivityIndicator, Linking, AppState, Share } from 'react-native';
+import { Pressable, Text, View, ActivityIndicator, Linking, AppState, Share, Alert } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import * as Haptics from 'expo-haptics';
@@ -41,7 +41,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', guidedCoach: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -49,12 +49,18 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const ready = useRef(false);
   const pendingCheckIn = useRef(false);
+  const pendingToday = useRef(false);
   const healthAuthorization = useRef<Promise<unknown> | null>(null);
   const emitGuided = useCallback((name: string, value?: object) => {
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
   }, []);
   const checkIn = useCallback(() => {
-    if (!ready.current || !pendingCheckIn.current || AppState.currentState !== 'active') return;
+    if (!ready.current || AppState.currentState !== 'active') return;
+    if (pendingToday.current && ref.current) {
+      pendingToday.current = false;
+      ref.current.injectJavaScript("window.location.hash = '#today'; true;");
+    }
+    if (!pendingCheckIn.current) return;
     pendingCheckIn.current = false;
     setTimeout(() => {
       if (ready.current && AppState.currentState === 'active') emitGuided('rw-guided-wake');
@@ -64,8 +70,10 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
     const link = (url: string | null | undefined) => {
-      if (!mounted || (url !== 'repwright://coach/check-in' && url !== 'repwright://coach/check-in/')) return;
-      pendingCheckIn.current = true;
+      if (!mounted) return;
+      if (url === 'repwright://today' || url === 'repwright://today/') pendingToday.current = true;
+      else if (url === 'repwright://coach/check-in' || url === 'repwright://coach/check-in/') pendingCheckIn.current = true;
+      else return;
       checkIn();
     };
     const urls = Linking.addEventListener('url', event => link(event.url));
@@ -146,6 +154,11 @@ export default function App() {
         return;
       }
       switch (m.type) {
+        case 'openAlice':
+          if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
+          try { await Linking.openURL('alice://repwright'); }
+          catch { Alert.alert('Could not open Alice', 'Install the updated Alice app, then try again.'); }
+          break;
         case 'haptic':
           if (m.style === 'success') await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           else if (m.style === 'warning') await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -165,7 +178,7 @@ export default function App() {
           const name = String(m.filename || 'repwright-export.txt').replace(/[^\w.\-]+/g, '_');
           const f = new File(Paths.cache, name);
           if (f.exists) f.delete();
-          f.create(); f.write(String(m.data ?? ''));
+          f.create(); await f.write(String(m.data ?? ''));
           if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri, { mimeType: m.mime || 'text/plain', dialogTitle: name });
           break;
         }
