@@ -4,9 +4,10 @@ const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual } = require("node:crypto");
 const { selectProvider, requestCompletion, ProviderError } = require("./ai-provider");
+const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { lookup, barcodeValid } = require("./barcode");
-const { coachAudio, guidedSpeech } = require("./coach-voice");
+const { coachAudio, guidedSpeech, speechModel, previewCue } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 const { createResearchLookup, publicResearch } = require("./training-research");
 const trainingResearch = createResearchLookup();
@@ -15,22 +16,23 @@ const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
 const PUB = path.join(__dirname, "public");
+const previewCache = createGenericSpeechCache(process.env.RW_GENERIC_AUDIO_CACHE_DIR,{publicDir:PUB});
 const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
 function completeAi(feature, options, imageCount = 0) {
   return requestCompletion(PROVIDER, {...options,
     onUsage: process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature, provider:PROVIDER.name, imageCount}) : undefined
   });
 }
-async function voiceAttempt(feature, model, perform) {
-  if (!process.env.RW_USAGE_LEDGER_FILE) return perform();
+async function voiceAttempt(feature, model, perform, cacheStatus = "disabled") {
+  if (!process.env.RW_USAGE_LEDGER_FILE) return perform(() => {});
   const started = Date.now();
-  let status = "failed";
+  let status = "failed", usage;
   try {
-    const result = await perform();
+    const result = await perform(observed => { usage = observed; });
     if (result) status = "completed";
     return result;
   } finally {
-    await recordUsage({feature, model, provider:PROVIDER.name, status, latencyMs:Date.now() - started});
+    await recordUsage({feature, model, provider:PROVIDER.name, status, latencyMs:Date.now() - started, usage, cacheStatus});
   }
 }
 const MP = path.join(__dirname, "node_modules", "@mediapipe", "tasks-vision");
@@ -174,9 +176,26 @@ http.createServer(async (req, res) => {
         if (PROVIDER.name !== "openai") return send(res, 503, {error:"AI voice requires OpenAI."});
         try {
           const preview = p === "/api/voice";
-          const audio = await voiceAttempt(preview ? "voice-preview" : "guided-speech", "gpt-4o-mini-tts",
-            () => preview ? coachAudio(PROVIDER,body.style,body.voice) : guidedSpeech(PROVIDER,body.style,body.voice,body.text));
-          return audio ? send(res, 200, audio, "audio/mpeg", {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});
+          const model = speechModel();
+          let audio;
+          if (preview) {
+            const started = Date.now();
+            const spec = previewCue(body.style,body.voice,model);
+            if (!spec) return send(res,400,{error:"Invalid voice selection."});
+            const result = await previewCache(spec,() => voiceAttempt("voice-preview",model,
+              onUsage => coachAudio(PROVIDER,body.style,body.voice,fetch,{model,onUsage}),
+              process.env.RW_GENERIC_AUDIO_CACHE_DIR ? "miss" : "disabled"));
+            audio = result.audio;
+            if (result.cacheStatus === "hit" || result.cacheStatus === "coalesced") await recordUsage({
+              feature:"voice-preview", model, provider:PROVIDER.name, status:audio ? "completed" : "failed",
+              cacheStatus:result.cacheStatus, latencyMs:Date.now() - started
+            });
+          } else {
+            audio = await voiceAttempt("guided-speech",model,
+              onUsage => guidedSpeech(PROVIDER,body.style,body.voice,body.text,fetch,{model,onUsage}));
+          }
+          const mime = audio?.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
+          return audio ? send(res, 200, audio, mime, {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});
         } catch { return send(res, 502, {error:"AI voice unavailable."}); }
       }
       return send(res, 200, await aiTask(body));

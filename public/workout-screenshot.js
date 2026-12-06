@@ -19,6 +19,29 @@
     return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2,"0")).join("");
   }
 
+  function visualFingerprint(pixels) {
+    if (pixels.length !== 9 * 8 * 4) return "";
+    const brightness = index => 299 * pixels[index] + 587 * pixels[index + 1] + 114 * pixels[index + 2];
+    let signature = 0n;
+    for (let row = 0; row < 8; row++) {
+      for (let column = 0; column < 8; column++) {
+        const index = (row * 9 + column) * 4;
+        signature = (signature << 1n) | (brightness(index) > brightness(index + 4) ? 1n : 0n);
+      }
+    }
+    return signature.toString(16).padStart(16,"0");
+  }
+
+  function looksSimilar(a,b) {
+    if (!/^[a-f0-9]{16}$/i.test(a || "") || !/^[a-f0-9]{16}$/i.test(b || "")) return false;
+    let differing = BigInt("0x" + a) ^ BigInt("0x" + b);
+    for (let i = 0; differing; i++) {
+      if (i === 4) return false;
+      differing &= differing - 1n;
+    }
+    return true;
+  }
+
   async function crops(file) {
     const url = URL.createObjectURL(file);
     try {
@@ -34,6 +57,17 @@
       const scale = Math.min(1, 1440 / width);
       const canvas = document.createElement("canvas");
       const images = [];
+      canvas.width = 9;
+      canvas.height = 8;
+      try {
+        const thumbnail = canvas.getContext("2d",{alpha:false,willReadFrequently:true});
+        if (thumbnail) {
+          thumbnail.fillStyle = "#fff";
+          thumbnail.fillRect(0,0,9,8);
+          thumbnail.drawImage(image,0,0,9,8);
+          images.visualHash = visualFingerprint(thumbnail.getImageData(0,0,9,8).data);
+        }
+      } catch { /* Exact-file duplicate detection still works if canvas readback is unavailable. */ }
       for (const tile of tiles) {
         canvas.width = Math.max(1, Math.round(width * scale));
         canvas.height = Math.max(1, Math.round(tile.height * scale));
@@ -177,7 +211,7 @@
     return {workouts:combineSections(complete), unreadable, total:tiles.length};
   }
 
-  const api = {regions,crops,fingerprint,combineSections,extract};
+  const api = {regions,crops,fingerprint,visualFingerprint,looksSimilar,combineSections,extract};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.RWWorkoutScreenshot = api;
 })();

@@ -6,9 +6,41 @@
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     if (/^(?:confirm|confirm set|confirm weight|confirm change|save that weight|yes save it)$/.test(text)) return {type:"confirm"};
     if (/^(?:cancel|keep the current weight|never mind)$/.test(text)) return {type:"cancel"};
+    if (/^(?:what(?:'s| is) my workout|what am i doing|where am i in my workout)$/.test(text)) return {type:"get_current_workout"};
+    if (/^(?:what did i (?:lift|do) last time|show (?:my )?exercise history|last time)$/.test(text)) return {type:"get_exercise_history"};
+    if (/^(?:skip (?:this|the) exercise|skip this one)$/.test(text)) return {type:"skip_exercise"};
+    if (/^(?:undo|undo my last set|undo (?:the )?last set)$/.test(text)) return {type:"undo_last_set"};
+    if (/^(?:i'm finished|i am finished|i'm done|finish (?:my|the) workout)$/.test(text)) return {type:"finish_workout"};
+    if (/^(?:swap (?:this|the) exercise|switch exercises|find a substitute|let's switch exercises)$/.test(text)) return {type:"suggest_exercise_substitution"};
+    if (/^add (?:another|one more|a) set$/.test(text)) return {type:"add_set"};
+    if (/^(?:mute (?:my |the )?(?:mic|microphone)|stop listening)$/.test(text)) return {type:"mute_coach_mic"};
+    if (/^(?:go quiet|quiet mode|pause coaching)$/.test(text)) return {type:"pause_coach"};
+    if (/^(?:resume coaching|coach again)$/.test(text)) return {type:"resume_coach"};
+    const rest = /^(give me another|add|extend (?:my )?rest by|start (?:a |my )?rest(?: for)?|rest for) (\d+|[a-z -]+) (seconds?|minutes?)(?: to (?:my )?rest)?$/.exec(text);
+    if (rest) {
+      const value = readNumber(rest[2]) > 0 ? readNumber(rest[2]) : parseHeartRate(rest[2]);
+      const seconds = value * (rest[3].startsWith("minute") ? 60 : 1);
+      const type = /^(?:start|rest for)/.test(rest[1]) ? "start_rest_timer" : "extend_rest_timer";
+      if (seconds >= 5 && seconds <= 300) return {type,seconds};
+      return {type:"invalid_rest"};
+    }
     if (/^(?:next|what(?:'s| is) next|next set)$/.test(text)) return {type:"next"};
     if (/^(?:that (?:was|felt) |it (?:was|felt) )?(?:too )?(?:easy|hard)$/.test(text)) return {type:"effort", easy:text.endsWith("easy")};
     if (/^(?:that (?:was|felt) )?(?:about right|just right)$/.test(text)) return {type:"effort", easy:null};
+    const bpm = /^(?:record|log) (?:my )?(?:average )?heart rate (?:at |as )?(.+)$/.exec(text);
+    if (bpm) return {type:"record_heart_rate", value:String(parseHeartRate(bpm[1]) || "")};
+    const length = /^(?:record|log) (total |round )?distance (?:as )?(\d+(?:[.,]\d+)?|[.,]\d+) (miles?|mi|kilomet(?:er|re)s?|km|met(?:er|re)s?|m|yards?|yd)$/.exec(text);
+    if (length) {
+      const unit = /^(?:mi|mile)/.test(length[3]) ? "mi" : /^k/.test(length[3]) ? "km" : /^y/.test(length[3]) ? "yd" : "m";
+      return {type:"record_distance", value:String(Number(length[2].replace(",","."))), unit,
+        mode:length[1] === "total " ? "cumulative" : length[1] === "round " ? "round" : ""};
+    }
+    const timed = /^(?:record|log) (?:cardio )?(?:duration|time) (?:as )?(\d+(?:\.\d+)?|[a-z]+) (minutes?|seconds?)$/.exec(text);
+    if (timed) return {type:"record_duration", value:String(readNumber(timed[1]) / (timed[2].startsWith("second") ? 60 : 1))};
+    const effort = /^(?:record|log) (?:my )?effort (?:as )?(easy|about right|hard|pain)$/.exec(text);
+    if (effort) return {type:"record_effort", value:effort[1] === "about right" ? "right" : effort[1]};
+    const correct = /^(?:correct|change) (?:my |the )?last set to (\d+|[a-z]+) reps?$/.exec(text);
+    if (correct) return {type:"update_set", value:String(readNumber(correct[1]))};
     const duration = /^(?:i did |log |finished )?(\d+(?:\.\d+)?|[a-z]+) minutes?(?: of cardio)?$/.exec(text);
     if (duration && readNumber(duration[1]) > 0 && readNumber(duration[1]) <= 300) return {type:"cardio", minutes:readNumber(duration[1])};
     const set = /^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\s*)?(?:i did |i got |log )|set complete[,.]?\s*)(\d+|[a-z]+)(?: reps?)?(?: (?:at |with )?(\d+(?:\.\d+)?|[a-z]+)\s*(pounds?|lbs?|kg|kilograms?)| (body ?weight))?$/.exec(text);

@@ -71,11 +71,11 @@ export async function listenOnce(dispatch: (result: ListenResult) => void) {
   }
 }
 
-export async function playGuidedCue(base64: string) {
-  if (AppState.currentState !== 'active' || stopListening || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length > 1400000) return;
+export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3') {
+  if (AppState.currentState !== 'active' || stopListening || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length > (format === 'wav' ? 3000000 : 1400000)) return;
   stopGuidedPlayback();
   const id = playbackId;
-  const file = new File(Paths.cache, `coach-cue-${Date.now()}-${id}.mp3`);
+  const file = new File(Paths.cache, `coach-cue-${Date.now()}-${id}.${format}`);
   let player: ReturnType<typeof createAudioPlayer> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let subscription: { remove: () => void } | undefined;

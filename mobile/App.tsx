@@ -81,7 +81,7 @@ export default function App() {
       if (state === 'active') {
         checkIn();
         if (ready.current) emitGuided('rw-health-resume');
-      } else if (state === 'background') stopGuidedNative();
+      } else stopGuidedNative();
     });
     void Linking.getInitialURL().then(link).catch(() => {});
     return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
@@ -96,7 +96,7 @@ export default function App() {
         if (m.type === 'guidedListen') {
           await listenOnce(result => emitGuided('rw-guided-result', { ...result, id: m.id }));
         }
-        if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio);
+        if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio, m.format === 'wav' ? 'wav' : 'mp3');
         if (m.type === 'guidedStop') stopGuidedNative();
         if (m.type === 'guidedStopCue') stopGuidedPlayback();
         return;

@@ -1,0 +1,118 @@
+"""Browser acceptance for the local V2.1 candidate. Use a fresh local origin with test data."""
+import asyncio
+import os
+
+from playwright.async_api import async_playwright, expect
+
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+
+
+async def submit(page, text):
+    await page.get_by_role("button", name="Type check-in", exact=True).click()
+    await page.locator("#guideInput").fill(text)
+    await page.locator("#guideForm").get_by_role("button", name="Send").click()
+
+
+async def main():
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(
+            executable_path=CHROMIUM,
+            args=["--no-sandbox", "--disable-dev-shm-usage"],
+        )
+        context = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        async def local_only(route):
+            if route.request.url.startswith(BASE + "/"):
+                await route.continue_()
+            else:
+                await route.abort()
+
+        await context.route("**/*",local_only)
+        page = await context.new_page()
+        page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        await page.goto(BASE)
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        await page.get_by_role("button", name="Add exercise", exact=True).click()
+        await page.locator("#pickSafe").uncheck()
+        await page.locator("#pickQ").fill("Spin bike")
+        await page.locator('#pickList [data-pick="spin-bike-steady"]').click()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideStart").click()
+        await submit(page, "I did ten minutes")
+        await expect(page.locator("#guidedStatus")).to_contain_text("10 minutes")
+        await expect(page.locator('tr.done')).to_have_count(0)
+        await page.locator('[data-act="guideConfirm"]').click()
+        await expect(page.locator("tr.done")).to_have_count(1)
+        await expect(page.locator('input[data-in="min"]').first).to_have_value("10")
+        await page.reload()
+        await expect(page.locator("tr.done")).to_have_count(1)
+
+        await submit(page, "add another set")
+        second = await context.new_page()
+        await second.goto(BASE + "/#train")
+        await second.locator('input[data-in="dist"]').first.fill("1.25")
+        await second.wait_for_function("""async () => {
+          const active = await window.RWDB.get('kv','active');
+          return active?.exercises[0]?.sets[0]?.dist === '1.25';
+        }""")
+        await page.locator('[data-act="guideConfirm"]').click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("changed")
+        await expect(page.locator("tbody tr")).to_have_count(3)
+        await page.reload()
+        await expect(page.locator('input[data-in="dist"]').first).to_have_value("1.25")
+        await second.close()
+
+        await submit(page, "undo my last set")
+        await page.locator('[data-act="guideConfirm"]').click()
+        await expect(page.locator("tr.done")).to_have_count(0)
+        await page.reload()
+        await expect(page.locator("tr.done")).to_have_count(0)
+
+        await submit(page,"I did ten minutes")
+        await page.locator('[data-act="guideConfirm"]').click()
+        await expect(page.locator("tr.done")).to_have_count(1)
+        await submit(page,"finish my workout")
+        await page.locator('[data-act="guideConfirm"]').click()
+        await expect(page.get_by_role("heading",name="Workout complete")).to_be_visible()
+        await page.goto(BASE + "/#history")
+        await expect(page.get_by_text("Workout",exact=True)).to_be_visible()
+        scans = 0
+        async def mock_ai(route):
+            nonlocal scans
+            scans += 1
+            date = ("2026-12-03","2026-12-04")[scans - 1]
+            await route.fulfill(json={"json":{"sections":[{"section":1,"workouts":[{
+                "name":"Bike workout " + str(scans), "date":date,
+                "exercises":[{"name":"Spin bike — steady","kind":"cardio","sets":[{"min":20}]}]
+            }]}]}})
+
+        await context.route("**/api/health",lambda route: route.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False}))
+        await context.route("**/api/ai",mock_ai)
+        await page.reload()
+        await page.get_by_role("button", name="Add past workout", exact=True).click()
+        await expect(page.locator("#pastImage")).to_have_attribute("multiple", "")
+        def picture(name, color):
+            return {"name":name,"mimeType":"image/svg+xml","buffer":(
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="90" height="80">'
+                f'<rect width="90" height="80" fill="{color}"/></svg>'
+            ).encode()}
+
+        await page.locator("#pastImage").set_input_files([
+            picture("one.svg","red"),picture("repeated.svg","red"),picture("two.svg","blue")
+        ])
+        await page.locator("#cYes").click()
+        await expect(page.locator("#pastStatus")).to_contain_text("1 repeated screenshots skipped.")
+        await expect(page.locator('input[data-field="date"]').nth(1)).to_have_value("2026-12-04")
+        assert scans == 2
+        await page.locator("#pastSave").click()
+        await expect(page.get_by_text("Bike workout 2",exact=True)).to_be_visible()
+        assert not errors, errors
+        await browser.close()
+        print("PASS local Chromium mobile viewport: confirmation, reload, stale-tab rejection, undo, finish and multi-file screenshot import with mocked extraction")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

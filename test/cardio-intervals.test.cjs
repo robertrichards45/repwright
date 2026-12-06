@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const RWGuided = require('../public/guided-coach');
 const RWWorkoutScreenshot = require('../public/workout-screenshot');
 
-function logger({fetch, tiles = 3} = {}) {
+function logger({fetch, tiles = 3, visualHash} = {}) {
   let now = 1_000_000, failNextActiveWrite = false;
   const saved = new Map();
   const nodes = new Map();
@@ -15,7 +15,7 @@ function logger({fetch, tiles = 3} = {}) {
   const context = vm.createContext({
     Date: class extends Date { static now() { return now; } },
     window:{addEventListener() {}, scrollTo() {}, RWWorkoutScreenshot:{...RWWorkoutScreenshot,
-      crops:async () => Array.from({length:tiles}, (_,i) => ({section:i+1, encoded:'AA=='}))}},
+      crops:async () => Object.assign(Array.from({length:tiles}, (_,i) => ({section:i+1, encoded:'AA=='})),{visualHash})}},
     document:{
       hidden:false, addEventListener:(event, fn) => clickHandlers.set(event, fn),
       querySelectorAll:() => [],
@@ -39,6 +39,19 @@ function logger({fetch, tiles = 3} = {}) {
         }
         saved.set(`${store}/${key}`, structuredClone(value));
       },
+      async commitFinishedWorkout(expected,next) {
+        if (failNextActiveWrite) { failNextActiveWrite = false; throw new Error("storage unavailable"); }
+        if (JSON.stringify(saved.get("kv/active")) !== expected) return false;
+        saved.set("sessions/" + next.id,structuredClone(next));
+        saved.delete("kv/active");
+        return true;
+      },
+      async compareAndPutActive(expected, next) {
+        if (failNextActiveWrite) { failNextActiveWrite = false; throw new Error("storage unavailable"); }
+        if (JSON.stringify(saved.get("kv/active")) !== expected) return false;
+        saved.set("kv/active",structuredClone(next));
+        return true;
+      },
       async get(store, key) { return structuredClone(saved.get(`${store}/${key}`)); },
       async all(store) { return [...saved].filter(([key]) => key.startsWith(`${store}/`)).map(([key, value]) => [key.slice(store.length+1), structuredClone(value)]); },
       async del(store, key) { saved.delete(`${store}/${key}`); },
@@ -51,9 +64,13 @@ function logger({fetch, tiles = 3} = {}) {
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
   vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, workoutReviewData, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
   actionTarget() { return guidedSetKey(ACTIVE,nextOpenSet()); },
+  addLibraryExercise(exercise) { registerEx(exercise); },
+  workoutTarget() { return guidedWorkoutKey(ACTIVE); },
+  async persist() { await saveActive(); },
   editDraft() { ACTIVE.exercises[0].sets[0].min = "3"; },
   active() { return ACTIVE; },
   screenshot(file) { return readWorkoutScreenshot(file); },
+  screenshotBatch:readScreenshotBatch,
   remember(sessions) { SESS = sessions; },
   schedule(plan, sessions, startDate) { PROGS = {[plan.id]:plan}; S.activeProgramId = plan.id; S.startDate = startDate; SESS = sessions; },
   shareData(plan, session) { PROGS = { [plan.id]:plan }; S.activeProgramId = plan.id; SESS = [session]; },
@@ -81,6 +98,7 @@ function logger({fetch, tiles = 3} = {}) {
   // The timer runs through the same delegated click handler and renderer as a normal workout.
   return {
     ...appTest, prompts, completed,
+    otherTab(workout) { saved.set("kv/active",structuredClone(workout)); },
     failSave() { failNextActiveWrite = true; },
     advance(seconds) { now += seconds * 1000; appTest.tickFn(); },
     view:() => nodes.get('#view').innerHTML,
@@ -368,7 +386,7 @@ test('cardio shares name the exercise and label cumulative readings without summ
   assert.match(text,/Final logged cumulative distance: 1\.2 mi/);
   assert.doesNotMatch(text,/2\.1 mi/);
   const evidence = app.workoutReviewData(session).exercises[0];
-  assert.equal(evidence.finalLoggedCumulativeDistance,'1.2 mi');
+  assert.equal(evidence.machineDistance.lastReading,'1.2 mi');
   assert.equal(evidence.sets[1].distance.mode,'cumulative');
   assert.equal(evidence.sets[1].distance.value,'0.6 mi');
   const [restored] = app.readPastWorkouts(text);
@@ -470,6 +488,7 @@ test('guided set rejects a stale proposal, an unsupported action, and an invalid
 test('guided set restores an active workout on failed storage and commits only once on retry', async () => {
   const app = logger();
   app.setup();
+  await app.persist();
   const target = app.actionTarget();
   const action = {type:"log_set",target,values:{min:"4"}};
   app.failSave();
@@ -485,4 +504,160 @@ test('guided set restores an active workout on failed storage and commits only o
   assert.equal(app.active().exercises[0].sets[0].done,true);
   assert.equal(app.active().exercises[0].sets[0].min,"4");
   assert.equal(app.completed.length,1);
+});
+
+test("rest changes and extra sets survive reload and reject stale writes from a different tab", async () => {
+  const app = logger();
+  app.setup();
+  await app.persist();
+  const draft = app.active();
+  const start = {type:"start_rest_timer",target:app.workoutTarget(),seconds:30};
+  assert.equal((await app.dispatchGuidedAction(start)).seconds,30);
+  app.advance(10);
+  const extend = {type:"extend_rest_timer",target:app.workoutTarget(),seconds:20};
+  app.failSave();
+  assert.equal((await app.dispatchGuidedAction(extend)).reason,"storage");
+  assert.equal((await app.dispatchGuidedAction(extend)).seconds,40);
+  assert.equal((await app.dispatchGuidedAction(extend)).ok,false);
+  const add = {type:"add_set",target:app.workoutTarget(),exercise:"bike",set:"first"};
+  app.otherTab({...draft,workoutNote:"Other tab's edit"});
+  assert.equal((await app.dispatchGuidedAction(add)).reason,"changed");
+  await app.load();
+  assert.equal(app.active().workoutNote,"Other tab's edit");
+  assert.equal(app.active().restEnd,1_050_000);
+  assert.equal((await app.dispatchGuidedAction({...add,target:app.workoutTarget()})).ok,true);
+  await app.load();
+  assert.equal(app.active().exercises[0].sets.length,3);
+});
+
+test("skipping an exercise retains earlier sets and history queries use recorded working sets", async () => {
+  const app = logger();
+  app.setup();
+  const ex = app.active().exercises[0];
+  ex.sets[0].done = true;
+  ex.sets[0].min = "2";
+  await app.persist();
+  app.remember([{start:Date.now(),exercises:[{exId:ex.exId,name:ex.name,kind:ex.kind,sets:[
+    {done:true,t:"w",min:"1"},{done:true,t:"n",min:"4",hr:"142"}
+  ]}]}]);
+  const history = await app.dispatchGuidedAction({type:"get_exercise_history"});
+  assert.equal(history.min,"4");
+  assert.equal(history.hr,"142");
+  const skipped = await app.dispatchGuidedAction({type:"skip_exercise",target:app.workoutTarget(),exercise:"bike",set:"second"});
+  assert.equal(skipped.ok,true);
+  await app.load();
+  assert.equal(app.active().exercises[0].skipped,"busy");
+  assert.equal(app.active().exercises[0].sets[0].min,"2");
+  assert.equal(app.active().exercises[0].sets[0].done,true);
+});
+
+test("guided undo and finish are guarded and recoverable after a failed write", async () => {
+  const app = logger();
+  app.setup();
+  await app.persist();
+  const log = () => app.dispatchGuidedAction({type:"log_set",target:app.actionTarget(),values:{min:"3"}});
+  assert.equal((await log()).ok,true);
+  const last = await app.dispatchGuidedAction({type:"get_last_logged_set"});
+  assert.equal(last.set,"first");
+  const undo = {type:"undo_last_set",target:app.workoutTarget(),exercise:last.exerciseId,set:last.set};
+  assert.equal((await app.dispatchGuidedAction(undo)).ok,true);
+  assert.equal(app.active().restEnd,0);
+  assert.equal(app.active().exercises[0].sets[0].excludeFromWorkout,true);
+  const empty = {type:"finish_workout",target:app.workoutTarget()};
+  assert.equal((await app.dispatchGuidedAction(empty)).ok,false);
+  assert.equal((await log()).ok,true);
+  const finish = {type:"finish_workout",target:app.workoutTarget()};
+  app.failSave();
+  assert.equal((await app.dispatchGuidedAction(finish)).reason,"storage");
+  assert.equal(app.session(),undefined);
+  assert.equal((await app.dispatchGuidedAction(finish)).ok,true);
+  assert.equal((await app.dispatchGuidedAction(finish)).ok,false);
+  await app.load();
+  assert.equal(app.active(),null);
+  assert.equal(app.session().exercises[0].sets.length,1);
+});
+
+test("cumulative distance reports only contiguous supported deltas and flags a machine reset", () => {
+  const app = logger();
+  const sets = [".3","0.6","","0.9","0.2","0.4","2 km"].map(dist => ({
+    t:"n", done:true, interval:{work:30,recovery:60}, dist
+  }));
+  const exercise = {name:"Bike intervals",kind:"cardio",distanceMode:"cumulative",distanceUnit:"mi",sets};
+  const session = {name:"Bike",start:1,end:1000,exercises:[exercise]};
+  const result = app.sessionText(session);
+  assert.match(result,/Round 2:.*Since previous round \(work \+ recovery\) 0\.3 mi/);
+  assert.doesNotMatch(result,/Round [1457]:.*Since previous round/);
+  assert.match(result,/Round 6:.*Since previous round \(work \+ recovery\) 0\.2 mi/);
+  assert.match(result,/Last machine reading: 2 km .*combined total unavailable/);
+  assert.doesNotMatch(result,/Final logged cumulative distance:/);
+  assert.equal(app.workoutReviewData(session).exercises[0].machineDistance.combinedTotalUnavailable,true);
+});
+
+test("batch screenshot import skips exact copies and flags same-day visual matches for review", async () => {
+  let calls = 0;
+  const app = logger({tiles:1,visualHash:"f0f0f0f0f0f0f0f0",fetch:async () => {
+    const date = ++calls <= 2 ? "2026-12-03" : "2026-12-04";
+    return {ok:true,json:async () => ({json:{sections:[{section:1,workouts:[{
+      name:"Cardio",date,exercises:[{name:"Bike",kind:"cardio",sets:[{label:"1",min:20}]}]
+    }]}]}})};
+  }});
+  app.ai();
+  const files = ["original","original","re-encoded","different date"].map(value=>new Blob([value]));
+  const scan = await app.screenshotBatch(files);
+  assert.equal(calls,3);
+  assert.equal(scan.repeated,1);
+  assert.deepEqual(Array.from(scan.workouts,entry=>entry.include),[true,false,true]);
+  assert.equal(scan.workouts[1].possibleDuplicate,true);
+  const keep = scan.workouts[2];
+  assert.equal(app.buildPastSession(keep).screenshotVisualHash,"f0f0f0f0f0f0f0f0");
+  assert.equal(RWWorkoutScreenshot.looksSimilar("f000000000000000","0000000000000000"),true);
+  assert.equal(RWWorkoutScreenshot.looksSimilar("f100000000000000","0000000000000000"),false);
+});
+
+test("validated cardio edits save the latest completed set without replacing interval timing", async () => {
+  const app = logger();
+  app.setup();
+  await app.persist();
+  assert.equal((await app.dispatchGuidedAction({type:"log_set",target:app.actionTarget(),values:{min:"3"}})).ok,true);
+  const detail = () => ({target:app.workoutTarget(),exercise:"bike",set:"first"});
+  const record = (type,fields) => app.dispatchGuidedAction({type,...detail(),...fields});
+  assert.equal((await record("record_heart_rate",{value:"149"})).ok,true);
+  assert.equal((await record("record_distance",{value:"1.2",unit:"mi",mode:"cumulative"})).ok,true);
+  assert.equal((await record("record_effort",{value:"hard"})).ok,true);
+  assert.equal((await record("record_duration",{value:"4"})).ok,true);
+  app.active().exercises[0].sets[0].interval = {work:30,recovery:60};
+  await app.persist();
+  assert.equal((await record("record_duration",{value:"5"})).ok,false);
+  await app.load();
+  const set = app.active().exercises[0].sets[0];
+  assert.equal(set.min,"4");
+  assert.equal(set.hr,"149");
+  assert.equal(set.dist,"1.2 mi");
+  assert.equal(set.feedback.effort,"hard");
+});
+
+test("guided substitution preserves completed sets and blocks a proposal after reported pain", async () => {
+  const app = logger();
+  app.setup();
+  app.addLibraryExercise({id:"spin-bike-intervals",n:"Spin bike intervals",p:"cardio",m:"cardio",e:"",r:0,f:""});
+  app.addLibraryExercise({id:"test-bike",n:"Recumbent bike",p:"cardio",m:"cardio",e:"",r:0,f:""});
+  const original = app.active().exercises[0];
+  original.sets[0].done = true;
+  original.sets[0].min = "3";
+  await app.persist();
+  const suggested = await app.dispatchGuidedAction({type:"suggest_exercise_substitution"});
+  assert.equal(suggested.replacement,"test-bike");
+  original.feedback = {effort:"pain"};
+  await app.persist();
+  const request = {type:"apply_exercise_substitution",target:app.workoutTarget(),exercise:"bike",replacement:"test-bike"};
+  assert.equal((await app.dispatchGuidedAction(request)).ok,false);
+  delete original.feedback;
+  await app.persist();
+  assert.equal((await app.dispatchGuidedAction({...request,target:app.workoutTarget()})).ok,true);
+  await app.load();
+  const [first,second] = app.active().exercises;
+  assert.equal(first.sets[0].min,"3");
+  assert.equal(first.sets[0].done,true);
+  assert.equal(second.name,"Recumbent bike");
+  assert.equal(second.sets.length,1);
 });

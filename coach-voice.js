@@ -1,4 +1,5 @@
 const { voices, styleVoices } = require('./public/guided-coach');
+const { realtimeSpeech, REALTIME_SPEECH_MODEL } = require('./realtime-speech');
 const sample = "That's a good set. Take a breath. When you're ready, give me one clean rep.";
 const styles = {
   calm:{speed:.9, delivery:[
@@ -24,27 +25,41 @@ const styleFor = style => Object.hasOwn(styles,style) ? styles[style] : styles.m
 const voiceFor = (style,voice) => voices.includes(voice) ? voice : Object.hasOwn(styleVoices,style) ? styleVoices[style] : styleVoices.motivational;
 const coachingRule = "Respond at a measured, attentive volume about pain, injuries, or recovery. Never use hype to push through pain.";
 
-async function coachAudio(provider, style, voice, request = fetch) {
-  if (!Object.hasOwn(styles, style) || (voice && voice !== "auto" && !voices.includes(voice))) return null;
-  return renderSpeech(provider, style, voice, sample, request);
+function previewCue(style,voice,model = speechModel()) {
+  if (!Object.hasOwn(styles,style) || (voice && voice !== "auto" && !voices.includes(voice))) return null;
+  return {version:1, provider:"openai", model, format:model === REALTIME_SPEECH_MODEL ? "wav" : "mp3",
+    voice:voiceFor(style,voice), style, language:"en", text:sample, speed:styles[style].speed, instructions:speechInstructions(styles[style].delivery)};
+}
+const speechInstructions = delivery => ["Perform the supplied words as natural speech addressed to one lifter. Do not read the direction or add words.", ...delivery, coachingRule].join(" ");
+async function coachAudio(provider, style, voice, request = fetch, options) {
+  if (!previewCue(style,voice,options?.model)) return null;
+  return renderSpeech(provider, style, voice, sample, request, options);
 }
 
-async function guidedSpeech(provider, style, voice, text, request = fetch) {
+async function guidedSpeech(provider, style, voice, text, request = fetch, options) {
   if (typeof text !== "string" || !text.trim() || text.length > 500 || (voice && voice !== "auto" && !voices.includes(voice))) return null;
-  return renderSpeech(provider, style, voice, text.trim(), request);
+  return renderSpeech(provider, style, voice, text.trim(), request, options);
 }
 
-async function renderSpeech(provider, style, voice, input, request) {
+function speechModel() {
+  return process.env.RW_STAGING_REALTIME_SPEECH === "1" ? REALTIME_SPEECH_MODEL : "gpt-4o-mini-tts";
+}
+async function renderSpeech(provider, style, voice, input, request, options = {}) {
   const {speed, delivery} = styleFor(style);
+  const instructions = speechInstructions(delivery);
+  const selected = voiceFor(style,voice);
+  if ((options.model || speechModel()) === REALTIME_SPEECH_MODEL) {
+    if (typeof WebSocket !== "function" && !options.connect) throw new Error("Realtime speech requires Node WebSocket support");
+    return realtimeSpeech(provider,{input,delivery:instructions,voice:selected,speed,onUsage:options.onUsage},options.connect);
+  }
   const response = await request("https://api.openai.com/v1/audio/speech", {
     method:"POST",
     headers:{Authorization:`Bearer ${provider.key}`, "Content-Type":"application/json"},
-    body:JSON.stringify({model:"gpt-4o-mini-tts", voice:voiceFor(style,voice), input, speed,
-      instructions:["Perform the supplied words as natural speech addressed to one lifter. Do not read the direction or add words.", ...delivery, coachingRule].join(" "), response_format:"mp3"}),
+    body:JSON.stringify({model:"gpt-4o-mini-tts", voice:selected, input, speed, instructions, response_format:"mp3"}),
     signal:AbortSignal.timeout(12000),
   });
   if (!response.ok) throw new Error("Voice provider unavailable");
   return Buffer.from(await response.arrayBuffer());
 }
 
-module.exports = {coachAudio, guidedSpeech, styleFor, voiceFor, coachingRule};
+module.exports = {coachAudio, guidedSpeech, styleFor, voiceFor, coachingRule, speechModel, previewCue};

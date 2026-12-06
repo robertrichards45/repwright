@@ -29,6 +29,37 @@ window.RWDB = (() => {
   return {
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
+    compareAndPutActive: (expected, next) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+      const read = store.get("active");
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => {
+        if (JSON.stringify(read.result) !== expected) return resolve(false);
+        try {
+          const write = store.put(next, "active");
+          write.onerror = () => reject(write.error);
+          write.onsuccess = () => resolve(true);
+        } catch (error) { reject(error); }
+      };
+    })),
+    commitFinishedWorkout: async (expected, session) => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["kv","sessions"],"readwrite");
+        const state = transaction.objectStore("kv");
+        const read = state.get("active");
+        let written = false;
+        read.onsuccess = () => {
+          if (JSON.stringify(read.result) !== expected) return;
+          try {
+            transaction.objectStore("sessions").put(session,session.id);
+            state.delete("active");
+            written = true;
+          } catch { transaction.abort(); }
+        };
+        transaction.oncomplete = () => resolve(written);
+        transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Workout could not be saved."));
+      });
+    },
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
     putBackup: async changes => {
       const db = await open();

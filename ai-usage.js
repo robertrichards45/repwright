@@ -11,7 +11,9 @@ function tokenUsage(provider, raw) {
   if (provider === "openai") {
     return {
       inputTokens:count(raw.input_tokens), cachedInputTokens:count(raw.input_tokens_details?.cached_tokens),
-      outputTokens:count(raw.output_tokens), reasoningTokens:count(raw.output_tokens_details?.reasoning_tokens)
+      outputTokens:count(raw.output_tokens), reasoningTokens:count(raw.output_tokens_details?.reasoning_tokens),
+      ...(count(raw.input_token_details?.audio_tokens) !== null ? {inputAudioTokens:count(raw.input_token_details.audio_tokens)} : {}),
+      ...(count(raw.output_token_details?.audio_tokens) !== null ? {outputAudioTokens:count(raw.output_token_details.audio_tokens)} : {})
     };
   }
   if (provider === "anthropic") {
@@ -52,6 +54,7 @@ function createUsageLedger(file, {publicDir, warn = () => {}} = {}) {
       actor:"legacy-passcode", feature:event.feature, provider:event.provider,
       model:typeof event.model === "string" && /^[\w.:-]{1,100}$/.test(event.model) ? event.model : null,
       status:["completed","incomplete","failed"].includes(event.status) ? event.status : "failed",
+      cacheStatus:["disabled","hit","miss","coalesced"].includes(event.cacheStatus) ? event.cacheStatus : null,
       latencyMs:count(event.latencyMs), imageCount:count(event.imageCount),
       usage:tokenUsage(event.provider,event.usage), estimatedCostUsd:null
     };

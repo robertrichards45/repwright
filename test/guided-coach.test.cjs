@@ -14,6 +14,11 @@ test("literal check-ins recognize a finished set without treating gym chatter as
   assert.equal(RWGuided.parse("What’s next?").type, "next");
   assert.equal(RWGuided.parse("confirm weight").type, "confirm");
   assert.equal(RWGuided.parse("I did ten minutes").minutes, 10);
+  assert.deepEqual(RWGuided.parse("Hey Coach, give me another thirty seconds."),{type:"extend_rest_timer",seconds:30});
+  assert.deepEqual(RWGuided.parse("Start rest for one minute"),{type:"start_rest_timer",seconds:60});
+  assert.equal(RWGuided.parse("What did I lift last time?").type,"get_exercise_history");
+  assert.equal(RWGuided.parse("I told him to skip this exercise").type,"question");
+  assert.equal(RWGuided.parse("Add another set").type,"add_set");
 });
 
 test("workout coach honors the saved voice ahead of the legacy Live Coach choice", () => {
@@ -234,4 +239,59 @@ test("voice comparison keeps the words constant while changing voice and deliver
   assert.match(captures[0].instructions,/gritty edge.*punchy rhythm/);
   assert.match(captures[1].instructions,/audible grin.*brighter bounce/);
   assert.equal(RWGuided.preferredVoice({voiceStyle:'gymBro',voiceEngine:'auto'}),'verse');
+});
+
+test("opt-in confirmation opens one local mic window after speech and accepts only a decision", async () => {
+  const listeners = new Map(), messages = [];
+  const e = {uid:"ride",kind:"cardio",name:"Bike",sets:[{id:"a"}]};
+  const ACTIVE = {id:"workout",exercises:[e]};
+  let readOut;
+  let writes = 0;
+  const options = new Map([["#guideSpoken",{checked:true}],["#guideConfirmationMic",{checked:true}]]);
+  const S = {settings:{units:"lb"}};
+  const window = {
+    RW_NATIVE:{guidedCoach:true},
+    addEventListener:(key,handler) => listeners.set(key,handler),
+    SpeechSynthesisUtterance:class {constructor(text){ this.text = text; }},
+    speechSynthesis:{speak(cue){ readOut = cue; },cancel(){}}
+  };
+  const document = {hidden:false,addEventListener(){},querySelector:()=>null};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"), {
+    window,document,RWGuided,AbortController,Date,setTimeout:()=>0,clearTimeout(){}
+  });
+  const guide = window.RWGuidedSession.install({
+    state:() => ({S,ACTIVE,restEnd:0,SERVER:{online:false}}),currentSet:()=>({e,si:0,ei:0}),
+    actionTarget:()=>"target",workoutTarget:()=>ACTIVE.id,dispatchAction:async action=>{
+      assert.equal(action.type,"log_set");
+      writes++;
+      return {ok:true};
+    },
+    render(){},saveState(){},sheet:()=>({querySelector:key=>{
+      if (!options.has(key)) options.set(key,{checked:false});
+      return options.get(key);
+    }}),esc:x=>x,closeSheet(){},native:message=>messages.push(message)
+  });
+  guide.open();
+  options.get("#guideStart").onclick();
+  for (const answer of ["that's the gym radio","confirm"]) {
+    const prompt = guide.submit("I did ten minutes");
+    assert.match(readOut.text,/Confirm or cancel/);
+    const before = messages.filter(m=>m.type === "guidedListen").length;
+    readOut.onend();
+    await prompt;
+    const calls = messages.filter(m=>m.type === "guidedListen");
+    assert.equal(calls.length,before + 1);
+    listeners.get("rw-guided-result")({detail:{id:calls.at(-1).id,text:answer}});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(writes,answer === "confirm" ? 1 : 0);
+  }
+  await guide.submit("stop listening");
+  assert.equal(S.settings.coachMicMuted,true);
+  await guide.submit("resume coaching");
+  const count = messages.filter(m=>m.type === "guidedListen").length;
+  guide.listen();
+  assert.equal(messages.filter(m=>m.type === "guidedListen").length,count);
+  guide.setMicMuted(false);
+  guide.listen();
+  assert.equal(messages.filter(m=>m.type === "guidedListen").length,count+1);
 });
