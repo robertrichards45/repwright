@@ -56,7 +56,7 @@ const CACHE = path.join(__dirname, ".cache");
 const POSE_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task";
 const POSE_FILE = path.join(CACHE, "pose_landmarker_lite.task");
 
-const TYPES = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css",".json":"application/json",".webmanifest":"application/manifest+json",".png":"image/png",".svg":"image/svg+xml",".wasm":"application/wasm",".task":"application/octet-stream",".ico":"image/x-icon"};
+const TYPES = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css",".woff2":"font/woff2",".json":"application/json",".webmanifest":"application/manifest+json",".png":"image/png",".svg":"image/svg+xml",".wasm":"application/wasm",".task":"application/octet-stream",".ico":"image/x-icon"};
 
 // Download the pose model once so the phone loads it from this server (and the service worker can cache it for offline use).
 async function ensurePoseModel() {
