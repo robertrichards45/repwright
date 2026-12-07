@@ -162,6 +162,11 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true});
       };
     })),
+    compareAndPutCardioSession: (id, expected, next) => tx("sessions","readwrite",async store=>{
+      const current=await req(store.get(id));
+      if(JSON.stringify(current)!==expected)return false;
+      await req(store.put(next,id));return true;
+    }),
     compareAndPutActive: (expected, next) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       const read = store.get("active");
       read.onerror = () => reject(read.error);
