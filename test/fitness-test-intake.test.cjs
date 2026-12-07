@@ -1,0 +1,30 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {createCustomSnapshot}=require('../fitness-test-preparation');
+const {prepareIntake}=require('../fitness-test-intake');
+const s=createCustomSnapshot({id:'example',version:'v1',label:'Synthetic test',origin:'custom',confirmed:true,mode:'pass-fail',events:[{id:'push',label:'Push-ups',protocol:'60 seconds',unit:'rep',direction:'at-least',minimum:30},{id:'run',label:'Run',protocol:'1.5 miles',unit:'s',direction:'at-most',minimum:720}]});
+const observation=(kind,value,unit)=>({fingerprint:s.fingerprint,kind,value,unit,date:'2026-12-01',protocolConfirmed:true});
+const full=()=>({asOf:'2026-12-07',age:30,safety:'no-reported-restrictions',testDate:'2027-01-07',goal:{kind:'pass'},experience:'intermediate',daysPerWeek:4,minutesPerSession:45,equipmentIds:['treadmill','treadmill'],observations:{push:observation('test',25,'rep'),run:observation('test',13,'min')}});
+test('asks only next missing question, reuses supplied answers',()=>{
+  const o={asOf:'2026-12-07'}; assert.equal(prepareIntake(s,o).field,'age'); o.age=30; assert.equal(prepareIntake(s,o).field,'safety');
+  o.safety='no-reported-restrictions'; assert.equal(prepareIntake(s,o).field,'testDate'); o.testDate=null; assert.equal(prepareIntake(s,o).field,'goal');
+  const f=full(); delete f.observations.run; const q=prepareIntake(s,f); assert.equal(q.eventId,'run'); assert.equal(q.unit,'s');
+});
+test('youth, urgent symptoms and restrictions block automatic adult plan intake',()=>{
+  for(const [patch,reason] of [[{age:16},'youth-policy-and-qualified-review-required'],[{age:12},'youth-policy-and-qualified-review-required'],[{age:16,safety:'urgent'},'stop-exercise-and-seek-appropriate-urgent-care'],[{safety:'urgent'},'stop-exercise-and-seek-appropriate-urgent-care'],[{safety:'restricted'},'qualified-review-of-restrictions-required']]){
+    assert.deepEqual(prepareIntake(s,{...full(),...patch}),{status:'blocked',reason});
+  }
+});
+test('complete intake provides measured gaps and requires review, never saved plan',()=>{
+  const o=full(),copy=JSON.stringify(o),r=prepareIntake(s,o); assert.equal(r.status,'review'); assert.deepEqual(r.draft.analysis.belowMinimum,['push','run']); assert.deepEqual(r.draft.analysis.events.map(e=>e.minimumGap),[5,60]); assert.deepEqual(r.draft.equipmentIds,['treadmill']); assert.equal(r.draft.requiresPlanApproval,true); assert.equal(r.draft.requiresEvidenceReview,true); assert.equal(r.draft.official,false); assert.equal(JSON.stringify(o),copy);
+});
+test('submaximal and explicitly unknown readings permit review without fake test results',()=>{
+  const o=full(); o.observations.push=observation('submaximal',20,'rep'); o.observations.run={kind:'unknown',fingerprint:s.fingerprint}; const r=prepareIntake(s,o); assert.equal(r.status,'review'); assert.equal(r.draft.observations[0].value,20); assert.equal(r.draft.analysis.goalMet,null); assert.deepEqual(r.draft.analysis.missingEvents,['push','run']);
+});
+test('stale version, future date, and invalid units ask again',()=>{
+  for(const patch of [{fingerprint:'old'},{date:'2026-12-08'},{unit:'lb'},{value:-1}]){const o=full(); Object.assign(o.observations.push,patch); assert.equal(prepareIntake(s,o).eventId,'push');}
+});
+test('invalid dates and goals are corrected, invalid availability is not assumed',()=>{
+  for(const [patch,field] of [[{testDate:'2026-12-01'},'testDate'],[{goal:{kind:'tier',id:'fake'}},'goal'],[{daysPerWeek:8},'availability'],[{equipmentIds:['https://example.com']},'equipmentIds']]) assert.equal(prepareIntake(s,{...full(),...patch}).field,field);
+  assert.throws(()=>prepareIntake(s,{asOf:'2026-02-30'}),/assessment/);
+});
