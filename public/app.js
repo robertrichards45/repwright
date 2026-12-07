@@ -2409,13 +2409,14 @@ function workoutNotesEditor(workout) {
   };
 }
 const reviewsInFlight = new Set();
+const automaticWorkoutReviewsEnabled=()=>S.settings.automaticWorkoutReviews!==false;
 async function saveReviewableWorkoutEdit(session) {
   const provider = SERVER.provider || S.settings.aiConsentProvider;
-  if (hasAiConsent(provider)) session.coachReview = {status:"pending",provider};
+  if (automaticWorkoutReviewsEnabled()&&hasAiConsent(provider)) session.coachReview = {status:"pending",provider};
   else delete session.coachReview;
   try { await RWDB.put("sessions",session.id,session); }
   catch (error) { warnSave(error); return; }
-  if (session.coachReview?.status === "pending") void reviewWorkout(session);
+  if (session.coachReview?.status === "pending") void reviewWorkout(session,true,true);
 }
 function workoutReviewEvidence(exercise) {
   const sets = exercise.sets.filter(set => set.done && ["n","a"].includes(set.t || "n") && set.side !== "R");
@@ -2550,7 +2551,7 @@ function workoutReviewContent(session) {
   if (!S.settings.aiConsent || (SERVER.provider && !hasAiConsent(SERVER.provider)) || (SERVER.passcode && !S.settings.aiPass)) {
     return recap + `<p class="mute">Enable AI features in <a href="#settings" data-act="close">Settings</a> for a deeper review.</p>`;
   }
-  if (review?.status === "pending" && !canReviewWorkout() && (!SERVER.provider || review.provider === SERVER.provider)) return recap + `<p class="mute" role="status">The deeper review will run when AI is available.</p>`;
+  if (automaticWorkoutReviewsEnabled()&&review?.status === "pending" && !canReviewWorkout() && (!SERVER.provider || review.provider === SERVER.provider)) return recap + `<p class="mute" role="status">The deeper review will run when AI is available.</p>`;
   if (!canReviewWorkout()) return recap + `<p class="mute">AI review is unavailable right now.</p>`;
   return recap + `<p class="mute">${review?.status === "failed" ? "The coach couldn’t finish this review." : "Get feedback based on this workout’s log."}</p>
     <button class="btn sm" data-act="reviewWorkout" data-id="${esc(session.id)}">${review?.status === "failed" ? "Retry review" : "Analyze workout"}</button>`;
@@ -2563,7 +2564,24 @@ function refreshWorkoutReview(session, deleted = false) {
     if (node.dataset.workoutReview === session.id) node.innerHTML = deleted ? "<p>This workout was deleted.</p>" : workoutReviewContent(session);
   }
 }
-async function reviewWorkout(session, retryChangedLog = true) {
+async function reviewWorkout(session,retryChangedLog=true,automatic=false){
+  if(automatic&&!automaticWorkoutReviewsEnabled())return;
+  let revised;
+  const execute=lock=>{
+    if(!lock||(automatic&&!automaticWorkoutReviewsEnabled()))return;
+    return performWorkoutReview(session,automatic,retryChangedLog?current=>{revised=current;}:null);
+  };
+  // Match both Ctrl+reload and mobile standalone/regular tabs when the browser supports Web Locks.
+  // IndexedDB still checks the exact log before publishing a review. Unsupported browsers keep
+  // the existing per-tab guard; this is not a general provider-side deduplication guarantee.
+  if(typeof navigator.locks?.request==="function"){
+    try{
+      await navigator.locks.request("beyondrep-workout-review:"+session.id,{ifAvailable:true,mode:"exclusive"},execute);
+    }catch{warnSave(new Error("Coach review lock unavailable."));return;}
+  }else await execute(true);
+  if(revised&&SESS.includes(revised))await reviewWorkout(revised,false,automatic);
+}
+async function performWorkoutReview(session, automatic, onRevised) {
   if (!canReviewWorkout() || reviewsInFlight.has(session.id) || session.coachReview?.status === "ready" || !SESS.includes(session)) return;
   reviewsInFlight.add(session.id);
   refreshWorkoutReview(session);
@@ -2579,7 +2597,9 @@ async function reviewWorkout(session, retryChangedLog = true) {
   try {
     const stored = await RWDB.get("sessions",session.id);
     if (JSON.stringify(stored) !== expected) { reconcile(stored); return; }
-    if (!matchesView() || !hasAiConsent(provider) || SERVER.provider !== provider) return;
+    const savedSettings=automatic?(await RWDB.get("kv","state"))?.settings:null;
+    if (!matchesView() || !hasAiConsent(provider) || SERVER.provider !== provider ||
+      (automatic&&(!automaticWorkoutReviewsEnabled()||savedSettings?.automaticWorkoutReviews===false))) return;
     let next;
     try {
       const {json} = await aiCall({task:"json", maxTokens:650,
@@ -2608,15 +2628,15 @@ async function reviewWorkout(session, retryChangedLog = true) {
     }
     const removed = !current || !SESS.includes(current);
     refreshWorkoutReview(current || session,removed);
-    if (retryChangedLog && !removed && JSON.stringify(current) !== expected &&
+    if (onRevised && !removed && JSON.stringify(current) !== expected &&
       current.coachReview?.status === "pending" && current.coachReview.provider === provider && !current.coachReview.retryOnline) {
-      void reviewWorkout(current,false);
+      onRevised(current);
     }
   }
 }
 function resumeWorkoutReviews() {
-  if (!canReviewWorkout()) return;
-  for (const session of SESS) if (session.coachReview?.status === "pending" && session.coachReview.provider === SERVER.provider) void reviewWorkout(session);
+  if (!automaticWorkoutReviewsEnabled()||!canReviewWorkout()) return;
+  for (const session of SESS) if (session.coachReview?.status === "pending" && session.coachReview.provider === SERVER.provider) void reviewWorkout(session,true,true);
 }
 function recordedSet(exercise, set) {
   return set.done || (exercise.kind === "cardio" && !set.excludeFromWorkout &&
@@ -2639,7 +2659,7 @@ async function finishWorkout(expected) {
   const sess = {...A, end, exercises:kept, volumeLb:Math.round(vol), setCount:sets, prs, source:"repwright",
     ...(unloggedExercises.length ? {unloggedExercises} : {})}; delete sess.restEnd; delete sess.restFor; delete sess.phaseTimer;
   const reviewProvider = SERVER.provider || S.settings.aiConsentProvider;
-  if (hasAiConsent(reviewProvider)) sess.coachReview = {status:"pending", provider:reviewProvider};
+  if (automaticWorkoutReviewsEnabled()&&hasAiConsent(reviewProvider)) sess.coachReview = {status:"pending", provider:reviewProvider};
   try {
     if (expected === undefined) await RWDB.put("sessions", sess.id, sess);
     else if (!await RWDB.commitFinishedWorkout(expected,sess)) return false;
@@ -2670,7 +2690,7 @@ async function finishWorkout(expected) {
   <div class="row" style="margin-top:12px"><button class="btn pri" data-act="close">Done</button><button class="btn" data-act="copyText" data-id="${esc(sess.id)}">Share workout</button><a class="btn" href="#session/${sess.id}" data-act="close">View session</a></div>`);
   const ap = $("#applySwaps"); if (ap) ap.onclick = () => { const p = PROGS[A.programId]; const sel = $$("[data-swap]:checked").map(i => swaps[+i.dataset.swap]); if (!sel.length) return closeSheet(); snapshot(p, `swap ${sel.map(s => exOf(s.from).n + " → " + exOf(s.to).n).join(", ")}`); for (const s of sel) for (const b of p.blocks) for (const d of b.days) if (d.dow === A.dow) for (const it of d.items) if ((it.exId || exOf(it.ex).id) === s.from) { it.ex = exOf(s.to).n; it.exId = s.to; } saveProgram(p); toast("Routine updated (undo in Edit history)"); closeSheet(); };
   render();
-  if (sess.coachReview?.status === "pending") void reviewWorkout(sess);
+  if (sess.coachReview?.status === "pending") void reviewWorkout(sess,true,true);
   return true;
 }
 function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null} = {}, cb) {
@@ -3497,7 +3517,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
   </div>
   <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
-  <p class="small mute">When AI is allowed, finishing a workout sends its logged sets, including recorded cardio metrics, past sets, exercise feedback, goals, and limitations for an automatic review.</p>
+  <label class="switch"><input type="checkbox" id="automaticWorkoutReviews" ${automaticWorkoutReviewsEnabled()?"checked":""}> Automatically request AI workout reviews</label>
+  <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI review sends logged sets, including recorded cardio metrics, past sets, exercise feedback, goals, and limitations when AI access is available.</p>
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
@@ -3525,6 +3546,7 @@ VIEWS.settings.after = () => {
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
   $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
+  $("#automaticWorkoutReviews").onchange = e => { S.settings.automaticWorkoutReviews = e.target.checked; void saveState(); };
   $("#deviceVoiceFallback").onchange = e => { S.settings.deviceVoiceFallback = e.target.checked; void saveState(); };
   $("#readinessCheckIn").onchange = e => { S.settings.readinessCheckIn = e.target.checked; void saveState(); };
   $("#coachAdultLanguage").onchange = e => { S.settings.coachAdultLanguage = e.target.checked; void saveState(); };
