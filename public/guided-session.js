@@ -715,6 +715,25 @@ window.RWGuidedSession = (() => {
         if(!result.ok)return reply(result.message||"I couldn’t review this workout’s equipment.");
         return propose({kind:"action",command:{...command,target}},result.message);
       }
+      if (command.type === "workout_phase_finished") {
+        const phases = window.RWWorkoutPhases;
+        const label = command.phase === "warmup" ? "warm-up" : "cool-down";
+        if (!phases) return reply("That phase is unavailable.");
+        const warning = phases.plan(command.phase,"general",ACTIVE).warning;
+        if (warning) return reply(warning);
+        const recorded = phases.records(ACTIVE)[command.phase];
+        if (recorded || !phases.canChange(ACTIVE, command.phase)) {
+          const status = await dispatchAction({type:"workout_phase_read",phase:command.phase,mode:"status"});
+          return reply(status.message || "That phase is unavailable.");
+        }
+        const timer = phases.timer(ACTIVE);
+        if (timer && timer.phase !== command.phase) return reply("Review, log, or discard the other phase timer first.");
+        if (timer?.phase === command.phase && timer.status !== "review") {
+          command = {...command,type:"workout_phase",mode:"review"};
+        } else {
+          return reply(`How many minutes did you actually complete? Say “log ${label} for three minutes,” using your actual time. Nothing has been logged yet.`);
+        }
+      }
       if (command.type === "workout_phase_invalid") return reply(command.mode === "start"
         ? "Choose a phase timer between one and fifteen whole minutes." : "Say how many minutes you actually completed, up to sixty.");
       if (command.type === "workout_phase_read") {

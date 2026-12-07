@@ -48,6 +48,9 @@ async def main():
         await typed("guide me through cool-down")
         await expect(status).to_contain_text("after working sets")
         assert not (await persisted()).get("phaseTimer")
+        await spoken("OK Coach, I finished my warm-up")
+        await expect(status).to_contain_text("How many minutes did you actually complete?")
+        assert not (await persisted()).get("prePost")
 
         await spoken("OK Coach, start warm-up for two minutes")
         await expect(status).to_contain_text("Start a 2-minute warm-up timer? Confirm or cancel.")
@@ -64,7 +67,9 @@ async def main():
         await expect(status).to_contain_text("Review elapsed time before logging")
         assert not (await persisted()).get("prePost")
 
-        await spoken("review warm-up timer")
+        await spoken("I’m done with the warm-up")
+        await expect(status).to_contain_text("Review elapsed warm-up time?")
+        assert (await persisted())["phaseTimer"]["status"] == "running"
         await spoken("confirm")
         await expect(status).to_contain_text("Review elapsed time")
         assert (await persisted())["phaseTimer"]["status"] == "review"
