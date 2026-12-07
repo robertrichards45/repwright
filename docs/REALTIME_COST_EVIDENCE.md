@@ -53,3 +53,5 @@ The automatic end-of-workout review setting defaults to on. Turning it off prese
 ## Server-side idle backstop, staged only
 
 The opt-in observer starts a 90-second inactivity timer on authenticated sideband attachment. A new speech start/stop or a new valid response completion refreshes it; telemetry and repeat receipts do not. The existing independent 12-minute observer deadline remains in force. On expiry the server requests hangup even if browser timers are frozen. An unconfirmed hangup or missing usage is not evidence of an ended call or zero billing. The normal production connection does not use this observer unless it is explicitly activated. No provider calls were made to test this behavior.
+
+The owner report splits isolated benchmark voice from routine Realtime activity. Historical receipts are preserved on an in-place private store upgrade. If session metadata is missing, the feature is unattributed rather than guessed. An isolated benchmark is shown as an operator, not a customer.

@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {observedUsage,estimate}=require('./realtime-cost');
 const code=/^[A-Za-z0-9_.:-]{1,160}$/;
 const validTimestamp=n=>Number.isSafeInteger(n)&&n>=0&&n<8640000000000000;
+const features=new Set(['realtime-response','isolated-benchmark-voice']);
 const purposes=new Set(['observing','provider-ended','unconfirmed','failed']);
 const responseStatuses=new Set(['completed','cancelled','incomplete','failed','unknown']);
 const isCode=s=>typeof s==='string'&&code.test(s);
@@ -39,13 +40,18 @@ function openRealtimeMeterStore(directory,{publicDir}={}){
     'CREATE TABLE IF NOT EXISTS guard_operation (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;'+
     'CREATE TABLE IF NOT EXISTS guard_bucket (id TEXT PRIMARY KEY, held INTEGER NOT NULL CHECK(held>=0), spent INTEGER NOT NULL CHECK(spent>=0)) STRICT;'+
     'CREATE TABLE IF NOT EXISTS guard_state (id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL CHECK(paused IN(0,1))) STRICT;'
-  ); }catch(e){db.close();throw e;}
-  const begin=db.prepare("INSERT INTO meter_session VALUES (?,?,?,?,NULL,'observing')");
+  );
+    db.exec('BEGIN IMMEDIATE');
+    if(!db.prepare('PRAGMA table_info(meter_session)').all().some(c=>c.name==='feature'))
+      db.exec("ALTER TABLE meter_session ADD COLUMN feature TEXT NOT NULL DEFAULT 'realtime-response'");
+    db.exec('COMMIT');
+  }catch(e){db.close();throw e;}
+  const begin=db.prepare("INSERT INTO meter_session (id,model,actor,started,ended,status,feature) VALUES (?,?,?,?,NULL,'observing',?)");
   const stop=db.prepare("UPDATE meter_session SET ended=?,status=? WHERE id=? AND status='observing'");
   const sessionLookup=db.prepare("SELECT status,model,started FROM meter_session WHERE id=?");
   const prior=db.prepare("SELECT model,status,usage,nanos FROM meter_response WHERE session=? AND response=?");
   const insert=db.prepare("INSERT INTO meter_response VALUES (?,?,?,?,?,?,?)");
-  const sessionRows=db.prepare("SELECT id,model,actor,started,ended,status FROM meter_session WHERE started<=? AND (ended IS NULL OR ended>=?) ORDER BY started DESC LIMIT ?");
+  const sessionRows=db.prepare("SELECT id,model,actor,started,ended,status,feature FROM meter_session WHERE started<=? AND (ended IS NULL OR ended>=?) ORDER BY started DESC LIMIT ?");
   const responseRows=db.prepare("SELECT session,response,model,status,ts,nanos FROM meter_response WHERE ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT ?");
   const getOp=db.prepare("SELECT data FROM guard_operation WHERE id=?");
   const putOp=db.prepare("INSERT INTO guard_operation VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data");
@@ -107,9 +113,9 @@ function openRealtimeMeterStore(directory,{publicDir}={}){
   }
   return {
     transact,
-    begin({session,model,actor=null,at}){
-      if(!isCode(session)||!isCode(model)||(actor!==null&&!isCode(actor))||!validTimestamp(at))throw Error('Invalid voice metering scope.');
-      return serial(()=>begin.run(session,model,actor,at));
+    begin({session,model,actor=null,feature='realtime-response',at}){
+      if(!isCode(session)||!isCode(model)||(actor!==null&&!isCode(actor))||!features.has(feature)||!validTimestamp(at))throw Error('Invalid voice metering scope.');
+      return serial(()=>begin.run(session,model,actor,at,feature));
     },
     finish({session,status,at}){
       if(!isCode(session)||!purposes.has(status)||status==='observing'||!validTimestamp(at))throw Error('Invalid voice session closure.');

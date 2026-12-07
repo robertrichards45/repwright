@@ -42,12 +42,12 @@ function boundedText(text,max){
 }
 
 function createGovernedVoiceTurn({
-  store,provider,policy,model='gpt-realtime-2.1-mini',rateCardAccepted=false,
+  store,provider,policy,model='gpt-realtime-2.1-mini',usageFeature='realtime-response',rateCardAccepted=false,
   connect=(url,opts)=>new WebSocket(url,opts),now=Date.now,operationId=randomUUID,
   timeoutMs=15000,timer=setTimeout,cancel=clearTimeout,
 }={}){
   // Explicit opt-in to the checked rate-card revision. This factory remains unmounted pending quality review.
-  if(!rateCardAccepted||!MODELS.includes(model)||provider?.name!=='openai'||!provider.key||
+  if(!rateCardAccepted||!MODELS.includes(model)||!['realtime-response','isolated-benchmark-voice'].includes(usageFeature)||provider?.name!=='openai'||!provider.key||
     typeof store?.transact!=='function'||!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>30000)
     throw Error('A verified server-owned voice setup is required.');
   const holdMicros=turnHold(model);
@@ -66,7 +66,7 @@ function createGovernedVoiceTurn({
     if(accepted.status!=='admitted')return {ok:false,reason:accepted.status};
     const metered=typeof store.begin==='function'&&typeof store.record==='function'&&typeof store.finish==='function';
     if(metered){
-      try{await store.begin({session:operation,model,actor:verifiedActor,at:nowAt});}
+      try{await store.begin({session:operation,model,actor:verifiedActor,feature:usageFeature,at:nowAt});}
       catch{
         try{await settleVoice(store,{actor:verifiedActor,operation,complete:true,receipts:[]});}catch{}
         return {ok:false,reason:'meter-unavailable'};

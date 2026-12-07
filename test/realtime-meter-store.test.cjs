@@ -90,3 +90,28 @@ test('configured observation rejects public, symlink and insecure storage rules;
   assert.equal(configureRealtimeObservation({RW_REALTIME_OBSERVATION:'observe',RW_REALTIME_METER_DIRECTORY:dir},
     {provider:{name:'openai',key:'fake'}}).mode,'blocked');
 });
+
+test('older metering stores retain receipts and isolate future benchmark attribution',opts,async t=>{
+  const dir=tmp(t),file=path.join(dir,'voice-meter.sqlite'),{DatabaseSync}=require('node:sqlite');
+  const old=new DatabaseSync(file);
+  try{
+    old.exec("CREATE TABLE meter_session (id TEXT PRIMARY KEY, model TEXT NOT NULL, actor TEXT, started INTEGER NOT NULL, ended INTEGER, status TEXT NOT NULL) STRICT;"+
+      "CREATE TABLE meter_response (session TEXT NOT NULL REFERENCES meter_session(id), response TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL, ts INTEGER NOT NULL, usage TEXT, nanos INTEGER, PRIMARY KEY(session,response)) STRICT;");
+    old.prepare("INSERT INTO meter_session VALUES (?,?,NULL,?,?,'provider-ended')").run('existing',model,now-1000,now-1);
+    old.prepare("INSERT INTO meter_response VALUES ('existing','old-receipt',?,'completed',?,NULL,NULL)").run(model,now-2);
+  }finally{old.close();}
+  fs.chmodSync(file,0o600);
+  const store=openRealtimeMeterStore(dir);
+  try{
+    assert.equal((await store.snapshot({from:now-1000,through:now})).responses[0].response,'old-receipt');
+    await store.begin({session:'benchmark',model,actor:'fixture-pseudonym',feature:'isolated-benchmark-voice',at:now-500});
+    await store.record({session:'benchmark',response:'r1',model,status:'completed',usage},now-1);
+    assert.throws(()=>store.begin({session:'bad',model,feature:'user-supplied',at:now}),/Invalid voice metering scope/);
+    const r=createOwnerVoiceReport({store,ownerToken:'a'.repeat(40),now:()=>now});
+    const o=await r.report({from:'2026-12-07',through:'2026-12-07'});
+    assert.equal(o.total.responses,2);
+    assert.equal(o.total.unknownCosts,1);
+    assert.deepEqual(new Set(o.dimensions.feature.map(r=>r.id)),new Set(['realtime-response','isolated-benchmark-voice']));
+    assert.deepEqual(new Set(o.dimensions.customer.map(r=>r.id)),new Set(['unattributed','benchmark-operator']));
+  }finally{await store.close();}
+});

@@ -19,8 +19,8 @@ function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGo
   const expected=hash(secret);
   const policy={globalDaily:cap,globalMonthly:cap,userDaily:cap,userMonthly:cap,stagingLifetime:cap,stagingAdmissions:12};
   const scoped={
-    reference:create({store,provider,policy,model:choices.reference,rateCardAccepted:true}),
-    candidate:create({store,provider,policy,model:choices.candidate,rateCardAccepted:true})
+    reference:create({store,provider,policy,model:choices.reference,usageFeature:'isolated-benchmark-voice',rateCardAccepted:true}),
+    candidate:create({store,provider,policy,model:choices.candidate,usageFeature:'isolated-benchmark-voice',rateCardAccepted:true})
   };
   let active=null,pauseRequested=false;
   function authorized(header){

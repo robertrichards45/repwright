@@ -1,8 +1,9 @@
 'use strict';
 // Owner-side projection only. No HTTP route or identity resolver is provided here.
 const safe=/^[A-Za-z0-9_.:-]{1,160}$/;
-function summarizeReceipts(rows,owners){
-  if(!Array.isArray(rows)||rows.length>100000||!(owners instanceof Map))throw Error('Bounded trusted records required.');
+const scopes=new Set(['realtime-response','isolated-benchmark-voice','unattributed-feature']);
+function summarizeReceipts(rows,owners,features){
+  if(!Array.isArray(rows)||rows.length>100000||!(owners instanceof Map)||(features!==undefined&&!(features instanceof Map)))throw Error('Bounded trusted records required.');
   const groups={model:new Map(),feature:new Map(),customer:new Map(),session:new Map()},seen=new Map();
   const blank=()=>({responses:0,unknownCosts:0,estimatedNanos:0});
   const total=blank();
@@ -18,9 +19,11 @@ function summarizeReceipts(rows,owners){
   for(const row of rows){
     if(row?.version!==1||![row.session,row.response,row.model].every(x=>typeof x==='string'&&safe.test(x))||
        !(row.estimatedNanos===null||Number.isSafeInteger(row.estimatedNanos)&&row.estimatedNanos>=0))throw Error('Invalid trusted receipt.');
-    const feature='realtime-response',customer=owners.get(row.session)??'unattributed';
+    const feature=features?(features.get(row.session)??'unattributed-feature'):'realtime-response';
+    if(!scopes.has(feature))throw Error('Invalid trusted voice feature.');
+    const customer=feature==='isolated-benchmark-voice'?'benchmark-operator':(owners.get(row.session)??'unattributed');
     if(typeof customer!=='string'||!safe.test(customer))throw Error('Invalid pseudonymous customer scope.');
-    const key=JSON.stringify([row.session,row.response]),entry=JSON.stringify([row.model,customer,row.estimatedNanos]);
+    const key=JSON.stringify([row.session,row.response]),entry=JSON.stringify([row.model,feature,customer,row.estimatedNanos]);
     if(seen.has(key)){
       if(seen.get(key)!==entry)throw Error('Conflicting receipt metadata.');
       continue;

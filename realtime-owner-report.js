@@ -25,9 +25,10 @@ function createOwnerVoiceReport({store,ownerToken,appPasscode,readHttpCosts,read
       return {ok:false};
     const snapshot=await store.snapshot({from:a,through:Math.min(today,b+day-1),maxRows:5000});
     const actors=new Map(snapshot.sessions.map(s=>[s.id,s.actor]));
+    const features=new Map(snapshot.sessions.map(s=>[s.id,s.feature]));
     const results=summarizeReceipts(snapshot.responses.map(r=>({
       version:1,session:r.session,response:r.response,model:r.model,estimatedNanos:r.nanos
-    })),actors);
+    })),actors,features);
     const sessions={observing:0,providerEnded:0,unconfirmed:0,failed:0};
     const byId=new Set();
     for(const s of snapshot.sessions){
