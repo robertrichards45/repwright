@@ -5020,7 +5020,7 @@ function liveCoach(previewOnly = false) {
     commandTurn:commandEnabled ? releaseGuidance.command : undefined,
     pendingCommand:commandEnabled ? releaseGuidance.pending : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
-      observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback} : undefined,
+      observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback,notice:releaseGuidance.notice} : undefined,
     onDeviceCheckIn:canDictate,native,
     onSelection:(style,voice) => { S.voiceStyle = style; S.voiceEngine = voice; void saveState(); },
   });

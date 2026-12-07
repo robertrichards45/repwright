@@ -81,7 +81,7 @@ window.RWLiveCoach = (() => {
     const feedbackSpeak = feedbackCard && dialog.querySelector("#liveCoachFeedbackSpeak");
     const feedbackStop = feedbackCard && dialog.querySelector("#liveCoachFeedbackStop");
     const feedbackSkip = feedbackCard && dialog.querySelector("#liveCoachFeedbackSkip");
-    let shownFeedback = null, readingFeedback = null, attemptedFeedback;
+    let shownFeedback = null, readingFeedback = null, attemptedFeedback, shownNotice = "";
     let locallyMuted = false;
     if(previewOnly){styleSelect.value=savedStyle;voiceSelect.value=savedVoice;}
     const selection = () => {
@@ -112,6 +112,9 @@ window.RWLiveCoach = (() => {
         status.textContent = "Feedback mic off.";
       }
       const busy = !!(call || speech);
+      const notice = feedback?.notice?.() || "";
+      if (notice && notice !== shownNotice && !busy) status.textContent = notice;
+      shownNotice = notice;
       start.hidden = previewOnly || !!call;
       turn.hidden = previewOnly || !onDeviceCheckIn || locallyMuted || !!call;
       turn.disabled = !!speech;
