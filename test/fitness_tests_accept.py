@@ -1,5 +1,6 @@
 """Offline custom test rules, versioned result history and safe storage."""
 import asyncio,os,json
+from datetime import datetime, timezone
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 async def main():
@@ -18,6 +19,26 @@ async def main():
         for item in await source_list.get_by_role("link").all():
             assert await item.get_attribute("rel")=="noopener noreferrer"
         assert await page.evaluate("()=>RWDB.get('kv','fitnessTests')") is None
+        # Fix the wall-clock date for the reviewed-source window. Keep timers running normally.
+        await page.clock.set_fixed_time(datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc))
+        await page.reload()
+        await source_list.locator("summary").click()
+        await source_list.get_by_role("button",name="Use female-category practice template").click()
+        await expect(g.get_by_role("status")).to_contain_text("Practice draft only")
+        await expect(g.locator("#ftName")).to_have_value("Coast Guard recruiting practice (female category)")
+        await expect(g.locator('[data-ft-row="0"][data-ft-key="minimum"]')).to_have_value("15")
+        await expect(g.locator('[data-ft-row="1"][data-ft-key="minimum"]')).to_have_value("69")
+        await expect(g.locator('[data-ft-row="2"][data-ft-key="minimum"]')).to_have_value("905")
+        await g.get_by_role("button",name="Save confirmed rules").click()
+        await expect(g.get_by_role("alert")).to_contain_text("Confirm")
+        assert await page.evaluate("()=>RWDB.get('kv','fitnessTests')") is None
+        await g.get_by_role("button",name="Cancel",exact=True).click()
+        await page.clock.set_fixed_time(datetime(2027, 3, 8, 15, 0, tzinfo=timezone.utc))
+        await page.reload()
+        await source_list.locator("summary").click()
+        await expect(source_list).to_contain_text("unavailable until the source is reviewed again")
+        await expect(source_list.get_by_role("button",name="Use female-category practice template")).to_have_count(0)
+        await page.clock.set_fixed_time(datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc))
         await g.get_by_role("button",name="Create custom test").click()
         await g.locator("#ftName").fill("Custom fitness example")
         async def event(i,label,protocol,unit,direction,minimum):
