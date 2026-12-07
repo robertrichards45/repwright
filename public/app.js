@@ -57,7 +57,7 @@ let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_P
 let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [];
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 const saveState = (strict = false) => {
-  const write = RWDB.put("kv", "state", S);
+  const write = RWDB.putStatePreservingBody(S);
   return strict === true ? write : write.catch(warnSave);
 };
 const saveProgram = (p, strict = false) => {
@@ -98,7 +98,7 @@ async function load() {
       if (v !== s.volumeLb) { s.volumeLb = v; changed = true; await RWDB.put("sessions", s.id, s); }
     }
     S.volumeBasisVersion = 1;
-    if (st) await RWDB.put("kv", "state", {...(await RWDB.get("kv", "state")), volumeBasisVersion:1});
+    if (st) await RWDB.putStatePreservingBody({...(await RWDB.get("kv", "state")), volumeBasisVersion:1});
   }
 }
 async function checkServer() {
@@ -194,7 +194,7 @@ async function activateProgram(id, startDate = null) {
     startDate:startDate || (sameProgram ? S.startDate : programDates[id]) || ymd(mondayOf(new Date())),
     pause:sameProgram ? S.pause : programPauses[id] || null,
   };
-  await RWDB.put("kv", "state", {...S, ...changes});
+  await RWDB.putStatePreservingBody({...S, ...changes});
   Object.assign(S, changes);
   if (!sameProgram) { planWeek = null; editBuf = null; }
 }
@@ -457,14 +457,16 @@ const routeArg = () => decodeURIComponent((location.hash || "").split("/").slice
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); }
 let lastRoute = null;
 function render() {
-  const r = route(); const tabMap = {pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
+  const r = route(); const tabMap = {body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
   $("#netDot").hidden = SERVER.online;
   const v = VIEWS[r] || VIEWS.today;
+  const bodyDraft = r === "body" && lastRoute === "body" && !bodyClearDraftOnRender ? RWBody.captureDraft(document) : null;
   $("#view").innerHTML = v();
   if (v.after) v.after();
+  if (bodyDraft) RWBody.restoreDraft(document,bodyDraft);
   fpHeaderWatch();
   if (r !== lastRoute) { window.scrollTo(0, 0); lastRoute = r; }
 }
@@ -2730,7 +2732,7 @@ VIEWS.profile.after = () => {
   form.onsubmit = async event => {
     event.preventDefault();
     const profile = profileFromForm(new FormData(form),S.settings.units === "kg",S.profile);
-    try { await RWDB.put("kv", "state", {...S,profile}); }
+    try { await RWDB.putStatePreservingBody({...S,profile},{profileWeightEdited:profile.weightLb !== S.profile.weightLb}); }
     catch (error) { warnSave(error); return; }
     S.profile = profile;
     toast("Fitness profile saved");
@@ -2966,15 +2968,15 @@ VIEWS.settings.after = () => {
           backup.sessions.some(s => typeof s?.id !== "string" || !Number.isFinite(s.start) || !Array.isArray(s.exercises))) {
         throw new Error("This file isn’t a supported BeyondRep backup.");
       }
-      const dialog = sheet(`<h3>Restore backup</h3><p>${backup.programs.length} plans and ${backup.sessions.length} workouts in this backup. Existing records with the same ID stay on this device.</p>
+      const dialog = sheet(`<h3>Restore backup</h3><p>${backup.programs.length} plans and ${backup.sessions.length} workouts in this backup. Existing records with the same ID stay on this device. Body measurements are merged by date and field; existing conflicting measurements stay on this device.</p>
         <label class="switch"><input type="checkbox" id="restorePreferences"> Restore preferences and choose the backup’s active plan</label>
         <div class="row"><button class="btn pri" id="restoreConfirm">Restore</button><button class="btn" data-act="close">Cancel</button></div>`);
       const confirm = dialog.querySelector("#restoreConfirm");
       confirm.onclick = async () => {
         confirm.disabled = true;
         try {
-          await restoreBackup(backup, dialog.querySelector("#restorePreferences").checked);
-          closeSheet(); render(); toast("Backup restored.");
+          const bodyResult = await restoreBackup(backup, dialog.querySelector("#restorePreferences").checked);
+          closeSheet(); render(); toast("Backup restored." + (bodyResult.conflicts ? " Kept "+bodyResult.conflicts+" conflicting measurement fields from this device." : ""));
         } catch (error) { warnSave(error); if (confirm.isConnected) confirm.disabled = false; }
       };
     } catch (error) { toast(error.message); }
@@ -3005,7 +3007,8 @@ async function restoreBackup(d, preferences) {
     next.startDate = S.startDate;
     next.pause = S.pause;
   }
-  await RWDB.putBackup({programs, sessions, meals, kv:[["state",next]]});
+  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next]]}, body=>RWBody.mergeBackup(body??S.body,d.state?.body));
+  next.body = bodyResult.records;
   Object.assign(S,next);
   for (const [id,program] of programs) PROGS[id] = program;
   for (const exercise of S.customEx) registerEx(exercise);
@@ -3013,6 +3016,7 @@ async function restoreBackup(d, preferences) {
   SESS.sort((a,b) => b.start - a.start);
   for (const [date,items] of meals) FOOD[date] = items;
   planWeek = null;
+  return bodyResult;
 }
 VIEWS.about = () => `<div class="stack"><h1>This release</h1>
   <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV/JSON/Strong export</li><li>Strong CSV & share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
@@ -3020,7 +3024,7 @@ VIEWS.about = () => `<div class="stack"><h1>This release</h1>
   <div class="card"><h3>AI features</h3><ul class="small"><li>Optional coaching, plan generation, session adjustments, meal estimates and visual progress comparisons</li></ul></div>
   <div class="card"><h3>Not yet available</h3><ul class="small"><li>Cross-device sync and accounts</li><li>Apple Health, watch controls, and live sync with Strong, Lose It! or Alice</li><li>Exercise demo videos and camera coaching for additional movements</li></ul></div></div>`;
 // Existing Body screen adapter; shared measurement state only.
-let bodySavePending = false;
+let bodySavePending = false, bodyClearDraftOnRender = false;
 async function commitBodyChange(previous,next,options={}) {
   if (bodySavePending) return false;
   bodySavePending = true;
@@ -3030,7 +3034,7 @@ async function commitBodyChange(previous,next,options={}) {
     S.body = next;
     if (options.settings) Object.assign(S.settings,options.settings);
     if (result.weightChanged) S.profile.weightLb = result.weight;
-    if (route() === "body") render();
+    if (route() === "body") { bodyClearDraftOnRender = options.clearDraft === true; try { render(); } finally { bodyClearDraftOnRender = false; } }
     return true;
   } catch (error) { warnSave(error); return false; }
   finally { bodySavePending = false; }
@@ -3043,7 +3047,7 @@ async function saveBodyForm() {
     next = RWBody.mergeDay(S.body,form.date,form.entries,ymd());
   } catch (error) { toast(error.message); return; }
   const previous = S.body;
-  const options = {settings:{bodyWeightUnit:form.weightUnit,bodyLengthUnit:form.lengthUnit}};
+  const options = {clearDraft:true,settings:{bodyWeightUnit:form.weightUnit,bodyLengthUnit:form.lengthUnit}};
   const previousWeight = S.profile.weightLb;
   if (form.date === ymd() && form.entries.weight) options.weight = next.find(r=>r.date===form.date).weight;
   if (await commitBodyChange(previous,next,options)) {
@@ -3065,8 +3069,8 @@ VIEWS.body.after = () => {
     const unit = RWBody.displayUnit(key,S.settings), t = RWBody.trend(S.body,key,unit);
     // Only draw a connected trend when all included readings use the same reported method.
     const method = t.latest?.method;
-    const points = method && method !== "unspecified" ? t.points.filter(p=>p.method===method) : [];
-    lineChart($("#bodyChart_"+key),points.map(p=>[parseYmd(p.date).getTime(),p.value]),{yLabel:RWBody.fields[key][0]+" ("+unit+")"});
+    const points = method && method !== "unspecified" ? t.points.filter(p=>p.method===method) : t.points.filter(p=>p.method==="unspecified");
+    lineChart($("#bodyChart_"+key),points.map(p=>[parseYmd(p.date).getTime(),p.value]),{yLabel:RWBody.fields[key][0]+" ("+unit+")"+(method==="unspecified"?" reported; method unknown":"")});
   }
 };
 

@@ -7,7 +7,10 @@ CHROMIUM=os.environ.get("REPWRIGHT_CHROMIUM")
 async def state(page):
     return await page.evaluate("async () => await RWDB.get('kv','state')")
 async def save(page):
-    await page.get_by_role("button",name="Save measurements",exact=True).click()
+    button=page.get_by_role("button",name="Save measurements",exact=True)
+    old=await button.element_handle()
+    await button.click()
+    await old.wait_for_element_state("hidden")
     await expect(page.locator(".toast")).to_contain_text("Measurements saved")
 async def main():
     async with async_playwright() as p:
@@ -56,6 +59,9 @@ async def main():
         await page.get_by_role("button",name="Save measurements",exact=True).click()
         await expect(page.locator(".toast")).to_contain_text("another tab")
         assert (await state(page))["body"][0]["neck"]==16 and "waist" not in (await state(page))["body"][0]
+        # An unrelated settings save from a stale tab must not erase the newer reading.
+        await page.evaluate("""async () => {const s=await RWDB.get("kv","state");s.body=s.body.map(r=>{const copy={...r};delete copy.neck;return copy;});s.settings={...s.settings,restDefault:90};await RWDB.putStatePreservingBody(s)}""")
+        assert (await state(page))["body"][0]["neck"]==16
         await other.close(); await page.reload(); await expect(page.locator("#bodyDate")).to_be_visible()
         await page.get_by_role("button",name="Delete measurements for "+today).click()
         await expect(page.locator(".toast")).to_contain_text("deleted")
@@ -81,10 +87,14 @@ async def main():
         restored=await fresh.new_page();restored.on("pageerror",lambda e:errors.append(str(e)))
         await restored.goto(BASE+"/#settings")
         await restored.locator("#restore").set_input_files(path)
-        await restored.locator("#restorePreferences").check()
         await restored.locator("#restoreConfirm").click()
         await expect(restored.locator(".toast")).to_contain_text("Backup restored")
         assert (await state(restored))["body"]==backup["state"]["body"]
+        # Restoring again with a conflicting local weight keeps the local measurement.
+        await restored.goto(BASE+"/#body");await restored.locator("#b_weight").fill("206");await restored.locator("#bodyWeightMethod").select_option("scale");await save(restored)
+        await restored.goto(BASE+"/#settings");await restored.locator("#restore").set_input_files(path);await restored.locator("#restoreConfirm").click()
+        await expect(restored.locator(".toast")).to_contain_text("conflicting measurement fields")
+        assert (await state(restored))["body"][0]["weight"]==206
         assert not errors,errors
         await browser.close()
     print("PASS real app: Body UI, partial saves, units, trend math, failed write, cross-tab conflict, undo, offline, backup roundtrip")
