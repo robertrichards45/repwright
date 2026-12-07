@@ -85,8 +85,23 @@ async def main():
         await page.goto(BASE+"/#settings")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await page.goto(BASE+"/#coach")
-        await ask("What's today's workout, and should I change it if my knee hurts?", "Fixture personalized schedule advice.", local=False)
+        # Old saves marked only the assistant. Both turns must remain on this device.
+        await page.evaluate("""async()=>{
+          const before=await RWDB.get('kv','chat')||[];
+          before.push({role:'user',content:'Legacy local-only question'}, {role:'assistant',content:'Legacy local-only reply',local:true});
+          await RWDB.put('kv','chat',before);
+        }""")
+        await page.reload()
+        cloud_question="What's today's workout, and should I change it if my knee hurts?"
+        await ask(cloud_question, "Fixture personalized schedule advice.", local=False)
+        assert sent[0]["messages"]==[{"role":"user","content":cloud_question}]
+        assert any(turn["content"]=="Legacy local-only reply" for turn in await page.evaluate("()=>RWDB.get('kv','chat')"))
+
         await ask("Machine distance so far", "There isn’t an active workout")
+        followup="Can you explain that training advice in plain language?"
+        await ask(followup, "Fixture personalized schedule advice.", local=False)
+        assert len(sent)==2 and all(req["task"]=="coach" for req in sent) and not errors
+        assert sent[1]["messages"]==[{"role":"user","content":cloud_question},{"role":"assistant","content":"Fixture personalized schedule advice."},{"role":"user","content":followup}]
         await page.evaluate("""async()=>{
           await RWDB.put('kv','active',{id:'counter',name:'Bike workout',start:Date.now(),swaps:[],exercises:[
             {exId:'spin-bike-intervals',uid:'m1',name:'Spin bike',kind:'cardio',distanceMode:'cumulative',distanceUnit:'mi',odometerStart:'0.1 mi',
@@ -118,7 +133,7 @@ async def main():
         }""")
         await page.reload()
         await ask("Machine distance so far", "There’s more than one cardio exercise")
-        assert len(sent)==1 and sent[0]["task"]=="coach" and not errors
+        assert len(sent)==2 and all(req["task"]=="coach" for req in sent) and not errors
         await browser.close()
     print("PASS Chromium: exact local machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
 

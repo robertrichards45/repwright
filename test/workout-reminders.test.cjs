@@ -38,3 +38,46 @@ test('program mode uses the logical local date, with validation for malformed se
   const night={settings:R.normalize({...R.defaults,enabled:true,mode:'custom',days:[6],start:'22:00',end:'04:00'}),action:null};
   assert.equal(R.decide(night,new Date('2026-03-08T07:05:00Z')).scheduled,'2026-03-07');
 });
+
+test('a true calendar-date rotation skips rest, pre-anchor dates and explicit rest overrides',()=>{
+  const state=selected({mode:'rotation',rotation:{anchor:'2026-12-07',pattern:'TRAIN, Rest, Train, Rest, Rest'}});
+  assert.equal(state.settings.rotation.pattern,'train, rest, train, rest, rest');
+  for(const [day,hour,date] of [[6,23,null],[7,23,'2026-12-07'],[8,1,'2026-12-07'],[8,23,null],[9,23,'2026-12-09'],[11,23,null],[12,23,'2026-12-12']]) {
+    assert.equal(R.decide(state,at(2026,12,day,hour))?.scheduled??null,date);
+  }
+  assert.equal(R.decide(state,at(2026,12,9,23),{isRest:()=>true}),null);
+  assert.equal(R.decide(state,at(2026,12,9,23),{paused:true}),null);
+  assert.equal(R.decide(state,at(2026,12,9,23),{starts:[at(2026,12,9,14).getTime()]}),null);
+  for(const pattern of ['train','train, train','train,,rest','train, off', 'rest, '.repeat(43)+'train'])
+    assert.throws(()=>selected({mode:'rotation',rotation:{anchor:'2026-12-07',pattern}}),/train and rest|short rotation/);
+  for(const anchor of ['2026-02-29','2026-04-31','2026-13-01','bad'])
+    assert.throws(()=>selected({mode:'rotation',rotation:{anchor,pattern:'train, rest'}}),/calendar date/);
+  assert.equal(selected({mode:'rotation',rotation:{anchor:'2028-02-29',pattern:'train, rest'}}).settings.rotation.anchor,'2028-02-29');
+});
+test('a rotation keeps its calendar offset after a DST clock change and respects quiet hours',()=>{
+  const prior=process.env.TZ;
+  process.env.TZ='America/New_York';
+  try{
+    const state=selected({mode:'rotation',rotation:{anchor:'2026-03-07',pattern:'train, rest, train, rest'},
+      start:'22:00',end:'04:00',quietFrom:'23:30',quietUntil:'00:30'});
+    assert.equal(R.decide(state,new Date('2026-03-08T07:05:00Z')).scheduled,'2026-03-07');
+    assert.equal(R.decide(state,new Date('2026-03-09T03:00:00Z')),null);
+    assert.equal(R.decide(state,new Date('2026-03-10T03:00:00Z')).scheduled,'2026-03-09');
+    assert.equal(R.decide(state,new Date('2026-03-10T03:59:00Z')),null);
+  }finally{
+    if(prior===undefined) delete process.env.TZ;else process.env.TZ=prior;
+  }
+});
+
+test('a reminder-only pause is inclusive for overnight windows and then naturally expires',()=>{
+  const state=selected({mode:'rotation',rotation:{anchor:'2026-12-07',pattern:'train, rest'},pauseThrough:'2026-12-09'});
+  assert.equal(R.decide(state,at(2026,12,9,23)),null);
+  assert.equal(R.decide(state,at(2026,12,10,1)),null);
+  assert.equal(R.decide(state,at(2026,12,10,23)),null); // Rotation rest day.
+  assert.equal(R.decide(state,at(2026,12,11,23)).scheduled,'2026-12-11');
+  const base=selected({pauseThrough:'2026-12-07'});
+  assert.equal(R.decide(base,at(2026,12,8,1)),null);
+  assert.equal(R.decide(base,at(2026,12,14,23)).scheduled,'2026-12-14');
+  assert.throws(()=>selected({pauseThrough:'2026-02-30'}),/pause-through date/);
+  assert.ok(!Object.hasOwn(R.normalize(R.defaults),'pauseThrough'));
+});
