@@ -3531,6 +3531,39 @@ async function refreshHealth() {
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
 let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="";
+let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="";
+function deviceTimerCheckMarkup(){
+  return `<div class="stack"><h4>Local timer check</h4>
+    <p class="small mute">Try a 10-second timer without starting a workout or using AI. This check has no sound or notification.</p>
+    <div class="row wrap"><button class="btn sm" data-act="startDeviceTimerCheck" ${deviceTimerEnd?"disabled":""}>Start 10-second timer check</button>
+    <button class="btn sm" data-act="cancelDeviceTimerCheck" ${deviceTimerEnd?"":"disabled"}>Cancel timer check</button></div>
+    <p id="deviceTimerCount" aria-hidden="true" class="num">${deviceTimerEnd?esc(runClock(Math.max(0,Math.ceil((deviceTimerEnd-Date.now())/1000)))):""}</p>
+    <p id="deviceTimerStatus" role="status" class="small">${esc(deviceTimerMessage)}</p></div>`;
+}
+function drawDeviceTimerCheck(){
+  const count=$("#deviceTimerCount"),status=$("#deviceTimerStatus"),start=$('[data-act="startDeviceTimerCheck"]'),cancel=$('[data-act="cancelDeviceTimerCheck"]');
+  if(count)count.textContent=deviceTimerEnd?runClock(Math.max(0,Math.ceil((deviceTimerEnd-Date.now())/1000))):"";
+  if(status&&status.textContent!==deviceTimerMessage)status.textContent=deviceTimerMessage;
+  if(start)start.disabled=!!deviceTimerEnd;
+  if(cancel)cancel.disabled=!deviceTimerEnd;
+}
+function stopDeviceTimerCheck(message=""){
+  if(deviceTimerHandle!==null)clearInterval(deviceTimerHandle);
+  deviceTimerHandle=null;deviceTimerEnd=0;deviceTimerMessage=message;drawDeviceTimerCheck();
+}
+function tickDeviceTimerCheck(){
+  if(route()!=="help"){stopDeviceTimerCheck();return;}
+  if(deviceTimerEnd&&Date.now()>=deviceTimerEnd){stopDeviceTimerCheck("Timer check finished. No workout was started.");return;}
+  drawDeviceTimerCheck();
+}
+function startDeviceTimerCheck(){
+  if(route()!=="help"||document.hidden||deviceTimerEnd)return;
+  deviceTimerEnd=Date.now()+10000;deviceTimerMessage="Timer check running for 10 seconds.";
+  deviceTimerHandle=setInterval(tickDeviceTimerCheck,200);tickDeviceTimerCheck();
+}
+window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceTimerCheck();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&deviceTimerEnd)tickDeviceTimerCheck();});
+
 function deviceVoiceCard(){
   const nativeBridge=!!window.RW_NATIVE?.guidedCoach;
   const enabled=nativeBridge&&!S.settings.coachMicMuted&&!ACTIVE;
@@ -3542,6 +3575,7 @@ function deviceVoiceCard(){
     <p class="small mute">${esc(description)}</p>${enabled?`<button class="btn sm" data-act="deviceMicCheck" ${deviceMicCheck?'disabled':''}>Test microphone</button>`:""}
     <p id="deviceMicStatus" role="status" class="small">${esc(deviceMicStatus)}</p>
     <button class="btn sm" data-act="deviceToneCheck">Play a short audio test</button><p id="deviceToneStatus" role="status" class="small"></p>
+    ${deviceTimerCheckMarkup()}
     <a class="btn sm" href="#settings/coach">Coach settings</a></section>`;
 }
 function stopDeviceMicCheck(message=""){
@@ -6008,6 +6042,8 @@ document.addEventListener("click", async e => {
     case "moveTomorrow": openMoveToday(); break;
     case "restToday": await changeToday("rest"); break;
     case "undoToday": await undoTodaySchedule(); break;
+    case "startDeviceTimerCheck": startDeviceTimerCheck(); break;
+    case "cancelDeviceTimerCheck": stopDeviceTimerCheck("Timer check cancelled."); break;
     case "reportProblem": openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
     case "reportRetry": await sendReport(b.dataset.id, true); render(); break;
     case "reportShare": shareReport(b.dataset.id); break;

@@ -3,12 +3,14 @@
 Personal strength-training app: offline workout logger, your imported program, progress reviews, exercise library, plate/warm-up calculator, and an on-device camera coach for bodyweight squats.
 
 ## Install on your iPhone (same way as Alice)
-1. Every push to `main` builds an unsigned `BeyondRep.ipa` on GitHub's Mac runners (Actions → "BeyondRep iPhone IPA").
-2. Open the successful run, download the `BeyondRep-iPhone-IPA` artifact, and unzip it. On Robert's PC the IPA goes in `C:\Users\rober\OneDrive\Desktop\App Builds\Installers`.
+1. A push to `main` that changes `mobile/**` builds the unsigned `BeyondRep.ipa`. For a manual build, open GitHub Actions → **BeyondRep iPhone IPA** → **Run workflow**. Web-only changes do not start an IPA build.
+2. Open the successful run, download the `BeyondRep-iPhone-IPA` artifact, and unzip it.
 3. On your PC, open **Sideloadly**, plug in your iPhone, drag in `BeyondRep.ipa`, sign in with your Apple ID, **Start**.
 4. On the iPhone: Settings → General → VPN & Device Management → trust your Apple ID. Free Apple IDs need a re-sign every 7 days.
 
-The iPhone app wraps the web app and adds rest notifications on the lock screen, haptics, keep-screen-awake during workouts, and the share sheet for exports. You can also use the web app directly: open the Railway link in Safari → Share → Add to Home Screen.
+The iPhone app wraps the web app and adds rest notifications on the lock screen, haptics, keep-screen-awake during workouts, and the share sheet for exports. An installed wrapper loads the deployed Railway app. For a web-only update, reopen it; if it still looks old, use **Settings → Reload app update** when online. You can also open the Railway link in Safari → Share → Add to Home Screen.
+
+For a no-AI check, open **More → Help & status → Device voice check**. Play the test tone first on the speaker and then on your headphones. The separate 10-second check shows whether the timer reaches zero; it does not start a workout or play a background alert. Test microphone is available only in a supported installed wrapper. These checks do not certify lock-screen, AirPods, or Watch behavior.
 
 ## Run it on your Windows PC
 1. Install Node.js 18 or newer (nodejs.org).
