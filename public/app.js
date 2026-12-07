@@ -52,7 +52,7 @@ const guideOf = x => RW.GUIDES[x.n] || null;
 const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.p === "core" && /plank|hold|carry/i.test(x.n)) ? "time" : "strength";
 
 /* ================= state ================= */
-const SETTINGS0 = {units:"lb", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {units:"lb", cardioDistanceDefault:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
 const RELEASE_NOTES=Object.freeze({
   id:"workout-tools-2026-12-07",
@@ -808,11 +808,20 @@ function strengthVolumeLb(exercises) {
   }
   return Math.round(vol);
 }
+const CARDIO_DISTANCE_UNITS=Object.freeze([["","Choose each time"],["mi","Miles"],["km","Kilometers"],["m","Meters"],["yd","Yards"]]);
+const CARDIO_MACHINE_GEAR=new Set(["tm","el","bk","rw","ab","sk","st"]);
+function newMachineDistanceUnit(exercise,unit){
+  return CARDIO_MACHINE_GEAR.has(exercise?.e)&&CARDIO_DISTANCE_UNITS.some(([value])=>value===unit)?unit:"";
+}
 function makeExercise(item) {
   const x = exOf(item.exId || item.ex); const k = item.kind === "cardio" ? "cardio" : kindOf(x);
   const n = typeof item.sets === "number" ? item.sets : 3;
   const out = {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || ""}, planned:item.exId || x.id, loadBasis:k === "strength" ? loadBasisFor(x) || undefined : undefined,
     sets:Array.from({length:Math.max(1, n)}, () => ({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}))};
+  if(k==="cardio"){
+    const unit=newMachineDistanceUnit(x,S.settings.cardioDistanceDefault);
+    if(unit)out.distanceUnit=unit;
+  }
   if (k === "strength") { const m = setModesFor(x); if (m.timed) out.timed = true; if (m.assisted) out.assisted = true; if (m.sides) { out.sides = true; applySides(out, true); } }
   return out;
 }
@@ -3177,6 +3186,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
   <div class="card stack"><h3>Units & equipment</h3><div class="grid2"><label class="f">Display units<select data-setv="units"><option ${st.units === "lb" ? "selected" : ""}>lb</option><option ${st.units === "kg" ? "selected" : ""}>kg</option></select></label><label class="f">Bar weight (lb)<input type="text" inputmode="decimal" data-setv="bar" value="${st.bar}"></label><label class="f">Default rest (s)<input type="text" inputmode="numeric" data-setv="restDefault" value="${st.restDefault}"></label></div>
   <p class="small mute" style="margin:0">Changing units only changes how weights are shown — every set keeps the unit it was logged in.</p>
+  <label class="f">Default cardio machine distance unit<select id="cardioDistanceDefault">${CARDIO_DISTANCE_UNITS.map(([value,label])=>`<option value="${value}" ${value===(st.cardioDistanceDefault||"")?"selected":""}>${label}</option>`).join("")}</select></label>
+  <p class="small mute">Applies only to newly added machine cardio. Match the machine display before logging. This doesn't convert or relabel old workouts, outdoor GPS, or imports.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
@@ -3211,6 +3222,12 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => {
+  $("#cardioDistanceDefault").onchange=async e=>{
+    const value=e.target.value;
+    if(!CARDIO_DISTANCE_UNITS.some(([unit])=>unit===value))return;
+    S.settings.cardioDistanceDefault=value;
+    try{await saveState();}catch(error){warnSave(error);}
+  };
   if (routeArg() === "coach") $("#coachSettingsHeading").focus();
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
   $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };

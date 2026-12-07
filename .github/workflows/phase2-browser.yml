@@ -46,6 +46,7 @@ jobs:
           python test/nutrition_review_accept.py
           python test/muscle_meal_planner_accept.py
           python test/workout_phases_accept.py
+          python test/cardio_distance_default_accept.py
           python test/guided_workout_phases_accept.py
           python test/device_readiness_accept.py
           python test/one_tap_coach_accept.py
