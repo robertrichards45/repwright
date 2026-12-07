@@ -5258,6 +5258,20 @@ function coachLocalReference(question) {
 function coachLocalSchedule(question) {
   if (question.length > 100) return null;
   const q = question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
+  if (/^(?:workout reminder status|are (?:my )?workout reminders (?:on|enabled)|what time are (?:my )?workout reminders)$/.test(q)) {
+    let setting;
+    try { setting=window.RWWorkoutReminders?.normalize(workoutReminders?.settings); } catch {}
+    if(!setting?.enabled) return "Workout reminders are off on this device. To turn them on, open Settings and look for Workout reminders.";
+    const delivery="Reminders appear on Today only. They don't send phone notifications.";
+    if(S.pause) return "Workout reminders are on, but your program is paused. "+delivery;
+    if(setting.pauseThrough&&setting.pauseThrough>=ymd(window.RWWorkoutReminders.scheduleDate(setting,new Date()))) {
+      const end=new Date(setting.pauseThrough+"T12:00:00").toLocaleDateString(undefined,{month:"long",day:"numeric",year:"numeric"});
+      return "Workout reminders are on, but reminder windows that start through "+end+" are paused. "+delivery;
+    }
+    const schedule=setting.mode==="rotation"?"your repeating rotation":setting.mode==="custom"?"your selected weekdays":"your planned workout days";
+    const time=setting.start+" to "+setting.end+" local time"+(setting.start>setting.end?", with the cutoff the next morning":"");
+    return "Workout reminders are on for "+schedule+", "+time+". "+delivery;
+  }
   if (/^how many workouts (?:have i logged|did i log) (?:today|this week)$/.test(q)) {
     const today = new Date();
     const from = q.endsWith("today") ? new Date(today.getFullYear(),today.getMonth(),today.getDate()) : mondayOf(today);

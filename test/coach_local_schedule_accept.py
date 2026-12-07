@@ -26,6 +26,8 @@ async def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         await page.clock.set_fixed_time(datetime(2026,12,7,12,tzinfo=timezone.utc))
         await page.goto(BASE+"/#coach")
+        await page.evaluate("()=>navigator.serviceWorker.ready")
+        await page.reload()
         async def ask(question, answer, local=True):
             field = page.get_by_role("textbox", name="Message")
             await field.fill(question)
@@ -42,6 +44,29 @@ async def main():
         await offline(True)
         await ask("What's today's workout?", "There isn’t an active program on this device")
         await ask("How many workouts did I log today?", "0 workouts logged today")
+        await ask("Are my workout reminders on?", "Workout reminders are off on this device")
+        await page.evaluate("""async()=>{
+          const settings=RWWorkoutReminders.normalize({...RWWorkoutReminders.defaults,enabled:true,
+            mode:'rotation',start:'22:00',end:'02:00',rotation:{anchor:'2026-12-07',pattern:'train, rest'}});
+          await RWDB.put('kv','workoutReminders',{settings,action:null});
+        }""")
+        await page.reload()
+        reminders=lambda:page.evaluate("()=>RWDB.get('kv','workoutReminders')")
+        original_reminders=await reminders()
+        await ask("What time are my workout reminders?", "your repeating rotation, 22:00 to 02:00 local time, with the cutoff the next morning")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("They don't send phone notifications.")
+        assert await reminders()==original_reminders and sent==[]
+        await page.evaluate("""async()=>{
+          const current=await RWDB.get('kv','workoutReminders');
+          await RWDB.put('kv','workoutReminders',{...current,settings:{...current.settings,pauseThrough:'2026-12-12'}});
+        }""")
+        await page.reload()
+        await ask("Workout reminder status", "windows that start through December 12, 2026 are paused")
+        await page.clock.set_fixed_time(datetime(2026,12,13,1,15,tzinfo=timezone.utc))
+        await ask("Workout reminder status", "windows that start through December 12, 2026 are paused")
+        await page.clock.set_fixed_time(datetime(2026,12,7,12,tzinfo=timezone.utc))
+
+
         await offline(False)
         await page.evaluate("""async()=>{
           const base=RW.makeStarterProgram(),d=base.blocks[0].days.find(day=>day.items.length);

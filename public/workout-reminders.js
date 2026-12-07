@@ -41,13 +41,17 @@
     return {enabled,mode,days:[...new Set(days)].sort(),start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes,
       ...(pauseThrough?{pauseThrough}:{}),...(mode==='rotation'?{rotation:readRotation(value.rotation)}:{})};
   }
+  function scheduleDate(c,now){
+    const opened=new Date(now),end=minutes(c.end);
+    if(minutes(c.start)>end&&localMinutes(now)<end) opened.setDate(opened.getDate()-1);
+    return opened;
+  }
   function decide(state,now,{active=false,paused=false,isPlanned=()=>false,isRest=()=>false,starts=[]}={}){
     if(!(now instanceof Date)||!Number.isFinite(now.getTime())||active||paused||!state?.settings?.enabled)return null;
     let c;try{c=normalize(state.settings);}catch{return null;}
     const m=localMinutes(now),start=minutes(c.start),end=minutes(c.end),overnight=start>end;
     if(!within(m,start,end)||c.quietFrom&&within(m,minutes(c.quietFrom),minutes(c.quietUntil)))return null;
-    const d=new Date(now);
-    if(overnight&&m<end)d.setDate(d.getDate()-1);
+    const d=scheduleDate(c,now);
     const scheduled=key(d),today=key(now),action=state.action?.date===scheduled?state.action:null;
     const configuredDay=c.mode==='rotation'?rotatesOn(c.rotation,scheduled):c.mode==='program'?isPlanned(d):c.days.includes(d.getDay());
     if(!configuredDay||isRest(scheduled)||c.pauseThrough&&scheduled<=c.pauseThrough)return null;
@@ -65,6 +69,6 @@
     if(!skip&&!due.canSnooze)throw Error('The snooze limit has been reached for this window.');
     return {settings:state.settings,action:{date:due.scheduled,used:due.used+(skip?0:1),skipped:skip===true,until:skip?null:now.getTime()+due.snoozeMinutes*60000}};
   }
-  const api={defaults,normalize,decide,act};
+  const api={defaults,normalize,decide,act,scheduleDate};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutReminders=api;
 })(typeof window==='undefined'?globalThis:window);
