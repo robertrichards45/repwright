@@ -392,7 +392,9 @@ async def main():
         await expect(local.locator("#historyImageStatus")).to_contain_text("Check the extracted text",timeout=22000)
         text=local.get_by_label("Text read from the picture")
         await expect(text).to_have_value(re.compile("Workout: Evening Bench",re.I))
-        await expect(text).to_have_value(re.compile("135 lb x 8",re.I))
+        # On-device text reading can render "lb" as "Ib" depending on the system font; the person checks and edits
+        # the text below before anything is used, so accept either here.
+        await expect(text).to_have_value(re.compile("135 [lI]b x 8",re.I))
         before_history=await q.evaluate("()=>RWDB.all('sessions')")
         accept=local.get_by_role("button",name="Use checked text")
         checked=local.get_by_label("I checked the workout date, exercises, sets, weights and units against the picture")

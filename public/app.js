@@ -79,6 +79,8 @@ let releaseNoticeSeen=false, releaseNoticeSaving=false;
 let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
 let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null, workoutReminders = null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
+// RW-P53.05: experimental features the server has switched off (RW_DISABLED_FEATURES).
+const featureOff = name => Array.isArray(SERVER.disabled) && SERVER.disabled.includes(name);
 const saveState = (strict = false) => {
   const write = RWDB.putStatePreservingBody(S);
   return strict === true ? write : write.catch(warnSave);
@@ -180,7 +182,8 @@ async function checkServer() {
     if (!r.ok) throw new Error("BeyondRep is unavailable");
     const j = await r.json();
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null};
+    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
+      disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : []};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
       S.settings.aiConsent = false;
       S.settings.aiConsentProvider = null;
@@ -5159,6 +5162,7 @@ function liveCoach(previewOnly = false) {
   let unavailable = "";
   if (S.settings.coachMicMuted) unavailable = "Coach’s microphone is muted. Unmute it in Settings to start a conversation.";
   else if (!SERVER.online) unavailable = "Live Coach needs an internet connection. Reopen it when you’re online.";
+  else if (featureOff("live-voice")) unavailable = "Live voice is turned off right now. Typed questions and workout commands still work.";
   else if (!SERVER.checked) unavailable = "BeyondRep is checking the AI connection. Close this and try again in a moment.";
   else if (!SERVER.ai || SERVER.provider !== "openai") unavailable = "Live Coach requires an OpenAI connection.";
   else if (SERVER.passcode && !S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
@@ -5183,7 +5187,7 @@ function liveCoach(previewOnly = false) {
     unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, speechTurn,
     autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true,
-    mayStart:()=>hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
+    mayStart:()=>!featureOff("live-voice")&&hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
     onVoiceConsent:()=>{ if(hasAiConsent("openai")&&S.settings.liveVoiceConsent!==true){S.settings.liveVoiceConsent=true;void saveState();} },
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
     commandTurn:commandEnabled ? releaseGuidance.command : undefined,
@@ -5657,8 +5661,11 @@ async function ask(q) {
 }
 
 /* ================= CAMERA COACH (on-device; module loaded on demand) ================= */
-VIEWS.camera = () => `<div id="camRoot" class="stack"><h1>Camera coach</h1><p class="mute">Loading…</p></div>`;
+VIEWS.camera = () => featureOff("camera")
+  ? `<div class="stack"><h1>Camera coach</h1><p>Camera rep counting is turned off right now. Log your sets by hand or by voice as usual.</p></div>`
+  : `<div id="camRoot" class="stack"><h1>Camera coach</h1><p class="mute">Loading…</p></div>`;
 VIEWS.camera.after = async () => {
+  if (featureOff("camera")) return;
   try {
     const m = await import("./pose.js");
     const root = $("#camRoot");
@@ -5678,7 +5685,7 @@ VIEWS.camera.after = async () => {
         if (local) speechSynthesis.speak(local);
         return;
       }
-      if (/^(?:[1-5]|Go)$/.test(text) || !SERVER.online || SERVER.provider !== "openai" || !S.settings.aiPass) return;
+      if (/^(?:[1-5]|Go)$/.test(text) || featureOff("cloud-voice") || !SERVER.online || SERVER.provider !== "openai" || !S.settings.aiPass) return;
       const cue = controller = new AbortController();
       try {
         const res = await fetch("/api/guided-voice", {

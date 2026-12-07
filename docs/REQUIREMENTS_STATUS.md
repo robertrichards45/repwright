@@ -135,6 +135,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-VOICE.02 (fixture; real listening is a device check) | yes | yes | — | n/a | yes | [81] |
 | RW-41.02 (stale fixtures repaired: directive_accept, schedule_accept) | yes | yes | — | n/a | yes | [82] |
 | RW-42.03 (cross-tab review after a correction) | yes | yes | — | n/a | yes | [82] |
+| RW-08.01 (code part: self-echo and duplicate guard; real-audio measurement is a device check) | yes | yes | — | n/a | yes | [83] |
+| RW-P53.05 (part: feature kill switches; beta channel and crash trends need accounts) | yes | yes | — | n/a | yes | [83] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

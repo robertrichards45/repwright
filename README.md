@@ -27,6 +27,7 @@ For a no-AI check, open **More → Help & status → Device voice check**. Play 
 | `APP_PASSCODE` | Required on AI requests so strangers can't use your key. Enter it once in Repwright → Settings → AI. |
 | `ANTHROPIC_MODEL` | Optional model override. |
 | `OPENAI_MODEL_<ROLE>` / `ANTHROPIC_MODEL_<ROLE>` | Optional per-role model: `DIALOGUE` (Coach chat), `TEXT`, `PLANNING` (program design), `STRUCTURED`, `VISION` (photos and workout screenshots). Unset roles use the main model; a failing override falls back once to the main model. Remove the variable to roll back. |
+| `RW_DISABLED_FEATURES` | Optional kill switches for experimental features, comma-separated: `live-voice`, `cloud-voice`, `camera`, `photo-import`. Switched-off features are refused by the server, listed in `/api/health`, and shown as "turned off right now" in the app; manual logging, timers and saved data are unaffected. Unknown names are ignored. `RW_AI_PAUSED=true` still pauses all AI. |
 
 ## Data & privacy
 - Workouts, programs, notes, food logs and clips are stored **only on the device** (IndexedDB). Export backups from Progress or Settings.

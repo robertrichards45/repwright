@@ -10,7 +10,7 @@ window.RWGuidedSession = (() => {
     const heartRateOn = () => enabled() && session.askHeartRate && canListen() && !micMuted();
     const audioReady = () => {
       const {S,SERVER} = state();
-      return SERVER.online && SERVER.ai && SERVER.provider === "openai" && S.settings.aiConsent === true &&
+      return SERVER.online && SERVER.ai && SERVER.provider === "openai" && !(SERVER.disabled || []).includes("cloud-voice") && S.settings.aiConsent === true &&
         S.settings.aiConsentProvider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
     };
     function silence() {
@@ -142,8 +142,40 @@ window.RWGuidedSession = (() => {
       };
       return release;
     }
+    // RW-08.01: self-echo and duplicate guard. The phone can pick up the coach's own voice right after it
+    // speaks; a transcript that is mostly the coach's recent words, or the same words twice within two
+    // seconds, is dropped before it can become a command or a paid AI question.
+    const recentLines = [];
+    let lastHeard = null;
+    const words = text => String(text || "").toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+    function rememberLine(text) {
+      recentLines.push({words:words(text), at:Date.now()});
+      if (recentLines.length > 6) recentLines.shift();
+    }
+    function heardOwnVoice(text) {
+      const said = words(text), now = Date.now();
+      if (said.length < 3) return false;
+      // An echo repeats the coach's words in order; a real reply only shares some of them.
+      const run = line => {
+        let best = 0;
+        for (let i = 0; i < said.length; i++) for (let j = 0; j < line.length; j++) {
+          let k = 0;
+          while (said[i + k] && said[i + k] === line[j + k]) k++;
+          if (k > best) best = k;
+        }
+        return best;
+      };
+      return recentLines.some(line => now - line.at < 15000 && run(line.words) >= Math.max(3, Math.ceil(said.length * 0.8)));
+    }
+    function repeatedResult(text) {
+      const key = words(text).join(" "), now = Date.now();
+      const repeat = !!key && lastHeard?.key === key && now - lastHeard.at < 2000;
+      lastHeard = {key, at:now};
+      return repeat;
+    }
     function status(text) {
       if (!enabled()) return;
+      rememberLine(text);
       session.status = text;
       if (session.localTurn) session.localTurn.text = text;
       const output = document.querySelector("#guidedStatus");
@@ -557,6 +589,11 @@ window.RWGuidedSession = (() => {
       clearTimeout(listenTimer);
       const {target, prompt} = session.listening;
       session.listening = null;
+      if (event.detail.text && (heardOwnVoice(event.detail.text) || repeatedResult(event.detail.text))) {
+        status("That sounded like my own voice. Say it again or type it.");
+        if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
+        return;
+      }
       if (prompt && event.detail.text) {
         if (["pause_coach","resume_coach","mute_coach_mic"].includes(RWGuided.parse(event.detail.text).type)) void submit(event.detail.text);
         else void answerPrompt(event.detail.text, prompt);

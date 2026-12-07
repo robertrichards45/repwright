@@ -13,6 +13,8 @@ if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:
 const { lookup, barcodeValid } = require("./barcode");
 const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
+const SWITCHES = require("./feature-switches").featureSwitches();
+if (SWITCHES.unknown.length) console.warn("Ignored unknown RW_DISABLED_FEATURES:", SWITCHES.unknown.join(", "));
 const { createResearchLookup, publicResearch } = require("./training-research");
 const trainingResearch = createResearchLookup();
 const { createReferenceStatus, referenceAnchors: fitnessReferences } = require("./fitness-test-sources");
@@ -161,7 +163,8 @@ http.createServer(async (req, res) => {
     if (p === "/api/health") return send(res, 200, {
       ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused), aiPaused:requestGate.paused, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
       provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
-      limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null}
+      limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
+      disabled:SWITCHES.disabled
     }, undefined, {"Cache-Control":"no-store"});
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -199,6 +202,8 @@ http.createServer(async (req, res) => {
       }
       const body = await readBody(req, p === "/api/live-coach" ? 160000 : undefined);
       if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid AI request."});
+      const switchedOff = SWITCHES.blocks(p, body);
+      if (switchedOff) return send(res, 503, {error:SWITCHES.message(switchedOff), reason:"disabled", feature:switchedOff});
       if(p==="/api/guided-voice"&&body.cacheOnly===true){
         if(PROVIDER.name!=="openai")return send(res,404,{error:"No cached cue."});
         const spec=recurringCueSpec(body,speechModel());

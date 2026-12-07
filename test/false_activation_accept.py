@@ -92,6 +92,19 @@ async def main():
         assert "didn’t hear anything" in await guided(), await guided()
         await heard("um")
         assert len(ai) == 2 and await active() == after_undo
+        # RW-08.01 self-echo: the coach's own recent line coming back through the mic is dropped, while a real
+        # reply that shares some words still works; the same result twice within two seconds is dropped too.
+        own = await guided()   # the coach's latest line, as the mic would hear it
+        assert len(own.split()) >= 3, own
+        await heard(own)
+        assert "my own voice" in await guided(), await guided()
+        assert len(ai) == 2 and await active() == after_undo
+        await heard("did 8 at 135")
+        assert "Confirm or cancel" in await guided(), await guided()
+        await heard("did 8 at 135")
+        assert "my own voice" in await guided(), "a duplicate result within two seconds was not dropped"
+        await heard("cancel")
+        assert (await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0].done")) in (False, None)
 
         # Spoken "stop listening" mutes the mic, and a later wake opens nothing.
         await heard("stop listening")
@@ -102,6 +115,6 @@ async def main():
         assert len(ai) == 2, f"commands made AI calls: {len(ai)}"
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: 'um', 'hey coach', 'hmm' and 'coach' send no AI request and change nothing; a real question and a bare 'no' with nothing pending reach the AI; 'yeah' confirms a pending set; 'did 8 at 135' proposes and saves only after confirm; 'undo that' removes it; 'be quiet' pauses coaching; silence says it heard nothing and sends nothing; spoken 'stop listening' mutes and a later wake opens no mic; no command made an AI call")
+    print("PASS Chromium: 'um', 'hey coach', 'hmm' and 'coach' send no AI request and change nothing; a real question and a bare 'no' with nothing pending reach the AI; 'yeah' confirms a pending set; 'did 8 at 135' proposes and saves only after confirm; 'undo that' removes it; 'be quiet' pauses coaching; silence says it heard nothing and sends nothing; the coach's own line coming back is dropped while a real 'did 8 at 135' still works, and a duplicate result within 2 s is dropped; spoken 'stop listening' mutes and a later wake opens no mic; no command made an AI call")
 
 asyncio.run(main())
