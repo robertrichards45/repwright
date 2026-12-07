@@ -1,6 +1,6 @@
 # Scenario coverage (RW-41.03)
 
-Run at commit 0007078 on 2026-12-07; 369 unit tests pass and 76 of 78 browser suites pass (the two failures are stale Codex fixtures, listed below). Which automated suites cover each scenario family, and their result in one full run at the commit noted below. Browser suites run in Chromium at phone size with synthetic data and outside hosts blocked; AI and voice providers are mocked. Unit tests run with `npm test`.
+Run at commit 0007078 on 2026-12-07; 369 unit tests pass and 76 of 78 browser suites passed; the two stale Codex fixtures were repaired the same day, so all 78 now pass. Which automated suites cover each scenario family, and their result in one full run at the commit noted below. Browser suites run in Chromium at phone size with synthetic data and outside hosts blocked; AI and voice providers are mocked. Unit tests run with `npm test`.
 
 ## Functional — logging, plans, history, body, nutrition
 
