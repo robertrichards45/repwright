@@ -39,6 +39,18 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
         }
         saved.set(`${store}/${key}`, structuredClone(value));
       },
+      async putStatePreservingBody(next, {profileWeightEdited=false}={}) {
+        const latest=saved.get("kv/state"), updated=structuredClone(next);
+        if(latest && Array.isArray(latest.body)) {
+          const stale=JSON.stringify(next.body||[])!==JSON.stringify(latest.body);
+          updated.body=structuredClone(latest.body);
+          updated.settings={...updated.settings};
+          for(const key of ["bodyWeightUnit","bodyLengthUnit"]) if(Object.hasOwn(latest.settings||{},key)) updated.settings[key]=latest.settings[key];
+          if(stale&&!profileWeightEdited&&Object.hasOwn(latest.profile||{},"weightLb")) updated.profile={...updated.profile,weightLb:latest.profile.weightLb};
+        }
+        saved.set("kv/state",structuredClone(updated));
+        return updated;
+      },
       async commitFinishedWorkout(expected,next) {
         if (failNextActiveWrite) { failNextActiveWrite = false; throw new Error("storage unavailable"); }
         if (JSON.stringify(saved.get("kv/active")) !== expected) return false;

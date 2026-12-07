@@ -29,6 +29,41 @@ window.RWDB = (() => {
   return {
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
+    putStatePreservingBody: (next, {profileWeightEdited=false}={}) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get("state");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        try {
+          const latest=read.result, updated={...next};
+          if (latest && Array.isArray(latest.body)) {
+            const stale=JSON.stringify(next.body||[])!==JSON.stringify(latest.body);
+            updated.body=latest.body;
+            updated.settings={...next.settings};
+            for(const key of ["bodyWeightUnit","bodyLengthUnit"]) if(Object.hasOwn(latest.settings||{},key)) updated.settings[key]=latest.settings[key];
+            if(stale&&!profileWeightEdited&&Object.hasOwn(latest.profile||{},"weightLb")) updated.profile={...next.profile,weightLb:latest.profile.weightLb};
+          }
+          const write=store.put(updated,"state");
+          write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(updated);
+        } catch(error){reject(error);store.transaction.abort();}
+      };
+    })),
+    compareAndPutBody: (expected, next, options, fallback) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+      const read = store.get("state");
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => {
+        try {
+          const latest = read.result || fallback;
+          if (JSON.stringify(latest.body || []) !== expected) return resolve({saved:false});
+          const updated = {...latest,body:next};
+          if (options.settings) updated.settings = {...latest.settings,...options.settings};
+          const weightChanged = Object.hasOwn(options,"weight") && (!Object.hasOwn(options,"expectedWeight") || latest.profile?.weightLb === options.expectedWeight);
+          if (weightChanged) updated.profile = {...latest.profile,weightLb:options.weight};
+          const write = store.put(updated,"state");
+          write.onerror = () => reject(write.error);
+          write.onsuccess = () => resolve({saved:true,weightChanged,weight:updated.profile?.weightLb});
+        } catch (error) { reject(error); store.transaction.abort(); }
+      };
+    })),
     compareAndPutActive: (expected, next) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       const read = store.get("active");
       read.onerror = () => reject(read.error);
@@ -143,16 +178,24 @@ window.RWDB = (() => {
       });
     }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
-    putBackup: async changes => {
+    putBackup: async (changes,mergeBody) => {
       const db = await open();
       return new Promise((resolve, reject) => {
         const tx = db.transaction(Object.keys(changes), "readwrite");
-        tx.oncomplete = resolve;
+        let bodyResult;
+        tx.oncomplete = ()=>resolve(bodyResult);
         tx.onerror = tx.onabort = () => reject(tx.error);
-        try {
+        const writeAll=()=>{
           for (const [store, entries] of Object.entries(changes)) {
-            for (const [key, value] of entries) tx.objectStore(store).put(value, key);
+            for (const [key, value] of entries) tx.objectStore(store).put(store==="kv"&&key==="state"&&bodyResult?{...value,body:bodyResult.records}:value, key);
           }
+        };
+        try {
+          if(typeof mergeBody==="function"){
+            const read=tx.objectStore("kv").get("state");
+            read.onerror=()=>reject(read.error);
+            read.onsuccess=()=>{try{bodyResult=mergeBody(read.result?.body);writeAll();}catch(error){tx.abort();reject(error);}};
+          } else writeAll();
         } catch (error) { tx.abort(); reject(error); }
       });
     },
