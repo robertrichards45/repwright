@@ -15,18 +15,23 @@
       const exercise = session.exercises?.find(e => e.exId === exerciseId);
       if (!exercise) continue;
       if (session.readiness?.applied && session.readiness.level !== "keep") return null;
+      // RW-P54.01 set types: assisted (less assistance = progress) and timed sets never suggest a heavier load.
+      if (exercise.assisted || exercise.timed) return null;
       if (exercise.skipped || exercise.kind !== "strength" || blockedByFeedback(exercise.feedback) ||
           exercise.sets?.some(set => blockedByFeedback(set.feedback))) return null;
-      const sets = exercise.sets?.filter(z => z.done && z.t === "n") || [];
-      if (sets.length < required) return null;
+      // Working sets include AMRAP; a left/right pair is one set, and both sides must meet the target.
+      const sets = exercise.sets?.filter(z => z.done && (z.t === "n" || z.t === "a")) || [];
+      if (sets.filter(z => z.side !== "R").length < required) return null;
+      if (sets.some(z => z.side) && sets.filter(z => z.side === "L").length !== sets.filter(z => z.side === "R").length) return null;
       const weight = Number(sets[0].w), unit = sets[0].u;
       if (!(weight > 0) || !["kg","lb"].includes(unit) || sets.some(z =>
         Number(z.w) !== weight || z.u !== unit || !Number.isInteger(Number(z.r)) || Number(z.r) < ceiling ||
         !(Number(z.rpe) >= 1 && Number(z.rpe) <= 7))) return null;
-      evidence.push({weight, unit, date:session.start, sets:sets.length, ceiling});
+      evidence.push({weight, unit, basis:exercise.loadBasis || "", date:session.start, sets:sets.filter(z => z.side !== "R").length, ceiling});
       if (evidence.length === 2) break;
     }
-    if (evidence.length !== 2 || evidence[0].weight !== evidence[1].weight || evidence[0].unit !== evidence[1].unit) return null;
+    if (evidence.length !== 2 || evidence[0].weight !== evidence[1].weight || evidence[0].unit !== evidence[1].unit ||
+      evidence[0].basis !== evidence[1].basis) return null;
     if (new Date(evidence[0].date).toDateString() === new Date(evidence[1].date).toDateString()) return null;
     if (now - evidence[0].date > 21 * DAY || evidence[0].date - evidence[1].date > 28 * DAY) return null;
     return evidence;

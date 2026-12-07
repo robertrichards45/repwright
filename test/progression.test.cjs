@@ -54,3 +54,35 @@ test("mixed units, short history, pain and duplicate same-day imports never sugg
   const unlogged = session("2026-01-04"); unlogged.exercises[0].sets[2].done = false;
   assert.equal(suggest([session("2026-01-07"), unlogged], "row", target, "plan", NOW), null);
 });
+
+// RW-P51.01/06 regression set for the set types added in RW-P54.01.
+function variant(date, edit) { const s = session(date); edit(s.exercises[0]); return s; }
+const recent = ["2026-01-07", "2026-01-04"];
+test("AMRAP working sets count toward the evidence", () => {
+  const ss = recent.map(d => variant(d, e => { e.sets[2].t = "a"; e.sets[2].r = 15; }));
+  assert.ok(suggest(ss, "row", target, "plan", NOW));
+});
+test("assisted and timed exercises never suggest a heavier load", () => {
+  assert.equal(suggest(recent.map(d => variant(d, e => { e.assisted = true; })), "row", target, "plan", NOW), null);
+  assert.equal(suggest(recent.map(d => variant(d, e => { e.timed = true; })), "row", target, "plan", NOW), null);
+});
+test("per-side rows: a left/right pair is one set, and unmatched sides block advice", () => {
+  const pairs = n => Array.from({length:n}, () => ["L","R"]).flat().map(side => ({done:true, t:"n", w:40, u:"lb", r:12, rpe:7, side}));
+  // 3 full pairs = 3 sets: eligible.
+  assert.ok(suggest(recent.map(d => variant(d, e => { e.sets = pairs(3); })), "row", target, "plan", NOW));
+  // 1.5 pairs (3 rows) is not 3 sets.
+  assert.equal(suggest(recent.map(d => variant(d, e => { e.sets = pairs(2).slice(0, 3); })), "row", target, "plan", NOW), null);
+  // A weaker right side (below the rep ceiling) blocks the increase.
+  assert.equal(suggest(recent.map(d => variant(d, e => { e.sets = pairs(3); e.sets[5].r = 9; })), "row", target, "plan", NOW), null);
+});
+test("dumbbell weight basis must match between sessions", () => {
+  const [a, b] = recent.map(d => variant(d, e => { e.loadBasis = "each"; }));
+  b.exercises[0].loadBasis = "total";
+  assert.equal(suggest([a, b], "row", target, "plan", NOW), null);
+  b.exercises[0].loadBasis = "each";
+  assert.ok(suggest([a, b], "row", target, "plan", NOW));
+});
+test("drop sets after the working sets don't change the outcome", () => {
+  const ss = recent.map(d => variant(d, e => { e.sets.push({done:true, t:"d", w:25, u:"lb", r:20, rpe:9}); }));
+  assert.ok(suggest(ss, "row", target, "plan", NOW));
+});
