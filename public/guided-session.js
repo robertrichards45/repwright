@@ -816,7 +816,7 @@ window.RWGuidedSession = (() => {
         const targetReps = Number(String(last?.e.target?.reps || "").match(/^(\d+)/)?.[1]);
         const hitTarget = targetReps > 0 && Number(last?.z.r) >= targetReps;
         const result = last && (!command.easy || (hitTarget && supportsIncrease?.(last.e,last.z,ACTIVE))) &&
-          RWGuided.loadProposal(last.z, command.easy, camera);
+          RWGuided.loadProposal(last.z, command.easy, camera, api.stepFor?.(last.e.exId, last.z.u));
         if (!result) return reply("Keep the current weight for now. I don’t have enough clear evidence to suggest a change.");
         const units = result.unit === "kg" ? "kilograms" : "pounds";
         return propose({kind:"load", exercise:last.e.uid, set:last.z.id, target:workoutTarget?.(ACTIVE), ...result},

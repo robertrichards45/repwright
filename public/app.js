@@ -1081,7 +1081,7 @@ function feedbackProposal(workout, exercise, sessions = SESS) {
   const increase = !hard && easy && earlier && ymd(new Date(latest.date)) !== ymd(new Date(earlier.date)) &&
     metTarget(last) && metTarget(earlier.exercise);
   if (!hard && !increase) return null;
-  const change = RWGuided.loadProposal(load,!!increase);
+  const change = RWGuided.loadProposal(load,!!increase,null,stepFor(exercise.exId,load.u));
   if (!change) return null;
   return {type:"load", value:String(change.weight), label:`${change.weight} ${units}`,
     reason:increase ? `You reached ${ceiling} reps at ${load.w} ${units} in two recent workouts. You reported that the last workout felt easy.` :
@@ -1291,7 +1291,7 @@ function weeklyProposals(program, sessions = SESS, state = S) {
     if (unit !== state.settings?.units) return [];
     const saved = state.guidedLoads?.[program.id]?.[exercise.id];
     if (saved && saved.unit === unit && saved.weight !== weight) return [];
-    const suggestion = RWGuided.loadProposal({w:weight, r:ceiling, u:unit}, true, null);
+    const suggestion = RWGuided.loadProposal({w:weight, r:ceiling, u:unit}, true, null, stepFor(exercise.id, unit));
     if (!suggestion) return [];
     const key = JSON.stringify(evidence.map(x => [x.date, x.weight, x.unit, x.ceiling, x.sets]));
     if (state.weeklyDecisions?.[program.id]?.[exercise.id]?.key === key) return [];
@@ -1442,6 +1442,7 @@ function exCard(e, ei) {
     ${adjustment ? `<div class="row"><span class="small mute">Coach suggests ${esc(adjustment.label)} today.</span><button class="btn sm" data-act="reviewFeedbackTarget" data-ei="${ei}">Review target</button></div>` : ""}
     ${e.feedbackDecision?.previous && canChangeFeedbackTarget(ACTIVE,e) ? `<button class="btn sm ghost" data-act="undoFeedbackTarget" data-ei="${ei}">Undo target change</button>` : ""}
     ${recentEnjoyment(e.exId) === "different" && e.sets.some(set=>!recordedSet(e,set)) ? `<div class="row"><span class="small mute">You wanted a different exercise last time.</span><button class="btn sm" data-act="swapEx" data-ei="${ei}">See alternatives</button></div>` : ""}
+    ${setupLine(e.exId) ? `<p class="small mute" style="margin:6px 0 0" data-setup="${esc(e.exId)}">${ic("tools",14)} ${esc(setupLine(e.exId))}</p>` : ""}
     ${!e.sets.some(z => z.done) && notesFor(e.exId).some(n => n.pinned) ? `<div class="pins">${notesFor(e.exId).filter(n => n.pinned).map(n => `<div class="pin">📌 ${esc(n.text)}</div>`).join("")}</div>` : ""}
     ${x.r != null && riskFor(x) !== "ok" ? `<p class="small" style="color:var(--warn);margin:6px 0 0">This exercise conflicts with your avoidance rules (${esc((S.profile.limits || []).join(", "))}). Consider swapping it.</p>` : ""}
     ${["outdoor-run","brisk-walk-outdoors"].includes(e.exId) && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="trackRun" data-ei="${ei}">Track outdoor distance</button>` : ""}
@@ -5169,6 +5170,41 @@ function missedThisWeek() {
   return W.rows.filter(r => !r.s && isLift(r.d) && ((r.d.dow + 6) % 7) < todayIdx && !dismissed.includes(r.d.dow)).map(r => ({...r, wk:W.wkNum, key}));
 }
 /* ---- notebook ---- */
+// RW-P54.04: per-exercise setup (seat/position, grip, attachment, note) and the smallest weight jump the
+// person's equipment allows. Shown above the exercise during workouts; used to size suggested increases.
+const setupOf = id => (S.exSetup || {})[id] || null;
+function setupLine(id) {
+  const x = setupOf(id); if (!x) return "";
+  return [x.seat && `Seat/position ${x.seat}`, x.grip && `Grip ${x.grip}`, x.attachment && `Attachment ${x.attachment}`, x.note,
+    x.step > 0 && `Jumps of ${x.step} ${x.stepUnit}`].filter(Boolean).join(" · ");
+}
+function exSetupSheet(id) {
+  const x = setupOf(id) || {}, unit = S.settings.units;
+  const dialog = sheet(`<h3>${esc(exOf(id).n)} setup</h3><p class="small mute">Saved on this phone for this exercise and shown above it in workouts.</p>
+    <form class="stack" id="exSetupForm">
+      <label class="f">Seat or position<input name="seat" maxlength="40" value="${esc(x.seat || "")}" placeholder="e.g. seat 4, pin 6, bench at 30°"></label>
+      <label class="f">Grip or handle<input name="grip" maxlength="40" value="${esc(x.grip || "")}" placeholder="e.g. neutral, shoulder width"></label>
+      <label class="f">Attachment<input name="attachment" maxlength="40" value="${esc(x.attachment || "")}" placeholder="e.g. rope, D-handle, straight bar"></label>
+      <label class="f">Note<input name="note" maxlength="80" value="${esc(x.note || "")}" placeholder="e.g. back pad one notch in"></label>
+      <label class="f">Smallest weight jump on this equipment (${unit})<input name="step" type="number" inputmode="decimal" step="any" min="0" max="${unit === "kg" ? 25 : 50}" value="${x.step && x.stepUnit === unit ? esc(x.step) : x.step ? esc(Math.round((x.stepUnit === "kg" ? x.step / KG : x.step * KG) * 4) / 4) : ""}" placeholder="${unit === "kg" ? "2.5" : "5"}"></label>
+      <div class="row"><button class="btn pri">Save setup</button>${setupOf(id) ? '<button class="btn ghost" type="button" id="exSetupClear">Clear</button>' : ""}<button class="btn" type="button" data-act="close">Cancel</button></div></form>`);
+  const form = dialog.querySelector("#exSetupForm");
+  const save = async next => {
+    const all = {...(S.exSetup || {})};
+    if (next) all[id] = next; else delete all[id];
+    S.exSetup = all; await saveState(); closeSheet(); render(); toast(next ? "Setup saved" : "Setup cleared");
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    const f = new FormData(form), text = k => String(f.get(k) || "").replace(/[\u0000-\u001f<>]/g, " ").trim().slice(0, k === "note" ? 80 : 40);
+    const step = Number(f.get("step"));
+    const next = {seat:text("seat"), grip:text("grip"), attachment:text("attachment"), note:text("note"),
+      ...(step > 0 && step <= (unit === "kg" ? 25 : 50) ? {step:Math.round(step * 100) / 100, stepUnit:unit} : {})};
+    void save(Object.values(next).some(Boolean) ? next : null);
+  };
+  dialog.querySelector("#exSetupClear")?.addEventListener("click", () => void save(null));
+}
+const stepFor = (id, unit) => { const x = setupOf(id); if (!(x?.step > 0)) return null; return x.stepUnit === unit ? x.step : Math.round((x.stepUnit === "kg" ? x.step / KG : x.step * KG) * 100) / 100; };
 const notesFor = id => ((S.notes || {})[id] || []);
 function notesSheet(id) {
   const x = exOf(id); const ns = notesFor(id);
@@ -5440,7 +5476,8 @@ document.addEventListener("click", async e => {
     case "busySwap": case "swapEx": if (A) swapForToday(A,A.exercises[ei]); break;
     case "pain": { const e2 = A.exercises[ei]; e2.skipped = "pain"; await saveActive(); closeSheet(); render(); sheet(`<h3>Stopped ${esc(e2.name)}</h3><p>Good call. Don't push through pain. If it doesn't settle, or you notice numbness, tingling, weakness, or pain running down a leg, contact your doctor or physical therapist. Loss of bladder or bowel control or numbness in the groin needs emergency care.</p><p class="small mute">BeyondRep won't suggest a "safe" replacement for an injury. You can continue with the rest of your session if you feel fine.</p><button class="btn pri" data-act="close">OK</button>`); break; }
     case "unskip": delete A.exercises[ei].skipped; await saveActive(); render(); break;
-    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
+    case "exSetup": exSetupSheet(b.dataset.ex); break;
+    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
@@ -5664,7 +5701,7 @@ const guide = RWGuidedSession.install({
       || prevSetsFor(e.exId)?.sets.filter(z => z.t === "n")[e.sets.slice(0,si).filter(z => z.t === "n").length];
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
-  dispatchAction:dispatchGuidedAction, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
+  dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
   savePromptAnswer:saveGuidedPromptAnswer,
 });
 
@@ -5702,5 +5739,5 @@ const premiumBridge=RWPremium.install({
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
-window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd};
+window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor};
 }

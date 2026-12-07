@@ -196,14 +196,17 @@
       actualMinutes:minutesDone ? Math.max(0,readNumber(minutesDone[1])) : 0};
   }
 
-  function loadProposal(set, easy, camera) {
+  // RW-P54.04: `customStep` is the person's own smallest jump for this exercise (same unit as the set); it may be
+  // up to 20% of the load, since a machine stack's jump is often larger than a barbell's.
+  function loadProposal(set, easy, camera, customStep) {
     const current = Number(set?.w);
     const reps = Number(set?.r);
     if (!(current > 0) || !(reps > 0) || !["lb","kg"].includes(set.u)) return null;
     const effort = Number(set.rpe);
     if (easy && (effort >= 8 || camera?.slowing === true)) return null;
-    const step = set.u === "kg" ? (current >= 100 ? 5 : 2.5) : (current >= 220 ? 10 : 5);
-    if (step > current * .1 || current - step <= 0) return null;
+    const custom = Number(customStep) > 0 ? Number(customStep) : null;
+    const step = custom || (set.u === "kg" ? (current >= 100 ? 5 : 2.5) : (current >= 220 ? 10 : 5));
+    if (step > current * (custom ? .2 : .1) || current - step <= 0) return null;
     return {weight:Math.round((current + (easy ? step : -step)) * 100) / 100, unit:set.u, step};
   }
 
