@@ -1,0 +1,95 @@
+"""Chromium acceptance for set types (RW-P54.01): per-side L/R, AMRAP, timed, assisted. Synthetic data, external hosts blocked."""
+import asyncio, os
+from playwright.async_api import async_playwright, expect
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        context = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        page = await context.new_page(); page.set_default_timeout(8000)
+        errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE)
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        names = ["Single-arm cable row", "Assisted pull-up (machine)", "Wall sit", "Barbell bench press"]
+        ids = dict(await page.evaluate("(names) => RW.EX_RAW.map(r => r[0]).filter(n => names.includes(n)).map(n => [n, n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')])", names))
+        assert len(ids) == 4, ids
+        for n in names:
+            await page.get_by_role("button", name="Add exercise", exact=True).click()
+            await page.locator("#pickSafe").uncheck()
+            await page.locator("#pickQ").fill(n)
+            await page.locator(f'#pickList [data-pick="{ids[n]}"]').first.click()
+            await page.wait_for_timeout(150)
+
+        # Defaults from the exercise: single-arm logs L/R pairs, assisted labels the weight as assistance.
+        row = await page.evaluate("() => ({labels:setLabelSeq(window.__rw.state.ACTIVE.exercises[0]), sides:window.__rw.state.ACTIVE.exercises[0].sides, assisted:window.__rw.state.ACTIVE.exercises[1].assisted})")
+        assert row["sides"] is True and row["labels"][:2] == ["1L", "1R"] and row["labels"][-1].endswith("R"), row
+        assert row["assisted"] is True, row
+        await expect(page.locator(f"#ex-{await page.evaluate('() => window.__rw.state.ACTIVE.exercises[1].uid')} thead")).to_contain_text("ASSIST")
+        await expect(page.get_by_text("Assisted · not in volume")).to_be_visible()
+
+        # "+ Pair" adds a left and a right row.
+        before = await page.evaluate("() => window.__rw.state.ACTIVE.exercises[0].sets.length")
+        await page.locator('[data-act=addSet][data-ei="0"]').click()
+        assert await page.evaluate("() => window.__rw.state.ACTIVE.exercises[0].sets.length") == before + 2
+
+        # Set options: turn the plank into timed sets -> the column becomes SEC and input stores seconds.
+        await page.locator('[data-act=setOptions][data-ei="2"]').click()
+        await page.locator("#soTimed").check()
+        await page.locator("#soSave").click()
+        await expect(page.locator('input[data-ei="2"][data-si="0"][data-in="sec"]')).to_have_count(1)
+        saved = await page.evaluate("async () => (await RWDB.get('kv','state')).setModes")
+        assert saved[ids["Wall sit"]]["timed"] is True, saved
+
+        # AMRAP: tap the set number through Working -> W -> D -> A.
+        for _ in range(3):
+            await page.locator('[data-act=setType][data-ei="3"][data-si="0"]').click()
+        await expect(page.locator('[data-act=setType][data-ei="3"][data-si="0"]')).to_have_text("A")
+
+        # Log values through the real inputs, complete sets, finish.
+        async def log(ei, si, w, second, key="r"):
+            await page.locator(f'input[data-ei="{ei}"][data-si="{si}"][data-in="w"]').fill(w)
+            await page.locator(f'input[data-ei="{ei}"][data-si="{si}"][data-in="{key}"]').fill(second)
+            await page.locator(f'[data-act=doneSet][data-ei="{ei}"][data-si="{si}"]').click()
+            await page.wait_for_timeout(120)
+            skip = page.get_by_role("button", name="Skip", exact=True)
+            if await skip.count(): await skip.first.click()
+        await log(0, 0, "50", "10"); await log(0, 1, "50", "10")      # one L/R pair
+        await log(1, 0, "40", "8")                                     # assisted
+        await log(2, 0, "25", "45", key="sec")                         # timed
+        await log(3, 0, "135", "12")                                   # AMRAP bench
+        await page.locator("[data-act=finishW]").first.click()
+        await page.wait_for_timeout(900)
+        if await page.locator("#sheet").count():
+            review = await page.inner_text("#sheet")
+            assert "Barbell bench press: 0 of" not in review, review   # AMRAP counts as a logged set
+            await page.evaluate("() => document.getElementById('sheet')?.remove()")
+        sess = await page.evaluate("async () => { const all = (await RWDB.all('sessions')).map(x => x[1]); return all.sort((a,b) => b.start - a.start)[0]; }")
+        # Volume: row 50x10 x2 sides = 1000; bench 135x12 = 1620; assisted and timed excluded.
+        assert sess["volumeLb"] == 2620, sess["volumeLb"]
+        # Sets: one L/R pair = 1, pull-up 1, plank 1, bench 1.
+        assert sess["setCount"] == 4, sess["setCount"]
+        # Records ignore assisted and timed sets.
+        best = await page.evaluate("(ids) => [bestOf(ids[0]).e1 || 0, bestOf(ids[1]).e1 || 0, bestOf(ids[2]).e1 || 0]", [ids["Assisted pull-up (machine)"], ids["Wall sit"], ids["Barbell bench press"]])
+        assert best[0] == 0 and best[1] == 0 and best[2] > 0, best
+
+        # Session detail and CSV export carry the new types.
+        await page.goto(BASE + "/#session/" + sess["id"]); await page.wait_for_timeout(400)
+        text = await page.inner_text("main")
+        assert "AMRAP" in text and "45s" in text and "assist" in text and "L " in text, text
+        csv = await page.evaluate("() => exportCsvText ? exportCsvText() : null") if await page.evaluate("() => typeof exportCsvText === 'function'") else None
+        if csv is None:
+            async with page.expect_download() as dl:
+                await page.goto(BASE + "/#progress"); await page.wait_for_timeout(300)
+                await page.click("[data-act=exportCsv]")
+            path = await (await dl.value).path(); csv = open(path).read()
+        head = csv.splitlines()[0]
+        assert head.endswith("side,seconds,assisted"), head
+        assert ",amrap," in csv and ",L," in csv and ",R," in csv and ",45," in csv, csv[:600]
+        assert not errors, errors
+        await browser.close()
+    print("PASS Chromium 390px: set types — per-side L/R pairs (volume both sides, pair = 1 set), AMRAP label/export, timed seconds, assisted excluded from volume and records; choice remembered")
+
+asyncio.run(main())

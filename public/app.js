@@ -574,7 +574,7 @@ let restEnd = 0, restFor = "", tick = null;
 function prevSetsFor(exId) { for (const s of SESS) { const e = s.exercises.find(x => x.exId === exId && !x.skipped); if (e) return {s, e, sets:e.sets.filter(z => z.t !== "w" && z.done)}; } return null; }
 function bestOf(exId, before = Infinity) {
   let best = {e1:0};
-  for (const s of SESS) if (s.start < before) for (const e of s.exercises) if (e.exId === exId) for (const z of e.sets) if (z.done && z.t !== "w" && z.w && z.r) { const v = e1rm(toLb(+z.w, z.u), +z.r); if (v > best.e1) best = {e1:v, w:+z.w, u:z.u, r:+z.r, date:s.start, sid:s.id}; }
+  for (const s of SESS) if (s.start < before) for (const e of s.exercises) if (e.exId === exId && !e.timed && !e.assisted) for (const z of e.sets) if (z.done && z.t !== "w" && z.w && z.r) { const v = e1rm(toLb(+z.w, z.u), +z.r); if (v > best.e1) best = {e1:v, w:+z.w, u:z.u, r:+z.r, date:s.start, sid:s.id}; }
   return best;
 }
 // RW-P54.03: dumbbell weights are logged per dumbbell ("each") unless the athlete switches the
@@ -587,18 +587,51 @@ function defaultLoadBasis(x) {
 function loadBasisFor(x) { return S.loadBasis?.[x.id] || defaultLoadBasis(x); }
 // Owner decision (Dec 6, 2026): a logged dumbbell weight is per hand, and volume counts both hands.
 const handsFor = e => (e.loadBasis || (e.loadBasis === undefined ? loadBasisFor(exOf(e.exId)) : null)) === "each" ? 2 : 1;
+/* RW-P54.01 set types. AMRAP (t:"a") is a working set. Per-side exercises log L/R rows (a pair is one set; volume counts both sides).
+   Timed sets log seconds (z.sec) and assisted sets log assistance in the weight field; neither adds weight volume or estimated 1RM. */
+const SET_TYPE_NAMES = {n:"working", w:"warmup", d:"drop", a:"amrap"};
+const loadCounts = (e, z) => e.kind === "strength" && !e.skipped && z.t !== "w" && !e.timed && !e.assisted;
+const countsAsSet = z => z.t !== "w" && z.side !== "R";
+function setModeDefaults(x) {
+  const n = String(x?.n || "");
+  return {sides:/\b(single|one)[- ](arm|leg)\b|\bunilateral\b|\bbulgarian\b|\bsuitcase (carry|deadlift)\b/i.test(n), timed:false, assisted:/\bassisted\b/i.test(n)};
+}
+function setModesFor(x) { return {...setModeDefaults(x), ...(S.setModes?.[x?.id] || {})}; }
+const blankSet = (u, extra = {}) => ({id:uid(), t:"n", w:"", u, r:"", rpe:"", min:"", dist:"", done:false, ...extra});
+function applySides(e, on) {
+  if (on) { const out = []; for (const z of e.sets) { if (z.t === "w" || z.side) { out.push(z); continue; } out.push({...z, side:"L"}); out.push(blankSet(z.u, {t:z.t, w:z.w, side:"R"})); } e.sets = out; }
+  else e.sets = e.sets.filter(z => z.side !== "R" || z.done).map(z => { const c = {...z}; delete c.side; return c; });
+}
+function setOptionsSheet(e) {
+  const box = sheet(`<h3>Set options · ${esc(e.name)}</h3>
+    <label class="li" style="gap:12px"><input type="checkbox" id="soSides" ${e.sides ? "checked" : ""}><span class="grow"><b>Per side (left / right)</b><span class="small mute">For single-arm and single-leg work. Each set logs a left and a right row; volume counts both sides.</span></span></label>
+    <label class="li" style="gap:12px"><input type="checkbox" id="soTimed" ${e.timed ? "checked" : ""}><span class="grow"><b>Timed sets</b><span class="small mute">Log seconds instead of reps. Not added to weight volume or estimated 1RM.</span></span></label>
+    <label class="li" style="gap:12px"><input type="checkbox" id="soAssist" ${e.assisted ? "checked" : ""}><span class="grow"><b>Assisted</b><span class="small mute">The weight is the assistance (less is harder). Not added to volume or records.</span></span></label>
+    <p class="small mute" style="margin:0">Tap a set number to cycle Working → Warm-up (W) → Drop (D) → AMRAP (A). Your choice is remembered for this exercise.</p>
+    <div class="row"><button class="btn pri" id="soSave">Save</button><button class="btn ghost" id="soCancel">Cancel</button></div>`);
+  box.querySelector("#soCancel").onclick = () => closeSheet();
+  box.querySelector("#soSave").onclick = async () => {
+    const sides = box.querySelector("#soSides").checked, timed = box.querySelector("#soTimed").checked, assisted = box.querySelector("#soAssist").checked;
+    if (sides !== !!e.sides) applySides(e, sides);
+    for (const [k, v] of Object.entries({sides, timed, assisted})) { if (v) e[k] = true; else delete e[k]; }
+    S.setModes ||= {}; S.setModes[e.exId] = {sides, timed, assisted};
+    await saveActive(); void saveState(); closeSheet(); render();
+  };
+}
 function strengthVolumeLb(exercises) {
   let vol = 0;
   for (const e of exercises) if (e.kind === "strength" && !e.skipped) for (const z of e.sets) {
-    if (z.t !== "w" && z.done !== false && ["lb","kg",undefined,""].includes(z.u)) vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0) * handsFor(e);
+    if (loadCounts(e, z) && z.done !== false && ["lb","kg",undefined,""].includes(z.u)) vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0) * handsFor(e);
   }
   return Math.round(vol);
 }
 function makeExercise(item) {
   const x = exOf(item.exId || item.ex); const k = item.kind === "cardio" ? "cardio" : kindOf(x);
   const n = typeof item.sets === "number" ? item.sets : 3;
-  return {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || ""}, planned:item.exId || x.id, loadBasis:k === "strength" ? loadBasisFor(x) || undefined : undefined,
+  const out = {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || ""}, planned:item.exId || x.id, loadBasis:k === "strength" ? loadBasisFor(x) || undefined : undefined,
     sets:Array.from({length:Math.max(1, n)}, () => ({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}))};
+  if (k === "strength") { const m = setModesFor(x); if (m.timed) out.timed = true; if (m.assisted) out.assisted = true; if (m.sides) { out.sides = true; applySides(out, true); } }
+  return out;
 }
 function feedbackProposal(workout, exercise, sessions = SESS) {
   if (exercise.feedbackDecision || exercise.feedbackAdjustment || !canChangeFeedbackTarget(workout,exercise)) return null;
@@ -761,7 +794,7 @@ async function startBlank(from) {
   guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
   await saveActive(); native({type:"keepAwake", on:true}); guide.autoStart?.(); go("train");
 }
-function setLabelSeq(e) { let n = 0; return e.sets.map(z => z.t === "w" ? "W" : z.t === "d" ? "D" : String(++n)); }
+function setLabelSeq(e) { let n = 0; return e.sets.map(z => { if (z.t === "w") return "W"; if (z.t === "d") return "D"; if (z.side !== "R") n++; return z.side ? `${z.t === "a" ? "A" : ""}${n}${z.side}` : z.t === "a" ? "A" : String(n); }); }
 VIEWS.train = () => {
   const A = ACTIVE;
   if (!A) {
@@ -951,7 +984,8 @@ function cardioDistanceFields(exercise, ei, id = "", draft = false) {
 function exCard(e, ei) {
   const x = exOf(e.exId); const pv = prevSetsFor(e.exId); const labs = setLabelSeq(e); let n = 0;
   if (e.skipped) return `<div class="card exc skipped"><div class="row between"><div><b>${esc(e.name)}</b><div class="small mute">${e.skipped === "pain" ? "Stopped — pain reported" : "Skipped"}</div></div><button class="btn sm" data-act="unskip" data-ei="${ei}">Undo</button></div></div>`;
-  const cols = e.kind === "cardio" ? ["MIN",cardioDistanceMode(e) === "cumulative" ? "TOTAL DIST" : "DIST"] : e.kind === "carry" || e.kind === "time" ? [S.settings.units.toUpperCase(),"REPS/TIME"] : [S.settings.units.toUpperCase(),"REPS"];
+  const unitCol = (e.assisted ? "ASSIST " : "") + S.settings.units.toUpperCase();
+  const cols = e.kind === "cardio" ? ["MIN",cardioDistanceMode(e) === "cumulative" ? "TOTAL DIST" : "DIST"] : e.timed ? [unitCol,"SEC"] : e.kind === "carry" || e.kind === "time" ? [unitCol,"REPS/TIME"] : [unitCol,"REPS"];
   const rpe = S.settings.showRpe && e.kind === "strength";
   const interval = cardioTiming(e);
   const planned = e.kind === "cardio" ? plannedCardio(e) : null;
@@ -972,20 +1006,21 @@ function exCard(e, ei) {
     ${["outdoor-run","brisk-walk-outdoors"].includes(e.exId) && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="trackRun" data-ei="${ei}">Track outdoor distance</button>` : ""}
     ${interval ? `<div class="row">${!ACTIVE.interval && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="startIntervals" data-ei="${ei}">${interval.steady ? "Start cardio" : "Start intervals"}</button>` : ""}${interval.steady ? "" : `<span class="small mute">${runClock(interval.work)} ${/\bbrisk\b/i.test(e.target?.reps) ? "brisk" : "hard"} + ${runClock(interval.recovery)} recovery = ${runClock(interval.work + interval.recovery)} per round</span>`}</div>` : ""}
     ${e.kind === "cardio" && !["outdoor-run","brisk-walk-outdoors"].includes(e.exId) ? cardioDistanceFields(e,ei) : ""}
+    ${e.kind === "strength" && (e.sides || e.timed || e.assisted || e.sets.some(z => z.t === "a")) ? `<div class="row" style="gap:6px">${e.sides ? '<span class="tag">Per side · L/R</span>' : ""}${e.timed ? '<span class="tag">Timed · seconds</span>' : ""}${e.assisted ? '<span class="tag">Assisted · not in volume</span>' : ""}${e.sets.some(z => z.t === "a") ? '<span class="tag">A = as many reps as possible</span>' : ""}</div>` : ""}
     <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${e.loadBasis ? `<button class="chip" style="padding:2px 6px;font-size:11px" data-act="loadBasis" data-ei="${ei}" aria-label="Weight is ${e.loadBasis === "each" ? "per dumbbell" : "total"}. Tap to change.">${cols[0]} ${e.loadBasis === "each" ? "EACH" : "TOTAL"}</button>` : cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
     ${e.sets.map((z, si) => { const lab = labs[si]; const p0 = z.t !== "w" && pv ? pv.sets[(++n) - 1] : null;
-      const pvTxt = p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? fmtW(p0.w, p0.u) + "×" : ""}${p0.r}`) : "—";
+      const pvTxt = p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? (e.assisted ? "−" : "") + fmtW(p0.w, p0.u) + "×" : ""}${e.timed ? (p0.sec ? p0.sec + "s" : "—") : p0.r}`) : "—";
       const fill = planned && !z.done && si < Number(e.target?.sets);
-      const ph = e.kind === "cardio" ? ["min", e.distanceUnit || "distance"] : [p0 ? fmtW(p0.w, p0.u) : "", p0 ? p0.r : (tgtReps ? tgtReps[0] : "")];
-      return `<tr class="${z.done ? "done" : ""} ${z.t === "w" ? "warm" : ""}"><td><button class="typ ${z.t}" data-act="setType" data-ei="${ei}" data-si="${si}" aria-label="Set type ${lab}, tap to change">${lab}</button></td>
+      const ph = e.kind === "cardio" ? ["min", e.distanceUnit || "distance"] : [p0 ? fmtW(p0.w, p0.u) : "", e.timed ? (p0?.sec || "30") : p0 ? p0.r : (tgtReps ? tgtReps[0] : "")];
+      return `<tr class="${z.done ? "done" : ""} ${z.t === "w" ? "warm" : ""}"><td><button class="typ ${z.t}${z.side ? " side" : ""}" data-act="setType" data-ei="${ei}" data-si="${si}" aria-label="Set ${lab}${z.t === "a" ? " (AMRAP)" : ""}${z.side ? `, ${z.side === "L" ? "left" : "right"} side` : ""}, tap to change type">${lab}</button></td>
       <td><button class="pv" data-act="copyPrev" data-ei="${ei}" data-si="${si}" ${p0 ? "" : "disabled"} aria-label="Copy previous ${esc(pvTxt)}">${esc(pvTxt)}</button></td>
       <td><input inputmode="decimal" type="text" value="${esc(planned ? (z.min || (fill ? planned.min : "")) : fmtW(z.w, z.u))}" placeholder="${esc(ph[0])}" data-in="${e.kind === "cardio" ? "min" : "w"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[0]} set ${lab}"></td>
-      <td><input inputmode="${e.kind === "strength" ? "numeric" : "text"}" type="text" value="${esc(planned ? (z.dist || "") : z.r)}" placeholder="${esc(ph[1])}" data-in="${e.kind === "cardio" ? "dist" : "r"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[1]} set ${lab}"></td>
+      <td><input inputmode="${e.kind === "strength" ? "numeric" : "text"}" type="text" value="${esc(planned ? (z.dist || "") : e.timed ? (z.sec ?? "") : z.r)}" placeholder="${esc(ph[1])}" data-in="${e.kind === "cardio" ? "dist" : e.timed ? "sec" : "r"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[1]} set ${lab}"></td>
       ${rpe ? `<td><input inputmode="decimal" type="text" value="${esc(z.rpe)}" placeholder="8" data-in="rpe" data-ei="${ei}" data-si="${si}" aria-label="RPE set ${lab}" class="rpe"></td>` : ""}
       <td><button class="ck" data-act="doneSet" data-ei="${ei}" data-si="${si}" aria-label="${z.done ? "Undo" : "Complete"} set ${lab}" aria-pressed="${z.done}">${ic("check",20)}</button></td></tr>`; }).join("")}
     </tbody></table>
     ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
-    <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} Set</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
+    <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Pair" : "Set"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
 }
 function runClock(seconds) {
@@ -1849,7 +1884,7 @@ async function saveReviewableWorkoutEdit(session) {
   if (session.coachReview?.status === "pending") void reviewWorkout(session);
 }
 function workoutReviewEvidence(exercise) {
-  const sets = exercise.sets.filter(set => set.done && (set.t || "n") === "n");
+  const sets = exercise.sets.filter(set => set.done && ["n","a"].includes(set.t || "n") && set.side !== "R");
   const planned = Number(exercise.target?.sets);
   const plannedSets = Number.isInteger(planned) && planned > 0 ? planned : undefined;
   const reportedPain = exercise.skipped === "pain" || exercise.feedback?.effort === "pain" ||
@@ -1858,7 +1893,7 @@ function workoutReviewEvidence(exercise) {
     sets.some(set => set.feedback?.stoppedEarly);
   const reps = exercise.kind === "strength" &&
     String(exercise.target?.reps || "").match(/^\s*(\d+)(?:\s*[-–]\s*\d+)?(?:\s+reps?)?\s*$/i);
-  const minimumReps = Number(reps?.[1]) || undefined;
+  const minimumReps = exercise.timed || exercise.assisted ? undefined : Number(reps?.[1]) || undefined;
   const belowRepTarget = minimumReps ? sets.filter(set => /^[0-9]+$/.test(String(set.r ?? "").trim()) && Number(set.r) < minimumReps).length : 0;
   const evidence = {loggedSets:sets.length, plannedSets, reportedPain, stoppedEarly,
     effort:exercise.feedback?.effort, minimumReps, belowRepTarget};
@@ -2057,9 +2092,9 @@ async function finishWorkout(expected) {
     .map(z => z.done ? z : {...z, done:true})})).filter(e => e.sets.length || e.skipped || e.feedback);
   const prs = []; let vol = 0, sets = 0;
   for (const e of kept) {
-    if (e.kind !== "strength") { sets += e.sets.filter(z => z.t !== "w").length; continue; }
+    if (e.kind !== "strength") { sets += e.sets.filter(countsAsSet).length; continue; }
     const prev = bestOf(e.exId, A.start); let now = {e1:0};
-    for (const z of e.sets) if (z.t !== "w") { const lb = toLb(+z.w || 0, z.u); vol += lb * (+z.r || 0) * handsFor(e); sets++; const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
+    for (const z of e.sets) if (z.t !== "w") { if (countsAsSet(z)) sets++; if (!loadCounts(e, z)) continue; const lb = toLb(+z.w || 0, z.u); vol += lb * (+z.r || 0) * handsFor(e); const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
     if (now.e1 && prev.e1 && now.e1 > prev.e1 * 1.005) prs.push({exId:e.exId, name:e.name, text:`${fmtW(now.w, now.u)} ${S.settings.units} × ${now.r} — est. 1RM ${Math.round(S.settings.units === "kg" ? now.e1 * KG : now.e1)} (estimate)`});
   }
   const unloggedExercises = A.exercises.filter(e => !e.skipped && !e.sets.some(z => recordedSet(e,z))).map(e => e.name);
@@ -2167,7 +2202,7 @@ VIEWS.session = () => {
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
-    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.w !== "" ? fmtW(z.w, z.u) + "×" : ""}${esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div></div>`).join("")}
+    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div></div>`).join("")}
   ${s.exercises.some(e => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run)) ? `<details class="card"><summary>Cardio distance settings</summary>${s.exercises.map((e,i) => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run) ? `<div class="stack"><b>${esc(e.name)}</b>${cardioDistanceFields(e,i,s.id)}</div>` : "").join("")}</details>` : ""}
   ${s.source === "repwright" ? `<div class="card stack"><h3>Exercise feedback</h3>${s.exercises.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(s,e,i)}</div>`).join("")}</div>` : ""}
   <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Share workout</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
@@ -2266,7 +2301,7 @@ function csvEsc(c) { return /[",\n]/.test(String(c)) ? `"${String(c).replace(/"/
 function exportSetsCsv() {
   const rows = [["date","time","workout","exercise","exercise_id","set","type","weight","unit","reps","rpe","minutes","distance",
     "notes","average_heart_rate_bpm","distance_scope","distance_unit","workout_id","exercise_order","exercise_kind",
-    "workout_duration_seconds","interval_work_seconds","interval_recovery_seconds","interval_effort","completed"]];
+    "workout_duration_seconds","interval_work_seconds","interval_recovery_seconds","interval_effort","completed","side","seconds","assisted"]];
   for (const workout of SESS.slice().reverse()) {
     const date = new Date(workout.start);
     const time = workout.dateOnly ? "" : `${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -2276,17 +2311,17 @@ function exportSetsCsv() {
       exercise.sets.forEach((set,i) => {
         const distance = exercise.kind === "cardio" ? cardioDistance(exercise,set) : null;
         rows.push([ymd(date),time,workout.name,exercise.name,exercise.exId,labels[i],
-          set.t === "w" ? "warmup" : set.t === "d" ? "drop" : "working",set.w ?? "",set.u || "",set.r ?? "",
+          SET_TYPE_NAMES[set.t] || "working",set.w ?? "",set.u || "",set.r ?? "",
           set.rpe ?? "",set.min ?? "",set.dist ?? "",exercise.skipped ? "skipped:" + exercise.skipped : "",set.hr ?? "",
           distance?.mode || "",exercise.distanceUnit || "",workout.id || "",index + 1,exercise.kind,duration,
           set.interval?.work ?? "",set.interval?.recovery ?? "",set.interval ? set.interval.effort ?? "hard" : "",
-          recordedSet(exercise,set) ? "yes" : "no"]);
+          recordedSet(exercise,set) ? "yes" : "no",set.side || "",set.sec ?? "",exercise.assisted ? "yes" : ""]);
       });
     });
   }
   return rows.map(row => row.map(csvEsc).join(",")).join("\n");
 }
-function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { let n = 0; e.sets.forEach(z => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(++n), z.w ? (z.u === "kg" ? +z.w : +z.w) : 0, parseInt(z.r) || 0, z.dist || 0, z.min ? +z.min * 60 : 0, "", "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
+function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { let n = 0; e.sets.forEach(z => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(++n), z.w && !e.assisted ? +z.w : 0, e.timed ? 0 : parseInt(z.r) || 0, z.dist || 0, z.sec ? +z.sec : z.min ? +z.min * 60 : 0, [z.side ? `side ${z.side}` : "", z.t === "a" ? "AMRAP" : "", e.assisted && z.w ? `assisted ${z.w} ${z.u || ""}` : ""].filter(Boolean).join("; "), "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
 function planItemText(item) {
   const interval = (item.kind === "cardio" || kindOf(exOf(item.exId || item.ex)) === "cardio") && cardioInterval(item);
   if (interval) {
@@ -4016,7 +4051,7 @@ document.addEventListener("click", async e => {
       }
       break;
     }
-    case "setType": { const z = A.exercises[ei].sets[si]; z.t = z.t === "n" ? "w" : z.t === "w" ? "d" : "n"; await saveActive(); render(); break; }
+    case "setType": { const z = A.exercises[ei].sets[si]; z.t = z.t === "n" ? "w" : z.t === "w" ? "d" : z.t === "d" ? "a" : "n"; await saveActive(); render(); break; }
     case "copyPrev": { const e2 = A.exercises[ei]; const pv = prevSetsFor(e2.exId); const labs = setLabelSeq(e2); const idx = e2.sets.slice(0, si + 1).filter(z => z.t !== "w").length - 1; const p0 = pv && pv.sets[idx]; if (p0) { const z = e2.sets[si]; z.w = p0.w; z.u = p0.u; z.r = p0.r; z.min = p0.min || ""; if (e2.kind !== "cardio") z.dist = p0.dist || ""; await saveActive(); render(); } break; }
     case "reviewIncrease": {
       const program = prog();
@@ -4076,7 +4111,8 @@ document.addEventListener("click", async e => {
     case "startIntervals": startIntervals(A?.exercises[ei]); break;
     case "stopIntervals": tickIntervals(Date.now(), true); break;
     case "doneSet": completeSet(ei, si); break;
-    case "addSet": { const ss = A.exercises[ei].sets; const l = ss[ss.length - 1] || {}; ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
+    case "addSet": { const e2 = A.exercises[ei], ss = e2.sets; const l = ss[ss.length - 1] || {}; if (e2.sides) { ss.push(blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"L"}), blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"R"})); } else ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
+    case "setOptions": { const e2 = A.exercises[ei]; if (e2) setOptionsSheet(e2); break; }
     case "rest": if (b.dataset.d === "skip") { restEnd = 0; A && (A.restEnd = 0); const t = $("#timer"); if (t) t.remove(); native({type:"restCancel"}); if (guide.enabled()) void guide.nextCue(); } else { restEnd += +b.dataset.d * 1000; A && (A.restEnd = restEnd); native({type:"restStart", seconds:Math.max(0, (restEnd - Date.now()) / 1000), title:restFor}); } if (A) saveActive(); tickFn(); break;
     case "warmups": { const e2 = A.exercises[ei]; const first = e2.sets.find(z => z.t !== "w" && z.w !== "") ; const pv = prevSetsFor(e2.exId); const work = first ? toLb(+first.w, first.u) : pv && pv.sets[0] ? toLb(+pv.sets[0].w, pv.sets[0].u) : 0;
       if (!work) { toast("Enter your working weight first"); break; } const ws = warmupSets(work, "lb"); if (!ws.length) { toast("Working weight is at or below the bar"); break; }
@@ -4248,7 +4284,7 @@ window.addEventListener("rw-native", () => { if (route() === "settings") render(
 
 const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet,
-  setNumber:(e,si) => setLabelSeq(e)[si],
+  setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
     const comparable = e.sets.slice(0,si).findLast(z => z.done && z.t === "n")
