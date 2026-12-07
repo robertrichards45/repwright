@@ -56,6 +56,10 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-26.02 (More organised) | yes | yes | — | n/a | yes | [48] |
 | RW-26.03 (all features discoverable) | yes | yes | — | n/a | yes | [48] |
 | RW-26.04 (both themes) | yes | yes | — | n/a | yes | [48] |
+| RW-22.01 (taps measured for common workflows) | yes | yes | — | n/a | yes | [49] |
+| RW-22.02 (bottom navigation and legacy routes preserved) | yes | yes | — | n/a | yes | [49] |
+| RW-22.03 (duplicate program shortcut removed; More grouped) | yes | yes | — | n/a | yes | [49] |
+| RW-22.04 (one-tap workout/Coach; one or two taps for history/import/nutrition/tools) | yes | yes | — | n/a | yes | [49] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

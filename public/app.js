@@ -643,7 +643,7 @@ VIEWS.today = () => {
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${esc(RWGuided.styleLabels[S.voiceStyle] || "Motivational")} · ${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <p class="fp-coach-msg">“${coachLine}”</p>
     <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${esc(cname)}</button>
-    <div class="fp-chips"><a href="#review">Weekly review</a><a href="#build">Build a program</a><a href="#build/manual">Build my own</a><a href="#plan">Saved plans</a></div>
+    <div class="fp-chips"><a href="#coach">Chat with ${esc(cname)}</a><a href="#review">Weekly review</a><a href="#build">Build a program</a><a href="#build/manual">Build my own</a></div>
   </section>`;
   return `${dash}
   ${imp}
