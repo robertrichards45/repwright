@@ -616,11 +616,14 @@ const routeArg = () => decodeURIComponent((location.hash || "").split("/").slice
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); }
 let lastRoute = null;
 function render() {
-  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
+  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
   $("#netDot").hidden = SERVER.online;
+  // This editor has no live server content. A status refresh must not discard a reviewed import
+  // or detach the file input while a local file is being read.
+  if(r==="planimport"&&lastRoute==="planimport"&&$("#pastedPlanText")){fpHeaderWatch();return;}
   const v = VIEWS[r] || VIEWS.today;
   const bodyDraft = r === "body" && lastRoute === "body" && !bodyClearDraftOnRender ? RWBody.captureDraft(document) : null;
   const composer = r === "coach" && lastRoute === "coach" ? $("#coachIn") : null;
@@ -842,9 +845,81 @@ VIEWS.fitnesstests = () => '<div id="fitnessTestHost"></div>';
 VIEWS.fitnesstests.after = () => {
   const host=$("#fitnessTestHost");if(host&&window.RWFitnessTests)RWFitnessTests.mount(host,{load:()=>RWDB.get("kv","fitnessTests"),commit:(expected,next)=>RWDB.compareAndPutFitnessTests(expected,next),today:ymd,makeId:uid,download,availableGear:Object.keys(RW.EQUIP),openBuilder:premiumBridge.openFitnessBuilder});
 };
+let pastedPlanInput={name:"",text:""};
+VIEWS.planimport=()=>`<section class="card stack" aria-label="Import training plan"><h1>Import a training plan</h1>
+  <p class="small mute">Choose a CSV/TSV file or paste spreadsheet rows using the template headings. This saves a future program, not workout history. Nothing is uploaded or activated.</p>
+  <label class="f">Plan name<input id="pastedPlanName" maxlength="80" value="${esc(pastedPlanInput.name)}" autocomplete="off"></label>
+  <label class="f">Plan CSV or spreadsheet rows<textarea id="pastedPlanText" rows="9" maxlength="64000" spellcheck="false">${esc(pastedPlanInput.text)}</textarea></label>
+  <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose CSV or TSV</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,text/csv,text/tab-separated-values" hidden><button class="btn" id="pastedPlanExample">Load example</button><button class="btn pri" id="pastedPlanReview">Review pasted plan</button></div>
+  <div class="row wrap"><button class="btn" id="pastedPlanTemplate">Download CSV template</button><span class="small mute">Includes only the column headings. Use Load example to see two sample rows.</span></div>
+  <p class="small mute">Use exact Exercise Library names for supported strength or timed cardio moves. Loads and units stay as written, for reference only. Load and Notes can be blank.</p>
+  <p class="small" id="pastedPlanStatus" role="status"></p><div class="stack" id="pastedPlanPreview"></div><a class="btn" href="#plan">Back to saved plans</a></section>`;
+function pastedPlanExercise(input){
+  const x=EXI.get(input.toLowerCase())||byName(input);
+  if(!x)return null;
+  const k=kindOf(x),modes=setModesFor(x);
+  if(k==="strength"&&(modes.timed||modes.assisted||modes.sides||x.p==="mobility"))return null;
+  return {id:x.id,name:x.n,kind:k};
+}
+VIEWS.planimport.after=()=>{
+  const name=$("#pastedPlanName"),text=$("#pastedPlanText"),out=$("#pastedPlanPreview"),status=$("#pastedPlanStatus");
+  if(!window.RWPlanImport)return;
+  function invalidate(){pastedPlanInput={name:name.value,text:text.value};out.replaceChildren();status.textContent="";}
+  const file=$("#pastedPlanFile");
+  let fileRead=0;
+  $("#pastedPlanChoose").onclick=()=>file.click();
+  $("#pastedPlanTemplate").onclick=()=>download("beyondrep-training-plan-template.csv",RWPlanImport.template("csv"),"text/csv;charset=utf-8");
+  name.oninput=text.oninput=()=>{fileRead++;invalidate();};
+  file.onchange=async()=>{
+    const f=file.files[0];file.value="";
+    if(!f)return;
+    const current=++fileRead;
+    if(text.value.trim())return void(status.textContent="Clear the current rows before loading a file.");
+    if(!/\.(csv|tsv)$/i.test(f.name)||!f.size||f.size>RWPlanImport.maxBytes)
+      return void(status.textContent="Choose a nonempty CSV or TSV file up to 64 KB.");
+    try {
+      const raw=new TextDecoder("utf-8",{fatal:true}).decode(await f.arrayBuffer());
+      if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
+      text.value=raw;invalidate();status.textContent="File loaded on this device. Review it before saving.";
+    }catch{if(current===fileRead&&file.isConnected)status.textContent="The file could not be read as UTF-8. Export it again as CSV or TSV, or paste its rows.";}
+  };
+  $("#pastedPlanExample").onclick=()=>{
+    fileRead++;
+    if(text.value.trim())return void(status.textContent="Clear the current rows first, or keep editing them.");
+    name.value=name.value||"Example training plan";text.value=RWPlanImport.example;invalidate();
+  };
+  $("#pastedPlanReview").onclick=()=>{
+    invalidate();
+    const input={name:name.value.trim(),text:text.value};let plan;
+    if(!input.name)return void(status.textContent="Enter a plan name.");
+    try{plan=RWPlanImport.parse(input.text,pastedPlanExercise);}
+    catch(error){return void(status.textContent=error.message);}
+    out.innerHTML=`<h2>Review the prescribed plan</h2><p>${esc(input.name)} · ${plan.weeksTotal} ${plan.weeksTotal===1?"week":"weeks"} · ${plan.rowCount} exercise rows.</p>
+      ${plan.blocks.map((b,i)=>`<details ${i===0?"open":""}><summary>${esc(b.name)}</summary>${b.days.map(day=>`<h3>${esc(DOWL[day.dow])} · ${esc(day.name)}</h3><ul>${day.items.map(item=>
+      `<li>${esc(item.ex)}: ${item.sets} × ${esc(item.reps)} · rest ${item.rest}s${item.load?" · "+esc(item.load):""}${item.note?" · "+esc(item.note):""}</li>`).join("")}</ul>`).join("")}</details>`).join("")}
+      <p class="small mute">Review schedule, sets, rest and units. Your current program and workout history stay untouched.</p>
+      <button class="btn pri" id="pastedPlanSave">Save as a new plan</button>`;
+    const save=$("#pastedPlanSave",out);
+    save.onclick=async()=>{
+      if(save.disabled||!out.isConnected||route()!=="planimport")return;
+      save.disabled=true;
+      const same=()=>route()==="planimport"&&save.isConnected&&input.text===text.value&&input.name===name.value.trim();
+      try{
+        const id=await RWPlanImport.identity(plan,async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join(""));
+        if(!same())return;
+        const blocks=plan.blocks.map(b=>({...b,days:b.days.map(d=>({...d,items:d.items.map(item=>({...item,uid:uid()}))}))}));
+        const next={id,name:input.name,weeksTotal:plan.weeksTotal,source:"Imported from pasted plan",blocks,original:JSON.parse(JSON.stringify(blocks)),revisions:[],createdAt:Date.now()};
+        if(!await RWDB.addImportedPlan(next))return void(status.textContent="An identical plan is already saved. Nothing was changed.");
+        PROGS[id]=next;pastedPlanInput={name:"",text:""};
+        if(route()==="planimport"){go("plan");toast("Imported as a saved plan. Your active program hasn’t changed.");}
+      }catch(error){if(status.isConnected)status.textContent="Couldn’t save the plan. Try again.";}
+      finally{if(save.isConnected)save.disabled=false;}
+    };
+  };
+};
 VIEWS.plan = () => {
   const p = prog();
-  const savedPlans = `<div class="card stack"><div class="row between"><h3>Saved plans</h3><a class="btn sm" href="#build">Build a program</a></div><a class="btn sm" href="#fitnesstests">Fitness test preparation</a>
+  const savedPlans = `<div class="card stack"><div class="row between"><h3>Saved plans</h3><a class="btn sm" href="#build">Build a program</a></div><div class="row wrap"><a class="btn sm" href="#fitnesstests">Fitness test preparation</a><a class="btn sm" href="#planimport">Import a training plan</a></div>
     ${Object.values(PROGS).length ? `<div class="list">${Object.values(PROGS).map(saved => `<div class="li row between">
       <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span></span>
       <button class="btn sm ghost" data-act="sharePlan" data-id="${esc(saved.id)}" aria-label="Share ${esc(saved.name)}">Share</button>

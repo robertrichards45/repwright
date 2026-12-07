@@ -8,7 +8,7 @@ from playwright.async_api import async_playwright
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 AXE_PATH = os.environ.get("REPWRIGHT_AXE", "/home/claude/tools/axe/node_modules/axe-core/axe.min.js")
-VIEWS = "today train plan progress history fuel coach more settings library tools import body checkin coachmemory connect help about profile fitnesstests camera".split()
+VIEWS = "today train plan progress history fuel coach more settings library tools import body checkin coachmemory connect help about profile fitnesstests camera planimport".split()
 OVER = """() => { const W = document.documentElement.clientWidth, bad = [];
   for (const el of document.querySelectorAll('body *')) { const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
     if (!r.width || cs.visibility === 'hidden' || el.closest('[aria-hidden=true]')) continue;

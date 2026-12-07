@@ -132,6 +132,17 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
     })),
+    addImportedPlan: (next) => tx("programs","readwrite",store=>new Promise((resolve,reject)=>{
+      const id=next?.id;
+      if(typeof id!=="string"||!/^pasted-plan-[0-9a-f]{64}$/.test(id))return reject(new Error("Invalid imported plan"));
+      const read=store.getKey(id);
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        if(read.result!==undefined)return resolve(false);
+        const write=store.add(next,id);
+        write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
+      };
+    })),
     compareAndPutProgram: (id, expected, next) => tx("programs","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get(id);
       read.onerror=()=>reject(read.error);

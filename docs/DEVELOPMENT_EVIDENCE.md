@@ -322,3 +322,7 @@ Fitness Test Prep offers a format-only starter with a user-selected pull-up or p
 ## Phase 2: find official fitness reference links offline (BR2-09.01/.02/.03 partial)
 
 The existing fixed agency directory is searchable by branch name, agency name, common acronym and reference title. Filtering never fetches or verifies current standards, changes rules, or writes to profile or history; opening the official link still requires an internet connection.
+
+## Phase 2: import a future training prescription from pasted rows (BR2-08.05 partial)
+
+The Plan screen accepts bounded CSV/TSV files or explicitly formatted pasted spreadsheet rows entirely offline. Download CSV template provides only the column headings; Load example gives separate sample rows without incorporating any user data. It shows exact known exercise matches, workout days, weeks, sets/reps or cardio duration, rests, and original load/notes before saving. Unsupported/ambiguous rows block save instead of being guessed, and a matching prescription cannot overwrite a saved copy. Import never activates a program, creates history, or sends data. Native spreadsheets/PDF, arbitrary OCR, verbal import and broad competitor formats remain separate work.
