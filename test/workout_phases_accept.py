@@ -26,6 +26,17 @@ async def main():
         await expect(g).to_contain_text("Warm-up: 5 min")
         await g.get_by_role("button",name="Undo warm-up record").click()
         await expect(g.locator("#phaseMinutes_warmup")).to_be_visible()
+        await g.locator("#phaseTarget_warmup").fill("1")
+        await g.get_by_role("button",name="Start warm-up timer").click()
+        await expect(g.locator("#phaseClock")).to_be_visible()
+        await g.get_by_role("button",name="Pause timer").click()
+        await expect(g.locator("#phaseClock")).to_contain_text("Paused")
+        await page.reload();await expect(g.locator("#phaseClock")).to_contain_text("Paused")
+        await g.get_by_role("button",name="Resume timer").click()
+        await g.get_by_role("button",name="Review elapsed time").click()
+        await expect(g.locator("#phaseClock")).to_contain_text("Review")
+        active=await page.evaluate("()=>window.__rw.state.ACTIVE")
+        assert active["phaseTimer"]["status"]=="review" and not active.get("prePost",{}).get("warmup"),active
         await g.locator("#phaseMinutes_warmup").fill("4")
         await g.get_by_role("button",name="Log warm-up",exact=True).click()
         await expect(g).to_contain_text("Warm-up: 4 min")
@@ -35,6 +46,10 @@ async def main():
         await page.locator('input[data-ei="0"][data-si="0"][data-in="r"]').fill("8")
         await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
         await page.get_by_role("button",name="Skip",exact=True).first.click()
+        await g.get_by_role("button",name="Start cool-down timer").click()
+        await page.locator("[data-act=finishW]").first.click()
+        await expect(page.locator(".toast")).to_contain_text("Review or discard")
+        await g.get_by_role("button",name="Discard timer").click()
         await g.get_by_role("button",name="Skip cool-down").click()
         await expect(g).to_contain_text("Cool-down: skipped")
         await g.get_by_role("button",name="Undo cool-down record").click()
@@ -46,7 +61,7 @@ async def main():
         sessions=await page.evaluate("async()=> (await RWDB.all('sessions')).map(x=>x[1])")
         assert len(sessions)==1,sessions
         s=sessions[0];assert s["setCount"]==1 and s["volumeLb"]==1080,s
-        assert s["prePost"]["warmup"]["minutes"]==4 and s["prePost"]["cooldown"]["minutes"]==3,s
+        assert s["prePost"]["warmup"]["minutes"]==4 and s["prePost"]["cooldown"]["minutes"]==3 and "phaseTimer" not in s,s
         await page.evaluate("()=>document.getElementById('sheet')?.remove()")
         await page.goto(BASE+"/#session/"+s["id"])
         await expect(page.locator("main")).to_contain_text("Warm-up: 4 min")
