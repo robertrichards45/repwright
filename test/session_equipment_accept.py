@@ -97,6 +97,17 @@ async def main():
         await expect(status).to_contain_text("Equipment applied to this workout only")
         assert (await state())["equipmentToday"]["available"] == ["bn","db"]
         assert await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)") == prefs
+        await expect(page.locator("main")).to_contain_text("Equipment confirmed for this workout")
+        await page.get_by_role("button",name="Adjust today").click()
+        await dialog.get_by_role("button",name="Choose today's equipment").click()
+        await dialog.get_by_role("button",name="Return to usual equipment").click()
+        await expect(dialog).to_contain_text("Current exercises and logged sets stay unchanged.")
+        assert (await state())["equipmentToday"]["available"] == ["bn","db"]
+        before=(await state())["exercises"]
+        await dialog.get_by_role("button",name="Accept",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Usual equipment restored")
+        assert not (await state()).get("equipmentToday") and (await state())["exercises"]==before
+        assert await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)") == prefs
         assert not errors, errors
         await browser.close()
     print("PASS Chromium: confirmed session-only equipment, preview, stale write protection, undo and reload")

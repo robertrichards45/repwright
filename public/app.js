@@ -918,6 +918,7 @@ VIEWS.train = () => {
   <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2></div>
   <div class="row"><button class="btn sm" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button><a class="btn sm" href="#plan">Switch plan</a><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
   ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
+  ${A.equipmentToday?.version===1 ? `<p class="small mute">Equipment confirmed for this workout: ${esc(confirmedEquipment(A.equipmentToday.available).map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only")}.</p>` : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
   ${guide.controls()}
   ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[]) : ""}
@@ -4229,9 +4230,9 @@ function swapForToday(workout,exercise) {
 }
 function showProposal(P) {
   if (!P.diff.length) { sheet(`<h3>${esc(P.title)}</h3><p>${P.overLimit ? esc(P.explain) : "No changes needed — today’s session already fits."}</p><button class="btn pri" data-act="close">OK</button>`); return; }
-  window.__rwProposal = {...P,workout:ACTIVE.id,snapshot:JSON.stringify(ACTIVE.exercises),...(P.equipmentToday?{expectedWorkout:JSON.stringify(ACTIVE)}:{})};
+  window.__rwProposal = {...P,workout:ACTIVE.id,snapshot:JSON.stringify(ACTIVE.exercises),...((P.equipmentToday||P.clearEquipmentToday)?{expectedWorkout:JSON.stringify(ACTIVE)}:{})};
   sheet(`<span class="tag">Proposed change</span><h3 style="margin-top:8px">${esc(P.title)}</h3><ul>${P.diff.map(d => `<li>${esc(d)}</li>`).join("")}</ul><p class="small mute">${esc(P.explain)}</p>${P.rejected && P.rejected.length ? `<p class="small" style="color:var(--warn)">Not offered (failed checks): ${P.rejected.map(esc).join("; ")}</p>` : ""}
-  <div class="row"><button class="btn pri" data-act="propAccept">Accept</button>${P.equipmentToday?"":'<button class="btn" data-act="propEdit">Accept, then edit</button>'}<button class="btn ghost" data-act="close">Decline</button></div>`);
+  <div class="row"><button class="btn pri" data-act="propAccept">Accept</button>${P.equipmentToday||P.clearEquipmentToday?"":'<button class="btn" data-act="propEdit">Accept, then edit</button>'}<button class="btn ghost" data-act="close">Decline</button></div>`);
 }
 let equipmentTodayWrite=false;
 async function applyEquipmentToday(P,fromCoach=false){
@@ -4240,7 +4241,8 @@ async function applyEquipmentToday(P,fromCoach=false){
   if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||JSON.stringify(workout)!==expected)
     return unable("Workout changed. Open Adjust today again.");
   const before=JSON.parse(expected), next=JSON.parse(expected);
-  next.equipmentToday=P.equipmentToday;
+  if(P.clearEquipmentToday)delete next.equipmentToday;
+  else next.equipmentToday=P.equipmentToday;
   (next.adjustLog||=[]).push({at:Date.now(),title:P.title,diff:P.diff});
   next.exercises=P.after;
   for(const e of next.exercises){
@@ -4255,7 +4257,7 @@ async function applyEquipmentToday(P,fromCoach=false){
     }
     ACTIVE=next;if(!fromCoach)closeSheet();render();
     const applied=JSON.stringify(next);
-    toast("Equipment applied to this workout only",async()=>{
+    toast(P.clearEquipmentToday?"Usual equipment restored for this workout":"Equipment applied to this workout only",async()=>{
       if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||ACTIVE!==next||JSON.stringify(next)!==applied)
         return toast("Workout changed. Equipment adjustment can no longer be undone.");
       equipmentTodayWrite=true;
@@ -4265,7 +4267,7 @@ async function applyEquipmentToday(P,fromCoach=false){
         ACTIVE=before;render();toast("Equipment adjustment undone.");
       }catch(error){warnSave(error);}finally{equipmentTodayWrite=false;}
     });
-    return {ok:true,message:"Equipment applied to this workout only. Your saved program and home equipment did not change."};
+    return {ok:true,message:P.clearEquipmentToday?"Usual equipment restored for this workout. Existing exercises did not change.":"Equipment applied to this workout only. Your saved program and home equipment did not change."};
   }catch(error){warnSave(error);return {ok:false,reason:"storage",message:"Could not save the equipment change."};}finally{equipmentTodayWrite=false;}
 }
 async function acceptProposal(thenEdit) {
@@ -4274,7 +4276,7 @@ async function acceptProposal(thenEdit) {
     closeSheet(); return toast("Your workout changed. Open Adjust today again.");
   }
   window.__rwProposal = null;
-  if(P.equipmentToday)return applyEquipmentToday(P);
+  if(P.equipmentToday||P.clearEquipmentToday)return applyEquipmentToday(P);
   const before = cloneEx(ACTIVE.exercises); ACTIVE.adjustLog = ACTIVE.adjustLog || []; ACTIVE.adjustLog.push({at:Date.now(), title:P.title, diff:P.diff});
   for (const e of P.after) { const orig = before.find(b => b.uid === e.uid); if (orig && orig.exId !== e.exId) { ACTIVE.swaps = ACTIVE.swaps || []; ACTIVE.swaps.push({from:orig.planned || orig.exId, to:e.exId}); } }
   ACTIVE.exercises = P.after; await saveActive(); closeSheet(); render();
@@ -4320,7 +4322,7 @@ function equipmentTodaySheet(){
   const dialog=sheet(`<h3>Different gym today</h3><p class="small mute">Select only the equipment you’ve confirmed is available. Leave all unchecked for bodyweight only. Nothing changes until you accept the preview.</p>
     ${photo}
     <div class="checks">${Object.entries(RW.EQUIP).filter(([key])=>key!=="bw").map(([key,label])=>`<label><input type="checkbox" data-confirmed-equip="${esc(key)}" ${current.includes(key)?"checked":""}> ${esc(label)} <span class="small mute" data-photo-equip="${esc(key)}"></span></label>`).join("")}</div>
-    <div class="row"><button class="btn pri" data-act="previewEquipmentToday">Preview for this workout</button><button class="btn" data-act="close">Cancel</button></div>`);
+    <div class="row"><button class="btn pri" data-act="previewEquipmentToday">Preview for this workout</button>${workout.equipmentToday?`<button class="btn" data-act="previewClearEquipmentToday">Return to usual equipment</button>`:""}<button class="btn" data-act="close">Cancel</button></div>`);
   if(!canSuggest)return;
   const fileInput=$("#gymEquipPhoto",dialog),send=$("#gymEquipSend",dialog),out=$("#gymEquipResult",dialog);
   const clip=$("#gymEquipClip",dialog),clipPreview=$("#gymClipPreview",dialog),video=$("#gymClipVideo",dialog),frame=$("#gymClipFrame",dialog);
@@ -4488,6 +4490,13 @@ document.addEventListener("click", async e => {
     case "adjEquip": { const miss = $$("[data-miss]:checked").map(i => i.dataset.miss); if (!miss.length) { toast("Tick what's unavailable"); break; } showProposal(proposeEquip(miss, "")); break; }
     case "equipmentToday": if(A)equipmentTodaySheet();break;
     case "previewEquipmentToday": if(A&&!A.interval&&!A.outdoorRun)showProposal(proposeEquip([],"today",$$("[data-confirmed-equip]:checked").map(el=>el.dataset.confirmedEquip)));break;
+    case "previewClearEquipmentToday":
+      if(A?.equipmentToday&&!A.interval&&!A.outdoorRun){
+        showProposal({title:"Return to usual equipment",after:cloneEx(A.exercises),clearEquipmentToday:true,
+          diff:["Stop using the temporary equipment list for this workout."],
+          explain:"Current exercises and logged sets stay unchanged. Your saved program and home equipment are not edited."});
+      }
+      break;
     case "adjTravel": showProposal(proposeEquip([], "travel")); break;
     case "adjAI": { const q = $("#adjAsk").value.trim(); if (!q) break; b.disabled = true; b.innerHTML = '<span class="spin"></span>'; const mm = (q.match(/(\d+)\s*min/) || [])[1]; try { await aiAdjust(q, mm ? +mm : null); } catch (er) { toast(er.message); b.disabled = false; b.textContent = "Suggest changes"; } break; }
     case "propAccept": acceptProposal(false); break;

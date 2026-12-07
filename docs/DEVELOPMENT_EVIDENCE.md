@@ -138,3 +138,7 @@ One selected JPEG, PNG, or WebP can be sent only with active AI consent and an e
 ## Phase 2: one still frame from a local gym clip
 
 An optional clip stays on this device and can be paused to select one frame. The user explicitly captures and sends the JPEG still; the video, its filename and audio are never sent. Seeking invalidates a selected frame until the user confirms the new position. Existing consent, allowlisted suggestions and manual equipment confirmation still apply. No automated room scan, video upload, or actual provider recognition is claimed.
+
+## Phase 2: review and clear the temporary gym inventory
+
+Train shows which equipment is confirmed for the current session. Return to usual equipment previews clearing that inventory only, keeping current exercises, logged sets and the saved plan unchanged. The same compare-and-put guard protects apply and immediate undo.
