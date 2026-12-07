@@ -623,9 +623,22 @@ function render() {
   $("#netDot").hidden = SERVER.online;
   const v = VIEWS[r] || VIEWS.today;
   const bodyDraft = r === "body" && lastRoute === "body" && !bodyClearDraftOnRender ? RWBody.captureDraft(document) : null;
+  const composer = r === "coach" && lastRoute === "coach" ? $("#coachIn") : null;
+  const coachDraft = composer ? {value:composer.value,focused:document.activeElement===composer,
+    start:composer.selectionStart,end:composer.selectionEnd} : null;
   $("#view").innerHTML = v();
   if (v.after) v.after();
   if (bodyDraft) RWBody.restoreDraft(document,bodyDraft);
+  if (coachDraft) {
+    const field=$("#coachIn");
+    if(field){
+      field.value=coachDraft.value;
+      if(coachDraft.focused){
+        field.focus({preventScroll:true});
+        field.setSelectionRange(coachDraft.start,coachDraft.end);
+      }
+    }
+  }
   fpHeaderWatch();
   if (r !== lastRoute) { window.scrollTo(0, 0); lastRoute = r; }
 }
@@ -4549,7 +4562,12 @@ VIEWS.coach = () => {
   <p class="fp-foot">${cname} is an AI trainer (opt-in). AI replies use your messages, plan, avoidance rules, relevant saved Coach notes and up to ${COACH_RECENT_SESSION_LIMIT} recent workouts. They don’t attach separate food or body-measurement logs or photos. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form></div>`;
 };
-VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => { e.preventDefault(); const v = $("#coachIn").value.trim(); if (v) ask(v); }; };
+VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => {
+  e.preventDefault();
+  if(coachBusy)return;
+  const field=$("#coachIn"),v=field.value.trim();
+  if(v){field.value="";ask(v);}
+}; };
 function reviewCoachBuilder(intent){
   const profile=S.profile, allowedMinutes=Array.from({length:22},(_,i)=>15+i*5), allowedDays=[1,2,3,4,5,6];
   const initialDays=intent.days??Number(profile.daysPerWeek),initialMinutes=intent.minutes??Number(profile.sessionMin);
@@ -5964,7 +5982,7 @@ document.addEventListener("click", async e => {
     case "guideStop": if (A) { A.guidanceOff = true; void saveActive(); } guide.stop(); break;
     case "guideForget": if (A?.exercises[ei]) guide.forgetLoad(A.exercises[ei]); closeSheet(); break;
     case "ask": ask(b.dataset.q); break;
-    case "clearChat": CHAT = []; RWDB.put("kv", "chat", CHAT); render(); break;
+    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; CHAT = []; RWDB.put("kv", "chat", CHAT); render(); break;
     case "reviewQuickBody": if(!quickBodyListen)reviewQuickBody($("#quickBodyText")?.value);break;
     case "listenQuickBody": listenQuickBody();break;
     case "saveQuickBody": await saveQuickBody();break;

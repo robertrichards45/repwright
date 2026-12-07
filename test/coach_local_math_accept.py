@@ -24,8 +24,14 @@ async def main():
         errors=[]
         page.on("pageerror",lambda error:errors.append(str(error)))
         await page.goto(BASE+"/#coach")
-        async def ask(text,expected,local=True):
-            await page.locator("#coachIn").fill(text)
+        async def ask(text,expected,local=True,rerender=False):
+            field=page.locator("#coachIn")
+            await field.fill(text)
+            if rerender:
+                # Connectivity can redraw the Coach view after typing but before tapping Send.
+                await page.evaluate("()=>window.dispatchEvent(new Event('offline'))")
+                await expect(field).to_have_value(text)
+                await expect(field).to_be_focused()
             await page.get_by_role("button",name="Send",exact=True).click()
             reply=page.locator("#chat .msg.a").last
             await expect(reply).to_contain_text(expected)
@@ -34,7 +40,8 @@ async def main():
             else:
                 await expect(reply).not_to_contain_text("On-device answer")
         await ctx.set_offline(True)
-        await ask("Convert 225 lb to kg", "225 lb is about 102.0583 kg.")
+        await ask("Convert 225 lb to kg", "225 lb is about 102.0583 kg.", rerender=True)
+        await expect(page.locator("#coachIn")).to_have_value("")
         await ask("How many pounds are in 60 kg?", "60 kg is about 132.2774 lb.")
         await ask("How much volume have I logged so far?", "There isn’t an active workout.")
         assert sent==[]
