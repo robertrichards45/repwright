@@ -130,7 +130,28 @@
     const resetComparison=()=>{comparison=null;compareId='';goalKind='pass';goalPoints='';goalTier='';targetDate='';};
     const attempts=()=>state.results.filter(r=>r.fingerprint===active.fingerprint&&r.date<=today()).slice().sort((a,b)=>b.date.localeCompare(a.date));
     const scoreDetail=s=>s.total===null?'':(' · '+s.total+' points'+(s.tier?' · '+s.tier:''));
-    const renderComparison=()=>{const a=attempts();return `<div class="card stack"><h3>Preparation target</h3><p class="small mute">Compare one recorded attempt against the selected rules. No combined best scores, predicted pass or eligibility claim.</p><label class="f">Recorded baseline<select id="ftBaseline">${option('','No baseline selected',compareId)}${a.map(r=>option(r.id,r.date+' · '+scoreText(S.scoreCustomTest(active.spec,r.readings)),compareId)).join('')}</select></label><label class="f">Test date (optional)<input id="ftTargetDate" type="date" min="${escape(today())}" value="${escape(targetDate)}"></label>${active.spec.mode==='points'?`<label class="f">Goal<select id="ftGoalKind">${option('pass','Meet minimums and passing score',goalKind)}${option('points','Target points',goalKind)}${(active.spec.tiers||[]).length?option('tier','Classification',goalKind):''}</select></label>${goalKind==='points'?`<label class="f">Target points<input id="ftGoalPoints" inputmode="decimal" value="${escape(goalPoints)}"></label>`:''}${goalKind==='tier'?`<label class="f">Target classification<select id="ftGoalTier">${option('','Choose classification',goalTier)}${active.spec.tiers.map(t=>option(t.id,t.id+' ('+t.points+' points)',goalTier)).join('')}</select></label>`:''}`':''}${button('compare','Compare with target',true)}${comparison?`<div id="ftComparison" class="stack"><b>${comparison.goalMet===null?'Incomplete baseline':comparison.goalMet?'Measured target met':'Measured target not met'}</b>${comparison.daysUntilTest===null?'':`<p>${comparison.daysUntilTest} days until selected test date</p>`}${comparison.events.map(e=>`<div class="li"><span class="grow">${escape(e.label)}</span><span>${e.minimumGap===null?'Unknown':e.minimumGap===0?'Minimum met':escape(Number(e.minimumGap.toFixed(6)))+' '+escape(e.unit)+(e.direction==='at-least'?' more needed':' less needed')}</span></div>`).join('')}${comparison.targetPoints===null?'':`<p>${comparison.total===null?'Incomplete score':comparison.total+' points'} / ${comparison.targetPoints} target${comparison.pointsGap===null?'':' · '+comparison.pointsGap+' points needed'}</p>`}<p class="small mute">This comparison is not a forecast or official qualification decision.</p></div>`:''}</div>`;};
+    function renderComparison(){
+      const a=attempts();
+      let goalFields='';
+      if(active.spec.mode==='points'){
+        const classOption=(active.spec.tiers||[]).length?option('tier','Classification',goalKind):'';
+        goalFields=`<label class="f">Goal<select id="ftGoalKind">${option('pass','Meet minimums and passing score',goalKind)}${option('points','Target points',goalKind)}${classOption}</select></label>`;
+        if(goalKind==='points')goalFields+=`<label class="f">Target points<input id="ftGoalPoints" inputmode="decimal" value="${escape(goalPoints)}"></label>`;
+        if(goalKind==='tier')goalFields+=`<label class="f">Target classification<select id="ftGoalTier">${option('','Choose classification',goalTier)}${active.spec.tiers.map(t=>option(t.id,t.id+' ('+t.points+' points)',goalTier)).join('')}</select></label>`;
+      }
+      let details='';
+      if(comparison){
+        const status=comparison.goalMet===null?'Incomplete baseline':comparison.goalMet?'Measured target met':'Measured target not met';
+        const deadline=comparison.daysUntilTest===null?'':`<p>${comparison.daysUntilTest} days until selected test date</p>`;
+        const rows=comparison.events.map(e=>{
+          const gap=e.minimumGap===null?'Unknown':e.minimumGap===0?'Minimum met':String(Number(e.minimumGap.toFixed(6)))+' '+e.unit+(e.direction==='at-least'?' more needed':' less needed');
+          return `<div class="li"><span class="grow">${escape(e.label)}</span><span>${escape(gap)}</span></div>`;
+        }).join('');
+        const pointDetail=comparison.targetPoints===null?'':`<p>${comparison.total===null?'Incomplete score':comparison.total+' points'} / ${comparison.targetPoints} target${comparison.pointsGap===null?'':' · '+comparison.pointsGap+' points needed'}</p>`;
+        details=`<div id="ftComparison" class="stack"><b>${status}</b>${deadline}${rows}${pointDetail}<p class="small mute">This comparison is not a forecast or official qualification decision.</p></div>`;
+      }
+      return `<div class="card stack"><h3>Preparation target</h3><p class="small mute">Compare one recorded attempt against the selected rules. No combined best scores, predicted pass or eligibility claim.</p><label class="f">Recorded baseline<select id="ftBaseline">${option('','No baseline selected',compareId)}${a.map(r=>option(r.id,r.date+' · '+scoreText(S.scoreCustomTest(active.spec,r.readings)),compareId)).join('')}</select></label><label class="f">Test date (optional)<input id="ftTargetDate" type="date" min="${escape(today())}" value="${escape(targetDate)}"></label>${goalFields}${button('compare','Compare with target',true)}${details}</div>`;
+    }
 
     function draw(){
       if(!host.isConnected)return;
