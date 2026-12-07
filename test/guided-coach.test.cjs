@@ -323,7 +323,7 @@ test("opt-in confirmation opens one local mic window after speech and accepts on
 });
 
 test("check-in questions keep the chosen AI voice and disclose or skip the phone-voice fallback", async () => {
-  async function run({voiceOk, fallback}) {
+  async function run({voiceOk, fallback, consent=true}) {
     const played = [], devices = [], toasts = [], requests = [], messages = [];
     const listeners = new Map(), controls = new Map();
     const window = {
@@ -338,7 +338,7 @@ test("check-in questions keep the chosen AI voice and disclose or skip the phone
     });
     const set = {id:"s1"}, exercise = {kind:"cardio", sets:[set]};
     const ACTIVE = {id:"w", exercises:[exercise]};
-    const S = {voiceStyle:"drill", voiceEngine:"ash", settings:{aiPass:"fixture", coachIntensity:"high", ...(fallback === false ? {deviceVoiceFallback:false} : {})}};
+    const S = {voiceStyle:"drill", voiceEngine:"ash", settings:{aiPass:"fixture", aiConsent:consent, aiConsentProvider:consent?"openai":null, coachIntensity:"high", ...(fallback === false ? {deviceVoiceFallback:false} : {})}};
     const guide = window.RWGuidedSession.install({
       state:() => ({S, ACTIVE, SERVER:{online:true, ai:true, provider:"openai"}}), currentSet:() => ({e:exercise, si:0}),
       sheet:() => ({querySelector(selector) { if (!controls.has(selector)) controls.set(selector, {checked:selector !== "#guideConfirmationMic"}); return controls.get(selector); }}),
@@ -367,6 +367,10 @@ test("check-in questions keep the chosen AI voice and disclose or skip the phone
   const off = await run({voiceOk:false, fallback:false});
   assert.deepEqual(off.devices, []);
   assert.equal(off.listened, 0, "no listening window without a spoken question");
+  const privateOnly=await run({voiceOk:true,consent:false,fallback:false});
+  assert.deepEqual(privateOnly.requests,[]);
+  assert.deepEqual(privateOnly.played,[]);
+  assert.equal(privateOnly.listened,0);
 });
 
 test("set check-ins keep per-hand or total wording only when said", () => {
