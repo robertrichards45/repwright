@@ -1461,7 +1461,7 @@ function exCard(e, ei) {
       ${rpe ? `<td><input inputmode="decimal" type="text" value="${esc(z.rpe)}" placeholder="8" data-in="rpe" data-ei="${ei}" data-si="${si}" aria-label="RPE set ${lab}" class="rpe"></td>` : ""}
       <td><button class="ck" data-act="doneSet" data-ei="${ei}" data-si="${si}" aria-label="${z.done ? "Undo" : "Complete"} set ${lab}" aria-pressed="${z.done}">${ic("check",20)}</button></td></tr>`; }).join("")}
     </tbody></table>
-    ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
+    ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
     <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Pair" : "Set"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
 }
@@ -2005,7 +2005,7 @@ function applyGuidedSetEdit(action, exercise, set) {
   }
   if (exercise.kind !== "cardio") return false;
   if (action.type === "record_heart_rate" && guidedNumber(value,1,300) && Number.isInteger(+value)) {
-    set.hr = value;
+    set.hr = value; delete set.hrSource;
     return true;
   }
   if (action.type === "record_duration" && guidedNumber(value,.001,1440) && !set.interval) {
@@ -2264,6 +2264,7 @@ async function importHeartRate(session, set, automatic = false) {
     if (!Number.isInteger(result.bpm) || result.bpm <= 0 || result.bpm > 300 || !SESS.includes(session) || set.hr ||
         (automatic && (!S.settings.autoHeartRateSince || set.at < S.settings.autoHeartRateSince))) return {};
     set.hr = String(result.bpm);
+    set.hrSource = "health";                                   // RW-35.03: measured, not typed
     await saveSession(session);
     return {saved:true};
   } finally { heartRateImports.delete(set); }
@@ -2344,7 +2345,7 @@ async function saveGuidedPromptAnswer(target,value) {
     if (!updatedSet || updatedSet.hr || !/^\d{1,3}$/.test(value) || Number(value) < 1 || Number(value) > 300) {
       return {ok:false,reason:"changed"};
     }
-    updatedSet.hr = value;
+    updatedSet.hr = value; delete updatedSet.hrSource;
   } else if (type !== "effort" || !applyExerciseFeedback(updated,updatedSet,value,{at:Date.now()})) {
     return {ok:false,reason:"invalid"};
   }
@@ -2964,7 +2965,7 @@ function cardioShareDetails(exercise, set, delta) {
   const distance = cardioDistance(exercise,set);
   const scope = distance?.mode === "cumulative" ? "Cumulative distance at this round"
     : distance?.mode === "round" ? "Distance for this effort" : "Distance reading (scope unrecorded)";
-  return [phases, time, distance ? `${scope} ${distance.value}` : "", delta ? `Since previous round (work + recovery) ${delta}` : "", Number(set.hr) > 0 ? `Avg. heart rate ${set.hr} bpm` : ""].filter(Boolean);
+  return [phases, time, distance ? `${scope} ${distance.value}` : "", delta ? `Since previous round (work + recovery) ${delta}` : "", Number(set.hr) > 0 ? `Avg. heart rate ${set.hr} bpm${set.hrSource === "health" ? " (Apple Health)" : " (entered)"}` : ""].filter(Boolean);
 }
 function sharedSetLines(exercise) {
   let working = 0, warmup = 0, drop = 0;
@@ -5627,7 +5628,7 @@ document.addEventListener("click", async e => {
 document.addEventListener("input", e => {
   const t = e.target;
   if(workoutPhaseWrite&&t.dataset.in)return;
-  if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; if (t.dataset.in === "hr") t.value = t.value.replace(/\D/g, "").slice(0, 3); z[t.dataset.in] = t.value; delete z.excludeFromWorkout; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
+  if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; if (t.dataset.in === "hr") { t.value = t.value.replace(/\D/g, "").slice(0, 3); delete z.hrSource; } z[t.dataset.in] = t.value; delete z.excludeFromWorkout; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; return; }
 });
 document.addEventListener("change", async e => {
