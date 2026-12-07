@@ -8,6 +8,7 @@ const WEB_BUILD = "42";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parseYmd = s => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; }; // local calendar days, DST-safe
 const mondayOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
 const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"], DOWL = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 const fmtDate = ms => new Date(ms).toLocaleDateString(undefined, {weekday:"short", month:"short", day:"numeric"});
@@ -219,7 +220,7 @@ async function changeToday(type) {
   // A moved or rested day is not reported as missed later this week.
   const key = ymd(mondayOf(new Date())); S.missedDismissed ||= {};
   S.missedDismissed[key] = [...new Set([...(S.missedDismissed[key] || []), nx.day.dow])];
-  for (const k of Object.keys(S.dayOverrides)) if (k < ymd(new Date(Date.now() - 14 * 864e5))) delete S.dayOverrides[k];
+  for (const k of Object.keys(S.dayOverrides)) if (k < ymd(addDays(new Date(), -14))) delete S.dayOverrides[k];
   await saveState(); closeSheet(); render();
   toast(type === "move" ? `${nx.day.name} moved to tomorrow` : "Rest day today. Your plan is unchanged.", async () => {
     S.dayOverrides = before.overrides; S.missedDismissed = before.dismissed; await saveState(); render();
@@ -2184,7 +2185,7 @@ VIEWS.progress = () => {
 };
 VIEWS.progress.after = () => {
   const wk0 = mondayOf(new Date()).getTime(); const weeks = [];
-  for (let i = 11; i >= 0; i--) { const s = wk0 - i * 6048e5, e = s + 6048e5; const ss = SESS.filter(x => x.start >= s && x.start < e); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + (x.volumeLb || 0), 0) * (S.settings.units === "kg" ? KG : 1))]); }
+  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => x.start >= s && x.start < e); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + (x.volumeLb || 0), 0) * (S.settings.units === "kg" ? KG : 1))]); }
   barChart($("#consFig"), weeks.map(w => [w[0], w[1]]), {unit:" workouts"}); barChart($("#volFig"), weeks.map(w => [w[0], w[2]]), {color:"var(--chart2)", unit:" " + S.settings.units});
   const sel = $("#progEx"); if (sel) sel.onchange = () => { progEx = sel.value; render(); };
   if (progEx) { const pts = []; SESS.slice().reverse().forEach(s => { let b = 0; s.exercises.filter(e => e.exId === progEx).forEach(e => e.sets.forEach(z => { if (z.t !== "w") b = Math.max(b, e1rm(toLb(+z.w, z.u), +z.r)); })); if (b) pts.push([s.start, Math.round(S.settings.units === "kg" ? b * KG : b)]); }); lineChart($("#exFig"), pts, {yLabel:"Estimated 1RM"}); }
@@ -2244,7 +2245,7 @@ VIEWS.checkin = () => {
   if (miss && sug.length < 2) sug.push({t:`${exOf(miss.id).n}: two or more sets fell short of the target. Keep the same weight next week rather than adding more.`, link:miss.s});
   if (!sug.length) sug.push({t:W.done.length ? "Keep loads steady and repeat the plan — not enough change to adjust yet." : "No sessions logged this week. Start with the next planned session; don't try to make up missed ones.", link:null});
   return `<div class="stack"><div class="row between"><h1>Weekly check-in</h1><div class="row"><button class="btn sm" data-act="pastWorkout" data-offset="${off}">Add past workout</button><a class="btn sm" href="#checkin/${off - 1}" aria-label="Previous week">‹</a><a class="btn sm" href="#checkin/${Math.min(0, off + 1)}" aria-label="Next week">›</a></div></div>
-  <p class="mute" style="margin:0">${esc(W.ws.toLocaleDateString(undefined, {month:"short", day:"numeric"}))} – ${esc(new Date(W.we - 864e5).toLocaleDateString(undefined, {month:"short", day:"numeric"}))}${W.wkNum && p ? ` · Program week ${W.wkNum}` : ""}</p>
+  <p class="mute" style="margin:0">${esc(W.ws.toLocaleDateString(undefined, {month:"short", day:"numeric"}))} – ${esc(addDays(new Date(W.we), -1).toLocaleDateString(undefined, {month:"short", day:"numeric"}))}${W.wkNum && p ? ` · Program week ${W.wkNum}` : ""}</p>
   <div class="card"><h3>Planned vs completed</h3><div class="list">${W.rows.map(r => `<div class="li"><span class="tag">${DOW[r.d.dow]}</span><span class="grow"><b>${esc(r.d.name)}</b>${r.s ? `<a class="small" href="#session/${r.s.id}">Done ${esc(fmtDate(r.s.start))}</a>` : `<span class="small mute">Not logged</span>`}</span>${r.s ? `<span class="tag ok">Done</span>` : ""}</div>`).join("") || `<div class="empty">No program week here.</div>`}
   ${W.extra.map(s => `<a class="li" href="#session/${s.id}" style="color:inherit;text-decoration:none"><span class="tag">Logged</span><span class="grow"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(s.start))}</span></span></a>`).join("")}</div></div>
   <div class="card"><h3>Compared with your previous session</h3>
@@ -3491,7 +3492,7 @@ function pastWorkoutSheet(offset) {
 }
 function calEvents() {
   const p = prog(); if (!p) return []; const start = parseYmd($("#calStart").value || ymd()); const [hh, mm] = ($("#calTime").value || "18:00").split(":").map(Number); const weeks = +$("#calWeeks").value; const ev = [];
-  for (let i = 0; i < weeks * 7; i++) { const d = new Date(start); d.setDate(d.getDate() + i); const wk = Math.floor((d - parseYmd(S.startDate)) / 6048e5) + 1; if (wk < 1 || wk > p.weeksTotal) continue; const day = dayFor(p, wk, d.getDay()); if (!day) continue; const s = new Date(d); s.setHours(hh, mm, 0, 0); ev.push({uidKey:`rw-${p.id}-${ymd(d)}-${day.dow}@repwright`, title:`${day.name} · Week ${wk}`, s, e:new Date(s.getTime() + estMinutes(day) * 60000), body:day.items.filter(i => i.kind !== "warmup").map(i => `${i.ex}: ${i.sets} × ${i.reps}`).join("\n")}); }
+  for (let i = 0; i < weeks * 7; i++) { const d = new Date(start); d.setDate(d.getDate() + i); const wk = programWeekAt(d); if (wk < 1 || wk > p.weeksTotal) continue; const day = dayFor(p, wk, d.getDay()); if (!day) continue; const s = new Date(d); s.setHours(hh, mm, 0, 0); ev.push({uidKey:`rw-${p.id}-${ymd(d)}-${day.dow}@repwright`, title:`${day.name} · Week ${wk}`, s, e:new Date(s.getTime() + estMinutes(day) * 60000), body:day.items.filter(i => i.kind !== "warmup").map(i => `${i.ex}: ${i.sets} × ${i.reps}`).join("\n")}); }
   return ev;
 }
 function calPrevHtml() { return `<div class="card" style="background:var(--card2)"><b>${calPreview.length} events</b><div class="list">${calPreview.slice(0, 40).map(e => `<div class="li"><span class="grow"><b>${esc(e.title)}</b><span class="small mute">${esc(e.s.toLocaleString(undefined, {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}))} – ${esc(e.e.toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit"}))}</span></span></div>`).join("")}</div><p class="small mute">Re-exporting the same dates updates these events instead of duplicating them (stable event IDs).</p><button class="btn pri" data-act="calDownload">Download calendar file</button></div>`; }
@@ -3921,7 +3922,7 @@ VIEWS.pause = () => {
   if (!P) return `<div class="stack"><h1>Pause for travel or time off</h1><p class="mute">Freezes your program where it is. Nothing counts as missed while paused, and there's no streak to lose. When you're back, you choose which week to restart from.</p>
     <div class="card stack"><label class="f">Reason (optional)<input type="text" id="pauseWhy" placeholder="Travel, sick, busy week…"></label><button class="btn pri" data-act="pauseStart">Pause my program</button></div></div>`;
   const away = Math.floor((Date.now() - P.from) / 864e5); const p = prog();
-  const lastWk = last && last.wk ? last.wk : Math.max(1, Math.floor((P.from - parseYmd(S.startDate)) / 6048e5) + 1);
+  const lastWk = last && last.wk ? last.wk : Math.max(1, programWeekAt(new Date(P.from)));
   const suggest = Math.max(1, away > 14 ? lastWk - 1 : lastWk);
   return `<div class="stack"><h1>Welcome back</h1><p class="mute">Paused ${esc(fmtDate(P.from))}${P.why ? " · " + esc(P.why) : ""} — ${away} day${away === 1 ? "" : "s"} ago.</p>
   <div class="card"><b>Last session you completed</b><p style="margin:6px 0 0">${last ? `${esc(last.name)} on ${esc(fmtDate(last.start))}${last.wk ? ` (program week ${last.wk})` : ""}` : "None logged yet."}</p></div>
@@ -3938,11 +3939,11 @@ VIEWS.share = () => { const t = new Date(); const f = new Date(t); f.setDate(f.g
   <p class="small mute" style="margin:0">Never included: meal logs, body measurements, camera clips, photos, your name or other personal details.</p>
   <button class="btn pri" data-act="shareMake">Create share file</button></div></div>`; };
 function shareHtml(o) {
-  const p = prog(); const from = parseYmd(o.from).getTime(), to = parseYmd(o.to).getTime() + 864e5;
+  const p = prog(); const from = parseYmd(o.from).getTime(), to = +addDays(parseYmd(o.to), 1);
   const logs = o.logs ? SESS.filter(s => s.start >= from && s.start < to).slice().reverse() : [];
   const progHtml = o.prog && p ? `<h2>Program: ${esc(p.name)}</h2>${p.blocks.map(b => `<h3>${esc(b.name)}</h3>${plannedDays(b).map(d =>
     `<h4>${DOWL[d.dow]} · ${esc(d.name)}</h4><table>${d.items.map(item => `<tr><td>${esc(item.ex)}</td><td>${esc(planItemText(item))}</td></tr>`).join("")}</table>`).join("")}`).join("")}` : "";
-  const logHtml = logs.length ? `<h2>Training log (${esc(fmtDate(from))} – ${esc(fmtDate(to - 864e5))})</h2>${logs.map(s =>
+  const logHtml = logs.length ? `<h2>Training log (${esc(fmtDate(from))} – ${esc(fmtDate(+addDays(new Date(to), -1)))})</h2>${logs.map(s =>
     `<h4>${esc(fmtDate(s.start))} · ${esc(s.name)}${s.end > s.start ? ` · ${workoutDuration(s.end - s.start)} total` : ""}</h4><table>${s.exercises.map(e => {
       const lines = sharedSetLines(e);
       if (!lines.length && !e.skipped) return "";
