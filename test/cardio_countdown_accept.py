@@ -85,8 +85,37 @@ async def main():
         assert "odometerStart" not in (await page.evaluate("()=>RWDB.get('sessions','c1')"))["exercises"][0]
         coach = await page.evaluate("() => coachSystem('bike')")
         assert "Never add it across rounds" in coach and "1.8 mi" not in coach
+        await page.evaluate("""async()=>{
+          const base=(await RWDB.get('sessions','c1')).exercises[0];
+          for(const [id,ago,unit,reading,expectedStart,duplicate] of [
+            ['pm1',2,'mi','2.12','0 mi',false],['pm2',3,'km','3.5','0.5 km',false],
+            ['pm3',4,'mi','0.1','2 mi',false],['pm4',5,'mi','5','0 mi',true],
+            ['pm5',6,'mi','1.35','0.1 mi',false]
+          ]){
+            const exercise={...base,distanceUnit:unit,odometerStart:expectedStart,
+              sets:[{id:'final',t:'n',done:true,min:7,dist:reading}]};
+            const start=Date.now()-ago*86400000;
+            const items=duplicate?[exercise,{...exercise,uid:'duplicate'}]:[exercise];
+            await RWDB.put('sessions',id,{id,name:'Distance '+id,start,end:start+9*60000,exercises:items,prs:[],setCount:1,volumeLb:0});
+          }
+        }""")
+        await page.goto(BASE + "/#progress")
+        await page.reload(); await page.clock.run_for(700)
+        graph=page.get_by_role("region",name="Machine distance history")
+        choice=graph.get_by_label("Machine and distance unit")
+        await expect(choice.locator("option")).to_have_count(2)
+        await choice.select_option(label="Spin bike — intervals · mi")
+        await expect(graph.locator("meter")).to_have_count(2)
+        await expect(graph.locator("meter").first).to_have_attribute("value","2.12")
+        await expect(graph.locator("meter").last).to_have_attribute("value","1.25")
+        await expect(graph.locator("strong")).to_have_text(["2.12 mi","1.25 mi"])
+        await choice.select_option(label="Spin bike — intervals · km")
+        await expect(graph.locator("strong")).to_have_text("3 km")
+        await graph.get_by_role("link").click()
+        await expect(page.get_by_role("heading",name="Distance pm2")).to_be_visible()
+        assert (await page.evaluate("()=>RWDB.get('sessions','pm2')"))["exercises"][0]["sets"][0]["dist"]=="3.5"
         assert not errors, errors
         await browser.close()
-    print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values and calculate distance only from a confirmed start")
+    print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart only comparable machine distances")
 
 asyncio.run(main())

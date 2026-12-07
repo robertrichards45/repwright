@@ -2905,6 +2905,43 @@ function milestonesCard() {
       <p class="small mute" style="margin:0">${m.recordsThisMonth} record${m.recordsThisMonth === 1 ? "" : "s"} this month. Sharing includes only the exercise and the numbers.</p>` : `<p class="small mute" style="margin:0">Records appear here when you beat a comparable earlier set.</p>`}
   </section>`;
 }
+let progressMachineKey="";
+function machineDistanceSeries(now=Date.now()){
+  const grouped=new Map(),cutoff=now-84*864e5;
+  for(const s of SESS){
+    if(s.completionOnly||!s.id||!Number.isFinite(s.start)||s.start<cutoff||s.start>now)continue;
+    const machines=s.exercises.filter(e=>e.kind==="cardio"&&e.exId);
+    for(const e of machines){
+      if(e.skipped||machines.filter(other=>other.exId===e.exId).length!==1)continue;
+      const facts=cardioDistanceLog(e);
+      const total=facts.total?parseMachineReading(facts.total):null;
+      if(!total)continue;
+      const key=JSON.stringify([e.exId,total.unit]);
+      if(!grouped.has(key)&&grouped.size<20)grouped.set(key,{key,name:e.name||exOf(e.exId).n,unit:total.unit,records:[]});
+      const group=grouped.get(key);
+      if(group&&group.records.length<12)group.records.push({id:s.id,start:s.start,value:total.reading});
+    }
+  }
+  return [...grouped.values()];
+}
+function renderMachineDistanceHistory(series){
+  if(!series.length)return `<section class="card stack" aria-label="Machine distance history"><h3>Machine distance history</h3><p class="small mute">No comparable machine distances yet. To include a workout, enter the starting counter and matching readings in Train or History.</p></section>`;
+  const current=series.find(s=>s.key===progressMachineKey)||series[0];
+  progressMachineKey=current.key;
+  return `<section class="card stack" aria-label="Machine distance history"><h3>Machine distance history</h3>
+    <p class="small mute">Shows covered distance from a known starting counter. Different units stay separate. Missing readings and resets aren’t shown as zero. Up to 12 eligible workouts in the last 12 weeks.</p>
+    <label class="f">Machine and distance unit<select id="progMachineDistance">${series.map(s=>`<option value="${esc(s.key)}" ${s.key===current.key?"selected":""}>${esc(s.name)} · ${esc(s.unit)}</option>`).join("")}</select></label>
+    <div class="list" id="progMachineRecords"></div></section>`;
+}
+function drawMachineDistanceRecords(group){
+  const host=$("#progMachineRecords");
+  if(!host||!group)return;
+  const max=Math.max(0.001,...group.records.map(s=>s.value));
+  host.innerHTML=group.records.map(({id,start,value})=>`<div class="li stack"><div class="row between">
+    <a class="btn sm" href="#session/${esc(id)}">${esc(fmtDate(start))}</a>
+    <strong>${esc(value)} ${esc(group.unit)}</strong></div>
+    <meter value="${value}" min="0" max="${max}" style="width:100%" aria-label="${esc(fmtDate(start))}: ${esc(value)} ${esc(group.unit)} recorded">${esc(value)} ${esc(group.unit)}</meter></div>`).join("");
+}
 VIEWS.progress = () => {
   const now = new Date(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
@@ -2923,6 +2960,7 @@ VIEWS.progress = () => {
   <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Workouts per week, last 12 weeks</p><div id="consFig" class="barfig"></div></div>
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
   <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session (Epley estimate from your best working set — not a tested max)</p><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
+  ${renderMachineDistanceHistory(machineDistanceSeries())}
   <div class="card"><h3>Personal records</h3><div class="list">${lifted.map(id => ({id, b:bestOf(id)})).filter(x => x.b.e1).sort((a, b) => b.b.date - a.b.date).slice(0, 12).map(x => `<a class="li" href="#session/${x.b.sid}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(x.id).n)}</b><span class="small mute">${esc(fmtW(x.b.w, x.b.u))} ${S.settings.units} × ${x.b.r} · ${esc(fmtDate(x.b.date))}</span></span><span class="num" style="font-size:18px">~${Math.round(S.settings.units === "kg" ? x.b.e1 * KG : x.b.e1)}</span></a>`).join("") || `<div class="empty">No records yet.</div>`}</div></div>
   <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportStrong">Strong-format CSV</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
 };
@@ -2930,6 +2968,12 @@ VIEWS.progress.after = () => {
   const wk0 = mondayOf(new Date()).getTime(); const weeks = [];
   for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => x.start >= s && x.start < e); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + (x.volumeLb || 0), 0) * (S.settings.units === "kg" ? KG : 1))]); }
   barChart($("#consFig"), weeks.map(w => [w[0], w[1]]), {unit:" workouts"}); barChart($("#volFig"), weeks.map(w => [w[0], w[2]]), {color:"var(--chart2)", unit:" " + S.settings.units});
+  const machine=$("#progMachineDistance");
+  if(machine){
+    const groups=machineDistanceSeries();
+    const show=()=>{progressMachineKey=machine.value;drawMachineDistanceRecords(groups.find(s=>s.key===progressMachineKey));};
+    machine.onchange=show;show();
+  }
   const sel = $("#progEx"); if (sel) sel.onchange = () => { progEx = sel.value; render(); };
   if (progEx) { const pts = []; SESS.slice().reverse().forEach(s => { let b = 0; s.exercises.filter(e => e.exId === progEx).forEach(e => e.sets.forEach(z => { if (z.t !== "w") b = Math.max(b, e1rm(toLb(+z.w, z.u), +z.r)); })); if (b) pts.push([s.start, Math.round(S.settings.units === "kg" ? b * KG : b)]); }); lineChart($("#exFig"), pts, {yLabel:"Estimated 1RM"}); }
 };
