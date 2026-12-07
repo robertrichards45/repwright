@@ -750,6 +750,13 @@ async function dismissReleaseNotice(){
   finally{releaseNoticeSaving=false;}
 }
 /* ================= TODAY ================= */
+function todayNutritionShortcut() {
+  if(!S.settings.nutritionOn)return "";
+  return `<section class="fp-card stack" aria-label="Nutrition shortcut">
+    <div class="fp-card-hd"><h3>${ic("fuel",18)} Nutrition</h3><a class="btn sm" href="#fuel">Open Nutrition</a></div>
+    <p class="fp-sub">Log food, scan a package barcode, or review your food journal.</p>
+  </section>`;
+}
 VIEWS.today = () => {
   const p = prog(); const nx = nextPlanned(p);
   // RW-23.04 / RW-40.01: generic first-run welcome. No owner plan is offered by default; nothing is written to history.
@@ -767,7 +774,7 @@ VIEWS.today = () => {
   const wkStart = mondayOf(new Date()).getTime();
   const done = SESS.filter(s => s.start >= wkStart).length;
   const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
-  if (S.pause && !ACTIVE) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><button class="btn" data-act="liveCoach">Talk to Coach</button></div></section>`;
+  if (S.pause && !ACTIVE) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><button class="btn" data-act="liveCoach">Talk to Coach</button></div></section>${todayNutritionShortcut()}`;
   const missed = missedThisWeek() || [];
   const missedHtml = missed.length ? `<section class="fp-card fp-missed" aria-label="Missed workouts"><div class="fp-card-hd"><h3>${ic("cal",18)} ${missed.length} missed this week</h3></div>
     <ul class="fp-missed-list">${missed.map(r => `<li><b>${esc(r.d.name)}</b><span>${DOW[r.d.dow]}</span></li>`).join("")}</ul>
@@ -817,6 +824,7 @@ VIEWS.today = () => {
   <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
   ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
   ${work}
+  ${todayNutritionShortcut()}
   ${!ACTIVE&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general') : ""}
   ${progress}
   ${coach}
@@ -828,7 +836,7 @@ VIEWS.today = () => {
     <a href="#checkin" class="qa">${ic("progress",24)}<b>Weekly check-in</b><span>${done} of ${planned} sessions this week</span></a>
     <a href="#tools" class="qa">${ic("calc",24)}<b>Plates & warm-ups</b><span>What to load</span></a>
     <a href="#camera" class="qa">${ic("camera",24)}<b>Camera coach</b><span>Squat · side view</span></a>
-    ${S.settings.nutritionOn ? `<a href="#fuel" class="qa">${ic("fuel",24)}<b>Nutrition</b><span>Log food</span></a>` : `<a href="#history" class="qa">${ic("progress",24)}<b>History</b><span>${SESS.length} workouts</span></a>`}
+    <a href="#history" class="qa">${ic("progress",24)}<b>History</b><span>${SESS.length} workouts</span></a>
   </div>
   ${SESS[0] ? `<div class="fp-section-hd"><h3>Last session</h3><a class="fp-link" href="#history">All history ${ic("chev",14)}</a></div><a class="fp-card fp-last li" href="#session/${SESS[0].id}"><span class="grow"><b>${esc(SESS[0].name)}</b><span class="small mute">${esc(fmtDate(SESS[0].start))} · ${SESS[0].setCount || 0} sets${(SESS[0].prs || []).length ? ` · ${SESS[0].prs.length} PR` : ""}</span></span>›</a>` : ""}
   ${p && !ACTIVE ? `<p class="fp-foot">Proposed plan changes: none.${p.revisions && p.revisions.length ? ` Last edit: ${esc(p.revisions[0].label)}.` : ""}</p>` : ""}
