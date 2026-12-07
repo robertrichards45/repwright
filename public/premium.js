@@ -796,15 +796,24 @@ window.RWPremium = (() => {
       ["chicken","Chicken, quinoa and vegetables","chicken, quinoa, broccoli, carrot, olive oil","omnivore",""],
       ["turkey","Turkey and bean bowl","turkey, white beans, tomato, spinach, olive oil","omnivore",""],
       ["salmon","Salmon and sweet potato","salmon, sweet potato, broccoli, lemon, olive oil","pescatarian","fish"],
-      ["tuna","Tuna and chickpea salad","tuna, chickpeas, cucumber, tomato, lemon","pescatarian","fish"]
+      ["tuna","Tuna and chickpea salad","tuna, chickpeas, cucumber, tomato, lemon","pescatarian","fish"],
+      ["beanpasta","White bean and tomato pasta","white beans, whole-wheat pasta, spinach, tomato, olive oil","vegan","wheat,gluten"],
+      ["hummuspotato","Chickpeas, tahini and sweet potato","chickpeas, tahini, sweet potato, cucumber, lemon","vegan","sesame"],
+      ["blackbeanspotato","Black bean, potato and avocado plate","black beans, potato, avocado, bell pepper, lime","vegan",""],
+      ["lentilpotato","Lentil and roasted potato tray","lentils, potato, carrots, spinach, olive oil","vegan",""],
+      ["eggspotato","Egg, potato and avocado hash","eggs, potato, avocado, tomato","vegetarian","eggs"],
+      ["cottagepotato","Cottage cheese and baked potato","cottage cheese, potato, cucumber, scallions","vegetarian","milk"],
+      ["salmonpotato","Salmon, potato and avocado plate","salmon, potato, avocado, spinach, lemon","pescatarian","fish"],
+      ["turkeypotato","Turkey, avocado and baked potato","turkey, avocado, potato, bell pepper","omnivore",""],
+      ["beefpeppers","Beef and bean stuffed peppers","lean beef, black beans, brown rice, bell peppers, tomato","omnivore",""]
     ];
-    const mealGoals = {balanced:"Balanced meals",fatloss:"Support fat-loss goals",training:"Fuel training",protein:"Protein at each meal",budget:"Keep cost and prep simple"};
+    const mealGoals = {balanced:"Balanced meals",fatloss:"Support fat-loss goals",training:"Fuel training",musclegain:"Support a muscle-gain goal",protein:"Protein-focused meals",budget:"Keep cost and prep simple"};
     const mealDiets = RW.FOOD_STYLES;
     const mealAllergens = RW.FOOD_EXCLUSIONS;
     function mealGoal(goals) {
       const goal = goals?.[0];
       if (goal === "fatloss") return "fatloss";
-      if (["muscle","bodybuilding"].includes(goal)) return "protein";
+      if (["muscle","bodybuilding"].includes(goal)) return "musclegain";
       if (["strength","powerlifting","conditioning"].includes(goal)) return "training";
       return "balanced";
     }
@@ -816,6 +825,17 @@ window.RWPremium = (() => {
         const [,name,ingredients]=entry;
         return `<div><b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p></div>`;
       }).join("")}</div>`).join("");
+    }
+    function mealCandidates(diet,checked,avoid){
+      const exclusions=new Set([...checked,...avoid.filter(x=>mealAllergens.includes(x))]);
+      if(avoid.some(term=>/^(?:dairy|milk|lactose|milk products)$/.test(term)))exclusions.add("milk");
+      if(avoid.includes("gluten"))exclusions.add("gluten");
+      if(avoid.includes("wheat"))exclusions.add("wheat");
+      if(avoid.includes("sesame"))exclusions.add("sesame");
+      if(exclusions.has("gluten")||exclusions.has("wheat"))exclusions.add("oats");
+      return meals.filter(([,name,ingredients,style,tags])=>
+        (diet==="any"||style==="vegan"||style==="vegetarian"&&diet==="vegetarian"||["vegetarian","pescatarian"].includes(style)&&diet==="pescatarian")&&
+        !tags.split(",").some(t=>exclusions.has(t))&&!avoid.some(x=>(name+" "+ingredients).toLowerCase().includes(x)));
     }
     function mealPlanner() {
       const profile = state().S.profile, prefs = profile.foodPreferences || {};
@@ -830,29 +850,35 @@ window.RWPremium = (() => {
         <p class="small mute">Check <a href="https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies" rel="noreferrer">ingredient labels and cross-contact for allergies</a>. Use a clinician’s targets if you follow a prescribed diet.</p>
         <div class="row"><button class="btn" id="mpOffline">Build offline</button><a class="btn" href="#profile" data-act="close">Fitness profile</a>${aiReady() ? '<button class="btn pri" id="mpAI">Build with AI</button>' : ""}${Array.isArray(state().S.mealOutline) ? '<button class="btn" id="mpSaved">View saved outline</button>' : ""}</div><div id="mpPreview" class="stack" aria-live="polite"></div>`);
       const preview = $("#mpPreview", dialog);
+      const currentCandidates=()=>mealCandidates($("#mpDiet",dialog).value,
+        $$("[data-mp-exclude]:checked",dialog).map(x=>x.value),
+        $("#mpAvoid",dialog).value.toLowerCase().split(",").map(x=>x.trim()).filter(Boolean));
       const saved = $("#mpSaved",dialog);
-      if (saved) saved.onclick = () => {
-        const outline = state().S.mealOutline;
-        if (Array.isArray(outline) && outline.every(Array.isArray)) preview.innerHTML = mealOutline(outline);
+      if(saved)saved.onclick=()=>{
+        const outline=state().S.mealOutline;
+        if(!Array.isArray(outline)||!outline.every(Array.isArray))return;
+        const allowed=new Set(currentCandidates().map(row=>row[0]));
+        const compatible=outline.map(day=>day.filter(id=>allowed.has(id)));
+        const removed=outline.reduce((n,day,i)=>n+day.length-compatible[i].length,0);
+        const status=removed?`<p role="status">${removed} saved meal${removed===1?" was":"s were"} hidden because of your current food choices. Build a new outline to fill any gaps.</p>`:"";
+        preview.innerHTML=status+mealOutline(compatible);
       };
       const build = async useAI => {
-        const goal = $("#mpGoal",dialog).value, diet = $("#mpDiet",dialog).value;
-        const days = +$("#mpDays",dialog).value, count = +$("#mpCount",dialog).value;
-        const exclusions = new Set($$("[data-mp-exclude]:checked",dialog).map(x=>x.value));
-        const avoid = $("#mpAvoid",dialog).value.toLowerCase().split(",").map(x=>x.trim()).filter(Boolean);
-        const preferences = $("#mpNeeds",dialog).value.trim();
-        if (avoid.some(term => /^(?:dairy|milk|lactose)$/.test(term))) exclusions.add("milk");
-        if (avoid.includes("gluten")) exclusions.add("gluten");
-        if (exclusions.has("gluten") || exclusions.has("wheat")) exclusions.add("oats");
-        const suitable = meals.filter(([,name,ingredients,style,tags]) =>
-          (diet === "any" || style === "vegan" || style === "vegetarian" && diet === "vegetarian" || ["vegetarian","pescatarian"].includes(style) && diet === "pescatarian") &&
-          !tags.split(",").some(t=>exclusions.has(t)) && !avoid.some(x=>(name+" "+ingredients).toLowerCase().includes(x)));
+        const goal=$("#mpGoal",dialog).value,diet=$("#mpDiet",dialog).value;
+        const days=+$("#mpDays",dialog).value,count=+$("#mpCount",dialog).value;
+        const preferences=$("#mpNeeds",dialog).value.trim();
+        const suitable=currentCandidates();
         if (suitable.length < count) { preview.textContent = "There aren’t enough matching meals for these exclusions. Try the manual food log or use a meal list approved for your needs."; return; }
         const allowedMeals = new Map(suitable.map(m=>[m[0],m]));
         const ranked = suitable.slice();
-        const focus = goal === "protein" ? /chicken|turkey|fish|salmon|tuna|tofu|eggs|yogurt|cottage cheese|lentils|beans/ :
+        const protein=/chicken|turkey|beef|fish|salmon|tuna|tofu|eggs|yogurt|cottage cheese|lentils|beans|chickpeas/;
+        const focus = goal === "protein" ? protein :
           goal === "training" ? /rice|oats|potato|quinoa/ : goal === "fatloss" ? /spinach|broccoli|bell pepper|cucumber/ : /lentils|beans|oats|eggs/;
-        if (goal !== "balanced") ranked.sort((a,b) => Number(focus.test(b[2])) - Number(focus.test(a[2])));
+        if(goal==="musclegain"){
+          const starch=/rice|oats|potato|quinoa|pasta/;
+          const emphasis=food=>Number(protein.test(food[2]))+Number(starch.test(food[2]));
+          ranked.sort((a,b)=>emphasis(b)-emphasis(a));
+        }else if(goal!=="balanced")ranked.sort((a,b)=>Number(focus.test(b[2]))-Number(focus.test(a[2])));
         let schedule = Array.from({length:days},(_,i)=>Array.from({length:count},(_,j)=>ranked[(i*count+j)%ranked.length][0]));
         if (useAI) {
           const request = aiCall({task:"json",system:"Assemble a practical meal outline using only the supplied recipe IDs. Use the user’s training goal, food preferences, and prep constraints. Where supplied, body measurements and existing nutrition targets are context only. Do not prescribe calories, macronutrients, portions or medical diets, or claim the recipes meet numerical targets. Do not add food or recommend ingredient substitutions.",
@@ -864,12 +890,14 @@ window.RWPremium = (() => {
             throw new Error("The AI returned a meal outside your filtered list. Try the offline plan.");
           }
         }
-        const html = mealOutline(schedule) + '<button class="btn pri" id="mpSaveOutline">Save this meal outline</button>';
+        const goalNote=goal==="musclegain"?'<p class="small mute">Varied meals built around protein foods and starches. These ideas don’t set portions or calorie targets.</p>':"";
+        const html = goalNote + mealOutline(schedule) + '<button class="btn pri" id="mpSaveOutline">Save this meal outline</button>';
         const container = dialog.isConnected ? preview : sheet(`<h3>Meal plan</h3>${html}<button class="btn" data-premium="mealPlanner">Build another plan</button>`);
         if (dialog.isConnected) preview.innerHTML = html;
         $("#mpSaveOutline",container).onclick = async event => {
-          state().S.mealOutline = schedule;
-          await saveState();
+          const S=state().S, previous=S.mealOutline;
+          S.mealOutline=schedule;
+          try{await saveState(true);}catch(error){if(S.mealOutline===schedule)S.mealOutline=previous;toast(error.message||"Could not save this meal outline.");return;}
           event.target.textContent = "Saved on this device";
           event.target.disabled = true;
         };
