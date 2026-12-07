@@ -3068,6 +3068,7 @@ function mountBodyGuided() {
   if (!host) return;
   bodyGuidedController ||= RWMeasurementSession.createController({
     today:ymd,settings:()=>S.settings,records:()=>S.body,
+    storage:(()=>{try{return window.sessionStorage;}catch{return null;}})(),presets:(()=>{try{return window.localStorage;}catch{return null;}})(),
     canEdit:()=>route()==="body"&&S.settings.bodyOn&&!bodySavePending,
     save:async req=>{
       const previous=S.body,next=RWBody.mergeDay(previous,req.date,req.entries,ymd());
@@ -3084,7 +3085,7 @@ function mountBodyGuided() {
 }
 VIEWS.body = () => S.settings.bodyOn ? '<div id="guidedMeasurements"></div>'+RWBody.render(S.body,ymd(),S.settings) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
 VIEWS.body.after = () => {
-  if (!S.settings.bodyOn) { bodyGuidedController=null; return; }
+  if (!S.settings.bodyOn) { bodyGuidedController=null; try{window.sessionStorage.removeItem('beyondrep.measurement.checkpoint.v1');}catch{} return; }
   mountBodyGuided();
   for (const key of ["weight","bodyFatPct","waist"]) {
     const unit = RWBody.displayUnit(key,S.settings), t = RWBody.trend(S.body,key,unit);
