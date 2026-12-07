@@ -95,10 +95,41 @@ async def main():
         await q.get_by_role("button",name="Save as a new plan").click()
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("An identical plan is already saved")
         assert await q.evaluate("()=>RWDB.all('programs')")==saved
+        # The extended template is optional and round-trips scheduled minutes without logging them.
+        await q.get_by_text("Optional warm-up and cool-down targets",exact=True).click()
+        async with q.expect_download() as downloaded_targets:
+            await q.get_by_role("button",name="Download CSV with timer targets").click()
+        extended=await downloaded_targets.value
+        assert extended.suggested_filename=="beyondrep-training-plan-with-timer-targets.csv"
+        column_text=(await extended.path()).read_text()
+        assert column_text.strip().endswith(",warm-up minutes,cool-down minutes")
+        rows=[
+            '1-2,Monday,Strength,Barbell bench press,3,8-10,90,,,6,',
+            '1-2,Monday,Strength,Incline treadmill walk,1,20 min,0,,,,4',
+        ]
+        await raw.fill(column_text+rows[0]+"\n"+rows[1].replace(",,,,4",",,,8,4"))
+        await q.get_by_role("button",name="Review pasted plan").click()
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("only one warm-up")
+        await expect(q.get_by_role("button",name="Save as a new plan")).to_have_count(0)
+        await raw.fill("")
+        await q.locator("#pastedPlanFile").set_input_files({"name":"timer-targets.csv","mimeType":"text/csv","buffer":(column_text+"\n".join(rows)).encode()})
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device")
+        await q.get_by_label("Plan name").fill("Targets prescription")
+        await q.get_by_role("button",name="Review pasted plan").click()
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("Warm-up target: 6 min (optional)")
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("Cool-down target: 4 min (optional)")
+        assert await q.evaluate("()=>RWDB.all('programs')")==saved
+        await q.get_by_role("button",name="Save as a new plan").click()
+        await expect(q.get_by_role("button",name="Activate Targets prescription")).to_be_visible()
+        assert await inactive()==before
+        with_targets=await q.evaluate("()=>RWDB.all('programs')")
+        target_day=next(record for key,record in with_targets if record["name"]=="Targets prescription")["blocks"][0]["days"][0]
+        assert target_day["phaseTargets"]=={"version":1,"warmup":6,"cooldown":4}
+        assert "phases" not in target_day and len(target_day["items"])==2
         assert not any("/api/ai" in r for r in requests)
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: offline prescription import, escaped preview, explicit save, duplicate protection and no activation/history write")
+    print("PASS Chromium: offline prescription and timer-target import, escaped preview, explicit save, duplicate protection and no activation/history write")
 
 if __name__=="__main__":
     asyncio.run(main())

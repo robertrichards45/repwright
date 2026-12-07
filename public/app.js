@@ -853,6 +853,7 @@ VIEWS.planimport=()=>`<section class="card stack" aria-label="Import training pl
   <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose CSV or TSV</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,text/csv,text/tab-separated-values" hidden><button class="btn" id="pastedPlanExample">Load example</button><button class="btn pri" id="pastedPlanReview">Review pasted plan</button></div>
   <div class="row wrap"><button class="btn" id="pastedPlanTemplate">Download CSV template</button><span class="small mute">Includes only the column headings. Use Load example to see two sample rows.</span></div>
   <p class="small mute">Use exact Exercise Library names for supported strength or timed cardio moves. Loads and units stay as written, for reference only. Load and Notes can be blank.</p>
+  <details><summary>Optional warm-up and cool-down targets</summary><p class="small mute">Use the timer-target template to add planned warm-up and cool-down minutes for each workout day. Enter a whole number from 1 to 15, or leave it blank. You can fill a target on any row for the day; if you repeat it, use the same value. This won’t mark either phase complete.</p><button type="button" class="btn" id="pastedPlanTargetTemplate">Download CSV with timer targets</button></details>
   <p class="small" id="pastedPlanStatus" role="status"></p><div class="stack" id="pastedPlanPreview"></div><a class="btn" href="#plan">Back to saved plans</a></section>`;
 function pastedPlanExercise(input){
   const x=EXI.get(input.toLowerCase())||byName(input);
@@ -869,6 +870,7 @@ VIEWS.planimport.after=()=>{
   let fileRead=0;
   $("#pastedPlanChoose").onclick=()=>file.click();
   $("#pastedPlanTemplate").onclick=()=>download("beyondrep-training-plan-template.csv",RWPlanImport.template("csv"),"text/csv;charset=utf-8");
+  $("#pastedPlanTargetTemplate").onclick=()=>download("beyondrep-training-plan-with-timer-targets.csv",RWPlanImport.template("csv",false,true),"text/csv;charset=utf-8");
   name.oninput=text.oninput=()=>{fileRead++;invalidate();};
   file.onchange=async()=>{
     const f=file.files[0];file.value="";
@@ -895,7 +897,7 @@ VIEWS.planimport.after=()=>{
     try{plan=RWPlanImport.parse(input.text,pastedPlanExercise);}
     catch(error){return void(status.textContent=error.message);}
     out.innerHTML=`<h2>Review the prescribed plan</h2><p>${esc(input.name)} · ${plan.weeksTotal} ${plan.weeksTotal===1?"week":"weeks"} · ${plan.rowCount} exercise rows.</p>
-      ${plan.blocks.map((b,i)=>`<details ${i===0?"open":""}><summary>${esc(b.name)}</summary>${b.days.map(day=>`<h3>${esc(DOWL[day.dow])} · ${esc(day.name)}</h3><ul>${day.items.map(item=>
+      ${plan.blocks.map((b,i)=>`<details ${i===0?"open":""}><summary>${esc(b.name)}</summary>${b.days.map(day=>`<h3>${esc(DOWL[day.dow])} · ${esc(day.name)}</h3>${(window.RWWorkoutPhases?.targetSummary(day)||[]).map(line=>`<p class="small">${esc(line)}</p>`).join("")}<ul>${day.items.map(item=>
       `<li>${esc(item.ex)}: ${item.sets} × ${esc(item.reps)} · rest ${item.rest}s${item.load?" · "+esc(item.load):""}${item.note?" · "+esc(item.note):""}</li>`).join("")}</ul>`).join("")}</details>`).join("")}
       <p class="small mute">Review schedule, sets, rest and units. Your current program and workout history stay untouched.</p>
       <button class="btn pri" id="pastedPlanSave">Save as a new plan</button>`;
