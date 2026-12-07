@@ -148,3 +148,9 @@ Train shows which equipment is confirmed for the current session. Return to usua
 Help & status distinguishes a browser from a supported iPhone speech bridge. The optional one-utterance test starts only after a tap and does not save or display the recognized transcript, log a set, call an AI provider, or run during a workout. Leaving Help or hiding the app ends the test. Connections now distinguishes the native build’s heart-rate read capability from browser limitations, without claiming a real device has given permission. Chromium exercised a mock bridge; physical playback, dictation, and HealthKit authorization still need an iPhone.
 
 The same Help card has a local audio tone. It is played only after a tap; the interface asks the person to check that they heard it rather than claiming that the speaker or headphones were verified. No external speech or audio service is used.
+
+## Phase 2: opt-in server-side AI request safeguards (BR2-15.03)
+
+Three optional server settings: `RW_AI_PAUSED` (true/false), `RW_AI_MAX_CONCURRENT` (concurrent admitted HTTP requests), and `RW_AI_DAILY_REQUEST_LIMIT` (admitted requests per UTC day). Unset or zero numeric caps leave existing behavior; malformed explicit settings pause AI instead of silently ignoring a requested cap. Manual app and logging remain available. Rejections are visible to the user and include Retry-After where applicable.
+
+These are process-local request limits, not a durable dollar budget or per-account quota. Restarting or running multiple replicas does not share counters. Returned realtime sessions outlive the connection HTTP request, so this does not cap their duration or concurrent media sessions. Cache hits and failed admitted requests count conservatively. No production variables, providers, billing, or paid fixtures were changed. Account-level limits, durable spend reservations, and a secure owner control plane remain open.

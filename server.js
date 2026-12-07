@@ -6,6 +6,10 @@ const { timingSafeEqual } = require("node:crypto");
 const { selectProvider, requestCompletion, ProviderError } = require("./ai-provider");
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
+const { createRequestGate } = require("./ai-request-limits");
+const requestGate = createRequestGate(process.env);
+if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
+
 const { lookup, barcodeValid } = require("./barcode");
 const { coachAudio, guidedSpeech, speechModel, previewCue } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
@@ -149,7 +153,7 @@ http.createServer(async (req, res) => {
       return send(res, 200, publicResearch(await trainingResearch(goal)));
     }
     if (p === "/api/health") return send(res, 200, {
-      ok:true, ai:!!(PROVIDER && PASS), passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
+      ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused), aiPaused:requestGate.paused, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
       provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady
     }, undefined, {"Cache-Control":"no-store"});
     if (p === "/api/feedback" && req.method === "POST") {
@@ -174,6 +178,7 @@ http.createServer(async (req, res) => {
       } catch { return send(res, 502, {error:"The food database is unavailable. Enter the label values manually."}); }
     }
     if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice"].includes(p) && req.method === "POST") {
+      if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
       if (!PROVIDER || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
       if (limited(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
@@ -187,48 +192,55 @@ http.createServer(async (req, res) => {
       }
       const body = await readBody(req, p === "/api/live-coach" ? 160000 : undefined);
       if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid AI request."});
-      if (p === "/api/live-coach") {
-        const sdp = await voiceAttempt("realtime-connect", process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
-          () => startCoachCall(PROVIDER,body));
-        return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
+      const lease = requestGate.acquire();
+      if (!lease.ok) {
+        if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
+        return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});
       }
-      if (p === "/api/voice" || p === "/api/guided-voice") {
-        if (PROVIDER.name !== "openai") return send(res, 503, {error:"AI voice requires OpenAI."});
-        try {
-          const preview = p === "/api/voice";
-          const model = speechModel();
-          let audio;
-          if (preview) {
-            const started = Date.now();
-            const spec = previewCue(body.style,body.voice,model,body.intensity);
-            if (!spec) return send(res,400,{error:"Invalid voice selection."});
-            const result = await previewCache(spec,() => voiceAttempt("voice-preview",model,
-              onUsage => coachAudio(PROVIDER,body.style,body.voice,fetch,{model,onUsage,intensity:body.intensity}),
-              audioCacheReady ? "miss" : "disabled"));
-            audio = result.audio;
-            if (result.cacheStatus === "hit" || result.cacheStatus === "coalesced") await recordUsage({
-              feature:"voice-preview", model, provider:PROVIDER.name, status:audio ? "completed" : "failed",
-              cacheStatus:result.cacheStatus, latencyMs:Date.now() - started
-            });
-          } else {
-            const generate = () => voiceAttempt("guided-speech",model,
-              onUsage => guidedSpeech(PROVIDER,body.style,body.voice,body.text,fetch,{model,onUsage,intensity:body.intensity,adult:body.adult === true}));
-            // RW-VOICE.17: only the fixed, non-personal recurring lines are cached; everything else is generated per request.
-            if (typeof body.text === "string" && RWGuidedLines.isRecurringCue(body.text)) {
-              const spec = {kind:"recurring-cue", text:body.text.trim(), style:String(body.style || ""), voice:String(body.voice || "auto"),
-                intensity:String(body.intensity || ""), adult:body.adult === true, model};
-              const result = await previewCache(spec,generate);
+      try {
+        if (p === "/api/live-coach") {
+          const sdp = await voiceAttempt("realtime-connect", process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
+            () => startCoachCall(PROVIDER,body));
+          return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
+        }
+        if (p === "/api/voice" || p === "/api/guided-voice") {
+          if (PROVIDER.name !== "openai") return send(res, 503, {error:"AI voice requires OpenAI."});
+          try {
+            const preview = p === "/api/voice";
+            const model = speechModel();
+            let audio;
+            if (preview) {
+              const started = Date.now();
+              const spec = previewCue(body.style,body.voice,model,body.intensity);
+              if (!spec) return send(res,400,{error:"Invalid voice selection."});
+              const result = await previewCache(spec,() => voiceAttempt("voice-preview",model,
+                onUsage => coachAudio(PROVIDER,body.style,body.voice,fetch,{model,onUsage,intensity:body.intensity}),
+                audioCacheReady ? "miss" : "disabled"));
               audio = result.audio;
               if (result.cacheStatus === "hit" || result.cacheStatus === "coalesced") await recordUsage({
-                feature:"guided-speech", model, provider:PROVIDER.name, status:audio ? "completed" : "failed", cacheStatus:result.cacheStatus, latencyMs:0
+                feature:"voice-preview", model, provider:PROVIDER.name, status:audio ? "completed" : "failed",
+                cacheStatus:result.cacheStatus, latencyMs:Date.now() - started
               });
-            } else audio = await generate();
-          }
-          const mime = audio?.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
-          return audio ? send(res, 200, audio, mime, {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});
-        } catch { return send(res, 502, {error:"AI voice unavailable."}); }
-      }
-      return send(res, 200, await aiTask(body));
+            } else {
+              const generate = () => voiceAttempt("guided-speech",model,
+                onUsage => guidedSpeech(PROVIDER,body.style,body.voice,body.text,fetch,{model,onUsage,intensity:body.intensity,adult:body.adult === true}));
+              // RW-VOICE.17: only the fixed, non-personal recurring lines are cached; everything else is generated per request.
+              if (typeof body.text === "string" && RWGuidedLines.isRecurringCue(body.text)) {
+                const spec = {kind:"recurring-cue", text:body.text.trim(), style:String(body.style || ""), voice:String(body.voice || "auto"),
+                  intensity:String(body.intensity || ""), adult:body.adult === true, model};
+                const result = await previewCache(spec,generate);
+                audio = result.audio;
+                if (result.cacheStatus === "hit" || result.cacheStatus === "coalesced") await recordUsage({
+                  feature:"guided-speech", model, provider:PROVIDER.name, status:audio ? "completed" : "failed", cacheStatus:result.cacheStatus, latencyMs:0
+                });
+              } else audio = await generate();
+            }
+            const mime = audio?.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
+            return audio ? send(res, 200, audio, mime, {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});
+          } catch { return send(res, 502, {error:"AI voice unavailable."}); }
+        }
+        return send(res, 200, await aiTask(body));
+      } finally { lease.release(); }
     }
     // Unknown API paths answer as API errors instead of falling back to the app shell.
     if (p === "/api" || p.startsWith("/api/")) return send(res, 404, {error:"Not found."});

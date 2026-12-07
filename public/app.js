@@ -108,7 +108,7 @@ async function checkServer() {
     if (!r.ok) throw new Error("BeyondRep is unavailable");
     const j = await r.json();
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, checked:true, online:true};
+    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, checked:true, online:true};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
       S.settings.aiConsent = false;
       S.settings.aiConsentProvider = null;
@@ -144,6 +144,7 @@ function needConsent(what, provider) {
 async function aiCall(body, what, {interactive = true, signal} = {}) {
   if (!SERVER.online) throw new Error("You're offline — AI features need a connection. Everything else works offline.");
   const provider = SERVER.provider;
+  if (SERVER.paused) throw new Error("AI is paused. Manual workouts and logging still work.");
   if (!SERVER.ai || !provider) throw new Error("AI isn't set up on the server yet.");
   if (!hasAiConsent(provider) && (!interactive || !(await needConsent(what, provider)))) throw new Error("AI not allowed.");
   return requestAi(body,provider,signal);
@@ -173,7 +174,7 @@ async function requestAi(body,provider,signal) {
   }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const fallback = r.status === 429 ? AI_TROUBLE.busy : r.status >= 500 ? AI_TROUBLE.down : "AI request failed (" + r.status + ")";
+    const fallback = r.status === 429 ? (j.reason === "server_daily_limit" ? "This server has reached today’s AI request limit. Manual workouts and logging still work." : AI_TROUBLE.busy) : r.status >= 500 ? AI_TROUBLE.down : "AI request failed (" + r.status + ")";
     throw Object.assign(new Error(typeof j.error === "string" && j.error ? j.error : fallback), {status:r.status, retryable:r.status === 429 || r.status >= 500});
   }
   return j;
@@ -2959,7 +2960,7 @@ VIEWS.help = () => {
   <div class="card stack"><div class="row between"><h3>Service status</h3><button class="btn sm" data-act="statusCheck">Check again</button></div>${SERVER.healthAt ? `<p class="small mute" style="margin:0">Checked at ${esc(new Date(SERVER.healthAt).toLocaleTimeString())}</p>` : ""}<div class="list">
     ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI replies and premium speech need a connection.")}
     ${row(h ? true : SERVER.healthAt ? false : null, "BeyondRep server", h ? "Reachable." : SERVER.healthAt ? "Couldn’t reach the server. Your workouts are saved on this device." : "Not checked yet.")}
-    ${row(h ? !!h.ai : null, "AI coaching", h?.ai ? `${providerLabel()} is configured.` : "Not configured on this server. Workout logging is unaffected.")}
+    ${row(h ? !!h.ai : null, "AI coaching", h?.aiPaused ? "AI is paused by the server. Workout logging is unaffected." : h?.ai ? `${providerLabel()} is configured.` : "Not configured on this server. Workout logging is unaffected.")}
     ${row(h ? h.provider === "openai" : null, "Premium voice", h?.provider === "openai" ? "Available after you enter the app passcode in Settings → AI features." : "Needs an OpenAI connection on the server. Device speech is used instead.")}
     ${row(!backupStatus().due, "Backup", backupStatus().text + " Settings → Your data.")}
     ${row(h ? !!h.reports : null, "Problem reports", h?.reports ? "Reports go privately to the app owner." : "This server isn’t collecting reports. Save or share them instead.")}
