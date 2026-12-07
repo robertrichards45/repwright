@@ -25,7 +25,7 @@
 --bg:light-dark(#f1f1ef,#0b0b0c);--card:light-dark(#ffffff,#141518);--card2:light-dark(#e7e8ea,#1f2226);
 --ink:light-dark(#121315,#eef0f2);--mute:light-dark(#585d64,#9aa0a8);--line:light-dark(#d6d8dc,#2a2e33);
 --steel:#c9cdd3;--gunmetal:#2a2e33;--forged:#0b0b0c;
---acc:#d20f2a;--acc-ink:#fff;--ok:light-dark(#178a5c,#2fbf86);--gold:light-dark(#a8741a,#e2b04a);--warn:light-dark(#b45a12,#f0954a);
+--acc:#d20f2a;--acc-ink:#fff;--ok:light-dark(#0e6f48,#2fbf86);--gold:light-dark(#a8741a,#e2b04a);--warn:light-dark(#b45a12,#f0954a);
 --r:16px;--shadow:light-dark(0 1px 2px #0000000f,0 1px 0 #ffffff08 inset);
 --fd:"Exo 2","Barlow Condensed",system-ui,sans-serif;--ft:Inter,system-ui,-apple-system,Segoe UI,sans-serif}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -175,11 +175,11 @@ background:radial-gradient(120% 80% at 50% 0%,rgba(210,15,42,.28),rgba(11,11,12,
 .sets{width:100%;border-collapse:separate;border-spacing:0 6px;margin-top:6px}
 .sets th{font-size:11px;font-weight:700;color:var(--mute);text-align:center;letter-spacing:.04em}
 .sets td{text-align:center;padding:0 3px}
-.sets td input{min-height:42px;text-align:center;padding:6px 4px;font:600 18px/1 var(--fd);border-radius:10px;background:var(--card2);border:1px solid transparent}
+.sets td input{min-height:44px;text-align:center;padding:6px 4px;font:600 18px/1 var(--fd);border-radius:10px;background:var(--card2);border:1px solid transparent}
 .sets .sn{width:40px}.sets .pv{font-size:13px;color:var(--mute);white-space:nowrap}
 .sets .typ{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--card);font:700 15px/1 var(--fd);cursor:pointer}
 .sets .typ.w{color:var(--warn)}
-.sets .ck{width:44px;height:42px;border-radius:10px;border:1px solid var(--line);background:var(--card2);cursor:pointer;display:grid;place-items:center}
+.sets .ck{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card2);cursor:pointer;display:grid;place-items:center}
 .sets tr.done td input{background:color-mix(in srgb,var(--ok) 18%,var(--card))}
 .sets tr.done .ck{background:var(--ok);border-color:var(--ok);color:#fff}
 .timer{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:40;display:flex;align-items:center;gap:10px;background:var(--ink);color:var(--bg);padding:8px 10px 8px 16px;border-radius:16px;box-shadow:0 10px 30px #0005;width:min(440px,94vw)}
@@ -248,7 +248,7 @@ details>summary{cursor:pointer}
 .cam-big{position:absolute;inset:0;display:grid;place-items:center;font:700 120px/1 var(--fd);color:#fff;text-shadow:0 4px 30px #000}
 .cam-reps{font:700 56px/1 var(--fd)}
 .guide-fig{display:block;width:100%;max-width:420px;height:auto;margin:0 auto}
-.reptable{width:100%;border-collapse:collapse;font-size:14px}.reptable th,.reptable td{padding:6px 4px;border-top:1px solid var(--line);text-align:right}.reptable th:first-child,.reptable td:first-child{text-align:left}
+.reptable{width:100%;border-collapse:collapse;font-size:14px}@media(max-width:320px){.imp,.reptable{table-layout:fixed}.imp td,.reptable td,.reptable th{white-space:normal;overflow-wrap:anywhere}.imp td.num{font-size:15px}.reptable .tag{white-space:normal;display:inline-block;max-width:100%}}.reptable th,.reptable td{padding:6px 4px;border-top:1px solid var(--line);text-align:right}.reptable th:first-child,.reptable td:first-child{text-align:left}
 </style>
 <style>
 /* ===== BeyondRep · Forged Performance design system (centralized tokens + components) ===== */
@@ -301,6 +301,7 @@ header.top .iconbtn{background:rgba(30,33,37,.85);border-color:#33373d;color:#e9
 nav.tabs{background:light-dark(rgba(246,247,248,.94),rgba(11,11,12,.94));border-top:1px solid light-dark(#cfd3d8,rgba(201,205,211,.09))}
 nav.tabs a{position:relative;color:light-dark(#6a7078,#8a9099)}
 nav.tabs a.on{color:var(--acc)}
+nav.tabs a.on{color:light-dark(#c20d26,#ff3047)}
 nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;height:2px;border-radius:2px;background:var(--acc);box-shadow:0 0 10px rgba(210,15,42,.7)}
 @media(min-width:900px){nav.tabs a.on::before{top:20%;bottom:20%;left:-8px;right:auto;width:2px;height:auto}}
 /* Today hero */
@@ -455,6 +456,25 @@ a.fp-qa{text-decoration:none;color:var(--ink)}.fp-welcome .fp-quick{margin-top:0
 /* other heroes (pause etc.) */
 .hero:not(.fp-work){background:linear-gradient(90deg,rgba(11,11,12,.92),rgba(11,11,12,.6)),radial-gradient(60% 90% at 90% 40%,rgba(210,15,42,.4),transparent 70%),url(brand/fp/metal.webp) center/cover,#0f1012}
 .hero:not(.fp-work) h1{font:700 26px/1.15 var(--ft)}
+
+/* RW-26.01: 44px touch targets. Dense controls keep their look and get an invisible larger hit area. */
+.btn.sm,.fp-btn.sm,.thumbbar .btn.sm{min-height:44px}
+.switch,.checks label{min-height:44px}
+input:not([type]),input[type=text],input[type=number],input[type=search],input[type=date],input[type=time],input[type=email],input[type=url],select{min-height:44px}
+.iconbtn{min-width:44px;min-height:44px}
+.btn.sm,.fp-btn.sm{min-width:44px}.seg button,.fp-act,.fp-chips a{min-height:44px}.fp-icon{min-width:44px;min-height:44px}
+label:has(>input[type=checkbox]),label:has(>input[type=radio]){min-height:44px}
+/* Very narrow screens or 200% text zoom: keep the workout bar, tab bar and set table usable. */
+@media(max-width:320px){
+.thumbbar .tb-main{flex-wrap:wrap}.thumbbar .tb-info{flex:1 1 100%}.thumbbar .tb-main .btn{flex:1 1 0;padding-inline:8px}
+nav.tabs{padding-inline:2px;grid-template-columns:repeat(5,minmax(0,1fr))}nav.tabs a{min-width:0;font-size:9px;overflow:hidden}nav.tabs a span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}nav.tabs a svg{width:20px;height:20px}
+header.top{gap:6px;padding-inline:8px}header.top .chip{min-width:0;flex-shrink:1;overflow:hidden;text-overflow:ellipsis;padding-inline:8px;font-size:11px}header.top .iconbtn{width:44px;height:44px;flex-shrink:0}
+.sets{table-layout:fixed}.sets th{font-size:9px;letter-spacing:0;white-space:normal;overflow-wrap:anywhere}.sets td input{width:100%;box-sizing:border-box}.sets th:last-child,.sets td:last-child{width:46px}
+.sets th:nth-child(2),.sets td:nth-child(2){display:none}.sets th:first-child,.sets td:first-child{width:30px}.card{padding:12px 10px}main{padding-inline:8px}.fp-hero{margin-inline:-8px}
+.sets td{padding:0 1px}.sets .sn{width:30px}.sets .pv{padding:0 1px;font-size:11px}.sets td input{font-size:15px;padding:6px 2px}
+}
+#weekChip,.pv,.typ,.fp-link,.nm{position:relative}
+#weekChip::after,.pv::after,.typ::after,.fp-link::after,.nm::after{content:"";position:absolute;left:50%;top:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}
 </style>
 <script src="db.js"></script>
 <script src="data.js"></script>
