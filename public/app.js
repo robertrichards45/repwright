@@ -2899,6 +2899,57 @@ async function refreshHealth() {
   try { const r = await fetch("/api/health", {cache:"no-store", signal:AbortSignal.timeout(6000)}); SERVER.health = r.ok ? await r.json() : null; SERVER.healthAt = Date.now(); }
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
+let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="";
+function deviceVoiceCard(){
+  const nativeBridge=!!window.RW_NATIVE?.guidedCoach;
+  const enabled=nativeBridge&&!S.settings.coachMicMuted&&!ACTIVE;
+  const description=!nativeBridge?"This browser can type check-ins but can’t use BeyondRep’s native iPhone microphone bridge.":
+    S.settings.coachMicMuted?"The Coach mic is muted. Unmute it in Coach settings before testing.":
+    ACTIVE?"Finish or discard the active workout before running a separate microphone check.":
+    "Test one short phrase using on-device iPhone dictation. This won’t start a workout, store the transcript, or request an AI voice.";
+  return `<section class="card stack" aria-label="Device voice check"><h3>Device voice check</h3>
+    <p class="small mute">${esc(description)}</p>${enabled?`<button class="btn sm" data-act="deviceMicCheck" ${deviceMicCheck?'disabled':''}>Test microphone</button>`:""}
+    <p id="deviceMicStatus" role="status" class="small">${esc(deviceMicStatus)}</p>
+    <button class="btn sm" data-act="deviceToneCheck">Play a short audio test</button><p id="deviceToneStatus" role="status" class="small"></p>
+    <a class="btn sm" href="#settings/coach">Coach settings</a></section>`;
+}
+function stopDeviceMicCheck(message=""){
+  if(deviceMicCheck){deviceMicCheck=null;clearTimeout(deviceMicCheckTimeout);native({type:"guidedStop"});}
+  deviceMicStatus=message;
+  const output=$("#deviceMicStatus"),button=$('[data-act="deviceMicCheck"]');
+  if(output)output.textContent=message;
+  if(button)button.disabled=false;
+}
+function startDeviceMicCheck(){
+  if(route()!=="help"||!window.RW_NATIVE?.guidedCoach||S.settings.coachMicMuted||ACTIVE||document.hidden||deviceMicCheck)return;
+  const id=deviceMicCheck="help-"+(++deviceMicCheckId);
+  deviceMicStatus="Listening. Say “Coach check” once.";
+  const output=$("#deviceMicStatus"),button=$('[data-act="deviceMicCheck"]');
+  if(output)output.textContent=deviceMicStatus;
+  if(button)button.disabled=true;
+  native({type:"guidedListen",id});
+  deviceMicCheckTimeout=setTimeout(()=>{if(deviceMicCheck===id)stopDeviceMicCheck("No phrase heard. Check iPhone microphone and speech-recognition permissions, then try again.");},15000);
+}
+async function playDeviceToneCheck(){
+  if(route()!=="help"||document.hidden)return;
+  const out=$("#deviceToneStatus"),button=$('[data-act="deviceToneCheck"]'),Audio=window.AudioContext||window.webkitAudioContext;
+  if(!out||!button||button.disabled)return;
+  if(!Audio){out.textContent="This browser can’t play the local test tone.";return;}
+  button.disabled=true;
+  let context=null;
+  try{
+    context=new Audio();
+    await context.resume();
+    if(route()!=="help"||document.hidden||!out.isConnected)return;
+    const tone=context.createOscillator(),gain=context.createGain(),now=context.currentTime;
+    tone.frequency.value=660;gain.gain.setValueAtTime(.09,now);
+    gain.gain.exponentialRampToValueAtTime(.001,now+.32);
+    tone.connect(gain);gain.connect(context.destination);
+    await new Promise(resolve=>{tone.onended=resolve;tone.start(now);tone.stop(now+.34);});
+    if(out.isConnected)out.textContent="Test tone finished. If you didn’t hear it, check your media volume and headphone connection.";
+  }catch{if(out.isConnected)out.textContent="Couldn’t play the local test tone.";}
+  finally{try{await context?.close();}catch{}if(button.isConnected)button.disabled=false;}
+}
 VIEWS.help = () => {
   const h = SERVER.health, online = navigator.onLine;
   const row = (ok, label, detail) => `<div class="li"><span class="tag ${ok === true ? "" : "gold"}">${ok === true ? "OK" : ok === false ? "Off" : "?"}</span><span class="grow"><b>${esc(label)}</b><span class="small mute">${esc(detail)}</span></span></div>`;
@@ -2906,13 +2957,14 @@ VIEWS.help = () => {
   const label = {draft:"Draft", sent:"Sent", failed:"Waiting to send", not_collected:"Not collected by this server", invalid:"Needs editing"};
   return `<div class="stack"><h1>Help & status</h1>
   <div class="card stack"><div class="row between"><h3>Service status</h3><button class="btn sm" data-act="statusCheck">Check again</button></div>${SERVER.healthAt ? `<p class="small mute" style="margin:0">Checked at ${esc(new Date(SERVER.healthAt).toLocaleTimeString())}</p>` : ""}<div class="list">
-    ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI and voice wait for a connection.")}
+    ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI replies and premium speech need a connection.")}
     ${row(h ? true : SERVER.healthAt ? false : null, "BeyondRep server", h ? "Reachable." : SERVER.healthAt ? "Couldn’t reach the server. Your workouts are saved on this device." : "Not checked yet.")}
     ${row(h ? !!h.ai : null, "AI coaching", h?.ai ? `${providerLabel()} is configured.` : "Not configured on this server. Workout logging is unaffected.")}
     ${row(h ? h.provider === "openai" : null, "Premium voice", h?.provider === "openai" ? "Available after you enter the app passcode in Settings → AI features." : "Needs an OpenAI connection on the server. Device speech is used instead.")}
     ${row(!backupStatus().due, "Backup", backupStatus().text + " Settings → Your data.")}
     ${row(h ? !!h.reports : null, "Problem reports", h?.reports ? "Reports go privately to the app owner." : "This server isn’t collecting reports. Save or share them instead.")}
   </div></div>
+  ${deviceVoiceCard()}
   <div class="card stack"><h3>If something isn’t working</h3><ul style="margin:0;padding-left:20px">
     <li><b>AI or voice says unavailable:</b> check the connection above, then enter your passcode in Settings → AI features. You can keep logging sets by hand.</li>
     <li><b>Coach can’t hear you:</b> unmute the Coach microphone in Settings → Coach settings, allow microphone access for BeyondRep in iPhone Settings, and use headphones with a mic in a loud gym.</li>
@@ -3262,7 +3314,9 @@ VIEWS.connect = () => `<div class="stack"><div><h1>Connections</h1><p class="mut
    <button class="btn" data-act="calPreview">Review events</button><div id="calPrev">${calPreview ? calPrevHtml() : ""}</div></div>
   <div class="card stack"><div class="row between"><h3>Lose It!</h3><span class="tag">One-way import</span></div><p class="small mute" style="margin:0">Lose It! doesn't offer a public API for other apps. If you have a CSV export from Lose It!, import it here; your BeyondRep food log can be exported as CSV.</p><div class="row"><label class="btn" style="cursor:pointer">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div></div>
   <div class="card stack"><h3>Alice</h3><p class="small mute" style="margin:0">Save your training summary to Files, then open Alice → Settings → RepWright → Import training file.</p><div class="row"><button class="btn" data-act="aliceExport">Export for Alice</button>${window.RW_NATIVE?.alice ? '<button class="btn" data-act="openAlice">Open Alice</button>' : ''}</div></div>
-  <div class="card stack"><div class="row between"><h3>Apple Health</h3><span class="tag warn">Needs a native iPhone app</span></div><p class="small mute" style="margin:0">Web apps can't read or write Apple Health. This needs a native build later.</p></div></div>`;
+  <div class="card stack"><div class="row between"><h3>Apple Health</h3><span class="tag ${window.RW_NATIVE?.heartRateImport?'':'warn'}">${window.RW_NATIVE?.heartRateImport?"Heart-rate import available":"Needs the native iPhone app"}</span></div><p class="small mute" style="margin:0">${window.RW_NATIVE?.heartRateImport
+    ? "This iPhone build can request read access to heart rate for a logged cardio session. It does not write workouts to Apple Health."
+    : "BeyondRep in a browser can’t read or write Apple Health. Open the supported iPhone app to import heart rate."}</p></div></div>`;
 VIEWS.connect.after = () => {
   $("#strongCsv").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { strongPreview = parseStrongCsv(await f.text()); render(); } catch (er) { toast(er.message); } };
   $("#foodCsv").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { toast(`Imported ${importFoodCsv(await f.text())} food entries`); } catch (er) { toast(er.message); } };
@@ -4522,6 +4576,8 @@ document.addEventListener("click", async e => {
     case "reportRetry": await sendReport(b.dataset.id, true); render(); break;
     case "reportShare": shareReport(b.dataset.id); break;
     case "reportDelete": S.reportOutbox = (S.reportOutbox || []).filter(x => x.report.id !== b.dataset.id); await saveState(); render(); break;
+    case "deviceMicCheck": startDeviceMicCheck();break;
+    case "deviceToneCheck": await playDeviceToneCheck();break;
     case "statusCheck": await refreshHealth(); render(); break;
     case "memDel": case "memEdit": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
@@ -4871,7 +4927,7 @@ document.addEventListener("change", async e => {
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFn(); void syncHeartRate(); } });
 window.addEventListener("rw-health-resume", () => { tickFn(); void syncHeartRate(); });
-window.addEventListener("rw-native", () => { if (route() === "settings") render(); });
+window.addEventListener("rw-native", () => { if (["settings","help","connect"].includes(route())) render(); });
 
 window.addEventListener("rw-guided-result",event=>{
   if(!quickBodyListen||event.detail?.id!==quickBodyListen)return;
@@ -4889,6 +4945,16 @@ document.addEventListener("visibilitychange",()=>{
   if(!document.hidden)return;
   stopQuickBodyListening();
 });
+
+window.addEventListener("rw-guided-result",event=>{
+  if(!deviceMicCheck||event.detail?.id!==deviceMicCheck)return;
+  if(document.hidden||route()!=="help"||S.settings.coachMicMuted||ACTIVE){stopDeviceMicCheck();return;}
+  const captured=typeof event.detail.text==="string"?event.detail.text.trim().toLowerCase().replace(/[.!?]+$/,""):"";
+  stopDeviceMicCheck(captured==="coach check"?"Microphone check passed. On-device dictation heard the test phrase.":
+    captured?"Dictation heard speech but not the test phrase. Try “Coach check” again.":"No phrase heard. Check iPhone microphone and speech-recognition permissions, then try again.");
+});
+window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet,
