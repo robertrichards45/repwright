@@ -112,3 +112,21 @@ test('written-plan problems identify the actual input line and never fill a miss
    [P.textExample.replace('BeyondRep training plan','Workout history'),/History exports/]
  ])assert.throws(()=>parse(caseText),why);
 });
+
+test('explicit dictated-style exercise sentences normalize to the same reviewed plan',async()=>{
+  const declared=P.textExample.replace('Weeks 1-2','Weeks 1 to 2')
+    .replace('- Barbell bench press | 3 sets | 8-10 reps | rest 90 s | 75 lb | Keep two reps in reserve',
+      'Barbell bench press: 3 sets of 8 to 10 reps, rest for 90 seconds, load 75 lb, note Keep two reps in reserve')
+    .replace('- Incline treadmill walk | 1 set | 20 min | rest 0 s','Incline treadmill walk: one set of twenty minutes, rest zero seconds');
+  assert.deepEqual(parse(declared),parse(P.textExample));
+  assert.deepEqual(parse(declared.replace('3 sets of 8 to 10 reps','3x8-10 reps')),parse(P.textExample));
+  assert.deepEqual(parse(declared.replace('3 sets of 8 to 10 reps, rest for 90 seconds','three sets of eight to ten reps, rest for ninety seconds')),parse(P.textExample));
+  assert.throws(()=>parse(declared.replace('3 sets of 8 to 10 reps','three sets of at least eight reps')),/Line 5:.*explicitly/);
+  const digest=async q=>crypto.createHash('sha256').update(q).digest('hex');
+  assert.equal(await P.identity(parse(declared),digest),await P.identity(parse(P.textExample),digest));
+  const withComma=declared.replace('Keep two reps in reserve','Easy, no grind');
+  assert.equal(parse(withComma).blocks[0].days[0].items[0].note,'Easy, no grind');
+  assert.throws(()=>parse(declared.replace('rest for 90 seconds','rest until ready')),/Line 5:.*explicitly/);
+  assert.throws(()=>parse(declared.replace('8 to 10 reps','8 to 10')),/Line 5:.*explicitly/);
+  assert.throws(()=>parse(declared.replace('Barbell bench press','Pronunciation error')),/Line 5:.*catalog/);
+});

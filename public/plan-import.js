@@ -29,6 +29,28 @@
     '- Barbell bench press | 3 sets | 8-10 reps | rest 90 s | 75 lb | Keep two reps in reserve',
     'Wednesday: Easy cardio','- Incline treadmill walk | 1 set | 20 min | rest 0 s'
   ].join('\n');
+  // A conservative spoken-style spelling of a single prescribed exercise, with no inference.
+  const unitWords='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+  const tensWords='twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+  function explicitNumber(input){
+    const value=input.toLowerCase();
+    if(/^\d{1,4}$/.test(value))return value;
+    if(unitWords.includes(value))return String(unitWords.indexOf(value));
+    if(value==='one hundred')return '100';
+    const [first,second,extra]=value.split(/[- ]/), index=tensWords.indexOf(first);
+    if(index<0||extra||second&&(!unitWords.includes(second)||unitWords.indexOf(second)<1||unitWords.indexOf(second)>9))return null;
+    return String(20+index*10+(second?unitWords.indexOf(second):0));
+  }
+  const countPattern=String.raw`(?:\d{1,4}|[a-z]{2,9}(?:[- ][a-z]{2,9})?)`;
+  const timeUnits='s|secs?|seconds?|mins?|minutes?';
+  const plainPattern=new RegExp(String.raw`^(.{1,120}?):\s*(${countPattern})\s*(?:sets?\s+of|x|×|times)\s*(${countPattern})(?:\s*(?:[-–]|\bto\b)\s*(${countPattern}))?\s+(reps?|${timeUnits})\s*,\s*rest\s+(?:for\s+)?(${countPattern})\s+(${timeUnits})(?:\s*,\s*load\s+([^,]{1,80}))?(?:\s*,\s*notes?\s+(.{1,240}))?$`,'i');
+  function plainExercise(line){
+    const m=plainPattern.exec(line);
+    if(!m)return null;
+    const sets=explicitNumber(m[2]),lo=explicitNumber(m[3]),hi=m[4]?explicitNumber(m[4]):null,rest=explicitNumber(m[6]);
+    if(sets===null||lo===null||m[4]&&hi===null||rest===null)return null;
+    return [m[1],sets+' sets',lo+(hi!==null?'-'+hi:'')+' '+m[5],'rest '+rest+' '+m[7],m[8]||'',m[9]||''].map(s=>s.trim());
+  }
   function textTable(lines,first){
     const csv=[...header,...phaseHeader].join(','),quote=value=>'"'+value.replaceAll('"','""')+'"';
     const rows=[csv],lineNumbers=[first+1],seenDays=new Set();let weeks=null,weekday=null,workout='',dayItems=0,phaseItems=0,timers=null;
@@ -36,10 +58,10 @@
     for(let i=first+1;i<lines.length;i++){
       const value=lines[i].trim(), at=i+1;
       if(!value)continue;
-      const range=/^Weeks?\s+(\d{1,2}(?:\s*[-–]\s*\d{1,2})?)$/i.exec(value);
+      const range=/^Weeks?\s+(\d{1,2}(?:\s*(?:[-–]|to)\s*\d{1,2})?)$/i.exec(value);
       if(range){
         if((weeks&&!phaseItems)||(weekday&&!dayItems))error(at,'add at least one exercise before starting a new week block.');
-        weeks=range[1];weekday=null;workout='';dayItems=0;phaseItems=0;timers=null;
+        weeks=range[1].replace(/\s*to\s*/i,'-');weekday=null;workout='';dayItems=0;phaseItems=0;timers=null;
         continue;
       }
       const day=/^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday):\s*(.+)$/i.exec(value);
@@ -58,10 +80,10 @@
         timers=[phase[1]==='-'?'':phase[1],phase[2]==='-'?'':phase[2]];
         continue;
       }
-      if(!/^[-•]\s/.test(value))error(at,'use a weekday heading like Monday: Strength, or start an exercise with a dash.');
+      const withDash=/^[-•]\s/.test(value), exerciseLine=withDash?value.slice(1).trim():value;
+      const chunks=withDash&&value.includes('|')?exerciseLine.split('|').map(s=>s.trim()):plainExercise(exerciseLine);
+      if(!chunks||chunks.length<4||chunks.length>6)error(at,'use a weekday heading like Monday: Strength, or state the exercise, sets, reps or time, and rest explicitly.');
       if(!weekday)error(at,'add a weekday and workout name above this exercise.');
-      const chunks=value.slice(1).split('|').map(s=>s.trim());
-      if(chunks.length<4||chunks.length>6)error(at,'include exercise | sets | reps or time | rest, then optional load and notes.');
       const [exercise,sets,effort,rest,load='',note='']=chunks;
       const amount=/^(\d{1,2})\s+sets?$/i.exec(sets), seconds=/^rest\s+(\d{1,3})\s+(s|secs?|seconds?|mins?|minutes?)$/i.exec(rest);
       if(!amount||!seconds||!/^\d{1,4}(?:\s*[-–]\s*\d{1,3})?\s+(?:reps?|s|secs?|seconds?|mins?|minutes?)$/i.test(effort))
