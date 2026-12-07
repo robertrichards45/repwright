@@ -43,6 +43,7 @@ jobs:
           python test/quick_body_entry_accept.py
           python test/guided_measurements_accept.py
           python test/nutrition_review_accept.py
+          python test/muscle_meal_planner_accept.py
           python test/workout_phases_accept.py
           python test/guided_workout_phases_accept.py
           python test/session_equipment_accept.py
