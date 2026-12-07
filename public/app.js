@@ -2158,7 +2158,9 @@ VIEWS.history = () => `<div class="stack"><div class="row between"><h1>History</
   ${SESS.length ? `<div class="card list fp-hist">${SESS.slice(0, 300).map(s => `<a class="li" href="#session/${s.id}" style="color:inherit;text-decoration:none">${fpThumb(sessionCategory(s))}<span class="grow"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(s.start))}${s.end > s.start ? " · " + workoutDuration(s.end - s.start) : ""} · ${s.completionOnly ? "Completion only" : (s.setCount || 0) + " sets"}${s.source === "strong" ? " · from Strong" : ""}</span></span>${(s.prs || []).length ? `<span class="tag gold">${s.prs.length} PR</span>` : ""}›</a>`).join("")}</div>` : `<div class="card empty">No workouts yet. Finish a session or add a past workout.</div>`}</div>`;
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="card empty">Session not found.</div>`;
-  return `<div class="stack"><div><span class="tag">${esc(fmtDate(s.start))}</span><h1 style="margin-top:8px">${esc(s.name)}</h1><p class="mute">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}${s.completionOnly ? "Completion only" : `${s.setCount || 0} working sets · ${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()} ${S.settings.units} volume`}</p></div>
+  const sc = sessionCategory(s);
+  return `<div class="stack"><div class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></div>
+  ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div><div class="fp-tile">${ic("sets",20)}<b>${s.setCount || 0}</b><span>Working sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}
   ${["repwright","past-workout","strong"].includes(s.source) ? workoutReviewHtml(s) : ""}
@@ -3566,6 +3568,7 @@ function liveCoach(previewOnly = false) {
   } : null;
   const releaseGuidance = guide.holdConversation();
   window.RWLiveCoach.open({
+    coachName: cnameOf(),
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
     unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly), speechTurn,

@@ -4,12 +4,13 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
     const options = (keys, label) => keys.map(key=>`<option value="${key}">${label(key)}</option>`).join("");
-    const dialog = sheet(`<h3>${previewOnly ? "Coach voice" : "Talk to Coach"}</h3>
+    const safeName = String(coachName || "Coach").replace(/[<>&"]/g, "");
+    const dialog = sheet(`${previewOnly ? "" : `<div class="fp-voice" data-state="idle" aria-hidden="true"><span class="fp-orb"><i></i><i></i><i></i><i></i><i></i></span><b class="fp-voice-state">Ready</b></div>`}<h3>${previewOnly ? "Coach voice" : `Talk to ${safeName}`}</h3>
       <div class="grid2"><label class="f">Delivery<select id="liveCoachStyle">${options(Object.keys(styles),key=>styles[key])}</select></label>
         <label class="f">Voice<select id="liveCoachVoice"><option value="auto">Match the delivery style</option>${options(voices,key=>key[0].toUpperCase()+key.slice(1))}</select></label></div>
       ${previewOnly ? `<label class="f">Sample<select id="liveCoachSample"><option value="neutral">Same line for every style</option><option value="rally">Encouragement in this style</option><option value="set">Set confirmation</option><option value="rest">Rest cue</option><option value="pain">Pain response (calm in every style)</option></select></label>` : ""}
@@ -44,7 +45,14 @@ window.RWLiveCoach = (() => {
         <button class="btn" id="liveCoachEnd" hidden>End conversation</button>
         <button class="btn ghost" id="liveCoachClose">Close</button></div>`);
     const audio = dialog.querySelector("#liveCoachAudio");
+    audio?.addEventListener?.("playing", () => orbSet?.("speaking"));
     const status = dialog.querySelector("#liveCoachStatus");
+    const orbEl = dialog.querySelector?.(".fp-voice");
+    const orb = orbEl && typeof orbEl.querySelector === "function" && orbEl.dataset ? orbEl : null, orbLabel = orb?.querySelector(".fp-voice-state");
+    const orbSet = state => { if (!orb || !orbLabel) return; orb.dataset.state = state; orbLabel.textContent = {idle:"Ready", listening:"Listening", thinking:"Thinking", speaking:"Speaking"}[state]; };
+    const orbFromStatus = () => { if (!orb) return; const t = (status.textContent || "").toLowerCase(); orbSet(/listening|i'?m listening|go ahead/.test(t) ? "listening" : /thinking|connecting|waiting/.test(t) ? "thinking" : /reading|speaking/.test(t) ? "speaking" : "idle"); };
+    audio?.addEventListener?.("pause", orbFromStatus); audio?.addEventListener?.("ended", orbFromStatus);
+    if (orb && typeof MutationObserver === "function") { try { new MutationObserver(orbFromStatus).observe(status, {childList:true, characterData:true, subtree:true}); } catch {} }
     const start = dialog.querySelector("#liveCoachStart");
     const sound = dialog.querySelector("#liveCoachSound");
     const mute = dialog.querySelector("#liveCoachMute");
