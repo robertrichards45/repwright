@@ -50,7 +50,7 @@ test('browser directory and Node discovery use one fixed source list',()=>{
     assert.ok(e.title&&e.note);
     if(e.update)assert.equal(new URL(e.update.url).protocol,'https:');
   }
-  assert.equal(entries.find(e=>e.id==='lapd').group,'Law enforcement example');
+  assert.equal(entries.find(e=>e.id==='lapd').group,'Law enforcement examples');
   assert.match(entries.find(e=>e.id==='coastguard').note,/recruiting/);
 });
 

@@ -4,6 +4,7 @@
 // No official rules, readiness predictions, or AI-generated scoring tables.
 const units = Object.freeze({rep:['count',1],s:['time',1],min:['time',60],m:['distance',1],km:['distance',1000],mi:['distance',1609.344],ft:['distance',0.3048],kg:['mass',1],lb:['mass',0.45359237]});
 const finite = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+const signedPoints = n => typeof n === 'number' && Number.isFinite(n);
 const id = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(v);
 const has = (o,k) => Object.prototype.hasOwnProperty.call(o,k);
 const unit = u => has(units,u) ? units[u] : null;
@@ -13,7 +14,7 @@ function validateSpec(spec) {
   check(Array.isArray(spec.events) && spec.events.length > 0 && spec.events.length <= 40,'Invalid event list');
   check(spec.mode === 'pass-fail' || spec.mode === 'points','Invalid scoring mode');
   const ids = new Set();
-  let max = 0;
+  let max = 0, min = 0;
   for (const e of spec.events) {
     check(e && id(e.id) && !ids.has(e.id),'Invalid or duplicate event ID'); ids.add(e.id);
     check(typeof e.label === 'string' && e.label.trim() && e.label.length <= 160,'Event label required');
@@ -22,18 +23,18 @@ function validateSpec(spec) {
     const valueOk = v => finite(v) && (e.unit !== 'rep' || Number.isSafeInteger(v)) && (e.unit !== 'bool' || v === 0 || v === 1);
     check(valueOk(e.minimum),'Explicit event threshold required');
     if (spec.mode === 'points') {
-      check(finite(e.defaultPoints) && Array.isArray(e.bands) && e.bands.length > 0 && e.bands.length <= 1000,'Explicit points table required');
+      check(signedPoints(e.defaultPoints) && Array.isArray(e.bands) && e.bands.length > 0 && e.bands.length <= 1000,'Explicit points table required');
       let last = null, points = e.defaultPoints;
       for (const b of e.bands) {
-        check(b && valueOk(b.threshold) && finite(b.points) && b.points >= points,'Invalid points band');
+        check(b && valueOk(b.threshold) && signedPoints(b.points) && b.points >= points,'Invalid points band');
         check(last === null || (e.direction === 'at-least' ? b.threshold > last : b.threshold < last),'Bands must be strictly ordered from easier to harder');
         last = b.threshold; points = b.points;
       }
-      max += points;
+      max += points; min += e.defaultPoints;
     }
   }
   if (spec.mode === 'points') {
-    check(finite(max) && finite(spec.passPoints) && spec.passPoints <= max,'Invalid total pass threshold');
+    check(finite(max) && Number.isFinite(min) && finite(spec.passPoints) && spec.passPoints <= max,'Invalid total pass threshold');
     let last = -1; const tierIds = new Set();
     for (const t of spec.tiers ?? []) {
       check(t && id(t.id) && !tierIds.has(t.id) && finite(t.points) && t.points >= spec.passPoints && t.points <= max && t.points > last,'Invalid tier');

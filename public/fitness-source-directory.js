@@ -23,7 +23,11 @@
     {id:'coastguard',group:'Military',title:'Coast Guard recruiting fitness standards',
       url:'https://www.gocoastguard.com/get-started/eligibility-requirements',
       note:'This is recruiting guidance, not a duty-specific or service-wide score table.'},
-    {id:'lapd',group:'Law enforcement example',title:'Los Angeles Police Department applicant PAT',
+    {id:'fbi',group:'Law enforcement examples',title:'FBI Special Agent physical requirements',
+      url:'https://www.fbijobs.gov/special-agents/physical-requirements',
+      note:'This is for the Special Agent applicant PFT, not a standard for all FBI roles or other agencies.',
+      update:{label:'FBI PFT self-evaluation form (PDF)',url:'https://www.fbijobs.gov/file-repository/pft-self-evaluation-form.pdf/download'}},
+    {id:'lapd',group:'Law enforcement examples',title:'Los Angeles Police Department applicant PAT',
       url:'https://www.joinlapd.com/pat',
       note:'This example applies to LAPD applicants. Ask your own agency for its current protocol and thresholds.'}
   ].map(row=>Object.freeze({...row,...(row.update?{update:Object.freeze(row.update)}:{})}));
@@ -42,6 +46,28 @@
       {label:'1.5-mile run',unit:'s',direction:'at-most',minimum:male?749:905,protocol:'Enter total seconds for 1.5 miles using the recruiter-confirmed course and rules.'}
     ]};
   }
-  const api=Object.freeze({checkedOn,entries,anchors,templateCurrent,coastGuardRecruitingTemplate});
+  // Thresholds from May 2026 FBI PFT self-evaluation, pages 3–4. For timed points, easier bounds are first.
+  const fbiRanges=Object.freeze({
+    male:{pull:[2,4,6,8,10,12,14,16,18,20],sprint:[55,52.4,51,49.4,47.9,46,44.9,43.9,42.9,41.9,40.9],
+      push:[20,30,33,40,44,50,54,57,61,65,71],run:[809,744,734,694,669,634,614,594,574,559,539]},
+    female:{pull:[1,2,3,4,5,6,7,8,9,10],sprint:[67.4,64.9,62.4,59.9,57.4,55.9,53.9,52.9,51.9,50.9,49.9],
+      push:[5,14,19,22,27,30,33,36,39,42,45],run:[899,839,814,779,749,716,694,674,665,644,634]}
+  });
+  function fbiApplicantPracticeTemplate(category,date){
+    if(!templateCurrent(date))throw Error('Recheck the FBI form before using these prefilled thresholds.');
+    if(!Object.hasOwn(fbiRanges,category))throw Error('Select the scoring category confirmed by your applicant coordinator.');
+    const range=fbiRanges[category],source=entries.find(x=>x.id==='fbi').update.url;
+    const event=(label,unit,direction,thresholds,protocol,defaultPoints=-2,firstPoints=0)=>({
+      label,unit,direction,minimum:thresholds[1-firstPoints],protocol,defaultPoints,
+      bandText:thresholds.map((threshold,i)=>threshold+','+(i+firstPoints)).join('\n')
+    });
+    return {label:`FBI Special Agent PFT practice (${category} category)`,mode:'points',passPoints:10,sourceId:'fbi',checkedOn,events:[
+      event('Pull-ups or chin-ups','rep','at-least',range.pull,`Record valid untimed repetitions using the FBI applicant protocol. May 2026 form reviewed ${checkedOn}: ${source}`,0,1),
+      event('300-meter sprint','s','at-most',range.sprint,'Record the published timing in seconds to one decimal place. Follow the applicant coordinator’s protocol.'),
+      event('Push-ups','rep','at-least',range.push,'Record valid untimed repetitions using the FBI applicant protocol.'),
+      event('1.5-mile run','s','at-most',range.run,'Enter whole seconds (for example, 12:24 is 744 seconds). Use the course and protocol confirmed for your test.')
+    ]};
+  }
+  const api=Object.freeze({checkedOn,entries,anchors,templateCurrent,coastGuardRecruitingTemplate,fbiApplicantPracticeTemplate});
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWFitnessSources=api;
 })(typeof window==='undefined'?globalThis:window);
