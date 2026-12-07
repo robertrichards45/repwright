@@ -648,6 +648,7 @@ window.RWGuidedSession = (() => {
       const {ACTIVE,S} = state();
       const reply = message => say(message,true);
       const command = RWGuided.parse(text);
+      if(command.type==="workout_scope_review")return reply(RWGuided.workoutScopeNotice(command.scope));
       // "I don't have that machine" goes straight to the existing ranked substitution (RW-P49.01/02).
       if (command.type === "equipment_missing") command.type = "suggest_exercise_substitution";
       const n = currentSet();

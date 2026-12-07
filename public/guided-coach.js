@@ -2,8 +2,25 @@
   const smallNumbers = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
   const readNumber = value => /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : smallNumbers.indexOf(value);
 
+  // Detect only explicit time language on a workout change, never infer a durable edit.
+  function workoutChangeScope(input) {
+    if(typeof input!=="string")return null;
+    const text=input.toLowerCase().replaceAll("’","'").trim();
+    const current=/\b(?:today|this workout|this session|for this set|right now|just this time)\b/.test(text);
+    const future=/\b(?:tomorrow|next (?:week|month|workout|session)|while (?:i(?:'m| am) )?travel(?:l)?ing|(?:for|during) (?:the|my) trip|for (?:the )?next (?:\d+|one|two|three|four) (?:days?|weeks?))\b/.test(text);
+    const lasting=/\b(?:from now on|permanently|every (?:workout|session)|(?:my|the) saved (?:plan|program))\b/.test(text);
+    return current&&(future||lasting)||future&&lasting?"clarify":lasting?"program":future?"future":current?"current":null;
+  }
+  function workoutScopeNotice(scope) {
+    return scope==="clarify"?"Do you mean this workout only, a later workout, or your saved program? Nothing changed.":
+      scope==="program"?"That’s a saved program change. Open More → Program & routines to review it. This workout and your program are unchanged.":
+      "That’s for a later workout. Review the scheduled session in Plan rather than changing today’s workout. Nothing changed.";
+  }
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
+    const scope=workoutChangeScope(text);
+    if(scope&&scope!=="current"&&/\b(?:change|replace|swap|switch|shorten|modify|adjust|remove|add|skip|schedule|move|make|use)\b/.test(text)&&
+      !/^(?:what|when|why|where|how)\b/.test(text))return {type:"workout_scope_review",scope};
     if (/^(?:confirm|confirm set|confirm weight|confirm change|save that weight|yes save it)$/.test(text)) return {type:"confirm"};
     if (/^(?:cancel|keep the current weight|never mind)$/.test(text)) return {type:"cancel"};
     if (/^(?:what(?:'s| is) my workout|what am i doing|where am i in my workout)$/.test(text)) return {type:"get_current_workout"};
@@ -214,7 +231,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {recurringCues, isRecurringCue, parse, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

@@ -49,6 +49,8 @@ jobs:
           python test/cardio_distance_default_accept.py
           python test/profile_unit_choices_accept.py
           python test/guided_workout_phases_accept.py
+          python test/workout_adjust_atomic_accept.py
+          python test/plan_edit_atomic_accept.py
           python test/device_readiness_accept.py
           python test/one_tap_coach_accept.py
           python test/coach_preview_accept.py

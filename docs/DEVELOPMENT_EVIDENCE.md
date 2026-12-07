@@ -252,3 +252,13 @@ Adjusted six confirmed contrast problems across Coach, Settings, Train, Library,
 ## Phase 2: portable named gym presets (BR2-07.02 / BR2-13.03 partial)
 
 An explicit local backup includes saved gym presets under the existing integrity check. Restore previews new and already-matching presets, preserves device presets that share an ID or name, and reports if the local list is full. A concurrent preset edit aborts the restore transaction. No preset or current workout changes until confirmation; there is no cloud sync.
+
+## Phase 2: keep workout proposals scoped and atomic (BR2-06.03/.05, BR2-08.01 partial)
+
+Workout-only changes now explicitly reject later or lasting requests before any AI call or write. Mixed scope asks for clarification rather than assuming today. A proposal leaves the saved workout untouched until confirmation and saves against the full workout version; a stale proposal or stale Undo cannot replace a newer logged set, note or timer. The browser tests mock all AI calls. This does not implement unrestricted AI edits to a saved program.
+
+## Phase 2: save and duplicate plan days safely (BR2-06.03/.05, BR2-08.01 partial)
+
+The plan-day editor stores an exact saved-program baseline, refuses edits into another occupied weekday, and refuses to overwrite changes saved by another tab. Confirmed changes preserve the previous phase in edit history. Copying a day uses an unused weekday and the same concurrency check. This is the user's visible Plan editor, not a new automatic AI mutation path.
+
+Restoring earlier or original plan phases now shows a confirmation first and uses the same version check. It preserves the previous program in history, leaves active and completed workout records alone, and cannot overwrite a plan version saved while the preview was open.
