@@ -1,0 +1,88 @@
+"""Chromium end-to-end journey (RW-PG.01-.03, RW-05.04, RW-41.03): start the scheduled workout in one tap, skip the
+check-in, log strength and cardio with some values left blank and one exercise untouched, finish, then verify the
+saved session, recap, history, Progress milestones and the next-time suggestion. Synthetic data."""
+import asyncio, os
+from playwright.async_api import async_playwright, expect
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+SEED = """async () => { const dow = new Date().getDay(), day = 86400000;
+  await RWDB.put('programs','jp',{id:'jp', name:'Journey plan', weeksTotal:4, blocks:[{name:'Build', weeks:[1,2,3,4], days:[{dow, name:'Full body', items:[
+    {exId:'barbell-bench-press', kind:'main', sets:2, reps:'6-8', rest:120},
+    {exId:'barbell-curl', kind:'acc', sets:2, reps:'10', rest:60},
+    {exId:'spin-bike-steady', kind:'cardio', sets:1, reps:'10 min', rest:0}]}]}]});
+  const t = Date.now() - 8 * day;
+  await RWDB.put('sessions','before',{id:'before', name:'Full body', programId:'jp', start:t, end:t + 40*60e3, setCount:2, volumeLb:2160, source:'repwright', prs:[],
+    exercises:[{uid:'b', exId:'barbell-bench-press', name:'Barbell bench press', kind:'strength', target:{sets:2, reps:'6-8'},
+      sets:[{id:'1', t:'n', w:'135', u:'lb', r:'8', done:true}, {id:'2', t:'n', w:'135', u:'lb', r:'8', done:true}]}]});
+  const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
+  const d = new Date(); d.setDate(d.getDate() - (d.getDay() + 6) % 7);
+  await RWDB.put('kv','state', {...st, imported:true, activeProgramId:'jp', startDate:d.toISOString().slice(0,10), welcomeDismissed:true}); }"""
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        page = await ctx.new_page(); page.set_default_timeout(8000)
+        errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE + "/#today"); await page.wait_for_timeout(400)
+        await page.evaluate(SEED); await page.reload(); await page.wait_for_timeout(700)
+
+        # PG.01: one tap starts today's workout; the check-in is optional.
+        await page.locator("[data-act=startDay]").first.click()
+        await expect(page.locator(".sheet h3")).to_have_text("Quick check-in")
+        await page.locator("#rcSkip").click(); await page.wait_for_timeout(400)
+        active = await page.evaluate("() => window.__rw.state.ACTIVE")
+        names = [e["name"] for e in active["exercises"]]
+        assert names[0] == "Barbell bench press" and len(names) == 3, names
+        cardio = next(i for i, e in enumerate(active["exercises"]) if e["kind"] == "cardio")
+        curl = next(i for i, e in enumerate(active["exercises"]) if e["exId"] == "barbell-curl")
+
+        async def strength(ei, si, w, r):
+            await page.locator(f'input[data-ei="{ei}"][data-si="{si}"][data-in="w"]').fill(w)
+            await page.locator(f'input[data-ei="{ei}"][data-si="{si}"][data-in="r"]').fill(r)
+            await page.locator(f'[data-act=doneSet][data-ei="{ei}"][data-si="{si}"]').click(); await page.wait_for_timeout(200)
+            sk = page.get_by_role("button", name="Skip", exact=True)
+            if await sk.count(): await sk.first.click(); await page.wait_for_timeout(100)
+        # Bench: both sets at a heavier weight; curl untouched; cardio minutes logged with no distance.
+        await strength(0, 0, "140", "8"); await strength(0, 1, "140", "7")
+        await page.locator(f'input[data-ei="{cardio}"][data-si="0"][data-in="min"]').fill("10")
+        await page.locator(f'[data-act=doneSet][data-ei="{cardio}"][data-si="0"]').click(); await page.wait_for_timeout(300)
+        sk = page.get_by_role("button", name="Skip", exact=True)
+        if await sk.count(): await sk.first.click()
+
+        # PG.03: finish; the saved session is exact and missing work is explained.
+        await page.locator("[data-act=finishW]").first.click(); await page.wait_for_timeout(1000)
+        sess = await page.evaluate("async () => (await RWDB.all('sessions')).map(x => x[1]).find(s => s.id !== 'before')")
+        bench = next(e for e in sess["exercises"] if e["exId"] == "barbell-bench-press")
+        assert [(s["w"], s["r"]) for s in bench["sets"] if s.get("done")] == [("140", "8"), ("140", "7")], bench["sets"]
+        bike = next(e for e in sess["exercises"] if e["kind"] == "cardio")
+        assert [s.get("min") for s in bike["sets"] if s.get("done")] == ["10"] and not any(s.get("dist") for s in bike["sets"]), bike["sets"]
+        assert "Barbell curl" in sess.get("unloggedExercises", []), sess.get("unloggedExercises")
+        assert sess["setCount"] == 3 and sess["volumeLb"] == 140 * 15, (sess["setCount"], sess["volumeLb"])
+        assert any(r["exId"] == "barbell-bench-press" and r["text"].startswith("Heaviest yet: 140 lb") for r in sess["prs"]), sess["prs"]
+        recap = await page.evaluate("(id) => workoutLogRecap(window.__rw.state.SESS.find(s => s.id === id))", sess["id"])
+        assert "No work logged for Barbell curl" in recap and "missed work isn’t added" in recap, recap
+        await page.evaluate("() => document.getElementById('sheet')?.remove()")
+        assert await page.evaluate("() => !window.__rw.state.ACTIVE")
+
+        # History, session detail, Progress milestones and the shared text agree.
+        await page.goto(BASE + "/#history"); await page.wait_for_timeout(300)
+        assert await page.get_by_role("link", name="Full body").count() >= 2
+        await page.goto(BASE + f"/#session/{sess['id']}"); await page.wait_for_timeout(400)
+        detail = await page.locator("main").inner_text()
+        assert "140" in detail and "Spin bike" in detail, detail[:500]
+        await page.goto(BASE + "/#progress"); await page.wait_for_timeout(400)
+        ms = await page.locator("section[aria-labelledby=msHd]").inner_text()
+        assert "This week: 1 workout," in ms and "Heaviest yet: 140 lb × 8" in ms, ms
+        share = await page.evaluate("(id) => sessionText(window.__rw.state.SESS.find(s => s.id === id))", sess["id"])
+        assert "140 lb × 8 reps" in share and ("10:00" in share or "10 min" in share), share[:600]
+
+        # Optional future recommendation: today's sets at 8 and 7 reps do not earn an increase yet.
+        hint = await page.evaluate("() => window.RWProgression.suggest(window.__rw.state.SESS, 'barbell-bench-press', {sets:2, reps:'6-8'}, 'jp', Date.now())")
+        assert hint is None, hint
+        assert not errors, errors
+        await browser.close()
+    print("PASS Chromium 390px: one-tap start, optional check-in, mixed strength/cardio logging with blanks and an untouched exercise; exact saved session, explained recap, record, history, session detail, milestones, share text and a conservative next step")
+
+asyncio.run(main())
