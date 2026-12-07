@@ -1,0 +1,94 @@
+"""Exact schedule and log-count questions work with AI disabled or offline."""
+import asyncio
+from datetime import datetime, timezone
+import os
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True, locale="en-US", timezone_id="UTC")
+        sent = []
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/"):
+                return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            if r.request.url.endswith("/api/ai"):
+                sent.append(r.request.post_data_json)
+                return await r.fulfill(json={"text":"Fixture personalized schedule advice."})
+            await r.continue_()
+        await ctx.route("**/*", route)
+        page = await ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        await page.clock.set_fixed_time(datetime(2026,12,7,12,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#coach")
+        async def ask(question, answer, local=True):
+            field = page.get_by_role("textbox", name="Message")
+            await field.fill(question)
+            await field.press("Enter")
+            reply = page.locator("#chat .msg.a").last
+            await expect(reply).to_contain_text(answer)
+            if local:
+                await expect(reply).to_contain_text("On-device answer")
+            else:
+                await expect(reply).not_to_contain_text("On-device answer")
+        async def offline(on):
+            await ctx.set_offline(on)
+            await page.wait_for_timeout(350)
+        await offline(True)
+        await ask("What's today's workout?", "There isn’t an active program on this device")
+        await ask("How many workouts did I log today?", "0 workouts logged today")
+        await offline(False)
+        await page.evaluate("""async()=>{
+          const base=RW.makeStarterProgram(),d=base.blocks[0].days.find(day=>day.items.length);
+          const p={...base,id:'schedule-fixture',name:'Fixture plan',weeksTotal:2,revisions:[],
+            blocks:[{...base.blocks[0],weeks:[1,2],days:[{...d,dow:1,name:'Monday plan'},{...d,dow:3,name:'Wednesday plan'}]}]};
+          await RWDB.put('programs',p.id,p);
+          const s=(await RWDB.get('kv','state'))||window.__rw.state.S;
+          await RWDB.put('kv','state',{...s,activeProgramId:p.id,startDate:'2026-12-07'});
+          const today=Date.parse('2026-12-07T09:00:00Z');
+          for (const [id,start] of [['today',today],['previous-week',today-86400000]]) {
+            await RWDB.put('sessions',id,{id,name:'Logged '+id,start,end:start+3600000,source:'repwright',
+              exercises:[],prs:[],setCount:0,volumeLb:0,completionOnly:true});
+          }
+        }""")
+        await page.reload()
+        snapshot=lambda:page.evaluate("()=>Promise.all([RWDB.get('programs','schedule-fixture'),RWDB.all('sessions'),RWDB.get('kv','active'),RWDB.get('kv','state')])")
+        original=await snapshot()
+        await offline(True)
+        await ask("What workout is scheduled today?", "today: Monday plan")
+        await ask("How many workouts have I logged this week?", "1 workout logged this week")
+        assert await snapshot()==original and sent==[]
+        await offline(False)
+        await page.goto(BASE+"/#today")
+        await page.get_by_role("button",name="Not today?").click()
+        await page.get_by_role("button",name="Move to another day").click()
+        dialog=page.get_by_role("dialog",name="Move today’s workout?")
+        await dialog.get_by_label("Move to").select_option("2026-12-08")
+        await dialog.get_by_role("button",name="Move this workout").click()
+        await expect(page.locator(".toast")).to_contain_text("moved to")
+        await page.goto(BASE+"/#coach")
+        await offline(True)
+        await ask("Do I have a workout scheduled today?", "There isn’t an uncompleted workout scheduled for today")
+        await ask("When is my next scheduled workout?", "Monday plan on Tuesday, Dec 8")
+        await offline(False)
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          await RWDB.put('kv','state',{...s,pause:{from:Date.now(),why:'fixture'}});
+        }""")
+        await page.reload()
+        await ask("Next scheduled workout", "Your program is paused")
+        await page.goto(BASE+"/#settings")
+        await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
+        await page.goto(BASE+"/#coach")
+        await ask("What's today's workout, and should I change it if my knee hurts?", "Fixture personalized schedule advice.", local=False)
+        assert len(sent)==1 and sent[0]["task"]=="coach" and not errors
+        await browser.close()
+    print("PASS Chromium: exact local schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
+
+if __name__=="__main__":
+    asyncio.run(main())
