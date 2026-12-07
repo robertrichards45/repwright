@@ -3506,15 +3506,20 @@ function icsText(ev) { const st = d => `${d.getFullYear()}${pad(d.getMonth() + 1
 function importFoodCsv(t) { const rows = parseCSV(t); const hd = rows.shift().map(h => h.toLowerCase()); const col = (...ks) => hd.findIndex(h => ks.some(k => h.includes(k))); const cD = col("date"), cN = col("name","food","description"), cC = col("calories","energy","kcal"), cP = col("protein"), cCa = col("carb"), cF = col("fat"); if (cD < 0 || cC < 0) throw new Error("Need Date and Calories columns."); let n = 0; const touched = new Set(); for (const r of rows) { const d = new Date(r[cD]); if (isNaN(d)) continue; const k = ymd(d); const item = {id:uid(), name:r[cN] || "Imported", cal:+r[cC] || 0, protein:+r[cP] || 0, carbs:+r[cCa] || 0, fat:+r[cF] || 0, src:"import"}; FOOD[k] = FOOD[k] || []; if (FOOD[k].some(f => f.name === item.name && f.cal === item.cal && f.src === "import")) continue; FOOD[k].push(item); touched.add(k); n++; } touched.forEach(saveFood); return n; }
 
 /* ---- Nutrition (beta) ---- */
-let fuelDate = ymd(), pendingFood = null;
+let fuelDate = ymd(), fuelFollowsToday = true, pendingFood = null;
+// RW-P57.01: food amounts typed as "1,200", "200 kcal" or "-5" become 1200, 200 and 0; never NaN.
+const foodNum = v => { const n = parseFloat(String(v ?? "").replace(/,/g, "").replace(/[^0-9.\-]/g, "")); return Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : 0; };
+const cleanFood = f => ({...f, name:String(f.name || "").trim().slice(0, 120) || "Food", cal:foodNum(f.cal), protein:foodNum(f.protein), carbs:foodNum(f.carbs), fat:foodNum(f.fat)});
+const macroCalories = f => Math.round(4 * foodNum(f.protein) + 4 * foodNum(f.carbs) + 9 * foodNum(f.fat));
 function targets() {
   const values = S.profile.foodPreferences || {};
   return {cal:Number(values.calories) || 0, protein:Number(values.protein) || 0};
 }
 VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty">Nutrition is hidden. Turn it on in <a href="#settings">Settings</a>.</div>`;
-  const t = targets(), items = FOOD[fuelDate] || []; const tot = items.reduce((a, f) => ({cal:a.cal + (+f.cal || 0), protein:a.protein + (+f.protein || 0)}), {cal:0, protein:0});
+  if (fuelFollowsToday) fuelDate = ymd(); // left open past midnight: keep logging to the real today
+  const t = targets(), items = FOOD[fuelDate] || []; const tot = items.reduce((a, f) => ({cal:a.cal + foodNum(f.cal), protein:a.protein + foodNum(f.protein), carbs:a.carbs + foodNum(f.carbs), fat:a.fat + foodNum(f.fat)}), {cal:0, protein:0, carbs:0, fat:0});
   return `<div class="stack"><div class="row between"><h1>Nutrition <span class="tag">Beta</span></h1><div class="row"><button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button><span class="num" style="font-size:20px">${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</span><button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button></div></div>
-  <div class="fp-card fp-macros" style="margin-top:0">${[["Calories",tot.cal,t.cal,""],["Protein",tot.protein,t.protein," g"]].map(([label,logged,target,unit]) => { const pc = target ? Math.min(100, Math.round(logged / target * 1000) / 10) : 0; return `<div class="fp-macro">${target ? `<div class="fp-ring sm" role="img" aria-label="${esc(label)}: ${Math.round(logged)} of ${target}${unit}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pc} 100${pc ? "" : ";opacity:0"}"/></svg><b>${Math.round(pc)}%</b></div>` : ""}<div class="kpi"><span class="v">${Math.round(logged)}${unit}</span><span class="l">${label}${target ? ` · goal ${target}${unit}` : " · no goal set"}</span></div></div>`; }).join("")}</div>
+  <div class="fp-card fp-macros" style="margin-top:0">${[["Calories",tot.cal,t.cal,""],["Protein",tot.protein,t.protein," g"]].map(([label,logged,target,unit]) => { const pc = target ? Math.min(100, Math.round(logged / target * 1000) / 10) : 0; return `<div class="fp-macro">${target ? `<div class="fp-ring sm" role="img" aria-label="${esc(label)}: ${Math.round(logged)} of ${target}${unit}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pc} 100${pc ? "" : ";opacity:0"}"/></svg><b>${Math.round(pc)}%</b></div>` : ""}<div class="kpi"><span class="v">${Math.round(logged)}${unit}</span><span class="l">${label}${target ? ` · goal ${target}${unit}` : " · no goal set"}</span></div></div>`; }).join("")}<p class="small mute" style="grid-column:1/-1;margin:0">${Math.round(tot.carbs)} g carbs · ${Math.round(tot.fat)} g fat${items.length ? ` · ${items.length} item${items.length === 1 ? "" : "s"}` : ""}</p></div>
   <div class="card stack"><b>Add food</b><div class="row" style="flex-wrap:nowrap"><input type="text" id="mealText" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
   <div class="fp-tools"><label class="fp-tool" style="cursor:pointer">${ic("camera",20)}<b>Meal photo</b><input type="file" accept="image/*" id="mealPhoto" hidden></label><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button class="fp-tool" data-premium="savedMeals">${ic("star",20)}<b>Saved meals</b></button></div>
   <div class="fp-row" style="margin-top:0"><button class="fp-btn pri sm" data-premium="mealPlanner">Meal planner</button><a class="fp-btn sm" href="#profile">Fitness profile</a></div>
@@ -3529,7 +3534,7 @@ async function mealAI({photo, text}) {
     const body = {task:"json", system:"You are a registered dietitian. Estimate realistically; say what you assumed.", prompt:`${photo ? "Identify each food and drink in this photo. Estimate portions from visual cues (plate, utensils, hands)." : `Meal described as: "${String(text).replace(/"/g, "'")}". Use typical US portions when unstated.`} Return JSON: {"items":[{"name":string,"portion":string (assumed amount),"cal":number,"protein":number,"carbs":number,"fat":number}],"ambiguous":string|null (ask about a portion if it's unclear),"notes":string}`, maxTokens:1500};
     if (photo) body.images = [await blobToB64(await shrink(photo))];
     const r = (await aiCall(body, photo ? "meal photo estimates" : "meal estimates")).json;
-    pendingFood = (r.items || []).map(x => ({id:uid(), name:`${x.name}${x.portion ? " (" + x.portion + ")" : ""}`, cal:+x.cal || 0, protein:+x.protein || 0, carbs:+x.carbs || 0, fat:+x.fat || 0, src:photo ? "photo estimate" : "AI estimate"}));
+    pendingFood = (r.items || []).map(x => cleanFood({id:uid(), name:`${x.name}${x.portion ? " (" + x.portion + ")" : ""}`, cal:x.cal, protein:x.protein, carbs:x.carbs, fat:x.fat, src:photo ? "photo estimate" : "AI estimate"}));
     out.innerHTML = `<div class="card ai stack"><b>Review before saving</b>${r.ambiguous ? `<p class="small" style="color:var(--warn);margin:0">${esc(r.ambiguous)}</p>` : ""}${r.notes ? `<p class="small mute" style="margin:0">${esc(r.notes)}</p>` : ""}${pendingFood.map((f, i) => `<div class="grid5"><label class="f">Food & portion<input type="text" data-pf="${i}" data-k="name" value="${esc(f.name)}"></label>${["cal","protein","carbs","fat"].map(k => `<label class="f">${k === "cal" ? "Cal" : k[0].toUpperCase() + k.slice(1, 4)}<input type="text" inputmode="decimal" data-pf="${i}" data-k="${k}" value="${Math.round(f[k])}"></label>`).join("")}</div>`).join("")}<div class="row"><button class="btn pri" data-act="addPending">Save ${pendingFood.length} item${pendingFood.length === 1 ? "" : "s"}</button><button class="btn ghost" data-act="clearPending">Discard</button></div></div>`;
   } catch (e) { out.innerHTML = `<div class="card"><b>Couldn't estimate.</b><p class="small mute">${esc(e.message)}</p><button class="btn sm" data-act="manualFood">Enter it manually</button></div>`; }
 }
@@ -4165,8 +4170,8 @@ document.addEventListener("click", async e => {
     case "calNav": { const n = new Date(); const m = calMonth || new Date(n.getFullYear(), n.getMonth(), 1); calMonth = new Date(m.getFullYear(), m.getMonth() + +b.dataset.d, 1); render(); break; }
     case "calcMode": calc.mode = b.dataset.m; render(); break;
     case "calcBump": calc.target = Math.max(0, (+calc.target || 0) + +b.dataset.d); $("#calcBody").innerHTML = calcBody(); break;
-    case "exportCsv": download(`repwright-sets-${ymd()}.csv`, exportSetsCsv(), "text/csv"); break;
-    case "exportStrong": download(`repwright-strong-format-${ymd()}.csv`, exportStrongCsv(), "text/csv"); break;
+    case "exportCsv": download(`beyondrep-sets-${ymd()}.csv`, exportSetsCsv(), "text/csv"); break;
+    case "exportStrong": download(`beyondrep-strong-format-${ymd()}.csv`, exportStrongCsv(), "text/csv"); break;
     case "openAlice": native({type:"openAlice"}); break;
     case "aliceExport": {
       const p = prog();
@@ -4182,7 +4187,7 @@ document.addEventListener("click", async e => {
         state:{activeProgramId:S.activeProgramId, startDate:S.startDate}, programs,
         sessions:SESS.map(s => ({name:s.name, start:s.start, setCount:s.setCount})),
       };
-      download(`repwright-training-${ymd()}.json`, JSON.stringify(training), "application/json");
+      download(`beyondrep-training-${ymd()}.json`, JSON.stringify(training), "application/json");
       break;
     }
     case "backup": {
@@ -4212,16 +4217,21 @@ document.addEventListener("click", async e => {
     case "strongImport": { const P = strongPreview; for (const s of P.fresh) { finalizeImported(s); SESS.push(s); await saveSession(s); } SESS.sort((x, y) => y.start - x.start); await saveState(); toast(`Imported ${P.fresh.length} workouts`); strongPreview = null; render(); break; }
     case "strongCancel": strongPreview = null; render(); break;
     case "calPreview": calPreview = calEvents(); if (!calPreview.length) toast("No planned sessions in that range"); $("#calPrev").innerHTML = calPreview.length ? calPrevHtml() : ""; break;
-    case "calDownload": download("repwright-workouts.ics", icsText(calPreview), "text/calendar"); break;
-    case "exportFood": { const rows = [["Date","Food","Calories","Protein (g)","Carbs (g)","Fat (g)","Source"]]; Object.keys(FOOD).sort().forEach(d => FOOD[d].forEach(f => rows.push([d, f.name, Math.round(f.cal), Math.round(f.protein), Math.round(f.carbs), Math.round(f.fat), f.src || ""]))); download(`repwright-food-${ymd()}.csv`, rows.map(r => r.map(csvEsc).join(",")).join("\n"), "text/csv"); break; }
-    case "fuelDay": { const d = parseYmd(fuelDate); d.setDate(d.getDate() + +b.dataset.d); if (ymd(d) <= ymd()) fuelDate = ymd(d); render(); break; }
+    case "calDownload": download("beyondrep-workouts.ics", icsText(calPreview), "text/calendar"); break;
+    case "exportFood": { const rows = [["Date","Food","Calories","Protein (g)","Carbs (g)","Fat (g)","Source"]]; Object.keys(FOOD).sort().forEach(d => FOOD[d].forEach(f => rows.push([d, f.name, Math.round(foodNum(f.cal)), Math.round(foodNum(f.protein)), Math.round(foodNum(f.carbs)), Math.round(foodNum(f.fat)), f.src || ""]))); download(`beyondrep-food-${ymd()}.csv`, rows.map(r => r.map(csvEsc).join(",")).join("\n"), "text/csv"); break; }
+    case "fuelDay": { const d = parseYmd(fuelDate); d.setDate(d.getDate() + +b.dataset.d); if (ymd(d) <= ymd()) { fuelDate = ymd(d); fuelFollowsToday = fuelDate === ymd(); } render(); break; }
     case "mealText": { const t = $("#mealText").value.trim(); if (t) mealAI({text:t}); break; }
     case "manualFood": sheet(`<h3>Manual entry</h3><div class="grid2">${[["name","Food & amount","text"],["cal","Calories","decimal"],["protein","Protein g","decimal"],["carbs","Carbs g","decimal"],["fat","Fat g","decimal"]].map(([k, l, m]) => `<label class="f">${l}<input type="text" inputmode="${m}" id="mf_${k}"></label>`).join("")}</div><p class="small mute">Common foods:</p><div class="seg" style="flex-wrap:wrap">${RW.FOODS.slice(0, 16).map((f, i) => `<button data-act="pickFood" data-i="${i}">${esc(f[0])}</button>`).join("")}</div><button class="btn pri" style="margin-top:10px" data-act="saveManual">Save</button>`); break;
     case "pickFood": { const f = RW.FOODS[+b.dataset.i]; [["name", f[0]], ["cal", f[1]], ["protein", f[2]], ["carbs", f[3]], ["fat", f[4]]].forEach(([k, v]) => $("#mf_" + k).value = v); break; }
-    case "saveManual": { const g = k => $("#mf_" + k).value; if (!g("name")) { toast("Add a food name"); break; } (FOOD[fuelDate] = FOOD[fuelDate] || []).push({id:uid(), name:g("name"), cal:+g("cal") || 0, protein:+g("protein") || 0, carbs:+g("carbs") || 0, fat:+g("fat") || 0, src:"manual"}); await saveFood(fuelDate); closeSheet(); render(); break; }
-    case "addPending": { $$("[data-pf]").forEach(i => { const f = pendingFood[+i.dataset.pf]; f[i.dataset.k] = i.dataset.k === "name" ? i.value : +i.value || 0; }); (FOOD[fuelDate] = FOOD[fuelDate] || []).push(...pendingFood); pendingFood = null; await saveFood(fuelDate); render(); toast("Saved"); break; }
+    case "saveManual": { const g = k => $("#mf_" + k).value; if (!g("name").trim()) { toast("Add a food name"); break; }
+      const f = cleanFood({id:uid(), name:g("name"), cal:g("cal"), protein:g("protein"), carbs:g("carbs"), fat:g("fat"), src:"manual"});
+      if (!f.cal && macroCalories(f)) { f.cal = macroCalories(f); f.calFromMacros = true; }
+      if (f.cal > 5000 && !confirm(`Save ${f.cal.toLocaleString()} calories for one entry?`)) break;
+      (FOOD[fuelDate] = FOOD[fuelDate] || []).push(f); await saveFood(fuelDate); closeSheet(); render(); toast(f.calFromMacros ? `Saved — ${f.cal} calories worked out from the macros` : "Saved"); break; }
+    case "addPending": { $$("[data-pf]").forEach(i => { const f = pendingFood[+i.dataset.pf]; f[i.dataset.k] = i.dataset.k === "name" ? i.value : foodNum(i.value); }); (FOOD[fuelDate] = FOOD[fuelDate] || []).push(...pendingFood); pendingFood = null; await saveFood(fuelDate); render(); toast("Saved"); break; }
     case "clearPending": pendingFood = null; $("#foodAI").innerHTML = ""; break;
-    case "delFood": FOOD[fuelDate].splice(+b.dataset.i, 1); await saveFood(fuelDate); render(); break;
+    case "delFood": { const day = fuelDate, i = +b.dataset.i, [gone] = FOOD[day].splice(i, 1); await saveFood(day); render();
+      if (gone) toast(`Removed ${gone.name}`, async () => { (FOOD[day] = FOOD[day] || []).splice(i, 0, gone); await saveFood(day); render(); }); break; }
     case "liveCoach": liveCoach(); break;
     case "previewCoachVoice": liveCoach(true); break;
     case "guideStart": guide.open(); break;

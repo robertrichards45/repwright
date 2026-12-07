@@ -24,6 +24,7 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-VOICE.15/16 (one voice identity, disclosed fallback) | yes | yes | — | — | yes | [25] |
 | RW-VOICE.21/22 (customization panel, exact previews) | yes | yes | — | — | yes | [25] |
 | RW-P54.01 (set types: per side, AMRAP, timed, assisted) | yes | yes | — | n/a | yes | [30] |
+| RW-P57.01/.05 (nutrition audit) | yes | yes | — | n/a | yes | [34] |
 | RW-P55.01/.04 (exercise library audit) | yes | yes | n/a | n/a | yes | [33] |
 | RW-P56.01/.06 (migration, backup round trip) | yes | yes | — | n/a | yes | [32] |
 | RW-P58.06 (time zone / DST) | yes | yes | — | n/a | yes | [31] |
@@ -33,7 +34,7 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 
 ## Next actionable (no owner action needed)
 
-RW-VOICE.17 (preloaded recurring audio), RW-VOICE.23 (persistence tests), RW-P51.01/.06 (progression regression set), RW-P54.03 (voice corrections), RW-P57.01/.05 (nutrition audit).
+RW-VOICE.17 (preloaded recurring audio), RW-VOICE.23 (persistence tests), RW-P51.01/.06 (progression regression set), RW-P54.03 (voice corrections).
 
 ## Blocked on the owner
 

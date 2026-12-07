@@ -232,7 +232,7 @@ window.RWPremium = (() => {
             const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
             const key = await archiveKey(password, salt, "encrypt");
             const cipher = await crypto.subtle.encrypt({name:"AES-GCM", iv}, key, new TextEncoder().encode(JSON.stringify(items)));
-            download(`repwright-photos-${ymd()}.json`, JSON.stringify({type:"Repwright encrypted photos", version:1,
+            download(`beyondrep-photos-${ymd()}.json`, JSON.stringify({type:"Repwright encrypted photos", version:1,
               salt:bytesTo64(salt), iv:bytesTo64(iv), cipher:bytesTo64(new Uint8Array(cipher))}), "application/json");
           }
           closeSheet();
