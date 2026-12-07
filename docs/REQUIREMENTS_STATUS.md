@@ -73,6 +73,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-03.02 (independent backup protects device data, including an open workout) | yes | yes | — | n/a | yes | [54] |
 | RW-03.04 (migration, active workout and backup restore tests) | yes | yes | — | n/a | yes | [54] |
 | RW-02.01 (customer-facing labels and AI disclosure audited) | yes | yes | — | n/a | yes | [55] |
+| RW-10.03 (mic mute cannot be bypassed) | yes | yes | — | n/a | yes | [56] |
+| RW-10.04 (timers keep working; one shared state) | yes | yes | — | n/a | yes | [56] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
