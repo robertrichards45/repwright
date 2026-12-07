@@ -1,0 +1,91 @@
+"""Optional timer targets follow a saved plan without being recorded as workout activity."""
+import asyncio, os
+from datetime import datetime, timezone
+from playwright.async_api import async_playwright, expect
+BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+
+async def main():
+    async with async_playwright() as p:
+        browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="UTC")
+        requests=[]
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/"): return await r.abort()
+            requests.append(r.request.url)
+            return await r.continue_()
+        await ctx.route("**/*",route)
+        page=await ctx.new_page(); errors=[]
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        await page.clock.set_fixed_time(datetime(2026,12,7,12,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#build")
+        await page.evaluate("()=>navigator.serviceWorker.ready")
+        await page.reload()
+        await ctx.set_offline(True)
+        await page.reload()
+        await page.get_by_role("button",name="Build offline",exact=True).click()
+        await expect(page.get_by_role("heading",name="Review your plan")).to_be_visible()
+        warm=page.get_by_label("Warm-up target minutes",exact=True)
+        cool=page.get_by_label("Cool-down target minutes",exact=True)
+        await page.locator("#rwPlanName").fill("Fixture phase targets")
+        await warm.fill("16")
+        await page.get_by_role("button",name="Save for later").click()
+        await expect(page.locator(".toast")).to_contain_text("whole number from 1 to 15")
+        assert await page.evaluate("()=>RWDB.all('programs')")==[]
+        await warm.fill("7"); await cool.fill("4")
+        await page.get_by_role("button",name="Save & start plan").click()
+        await expect(page.get_by_role("button",name="Start workout:",exact=False)).to_be_visible()
+        saved=(await page.evaluate("()=>RWDB.all('programs')"))[0][1]
+        def days(blocks): return [d for b in blocks for d in b["days"]]
+        assert saved["name"]=="Fixture phase targets"
+        assert all(d["phaseTargets"]=={"version":1,"warmup":7,"cooldown":4} for d in days(saved["blocks"])+days(saved["original"]))
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        preview=page.locator('details[aria-label="Optional warm-up and cool-down preview"]')
+        await preview.locator("summary").click()
+        await expect(preview).to_contain_text("Optional planned target: 7 min.")
+        await page.get_by_role("button",name="Start workout:",exact=False).click()
+        skip=page.locator("#rcSkip")
+        if await skip.is_visible(): await skip.click()
+        phases=page.get_by_role("region",name="Workout preparation and recovery")
+        await expect(phases.locator("#phaseTarget_warmup")).to_have_value("7")
+        assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("prePost")
+        await page.reload()
+        await expect(phases.locator("#phaseTarget_warmup")).to_have_value("7")
+        await phases.get_by_label("Warm-up actual minutes").fill("3")
+        await phases.get_by_role("button",name="Log warm-up",exact=True).click()
+        await expect(phases).to_contain_text("Warm-up: 3 min (reported performed)")
+        active=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert active["phaseTargets"]["warmup"]==7 and active["prePost"]["warmup"]["minutes"]==3
+        await page.goto(BASE+"/#plan")
+        await page.get_by_role("button",name="Share Fixture phase targets").click()
+        sharing=await page.locator("#shareText").input_value()
+        assert "Warm-up target: 7 min (optional)" in sharing and "reported performed" not in sharing
+        await page.locator("#sheet").get_by_role("button",name="Close",exact=True).click()
+        await page.goto(BASE+"/#edit/1:1")
+        await warm.fill("6"); await cool.fill("")
+        await page.get_by_role("button",name="Save changes").click()
+        await expect(page.locator(".toast")).to_contain_text("Saved")
+        program=(await page.evaluate("()=>RWDB.all('programs')"))[0][1]
+        assert next(d for d in days(program["blocks"]) if d["dow"]==1)["phaseTargets"]=={"version":1,"warmup":6,"cooldown":None}
+        assert next(d for d in days(program["revisions"][0]["blocks"]) if d["dow"]==1)["phaseTargets"]["warmup"]==7
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseTargets"]["warmup"]==7
+        assert not await page.evaluate("()=>RWDB.all('sessions')")
+        await page.goto(BASE+"/#train")
+        await page.locator('[data-act="doneSet"]').first.click()
+        await page.locator('[data-act="finishW"]').first.click()
+        await expect(page.locator("#sheet")).to_contain_text("Workout complete")
+        sessions=await page.evaluate("()=>RWDB.all('sessions')")
+        assert len(sessions)==1
+        sid, result=sessions[0]
+        assert result["setCount"]==1 and result["phaseTargets"]["warmup"]==7
+        assert result["prePost"]["warmup"]["minutes"]==3 and "cooldown" not in result["prePost"]
+        await page.reload()
+        await page.goto(BASE+"/#session/"+sid)
+        await expect(page.get_by_text("Warm-up: Planned 7 min · 3 min (reported performed)",exact=True).first).to_be_visible()
+        await expect(page.get_by_text("Cool-down: Planned 4 min · not logged",exact=True).first).to_be_visible()
+        assert not any("/api/ai" in u for u in requests)
+        assert not errors,errors
+        await browser.close()
+    print("PASS Chromium: optional targets in offline builder and Plan editor, snapshot, actual minutes and history stay separate")
+
+if __name__=="__main__":
+    asyncio.run(main())

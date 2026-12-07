@@ -449,3 +449,21 @@ test("one-time Coach rescheduling requires the explicitly stated today's workout
   assert.equal(RWGuided.parseTodayMove("Move my Monday workout to Friday in my saved plan"),null);
   assert.equal(RWGuided.parseTodayMove("Make this my workout from now on"),null);
 });
+
+test('typed planned phase target requests require an explicit weekday, plan scope and bounded timer minutes',()=>{
+  const parse=RWGuided.parseSavedPhaseTarget;
+  assert.deepEqual(parse('Coach, set my warm-up to 7 minutes for Monday in my saved plan.'),{weekday:1,phase:'warmup',minutes:7,invalid:false});
+  assert.deepEqual(parse('Clear my cool-down target for Friday in my saved workout plan'),{weekday:5,phase:'cooldown',minutes:null,invalid:false});
+  assert.equal(parse('Set warmup to 16 minutes for Monday in the saved plan').invalid,true);
+  assert.equal(parse('Set cooldown to 2.5 minutes for Monday in the saved plan').invalid,true);
+  for(const bad of ['Set my warm-up to 7 minutes today','How do I set warm-up to 5 minutes for Monday in my saved plan?','Set warm-up to 7 minutes for Monday in my saved plan and reschedule Friday','Clear my cooldown target for today','Set my warm-up to 7 minutes for Monday'])assert.equal(parse(bad),null);
+});
+
+test('typed saved strength set reduction has a narrow scope',()=>{
+  const parse=RWGuided.parseSavedSetReduction;
+  assert.deepEqual(parse('Reduce Barbell Bench Press to 2 sets on Monday in my saved plan'),
+    {exercise:'barbell bench press',weekday:1,sets:2,invalid:false});
+  assert.equal(parse('Reduce bench press to 0 sets on Monday in my saved plan').invalid,true);
+  assert.equal(parse('Reduce bench press to 2.5 sets on Monday in my saved plan').invalid,true);
+  for(const s of ['Reduce bench press to 2 sets today','Reduce press on Monday','Increase bench press to 6 sets on Monday in my saved plan','Reduce bench press to 2 sets on Monday in my saved plan and shorten Tuesday'])assert.equal(parse(s),null);
+});

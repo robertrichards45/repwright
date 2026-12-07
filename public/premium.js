@@ -411,7 +411,7 @@ window.RWPremium = (() => {
       }
     }
 
-    let planDraft = null, builder = null, manualDays = null, builderProfile = null, pendingFitnessSetup=null, pendingCoachSetup=null;
+    let planDraft = null, builder = null, manualDays = null, builderProfile = null, pendingFitnessSetup=null, pendingCoachSetup=null,draftPhaseValues={};
     const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6]};
     const splitLabels = {auto:"Let Coach choose", full:"Full body", upperLower:"Upper / lower", ppl:"Push / pull / legs"};
     const recoveryLabels = {unknown:"Not sure", good:"Recovering well", mixed:"Varies week to week", limited:"Limited by sleep, stress or fatigue"};
@@ -466,11 +466,12 @@ window.RWPremium = (() => {
       if (builderProfile !== profile) {
         builderProfile = profile;
         builder = planDraft = manualDays = null;
+        draftPhaseValues={};
       }
       builder ||= builderDefaults();
       const cfg = builder;
       const manual = routeArg() === "manual";
-      if (planDraft && (planDraft.source === "Manually built") !== manual) planDraft = null;
+      if (planDraft && (planDraft.source === "Manually built") !== manual) { planDraft = null; draftPhaseValues={}; }
       const days = cfg.weekdays || plansByDay[Number(cfg.days)];
       return `<div class="stack"><div><h1>${manual ? "Build my own program" : "Build a program with Coach"}</h1><p class="mute">Review every session before adding it. Your other programs stay available.</p></div>
         ${manual?"":fitnessSetupBanner()+coachSetupBanner()}
@@ -509,7 +510,7 @@ window.RWPremium = (() => {
         ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</div>
         ${manual && manualDays ? manualPanel() : ""}
         ${planDraft ? `<div class="card stack"><h3>Review your plan</h3><label class="f">Plan name<input id="rwPlanName" maxlength="100" value="${esc(planDraft.name)}"></label><p>${esc(planDraft.desc)}</p>${planDraft.preferenceSummary ? `<p class="small mute">${esc(planDraft.preferenceSummary)}</p>` : ""}
-        ${planDraft.tradeoffs?.length ? `<div class="card stack"><h4>How this fits your goal</h4>${planDraft.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>` : ""}${planDraft.blocks.map((block,index) => `<details ${index === 0 ? "open" : ""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary><p class="small mute">${esc(block.note)}</p>${block.days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}<span class="small mute">${esc(i.load)}${i.rest ? ` · ${i.rest}s rest` : ""}</span></span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}${evidenceReview(planDraft)}<div class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</div></div>` : ""}</div>`;
+        ${planDraft.tradeoffs?.length ? `<div class="card stack"><h4>How this fits your goal</h4>${planDraft.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>` : ""}${planDraft.blocks.map((block,index) => `<details ${index === 0 ? "open" : ""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary><p class="small mute">${esc(block.note)}</p>${block.days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}<span class="small mute">${esc(i.load)}${i.rest ? ` · ${i.rest}s rest` : ""}</span></span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}${evidenceReview(planDraft)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}<div class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</div></div>` : ""}</div>`;
     };
     function evidenceReview(plan) {
       const days = plan.blocks[0].days;
@@ -560,6 +561,9 @@ window.RWPremium = (() => {
         else manualDays[+input.dataset.manualDay].items[+input.dataset.manualItem][input.dataset.manualKey] = input.value;
       });
       for (const input of $$("#view input, #view select")) input.addEventListener("input", () => {
+        if(input.id==="rwPlanName")return;
+        if(input.dataset.rwPhaseContext==="builder"){draftPhaseValues[input.dataset.rwPhaseTarget]=input.value;return;}
+        draftPhaseValues={};
         builder = readBuilder(input.id === "rwBuildDays");
         planDraft = null;
         $("[data-premium=applyPlan]")?.closest(".card")?.remove();
@@ -1290,7 +1294,7 @@ window.RWPremium = (() => {
           if(!p||route()!=="build"||routeArg()==="manual")return;
           const cfg=readBuilder();
           builder={...cfg,goal:p.goal,days:String(p.days),minutes:String(p.minutes),weekdays:[...plansByDay[p.days]]};
-          pendingCoachSetup=null;planDraft=manualDays=null;render();return;
+          pendingCoachSetup=null;planDraft=manualDays=null;draftPhaseValues={};render();return;
         }
         if (action === "discardFitnessSetup") {pendingFitnessSetup=null;render();return;}
         if (action === "applyFitnessSetup") {
@@ -1300,7 +1304,7 @@ window.RWPremium = (() => {
           const days=String(p.days);
           builder={...cfg,goal:"conditioning",experience:p.experience,days,minutes:String(p.minutes),gear:[...p.gear],
             outcome:p.outcome,eventDate:p.eventDate,weekdays:[...plansByDay[p.days]]};
-          pendingFitnessSetup=null;planDraft=manualDays=null;render();return;
+          pendingFitnessSetup=null;planDraft=manualDays=null;draftPhaseValues={};render();return;
         }
         if (action === "reviewActivityGoal") {
           $("#rwBuildGoal")?.focus();
@@ -1316,10 +1320,13 @@ window.RWPremium = (() => {
           if (!planDraft) return;
           const draft = planDraft;
           const {S, PROGS, ACTIVE} = state();
-          const next = {...draft, name:$("#rwPlanName")?.value.trim() || draft.name};
+          const targets=window.RWWorkoutPhases?.readTargets(draftPhaseValues);
+          const blocks=targets?draft.blocks.map(block=>({...block,days:block.days.map(day=>({...day,phaseTargets:{...targets}}))})):draft.blocks;
+          const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:$("#rwPlanName")?.value.trim() || draft.name};
           planDraft = null;
           try { await saveProgram(next, true); }
-          catch (error) { planDraft = next; throw error; }
+          catch (error) { planDraft = draft; throw error; }
+          draftPhaseValues={};
           PROGS[next.id] = next;
           if (action === "savePlanLater") {
             go("plan");

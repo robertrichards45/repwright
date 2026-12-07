@@ -152,6 +152,44 @@
     return phases.filter(p=>r[p]).map(p=>labels[p]+': '+(r[p].status==='skipped'?'skipped':r[p].minutes+' min (reported performed)'));
   }
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function target(value){
+    return typeof value==='number'&&Number.isInteger(value)&&value>=1&&value<=15?value:null;
+  }
+  function scheduledTargets(record){
+    const val=record?.phaseTargets;
+    if(val?.version!==1)return null;
+    const warmup=target(val.warmup),cooldown=target(val.cooldown);
+    return warmup||cooldown?{version:1,warmup,cooldown}:null;
+  }
+  function readTargets(values={}){
+    const read=p=>{
+      const raw=String(values[p]??'').trim();
+      if(raw==='')return null;
+      if(!/^\d{1,2}$/.test(raw)||!target(Number(raw)))throw Error(labels[p]+' target must be a whole number from 1 to 15 minutes, or blank.');
+      return Number(raw);
+    };
+    return scheduledTargets({phaseTargets:{version:1,warmup:read('warmup'),cooldown:read('cooldown')}});
+  }
+  function targetFields(context, values={}){
+    if(context!=='edit'&&context!=='builder')return '';
+    const scope=context==='edit'?'for this workout day':'for all workout days in this draft';
+    return `<fieldset class="card stack"><legend>Optional phase targets</legend>
+      <p class="small mute">Set an optional timer target ${scope}. Whole minutes, 1–15. Leave blank for no planned target. This doesn’t add working sets or guarantee the total session will fit your time limit.</p>
+      ${phases.map(p=>`<label class="f">${labels[p]} target minutes<input inputmode="numeric" autocomplete="off" maxlength="6" data-rw-phase-target="${p}" data-rw-phase-context="${context}" value="${esc(values[p]??'')}"></label>`).join('')}</fieldset>`;
+  }
+  function targetSummary(workout){
+    const planned=scheduledTargets(workout);
+    return planned?phases.filter(p=>planned[p]).map(p=>labels[p]+' target: '+planned[p]+' min (optional)'):[];
+  }
+  function historySummary(workout){
+    const actual=records(workout), planned=scheduledTargets(workout);
+    return phases.flatMap(p=>{
+      if(!planned?.[p]&&!actual[p])return [];
+      const goal=planned?.[p]?'Planned '+planned[p]+' min · ':'';
+      const outcome=actual[p]?.status==='skipped'?'skipped':actual[p]?.status==='performed'?actual[p].minutes+' min (reported performed)':'not logged';
+      return [labels[p]+': '+goal+outcome];
+    });
+  }
   function renderPlannedDay(day,limits=[],category='general'){
     if(!Array.isArray(day?.items))return '';
     const exercises=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest').map(({kind})=>({kind}));
@@ -159,22 +197,22 @@
     const state={exercises};
     return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
       <p class="small mute">For ${esc(day.name||'your next workout')}. These are optional suggestions, not logged activity or part of the workout estimate.</p>
-      ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
+      ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
       <p class="small mute">In Train you can use the timers, log what you actually did, or skip either phase.</p></details>`;
   }
   function render(workout,category,limits=[]){
-    const r=records(workout),warning=safety(workout),active=workout.interval||workout.outdoorRun,t=timerView(workout);
+    const r=records(workout),warning=safety(workout),active=workout.interval||workout.outdoorRun,t=timerView(workout),planned=scheduledTargets(workout);
     return `<section class="card stack" aria-label="Workout preparation and recovery"><h3>Warm-up &amp; cool-down</h3><p class="small mute">Optional, separate from working sets and progression. Log only what you actually do.</p>${warning?`<p role="alert">${esc(warning)}</p>`:''}${phases.map(p=>{
       const row=r[p],suggestion=plan(p,category,workout,limits),allowed=canChange(workout,p);
       if(t?.phase===p&&(!allowed||warning||row))return `<div class="stack"><b>${labels[p]}</b><p class="small mute">This phase timer is no longer eligible. Discard it; no activity was automatically logged.</p><button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="discard">Discard timer</button></div>`;
       if(row)return `<div class="stack"><b>${labels[p]}</b><span>${esc(summary({prePost:{version:1,[p]:row}})[0])}</span>${allowed?`<button class="btn sm" data-act="phaseUndo" data-phase="${p}">Undo ${labels[p].toLowerCase()} record</button>`:''}</div>`;
       if(!allowed)return `<div><b>${labels[p]}</b><p class="small mute">${active?'Finish the active cardio timer first.':p==='warmup'?'Working sets have started; no warm-up recorded.':'Available after working sets.'}</p></div>`;
       const timerButton=(mode,label)=>`<button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="${mode}">${label}</button>`;
-      const timing=t?.phase===p?`<div class="card stack"><b>Optional timer</b><span id="phaseClock" class="num" aria-label="Phase timer">${esc(timerText(t))}</span><p id="phaseReached" class="small mute" role="status">${esc(timerReached(workout,t)?.message||'')}</p><p class="small mute">Time is an estimate, not proof of activity. No automatic workout credit.</p><div class="row wrap">${t.status==='running'?timerButton('pause','Pause timer'):t.status==='paused'&&t.left>0?timerButton('resume','Resume timer'):''}${t.status!=='review'?timerButton('review','Review elapsed time'):''}${timerButton('discard','Discard timer')}</div></div>`:!t?`<div class="row"><label class="f grow">${labels[p]} timer minutes<input id="phaseTarget_${p}" type="number" min="1" max="15" step="1" value="5"></label>${timerButton('start','Start '+labels[p].toLowerCase()+' timer')}</div>`:'';
+      const timing=t?.phase===p?`<div class="card stack"><b>Optional timer</b><span id="phaseClock" class="num" aria-label="Phase timer">${esc(timerText(t))}</span><p id="phaseReached" class="small mute" role="status">${esc(timerReached(workout,t)?.message||'')}</p><p class="small mute">Time is an estimate, not proof of activity. No automatic workout credit.</p><div class="row wrap">${t.status==='running'?timerButton('pause','Pause timer'):t.status==='paused'&&t.left>0?timerButton('resume','Resume timer'):''}${t.status!=='review'?timerButton('review','Review elapsed time'):''}${timerButton('discard','Discard timer')}</div></div>`:!t?`<div class="row"><label class="f grow">${labels[p]} timer minutes<input id="phaseTarget_${p}" type="number" min="1" max="15" step="1" value="${planned?.[p]??5}"></label>${timerButton('start','Start '+labels[p].toLowerCase()+' timer')}</div>`:'';
       const suggested=t?.phase===p&&t.status==='review'&&t.elapsed>0?String(Math.round(t.elapsed/60*100)/100):'';
-      return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
+      return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,barbellRamp,changeFields,coachStatus,records,canChange,change,summary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
+  const api={plan,barbellRamp,changeFields,coachStatus,records,canChange,change,summary,historySummary,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

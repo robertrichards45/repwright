@@ -34,7 +34,7 @@ async def main():
         await expect(page.locator("#rwBuildMinutes")).to_have_value("40")
         assert await page.evaluate("()=>RWDB.all('programs')")==[]
         await page.evaluate("""async()=>{
-          const sample=RW.makeStarterProgram(),day=sample.blocks[0].days.find(d=>d.items.length);
+          const sample=RW.makeStarterProgram(),day=sample.blocks[0].days.find(d=>d.items.some(i=>i.ex==='Barbell bench press'));
           const base={...sample,id:'coach-fixture-plan',name:'Fixture program',weeksTotal:1,revisions:[],
             blocks:[{...sample.blocks[0],weeks:[1],days:[{...day,dow:1,name:'Monday fixture'}]}]};
           const st=(await RWDB.get('kv','state'))||window.__rw.state.S;
@@ -55,6 +55,58 @@ async def main():
         await expect(page.locator(".toast")).to_contain_text("Saved")
         assert (await get())["blocks"][0]["days"][0]["dow"]==5
         assert (await get())["revisions"][0]["blocks"][0]["days"][0]["dow"]==1
+        await page.goto(BASE+"/#coach")
+        m=page.get_by_role("textbox",name="Message")
+        send=page.get_by_role("button",name="Send",exact=True)
+        await m.fill("Set my warm-up to 16 minutes for Friday in my saved plan")
+        await send.click()
+        await expect(page.locator(".toast")).to_contain_text("whole number from 1 to 15")
+        assert "phaseTargets" not in (await get())["blocks"][0]["days"][0]
+        await m.fill("Set my warm-up to 7 minutes for Friday in my saved plan")
+        await send.click()
+        phase=page.get_by_role("dialog",name="Review a phase target change")
+        await expect(phase).to_contain_text("Warm-up: no target → 7 min")
+        await phase.get_by_role("button",name="Cancel").click()
+        assert "phaseTargets" not in (await get())["blocks"][0]["days"][0]
+        await m.fill("Set my warm-up to 7 minutes for Friday in my saved plan")
+        await send.click()
+        await phase.get_by_role("button",name="Review in Plan editor").click()
+        await expect(page.get_by_label("Warm-up target minutes")).to_have_value("7")
+        assert "phaseTargets" not in (await get())["blocks"][0]["days"][0]
+        await page.get_by_role("button",name="Save changes").click()
+        await expect(page.locator(".toast")).to_contain_text("Saved")
+        assert (await get())["blocks"][0]["days"][0]["phaseTargets"]["warmup"]==7
+        await page.goto(BASE+"/#coach")
+        await m.fill("Clear my warm-up target for Friday in my saved plan")
+        await send.click()
+        await expect(phase).to_contain_text("Warm-up: 7 min → no target")
+        await phase.get_by_role("button",name="Review in Plan editor").click()
+        await expect(page.get_by_label("Warm-up target minutes")).to_have_value("")
+        await page.evaluate("""async()=>{const p=await RWDB.get('programs','coach-fixture-plan');
+          await RWDB.put('programs',p.id,{...p,name:'Newer name from a second tab'});}""")
+        await page.get_by_role("button",name="Save changes").click()
+        await expect(page.locator(".toast")).to_contain_text("changed in another tab")
+        assert (await get())["blocks"][0]["days"][0]["phaseTargets"]["warmup"]==7
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        await page.goto(BASE+"/#coach"); await page.reload()
+        pre=(await get())["blocks"][0]["days"][0]["items"]
+        idx=next(i for i,item in enumerate(pre) if item["ex"]=="Barbell bench press")
+        await m.fill("Reduce Barbell bench press to 6 sets on Friday in my saved plan")
+        await send.click()
+        await expect(page.locator(".toast")).to_contain_text("Choose fewer sets")
+        assert (await get())["blocks"][0]["days"][0]["items"]==pre
+        await m.fill("Reduce Barbell bench press to 2 sets on Friday in my saved plan")
+        await send.click()
+        volume=page.get_by_role("dialog",name="Review fewer planned sets")
+        await expect(volume).to_contain_text("4 sets → 2 sets")
+        await volume.get_by_role("button",name="Review in Plan editor").click()
+        await expect(page.locator(f'[data-ed="{idx}"][data-k="sets"]')).to_have_value("2")
+        assert (await get())["blocks"][0]["days"][0]["items"]==pre
+        await page.get_by_role("button",name="Save changes").click()
+        await expect(page.locator(".toast")).to_contain_text("Saved")
+        after=(await get())["blocks"][0]["days"][0]
+        assert after["items"]==[dict(item,sets=2) if i==idx else item for i,item in enumerate(pre)]
+        assert after["phaseTargets"]["warmup"]==7 and not await page.evaluate("()=>RWDB.get('kv','active')")
         assert not any("/api/ai" in v for v in requests)
         assert not errors,errors
         await b.close()
