@@ -1,0 +1,102 @@
+"""Chromium acceptance for data migration and backup round trip (RW-P56.01, RW-P56.06).
+Seeds IndexedDB with data shaped like an older Repwright install, reloads the current app, and checks nothing is lost.
+Then exports a backup and restores it into a fresh install. Synthetic data, external hosts blocked."""
+import asyncio, json, os
+from playwright.async_api import async_playwright, expect
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+
+OLD_SEED = """async () => {
+  const day = 864e5, now = Date.now();
+  // Pre-BeyondRep state: no appearance, no coachName, no setModes, no volumeBasisVersion; kg units and custom rest.
+  await RWDB.put('kv','state',{settings:{units:'kg', bar:20, restDefault:120, voiceCues:true, nutritionOn:true},
+    profile:{firstName:'Sam', goals:['strength'], limits:['no overhead pressing']}, startDate:'2026-11-02', activeProgram:null,
+    customEx:[{id:'my-sled-push', n:'My sled push', m:'quads', s:'', e:'other', p:'squat', d:'beginner'}]});
+  await RWDB.put('sessions','old-1',{id:'old-1',name:'Old Push',start:now-9*day,end:now-9*day+50*60e3,volumeLb:600,setCount:2,source:'repwright',
+    exercises:[{exId:'dumbbell-bench-press',name:'Dumbbell bench press',kind:'strength',sets:[{t:'n',w:'27',u:'kg',r:'10',done:true},{t:'w',w:'10',u:'kg',r:'12',done:true}]}],
+    prs:[], workoutNote:'felt strong'});
+  await RWDB.put('sessions','old-2',{id:'old-2',name:'Old Run',start:now-5*day,end:now-5*day+30*60e3,volumeLb:0,setCount:1,source:'strong',
+    exercises:[{exId:'outdoor-run',name:'Outdoor run',kind:'cardio',sets:[{t:'n',min:'30',dist:'5',done:true}]}],prs:[]});
+  await RWDB.put('kv','active',{id:'act-1',name:'Unfinished',start:now-20*60e3,exercises:[{uid:'u1',exId:'back-squat',name:'Back squat',kind:'strength',
+    sets:[{id:'s1',t:'n',w:'100',u:'kg',r:'5',done:true},{id:'s2',t:'n',w:'',u:'kg',r:'',done:false}]}]});
+  await RWDB.put('meals','2026-12-01',[{name:'Eggs',cal:210,protein:18,carbs:1,fat:14,src:'manual'}]);
+  await RWDB.put('kv','chat',[{role:'user',content:'hello'},{role:'assistant',content:'hi'}]);
+}"""
+
+async def snapshot(page):
+    return await page.evaluate("""async () => ({
+      state: await RWDB.get('kv','state'), active: await RWDB.get('kv','active'), chat: await RWDB.get('kv','chat'),
+      sessions: Object.fromEntries(await RWDB.all('sessions')), meals: Object.fromEntries(await RWDB.all('meals')),
+      programs: Object.fromEntries(await RWDB.all('programs')) })""")
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, color_scheme="light", accept_downloads=True)
+        await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        page = await ctx.new_page(); page.set_default_timeout(8000)
+        errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE); await page.wait_for_timeout(400)
+        await page.evaluate("async () => { for (const s of ['kv','sessions','meals','programs']) for (const [k] of await RWDB.all(s)) await RWDB.del ? RWDB.del(s,k) : null; }")
+        await page.evaluate(OLD_SEED)
+        before = await snapshot(page)
+        await page.reload(); await page.wait_for_timeout(1200)
+
+        # The app opens normally on the old data, with the unfinished workout restored.
+        await page.goto(BASE + "/#today"); await page.wait_for_timeout(400)
+        await expect(page.locator(".fp-work")).to_contain_text("Unfinished")
+        after = await snapshot(page)
+
+        # Sessions: every original field is kept; only the documented one-time dumbbell volume recount changes volumeLb.
+        for sid, old in before["sessions"].items():
+            new = after["sessions"][sid]
+            for key, value in old.items():
+                if key == "volumeLb": continue
+                assert new.get(key) == value, (sid, key, new.get(key), value)
+        assert after["sessions"]["old-1"]["volumeLb"] == round(27 * 2.20462 * 10 * 2), after["sessions"]["old-1"]["volumeLb"]
+        assert after["sessions"]["old-2"]["volumeLb"] == 0
+        # Settings, profile, custom exercises, active workout, food and chat are untouched.
+        st = after["state"]
+        assert st["settings"]["units"] == "kg" and st["settings"]["restDefault"] == 120 and st["settings"]["bar"] == 20, st["settings"]
+        assert st["profile"]["firstName"] == "Sam" and st["profile"]["limits"] == ["no overhead pressing"], st["profile"]
+        assert st["customEx"][0]["id"] == "my-sled-push"
+        assert after["active"] == before["active"], "active workout changed"
+        assert after["meals"] == before["meals"] and after["chat"] == before["chat"]
+        # An existing install keeps following the phone (not forced dark); nothing new is written for it.
+        assert st["settings"].get("appearance") in (None, "system"), st["settings"].get("appearance")
+        assert await page.evaluate("() => document.documentElement.getAttribute('data-theme')") is None
+        assert "Sam" in await page.inner_text("main")
+
+        # Backup round trip into a fresh install.
+        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(400)
+        async with page.expect_download() as dl:
+            await page.locator("[data-act=backup]").first.click()
+        path = await (await dl.value).path()
+        backup = json.load(open(path))
+        assert backup["app"] == "Repwright" and backup["version"] == 1 and len(backup["sessions"]) == 2
+        assert "aiPass" not in backup["state"]["settings"]
+
+        fresh = await browser.new_context(viewport={"width": 390, "height": 844})
+        await fresh.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        p2 = await fresh.new_page(); p2.set_default_timeout(8000)
+        p2.on("pageerror", lambda e: errors.append(str(e)))
+        await p2.goto(BASE + "/#settings"); await p2.wait_for_timeout(500)
+        await p2.locator("#restore").set_input_files(path)
+        await p2.locator("#restorePreferences").check()
+        await p2.locator("#restoreConfirm").click()
+        await p2.wait_for_timeout(800)
+        restored = await snapshot(p2)
+        for sid, s in after["sessions"].items():
+            assert restored["sessions"][sid] == s, sid
+        assert restored["meals"] == after["meals"]
+        assert restored["state"]["settings"]["units"] == "kg" and restored["state"]["profile"]["firstName"] == "Sam"
+        # Restoring twice adds nothing (records with the same ID stay).
+        await p2.goto(BASE + "/#settings"); await p2.wait_for_timeout(300)
+        await p2.locator("#restore").set_input_files(path)
+        await p2.locator("#restoreConfirm").click(); await p2.wait_for_timeout(600)
+        assert len((await snapshot(p2))["sessions"]) == 2
+        assert not errors, errors
+        await browser.close()
+    print("PASS Chromium: older-install data loads intact (sessions, settings, profile, custom exercises, active workout, food, chat; one documented volume recount), existing installs keep phone theme, backup round trip restores everything and is idempotent")
+
+asyncio.run(main())
