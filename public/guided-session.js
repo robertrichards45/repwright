@@ -249,8 +249,7 @@ window.RWGuidedSession = (() => {
       const synthesis = window.speechSynthesis;
       if (!synthesis || !window.SpeechSynthesisUtterance || signal.aborted) return false;
       return new Promise(resolve => {
-        const cue = new window.SpeechSynthesisUtterance(text);
-        if (style) cue.rate = RWGuided.personalities.deviceRateFor(style, coachPrefs().intensity);
+        const cue = RWGuided.personalities.deviceCue(text, style, coachPrefs().intensity, window);
         const timeout = setTimeout(abort, 7500);
         function finish(spoken) {
           clearTimeout(timeout);

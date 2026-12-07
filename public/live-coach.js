@@ -80,7 +80,7 @@ window.RWLiveCoach = (() => {
     let locallyMuted = false;
     styleSelect.value = Object.hasOwn(styles,style) ? style : "motivational";
     voiceSelect.value = voiceSetting === "auto" ? "auto" : voices.includes(voice) ? voice : "auto";
-    const selection = () => ({style:styleSelect.value, intensity, adult:adult === true, voice:voiceSelect.value === "auto" ? catalog?.styleVoices[styleSelect.value] || "marin" : voiceSelect.value});
+    const selection = () => ({style:styleSelect.value, intensity, adult:adult === true, voice:voiceSelect.value === "auto" ? window.RWPersonalities?.get(styleSelect.value)?.autoVoice || catalog?.styleVoices[styleSelect.value] || "marin" : voiceSelect.value});
     styleSelect.onchange = voiceSelect.onchange = () => {
       if (call || speech) return;
       stopPlayback();
@@ -195,8 +195,7 @@ window.RWLiveCoach = (() => {
         }
       }
       if (message && window.speechSynthesis && window.SpeechSynthesisUtterance) {
-        const cue = new window.SpeechSynthesisUtterance(message);
-        cue.rate = window.RWPersonalities?.deviceRateFor(settings.style, intensity) ?? 1;
+        const cue = window.RWPersonalities?.deviceCue(message, settings.style, intensity, window) || new window.SpeechSynthesisUtterance(message);
         current.device = true;
         cue.onend = cue.onerror = () => {
           if (playback === current) { playback = null; controls(); }

@@ -1002,7 +1002,7 @@ window.RWPremium = (() => {
           if (hearConfirmation && dialog.isConnected) listen();
           return;
         }
-        const voice = new SpeechSynthesisUtterance(message);
+        const voice = RWGuided.personalities.deviceCue(message, S.voiceStyle || "motivational", S.settings.coachIntensity, window);
         if (hearConfirmation) voice.onend = () => { if (dialog.isConnected && pending) listen(); };
         window.speechSynthesis.speak(voice);
       };

@@ -135,11 +135,30 @@
   const autoVoices = Object.fromEntries(ids.map(id => [id, byId[id].autoVoice]));
   const exerciseLine = (id, name, cue) => get(id).exercise.replace("{name}", name).replace("{cue}", cue);
 
+  // RW-P50.04: every phone-voice fallback (guided, live, voice commands, camera) speaks through one
+  // helper so Coach sounds like the same person everywhere: the personality's rate for the chosen
+  // intensity and the same system voice each time (the platform default for the app language).
+  const pickDeviceVoice = (voices, lang) => {
+    const list = Array.isArray(voices) ? voices : [];
+    const base = String(lang || "en").toLowerCase().split("-")[0];
+    const same = list.filter(v => String(v.lang || "").toLowerCase().split(/[-_]/)[0] === base);
+    const pool = same.length ? same : list;
+    return pool.find(v => v.default) || pool.find(v => v.localService) || pool[0] || null;
+  };
+  const deviceCue = (text, id, intensity, env = root) => {
+    if (!env.SpeechSynthesisUtterance) return null;
+    const cue = new env.SpeechSynthesisUtterance(String(text));
+    cue.rate = deviceRateFor(id, intensity);
+    const voice = pickDeviceVoice(env.speechSynthesis?.getVoices?.(), env.navigator?.language);
+    if (voice) { cue.voice = voice; cue.lang = voice.lang; }
+    return cue;
+  };
+
   const intensityLabels = Object.fromEntries(Object.entries(INTENSITY).map(([k,v]) => [k,v.label]));
   const frequencyLabels = Object.fromEntries(Object.entries(FREQUENCY).map(([k,v]) => [k,v.label]));
   const api = Object.freeze({SAFETY_RULE, DEFAULT_ID, ids, labels, autoVoices, has, get, exerciseLine,
     intensityLabels, frequencyLabels, intensityKey:k => pick(INTENSITY,k), frequencyKey:k => pick(FREQUENCY,k),
-    speedFor, deviceRateFor, deliveryFor, promptsFor, cadence, encourageAtRest});
+    speedFor, deviceRateFor, pickDeviceVoice, deviceCue, deliveryFor, promptsFor, cadence, encourageAtRest});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWPersonalities = api;
 })(typeof window !== "undefined" ? window : globalThis);
