@@ -59,6 +59,8 @@ jobs:
           python test/owner_voice_report_accept.py
           python test/coach_local_read_accept.py
           python test/coach_local_set_accept.py
+          python test/coach_local_math_accept.py
+          python test/coach_chat_dedupe_accept.py
           python test/workout_review_cost_accept.py
           python test/voice_preload_accept.py
           python test/coach_preview_accept.py

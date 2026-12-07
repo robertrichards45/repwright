@@ -141,6 +141,16 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
     })),
+    compareAndPutCoachChat: (expected, next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get("chat");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        const current=Array.isArray(read.result)?read.result:[];
+        if(JSON.stringify(current)!==expected)return resolve({saved:false,current});
+        const write=store.put(next,"chat");
+        write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true});
+      };
+    })),
     compareAndPutActive: (expected, next) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       const read = store.get("active");
       read.onerror = () => reject(read.error);
