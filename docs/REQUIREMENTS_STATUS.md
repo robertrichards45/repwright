@@ -109,6 +109,10 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-PG.02 (occupied equipment and time change mid-session) | yes | yes | — | n/a | yes | [71] |
 | RW-PG.03 (accurate finish, clear missing values, recap, progress, future recommendation) | yes | yes | — | n/a | yes | [71] |
 | RW-05.04 (complete workout tested) | yes | yes | — | n/a | yes | [71] |
+| RW-28.03 (per-role registry, fallback, rollback; defaults unchanged) | yes | yes | — | n/a | yes | [72] |
+| RW-12.01 (routing policy by task) | yes | yes | — | n/a | yes | [72] |
+| RW-12.02 (advanced model escalation via configuration) | yes | yes | — | n/a | yes | [72] |
+| RW-12.03 (minimal context per task) | yes | yes | — | n/a | yes | [72] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

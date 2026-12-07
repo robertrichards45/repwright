@@ -3,7 +3,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual } = require("node:crypto");
-const { selectProvider, requestCompletion, ProviderError } = require("./ai-provider");
+const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate } = require("./ai-request-limits");
@@ -34,7 +34,7 @@ const { createFeedbackStore } = require("./feedback");
 const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PUB, warn:console.warn});
 const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
 function completeAi(feature, options, imageCount = 0) {
-  return requestCompletion(PROVIDER, {...options,
+  return completeForFeature(PROVIDER, feature, {...options,
     onUsage: process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature, provider:PROVIDER.name, imageCount}) : undefined
   });
 }

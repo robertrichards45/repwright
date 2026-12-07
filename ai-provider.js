@@ -88,4 +88,34 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
   }
 }
 
-module.exports = { selectProvider, requestCompletion, ProviderError };
+// RW-28.03 / RW-12.01-.02: a per-role model registry. Every role uses the provider's main model unless an
+// owner sets <PROVIDER>_MODEL_<ROLE> (for example OPENAI_MODEL_VISION). Defaults never change on their own;
+// removing the variable is the rollback. If an override fails for any reason other than rate limiting, the
+// request is retried once on the main model, and both attempts are recorded in the usage ledger.
+const MODEL_ROLES = Object.freeze({dialogue:"DIALOGUE", text:"TEXT", "training-plan":"PLANNING", structured:"STRUCTURED", vision:"VISION", "workout-screenshot":"VISION"});
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,79}$/;
+function modelFor(provider, feature, env = process.env) {
+  const role = MODEL_ROLES[feature];
+  if (!provider || !role) return provider?.model;
+  const override = String(env[`${provider.name.toUpperCase()}_MODEL_${role}`] || "").trim();
+  return MODEL_NAME.test(override) ? override : provider.model;
+}
+function modelRegistry(provider, env = process.env) {
+  if (!provider) return {};
+  return Object.fromEntries([...new Set(Object.values(MODEL_ROLES))].map(role => {
+    const feature = Object.keys(MODEL_ROLES).find(f => MODEL_ROLES[f] === role);
+    const model = modelFor(provider, feature, env);
+    return [role.toLowerCase(), {model, override:model !== provider.model}];
+  }));
+}
+async function completeForFeature(provider, feature, options, request = fetch, env = process.env) {
+  const model = modelFor(provider, feature, env);
+  if (model === provider.model) return requestCompletion(provider, options, request);
+  try { return await requestCompletion({...provider, model}, options, request); }
+  catch (error) {
+    if (error.status === 429) throw error;
+    return requestCompletion(provider, options, request);
+  }
+}
+
+module.exports = { selectProvider, requestCompletion, completeForFeature, modelFor, modelRegistry, MODEL_ROLES, ProviderError };
