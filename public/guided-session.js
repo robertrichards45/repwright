@@ -144,7 +144,7 @@ window.RWGuidedSession = (() => {
       const response = await fetch("/api/guided-voice", {
         method:"POST", signal,
         headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
-        body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice}),
+        body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice, intensity:coachPrefs().intensity}),
       });
       if (!response.ok) throw new Error("Voice request failed.");
       const blob = await response.blob();
@@ -196,12 +196,18 @@ window.RWGuidedSession = (() => {
       clearPrompt();
       target.followUp?.();
     }
+    // Intensity and frequency come from Coach settings (RW-13.02); defaults keep prior behavior.
+    function coachPrefs() {
+      const st = state().S?.settings || {};
+      return {intensity:RWGuided.personalities.intensityKey(st.coachIntensity), frequency:RWGuided.personalities.frequencyKey(st.coachFrequency)};
+    }
+    function cardioGap() { return RWGuided.personalities.cadence(coachPrefs().frequency).cardioMs; }
     function speakOnDevice(text, signal, style) {
       const synthesis = window.speechSynthesis;
       if (!synthesis || !window.SpeechSynthesisUtterance || signal.aborted) return false;
       return new Promise(resolve => {
         const cue = new window.SpeechSynthesisUtterance(text);
-        if (style) cue.rate = style === "calm" ? .86 : style === "intense" ? 1.09 : 1;
+        if (style) cue.rate = RWGuided.personalities.deviceRateFor(style, coachPrefs().intensity);
         const timeout = setTimeout(abort, 7500);
         function finish(spoken) {
           clearTimeout(timeout);
@@ -343,8 +349,8 @@ window.RWGuidedSession = (() => {
       if (rest && prompted?.type === "effort") clearPrompt();
       if (currentPrompt()) return;
       const n = currentSet();
-      if (n?.e.kind === "cardio") session.cardioAt = Date.now() + 120000;
-      const opening = rest && n ? RWGuided.exerciseEncouragement(session.style,session.line++,n.e) + " " : "";
+      if (n?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
+      const opening = rest && n && RWGuided.personalities.encourageAtRest(coachPrefs().frequency, session.rests++) ? RWGuided.exerciseEncouragement(session.style,session.line++,n.e) + " " : "";
       return say(opening + describe(n));
     }
     function afterSet(set, exercise) {
@@ -366,21 +372,21 @@ window.RWGuidedSession = (() => {
     function cardioTick(now, exercise = currentSet()?.e) {
       if (!enabled() || !session.cardio || session.listening || currentPrompt() || state().restEnd || document.hidden) return;
       if (exercise?.kind !== "cardio") { session.cardioAt = null; return; }
-      if (!session.cardioAt) session.cardioAt = now + 120000;
+      if (!session.cardioAt) session.cardioAt = now + cardioGap();
       if (now < session.cardioAt) return;
-      session.cardioAt = now + 120000;
+      session.cardioAt = now + cardioGap();
       void say(RWGuided.exerciseEncouragement(session.style, session.line++, exercise));
     }
     function cardioStarted(exercise, duration) {
       if (!enabled() || !session.cardio) return;
-      session.cardioAt = Date.now() + 120000;
+      session.cardioAt = Date.now() + cardioGap();
       const target = duration.steady ? `You have ${Number((duration.work / 60).toFixed(2))} minutes.` : `Go ${/\bbrisk\b/i.test(exercise.target?.reps) ? "at a brisk pace" : "hard"} for ${duration.work} seconds, then recover for ${duration.recovery}.`;
       return say(`${exercise.name}. ${target}`);
     }
     function beginGuidance(workout, options) {
       const {S} = state();
       session = {workout:workout.id, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S),
-        ...options, quiet:!!S.settings.guideQuiet, line:Math.floor(Math.random() * 6),
+        ...options, quiet:!!S.settings.guideQuiet, line:Math.floor(Math.random() * 6), rests:0,
         status:micMuted() ? "Coach’s microphone is muted." : "Guided Coach is ready.", history:[]};
       if (!state().restEnd && !workout.interval) void nextCue();
     }
@@ -581,7 +587,7 @@ window.RWGuidedSession = (() => {
       if (!enabled() || currentPrompt()) return;
       const rest = state().restEnd;
       const text = rest ? `Got it. Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : "Logged. " + describe(currentSet());
-      if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + 120000;
+      if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
       return say(text);
     }
     async function submit(text) {

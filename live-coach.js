@@ -1,8 +1,9 @@
 const { ProviderError } = require("./ai-provider");
 
-const { styleFor, voiceFor, coachingRule } = require("./coach-voice");
+const { voiceFor, coachingRule } = require("./coach-voice");
+const P = require("./public/coach-personalities");
 
-async function startCoachCall(provider, {sdp, context, style, voice, greet}, request = fetch) {
+async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity}, request = fetch) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
     throw new ProviderError("Invalid voice connection offer.", 400);
@@ -22,7 +23,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet}, req
         ? "Continue with the athlete’s question. Skip the introduction and greeting."
         : "On the first turn give a brief AI introduction and name today's active, scheduled or recently completed workout when available.",
       "# Personality and delivery",
-      ...styleFor(style).delivery.map(line=>"- " + line),
+      ...P.deliveryFor(style,intensity).map(line=>"- " + line),
       "- Use contractions. Start with the answer or cue and keep most replies to one or two thoughts. Vary your opening and sentence lengths. Never read the stage directions aloud.",
       "- " + coachingRule,
       "- Respond to the athlete’s clear speech. Ignore music, exertion sounds and unrelated background talk. If a question is unintelligible, ask for a repeat instead of guessing.",

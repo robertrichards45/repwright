@@ -180,10 +180,10 @@ http.createServer(async (req, res) => {
           let audio;
           if (preview) {
             const started = Date.now();
-            const spec = previewCue(body.style,body.voice,model);
+            const spec = previewCue(body.style,body.voice,model,body.intensity);
             if (!spec) return send(res,400,{error:"Invalid voice selection."});
             const result = await previewCache(spec,() => voiceAttempt("voice-preview",model,
-              onUsage => coachAudio(PROVIDER,body.style,body.voice,fetch,{model,onUsage}),
+              onUsage => coachAudio(PROVIDER,body.style,body.voice,fetch,{model,onUsage,intensity:body.intensity}),
               process.env.RW_GENERIC_AUDIO_CACHE_DIR ? "miss" : "disabled"));
             audio = result.audio;
             if (result.cacheStatus === "hit" || result.cacheStatus === "coalesced") await recordUsage({
@@ -192,7 +192,7 @@ http.createServer(async (req, res) => {
             });
           } else {
             audio = await voiceAttempt("guided-speech",model,
-              onUsage => guidedSpeech(PROVIDER,body.style,body.voice,body.text,fetch,{model,onUsage}));
+              onUsage => guidedSpeech(PROVIDER,body.style,body.voice,body.text,fetch,{model,onUsage,intensity:body.intensity}));
           }
           const mime = audio?.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
           return audio ? send(res, 200, audio, mime, {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});

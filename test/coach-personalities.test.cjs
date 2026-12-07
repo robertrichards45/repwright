@@ -66,3 +66,40 @@ test('unknown or saved legacy values fall back without losing a valid selection'
   assert.equal(RWGuided.preferredVoice({voiceStyle:'old-style', voiceEngine:'verse'}), 'verse');
   assert.equal(P.has('__proto__'), false);
 });
+
+test('intensity scales energy within a personality and stays clamped', () => {
+  assert.deepEqual(Object.keys(P.intensityLabels), ['low','normal','high']);
+  for (const id of expected) {
+    assert.equal(P.speedFor(id,'normal'), P.get(id).speed);
+    assert.equal(P.speedFor(id,undefined), P.get(id).speed);
+    assert.ok(P.speedFor(id,'low') < P.speedFor(id,'normal') && P.speedFor(id,'high') > P.speedFor(id,'normal'), id);
+    assert.ok(P.speedFor(id,'high') <= 1.12 && P.speedFor(id,'low') >= .85, id);
+    assert.ok(P.deviceRateFor(id,'high') <= 1.15 && P.deviceRateFor(id,'low') >= .8, id);
+    assert.deepEqual(P.deliveryFor(id,'normal'), [...P.get(id).delivery]);
+    assert.match(P.deliveryFor(id,'high').at(-1), /clear/);
+  }
+  assert.equal(P.intensityKey('extreme'), 'normal');
+});
+
+test('intensity reaches speech requests, previews and live calls with the safety rule intact', async () => {
+  const high = previewCue('drill','auto','gpt-4o-mini-tts','high');
+  const normal = previewCue('drill','auto','gpt-4o-mini-tts');
+  assert.equal(high.intensity, 'high'); assert.equal(normal.intensity, 'normal');
+  assert.ok(high.speed > normal.speed);
+  assert.notEqual(high.instructions, normal.instructions);
+  assert.ok(high.instructions.endsWith(coachingRule));
+  const { guidedSpeech } = require('../coach-voice');
+  let sent;
+  await guidedSpeech({key:'fixture'},'supportive','auto','Nice set.',async (_,req) => { sent = JSON.parse(req.body); return {ok:true, arrayBuffer:async()=>new ArrayBuffer(4)}; },{model:'gpt-4o-mini-tts',intensity:'low'});
+  assert.equal(sent.speed, P.speedFor('supportive','low'));
+  assert.match(sent.instructions, /two-thirds/);
+  assert.match(sent.instructions, /lift through pain/);
+});
+
+test('encouragement frequency spaces rest and cardio cues', () => {
+  assert.deepEqual(Object.keys(P.frequencyLabels), ['minimal','normal','frequent']);
+  const rests = f => [0,1,2,3,4,5].filter(n => P.encourageAtRest(f,n)).length;
+  assert.equal(rests('normal'), 6); assert.equal(rests('frequent'), 6); assert.equal(rests('minimal'), 2);
+  assert.ok(P.cadence('frequent').cardioMs < P.cadence('normal').cardioMs && P.cadence('normal').cardioMs < P.cadence('minimal').cardioMs);
+  assert.equal(P.cadence('bogus').cardioMs, 120000);
+});

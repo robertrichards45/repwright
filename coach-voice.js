@@ -8,14 +8,14 @@ const styleFor = style => P.get(style);
 const voiceFor = (style,voice) => voices.includes(voice) ? voice : P.get(style).autoVoice;
 const coachingRule = P.SAFETY_RULE;
 
-function previewCue(style,voice,model = speechModel()) {
+function previewCue(style,voice,model = speechModel(),intensity) {
   if (!Object.hasOwn(styles,style) || (voice && voice !== "auto" && !voices.includes(voice))) return null;
   return {version:1, provider:"openai", model, format:model === REALTIME_SPEECH_MODEL ? "wav" : "mp3",
-    voice:voiceFor(style,voice), style, profileVersion:styles[style].version, language:"en", text:sample, speed:styles[style].speed, instructions:speechInstructions(styles[style].delivery)};
+    voice:voiceFor(style,voice), style, profileVersion:styles[style].version, language:"en", text:sample, intensity:P.intensityKey(intensity), speed:P.speedFor(style,intensity), instructions:speechInstructions(P.deliveryFor(style,intensity))};
 }
 const speechInstructions = delivery => ["Perform the supplied words as natural speech addressed to one lifter. Do not read the direction or add words.", ...delivery, coachingRule].join(" ");
 async function coachAudio(provider, style, voice, request = fetch, options) {
-  if (!previewCue(style,voice,options?.model)) return null;
+  if (!previewCue(style,voice,options?.model,options?.intensity)) return null;
   return renderSpeech(provider, style, voice, sample, request, options);
 }
 
@@ -28,8 +28,8 @@ function speechModel() {
   return process.env.RW_STAGING_REALTIME_SPEECH === "1" ? REALTIME_SPEECH_MODEL : "gpt-4o-mini-tts";
 }
 async function renderSpeech(provider, style, voice, input, request, options = {}) {
-  const {speed, delivery} = styleFor(style);
-  const instructions = speechInstructions(delivery);
+  const speed = P.speedFor(style,options.intensity);
+  const instructions = speechInstructions(P.deliveryFor(style,options.intensity));
   const selected = voiceFor(style,voice);
   if ((options.model || speechModel()) === REALTIME_SPEECH_MODEL) {
     if (typeof WebSocket !== "function" && !options.connect) throw new Error("Realtime speech requires Node WebSocket support");

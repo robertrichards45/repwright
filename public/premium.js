@@ -1030,7 +1030,7 @@ window.RWPremium = (() => {
         try {
           const response = await fetch(message ? "/api/guided-voice" : "/api/voice", {method:"POST", signal:AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
             headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":"openai"},
-            body:JSON.stringify({style, voice:selectedVoice, text:message})});
+            body:JSON.stringify({style, voice:selectedVoice, intensity:S.settings.coachIntensity, text:message})});
           if (!response.ok) {
             if (response.status === 401) { status.textContent = "Enter your Repwright passcode in More → Settings → AI features."; return; }
             throw new Error("Voice unavailable");

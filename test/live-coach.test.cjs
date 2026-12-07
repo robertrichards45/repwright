@@ -318,3 +318,16 @@ test("automatic feedback waits for the prompt, limits capture, and stops when th
   assert.match(nodes.get("#liveCoachStatus").textContent,/Mic off/);
   assert.equal(timers.size,0);
 });
+
+test("Live Coach applies the shared personality registry and intensity to Realtime instructions", async () => {
+  const P = require("../public/coach-personalities");
+  for (const [style,intensity] of [["drill","high"],["beginner","low"],["unknown",undefined]]) {
+    await startCoachCall({name:"openai", key:"fixture"}, {sdp:offer, style, intensity, voice:"auto"}, async (_, req) => {
+      const session = JSON.parse(req.body.get("session"));
+      for (const line of P.deliveryFor(style,intensity)) assert.ok(session.instructions.includes(line), `${style}: ${line}`);
+      assert.equal(session.audio.output.voice, P.get(style).autoVoice);
+      assert.match(session.instructions, /never push anyone to lift through pain/);
+      return new Response(answer);
+    });
+  }
+});

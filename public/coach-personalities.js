@@ -89,6 +89,28 @@
       exercise:"Let’s do {name} step by step. Just {cue}."},
   ];
 
+  // Intensity scales energy within a personality (RW-VOICE.10/11, RW-13.02). It never raises loudness
+  // past clear speech and is ignored by the safety rule for pain or injury talk.
+  const INTENSITY = {
+    low:{label:"Low", speedFactor:.96, rateFactor:.95, note:"Use about two-thirds of this style's usual energy: softer emphasis, fewer exclamations, slightly longer pauses."},
+    normal:{label:"Normal", speedFactor:1, rateFactor:1, note:""},
+    high:{label:"High", speedFactor:1.04, rateFactor:1.04, note:"Bring noticeably more energy than usual: stronger emphasis and tighter pacing on action words, while keeping every word clear. Do not shout continuously or distort."},
+  };
+  // Frequency controls how often unsolicited encouragement is spoken.
+  const FREQUENCY = {
+    minimal:{label:"Minimal", restEvery:3, cardioMs:240000},
+    normal:{label:"Normal", restEvery:1, cardioMs:120000},
+    frequent:{label:"Frequent", restEvery:1, cardioMs:60000},
+  };
+  const pick = (table, key) => Object.prototype.hasOwnProperty.call(table, key) ? key : "normal";
+  const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+  const speedFor = (id, intensity) => Math.round(clamp(get(id).speed * INTENSITY[pick(INTENSITY,intensity)].speedFactor, .85, 1.12) * 100) / 100;
+  const deviceRateFor = (id, intensity) => Math.round(clamp(get(id).deviceRate * INTENSITY[pick(INTENSITY,intensity)].rateFactor, .8, 1.15) * 100) / 100;
+  const deliveryFor = (id, intensity) => { const note = INTENSITY[pick(INTENSITY,intensity)].note; return note ? [...get(id).delivery, note] : [...get(id).delivery]; };
+  const cadence = frequency => FREQUENCY[pick(FREQUENCY,frequency)];
+  // Whether the n-th rest transition (0-based) should open with encouragement.
+  const encourageAtRest = (frequency, n) => n % cadence(frequency).restEvery === 0;
+
   const byId = Object.create(null);
   for (const p of list) byId[p.id] = Object.freeze({...p, delivery:Object.freeze([...p.delivery]), prompts:Object.freeze([...p.prompts])});
 
@@ -99,7 +121,11 @@
   const autoVoices = Object.fromEntries(ids.map(id => [id, byId[id].autoVoice]));
   const exerciseLine = (id, name, cue) => get(id).exercise.replace("{name}", name).replace("{cue}", cue);
 
-  const api = Object.freeze({SAFETY_RULE, DEFAULT_ID, ids, labels, autoVoices, has, get, exerciseLine});
+  const intensityLabels = Object.fromEntries(Object.entries(INTENSITY).map(([k,v]) => [k,v.label]));
+  const frequencyLabels = Object.fromEntries(Object.entries(FREQUENCY).map(([k,v]) => [k,v.label]));
+  const api = Object.freeze({SAFETY_RULE, DEFAULT_ID, ids, labels, autoVoices, has, get, exerciseLine,
+    intensityLabels, frequencyLabels, intensityKey:k => pick(INTENSITY,k), frequencyKey:k => pick(FREQUENCY,k),
+    speedFor, deviceRateFor, deliveryFor, cadence, encourageAtRest});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWPersonalities = api;
 })(typeof window !== "undefined" ? window : globalThis);

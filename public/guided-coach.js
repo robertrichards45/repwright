@@ -149,7 +149,7 @@
   }
 
   const api = {parse, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
-    voices, styleVoices, styleLabels, preferredVoice};
+    voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
 })(typeof window !== "undefined" ? window : globalThis);
