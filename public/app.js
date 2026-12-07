@@ -4203,11 +4203,11 @@ VIEWS.body.after = () => {
 };
 
 /* ---- Connections ---- */
-let strongPreview = null, calPreview = null;
+let strongPreview = null, strongSaving = false, strongReading = false, strongRead = 0, calPreview = null;
 VIEWS.connect = () => `<div class="stack"><div><h1>Connections</h1><p class="mute" style="margin:4px 0 0">What each connection can actually do today.</p></div>
   <div class="card stack"><div class="row between"><h3>Strong</h3><span class="tag">One-way import · export</span></div><p class="small mute" style="margin:0">Strong has no public API, so there's no live sync. Import your history from Strong's CSV export (Profile → Settings → Export Strong Data) or paste a shared workout.</p>
-   <div class="row"><label class="btn" style="cursor:pointer">Choose Strong CSV<input type="file" accept=".csv,text/csv" id="strongCsv" hidden></label><button class="btn" data-act="pastWorkout">Add past workout</button><button class="btn" data-act="exportStrong">Export Strong-format CSV</button></div>
-   <div id="strongPrev">${strongPreview ? strongPrevHtml() : ""}</div></div>
+   <div class="row"><label class="btn" style="cursor:pointer">Choose Strong CSV<input type="file" accept=".csv,text/csv" id="strongCsv" ${strongSaving?"disabled":""} hidden></label><button class="btn" data-act="pastWorkout">Add past workout</button><button class="btn" data-act="exportStrong">Export Strong-format CSV</button></div>
+   <div id="strongPrev">${strongReading ? '<p role="status">Reading the selected Strong CSV…</p>' : strongPreview ? strongPrevHtml() : ""}</div></div>
   <div class="card stack"><div class="row between"><h3>Calendar</h3><span class="tag">Export (.ics)</span></div><p class="small mute" style="margin:0">Creates a calendar file you open on your iPhone (adds to Apple Calendar) or import into Outlook/Google. Times are your local time (${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}).</p>
    <div class="grid2"><label class="f">From<input type="date" id="calStart" value="${esc(ymd())}"></label><label class="f">Time<input type="time" id="calTime" value="18:00"></label><label class="f">Weeks<select id="calWeeks">${[1,2,4,8,12].map(w => `<option ${w === 4 ? "selected" : ""}>${w}</option>`).join("")}</select></label></div>
    <button class="btn" data-act="calPreview">Review events</button><div id="calPrev">${calPreview ? calPrevHtml() : ""}</div></div>
@@ -4217,7 +4217,24 @@ VIEWS.connect = () => `<div class="stack"><div><h1>Connections</h1><p class="mut
     ? "This iPhone build can request read access to heart rate for a logged cardio session. It does not write workouts to Apple Health."
     : "BeyondRep in a browser can’t read or write Apple Health. Open the supported iPhone app to import heart rate."}</p></div></div>`;
 VIEWS.connect.after = () => {
-  $("#strongCsv").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { strongPreview = parseStrongCsv(await f.text()); render(); } catch (er) { toast(er.message); } };
+  $("#strongCsv").onchange = async e => {
+    const input=e.target, f=input.files[0];
+    input.value="";
+    if (!f||strongSaving) return;
+    const reading=++strongRead;
+    strongPreview=null;strongReading=true;render();
+    try {
+      const preview=parseStrongCsv(await f.text());
+      if (route()==="connect"&&!strongSaving&&reading===strongRead) strongPreview=preview;
+    } catch (er) {
+      if(route()==="connect"&&reading===strongRead)toast(er.message);
+    } finally {
+      if(reading===strongRead){
+        strongReading=false;
+        if(route()==="connect")render();
+      }
+    }
+  };
   $("#foodCsv").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { toast(`Imported ${importFoodCsv(await f.text())} food entries`); } catch (er) { toast(er.message); } };
 };
 function parseCSV(t) {
@@ -4243,13 +4260,58 @@ function parseStrongCsv(text) {
     let e = w.exercises.find(z => z.name === nm); if (!e) { e = {uid:uid(), exId:id, name:x ? x.n : nm, origName:nm, matched:!!x, kind:x ? kindOf(x) : (+r[cS] || +r[cDi] ? "cardio" : "strength"), sets:[]}; w.exercises.push(e); }
     e.sets.push({id:uid(), t:/^w/i.test(r[cO] || "") ? "w" : /^d/i.test(r[cO] || "") ? "d" : "n", w:+r[cW] ? +r[cW] : "", u:unit, r:+r[cR] ? +r[cR] : (+r[cS] ? +r[cS] + "s" : ""), rpe:cRpe >= 0 ? r[cRpe] || "" : "", min:+r[cS] && !+r[cR] ? Math.round(+r[cS] / 6) / 10 : "", dist:+r[cDi] || "", done:true});
   }
-  const list = [...map.values()]; const have = new Set(SESS.map(s => s.id)), haveKey = new Set(SESS.map(sessionKey));
+  const list = [...map.values()]; if(!list.length)throw Error("No valid dated workouts were found in this Strong export.");
+  const have = new Set(SESS.map(s => s.id)), haveKey = new Set(SESS.map(sessionKey));
   const fresh = list.filter(s => !have.has(s.id) && !haveKey.has(sessionKey(s)));
   const unmatched = [...new Set(list.flatMap(s => s.exercises.filter(e => !e.matched).map(e => e.origName)))];
   return {list, fresh, dupes:list.length - fresh.length, unmatched, unit};
 }
-function strongPrevHtml() { const P = strongPreview; const dates = P.list.map(s => s.start).sort((a,b) => a - b); return `<div class="card" style="background:var(--card2)"><b>Preview</b><p class="small" style="margin:6px 0">${P.list.length} workouts found (${esc(fmtDate(dates[0]))} – ${esc(fmtDate(dates[dates.length - 1]))}), weights in ${P.unit}. <b>${P.fresh.length} new</b>, ${P.dupes} already imported (will be skipped).</p>${P.unmatched.length ? `<p class="small" style="margin:6px 0"><b>${P.unmatched.length} exercise names aren't in the library</b> — they'll be kept under their Strong names: <span class="mute">${esc(P.unmatched.slice(0, 30).join(", "))}${P.unmatched.length > 30 ? "…" : ""}</span></p>` : `<p class="small mute">All exercise names matched the library.</p>`}<div class="row"><button class="btn pri" data-act="strongImport" ${P.fresh.length ? "" : "disabled"}>Import ${P.fresh.length} workouts</button><button class="btn ghost" data-act="strongCancel">Cancel</button></div></div>`; }
-function finalizeImported(s) { let vol = 0, n = 0; s.exercises.forEach(e => e.sets.forEach(z => { if (z.t !== "w" && e.kind === "strength") { vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0) * handsFor(e); n++; } })); s.volumeLb = Math.round(vol); s.setCount = n; s.prs = []; s.exercises.forEach(e => { if (!EXI.has(e.exId)) { const x = {id:e.exId, n:e.name, m:"custom", s:"", e:"", p:"", r:null, f:"", custom:true}; registerEx(x); S.customEx.push(x); } }); return s; }
+function strongPrevHtml() { const P = strongPreview; const dates = P.list.map(s => s.start).sort((a,b) => a - b); return `<div class="card" style="background:var(--card2)"><b>Preview</b><p class="small" style="margin:6px 0">${P.list.length} workouts found (${esc(fmtDate(dates[0]))} – ${esc(fmtDate(dates[dates.length - 1]))}), weights in ${P.unit}. <b>${P.fresh.length} new</b>, ${P.dupes} already imported (will be skipped).</p>${P.unmatched.length ? `<p class="small" style="margin:6px 0"><b>${P.unmatched.length} exercise names aren't in the library</b> — they'll be kept under their Strong names: <span class="mute">${esc(P.unmatched.slice(0, 30).join(", "))}${P.unmatched.length > 30 ? "…" : ""}</span></p>` : `<p class="small mute">All exercise names matched the library.</p>`}<div class="row"><button class="btn pri" data-act="strongImport" ${P.fresh.length&&!strongSaving ? "" : "disabled"}>${strongSaving?"Saving workouts…":`Import ${P.fresh.length} workout${P.fresh.length===1?"":"s"}`}</button><button class="btn ghost" data-act="strongCancel" ${strongSaving?"disabled":""}>Cancel</button></div></div>`; }
+function strongSessionTotals(s) {
+  let vol=0, count=0;
+  for (const e of s.exercises) {
+    for (const z of e.sets) {
+      if(z.t==="w"||e.kind!=="strength")continue;
+      vol+=toLb(+z.w||0,z.u)*(parseInt(z.r)||0)*handsFor(e);
+      count++;
+    }
+  }
+  return {...s,volumeLb:Math.round(vol),setCount:count,prs:[]};
+}
+async function saveStrongPreview(){
+  const preview=strongPreview;
+  if(!preview?.fresh.length||strongSaving||strongReading)return;
+  strongSaving=true;render();
+  let stored=false;
+  try{
+    const result=await RWDB.savePastWorkouts(preview.fresh.map(strongSessionTotals),
+      (other,session)=>other.id===session.id||(Number.isFinite(+new Date(other.start))&&sessionKey(other)===sessionKey(session)));
+    stored=true;
+    const known=new Set(SESS.map(s=>s.id));
+    for(const s of [...result.added,...result.existing]){
+      if(!known.has(s.id)){SESS.push(s);known.add(s.id);}
+    }
+    let newExercises=false;
+    for(const s of result.added)for(const e of s.exercises){
+      if(EXI.has(e.exId))continue;
+      const exercise={id:e.exId,n:e.name,m:"custom",s:"",e:"",p:"",r:null,f:"",custom:true};
+      registerEx(exercise);S.customEx.push(exercise);newExercises=true;
+    }
+    SESS.sort((x,y)=>y.start-x.start);
+    if(newExercises)await saveState();
+    if(strongPreview===preview)strongPreview=null;
+    const duplicates=preview.dupes+result.existing.length;
+    toast(`Imported ${result.added.length} workout${result.added.length===1?"":"s"}${duplicates?` · skipped ${duplicates} duplicate${duplicates===1?"":"s"}`:""}`);
+  }catch{
+    if(stored){
+      if(strongPreview===preview)strongPreview=null;
+      toast("The workout import finished, but the view couldn’t refresh. Reopen History to check your workouts.");
+    }else toast("Couldn’t save the Strong workouts. Nothing was imported. You can retry from this preview.");
+  }finally{
+    strongSaving=false;
+    if(route()==="connect")render();
+  }
+}
 /* ---- Past workout intake ---- */
 function historicalDate(value) {
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -6571,8 +6633,8 @@ document.addEventListener("click", async e => {
       break;
     }
     case "pastWorkout": pastWorkoutSheet(+b.dataset.offset || 0); break;
-    case "strongImport": { const P = strongPreview; for (const s of P.fresh) { finalizeImported(s); SESS.push(s); await saveSession(s); } SESS.sort((x, y) => y.start - x.start); await saveState(); toast(`Imported ${P.fresh.length} workouts`); strongPreview = null; render(); break; }
-    case "strongCancel": strongPreview = null; render(); break;
+    case "strongImport": await saveStrongPreview(); break;
+    case "strongCancel": if(!strongSaving){strongRead++;strongReading=false;strongPreview=null;render();} break;
     case "calPreview": calPreview = calEvents(); if (!calPreview.length) toast("No planned sessions in that range"); $("#calPrev").innerHTML = calPreview.length ? calPrevHtml() : ""; break;
     case "calDownload": download("beyondrep-workouts.ics", icsText(calPreview), "text/calendar"); break;
     case "exportFood": { const rows = [["Date","Food","Calories","Protein (g)","Carbs (g)","Fat (g)","Source"]]; Object.keys(FOOD).sort().forEach(d => FOOD[d].forEach(f => rows.push([d, f.name, Math.round(foodNum(f.cal)), Math.round(foodNum(f.protein)), Math.round(foodNum(f.carbs)), Math.round(foodNum(f.fat)), f.src || ""]))); download(`beyondrep-food-${ymd()}.csv`, rows.map(r => r.map(csvEsc).join(",")).join("\n"), "text/csv"); break; }

@@ -148,8 +148,54 @@ async def main():
         after_retry=(await snapshot(p2))["sessions"]
         assert after_retry["race-guard"]["name"]=="Newer local workout"
         assert after_retry["race-other"]["name"]=="Not yet imported"
+
+        # Strong preview, stale-tab import, storage failure and retry. The first
+        # workout is imported and edited elsewhere after the second preview.
+        await p2.goto(BASE+"/#connect")
+        strong_header="Date,Workout Name,Duration,Exercise Name,Set Order,Weight (kg),Reps,Distance,Seconds,Notes,Workout Notes,RPE\n"
+        first_strong="2026-12-01 17:30:00,Race Lift,40m,Barbell Bench Press,1,60,8,0,0,,,8\n"
+        second_strong="2026-12-02 17:30:00,Other Lift,35m,Barbell Bench Press,1,65,6,0,0,,,7\n"
+        def strong_file(text):
+            return {"name":"synthetic-strong.csv","mimeType":"text/csv","buffer":text.encode()}
+        await p2.locator("#strongCsv").set_input_files(strong_file(strong_header+first_strong+second_strong))
+        await expect(p2.get_by_role("button",name="Import 2 workouts")).to_be_visible()
+        strong_tab=await fresh.new_page()
+        await strong_tab.goto(BASE+"/#settings")
+        saved_other=await strong_tab.evaluate("""async()=>{
+          const start=+new Date("2026-12-01T17:30:00");
+          const workout={id:"strong-"+start+"-race-lift",name:"Race Lift",start,end:start+2400000,source:"strong",
+            workoutNote:"A newer local edit",exercises:[{exId:"barbell-bench-press",name:"Barbell bench press",kind:"strength",
+              sets:[{t:"n",w:62,u:"kg",r:8,done:true}]}],volumeLb:1094,setCount:1,prs:[]};
+          await RWDB.put("sessions",workout.id,workout);
+          return workout;
+        }""")
+        assert saved_other["exercises"][0]["sets"][0]["u"]=="kg"
+        await p2.evaluate("""()=>{
+          window.fixtureSavePast=RWDB.savePastWorkouts;
+          RWDB.savePastWorkouts=async()=>{throw Error("fixture storage unavailable");};
+        }""")
+        await p2.get_by_role("button",name="Import 2 workouts").click()
+        await expect(p2.locator(".toast")).to_contain_text("Nothing was imported")
+        await expect(p2.get_by_role("button",name="Import 2 workouts")).to_be_enabled()
+        stashed=(await snapshot(p2))["sessions"]
+        assert stashed[saved_other["id"]]==saved_other
+        assert all(s["name"]!="Other Lift" for s in stashed.values())
+        await p2.evaluate("()=>{RWDB.savePastWorkouts=window.fixtureSavePast}")
+        await p2.get_by_role("button",name="Import 2 workouts").click()
+        await expect(p2.locator(".toast")).to_contain_text("Imported 1 workout · skipped 1 duplicate")
+        current=(await snapshot(p2))["sessions"]
+        assert current[saved_other["id"]]==saved_other
+        new=[s for s in current.values() if s["name"]=="Other Lift"]
+        assert len(new)==1 and new[0]["setCount"]==1
+        assert new[0]["exercises"][0]["sets"][0]["w"]==65
+        await p2.locator("#strongCsv").set_input_files(strong_file(strong_header+first_strong+second_strong))
+        await expect(p2.get_by_role("button",name="Import 0 workouts")).to_be_disabled()
+        await p2.locator("#strongCsv").set_input_files(strong_file(strong_header))
+        await expect(p2.locator(".toast")).to_contain_text("No valid dated workouts were found")
+        await expect(p2.locator("[data-act=strongImport]")).to_have_count(0)
+        await strong_tab.close()
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: older-install data loads intact (sessions, settings, profile, custom exercises, active workout, food, chat; one documented volume recount), existing installs keep phone theme, backup round trip restores everything and is idempotent")
+    print("PASS Chromium: older-install data loads intact (sessions, settings, profile, custom exercises, active workout, food, chat; one documented volume recount), existing installs keep phone theme, backup round trip restores everything and is idempotent; Strong preview preserves newer local edits and retries safely")
 
 asyncio.run(main())
