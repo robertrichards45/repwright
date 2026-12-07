@@ -23,7 +23,7 @@ function summarizeCostExport(pages,{from,through,projectId}={}){
      typeof projectId!=='string'||!safeProject.test(projectId)||!Array.isArray(pages)||!pages.length||pages.length>32)
     throw Error('Explicit UTC date range and project attribution required.');
   const groups=new Map(),lineItems=new Map(),daily=new Map();
-  let matched=0,unattributed=0,others=0,knownOther=0,unknown=0,unattributedCount=0,matchedCount=0,rows=0;
+  let matched=0,unattributed=0,others=0,knownOther=0,unknown=0,unattributedCount=0,matchedCount=0,projectAdjustmentRows=0,rows=0;
   for(let p=0;p<pages.length;p++){
     const page=pages[p];
     if(page?.object!=='page'||!Array.isArray(page.data)||page.data.length>31||page.has_more!==(p<pages.length-1)||
@@ -42,6 +42,7 @@ function summarizeCostExport(pages,{from,through,projectId}={}){
         const m=micros(row.amount);
         if(row.project_id==null){unattributed+=m;unattributedCount++;continue;}
         if(row.project_id!==projectId){others+=m;knownOther++;continue;}
+        if(m<0)projectAdjustmentRows++;
         const model=safeLabel(row.model,modelLabel);
         const lineItem=safeLabel(row.line_item,itemLabel);
         const tokenType=billableTokenTypes.has(row.token_type)?row.token_type:null;
@@ -62,7 +63,7 @@ function summarizeCostExport(pages,{from,through,projectId}={}){
   const money=(n,count)=>({usd:n/1e6,rows:count});
   return {scope:{from,through,projectId,bucketsReturned:daily.size,expectedBuckets:(end-start)/day},
     attributedProjectCost:money(matched,matchedCount),unattributedCost:money(unattributed,unattributedCount),
-    excludedOtherProjectCosts:money(others,knownOther),projectRowsWithoutModel:unknown,
+    excludedOtherProjectCosts:money(others,knownOther),projectRowsWithoutModel:unknown,projectAdjustmentRows,
     allDailyBucketsPresent:daily.size===(end-start)/day,
     groups:[...groups.values()].map(({model,costMicros,rows})=>({model,...money(costMicros,rows)})),
     billedLineItems:[...lineItems.values()].sort((a,b)=>b.costMicros-a.costMicros)

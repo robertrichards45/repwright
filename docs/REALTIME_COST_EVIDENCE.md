@@ -55,3 +55,18 @@ The automatic end-of-workout review setting defaults to on. Turning it off prese
 The opt-in observer starts a 90-second inactivity timer on authenticated sideband attachment. A new speech start/stop or a new valid response completion refreshes it; telemetry and repeat receipts do not. The existing independent 12-minute observer deadline remains in force. On expiry the server requests hangup even if browser timers are frozen. An unconfirmed hangup or missing usage is not evidence of an ended call or zero billing. The normal production connection does not use this observer unless it is explicitly activated. No provider calls were made to test this behavior.
 
 The owner report splits isolated benchmark voice from routine Realtime activity. Historical receipts are preserved on an in-place private store upgrade. If session metadata is missing, the feature is unattributed rather than guessed. An isolated benchmark is shown as an operator, not a customer.
+
+### Compare provider-reported project spend offline
+
+When the owner supplies the complete OpenAI Costs exports, compare two **closed UTC windows of equal length** for an explicitly selected BeyondRep project. Store only the approved copies in a private directory and keep them out of the repository.
+
+```sh
+node scripts/compare-openai-project-costs.cjs \
+  --private-dir /absolute/private \
+  --reference /absolute/private/reference.json --candidate /absolute/private/candidate.json \
+  --project proj_EXAMPLE \
+  --reference-from 2026-12-01 --reference-through 2026-12-03 \
+  --candidate-from 2026-12-04 --candidate-through 2026-12-06
+```
+
+The reports are provider-reported, not authenticated invoices. The tool retains unattributed and out-of-project costs separately, and refuses to compute a percent change when a period is incomplete, not closed, unbalanced, missing matching rows, contains negative adjustments, or has a zero baseline. It makes no inference about which customer, conversation, feature, or pricing change drove a change. Compare normalized workload, receipt coverage, and independently reviewed voice quality separately before describing the change as optimization savings. The reader does not perform network requests.
