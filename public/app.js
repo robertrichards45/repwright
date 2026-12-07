@@ -1434,7 +1434,7 @@ VIEWS.train = () => {
     const p = prog(); const wk = curWeek(); const b = p && blockFor(p, wk);
     return `<div class="stack"><h1>Train</h1>
     ${b ? `<div class="card"><div class="row between"><h3>Week ${wk} sessions</h3><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a, c) => ((a.dow + 6) % 7) - ((c.dow + 6) % 7)).map(d => `<button class="li" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${d.items.filter(i => i.kind !== "warmup").length} exercises · about ${estMinutes(d)} min</span></span>${ic("train")}</button>`).join("")}</div></div>` : ""}
-    <div class="row"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button><a class="btn" href="#history">Repeat a past session</a><a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
+    <div class="row"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button>${SESS.length ? `<a class="btn" href="#history">Repeat a past session</a>` : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
   }
   const busy = A.exercises.filter(e => !e.skipped);
   const next = nextOpenSet();
