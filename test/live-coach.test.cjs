@@ -90,9 +90,11 @@ test("Live Coach closes capture on background, idle and session limits, and refr
   window.RWLiveCoach.open({sheet:() => dialog, passcode:"app-pass", voice:"cedar", context:()=>workout});
   assert.equal(track.stopped, undefined);
   await nodes.get("#liveCoachStart").onclick();
-  assert.equal(sent[0].type, "response.create");
+  assert.equal(sent.length, 0, "opening a call must not request a billable greeting");
   channel.onmessage({data:JSON.stringify({type:"input_audio_buffer.speech_started"})});
   assert.match(nodes.get("#liveCoachStatus").textContent, /Listening/);
+  channel.onmessage({data:JSON.stringify({type:"output_audio_buffer.started"})});
+  assert.equal(sent.length, 0, "the actual turn comes from provider voice detection");
   nodes.get("#liveCoachMute").onclick();
   assert.equal(track.enabled, false);
   nodes.get("#liveCoachMute").onclick();
@@ -111,7 +113,7 @@ test("Live Coach closes capture on background, idle and session limits, and refr
   assert.deepEqual(requests.map(({context,greet})=>({context,greet})), [
     {context:"Two sets left.",greet:true}, {context:"One set left.",greet:false},
   ]);
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 0);
   advance(55000);
   channel.onmessage({data:JSON.stringify({type:"input_audio_buffer.speech_stopped"})});
   advance(55000);
@@ -147,11 +149,11 @@ test("Live Coach pairs automatic presets with different delivery directions and 
   assert.equal(samples.motivational.audio.output.voice,'marin');
   assert.match(samples.intense.instructions,/project hard and loud.*punchy rhythm/);
   assert.match(samples.gymBro.instructions,/audible grin.*brighter bounce/);
-  assert.match(samples.intense.instructions,/first turn give a brief AI introduction/);
+  assert.match(samples.intense.instructions,/On the first reply, answer/);
   await startCoachCall({name:"openai",key:"fixture"},{sdp:offer,greet:false},async (_,request)=>{
     const session = JSON.parse(request.body.get("session"));
     assert.match(session.instructions,/Skip the introduction and greeting/);
-    assert.doesNotMatch(session.instructions,/first turn give a brief AI introduction/);
+    assert.doesNotMatch(session.instructions,/On the first reply, answer/);
     return new Response(answer);
   });
 });
