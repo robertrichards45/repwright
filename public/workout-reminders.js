@@ -7,16 +7,39 @@
   const pad=n=>String(n).padStart(2,'0');
   const key=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-');
   const defaults=Object.freeze({enabled:false,mode:'program',days:Object.freeze([1,3,5]),start:'18:00',end:'22:00',quietFrom:'',quietUntil:'',snoozeMinutes:30,maxSnoozes:2});
+  // Compare calendar dates, not elapsed 24-hour periods: DST cannot shift the cycle.
+  function calendarDay(value){
+    if(typeof value!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(value))return null;
+    const [y,m,d]=value.split('-').map(Number),date=new Date(Date.UTC(y,m-1,d));
+    return date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d?date.getTime()/86400000:null;
+  }
+  function readRotation(value){
+    if(!value||calendarDay(value.anchor)===null)throw Error('Choose a valid first calendar date for the rotation.');
+    const input=value.pattern;
+    if(typeof input!=='string'||input.length>320)throw Error('Enter a short rotation of train and rest days.');
+    const days=input.split(',').map(day=>day.trim().toLowerCase());
+    if(days.length<2||days.length>42||!days.includes('train')||!days.includes('rest')||
+        days.some(day=>day!=='train'&&day!=='rest'))throw Error('Enter 2 to 42 days separated by commas, using both train and rest.');
+    return {anchor:value.anchor,pattern:days.join(', ')};
+  }
+  function rotatesOn(rotation,date){
+    const day=calendarDay(date),anchor=calendarDay(rotation.anchor);
+    if(day===null||anchor===null||day<anchor)return false;
+    const pattern=rotation.pattern.split(', ');
+    return pattern[(day-anchor)%pattern.length]==='train';
+  }
   const within=(now,start,end)=>start<end?(start<=now&&now<end):(now>=start||now<end);
   function normalize(value){
     if(!value||typeof value!=='object')throw Error('Choose reminder settings first.');
-    const {enabled,mode,days,start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes}=value;
-    if(typeof enabled!=='boolean'||!['program','custom'].includes(mode))throw Error('Choose a reminder schedule.');
+    const {enabled,mode,days,start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes,pauseThrough=""}=value;
+    if(typeof enabled!=='boolean'||!['program','custom','rotation'].includes(mode))throw Error('Choose a reminder schedule.');
     if(!Array.isArray(days)||days.length>7||days.some(d=>!Number.isInteger(d)||d<0||d>6)||(enabled&&mode==='custom'&&!days.length))throw Error('Choose at least one valid reminder day.');
     if(!validTime(start)||!validTime(end)||start===end)throw Error('Start and cutoff must be different valid times.');
     if(Boolean(quietFrom)!==Boolean(quietUntil)||(quietFrom&&(!validTime(quietFrom)||!validTime(quietUntil)||quietFrom===quietUntil)))throw Error('Set both quiet hours to different times, or leave both blank.');
     if(![15,30,60].includes(snoozeMinutes)||!Number.isInteger(maxSnoozes)||maxSnoozes<0||maxSnoozes>4)throw Error('Choose a supported snooze interval and limit.');
-    return {enabled,mode,days:[...new Set(days)].sort(),start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes};
+    if(pauseThrough!==''&&calendarDay(pauseThrough)===null)throw Error('Choose a valid pause-through date or leave it blank.');
+    return {enabled,mode,days:[...new Set(days)].sort(),start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes,
+      ...(pauseThrough?{pauseThrough}:{}),...(mode==='rotation'?{rotation:readRotation(value.rotation)}:{})};
   }
   function decide(state,now,{active=false,paused=false,isPlanned=()=>false,isRest=()=>false,starts=[]}={}){
     if(!(now instanceof Date)||!Number.isFinite(now.getTime())||active||paused||!state?.settings?.enabled)return null;
@@ -26,7 +49,8 @@
     const d=new Date(now);
     if(overnight&&m<end)d.setDate(d.getDate()-1);
     const scheduled=key(d),today=key(now),action=state.action?.date===scheduled?state.action:null;
-    if(isRest(scheduled)||(c.mode==='program'?!isPlanned(d):!c.days.includes(d.getDay())))return null;
+    const configuredDay=c.mode==='rotation'?rotatesOn(c.rotation,scheduled):c.mode==='program'?isPlanned(d):c.days.includes(d.getDay());
+    if(!configuredDay||isRest(scheduled)||c.pauseThrough&&scheduled<=c.pauseThrough)return null;
     if(action?.skipped===true||Number.isFinite(action?.until)&&action.until>now.getTime())return null;
     if(starts.some(t=>{
       if(!Number.isFinite(t)||t>now.getTime())return false;

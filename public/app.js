@@ -699,14 +699,21 @@ function workoutReminderSettings(){
   return `<section class="card stack" aria-label="Workout reminder settings"><h3>Workout reminders</h3>
     <p class="small mute">Optional card on Today only. It never sends background alerts or makes up missed workouts. Use local time; a cutoff earlier than the start runs into the next morning.</p>
     <label class="switch"><input type="checkbox" id="workoutReminderEnabled"${c.enabled?" checked":""}> Show workout reminders on this device</label>
-    <label class="f">Schedule<select id="workoutReminderMode">${opt("program","Planned workout days",c.mode)}${opt("custom","Selected weekdays",c.mode)}</select></label>
+    <label class="f">Schedule<select id="workoutReminderMode">${opt("program","Planned workout days",c.mode)}${opt("custom","Selected weekdays",c.mode)}${opt("rotation","Repeating rotation",c.mode)}</select></label>
     <fieldset><legend>Selected weekdays (custom schedule)</legend><div class="checks">${DOWL.map((d,i)=>`<label><input type="checkbox" data-workout-reminder-day="${i}"${c.days.includes(i)?" checked":""}> ${esc(d)}</label>`).join("")}</div></fieldset>
+    <details class="stack" id="workoutReminderRotation"${c.mode==="rotation"?" open":""}><summary>Repeating rotation details</summary>
+      <p class="small mute">Start with the first day of your cycle. Use commas to list each day as train or rest, for example: train, train, rest. This only changes reminders; your training plan and history stay the same.</p>
+      <label class="f">First day of the rotation<input type="date" id="workoutReminderRotationAnchor" min="2000-01-01" max="2099-12-31" value="${esc(c.rotation?.anchor||"")}"></label>
+      <label class="f">Rotation pattern<input type="text" id="workoutReminderRotationPattern" maxlength="320" autocomplete="off" placeholder="train, train, rest" value="${esc(c.rotation?.pattern||"")}"></label>
+    </details>
     <div class="grid2"><label class="f">Start time<input type="time" id="workoutReminderStart" value="${esc(c.start)}"></label>
     <label class="f">Cutoff time<input type="time" id="workoutReminderEnd" value="${esc(c.end)}"></label>
     <label class="f">Quiet hours start (optional)<input type="time" id="workoutReminderQuietFrom" value="${esc(c.quietFrom)}"></label>
     <label class="f">Quiet hours end (optional)<input type="time" id="workoutReminderQuietUntil" value="${esc(c.quietUntil)}"></label>
     <label class="f">Snooze length<select id="workoutReminderSnooze">${[15,30,60].map(n=>opt(n,n+" minutes",c.snoozeMinutes)).join("")}</select></label>
     <label class="f">Maximum snoozes per window<select id="workoutReminderMax">${[0,1,2,3,4].map(n=>opt(n,n,c.maxSnoozes)).join("")}</select></label></div>
+    <label class="f">Pause workout reminders through (optional)<input type="date" id="workoutReminderPauseThrough" min="2000-01-01" max="2099-12-31" value="${esc(c.pauseThrough||"")}"></label>
+    <p class="small mute">Good for vacation or a break. Reminders skip windows starting on or before that date and then resume on your normal schedule.</p>
     <button class="btn sm" data-act="saveWorkoutReminders">Save workout reminders</button></section>`;
 }
 async function changeWorkoutReminder(action){
@@ -720,6 +727,8 @@ async function changeWorkoutReminder(action){
       const value=id=>$(id)?.value;
       const settings=RWWorkoutReminders.normalize({enabled:!!$("#workoutReminderEnabled")?.checked,mode:value("#workoutReminderMode"),
         days:$$("[data-workout-reminder-day]:checked").map(el=>Number(el.dataset.workoutReminderDay)),
+        rotation:{anchor:value("#workoutReminderRotationAnchor"),pattern:value("#workoutReminderRotationPattern")},
+        pauseThrough:value("#workoutReminderPauseThrough"),
         start:value("#workoutReminderStart"),end:value("#workoutReminderEnd"),quietFrom:value("#workoutReminderQuietFrom"),
         quietUntil:value("#workoutReminderQuietUntil"),snoozeMinutes:Number(value("#workoutReminderSnooze")),maxSnoozes:Number(value("#workoutReminderMax"))});
       next={settings,action:null};
@@ -3830,6 +3839,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => {
+  const reminderMode=$("#workoutReminderMode"), rotation=$("#workoutReminderRotation");
+  if(reminderMode&&rotation) reminderMode.onchange=()=>{rotation.open=reminderMode.value==="rotation";};
   for(const [key,units] of [["profileHeightUnit",["","in","cm"]],["profileWeightUnit",["","lb","kg"]]]){
     $("#"+key).onchange=async event=>{
       const value=event.target.value;
