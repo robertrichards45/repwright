@@ -57,3 +57,22 @@ test("sparse data: high-rep sets earn rep records, never estimated-1RM records",
   assert.deepStrictEqual(types(R.find([sess(3, ex([set(100, 15)]))], ex([set(95, 20)]), T)), ["reps"]);
   assert.ok(!R.find([sess(3, ex([set(100, 15)]))], ex([set(95, 30), set(60, 40)]), T).some(r => r.type === "e1rm"));
 });
+
+test("milestones: active weeks, this week vs last week, recent records; rest weeks never punish", () => {
+  const now = new Date(2026, 11, 9, 12).getTime();                 // Wednesday
+  const at = (y, m, d) => new Date(y, m, d, 9).getTime();
+  const s = (id, t, extra = {}) => ({id, start:t, setCount:10, volumeLb:5000, exercises:[], prs:[], ...extra});
+  const list = [s("a", at(2026, 11, 8), {prs:[{exId:"bench", name:"Bench", text:"Heaviest yet: 140 lb × 5"}]}),
+    s("b", at(2026, 11, 1)), s("c", at(2026, 10, 24)), s("d", at(2026, 10, 3)), s("x", at(2026, 11, 7), {completionOnly:true}),
+    s("future", now + 86400000)];
+  const m = R.milestones(list, now);
+  assert.strictEqual(m.weeks, 8);
+  assert.strictEqual(m.activeWeeks, 4);
+  assert.deepStrictEqual(m.active.slice(-3), [true, true, true]);
+  assert.deepStrictEqual(m.thisWeek, {workouts:1, sets:10, volumeLb:5000});
+  assert.deepStrictEqual(m.lastWeek, {workouts:1, sets:10, volumeLb:5000});
+  assert.strictEqual(m.recordsThisMonth, 1);
+  assert.strictEqual(m.recent[0].session, "a");
+  assert.strictEqual(R.shareText(m.recent[0]), "New record — Bench: Heaviest yet: 140 lb × 5. Logged with BeyondRep.");
+  assert.strictEqual(R.milestones([], now).activeWeeks, 0);
+});

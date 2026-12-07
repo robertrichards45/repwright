@@ -84,6 +84,10 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-40.02 (skip and start paths verified) | yes | yes | — | n/a | yes | [59] |
 | RW-P52.02 (PR types; comparable variants, equipment basis, units) | yes | yes | — | n/a | yes | [60] |
 | RW-P52.06 (duplicates, corrections, units, same-date, sparse data) | yes | yes | — | n/a | yes | [60] |
+| RW-P52.01 (milestones: records, consistency) | yes | yes | — | n/a | yes | [61] |
+| RW-P52.03 (weekly summary; optional spoken recognition) | yes | yes | — | n/a | yes | [61] |
+| RW-P52.04 (recovery-friendly consistency metric, no punitive streaks) | yes | yes | — | n/a | yes | [61] |
+| RW-P52.05 (opt-in sharing of one record without private data) | yes | yes | — | n/a | yes | [61] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

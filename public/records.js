@@ -65,7 +65,28 @@
     return `${load} — estimated 1RM ${show(record.e1rmLb)} ${units} (estimate; previous ${show(record.previousLb)})`;
   }
 
-  const api = Object.freeze({find, describe, workingSets});
+  // RW-P52.01/.03/.04: recovery-friendly milestones. Weeks run Monday to Sunday in local time; rest days never
+  // count against anyone and there are no streaks to break.
+  const DAY = 86400000;
+  function mondayOf(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d.getTime(); }
+  function milestones(sessions, now = Date.now(), weeks = 8) {
+    const real = (sessions || []).filter(s => !s.completionOnly && s.start <= now);
+    const thisWeek = mondayOf(now);
+    const weekStarts = Array.from({length:weeks}, (_, i) => { const d = new Date(thisWeek); d.setDate(d.getDate() - 7 * (weeks - 1 - i)); return d.getTime(); });
+    const active = weekStarts.map((start, i) => { const end = i + 1 < weeks ? weekStarts[i + 1] : Infinity; return real.some(s => s.start >= start && s.start < end); });
+    const lastWeek = weekStarts[weeks - 2];
+    const tally = (from, to) => { const list = real.filter(s => s.start >= from && s.start < to);
+      return {workouts:list.length, sets:list.reduce((a, s) => a + (Number(s.setCount) || 0), 0), volumeLb:list.reduce((a, s) => a + (Number(s.volumeLb) || 0), 0)}; };
+    const records = real.flatMap(s => (s.prs || []).map(r => ({...r, date:s.start, session:s.id}))).sort((a, b) => b.date - a.date);
+    const monthStart = new Date(now); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
+    return {activeWeeks:active.filter(Boolean).length, weeks, active,
+      thisWeek:tally(thisWeek, Infinity), lastWeek:tally(lastWeek, thisWeek),
+      recordsThisMonth:records.filter(r => r.date >= monthStart.getTime()).length, recent:records.slice(0, 5)};
+  }
+  // Text for sharing one record: the exercise and the numbers only — no body data, notes, photos or places.
+  const shareText = (record) => `New record — ${record.name}: ${record.text}. Logged with BeyondRep.`;
+
+  const api = Object.freeze({find, describe, workingSets, milestones, shareText, mondayOf});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWRecords = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -8,15 +8,20 @@ async def main():
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        await ctx.add_init_script("""window.__said = []; Object.defineProperty(window, 'speechSynthesis', {configurable:true,
+          value:{speaking:false, speak(u) { window.__said.push(u.text); }, cancel() {}, getVoices() { return []; }}});""")
         page = await ctx.new_page(); page.set_default_timeout(8000)
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE + "/#today"); await page.wait_for_timeout(400)
-        await page.evaluate("""async () => { const t = Date.now() - 3 * 86400000;
+        await page.evaluate("""async () => { const t = Date.now() - 8 * 86400000;
           await RWDB.put('sessions','old',{id:'old',name:'Upper',start:t,end:t+40*60e3,setCount:2,volumeLb:2160,source:'repwright',prs:[],
             exercises:[{uid:'u',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:2,reps:'8'},
               sets:[{id:'a',t:'n',w:'135',u:'lb',r:'8',done:true},{id:'b',t:'n',w:'135',u:'lb',r:'8',done:true}]},
              {uid:'c',exId:'barbell-curl',name:'Barbell curl',kind:'strength',target:{sets:1,reps:'10'},sets:[{id:'c1',t:'n',w:'60',u:'lb',r:'10',done:true}]}]}); }""")
         await page.reload(); await page.wait_for_timeout(500)
+        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        await page.get_by_label("Say new records out loud when I finish").check(); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
         await page.get_by_role("button", name="Start blank workout", exact=True).click()
         for name, slug in [("Barbell bench press", "barbell-bench-press"), ("Barbell curl", "barbell-curl")]:
             await page.get_by_role("button", name="Add exercise", exact=True).click()
@@ -32,12 +37,25 @@ async def main():
         await log(1, "60", "12")     # more curl reps at the same weight
         await page.locator("[data-act=finishW]").first.click(); await page.wait_for_timeout(900)
         sess = await page.evaluate("async () => (await RWDB.all('sessions')).map(x => x[1]).find(s => s.id !== 'old')")
+        assert "New record on Barbell bench press and 1 more." in await page.evaluate("() => window.__said"), await page.evaluate("() => window.__said")
         texts = {r["exId"]: r["text"] for r in sess["prs"]}
         assert texts.get("barbell-bench-press", "").startswith("Heaviest yet: 140 lb × 5 (previous best 135 lb)"), texts
         assert texts.get("barbell-curl", "").startswith("Most reps at this weight: 60 lb × 12 (previously 10)"), texts
         shown = await page.locator("#sheet").inner_text() if await page.locator("#sheet").count() else await page.locator("main").inner_text()
         assert "Heaviest yet" in shown and "Most reps at this weight" in shown, shown[:500]
+        # Milestones on Progress, and sharing one record carries only the exercise and numbers.
+        await page.evaluate("() => document.getElementById('sheet')?.remove()")
+        await page.goto(BASE + "/#progress"); await page.wait_for_timeout(400)
+        card = await page.locator("section[aria-labelledby=msHd]").inner_text()
+        assert "Active in 2 of the last 8 weeks" in card and "Rest days never count against you" in card and "This week: 1 workout," in card, card
+        assert "Heaviest yet: 140 lb × 5" in card and "2 records this month" in card, card
+        await page.locator("[data-act=shareRecord]").first.click(); await page.wait_for_timeout(300)
+        shared = await page.locator("#sheet textarea, #sheet [contenteditable], #sheet").first.inner_text()
+        val = await page.evaluate("() => document.querySelector('#sheet textarea')?.value || document.querySelector('#sheet').innerText")
+        assert "New record — " in val and "Logged with BeyondRep." in val and "lb" in val, val
+        assert all(w not in val.lower() for w in ["weight 2", "body", "note", "photo"]), val
+        await page.evaluate("() => document.getElementById('sheet')?.remove()")
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best")
+    print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best; Progress shows recovery-friendly milestones; sharing a record includes only exercise and numbers; opt-in spoken recognition after saving")
 asyncio.run(main())
