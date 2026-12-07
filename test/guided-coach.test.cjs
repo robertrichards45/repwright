@@ -429,3 +429,16 @@ test("later and lasting workout requests never become current-workout mutations"
   assert.equal(RWGuided.workoutChangeScope("Today I have dumbbells"),"current");
   assert.equal(RWGuided.parse("Today I have dumbbells").type,"workout_equipment");
 });
+
+test("local plan intake recognizes only an explicit new workout plan and returns structured fields",()=>{
+  assert.deepEqual(RWGuided.parseNewPlanIntent("Coach, will you change my plan?"),null);
+  assert.equal(RWGuided.parseNewPlanIntent("Create a nutrition plan for weight loss"),null);
+  assert.deepEqual(RWGuided.parseNewPlanIntent("Build me a new workout plan for endurance, 4 days per week, 40 minutes"),{goal:"conditioning",days:4,minutes:40});
+  assert.deepEqual(RWGuided.parseNewPlanIntent("Create a workout plan for strength"),{goal:"strength",days:null,minutes:null});
+});
+
+test("saved program reschedule requires explicit lasting scope and weekdays",()=>{
+  assert.deepEqual(RWGuided.parseSavedPlanMove("Move my Monday workout to Friday in my saved plan"),{from:1,to:5});
+  assert.equal(RWGuided.parseSavedPlanMove("Move my Monday workout to Friday"),null);
+  assert.equal(RWGuided.parseSavedPlanMove("Move my Monday workout to Friday next week only"),null);
+});

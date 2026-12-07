@@ -16,6 +16,24 @@
       scope==="program"?"That’s a saved program change. Open More → Program & routines to review it. This workout and your program are unchanged.":
       "That’s for a later workout. Review the scheduled session in Plan rather than changing today’s workout. Nothing changed.";
   }
+  function parseNewPlanIntent(input) {
+    if(typeof input!=="string"||input.length>500)return null;
+    const text=input.toLowerCase().trim().replaceAll("’","'");
+    if(!/^(?:(?:hey|ok|okay) coach[,.:]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:build|create|draft|make|design)(?: me)? (?:a |an |my )?(?:new )?(?:workout|training|fitness|exercise) (?:plan|program|routine)\b/.test(text))return null;
+    const days=/\b(\d{1,2}) (?:days?|sessions?|workouts?) (?:a|per|each) week\b/.exec(text);
+    const minutes=/\b(\d{1,3})[- ]minutes?\b/.exec(text);
+    const goal=/\bfor (?:improving |building )?(general fitness|strength|muscle gain|hypertrophy|conditioning|endurance|weight loss)\b/.exec(text);
+    const goals={"general fitness":"general",strength:"strength","muscle gain":"muscle",hypertrophy:"muscle",conditioning:"conditioning",endurance:"conditioning","weight loss":"fatloss"};
+    return {days:days?Number(days[1]):null,minutes:minutes?Number(minutes[1]):null,goal:goal?goals[goal[1]]:null};
+  }
+  function parseSavedPlanMove(input) {
+    if(typeof input!=="string"||input.length>240)return null;
+    const text=input.toLowerCase().trim().replace(/[.!?]+$/,"");
+    const match=/^(?:(?:hey|ok|okay) coach[,.:]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:move|reschedule) (?:my |the )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday) (?:workout|session) to (sunday|monday|tuesday|wednesday|thursday|friday|saturday) (?:in (?:my|the) saved (?:plan|program)|from now on)$/.exec(text);
+    if(!match)return null;
+    const days=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
+    return {from:days.indexOf(match[1]),to:days.indexOf(match[2])};
+  }
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     const scope=workoutChangeScope(text);
@@ -231,7 +249,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
