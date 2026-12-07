@@ -32,6 +32,12 @@
       note:'This example applies to LAPD applicants. Ask your own agency for its current protocol and thresholds.'}
   ].map(row=>Object.freeze({...row,...(row.update?{update:Object.freeze(row.update)}:{})}));
   const entries=Object.freeze(rows);
+  // Direct reading links, not scoring snapshots or aliases for the cached reference checks.
+  const marineDocs=Object.freeze([
+    {label:"Marine Corps order: PFT chapter (MCO 6100.13A)",url:"https://www.marines.mil/Portals/1/Publications/MCO%206100.13A%20W%20ADMIN%20CH-5%20%28SECURED%29.pdf?ver=_Cd9D-v4wfAiMrAXq3Y-Mw%3D%3D#page=25"},
+    {label:"PFT applicability notice (MARADMIN 613/25)",url:"https://www.marines.mil/News/Messages/Messages-Display/Article/4363582/advance-notification-of-changes-to-the-marine-corps-physical-fitness-test-and-b/"},
+    {label:"Marine Corps Human Performance Branch notices",url:"https://www.fitness.marines.mil/"}
+  ].map(item=>Object.freeze(item)));
   const anchors=Object.freeze(Object.fromEntries(rows.map(({id,url})=>[id,url])));
   // A listed supporting document is a separate reference, never a substitute for the landing page.
   const referenceAnchors=Object.freeze({...anchors,...Object.fromEntries(rows.filter(r=>r.update).map(r=>[r.id+'-update',r.update.url]))});
@@ -50,7 +56,7 @@
     const tokens=value=>value.toLowerCase().match(/[a-z0-9]+/g)||[];
     const find=tokens(raw.slice(0,120));
     return entries.filter(e=>{
-      const fields=tokens([e.title,e.group,e.note,e.update?.label,aliases[e.id]].join(' '));
+      const fields=tokens([e.title,e.group,e.note,e.update?.label,aliases[e.id],...(e.id==='usmc'?marineDocs.map(doc=>doc.label):[])].join(' '));
       return find.every(word=>fields.some(field=>field.startsWith(word)));
     });
   }
@@ -103,6 +109,6 @@
       event('1.5-mile run','s','at-most',range.run,'Enter whole seconds (for example, 12:24 is 744 seconds). Use the course and protocol confirmed for your test.')
     ]};
   }
-  const api=Object.freeze({checkedOn,entries,anchors,referenceAnchors,searchEntries,templateCurrent,marineGeneralPracticeDraft,coastGuardRecruitingTemplate,fbiApplicantPracticeTemplate});
+  const api=Object.freeze({checkedOn,entries,anchors,referenceAnchors,searchEntries,marineDocs,templateCurrent,marineGeneralPracticeDraft,coastGuardRecruitingTemplate,fbiApplicantPracticeTemplate});
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWFitnessSources=api;
 })(typeof window==='undefined'?globalThis:window);

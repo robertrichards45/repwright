@@ -1,5 +1,6 @@
 """Offline custom test rules, versioned result history and safe storage."""
 import asyncio,os,json
+import re
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
@@ -31,7 +32,8 @@ async def main():
         source_list=g.locator('details[aria-label="Official fitness test references"]')
         await source_list.locator("summary").click()
         await expect(source_list).to_contain_text("does not import their scoring tables")
-        await expect(source_list.get_by_role("link")).to_have_count(11)
+        await expect(source_list.get_by_role("link")).to_have_count(14)
+        await expect(source_list.locator("[data-ft-source]").get_by_role("link")).to_have_count(11)
         await expect(source_list.get_by_role("link",name="Army Fitness Test",exact=True)).to_have_attribute("href","https://www.army.mil/aft/")
         for item in await source_list.get_by_role("link").all():
             assert await item.get_attribute("rel")=="noopener noreferrer"
@@ -44,10 +46,10 @@ async def main():
         await search.fill("no matching agency")
         await expect(matching).to_contain_text("No references match")
         await expect(search).to_be_focused()
-        await expect(source_list.get_by_role("link")).to_have_count(0)
+        await expect(source_list.locator("[data-ft-source]").get_by_role("link")).to_have_count(0)
         await search.fill("")
         await expect(matching).to_have_text("8 agency references")
-        await expect(source_list.get_by_role("link")).to_have_count(11)
+        await expect(source_list.locator("[data-ft-source]").get_by_role("link")).to_have_count(11)
         assert await page.evaluate("()=>RWDB.get('kv','fitnessTests')") is None
         check=source_list.get_by_role("button",name="Check Marine Corps PFT / CFT reference")
         await check.click()
@@ -78,6 +80,11 @@ async def main():
         await page.reload()
         await source_list.locator("summary").click()
         marine=source_list.get_by_role("region",name="Marine Corps PFT practice starter")
+        order=marine.get_by_role("link",name="Marine Corps order: PFT chapter (MCO 6100.13A)")
+        await expect(order).to_have_attribute("href",re.compile(r"^https://www\.marines\.mil/Portals/.*#page=25$"))
+        await expect(marine.get_by_role("link",name="PFT applicability notice (MARADMIN 613/25)")).to_be_visible()
+        await expect(marine.get_by_role("link",name="Marine Corps Human Performance Branch notices")).to_be_visible()
+
         await marine.get_by_role("button",name="Start pull-up practice draft").click()
         await expect(g.get_by_role("status")).to_contain_text("No official score")
         await expect(g.locator("#ftName")).to_have_value("Marine Corps PFT practice (pull-ups)")

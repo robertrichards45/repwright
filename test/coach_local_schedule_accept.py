@@ -42,10 +42,17 @@ async def main():
             await ctx.set_offline(on)
             await page.wait_for_timeout(350)
         await offline(True)
+        shortcuts=page.get_by_label("On-device Coach shortcuts",exact=True)
+        await shortcuts.get_by_text("Coach shortcuts that work offline",exact=True).click()
+        await shortcuts.get_by_role("button",name="Today’s workout log",exact=True).click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("You haven’t logged a workout today on this device.")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("On-device answer")
+        assert sent==[]
         await ask("What's today's workout?", "There isn’t an active program on this device")
         await ask("How many workouts did I log today?", "0 workouts logged today")
         await ask("What workouts did I log today?", "You haven’t logged a workout today on this device.")
         await ask("What was my last logged workout?", "There are no logged workouts on this device.")
+        await ask("How many food entries did I log today?", "You haven’t logged any food today on this device.")
         await ask("Are my workout reminders on?", "Workout reminders are off on this device")
         await page.evaluate("""async()=>{
           const settings=RWWorkoutReminders.normalize({...RWWorkoutReminders.defaults,enabled:true,
@@ -183,6 +190,22 @@ async def main():
         await ask("Show my last logged workout", "Last logged workout on this device: Coaching test workout 4 on Monday, Dec 7, 2026.")
 
         assert await page.evaluate("()=>RWDB.all('sessions')")==before
+        await offline(False)
+        await page.evaluate("""async()=>{
+          await RWDB.put("meals","2026-12-07",[
+            {id:"a",name:"Synthetic breakfast",src:"manual",protein:24},
+            {id:"b",name:"Synthetic lunch",src:"photo estimate (reviewed)",protein:16.5},
+            {id:"c",name:"Unspecified nutrient",src:"import",protein:0}
+          ]);
+          await RWDB.put("meals","2026-12-06",[{id:"prior",name:"Prior day",src:"manual",protein:90}]);
+        }""")
+        await page.reload()
+        constMeals=await page.evaluate("()=>RWDB.all('meals')")
+        await offline(True)
+        await ask("How much protein did I log today?", "Recorded protein today: 40.5 g from 2 of 3 saved food entries.")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("1 entry has no confirmed protein amount. 1 food entry is an estimate.")
+        await ask("How many food entries have I logged today?", "You have 3 food entries logged today on this device.")
+        assert await page.evaluate("()=>RWDB.all('meals')")==constMeals
         assert len(sent)==2 and all(req["task"]=="coach" for req in sent) and not errors
         await browser.close()
     print("PASS Chromium: exact local machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")

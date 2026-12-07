@@ -5042,6 +5042,15 @@ VIEWS.coach = () => {
     <div class="fp-row"><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
   </section>
   ${CHAT.length ? "" : `<div class="fp-section-hd"><h3>Quick coaching</h3></div><div class="fp-quick">${quick.map(([i, t, q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b><span>${esc(q)}</span></button>`).join("")}</div>`}
+  <details class="fp-card stack" aria-label="On-device Coach shortcuts">
+    <summary>Coach shortcuts that work offline</summary>
+    <p class="small mute">These answers come from this device. They don’t need an AI call or change your records.</p>
+    <div class="row wrap">
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="Which workouts did I log today?">Today’s workout log</button>
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="What was my last logged workout?">Last logged workout</button>
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="Workout reminder status">Workout reminders</button>
+    </div>
+  </details>
   <div class="fp-section-hd"><h3>Plan with ${cname}</h3></div>
   <div class="fp-chips"><a href="#build">Build a program with Coach</a><a href="#build/manual">Build my own</a><a href="#review">Weekly review</a></div>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}</div>`).join("")}</div>
@@ -5367,6 +5376,27 @@ function coachLocalMachineDistance(question) {
   if (!m.start) return `${e.name}: last machine reading ${m.final}. The distance covered is unknown without a starting reading.`;
   return `${e.name}: last machine reading ${m.final}. The readings don’t support a reliable distance covered.`;
 }
+// Read back recorded entries, not nutrition targets, recommendations or complete-day totals.
+function coachLocalFoodLog(question){
+  if(question.length>100)return null;
+  const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
+  const protein=/^(?:how much protein (?:did i log|have i logged) today|show my logged protein today)$/.test(q);
+  const count=/^(?:how many food entries (?:did i log|have i logged) today|show my food log count today)$/.test(q);
+  if(!protein&&!count)return null;
+  let facts;
+  try{facts=window.RWNutritionReview?.dayFacts(FOOD[ymd()]||[]);}catch{}
+  if(!facts)return "I couldn’t read the saved food log. Open Nutrition to review its entries.";
+  if(!facts.entries)return "You haven’t logged any food today on this device.";
+  const entries=facts.entries+(facts.entries===1?" food entry":" food entries");
+  if(count)return `You have ${entries} logged today on this device.`;
+  const recorded=facts.entries-facts.unknown.protein;
+  if(!recorded||!Number.isFinite(facts.totals.protein))return `You have ${entries} logged today, but no reliable protein amount is recorded.`;
+  const amount=facts.totals.protein.toLocaleString(undefined,{maximumFractionDigits:1});
+  const missing=facts.unknown.protein, estimated=facts.estimated;
+  return `Recorded protein today: ${amount} g from ${recorded} of ${facts.entries} saved food entries.`+
+    (missing?` ${missing} ${missing===1?"entry has":"entries have"} no confirmed protein amount.`:"")+
+    (estimated?` ${estimated} ${estimated===1?"food entry is an estimate":"food entries are estimates"}.`:"");
+}
 async function askCloudCoach(q) {
   const initial = CHAT, expected = JSON.stringify(initial);
   let pending = null, restoreDraft = false;
@@ -5415,7 +5445,7 @@ async function askCloudCoach(q) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
-    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q);
+    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q);
     if(onDevice!==null){
       coachBusy=true;
       try {
