@@ -1,0 +1,97 @@
+/* Local prescription import. No historical sessions, automatic activation or inference. */
+(function(root){
+  'use strict';
+  const header=['weeks','day','workout','exercise','sets','reps or time','rest seconds','load','notes'];
+  const days=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+  const maxBytes=64000, maxRows=240;
+  const fail=(line,why)=>{throw Error(line?'Row '+line+': '+why:why);};
+  function columns(line,separator,index){
+    const cells=[];let value='',state='start';
+    for(let i=0;i<line.length;i++){
+      const c=line[i];
+      if(state==='quoted'){
+        if(c==='"' && line[i+1]==='"'){value+='"';i++;}
+        else if(c==='"')state='closed';
+        else value+=c;
+      }else if(c===separator){cells.push(value.trim());value='';state='start';}
+      else if(c==='"'&&state==='start')state='quoted';
+      else if(state==='closed'||c==='"')fail(index,'quotes must wrap a complete cell, on one row.');
+      else{value+=c;state='plain';}
+    }
+    if(state==='quoted')fail(index,'a quoted cell is not closed.');
+    cells.push(value.trim());return cells;
+  }
+  function parse(raw,resolve){
+    if(typeof raw!=='string'||new TextEncoder().encode(raw).length>maxBytes)fail(0,'Paste up to 64 KB of plan text.');
+    if(typeof resolve!=='function')fail(0,'The exercise list is unavailable.');
+    const lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/),first=lines.findIndex(line=>line.trim());
+    if(first<0)fail(0,'Paste a plan with the template headings and at least one exercise.');
+    const sep=lines[first].includes('\t')?'\t':',';
+    const keys=columns(lines[first],sep,first+1);
+    if(keys.length!==header.length||keys.some((key,i)=>key.toLowerCase()!==header[i])){
+      fail(first+1,'use the plan template headings. History exports do not belong here.');
+    }
+    const phases=new Map(), normalized=[], seen=new Set();
+    for(let i=first+1;i<lines.length;i++){
+      if(!lines[i].trim())continue;
+      if(normalized.length>=maxRows)fail(i+1,'a plan can have at most '+maxRows+' rows.');
+      const col=columns(lines[i],sep,i+1);
+      if(col.length!==header.length)fail(i+1,'include all nine columns. Leave Load and Notes blank if not specified.');
+      const [range,weekday,name,exercise,setsValue,reps,restValue,load,note]=col, day=days.indexOf(weekday.toLowerCase());
+      const m=/^(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?$/.exec(range);
+      const from=m?Number(m[1]):0,to=m?Number(m[2]||m[1]):0;
+      if(from<1||to<from||to>12)fail(i+1,'Weeks must be between 1 and 12, for example 1-3.');
+      if(day<0)fail(i+1,'use the full weekday name.');
+      if(!name||name.length>80||!exercise||exercise.length>120)fail(i+1,'enter a workout and exercise name.');
+      if(load.length>80||note.length>240)fail(i+1,'limit Load to 80 characters and Notes to 240 characters.');
+      if(!/^\d{1,2}$/.test(setsValue)||Number(setsValue)<1||Number(setsValue)>12)fail(i+1,'Sets must be a whole number from 1 to 12.');
+      if(!/^\d{1,3}$/.test(restValue)||Number(restValue)>600)fail(i+1,'enter Rest seconds from 0 to 600.');
+      const x=resolve(exercise);
+      if(!x||typeof x.id!=='string'||typeof x.name!=='string'||!['strength','cardio'].includes(x.kind))
+        fail(i+1,'use the exact name of a supported catalog strength or cardio exercise.');
+      const strength=/^(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?$/.exec(reps);
+      const timed=/^(\d{1,4})\s*(s|sec|secs|second|seconds|min|mins|minute|minutes)$/i.exec(reps);
+      const sets=Number(setsValue),rest=Number(restValue);
+      let target;
+      if(x.kind==='strength'){
+        const lo=Number(strength?.[1]),hi=Number(strength?.[2]||lo);
+        if(!strength||lo<1||hi<lo||hi>100)fail(i+1,'enter 1 to 100 reps or a range such as 8-10.');
+        target=lo===hi?String(lo):lo+'-'+hi;
+      }else{
+        const total=timed?Number(timed[1])*(/^m/i.test(timed[2])?60:1):0;
+        if(!total||total>3600||((rest===0&&sets!==1)||(total+rest)*sets>7200))fail(i+1,'for cardio use a duration up to 60 minutes and one steady block, or enter rest for intervals.');
+        target=total%60===0?(total/60)+' min':total+' s';
+      }
+      const phaseKey=from+'-'+to,key=phaseKey+'/'+day+'/'+x.id;
+      if(seen.has(key))fail(i+1,'this exercise appears twice on the same day. Combine the rows or use the editor for distinct entries.');
+      seen.add(key);
+      let phase=phases.get(phaseKey);
+      if(!phase){phase={from,to,days:new Map()};phases.set(phaseKey,phase);}
+      let d=phase.days.get(day);
+      if(!d){d={dow:day,name,items:[]};phase.days.set(day,d);}
+      if(d.name!==name)fail(i+1,'give every row on this workout day the same workout name.');
+      if(d.items.length>=24)fail(i+1,'a workout can have at most 24 exercise rows.');
+      const item={ex:x.name,exId:x.id,kind:x.kind,sets,reps:target,rest,load,note};
+      d.items.push(item);normalized.push(item);
+    }
+    if(!normalized.length)fail(0,'Enter at least one exercise row under the headings.');
+    let next=1;
+    const ordered=[...phases.values()].sort((a,b)=>a.from-b.from);
+    const blocks=ordered.map(p=>{
+      if(p.from!==next)fail(0,'Week ranges must start at 1 and cannot overlap or leave gaps.');
+      next=p.to+1;
+      return {name:p.from===p.to?'Week '+p.from:'Weeks '+p.from+'–'+p.to,
+        weeks:Array.from({length:p.to-p.from+1},(_,i)=>p.from+i),
+        days:[...p.days.values()].sort((a,b)=>(a.dow+6)%7-(b.dow+6)%7)};
+    });
+    return {weeksTotal:next-1,blocks,rowCount:normalized.length};
+  }
+  async function identity(draft,digest){
+    const hash=await digest(JSON.stringify([draft.weeksTotal,draft.blocks]));
+    if(typeof hash!=='string'||!/^[0-9a-f]{64}$/.test(hash))fail(0,'Couldn’t verify the imported draft.');
+    return 'pasted-plan-'+hash;
+  }
+  const example=header.join('\t')+'\n1-2\tMonday\tStrength\tBarbell bench press\t3\t8-10\t90\t75 lb\tKeep two reps in reserve\n1-2\tWednesday\tCardio\tIncline treadmill walk\t1\t20 min\t0\t\tEasy pace';
+  const api={header,parse,identity,example,maxBytes};
+  if(typeof module==='object'&&module.exports)module.exports=api;else root.RWPlanImport=api;
+})(typeof window==='undefined'?globalThis:window);
