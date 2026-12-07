@@ -4531,7 +4531,7 @@ VIEWS.coach = () => {
   ${CHAT.length ? "" : `<div class="fp-section-hd"><h3>Quick coaching</h3></div><div class="fp-quick">${quick.map(([i, t, q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b><span>${esc(q)}</span></button>`).join("")}</div>`}
   <div class="fp-section-hd"><h3>Plan with ${cname}</h3></div>
   <div class="fp-chips"><a href="#build">Build a program with Coach</a><a href="#build/manual">Build my own</a><a href="#review">Weekly review</a></div>
-  <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("")}</div>
+  <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}</div>`).join("")}</div>
   <p class="fp-foot">${cname} is an AI trainer (opt-in). AI replies use your messages, plan, avoidance rules, relevant saved Coach notes and up to ${COACH_RECENT_SESSION_LIMIT} recent workouts. They don’t attach separate food or body-measurement logs or photos. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form></div>`;
 };
@@ -4575,6 +4575,22 @@ function reviewCoachPlanMove(move){
     closeSheet();go("edit/"+key);
   };
 }
+function coachLocalRead(command,result) {
+  if (command.type === "get_current_workout") {
+    if (!result.ok) return "That workout is no longer active. Open Train to check your workout.";
+    const rest = result.restSeconds > 0 ? ` ${result.restSeconds} seconds remain on your rest timer.` : "";
+    if (ACTIVE?.interval || ACTIVE?.outdoorRun) return `You’re doing ${result.name}. Open Train for the live timer and interval status.${rest}`;
+    if (!result.exercise) return `You’re doing ${result.name}. There’s no unfinished set in this workout.${rest}`;
+    const set = result.set === "W" ? "warm-up set" : result.set === "D" ? "drop set" : `set ${result.set}`;
+    return `You’re doing ${result.name}. Next: ${result.exercise}, ${set}.${rest}`;
+  }
+  if (!result.ok) return "I couldn’t find a previous logged set for the next exercise.";
+  const details = [
+    result.r && `${result.r} reps`, result.w !== "" && result.w != null && result.u && `${result.w} ${result.u === "kg" ? "kg" : "lb"}`,
+    result.min && `${result.min} minutes`, result.hr && `average heart rate ${result.hr} BPM`
+  ].filter(Boolean).join(", ");
+  return `On ${result.date}, a logged set for ${result.name} was ${details}.`;
+}
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
@@ -4588,6 +4604,17 @@ async function ask(q) {
     if(move){reviewCoachPlanMove(move);return;}
     const draft=RWGuided.parseNewPlanIntent?.(q);
     if(draft){reviewCoachBuilder(draft);return;}
+    const command=RWGuided.parse(q);
+    if(ACTIVE && (command.type==="get_current_workout" || command.type==="get_exercise_history")){
+      coachBusy=true;
+      try {
+        const result = await dispatchGuidedAction(command);
+        CHAT.push({role:"user",content:q},{role:"assistant",content:coachLocalRead(command,result),local:true});
+        await RWDB.put("kv","chat",CHAT);
+      } catch(error) { warnSave(error); }
+      finally { coachBusy=false; render(); }
+      return;
+    }
   }
   coachBusy = true; CHAT.push({role:"user", content:q}); render();
   const box = document.createElement("div"); box.className = "msg a"; box.innerHTML = `<span class="spin"></span>`; $("#chat").appendChild(box);

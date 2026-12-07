@@ -1,0 +1,60 @@
+"""Active workout and history reads in typed Coach work offline without mutating records."""
+import asyncio
+import os
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True)
+        paid = []
+        async def route(r):
+            if not r.request.url.startswith(BASE + "/"):
+                return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            if r.request.url.endswith("/api/ai"):
+                paid.append(r.request.post_data_json)
+                return await r.fulfill(json={"text":"Fixture general answer."})
+            await r.continue_()
+        await ctx.route("**/*", route)
+        page = await ctx.new_page()
+        await page.goto(BASE+"/#today")
+        await page.get_by_role("button",name="Start blank workout",exact=True).click()
+        await page.get_by_role("button",name="Add exercise",exact=True).click()
+        await page.locator("#pickSafe").uncheck()
+        await page.locator("#pickQ").fill("Barbell bench press")
+        await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.evaluate("""async()=>{const t=Date.now()-2*86400000;
+          await RWDB.put('sessions','logged-example',{id:'logged-example',name:'Prior workout',start:t,end:t+60000,
+            source:'repwright',volumeLb:500,setCount:1,prs:[],exercises:[{uid:'p',exId:'barbell-bench-press',
+              name:'Barbell bench press',kind:'strength',sets:[{id:'p1',t:'n',w:'125',u:'lb',r:'4',done:true}]}]});}""")
+        await page.reload()
+        await page.goto(BASE+"/#coach")
+        field=page.locator("#coachIn")
+        await expect(field).to_be_visible()
+        prior=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
+        assert prior[0] and prior[1]
+        async def ask(words, answer):
+            await field.fill(words)
+            await page.get_by_role("button",name="Send",exact=True).click()
+            await expect(page.get_by_text(answer,exact=False)).to_be_visible()
+        await ctx.set_offline(True)
+        await ask("Where am I in my workout?", "Next: Barbell bench press")
+        await ask("What did I lift last time?", "4 reps, 125 lb")
+        assert await page.get_by_text("On-device answer",exact=True).count()==2
+        assert paid==[]
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==prior
+        await ctx.set_offline(False)
+        await page.goto(BASE+"/#settings")
+        await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
+        await page.goto(BASE+"/#coach")
+        await ask("How can I improve my bench technique without a spotter?", "Fixture general answer.")
+        assert len(paid)==1 and paid[0]["task"]=="coach"
+        await browser.close()
+    print("PASS Chromium: two typed Coach reads work offline, preserve history, and leave general chat on its existing route.")
+
+if __name__=="__main__":
+    asyncio.run(main())
