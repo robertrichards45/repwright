@@ -248,6 +248,7 @@ window.RWDB = (() => {
       });
     },
     del: (store, key) => tx(store, "readwrite", s => { s.delete(key); }),
+    keys: (store) => tx(store, "readonly", s => req(s.getAllKeys())),
     all: (store) => tx(store, "readonly", async s => { const keys = await req(s.getAllKeys()); const vals = await req(s.getAll()); return keys.map((k, i) => [k, vals[i]]); }),
     clear: (store) => tx(store, "readwrite", s => { s.clear(); }),
     wipe: async () => { for (const s of STORES) await tx(s, "readwrite", st => { st.clear(); }); }

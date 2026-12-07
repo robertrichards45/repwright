@@ -93,6 +93,8 @@ async def main():
         assert (await snapshot(p2))["sessions"]=={}
         await p2.locator("#restore").set_input_files(path)
         await expect(p2.get_by_role("dialog",name="Restore backup")).to_contain_text("Backup checksum matches.")
+        await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Workouts: 2 to add · 0 already here")
+        await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Meal log days: 1 to add · 0 already here")
         await p2.locator("#restorePreferences").check()
         await p2.locator("#restoreConfirm").click()
         await p2.wait_for_timeout(800)
@@ -104,6 +106,7 @@ async def main():
         # Restoring twice adds nothing (records with the same ID stay).
         await p2.goto(BASE + "/#settings"); await p2.wait_for_timeout(300)
         await p2.locator("#restore").set_input_files(path)
+        await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Workouts: 0 to add · 2 already here")
         await p2.locator("#restoreConfirm").click(); await p2.wait_for_timeout(600)
         assert len((await snapshot(p2))["sessions"]) == 2
 
