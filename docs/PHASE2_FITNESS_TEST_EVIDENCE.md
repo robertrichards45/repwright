@@ -17,3 +17,7 @@ BR2-09.05/.06/.08 partial. Deterministic next-question selection from supplied a
 ## Agency references inside the app (partial BR2-09.03)
 
 The existing Fitness Test Preparation screen now links to six military branches and an LAPD recruiting example, using the same fixed registry as the server's discovery foundation. The local directory is readable offline; opening an agency link requires internet and shares no stored results. Agency pages and policy updates were checked December 7, 2026. This is a source directory, not an official scoring integration: no official table is imported, scored, or labeled current for a specific person. Eligibility, effective dates, variant applicability and agency rule verification remain separate work.
+
+## Coast Guard recruiting practice draft (partial BR2-09.04)
+
+The agency recruiting page lists push-ups, forearm plank and a 1.5-mile run, with separate male/female recruiting categories. A user chooses the category supplied by their recruiter before loading an editable custom draft. There is no default, profile-based inference, automatic save, test administration, swimming assessment, duty-specific eligibility, or official qualification result. All three published numerical thresholds were checked on December 7, 2026, and the prefills are hidden after the review window expires. Older saved practices remain unchanged. Users must still confirm protocol and thresholds directly with their recruiter before saving.

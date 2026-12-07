@@ -53,3 +53,19 @@ test('browser directory and Node discovery use one fixed source list',()=>{
   assert.equal(entries.find(e=>e.id==='lapd').group,'Law enforcement example');
   assert.match(entries.find(e=>e.id==='coastguard').note,/recruiting/);
 });
+
+test('Coast Guard recruiting prefill uses the category-specific boundaries and expires',()=>{
+  const {coastGuardRecruitingTemplate:get,templateCurrent}=require('../public/fitness-source-directory');
+  for(const [category,limits] of [['male',[29,78,749]],['female',[15,69,905]]]){
+    const sample=get(category,'2026-12-07');
+    assert.deepEqual(sample.events.map(e=>e.minimum),limits);
+    assert.deepEqual(sample.events.map(e=>e.unit),['rep','s','s']);
+    assert.deepEqual(sample.events.map(e=>e.direction),['at-least','at-least','at-most']);
+    sample.events[0].minimum=0;
+    assert.equal(get(category,'2026-12-07').events[0].minimum,limits[0]);
+  }
+  assert.throws(()=>get('unknown','2026-12-07'),/scoring category/);
+  assert.throws(()=>get('male','2026-12-06'),/Recheck/);
+  assert.throws(()=>get('male','2027-03-08'),/Recheck/);
+  assert.equal(templateCurrent('2027-02-30'),false);
+});

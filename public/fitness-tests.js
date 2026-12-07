@@ -82,7 +82,7 @@
   const option=(value,label,selected)=>`<option value="${escape(value)}" ${selected===value?'selected':''}>${escape(label)}</option>`;
   const scoreText=s=>s.status==='incomplete'?'Incomplete results':s.status==='pass'?'Reported results meet these custom thresholds':'Reported results do not meet all custom thresholds';
   const resultValue=r=>r.value===null?'Unknown':r.unit==='bool'?(r.value===1?'Completed':'Not completed'):r.value+' '+r.unit;
-  function sourceDirectory(){
+  function sourceDirectory(asOf){
     const directory=root.RWFitnessSources;
     if(!directory)return '';
     const link=({url,label})=>`<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>`;
@@ -90,6 +90,8 @@
       <p class="small mute">These links open agency websites. BeyondRep does not import their scoring tables, verify your eligibility, or send your results to an agency. Check your test date, role, and event protocol before copying any rules into a custom test.</p>
       <p class="small mute">Links last reviewed ${escape(directory.checkedOn)}. An internet connection is required to open them.</p>
       ${[...new Set(directory.entries.map(e=>e.group))].map(group=>`<h3>${escape(group)}</h3><ul>${directory.entries.filter(e=>e.group===group).map(e=>`<li>${link({url:e.url,label:e.title})} <span class="small mute">${escape(e.note)}</span>${e.update?`<br>${link(e.update)}`:''}</li>`).join('')}</ul>`).join('')}
+      <div class="card stack"><h3>Coast Guard recruiting practice</h3><p class="small mute">Choose only the category your recruiter told you to use. These are editable custom-test drafts, not official results. Swimming and other recruiting requirements are not scored here.</p>
+      ${directory.templateCurrent(asOf)?`<div class="row wrap">${button('coastguard_male','Use male-category practice template')}${button('coastguard_female','Use female-category practice template')}</div>`:'<p class="small mute">Prefilled thresholds are unavailable until the source is reviewed again. You can still create a custom test.</p>'}</div>
       </details>`;
   }
   async function browserDigest(value){const b=await root.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(b)].map(v=>v.toString(16).padStart(2,'0')).join('');}
@@ -173,7 +175,7 @@
       }else if(active){
         html=`<h2>${escape(active.spec.label)}</h2><p class="small mute">Version ${escape(active.spec.version)} · custom, unverified by any agency. Record prior results, not a requirement to perform a maximal test now.</p><label class="f">Result date<input type="date" id="ftDate" max="${escape(today())}" value="${escape(resultDate)}"></label>${active.spec.events.map((e,i)=>`<div class="card stack"><b>${escape(e.label)}</b><p class="small mute">${escape(e.protocol)} · ${e.direction==='at-least'?'At least':'At most'} ${escape(e.minimum)} ${escape(e.unit)}</p><label class="f">Actual result (leave blank if unknown)${e.unit==='bool'?`<select data-ft-reading="${i}">${option('','Unknown',readings[e.id]??'')}${option('1','Completed',readings[e.id]??'')}${option('0','Not completed',readings[e.id]??'')}</select>`:`<input data-ft-reading="${i}" inputmode="decimal" value="${escape(readings[e.id]??'')}">`}</label></div>`).join('')}<label class="row"><input type="checkbox" id="ftProtocol" ${confirmed?'checked':''}> These results used this version's stated protocol, not an unrelated practice effort.</label><div class="row wrap">${button('preview','Review results',true)}${button('revise','New rules version')}${button('back','Back to tests')}</div>${preview?`<div class="card stack"><h3>${escape(scoreText(preview.score)+scoreDetail(preview.score))}</h3>${preview.score.events.map((r,i)=>`<div class="li"><span class="grow">${escape(active.spec.events[i].label)}</span><span>${escape(resultValue(r))} · ${escape(r.status)}${r.points===null?'':' · '+escape(r.points)+' points'}</span></div>`).join('')}${button('saveResult','Save reviewed result',true)}</div>`:''}<h3>Recorded results for this version</h3>${state.results.filter(r=>r.fingerprint===active.fingerprint).slice().reverse().map(r=>`<div class="li"><span class="grow">${escape(r.date)} · ${escape(scoreText(S.scoreCustomTest(active.spec,r.readings))+scoreDetail(S.scoreCustomTest(active.spec,r.readings)))}</span>${button('deleteResult_'+r.id,'Delete result')}</div>`).join('')||'<p class="small mute">No saved results.</p>'}${renderComparison()}`;
       }else{
-        html=`<h2>Custom tests</h2><p class="small mute">Create your own confirmed event thresholds for a military, police, fire or other fitness goal. No official standards are asserted. Supports manual event minimums, point tables and classifications.</p>${sourceDirectory()}${button('new','Create custom test',true)}${state.tests.slice().reverse().map((t,i)=>`<div class="li"><span class="grow"><b>${escape(t.spec.label)}</b><span class="small mute">${escape(t.spec.version)} · ${t.spec.events.length} events</span></span>${button('open_'+(state.tests.length-1-i),'Open')}</div>`).join('')}<div class="row wrap">${button('export','Export fitness tests')}<label class="btn">Import fitness tests<input type="file" id="ftImport" accept=".json,application/json" hidden></label></div><p class="small mute">Saved on this device, separate from workout history. Included in regular BeyondRep backups; you can also export just the fitness tests. No data is sent to Coach or an agency.</p><a class="btn" href="#build">Open regular program builder</a>`;
+        html=`<h2>Custom tests</h2><p class="small mute">Create your own confirmed event thresholds for a military, police, fire or other fitness goal. No official standards are asserted. Supports manual event minimums, point tables and classifications.</p>${sourceDirectory(today())}${button('new','Create custom test',true)}${state.tests.slice().reverse().map((t,i)=>`<div class="li"><span class="grow"><b>${escape(t.spec.label)}</b><span class="small mute">${escape(t.spec.version)} · ${t.spec.events.length} events</span></span>${button('open_'+(state.tests.length-1-i),'Open')}</div>`).join('')}<div class="row wrap">${button('export','Export fitness tests')}<label class="btn">Import fitness tests<input type="file" id="ftImport" accept=".json,application/json" hidden></label></div><p class="small mute">Saved on this device, separate from workout history. Included in regular BeyondRep backups; you can also export just the fitness tests. No data is sent to Coach or an agency.</p><a class="btn" href="#build">Open regular program builder</a>`;
       }
       host.innerHTML=`<section class="card stack" aria-label="Fitness test preparation"><h1>Fitness test preparation</h1>${status}${html}</section>`;
     }
@@ -204,6 +206,12 @@
       busy=true;error='';notice='';
       try{
         if(action==='new'){draft={label:'',mode:'pass-fail',passPoints:'',tierText:'',events:[newEvent()]};confirmRules=false;}
+        else if(action==='coastguard_male'||action==='coastguard_female'){
+          const template=root.RWFitnessSources.coastGuardRecruitingTemplate(action.slice('coastguard_'.length),today());
+          draft={...template,events:template.events.map(e=>({...newEvent(),...e,minimum:String(e.minimum)}))};
+          confirmRules=false;
+          notice='Practice draft only. Check the current recruiting source and confirm each threshold before saving.';
+        }
         else if(action==='cancel'){draft=null;confirmRules=false;}
         else if(action==='add'){draft.events.push(newEvent());confirmRules=false;}
         else if(action.startsWith('remove_')){draft.events.splice(Number(action.slice(7)),1);confirmRules=false;}

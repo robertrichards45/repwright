@@ -29,6 +29,19 @@
   ].map(row=>Object.freeze({...row,...(row.update?{update:Object.freeze(row.update)}:{})}));
   const entries=Object.freeze(rows);
   const anchors=Object.freeze(Object.fromEntries(rows.map(({id,url})=>[id,url])));
-  const api=Object.freeze({checkedOn,entries,anchors});
+  const templateExpires='2027-03-07';
+  const actualDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+  const templateCurrent=date=>actualDate(date)&&date>=checkedOn&&date<=templateExpires;
+  function coastGuardRecruitingTemplate(category,date){
+    if(!templateCurrent(date))throw Error('Recheck the Coast Guard source before using these prefilled thresholds.');
+    if(!['male','female'].includes(category))throw Error('Select the scoring category your recruiter specified.');
+    const male=category==='male';
+    return {label:`Coast Guard recruiting practice (${male?'male':'female'} category)`,mode:'pass-fail',sourceId:'coastguard',checkedOn,events:[
+      {label:'Push-ups',unit:'rep',direction:'at-least',minimum:male?29:15,protocol:`One-minute test using recruiter-confirmed form rules. Source reviewed ${checkedOn}: ${anchors.coastguard}.`},
+      {label:'Forearm plank',unit:'s',direction:'at-least',minimum:male?78:69,protocol:'Enter elapsed seconds for a timed forearm plank using recruiter-confirmed rules.'},
+      {label:'1.5-mile run',unit:'s',direction:'at-most',minimum:male?749:905,protocol:'Enter total seconds for 1.5 miles using the recruiter-confirmed course and rules.'}
+    ]};
+  }
+  const api=Object.freeze({checkedOn,entries,anchors,templateCurrent,coastGuardRecruitingTemplate});
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWFitnessSources=api;
 })(typeof window==='undefined'?globalThis:window);
