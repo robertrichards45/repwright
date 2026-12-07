@@ -55,6 +55,7 @@ jobs:
           python test/voice_persistence_accept.py
           python test/session_equipment_accept.py
           python test/gym_equipment_photo_accept.py
+          python test/named_gym_presets_accept.py
           python test/fitness_tests_accept.py
           python test/fitness_builder_handoff_accept.py
           python test/migration_accept.py

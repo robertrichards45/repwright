@@ -2484,7 +2484,7 @@ VIEWS.progress = () => {
   <div class="row"><a class="btn sm" href="#photos">Progress photos</a><a class="btn sm" href="#review">Program review</a>${S.settings.bodyOn ? '<a class="btn sm" href="#body">Body measurements</a>' : ""}</div>
   <div class="grid2"><a class="card qa2" href="#verdict">${ic("spark",26)}<b>Am I making progress?</b><span class="small mute">A direct verdict with the evidence</span></a><a class="card qa2" href="#checkin">${ic("progress",26)}<b>Weekly check-in</b><span class="small mute">Planned vs done, next steps</span></a></div>
   <div class="card"><div class="row between"><button class="btn sm" data-act="calNav" data-d="-1" aria-label="Previous month">‹</button><h3>${m.toLocaleDateString(undefined, {month:"long", year:"numeric"})}</h3><button class="btn sm" data-act="calNav" data-d="1" aria-label="Next month">›</button></div>
-  <div class="cal" role="grid">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === ymd() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
+  <div class="cal" role="group" aria-label="Workout calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === ymd() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
   <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Workouts per week, last 12 weeks</p><div id="consFig" class="barfig"></div></div>
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
   <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session (Epley estimate from your best working set — not a tested max)</p><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
@@ -3190,7 +3190,16 @@ async function coachMemoryAction(act, b) {
     view.querySelector("#memResetGo").onclick = async () => { S.coachMemory = []; S.guidedLoads = {}; S.voiceRepPreferences = {}; await saveState(); closeSheet(); render(); toast("Coach memory cleared"); };
   }
 }
-VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["profile","Fitness profile"],["plan","Program & routines"],["build","Build a program"],["review","Program review"],["photos","Private progress photos"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fitnesstests","Fitness test preparation"],["fuel","Nutrition"],["coach","Coach chat"],["coachmemory","What Coach knows about me"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["help","Help, status & report a problem"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
+// RW-26.02/.03: More is grouped by what people come to do, and every screen has an entry point.
+const MORE_GROUPS = [
+  ["Training", [["plan","Program & routines"],["build","Build a program"],["review","Program review"],["import","Starter plan"],["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
+  ["Coach", [["coach","Coach chat"],["coachmemory","What Coach knows about me"]]],
+  ["Body & nutrition", [["fuel","Nutrition"],["body","Body measurements"],["photos","Private progress photos"]]],
+  ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
+  ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["share","Share with a trainer"]]],
+  ["Help", [["help","Help, status & report a problem"],["about","What's in this release"]]],
+];
+VIEWS.more = () => `<div class="stack"><h1>More</h1>${MORE_GROUPS.map(([title, items]) => `<section class="stack" style="gap:6px" aria-labelledby="more-${slug(title)}"><h2 class="small mute" id="more-${slug(title)}" style="margin:0;text-transform:uppercase;letter-spacing:.06em;font-size:12px">${esc(title)}</h2><div class="card list">${items.map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(l)}</b></span>›</a>`).join("")}</div></section>`).join("")}
   <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
@@ -4582,6 +4591,64 @@ async function makeGymPhotoPreview(files){
   }
   return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error("Couldn’t prepare a preview.")),"image/jpeg",.82));
 }
+function mountNamedGyms(dialog,workout){
+  if(!window.RWNamedGyms)return;
+  const panel=$("#namedGymPanel",dialog);
+  if(!panel)return;
+  const available=Object.keys(RW.EQUIP), list=$("#namedGymChoice",panel), name=$("#namedGymName",panel), status=$("#namedGymStatus",panel);
+  const use=$("#namedGymUse",panel), save=$("#namedGymSave",panel), remove=$("#namedGymRemove",panel), confirm=$("#namedGymConfirm",panel);
+  let raw=null, gyms=[], busy=false, ready=false;
+  const active=()=>dialog.isConnected&&ACTIVE===workout&&route()==="train"&&!workout.interval&&!workout.outdoorRun;
+  const inputs=()=>$$("[data-confirmed-equip]",dialog);
+  const chosen=()=>gyms.find(x=>x.id===list.value);
+  const controls=()=>{
+    list.disabled=name.disabled=save.disabled=!ready||busy;
+    use.disabled=remove.disabled=!ready||busy||!chosen();
+    confirm.disabled=!ready||busy||!chosen();
+    save.textContent=chosen()?"Update selected gym":"Save new gym preset";
+  };
+  const draw=(id="")=>{
+    list.innerHTML='<option value="">New gym preset</option>'+gyms.map(x=>`<option value="${esc(x.id)}">${esc(x.label)}</option>`).join("");
+    list.value=id;name.value=chosen()?.label||"";confirm.hidden=true;controls();
+  };
+  async function load(){
+    try{
+      raw=(await RWDB.get("kv","gymProfiles"))??null;
+      if(!active())return;
+      gyms=RWNamedGyms.normalize(raw,available);ready=true;draw();
+    }catch{if(active())status.textContent="Saved gym presets couldn’t be read. Your workout choices are still available.";}
+  }
+  async function commit(action){
+    if(!active()||busy||!ready)return;
+    if(action==="remove"&&(confirm.hidden||!chosen()))return;
+    busy=true;controls();
+    try{
+      const before=JSON.stringify(raw),id=chosen()?.id||uid();
+      const next=action==="remove"?RWNamedGyms.remove(raw,id,available):RWNamedGyms.save(raw,{id,label:name.value,
+        equipment:inputs().filter(x=>x.checked).map(x=>x.dataset.confirmedEquip)},available);
+      if(!await RWDB.compareAndPutGymProfiles(before,next)){
+        if(active()){await load();status.textContent="Gym presets changed in another tab. Review and try again.";}return;
+      }
+      if(!active())return;
+      raw=gyms=next;
+      draw(action==="remove"?"":id);
+      status.textContent=action==="remove"?"Gym preset removed. Your workout selection is unchanged."
+        :"Gym preset saved on this device. Your workout is unchanged until you accept its preview.";
+    }catch(e){if(active())status.textContent=e.message||"Couldn’t save that gym preset.";}
+    finally{busy=false;if(active())controls();}
+  }
+  list.onchange=()=>{name.value=chosen()?.label||"";confirm.hidden=true;status.textContent="";controls();};
+  use.onclick=()=>{
+    if(!active()||busy||!ready||!chosen())return;
+    const gear=new Set(chosen().equipment);
+    for(const box of inputs())box.checked=gear.has(box.dataset.confirmedEquip);
+    status.textContent="Saved gear loaded into the unsaved workout checklist. Verify what’s available before previewing.";
+  };
+  save.onclick=()=>void commit("save");
+  remove.onclick=()=>{if(active()&&chosen()&&!busy){confirm.hidden=false;status.textContent="Confirm removal of the selected preset. Logged workouts won’t change.";}};
+  confirm.onclick=()=>void commit("remove");
+  controls();void load();
+}
 function equipmentTodaySheet(){
   const workout=ACTIVE;
   if(!workout||workout.interval||workout.outdoorRun)return;
@@ -4596,6 +4663,15 @@ function equipmentTodaySheet(){
     <button class="btn sm" id="gymEquipSend" disabled>Send photo for suggestions</button><p id="gymEquipResult" role="status" class="small mute"></p></details>`:"";
   const dialog=sheet(`<h3>Different gym today</h3><p class="small mute">Select only the equipment you’ve confirmed is available. Leave all unchecked for bodyweight only. Nothing changes until you accept the preview.</p>
     <div class="row wrap"><button class="btn sm" type="button" data-gym-preset="home">Start from usual equipment</button><button class="btn sm" type="button" data-gym-preset="travel">Start from travel equipment</button><button class="btn sm" type="button" data-gym-preset="clear">Clear selection</button></div><p id="gymPresetStatus" class="small mute" role="status"></p>
+    ${window.RWNamedGyms?`<details id="namedGymPanel" class="card stack"><summary>Saved gym presets</summary>
+      <p class="small mute">Presets stay on this device. Load a preset into the checklist, or check today’s equipment and give it a name. Nothing is applied to your workout automatically.</p>
+      <label class="f">Gym preset<select id="namedGymChoice" disabled><option value="">New gym preset</option></select></label>
+      <label class="f">Gym name<input id="namedGymName" maxlength="40" disabled placeholder="e.g. Work gym"></label>
+      <div class="row wrap"><button type="button" class="btn sm" id="namedGymUse" disabled>Load saved gear</button>
+        <button type="button" class="btn sm" id="namedGymSave" disabled>Save new gym preset</button>
+        <button type="button" class="btn sm" id="namedGymRemove" disabled>Remove selected preset</button>
+        <button type="button" class="btn sm" id="namedGymConfirm" hidden>Confirm remove preset</button></div>
+      <p id="namedGymStatus" role="status" class="small mute"></p></details>`:""}
     ${photo}
     <div class="checks">${Object.entries(RW.EQUIP).filter(([key])=>key!=="bw").map(([key,label])=>`<label><input type="checkbox" data-confirmed-equip="${esc(key)}" ${current.includes(key)?"checked":""}> ${esc(label)} <span class="small mute" data-photo-equip="${esc(key)}"></span></label>`).join("")}</div>
     <div class="row"><button class="btn pri" data-act="previewEquipmentToday">Preview for this workout</button>${workout.equipmentToday?`<button class="btn" data-act="previewClearEquipmentToday">Return to usual equipment</button>`:""}<button class="btn" data-act="close">Cancel</button></div>`);
@@ -4609,6 +4685,7 @@ function equipmentTodaySheet(){
       ?"Selection cleared. Preview to review a bodyweight-only workout."
       :"Equipment copied into this preview. Uncheck anything that isn’t available here. Nothing has been applied.";
   };
+  mountNamedGyms(dialog,workout);
   if(!canSuggest)return;
   const fileInput=$("#gymEquipPhoto",dialog),send=$("#gymEquipSend",dialog),out=$("#gymEquipResult",dialog);
   const clip=$("#gymEquipClip",dialog),clipPreview=$("#gymClipPreview",dialog),video=$("#gymClipVideo",dialog),frame=$("#gymClipFrame",dialog);

@@ -52,6 +52,10 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-15.03 (no invented records, prompt injection; cross-device waits on sync) | yes | yes | — | n/a | yes | [47] |
 | RW-15.04 (no unrelated data sent) | yes | yes | — | n/a | yes | [47] |
 | RW-37.02 (cross-user and prompt-injection tests) | yes | yes | — | n/a | yes | [47] |
+| RW-26.01 (VoiceOver labels, contrast, focus, touch targets, reduced motion, keyboard, text zoom) | yes | yes | — | n/a | yes | [48] |
+| RW-26.02 (More organised) | yes | yes | — | n/a | yes | [48] |
+| RW-26.03 (all features discoverable) | yes | yes | — | n/a | yes | [48] |
+| RW-26.04 (both themes) | yes | yes | — | n/a | yes | [48] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
