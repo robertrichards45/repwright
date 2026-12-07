@@ -4689,6 +4689,35 @@ function coachLocalMath(question) {
   const total = Math.round(unit === "kg" ? lb * KG : lb).toLocaleString();
   return `You’ve logged about ${total} ${unit} of weighted strength volume in this workout (weight × reps). Warm-up, timed and assisted sets aren’t included.`;
 }
+const coachGlossary = Object.freeze({
+  rpe:"RPE means rate of perceived exertion: how hard the effort felt. In strength training it’s often rated on a 1–10 scale.",
+  rir:"RIR means reps in reserve: how many more good-form reps you think you could have done when you ended the set.",
+  amrap:"AMRAP means as many reps or rounds as possible, depending on the workout. Keep the movement controlled and follow any time or rep limit.",
+  emom:"EMOM means every minute on the minute. Start the assigned work as the minute begins, then use any time left in that minute to rest.",
+  deload:"A deload is a planned period of easier training. It usually reduces load, volume, or both so you can recover before building back up.",
+  "working set":"A working set is one of the main sets that count toward the session’s training target, separate from warm-up sets.",
+  "warm-up set":"A warm-up set is a lighter practice set that prepares you for the working sets. BeyondRep excludes warm-up sets from strength volume and records.",
+  "progressive overload":"Progressive overload means gradually increasing the training challenge as you adapt. Weight is one option; reps or other planned variables can change too."
+});
+function coachLocalReference(question) {
+  if(question.length>100)return null;
+  const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
+  const definition=/^(?:(?:what is|what's|define|explain) (?:a |an )?(.+)|what does (.+) (?:mean|stand for))$/.exec(q);
+  if(definition){
+    const term=(definition[1]||definition[2]).replace(/^warm up set$/,"warm-up set");
+    if(Object.hasOwn(coachGlossary,term))return coachGlossary[term];
+  }
+  if(/^(?:rest timer status|how much rest is left|how much time is left (?:on|in) (?:my|the) rest timer|how long (?:is left|do i have) on (?:my|the) rest timer|what's left on (?:my|the) rest timer)$/.test(q)){
+    if(!ACTIVE)return "There isn’t an active workout. Start one in Train before using a rest timer.";
+    const left=Math.max(0,Math.ceil((restEnd-Date.now())/1000));
+    return left>0?`Rest timer: ${left} second${left===1?"":"s"} remaining.`:"No rest timer is running.";
+  }
+  if(/^(?:how long (?:has my|has the) workout been running|how long (?:since i started|have i been in) (?:my|this|the) workout|elapsed workout time)$/.test(q)){
+    if(!ACTIVE||!Number.isFinite(ACTIVE.start))return "There isn’t an active workout with an elapsed time to show.";
+    return `It’s been ${workoutDuration(Date.now()-ACTIVE.start)} since this workout started, including rest.`;
+  }
+  return null;
+}
 async function askCloudCoach(q) {
   const initial = CHAT, expected = JSON.stringify(initial);
   let pending = null, restoreDraft = false;
@@ -4736,11 +4765,11 @@ async function askCloudCoach(q) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
-    const math=coachLocalMath(q);
-    if(math!==null){
+    const onDevice=coachLocalMath(q)??coachLocalReference(q);
+    if(onDevice!==null){
       coachBusy=true;
       try {
-        CHAT.push({role:"user",content:q},{role:"assistant",content:math,local:true});
+        CHAT.push({role:"user",content:q},{role:"assistant",content:onDevice,local:true});
         await RWDB.put("kv","chat",CHAT);
       } catch(error) { warnSave(error); }
       finally {coachBusy=false;render();}
