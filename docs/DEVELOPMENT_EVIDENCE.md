@@ -130,3 +130,11 @@ A separately confirmed inventory can be previewed and applied to one active work
 ## Phase 2: Guided Coach one-workout equipment
 
 Explicit check-ins such as “Today I have dumbbells and a bench” preview grounded changes to the active workout. A place name never implies equipment, and one unrecognized item prevents partial application. Confirmation is required, and previews with several substitutions or an unmatched exercise are redirected to the full manual review. This uses the existing opt-in guided interface; speech recognition on an actual iPhone is still unverified.
+
+## Phase 2: optional gym photo equipment ideas
+
+One selected JPEG, PNG, or WebP can be sent only with active AI consent and an explicit Send photo action. No workout record, location, profile, or filename is included in the request. Provider output is treated as an untrusted list of known equipment IDs; suggestions never select equipment or write a workout. The athlete verifies and selects equipment before the existing same-workout review and confirmation. Manual selection remains available without AI. This does not identify people, use video, guarantee accurate recognition, or verify a live provider.
+
+## Phase 2: one still frame from a local gym clip
+
+An optional clip stays on this device and can be paused to select one frame. The user explicitly captures and sends the JPEG still; the video, its filename and audio are never sent. Seeking invalidates a selected frame until the user confirms the new position. Existing consent, allowlisted suggestions and manual equipment confirmation still apply. No automated room scan, video upload, or actual provider recognition is claimed.
