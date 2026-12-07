@@ -83,5 +83,5 @@ test("heart-rate source is shown wherever heart rate is shared", () => {
   const src = readFileSync(require.resolve("../public/app.js"), "utf8");
   assert.match(src, /set\.hrSource = "health"/);
   assert.match(src, /\(Apple Health\)" : " \(entered\)"/);
-  assert.match(src, /data-in === "hr"\) \{[^}]*delete z\.hrSource/);
+  assert.match(src, /dataset\.in === "hr"\) \{[^}]*delete z\.hrSource/);
 });
