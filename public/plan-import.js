@@ -2,6 +2,8 @@
 (function(root){
   'use strict';
   const header=['weeks','day','workout','exercise','sets','reps or time','rest seconds','load','notes'];
+  const phaseHeader=['warm-up minutes','cool-down minutes'];
+  const phasesApi=typeof module==='object'&&module.exports?require('./workout-phases.js'):root.RWWorkoutPhases;
   const days=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
   const maxBytes=64000, maxRows=240;
   const fail=(line,why)=>{throw Error(line?'Row '+line+': '+why:why);};
@@ -28,7 +30,10 @@
     if(first<0)fail(0,'Paste a plan with the template headings and at least one exercise.');
     const sep=lines[first].includes('\t')?'\t':',';
     const keys=columns(lines[first],sep,first+1);
-    if(keys.length!==header.length||keys.some((key,i)=>key.toLowerCase()!==header[i])){
+    const headings=keys.map(key=>key.toLowerCase());
+    const hasTargets=headings.length===header.length+phaseHeader.length;
+    const expected=hasTargets?[...header,...phaseHeader]:header;
+    if(headings.length!==expected.length||headings.some((key,i)=>key!==expected[i])){
       fail(first+1,'use the plan template headings. History exports do not belong here.');
     }
     const phases=new Map(), normalized=[], seen=new Set();
@@ -36,8 +41,14 @@
       if(!lines[i].trim())continue;
       if(normalized.length>=maxRows)fail(i+1,'a plan can have at most '+maxRows+' rows.');
       const col=columns(lines[i],sep,i+1);
-      if(col.length!==header.length)fail(i+1,'include all nine columns. Leave Load and Notes blank if not specified.');
-      const [range,weekday,name,exercise,setsValue,reps,restValue,load,note]=col, day=days.indexOf(weekday.toLowerCase());
+      if(col.length!==expected.length)fail(i+1,'include all '+expected.length+' columns. Leave optional cells blank if not specified.');
+      const [range,weekday,name,exercise,setsValue,reps,restValue,load,note,warmup,cooldown]=col, day=days.indexOf(weekday.toLowerCase());
+      let targets;
+      if(hasTargets){
+        if(!phasesApi?.readTargets)fail(i+1,'the phase target editor is unavailable.');
+        try{targets=phasesApi.readTargets({warmup,cooldown});}
+        catch(error){fail(i+1,error.message);}
+      }
       const m=/^(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?$/.exec(range);
       const from=m?Number(m[1]):0,to=m?Number(m[2]||m[1]):0;
       if(from<1||to<from||to>12)fail(i+1,'Weeks must be between 1 and 12, for example 1-3.');
@@ -69,6 +80,13 @@
       if(!phase){phase={from,to,days:new Map()};phases.set(phaseKey,phase);}
       let d=phase.days.get(day);
       if(!d){d={dow:day,name,items:[]};phase.days.set(day,d);}
+      if(targets){
+        const prior=d.phaseTargets;
+        if(prior&&['warmup','cooldown'].some(p=>prior[p]&&targets[p]&&prior[p]!==targets[p])){
+          fail(i+1,'each workout day can have only one warm-up and one cool-down target. Leave repeated cells blank or repeat the same value.');
+        }
+        d.phaseTargets={version:1,warmup:prior?.warmup||targets.warmup,cooldown:prior?.cooldown||targets.cooldown};
+      }
       if(d.name!==name)fail(i+1,'give every row on this workout day the same workout name.');
       if(d.items.length>=24)fail(i+1,'a workout can have at most 24 exercise rows.');
       const item={ex:x.name,exId:x.id,kind:x.kind,sets,reps:target,rest,load,note};
@@ -95,11 +113,14 @@
     ['1-2','Monday','Strength','Barbell bench press','3','8-10','90','75 lb','Keep two reps in reserve'],
     ['1-2','Wednesday','Cardio','Incline treadmill walk','1','20 min','0','','Easy pace'],
   ];
-  function template(format,includeExamples=false){
+  function template(format,includeExamples=false,includeTargets=false){
     const separator=format==='csv'?',':format==='tsv'?'\t':null;
     if(!separator)throw Error('Choose CSV or TSV.');
     const safe=value=>value.includes(separator)||value.includes('"')?'"'+value.replaceAll('"','""')+'"':value;
-    return [header,...(includeExamples===true?exampleRows:[])].map(row=>row.map(safe).join(separator)).join('\n')+'\n';
+    const withTargets=includeTargets===true;
+    const headings=withTargets?[...header,...phaseHeader]:header;
+    const rows=includeExamples!==true?[]:withTargets?exampleRows.map((row,i)=>[...row,i?'':'6',i?'4':'']):exampleRows;
+    return [headings,...rows].map(row=>row.map(safe).join(separator)).join('\n')+'\n';
   }
   const example=template('tsv',true);
   const api={header,parse,identity,template,example,maxBytes};

@@ -42,3 +42,25 @@ test('downloaded blank template and sample files use the importer’s supported 
  assert.equal(parse(P.template('tsv',true)).rowCount,2);
  assert.throws(()=>P.template('xlsx'),/CSV or TSV/);
 });
+
+test('optional timer targets belong to each scheduled day and never represent performed phases',async()=>{
+ const h=P.template('csv',false,true).trim();
+ assert.equal(h,H+',warm-up minutes,cool-down minutes');
+ const second='1-2,Monday,Upper,Incline treadmill walk,1,20 min,0,,';
+ const later='3,Monday,Cardio,Incline treadmill walk,1,20 min,0,,';
+ const a=parse([h,row+',6,',second+',,4',later+',,8'].join('\n'));
+ const b=parse([h,row+',,4',second+',6,',later+',,8'].join('\n'));
+ const digest=async s=>crypto.createHash('sha256').update(s).digest('hex');
+ assert.equal(await P.identity(a,digest),await P.identity(b,digest));
+ assert.deepEqual(a.blocks[0].days[0].phaseTargets,{version:1,warmup:6,cooldown:4});
+ assert.deepEqual(a.blocks[1].days[0].phaseTargets,{version:1,warmup:null,cooldown:8});
+ assert.equal(a.blocks[0].days[0].phases,undefined);
+ assert.deepEqual(a.blocks[0].days[0].items,parse([H,row,second].join('\n')).blocks[0].days[0].items);
+ assert.equal(await P.identity(parse([H,row].join('\n')),digest),await P.identity(parse([h,row+',,'].join('\n')),digest));
+ assert.equal(parse(P.template('tsv',true,true)).blocks[0].days[0].phaseTargets.warmup,6);
+ assert.throws(()=>parse([h,row+',6,4',second+',7,4'].join('\n')),/Row 3:.*only one warm-up/);
+ assert.throws(()=>parse([h,row+',6.5,'].join('\n')),/Row 2: Warm-up target must be a whole number/);
+ assert.throws(()=>parse([h,row+',,16'].join('\n')),/Row 2: Cool-down target must be a whole number/);
+ assert.throws(()=>parse([h,row+',6'].join('\n')),/include all 11 columns/);
+ assert.doesNotThrow(()=>parse([h,row+',6,4',second+',6,4'].join('\n')));
+});
