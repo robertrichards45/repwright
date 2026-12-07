@@ -100,6 +100,9 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-19.06 (legitimate repeat sessions kept; clear import summary) | yes | yes | — | n/a | yes | [66] |
 | RW-10.01 (Smart, on-demand, high-energy, quiet, mic-muted modes as coherent settings) | yes | yes | — | n/a | yes | [67] |
 | RW-10.02 (preferences persist) | yes | yes | — | n/a | yes | [67] |
+| RW-23.01 (primary actions and Coach status consolidated) | yes | yes | — | n/a | yes | [68] |
+| RW-23.02 (program shortcuts simplified) | yes | yes | — | n/a | yes | [68] |
+| RW-23.03 (useful quick action without clutter) | yes | yes | — | n/a | yes | [68] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

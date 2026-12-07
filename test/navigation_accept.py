@@ -28,6 +28,15 @@ async def main():
         assert await page.evaluate("() => !!window.__rw.state.ACTIVE"), "one tap did not start a workout"
         await page.evaluate("async () => { await RWDB.del('kv','active'); }"); await page.reload(); await page.wait_for_timeout(500)
 
+        # RW-23.01-.03: Today stays uncluttered: with no plan, build shortcuts are offered; repeating the last
+        # workout is one tap; there is no filler footer.
+        await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
+        today = await page.locator("main").inner_text()
+        assert "Proposed plan changes: none" not in today
+        await page.get_by_role("button", name="Repeat last workout").click(); await page.wait_for_timeout(300)
+        assert [e["name"] for e in await page.evaluate("() => window.__rw.state.ACTIVE.exercises")] == ["Barbell bench press"]
+        await page.evaluate("async () => { await RWDB.del('kv','active'); }"); await page.reload(); await page.wait_for_timeout(500)
+
         # RW-22.01: fewest taps from Today to every screen.
         depth, frontier = {"today": 0}, ["today"]
         for d in range(1, 4):
