@@ -1646,6 +1646,17 @@ function applyGuidedSetEdit(action, exercise, set) {
 async function dispatchGuidedAction(action) {
   const workout = ACTIVE, next = nextOpenSet(), set = next?.e.sets[next.si];
   if (!workout || !action || !Object.hasOwn(action,"type")) return {ok:false, reason:"changed"};
+  if(action.type==="preview_workout_equipment"||action.type==="workout_equipment"){
+    if(workout.interval||workout.outdoorRun||equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||
+      typeof action.target!=="string"||action.target!==JSON.stringify(workout)||
+      !Array.isArray(action.available)||action.available.length!==confirmedEquipment(action.available).length)
+      return {ok:false,message:"The workout changed. Ask again when it is ready."};
+    const proposal=proposeEquip([],"today",action.available);
+    if(proposal.rejected.length||proposal.diff.length>4)
+      return {ok:false,message:"This needs a longer review. In Train, open Adjust today, then Choose today’s equipment."};
+    if(action.type==="preview_workout_equipment")return {ok:true,message:proposal.diff.join(". ")+". This workout only. Confirm or cancel."};
+    return applyEquipmentToday({...proposal,expectedWorkout:action.target},true);
+  }
   if(action.type==="workout_phase_read"&&window.RWWorkoutPhases){
     return {ok:true,message:RWWorkoutPhases.coachStatus(workout,action.phase,action.mode,phaseCategory(workout),trainingProfile().limits||[])};
   }
@@ -4223,10 +4234,11 @@ function showProposal(P) {
   <div class="row"><button class="btn pri" data-act="propAccept">Accept</button>${P.equipmentToday?"":'<button class="btn" data-act="propEdit">Accept, then edit</button>'}<button class="btn ghost" data-act="close">Decline</button></div>`);
 }
 let equipmentTodayWrite=false;
-async function applyEquipmentToday(P){
+async function applyEquipmentToday(P,fromCoach=false){
   const workout=ACTIVE,expected=P.expectedWorkout;
+  const unable=message=>{toast(message);return {ok:false,message};};
   if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||JSON.stringify(workout)!==expected)
-    return toast("Workout changed. Open Adjust today again.");
+    return unable("Workout changed. Open Adjust today again.");
   const before=JSON.parse(expected), next=JSON.parse(expected);
   next.equipmentToday=P.equipmentToday;
   (next.adjustLog||=[]).push({at:Date.now(),title:P.title,diff:P.diff});
@@ -4238,9 +4250,10 @@ async function applyEquipmentToday(P){
   equipmentTodayWrite=true;
   try{
     if(!await RWDB.compareAndPutActive(expected,next)||ACTIVE!==workout||JSON.stringify(workout)!==expected){
-      closeSheet();return toast("Workout changed in another tab. Reopen it before applying equipment changes.");
+      if(!fromCoach)closeSheet();
+      return unable("Workout changed in another tab. Reopen it before applying equipment changes.");
     }
-    ACTIVE=next;closeSheet();render();
+    ACTIVE=next;if(!fromCoach)closeSheet();render();
     const applied=JSON.stringify(next);
     toast("Equipment applied to this workout only",async()=>{
       if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||ACTIVE!==next||JSON.stringify(next)!==applied)
@@ -4252,7 +4265,8 @@ async function applyEquipmentToday(P){
         ACTIVE=before;render();toast("Equipment adjustment undone.");
       }catch(error){warnSave(error);}finally{equipmentTodayWrite=false;}
     });
-  }catch(error){warnSave(error);}finally{equipmentTodayWrite=false;}
+    return {ok:true,message:"Equipment applied to this workout only. Your saved program and home equipment did not change."};
+  }catch(error){warnSave(error);return {ok:false,reason:"storage",message:"Could not save the equipment change."};}finally{equipmentTodayWrite=false;}
 }
 async function acceptProposal(thenEdit) {
   const P = window.__rwProposal; if (!P || !ACTIVE) return;

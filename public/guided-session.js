@@ -573,7 +573,7 @@ window.RWGuidedSession = (() => {
         const failure = result.reason === "storage" ? "I couldn’t save that. Try the command again."
           : "The workout or timer changed, or that action is unavailable.";
         if (!result.ok) return say(result.message || failure,true);
-        if (old.command.type === "workout_phase") return say(result.message,true);
+        if (["workout_phase","workout_equipment"].includes(old.command.type)) return say(result.message,true);
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
         if (old.command.type === "defer_exercise") return say(`Moved ${result.exercise} to the end.${result.next ? ` Next up: ${result.next}.` : ""}`,true);
         if (old.command.type === "undo_last_set") return say(`Unmarked your last set of ${result.exercise}.`,true);
@@ -666,6 +666,15 @@ window.RWGuidedSession = (() => {
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restEnd ? "You’re still resting. " + describe(n) : describe(n),true);
+      if(command.type==="workout_equipment_location")return reply("I won’t assume what this gym has. Say, for this workout I have dumbbells and a bench, or choose the equipment in Adjust today.");
+      if(command.type==="workout_equipment_unrecognized")return reply("I didn’t recognize every item. Name the available items again or choose them in Adjust today.");
+      if(command.type==="workout_equipment"){
+        const scope=session,target=workoutTarget(ACTIVE);
+        const result=await dispatchAction({...command,type:"preview_workout_equipment",target});
+        if(!available()||session!==scope||target!==workoutTarget(state().ACTIVE))return;
+        if(!result.ok)return reply(result.message||"I couldn’t review this workout’s equipment.");
+        return propose({kind:"action",command:{...command,target}},result.message);
+      }
       if (command.type === "workout_phase_invalid") return reply(command.mode === "start"
         ? "Choose a phase timer between one and fifteen whole minutes." : "Say how many minutes you actually completed, up to sixty.");
       if (command.type === "workout_phase_read") {

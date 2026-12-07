@@ -77,6 +77,26 @@ async def main():
         await expect(page.get_by_role("button", name="Adjust today")).to_be_visible()
         assert not (await state()).get("equipmentToday")
         assert await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)") == prefs
+        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideStart").click()
+        status = page.locator("#guidedStatus")
+        async def coach(words):
+            await page.get_by_role("button", name="Type check-in").click()
+            await page.locator("#guideInput").fill(words)
+            await page.locator("#guideForm").get_by_role("button", name="Send", exact=True).click()
+        await coach("I'm at a hotel gym today")
+        await expect(status).to_contain_text("won’t assume")
+        assert not (await state()).get("equipmentToday")
+        await coach("Today I have dumbbells and an unknown machine")
+        await expect(status).to_contain_text("didn’t recognize")
+        await coach("Today I have dumbbells and a bench")
+        await expect(status).to_contain_text("Confirm or cancel")
+        assert not (await state()).get("equipmentToday")
+        await page.get_by_role("button",name="Confirm",exact=True).click()
+        await expect(status).to_contain_text("Equipment applied to this workout only")
+        assert (await state())["equipmentToday"]["available"] == ["bn","db"]
+        assert await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)") == prefs
         assert not errors, errors
         await browser.close()
     print("PASS Chromium: confirmed session-only equipment, preview, stale write protection, undo and reload")

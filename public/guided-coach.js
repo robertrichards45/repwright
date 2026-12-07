@@ -16,6 +16,21 @@
     if (/^(?:mute (?:my |the )?(?:mic|microphone)|stop listening)$/.test(text)) return {type:"mute_coach_mic"};
     if (/^(?:go quiet|quiet mode|pause coaching)$/.test(text)) return {type:"pause_coach"};
     if (/^(?:resume coaching|coach again)$/.test(text)) return {type:"resume_coach"};
+    if (/^(?:i(?:'m| am) (?:(?:training|working out) )?(?:at|in) (?:a |the |my )?(?:different|commercial|hotel|travel|home) gym(?: today)?|different gym today)$/.test(text))
+      return {type:"workout_equipment_location"};
+    const equipment=/^(?:for (?:this workout|today) i (?:only )?have|today i (?:only )?have|i (?:only )?have for (?:this workout|today)) (.+)$/.exec(text);
+    if(equipment&&!/\b(?:minutes?|hours?|seconds?|mins?|time)\b/.test(equipment[1])){
+      const aliases={"dumbbell":"db","dumbbells":"db","bench":"bn","a bench":"bn","barbell":"bb","a barbell":"bb",
+        "rack":"rk","a rack":"rk","squat rack":"rk","a squat rack":"rk","kettlebells":"kb","resistance bands":"bd","bands":"bd",
+        "cable machine":"cb","a cable machine":"cb","treadmill":"tm","a treadmill":"tm","stationary bike":"bk","a stationary bike":"bk",
+        "elliptical":"el","an elliptical":"el","leg press":"lp","a leg press":"lp","smith machine":"sm","a smith machine":"sm","pull-up bar":"pb","a pull-up bar":"pb"};
+      if(/^(?:bodyweight only|no equipment)$/.test(equipment[1]))return {type:"workout_equipment",available:[]};
+      const terms=equipment[1].split(/\s*,\s*(?:and\s+)?|\s+and\s+/).filter(Boolean);
+      if(terms.length&&terms.length<=12&&terms.every(term=>Object.hasOwn(aliases,term)))
+        return {type:"workout_equipment",available:[...new Set(terms.map(term=>aliases[term]))].sort()};
+      if(terms.some(term=>Object.hasOwn(aliases,term))||/\b(?:equipment|machine|dumbbells?|bench|rack|station|plates)\b/.test(equipment[1]))
+        return {type:"workout_equipment_unrecognized"};
+    }
     const phaseMatch = /^(how do i|guide me through|status of|start|pause|resume|review|discard|skip|log) (?:(?:a|the|my) )?(warm[ -]?up|cool[ -]?down)(?: timer)?(?: (?:for|as) (\d+(?:\.\d+)?|[a-z]+) minutes?)?$/.exec(text);
     if (phaseMatch) {
       const [,verb,phaseName,value] = phaseMatch;
@@ -75,7 +90,7 @@
       }
     }
     // Time budget and equipment requests (RW-P48.01, P49.01) share session-adjust's parser.
-    const adjust = adjustApi()?.parseEquipment(input);
+    const adjust = adjustApi()?.parseEquipment(text.replace(/^today\s+/, ""));
     if (adjust) return adjust;
     const memory = memoryApi()?.parse(input);
     if (memory) return memory;
