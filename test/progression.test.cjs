@@ -120,3 +120,40 @@ test("different equipment, rep counts or adjusted workouts never masquerade as a
     assert.deepEqual(strengthTrend(rows,"row",TREND_NOW),{status:expected});
   }
 });
+
+const {strengthStallReview} = require("../public/progression");
+const stallNow=Date.parse("2026-03-05T12:00Z");
+const stallHistory=()=>Array.from({length:6},(_,i)=>{
+  const s=session(new Date(stallNow-(6+7*i)*864e5).toISOString(),7,40);
+  s.id="lift-"+i;return s;
+});
+test("a possible stall needs six comparable completed sessions over at least five weeks",()=>{
+ const logs=stallHistory();
+ const result=strengthStallReview(logs.slice().reverse(),"row",stallNow);
+ assert.equal(result.status,"review");assert.equal(result.weeks,5);
+ assert.equal(result.sessions[0].id,"lift-0");assert.equal(result.sessions[5].id,"lift-5");
+ assert.equal(strengthStallReview(logs.slice(0,5),"row",stallNow).status,"insufficient");
+ const short=logs.map((s,i)=>({...s,start:stallNow-(1+4*i)*864e5}));
+ assert.equal(strengthStallReview(short,"row",stallNow).status,"gaps");
+ const duplicate=structuredClone(logs);duplicate[1].start=duplicate[0].start-3600000;
+ assert.equal(strengthStallReview(duplicate,"row",stallNow).status,"same_day");
+ assert.equal(logs[0].exercises[0].sets[0].w,40);
+});
+test("separate change in effort, incomplete entries, equipment and actual volume from an Unchanged review",()=>{
+ for(const [change,status] of [
+  [s=>s.exercises[0].sets[0].w=42,"changed"],
+  [s=>s.exercises[0].sets[0].r=11,"changed"],
+  [s=>s.exercises[0].sets[0].rpe="","effort_unknown"],
+  [s=>s.exercises[0].sets[0].rpe=8,"effort_changed"],
+  [s=>s.exercises[0].sets[0].done=false,"incomplete"],
+  [s=>s.exercises[0].target={sets:99},"incomplete"],
+  [s=>s.equipmentToday={available:["db"]},"setup"],
+  [s=>s.exercises[0].feedback={effort:"pain"},"disrupted"],
+  [s=>s.readiness={applied:true,level:"ease"},"disrupted"]
+ ]){
+  const logs=stallHistory();change(logs[2]);
+  assert.equal(strengthStallReview(logs,"row",stallNow).status,status);
+ }
+ const logs=stallHistory();logs.push({completionOnly:true,programId:logs[0].programId,start:logs[4].start+864e5});
+ assert.equal(strengthStallReview(logs,"row",stallNow).status,"incomplete");
+});

@@ -41,10 +41,34 @@ async def main():
         await page.reload()
         await expect(trend).to_contain_text("Recent sessions didn't match")
         await expect(trend).not_to_contain_text("Matched reps at a higher load")
+        await page.evaluate("""async()=>{
+          for(let i=0;i<6;i++){
+            const id='trend-'+i,start=Date.parse('2026-12-02T12:00Z')-i*7*864e5;
+            await RWDB.put('sessions',id,{id,start,end:start+60000,name:'Comparable receipt',
+              exercises:[{exId:'Barbell bench press',kind:'strength',sets:[{done:true,t:'n',w:45,u:'lb',r:12,rpe:7}]}]});
+          }
+        }""")
+        await page.reload()
+        details=trend.get_by_text("Review possible stall: Barbell bench press",exact=True)
+        await details.click()
+        await expect(trend.get_by_text("Worth a closer look:",exact=False)).to_be_visible()
+        await expect(trend.get_by_text("Six sessions across 5 or more weeks",exact=False)).to_be_visible()
+        await trend.get_by_role("link",name="Dec 2",exact=False).click()
+        await expect(page.get_by_role("heading",name="Comparable receipt")).to_be_visible()
+        await page.goto(BASE+"/#verdict")
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('sessions','trend-3');
+          s.exercises[0].sets[0].rpe="";
+          await RWDB.put('sessions',s.id,s);
+        }""")
+        await page.reload()
+        await details.click()
+        await expect(trend).to_contain_text("some effort ratings are missing")
+        await expect(trend.get_by_text("Worth a closer look:",exact=False)).to_have_count(0)
         assert not errors, errors
         assert not writes, writes
         await b.close()
-    print("PASS Chromium: strength trends work offline and suppress unlike recorded setups")
+    print("PASS Chromium: strength trends and longer stall review work offline, with evidence links and missing-effort/setup guards")
 
 if __name__=="__main__":
     asyncio.run(main())
