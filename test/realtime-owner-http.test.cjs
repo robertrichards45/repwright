@@ -107,6 +107,9 @@ test('owner-only isolated HTTP benchmark blocks legacy live voice and persists t
   assert.equal(totals.dimensions.customer[0].id,'owner-voice-benchmark');
   assert.equal(totals.benchmarkBudget.limits.daily.observedMicros,126);
   assert.equal(totals.benchmarkBudget.limits.monthly.capMicros,2000000);
+  assert.deepEqual(totals.benchmarkBudget.campaign.admissions,{used:1,limit:12});
+  assert.equal(totals.benchmarkBudget.campaign.observedMicros,126);
+  assert.equal(totals.benchmarkBudget.campaign.capMicros,2000000);
   assert.equal(totals.budgetEnforced,false);
   assert.equal((await call('test-pause',spendToken)).status,200);
   assert.equal((await call('test-turn',spendToken)).status,429);

@@ -2,7 +2,7 @@
 const {createHash,timingSafeEqual}=require('node:crypto');
 const {RATE_DATE}=require('./realtime-cost');
 const {createGovernedVoiceTurn}=require('./governed-voice-turn');
-const {keysAt}=require('./ai-spend-guard');
+const {keysAt,budgetView,readStagingUsage}=require('./ai-spend-guard');
 const choices=Object.freeze({reference:'gpt-realtime-1.5',candidate:'gpt-realtime-2.1-mini'});
 const token=/^[A-Za-z0-9_-]{32,128}$/;
 const hash=x=>createHash('sha256').update(x).digest();
@@ -17,7 +17,7 @@ function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGo
      !/^[1-9]\d{0,6}$/.test(encoded)||cap>5000000)
     throw Error('Invalid isolated voice test configuration.');
   const expected=hash(secret);
-  const policy={globalDaily:cap,globalMonthly:cap,userDaily:cap,userMonthly:cap};
+  const policy={globalDaily:cap,globalMonthly:cap,userDaily:cap,userMonthly:cap,stagingLifetime:cap,stagingAdmissions:12};
   const scoped={
     reference:create({store,provider,policy,model:choices.reference,rateCardAccepted:true}),
     candidate:create({store,provider,policy,model:choices.candidate,rateCardAccepted:true})
@@ -62,13 +62,10 @@ function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGo
     return store.transact(async tx=>{
       const limits={};
       for(const b of keys){
-        const v=await tx.getBucket(b.key);
-        const held=v?.held??0,observed=v?.spent??0,committed=held+observed;
-        limits[b.cap==='globalDaily'?'daily':'monthly']={capMicros:cap,heldMicros:held,observedMicros:observed,
-          approaching:committed>=Math.ceil(cap*.8),atLimit:committed>=cap};
+        limits[b.cap==='globalDaily'?'daily':'monthly']=budgetView(await tx.getBucket(b.key),cap);
       }
       return {scope:'isolated-voice-benchmark',paused:pauseRequested||await tx.isPaused('owner-voice-benchmark'),
-        active:!!active,limits};
+        active:!!active,limits,campaign:await readStagingUsage(tx,policy)};
     });
   }
   return {authorized,sample,pause,budget};

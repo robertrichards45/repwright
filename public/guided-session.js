@@ -874,7 +874,9 @@ window.RWGuidedSession = (() => {
       if (session?.deferredPrompt?.type === "heartRate") delete session.deferredPrompt;
       session?.conversation?.refreshFeedback?.();
     }
-    return {open, stop, setMicMuted, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
+    // RW-10.01: a Coach mode change applies to a running session at once.
+    function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
+    return {open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
   }
   return {install};
 })();

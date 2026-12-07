@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),test=require('node:test');
-const {reserveVoice,settleVoice}=require('../ai-spend-guard');
+const {reserveVoice,settleVoice,readStagingUsage}=require('../ai-spend-guard');
 function fixture(){
  let queue=Promise.resolve(),state={buckets:{},operations:{},pause:null};
  const store={transact(fn){
@@ -120,4 +120,28 @@ test('15m through 6h synthetic active-turn simulations keep admission inside dai
    assert.equal(admitted+blocked,minutes*2);
    assert.ok(admitted>0&&blocked>0);
  }
+});
+
+test('isolated benchmark lifetime cap and admission count cannot reset at day/month boundaries',async()=>{
+ const {store}=fixture();
+ const policy={...base.policy,stagingLifetime:250000,stagingAdmissions:2};
+ const a={...base,policy};
+ assert.equal((await reserveVoice(store,a)).status,'admitted');
+ // Missing final usage remains held even after the monthly window changed.
+ assert.equal((await settleVoice(store,{...a,complete:false,receipts:[]})).status,'held');
+ const month=Date.parse('2027-02-01T00:00:00Z');
+ const later={...a,operation:'new-month',now:month,endsBy:month+50000};
+ assert.deepEqual(await reserveVoice(store,later),{status:'limit',scope:'stagingLifetime'});
+ let usage=await store.transact(tx=>readStagingUsage(tx,policy));
+ assert.equal(usage.heldMicros,200000);
+ assert.deepEqual(usage.admissions,{used:1,limit:2});
+ // Reconcile once, assigning the receipt to the new UTC month but charging campaign lifetime only once.
+ assert.equal((await settleVoice(store,{...a,complete:true,receipts:[{id:'confirmed',at:stamp+180000,micros:1000}]})).status,'settled');
+ assert.equal((await reserveVoice(store,later)).status,'admitted');
+ assert.equal((await settleVoice(store,{...later,complete:true,receipts:[]})).status,'settled');
+ assert.deepEqual(await reserveVoice(store,{...later,operation:'third'}),{status:'limit',scope:'stagingAdmissions'});
+ usage=await store.transact(tx=>readStagingUsage(tx,policy));
+ assert.deepEqual(usage.admissions,{used:2,limit:2});
+ assert.equal(usage.observedMicros,1000);
+ assert.equal(usage.heldMicros,0);
 });

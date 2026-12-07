@@ -38,7 +38,12 @@ const script=String.raw
         if(b.unavailable)add(result,'p','Benchmark budget status is unavailable.');
         else{
           add(result,'p',b.paused?'Benchmark paused.':'Benchmark configured. This cap does not include normal app traffic.');
-          for(const [period,w] of Object.entries(b.limits)){
+          const periods=Object.entries(b.limits);
+          if(b.campaign){
+            periods.push(['Overall benchmark',b.campaign]);
+            add(result,'p',b.campaign.admissions.used+' of '+b.campaign.admissions.limit+' benchmark attempts reserved.');
+          }
+          for(const [period,w] of periods){
             add(result,'p',period+' cap '+currency.format(w.capMicros/1e6)+' · '+currency.format(w.heldMicros/1e6)+' held · '+currency.format(w.observedMicros/1e6)+' observed'+(w.atLimit?' · limit reached':w.approaching?' · nearing limit':'')+'.');
           }
         }
