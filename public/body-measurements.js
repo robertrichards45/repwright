@@ -124,6 +124,27 @@
       <p class="small mute">Use whichever measurements help you track your own progress, or skip this one.</p>
       <div class="row wrap"><a class="btn sm" href="#body">Open measurements</a><button class="btn sm" data-act="skipBodyReminder">Skip this check-in</button></div></section>`;
   }
+  function parseQuickEntry(input){
+    if(typeof input!=='string'||input.length>160)throw Error('Enter up to two measurements for today.');
+    const text=input.trim().toLowerCase().replaceAll('’',"'")
+      .replace(/^(?:(?:hey|ok|okay) coach[,!:]?\s+)?(?:today[,!:]?\s+)?/,'')
+      .replace(/\btoday\b[,]?/g,' ').replace(/[.!?]+$/,'').replace(/\s+/g,' ').trim();
+    const parts=text.split(/\s*,\s*|\s+and\s+(?=(?:my )?(?:weight|body fat))/);
+    const entries={};
+    for(let bit of parts){
+      bit=bit.trim().replace(/^(?:i (?:checked|measured|weighed) (?:my )?)(?=(?:body fat|weight)\b)/,'')
+        .replace(/\s+and\s+it(?:'s| is| was)\s+/,' is ');
+      const weight=/^(?:(?:my )?weight(?: is| was|:)?|i weigh) (\d+(?:\.\d+)?) ?(pounds?|lbs?|kilograms?|kg)$/.exec(bit);
+      const fat=/^(?:my )?body\s+fat(?: is| was|:)? (\d+(?:\.\d+)?) ?(percent|%)$/.exec(bit);
+      const key=weight?'weight':fat?'bodyFatPct':null;
+      if(!key||own(entries,key))throw Error('Use a named measurement with its unit, e.g. “weight 210 pounds and body fat 24 percent”.');
+      const match=weight||fat, unit=fat?'%':/^k/.test(match[2])?'kg':'lb';
+      const n=normalize(key,match[1],unit,'unspecified');
+      entries[key]={value:n.original,unit:n.unit,method:n.method};
+    }
+    if(!Object.keys(entries).length)throw Error('No measurement was recognized.');
+    return entries;
+  }
   function readForm(doc) {
     const get=id=>doc.getElementById(id).value;
     const weight=get('bodyWeightUnit'),length=get('bodyLengthUnit'),entries={};
@@ -140,6 +161,6 @@
     for(const [id,value] of Object.entries(draft.values)) {const el=doc.getElementById(id); if(el) el.value=value;}
     const optional=doc.getElementById('bodyOptional'); if(optional)optional.open=draft.expanded;
   }
-  const api={fields,normalize,mergeDay,trend,mergeBackup,render,readForm,displayUnit,captureDraft,restoreDraft,reminderChange,reminderState,renderReminderSettings,renderReminderCard};
+  const api={fields,normalize,mergeDay,trend,mergeBackup,render,readForm,displayUnit,captureDraft,restoreDraft,reminderChange,reminderState,renderReminderSettings,renderReminderCard,parseQuickEntry};
   if(typeof module==='object'&&module.exports) module.exports=api; else root.RWBody=api;
 })(typeof window==='undefined'?globalThis:window);

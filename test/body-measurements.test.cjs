@@ -26,3 +26,14 @@ test('optional local check-in cadence accrues calendar days, not browser clock e
   assert.equal(B.reminderChange(skipped,'2026-12-20',fresh,{days:0}),null);
   assert.throws(()=>B.reminderChange(start,'2026-12-08',[],{skip:true}),/no measurement check-in/);
 });
+
+test('quick body entry requires named units, rejects guesses, and returns only reported readings',()=>{
+  const {parseQuickEntry:p}=require('../public/body-measurements');
+  assert.deepEqual(p("Hey Coach, I checked my weight today and it’s 210 pounds and my body fat is 24 percent."),{
+    weight:{value:210,unit:'lb',method:'unspecified'},bodyFatPct:{value:24,unit:'%',method:'unspecified'}
+  });
+  assert.deepEqual(p("weight 100.5 kg"),{weight:{value:100.5,unit:'kg',method:'unspecified'}});
+  assert.deepEqual(p("body fat 24.5%"),{bodyFatPct:{value:24.5,unit:'%',method:'unspecified'}});
+  for(const text of ["weight 210","body fat 24 kilograms","I want to get down to 210 pounds","weight 210 pounds yesterday","weight 210 lb and weight 200 lb","weight 210 lb and body fat 240 percent"])
+    assert.throws(()=>p(text),/measurement/);
+});

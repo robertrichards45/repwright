@@ -3147,6 +3147,57 @@ function mountBodyGuided() {
   });
   bodyGuidedController.mount(host);
 }
+let quickBodyReview=null, quickBodyListen=null, quickBodyAttempt=0, quickBodyTimeout;
+function renderQuickBodyEntry(){
+  const mic=window.RW_NATIVE?.guidedCoach&&!S.settings.coachMicMuted&&!ACTIVE;
+  const pending=quickBodyReview;
+  const review=pending?`<div class="stack"><p>Review for ${esc(pending.date)}:</p><ul>${Object.entries(pending.entries).map(([key,r])=>`<li>${esc(RWBody.fields[key][0])}: ${esc(r.value)} ${esc(r.unit)}</li>`).join("")}</ul>
+    <div class="row wrap"><button class="btn pri" data-act="saveQuickBody">Confirm measurements</button><button class="btn" data-act="cancelQuickBody">Cancel entry</button></div></div>`:
+    `<label class="f">Measurement entry<input id="quickBodyText" maxlength="160" autocomplete="off" placeholder="Weight 210 pounds and body fat 24 percent"></label><div class="row wrap"><button class="btn sm" data-act="reviewQuickBody">Review entry</button>${mic?`<button class="btn sm" data-act="listenQuickBody">${quickBodyListen?"Listening…":"Dictate one entry"}</button>`:''}</div>`;
+  return `<section class="card stack" aria-label="Quick body measurement entry"><h2>Quick measurement entry</h2><p class="small mute">Record today’s weight or body fat by naming it and saying or typing the unit. Review before saving.</p>${review}</section>`;
+}
+function stopQuickBodyListening(){
+  if(!quickBodyListen)return;
+  quickBodyListen=null;clearTimeout(quickBodyTimeout);native({type:"guidedStop"});
+}
+function reviewQuickBody(text){
+  if(route()!=="body"||!S.settings.bodyOn||bodySavePending)return;
+  try{
+    const entries=RWBody.parseQuickEntry(text),date=ymd(),expected=JSON.stringify(S.body);
+    quickBodyReview={date,entries,expected};
+    render();
+  }catch(error){toast(error.message);}
+}
+function listenQuickBody(){
+  if(route()!=="body"||!S.settings.bodyOn||!window.RW_NATIVE?.guidedCoach||S.settings.coachMicMuted||ACTIVE||quickBodyListen||quickBodyReview||document.hidden)return;
+  const id=quickBodyListen="body-"+(++quickBodyAttempt);
+  render();native({type:"guidedListen",id});
+  quickBodyTimeout=setTimeout(()=>{
+    if(quickBodyListen!==id)return;
+    stopQuickBodyListening();if(route()==="body"){render();toast("Mic off. Dictate again or type the measurement.");}
+  },18000);
+}
+async function saveQuickBody(){
+  const draft=quickBodyReview;
+  if(!draft||route()!=="body"||!S.settings.bodyOn||bodySavePending)return;
+  if(draft.date!==ymd()||draft.expected!==JSON.stringify(S.body)){
+    quickBodyReview=null;render();return toast("The date or saved measurements changed. Review a fresh entry.");
+  }
+  const previous=S.body;
+  try{
+    const next=RWBody.mergeDay(previous,draft.date,draft.entries,ymd()), previousWeight=S.profile.weightLb;
+    const options=draft.entries.weight?{weight:next.find(r=>r.date===draft.date).weight}:{};
+    quickBodyReview=null;
+    if(await commitBodyChange(previous,next,options)){
+      toast("Measurements saved",async()=>{
+        const undoOptions=Object.hasOwn(options,"weight")?{weight:previousWeight,expectedWeight:options.weight}:{};
+        if(await commitBodyChange(next,previous,undoOptions))toast("Measurement change undone");
+      });
+    }else if(route()==="body"&&draft.date===ymd()&&draft.expected===JSON.stringify(S.body)){
+      quickBodyReview=draft;render();
+    }
+  }catch(error){toast(error.message);}
+}
 let bodyReminderWrite=false;
 async function changeBodyReminder(skip){
   if(bodyReminderWrite||!S.settings.bodyOn||(skip?route()!=="today":route()!=="body"))return;
@@ -3163,7 +3214,7 @@ async function changeBodyReminder(skip){
   }catch(error){toast(error.message||"Could not save check-in settings.");}
   finally{bodyReminderWrite=false;}
 }
-VIEWS.body = () => S.settings.bodyOn ? '<div id="guidedMeasurements"></div>'+RWBody.render(S.body,ymd(),S.settings)+RWBody.renderReminderSettings(bodyReminder,ymd(),S.body) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
+VIEWS.body = () => S.settings.bodyOn ? '<div id="guidedMeasurements"></div>'+RWBody.render(S.body,ymd(),S.settings)+renderQuickBodyEntry()+RWBody.renderReminderSettings(bodyReminder,ymd(),S.body) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
 VIEWS.body.after = () => {
   if (!S.settings.bodyOn) { bodyGuidedController=null; try{window.sessionStorage.removeItem('beyondrep.measurement.checkpoint.v1');}catch{} return; }
   mountBodyGuided();
@@ -4569,6 +4620,10 @@ document.addEventListener("click", async e => {
     case "guideForget": if (A?.exercises[ei]) guide.forgetLoad(A.exercises[ei]); closeSheet(); break;
     case "ask": ask(b.dataset.q); break;
     case "clearChat": CHAT = []; RWDB.put("kv", "chat", CHAT); render(); break;
+    case "reviewQuickBody": if(!quickBodyListen)reviewQuickBody($("#quickBodyText")?.value);break;
+    case "listenQuickBody": listenQuickBody();break;
+    case "saveQuickBody": await saveQuickBody();break;
+    case "cancelQuickBody": quickBodyReview=null;render();break;
     case "saveBodyReminder": await changeBodyReminder(false); break;
     case "skipBodyReminder": await changeBodyReminder(true); break;
     case "logBody": await saveBodyForm(); break;
@@ -4621,6 +4676,23 @@ document.addEventListener("change", async e => {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFn(); void syncHeartRate(); } });
 window.addEventListener("rw-health-resume", () => { tickFn(); void syncHeartRate(); });
 window.addEventListener("rw-native", () => { if (route() === "settings") render(); });
+
+window.addEventListener("rw-guided-result",event=>{
+  if(!quickBodyListen||event.detail?.id!==quickBodyListen)return;
+  stopQuickBodyListening();
+  if(route()!=="body"||ACTIVE||S.settings.coachMicMuted||document.hidden)return;
+  render();
+  if(event.detail.text)reviewQuickBody(event.detail.text);
+  else toast("No measurement heard. Dictate again or type the measurement.");
+});
+window.addEventListener("hashchange",()=>{
+  if(route()==="body")return;
+  stopQuickBodyListening();quickBodyReview=null;
+});
+document.addEventListener("visibilitychange",()=>{
+  if(!document.hidden)return;
+  stopQuickBodyListening();
+});
 
 const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet,
