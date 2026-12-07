@@ -1,0 +1,3 @@
+# Custom points and measured target comparison (partial BR2-09.04/.05/.07)
+
+Manual confirmed points bands and classification editor with exact threshold/unit validation and original version retention. Displays event and total points separately from individual minimums. Optional target date, single prior protocol-confirmed attempt, goal score/classification, measured event minimum gaps and incomplete-data handling. Browser and Node share one pure preparation analyzer; no readiness prediction, no official tables, no new AI calls. Unit and browser cases submitted for CI. No persistent target scheduling, training-plan generation, official rules retrieval, voice intake or commercial readiness claim.
