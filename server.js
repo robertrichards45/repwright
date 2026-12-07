@@ -15,7 +15,7 @@ const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = 
 const { startCoachCall } = require("./live-coach");
 const { createResearchLookup, publicResearch } = require("./training-research");
 const trainingResearch = createResearchLookup();
-const { createReferenceStatus, anchors: fitnessReferences } = require("./fitness-test-sources");
+const { createReferenceStatus, referenceAnchors: fitnessReferences } = require("./fitness-test-sources");
 const fitnessReferenceStatus=createReferenceStatus();
 
 const PORT = process.env.PORT || 3000;

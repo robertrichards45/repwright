@@ -154,7 +154,7 @@
     const valid=Object.create(null);
     try{
       const stored=JSON.parse(root.localStorage.getItem(referenceStorageKey)||'{}');
-      for(const id of Object.keys(root.RWFitnessSources?.anchors||{}))if(validReferenceStatus(id,stored?.[id]))valid[id]=publicReferenceFields(stored[id]);
+      for(const id of Object.keys(root.RWFitnessSources?.referenceAnchors||{}))if(validReferenceStatus(id,stored?.[id]))valid[id]=publicReferenceFields(stored[id]);
     }catch{}
     return valid;
   }
@@ -173,12 +173,13 @@
     const directory=root.RWFitnessSources;
     if(!directory)return '';
     const link=({url,label})=>`<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>`;
+    const check=(id,title)=>`<div class="row wrap"><button type="button" class="btn sm" data-ft-reference="${escape(id)}" aria-label="Check ${escape(title)} reference">Check reference</button><span class="small mute" data-ft-reference-status aria-live="polite">${escape(referenceMessage(checks[id]))}</span></div>`;
     return `<details class="card stack" aria-label="Official fitness test references"><summary>Official agency references</summary>
       <p class="small mute">These links open agency websites. BeyondRep does not import their scoring tables, verify your eligibility, or send your results to an agency. Check your test date, role, and event protocol before copying any rules into a custom test.</p>
       <p class="small mute">Links last reviewed ${escape(directory.checkedOn)}. An optional server check retrieves only the reference page, never your scores or fitness profile.</p>
       <label class="f">Search agency references<input type="search" id="ftSourceQuery" maxlength="120" autocomplete="off" placeholder="Try USMC or police"></label>
       <p class="small mute" id="ftSourceMatches" aria-live="polite">${directory.entries.length} agency references</p>
-      ${[...new Set(directory.entries.map(e=>e.group))].map(group=>`<div data-ft-source-group><h3>${escape(group)}</h3><ul>${directory.entries.filter(e=>e.group===group).map(e=>`<li data-ft-source="${escape(e.id)}">${link({url:e.url,label:e.title})} <span class="small mute">${escape(e.note)}</span>${e.update?`<br>${link(e.update)}`:''}<div class="row wrap"><button type="button" class="btn sm" data-ft-reference="${escape(e.id)}" aria-label="Check ${escape(e.title)} reference">Check reference</button><span class="small mute" data-ft-reference-status aria-live="polite">${escape(referenceMessage(checks[e.id]))}</span></div></li>`).join('')}</ul></div>`).join('')}
+      ${[...new Set(directory.entries.map(e=>e.group))].map(group=>`<div data-ft-source-group><h3>${escape(group)}</h3><ul>${directory.entries.filter(e=>e.group===group).map(e=>`<li data-ft-source="${escape(e.id)}">${link({url:e.url,label:e.title})} <span class="small mute">${escape(e.note)}</span>${check(e.id,e.title)}${e.update?`<div class="small">${link(e.update)}</div>${check(e.id+'-update',e.update.label)}`:''}</li>`).join('')}</ul></div>`).join('')}
       <h3>Practice drafts</h3>
       <section class="card stack" aria-label="Marine Corps PFT practice starter"><h3>Marine Corps PFT practice starter</h3><p class="small mute">Choose the first event your test administrator confirmed. This starter lists events only. Enter your applicable thresholds yourself; it does not calculate official points, class, or eligibility.</p>
       ${directory.templateCurrent(asOf)?`<div class="row wrap">${button("usmc_pull","Start pull-up practice draft")}${button("usmc_push","Start push-up practice draft")}</div>`:'<p class="small mute">Review the official references or create a custom test.</p>'}</section>
@@ -384,8 +385,8 @@
     }
     async function checkReference(button){
       const id=button.dataset.ftReference;
-      if(!Object.hasOwn(root.RWFitnessSources?.anchors||{},id)||checkingReferences.has(id))return;
-      const node=button.closest('[data-ft-source]').querySelector('[data-ft-reference-status]');
+      if(!Object.hasOwn(root.RWFitnessSources?.referenceAnchors||{},id)||checkingReferences.has(id))return;
+      const node=button.parentElement.querySelector('[data-ft-reference-status]');
       const previous=referenceChecks[id];
       if(root.navigator.onLine===false){
         node.textContent='Offline. '+(previous?.fetchedAt?'Last retrieved '+new Date(previous.fetchedAt).toLocaleString()+'. Rules are not verified.':'No previous retrieval is saved on this device.');

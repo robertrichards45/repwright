@@ -33,6 +33,8 @@
   ].map(row=>Object.freeze({...row,...(row.update?{update:Object.freeze(row.update)}:{})}));
   const entries=Object.freeze(rows);
   const anchors=Object.freeze(Object.fromEntries(rows.map(({id,url})=>[id,url])));
+  // A listed supporting document is a separate reference, never a substitute for the landing page.
+  const referenceAnchors=Object.freeze({...anchors,...Object.fromEntries(rows.filter(r=>r.update).map(r=>[r.id+'-update',r.update.url]))});
   const aliases=Object.freeze({
     usmc:'USMC Marines US Marine Corps',
     army:'AFT ACFT US Army',
@@ -101,6 +103,6 @@
       event('1.5-mile run','s','at-most',range.run,'Enter whole seconds (for example, 12:24 is 744 seconds). Use the course and protocol confirmed for your test.')
     ]};
   }
-  const api=Object.freeze({checkedOn,entries,anchors,searchEntries,templateCurrent,marineGeneralPracticeDraft,coastGuardRecruitingTemplate,fbiApplicantPracticeTemplate});
+  const api=Object.freeze({checkedOn,entries,anchors,referenceAnchors,searchEntries,templateCurrent,marineGeneralPracticeDraft,coastGuardRecruitingTemplate,fbiApplicantPracticeTemplate});
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWFitnessSources=api;
 })(typeof window==='undefined'?globalThis:window);

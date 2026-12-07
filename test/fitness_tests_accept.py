@@ -8,8 +8,14 @@ async def main():
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,accept_downloads=True)
         checked=[]
+        docs_checked=[]
         async def route(r):
             if not r.request.url.startswith(BASE+"/"):return await r.abort()
+            if r.request.url==BASE+"/api/fitness-reference/army-update":
+                docs_checked.append("army-update")
+                assert r.request.method=="GET" and r.request.post_data is None
+                return await r.fulfill(json={"sourceId":"army-update","status":"retrieved-unreviewed",
+                    "verified":False,"fetchedAt":"2026-12-07T14:59:00.000Z","contentChanged":False})
             if r.request.url==BASE+"/api/fitness-reference/usmc":
                 assert r.request.method=="GET" and r.request.post_data is None
                 checked.append("usmc")
@@ -60,6 +66,13 @@ async def main():
         await check.click()
         await expect(source_list.get_by_text("Offline. Last retrieved",exact=False)).to_be_visible()
         assert checked==["usmc","usmc"] and await page.evaluate("()=>RWDB.get('kv','fitnessTests')") is None
+        await ctx.set_offline(False)
+        army=source_list.locator('[data-ft-source="army"]')
+        await army.get_by_role("button",name="Check Army physical fitness policy update reference").click()
+        await expect(army.get_by_text("Rules and applicability are not verified.",exact=False)).to_be_visible()
+        assert docs_checked==["army-update"] and checked==["usmc","usmc"]
+        assert await army.locator("[data-ft-reference-status]").first.inner_text()==""
+        await ctx.set_offline(True)
         # Fix the wall-clock date for the reviewed-source window. Keep timers running normally.
         await page.clock.set_fixed_time(datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc))
         await page.reload()
@@ -252,5 +265,5 @@ async def main():
         await expect(goal_card).to_have_count(0)
         assert not errors,errors
         await browser.close()
-    print("PASS Chromium: bounded fitness-reference status, honest stale/offline handling, private versioned scoring, opt-in Today goal and backup")
+    print("PASS Chromium: bounded agency-page and policy-document status, honest stale/offline handling, private versioned scoring, opt-in Today goal and backup")
 asyncio.run(main())
