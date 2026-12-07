@@ -861,6 +861,25 @@ async function startBlank(from) {
   await saveActive(); native({type:"keepAwake", on:true}); guide.autoStart?.(); go("train");
 }
 function setLabelSeq(e) { let n = 0; return e.sets.map(z => { if (z.t === "w") return "W"; if (z.t === "d") return "D"; if (z.side !== "R") n++; return z.side ? `${z.t === "a" ? "A" : ""}${n}${z.side}` : z.t === "a" ? "A" : String(n); }); }
+let workoutPhaseWrite = false;
+async function changeWorkoutPhase(phase,action) {
+  const workout=ACTIVE;
+  if(!workout||workoutPhaseWrite||guidedWrite||finishingWorkout||restEnd>Date.now())return toast("Finish the current timer or save first.");
+  if(!window.RWWorkoutPhases)return;
+  const expected=JSON.stringify(workout);
+  let prePost;
+  try{prePost=RWWorkoutPhases.change(workout,{phase,action,category:sessionCategory(workout)||"general",minutes:$("#phaseMinutes_"+phase)?.value});}
+  catch(error){return toast(error.message);}
+  workoutPhaseWrite=true;
+  try{
+    const next={...JSON.parse(expected),prePost};
+    if(!await RWDB.compareAndPutActive(expected,next))return toast("Workout changed in another tab. Reopen it before recording this phase.");
+    if(ACTIVE!==workout||JSON.stringify(workout)!==expected)return toast("Workout changed. Reopen it to review the saved phase.");
+    workout.prePost=prePost;
+    if(route()==="train")render();
+    toast(action==="undo"?"Phase record removed":action==="skipped"?"Phase marked skipped":"Phase saved");
+  }catch(error){warnSave(error);}finally{workoutPhaseWrite=false;}
+}
 VIEWS.train = () => {
   const A = ACTIVE;
   if (!A) {
@@ -880,6 +899,7 @@ VIEWS.train = () => {
   ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
   ${guide.controls()}
+  ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[]) : ""}
   <details class="card"><summary>Workout audio</summary><div class="row">
     ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
     <button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div></details>
@@ -1400,6 +1420,7 @@ function tickIntervals(now, stop = false) {
 }
 function timerHtml() { const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
 function tickFn() {
+  if(workoutPhaseWrite)return;
   const el = $("#elapsed"); if (el && ACTIVE) el.textContent = workoutDuration(Date.now() - ACTIVE.start);
   if (ACTIVE?.interval) { tickIntervals(Date.now()); return; }
   guide.cardioTick(Date.now());
@@ -1607,7 +1628,7 @@ async function dispatchGuidedAction(action) {
     return candidate ? {ok:true, name:candidate.n, exercise:next.e.name, exerciseId:next.e.uid, replacement:candidate.id}
       : {ok:false, reason:"no_exercise"};
   }
-  if (guidedWrite || workout.interval || workout.outdoorRun) return {ok:false, reason:"changed"};
+  if (guidedWrite || workoutPhaseWrite || workout.interval || workout.outdoorRun) return {ok:false, reason:"changed"};
   const expected = guidedWorkoutKey(workout);
   guidedWrite = true;
   try {
@@ -2272,6 +2293,7 @@ VIEWS.session = () => {
   return `<div class="stack"><div class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></div>
   ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div><div class="fp-tile">${ic("sets",20)}<b>${s.setCount || 0}</b><span>Working sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
+  ${(window.RWWorkoutPhases?.summary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.summary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}
   ${["repwright","past-workout","strong"].includes(s.source) ? workoutReviewHtml(s) : ""}
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
@@ -2523,7 +2545,7 @@ function sessionText(s) {
     const lines = sharedSetLines(e);
     return lines.length ? [e.name, ...lines].join("\n") : "";
   }).filter(Boolean);
-  return [headings.join("\n"), ...exercises].join("\n\n");
+  return [headings.join("\n"), ...exercises, ...(window.RWWorkoutPhases?.summary(s)||[])].join("\n\n");
 }
 function shareTextSheet(title, text, date = null) {
   const dialog = sheet(`<h3>${esc(title)}</h3>
@@ -4160,7 +4182,11 @@ document.addEventListener("click", async e => {
   if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch {} }
   const b = e.target.closest("[data-act]"); if (!b) return;
   const a = b.dataset.act, A = ACTIVE, ei = +b.dataset.ei, si = +b.dataset.si;
+  if(workoutPhaseWrite)return;
   switch (a) {
+    case "phaseLog": await changeWorkoutPhase(b.dataset.phase,"performed"); break;
+    case "phaseSkip": await changeWorkoutPhase(b.dataset.phase,"skipped"); break;
+    case "phaseUndo": await changeWorkoutPhase(b.dataset.phase,"undo"); break;
     case "close": closeSheet(); break;
     case "adjust": if (A?.interval || A?.outdoorRun) toast("Finish the active cardio timer before adjusting today’s workout."); else if (A) adjustSheet(); break;
     case "adjShort": { const m = +$("#adjMin").value; showProposal(proposeShort(m)); break; }
@@ -4447,6 +4473,7 @@ document.addEventListener("click", async e => {
 });
 document.addEventListener("input", e => {
   const t = e.target;
+  if(workoutPhaseWrite&&t.dataset.in)return;
   if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; if (t.dataset.in === "hr") t.value = t.value.replace(/\D/g, "").slice(0, 3); z[t.dataset.in] = t.value; delete z.excludeFromWorkout; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; return; }
 });

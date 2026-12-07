@@ -41,6 +41,7 @@ jobs:
           python test/body_measurements_accept.py
           python test/guided_measurements_accept.py
           python test/nutrition_review_accept.py
+          python test/workout_phases_accept.py
           python test/migration_accept.py
           python test/onboarding_accept.py
           python test/outage_accept.py
