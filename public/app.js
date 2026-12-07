@@ -54,7 +54,7 @@ const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x
 /* ================= state ================= */
 const SETTINGS0 = {units:"lb", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
-let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [];
+let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 const saveState = (strict = false) => {
   const write = RWDB.putStatePreservingBody(S);
@@ -87,6 +87,7 @@ async function load() {
   ACTIVE = (await RWDB.get("kv", "active")) || null;
   for (const [k, v] of await RWDB.all("meals")) FOOD[k] = v;
   CHAT = (await RWDB.get("kv", "chat")) || [];
+  bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
   // One-time recalculation of stored volume so past and new dumbbell work both count two hands.
   // Logged weights, reps and records are not changed.
   // A fresh install has nothing to recalculate; mark it without writing so no other save is overwritten.
@@ -537,6 +538,7 @@ VIEWS.today = () => {
   </section>`;
   return `${dash}
   ${imp}
+  ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
   ${work}
   ${progress}
   ${coach}
@@ -3145,7 +3147,23 @@ function mountBodyGuided() {
   });
   bodyGuidedController.mount(host);
 }
-VIEWS.body = () => S.settings.bodyOn ? '<div id="guidedMeasurements"></div>'+RWBody.render(S.body,ymd(),S.settings) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
+let bodyReminderWrite=false;
+async function changeBodyReminder(skip){
+  if(bodyReminderWrite||!S.settings.bodyOn||(skip?route()!=="today":route()!=="body"))return;
+  bodyReminderWrite=true;
+  try{
+    const local=bodyReminder;
+    const next=RWBody.reminderChange(local,ymd(),S.body,{days:Number($("#bodyReminderCadence")?.value),skip});
+    if(!await RWDB.compareAndPutBodyReminder(JSON.stringify(local),next)){
+      bodyReminder=(await RWDB.get("kv","bodyReminder"))??null;
+      render();return toast("Check-in settings changed in another tab. Review them before trying again.");
+    }
+    bodyReminder=next;
+    render();toast(skip?"Check-in skipped. No measurements were added.":next?"Check-in settings saved.":"Measurement check-ins are off.");
+  }catch(error){toast(error.message||"Could not save check-in settings.");}
+  finally{bodyReminderWrite=false;}
+}
+VIEWS.body = () => S.settings.bodyOn ? '<div id="guidedMeasurements"></div>'+RWBody.render(S.body,ymd(),S.settings)+RWBody.renderReminderSettings(bodyReminder,ymd(),S.body) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
 VIEWS.body.after = () => {
   if (!S.settings.bodyOn) { bodyGuidedController=null; try{window.sessionStorage.removeItem('beyondrep.measurement.checkpoint.v1');}catch{} return; }
   mountBodyGuided();
@@ -4551,6 +4569,8 @@ document.addEventListener("click", async e => {
     case "guideForget": if (A?.exercises[ei]) guide.forgetLoad(A.exercises[ei]); closeSheet(); break;
     case "ask": ask(b.dataset.q); break;
     case "clearChat": CHAT = []; RWDB.put("kv", "chat", CHAT); render(); break;
+    case "saveBodyReminder": await changeBodyReminder(false); break;
+    case "skipBodyReminder": await changeBodyReminder(true); break;
     case "logBody": await saveBodyForm(); break;
     case "delBody": await deleteBodyDay(Number(b.dataset.i)); break;
   }

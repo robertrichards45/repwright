@@ -64,6 +64,15 @@ window.RWDB = (() => {
         } catch (error) { reject(error); store.transaction.abort(); }
       };
     })),
+    compareAndPutBodyReminder: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get("bodyReminder");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        if(JSON.stringify(read.result??null)!==expected)return resolve(false);
+        const write=store.put(next,"bodyReminder");
+        write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
+      };
+    })),
     compareAndPutFitnessTests: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("fitnessTests");
       read.onerror=()=>reject(read.error);
