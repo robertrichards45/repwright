@@ -47,6 +47,7 @@ jobs:
           python test/guided_workout_phases_accept.py
           python test/session_equipment_accept.py
           python test/fitness_tests_accept.py
+          python test/fitness_builder_handoff_accept.py
           python test/migration_accept.py
           python test/onboarding_accept.py
           python test/outage_accept.py

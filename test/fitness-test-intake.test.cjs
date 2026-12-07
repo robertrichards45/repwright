@@ -28,3 +28,13 @@ test('invalid dates and goals are corrected, invalid availability is not assumed
   for(const [patch,field] of [[{testDate:'2026-12-01'},'testDate'],[{goal:{kind:'tier',id:'fake'}},'goal'],[{daysPerWeek:8},'availability'],[{equipmentIds:['https://example.com']},'equipmentIds']]) assert.equal(prepareIntake(s,{...full(),...patch}).field,field);
   assert.throws(()=>prepareIntake(s,{asOf:'2026-02-30'}),/assessment/);
 });
+
+test('builder handoff shares only supported local inputs without rounding past availability', () => {
+ const {builderFields}=require('../public/fitness-test-intake-core');
+ const review={status:'review',draft:{asOf:'2026-12-07',testDate:'2026-12-31',age:35,experience:'beginner',daysPerWeek:7,minutesPerSession:38,equipmentIds:['db','pool','db'],analysis:{private:'omit'}}};
+ const out=builderFields(review,'Example assessment',['db'],'2026-12-07');
+ assert.deepEqual(out,{days:6,minutes:35,experience:'new',gear:['db'],unsupported:['pool'],eventDate:'2026-12-31',outcome:'Prepare for Example assessment',adjusted:true});
+ assert.throws(()=>builderFields({...review,status:'blocked'},'Example',['db'],'2026-12-07'),/Review/);
+ assert.throws(()=>builderFields(review,'Example',['db'],'2026-12-08'),/again for today/);
+ assert.throws(()=>builderFields({...review,draft:{...review.draft,minutesPerSession:10}},'Example',['db'],'2026-12-07'),/at least 15/);
+});
