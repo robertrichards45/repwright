@@ -91,7 +91,48 @@
       recentEasier?"easier":recentHarder?"harder":"steady";
     return {status,unit:rows[0].unit,reps,logs};
   }
-  const api = {suggest, weeklyEvidence, strengthTrend};
+  // A stricter evidence check for reviewing a possible stall, not a prescribed timeline or a diagnosis.
+  const dayNumber = at => { const d = new Date(at); return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/DAY; };
+  function strengthStallReview(sessions, exerciseId, now = Date.now()) {
+    const dated = sessions.filter(s => Number.isFinite(s?.start) && s.start <= now && s.start >= now - 84 * DAY)
+      .sort((a,b) => b.start - a.start);
+    const mentions = dated.filter(s => (s.exercises || []).some(e => e.exId===exerciseId));
+    if(mentions.length<6)return {status:"insufficient"};
+    const selected=mentions.slice(0,6);
+    const days=selected.map(s=>dayNumber(s.start));
+    if(new Set(days).size<6)return {status:"same_day"};
+    if(dayNumber(now)-days[0]>21||days[0]-days[5]<35||days.some((d,i)=>i>0&&days[i-1]-d>21))
+      return {status:"gaps"};
+    const marker=selected[0].programId??null;
+    if(dated.some(s=>s.completionOnly&&(s.programId??null)===marker&&s.start>=selected[5].start&&s.start<=selected[0].start))
+      return {status:"incomplete"};
+    const rows=[];
+    for(const s of selected){
+      const matching=(s.exercises||[]).filter(e=>e.exId===exerciseId);
+      const e=matching[0];
+      if(matching.length!==1||e.kind!=="strength"||e.assisted||e.timed||e.skipped||s.completionOnly)return {status:"setup"};
+      if((s.readiness?.applied&&s.readiness.level!=="keep")||blockedByFeedback(e.feedback)||
+         (e.sets||[]).some(z=>blockedByFeedback(z.feedback)))return {status:"disrupted"};
+      const sets=(e.sets||[]).filter(z=>z.t!=="w");
+      if(!sets.length||sets.some(z=>!z.done)||(Number.isInteger(+e.target?.sets)&&+e.target.sets>sets.length))return {status:"incomplete"};
+      if(sets.some(z=>z.t!=="n"||z.side||!["lb","kg"].includes(z.u)||z.u!==sets[0].u))return {status:"setup"};
+      if(sets.some(z=>!(Number.isFinite(+z.w)&&+z.w>0&&Number.isInteger(+z.r)&&+z.r>0&&+z.r<=30)))
+        return {status:"incomplete"};
+      const gear=Array.isArray(s.equipmentToday?.available)?[...new Set(s.equipmentToday.available.filter(k=>typeof k==="string"))].sort():null;
+      rows.push({
+        setup:JSON.stringify([s.programId??null,e.target?.reps??null,e.target?.sets??null,e.loadBasis??null,sets[0].u,gear,s.gymProfileId??null]),
+        work:JSON.stringify(sets.map(z=>[+z.w,+z.r])),
+        effort:sets.map(z=>+z.rpe),
+        id:typeof s.id==="string"?s.id:null,start:s.start
+      });
+    }
+    if(rows.some(r=>r.setup!==rows[0].setup))return {status:"setup"};
+    if(rows.some(r=>r.work!==rows[0].work))return {status:"changed"};
+    if(rows.some(r=>r.effort.some(n=>!Number.isFinite(n)||n<1||n>10)))return {status:"effort_unknown"};
+    if(rows.some(r=>r.effort.some((n,i)=>n!==rows[0].effort[i])))return {status:"effort_changed"};
+    return {status:"review",weeks:Math.floor((days[0]-days[5])/7),sessions:rows.map(({id,start})=>({id,start}))};
+  }
+  const api = {suggest, weeklyEvidence, strengthTrend, strengthStallReview};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWProgression = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -2994,10 +2994,27 @@ VIEWS.verdict = () => {
     effort_unknown:"Same load, not enough effort data", modified:"Recent session was interrupted or adjusted",
     setup:"Recent sessions didn't match", insufficient:"Not enough comparable evidence"
   };
-  const compared = lifts.slice(0,30).map(id=>({name:exOf(id).n,trend:typeof RWProgression==="undefined"?{status:"insufficient"}:RWProgression.strengthTrend(SESS,id)}));
-  const line = ({name,trend}) => {
+  const compared = lifts.slice(0,30).map(id=>({name:exOf(id).n,trend:typeof RWProgression==="undefined"?{status:"insufficient"}:RWProgression.strengthTrend(SESS,id),id}));
+  const stallReasons={
+    insufficient:"A stall review needs six distinct logged sessions for this lift.",
+    same_day:"More than one entry was logged on the same day. Review those entries before comparing.",
+    gaps:"Recent sessions are too close together, too far apart, or too old for a stall review.",
+    incomplete:"Some workout records are incomplete. They can’t tell us whether the lift stalled.",
+    setup:"The recorded program, setup, or type of work changed. Review them separately.",
+    disrupted:"A session was adjusted, stopped early, or marked hard or painful. That is not evidence of a stall.",
+    changed:"The working sets changed. The log doesn’t show six unchanged sessions.",
+    effort_unknown:"The same work was logged, but some effort ratings are missing.",
+    effort_changed:"The same work was logged at different effort ratings. That is a change worth reviewing."
+  };
+  const line = ({name,trend,id}) => {
     const list = trend.logs ? `<p class="small mute">${trend.reps} reps each · ${trend.logs.map(r=>`${esc(fmtDate(r.date))}: ${r.weight} ${esc(trend.unit)}${r.rpe!==null?` (RPE ${r.rpe})`:""}`).join(" · ")}</p>` : "";
-    return `<div class="li stack"><b>${esc(name)} · ${status[trend.status]}</b>${list}</div>`;
+    const stall=window.RWProgression?.strengthStallReview?.(SESS,id);
+    const review=stall?.status==="review"
+      ?`<p><b>Worth a closer look:</b> Six sessions across ${stall.weeks} or more weeks had the same recorded working sets and effort.</p>
+        <p class="small mute">The log can’t tell whether recovery, technique, or your goals changed. Review the sessions and your plan before deciding what to change.</p>
+        <div class="row wrap">${stall.sessions.filter(s=>s.id).map(s=>`<a class="btn sm" href="#session/${esc(s.id)}">${esc(fmtDate(s.start))}</a>`).join("")}<a class="btn sm" href="#review">Open program review</a></div>`
+      :`<p class="small mute">${esc(stallReasons[stall?.status]||stallReasons.insufficient)}</p>`;
+    return `<div class="li stack"><b>${esc(name)} · ${status[trend.status]}</b>${list}<details><summary class="btn sm">Review possible stall: ${esc(name)}</summary>${review}</details></div>`;
   };
   const bodyPts = S.body.filter(b => b.waist).slice().sort((a,b)=>a.date.localeCompare(b.date));
   const waistOK=bodyPts.length>=2&&(parseYmd(bodyPts.at(-1).date)-parseYmd(bodyPts[0].date))>=14*864e5;
