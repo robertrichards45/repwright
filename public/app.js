@@ -832,7 +832,7 @@ VIEWS.today = () => {
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${esc(RWGuided.styleLabels[S.voiceStyle] || "Motivational")} · ${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <p class="fp-coach-msg">“${coachLine}”</p>
     <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${esc(cname)}</button>
-    <div class="fp-chips"><a href="#coach">Chat with ${esc(cname)}</a><a href="#review">Weekly review</a><a href="#build">Build a program</a><a href="#build/manual">Build my own</a></div>
+    <div class="fp-chips"><a href="#coach">Chat with ${esc(cname)}</a><a href="#review">Weekly review</a>${p ? "" : `<a href="#build">Build a program</a><a href="#build/manual">Build my own</a>`}</div>
   </section>`;
   return `${dash}
   ${imp}
@@ -852,10 +852,10 @@ VIEWS.today = () => {
     <a href="#checkin" class="qa">${ic("progress",24)}<b>Weekly check-in</b><span>${done} of ${planned} sessions this week</span></a>
     <a href="#tools" class="qa">${ic("calc",24)}<b>Plates & warm-ups</b><span>What to load</span></a>
     <a href="#camera" class="qa">${ic("camera",24)}<b>Camera coach</b><span>Squat · side view</span></a>
-    <a href="#history" class="qa">${ic("progress",24)}<b>History</b><span>${SESS.length} workouts</span></a>
+    ${SESS[0] && !ACTIVE ? `<button class="qa" data-act="repeat" data-id="${esc(SESS[0].id)}">${ic("train",24)}<b>Repeat last workout</b><span>${esc(SESS[0].name || "Workout")}</span></button>` : `<a href="#history" class="qa">${ic("progress",24)}<b>History</b><span>${SESS.length} workouts</span></a>`}
   </div>
   ${SESS[0] ? `<div class="fp-section-hd"><h3>Last session</h3><a class="fp-link" href="#history">All history ${ic("chev",14)}</a></div><a class="fp-card fp-last li" href="#session/${SESS[0].id}"><span class="grow"><b>${esc(SESS[0].name)}</b><span class="small mute">${esc(fmtDate(SESS[0].start))} · ${SESS[0].setCount || 0} sets${(SESS[0].prs || []).length ? ` · ${SESS[0].prs.length} PR` : ""}</span></span>›</a>` : ""}
-  ${p && !ACTIVE ? `<p class="fp-foot">Proposed plan changes: none.${p.revisions && p.revisions.length ? ` Last edit: ${esc(p.revisions[0].label)}.` : ""}</p>` : ""}
+  ${p && !ACTIVE && p.revisions && p.revisions.length ? `<p class="fp-foot"><a href="#revisions" style="color:inherit">Last plan edit: ${esc(p.revisions[0].label)}.</a></p>` : ""}
   ${!SERVER.online ? `<p class="fp-foot">Offline — logging works normally and everything saves on this phone.</p>` : ""}`;
 };
 
@@ -2691,6 +2691,9 @@ function workoutLogRecap(session) {
     const more = session.unloggedExercises.length - 3;
     add(2,`No work logged for ${names}${more > 0 ? " and " + more + " more" : ""}.`);
   }
+  // RW-P48.05: say plainly that unfinished work is not piled onto later sessions (in the opening line,
+  // so it never displaces a recap bullet).
+  const unfinished = points.some(p => p.priority <= 2 && /skipped|No work logged|planned .* logged|short\)|stopping early/.test(p.text));
   const start = Number(session.start);
   const firstDay = new Date(start);
   firstDay.setHours(0,0,0,0);
@@ -2701,7 +2704,7 @@ function workoutLogRecap(session) {
     add(4,`You logged ${prior.length + 1} workouts across ${distinctDays} training day${distinctDays === 1 ? "" : "s"} in the seven days through this workout.`);
   }
   const bullets = points.sort((a,b) => a.priority - b.priority).slice(0,5);
-  return `<p>${esc(summary)}</p>${bullets.length ? `<ul>${bullets.map(point => `<li>${esc(point.text)}</li>`).join("")}</ul>` : ""}`;
+  return `<p>${esc(summary)}${unfinished ? " Your next sessions stay as planned; missed work isn’t added on top of them." : ""}</p>${bullets.length ? `<ul>${bullets.map(point => `<li>${esc(point.text)}</li>`).join("")}</ul>` : ""}`;
 }
 function workoutReviewData(session) {
   const facts = (value, keys) => Object.fromEntries(keys.filter(key => value?.[key] != null && value[key] !== "")
@@ -4957,6 +4960,29 @@ async function applyCoachMode(key) {
   guide.setMicMuted(coachMicMuted);
   await saveState(); render(); toast(`Coach mode: ${mode.label}`);
 }
+// RW-P50.05: one-tap Coach feedback that changes only what it is about. Encouragement changes are undoable;
+// command, advice and voice problems go to a problem report with that category. Counts stay on this phone.
+const COACH_FEEDBACK = {talking:"Too much talking", more:"More encouragement", command:"Wrong command", advice:"Unhelpful advice", voice:"Voice quality"};
+function coachFeedbackSheet() {
+  sheet(`<h3>How is ${esc(cnameOf())} doing?</h3><p class="small mute">Pick one. Encouragement changes apply right away and can be undone; the others open a short problem report.</p>
+    <div class="list">${Object.entries(COACH_FEEDBACK).map(([k, l]) => `<button class="li" data-act="coachFeedbackPick" data-kind="${k}">${esc(l)}</button>`).join("")}</div>
+    <button class="btn" data-act="close">Cancel</button>`);
+}
+async function coachFeedbackPick(kind) {
+  if (!COACH_FEEDBACK[kind]) return;
+  S.coachFeedback = {...(S.coachFeedback || {}), [kind]:((S.coachFeedback || {})[kind] || 0) + 1};
+  closeSheet();
+  if (kind === "command" || kind === "advice" || kind === "voice") { await saveState(); openReport("coach", {command:"command", advice:"guidance", voice:"audio"}[kind]); return; }
+  const order = ["minimal","normal","frequent"], before = RWPersonalities.frequencyKey(S.settings.coachFrequency), i = order.indexOf(before);
+  const next = order[Math.max(0, Math.min(order.length - 1, i + (kind === "talking" ? -1 : 1)))];
+  if (next === before) {
+    await saveState();
+    toast(kind === "talking" ? "Encouragement is already at its lowest. Try Coach mode: On demand in Coach settings." : "Encouragement is already at its highest.");
+    return;
+  }
+  S.settings.coachFrequency = next; await saveState(); render();
+  toast(`Encouragement: ${RWPersonalities.frequencyLabels[next]}`, async () => { S.settings.coachFrequency = before; await saveState(); render(); });
+}
 function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
 }
@@ -5011,6 +5037,7 @@ VIEWS.coach = () => {
       ${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
     <div class="fp-pills"><span class="fp-pill ${muted ? "" : "ok"}">${ic("mic",14)} ${muted ? "Microphone muted" : "Mic on only while you talk"}</span><span class="fp-pill">${ic("spark",14)} Learns your plan and history</span></div>
     <p class="small mute" style="margin:0">${cname} is an AI coach. Replies can be wrong and aren’t medical advice; workout commands run on this phone.</p>
+    <div><button class="btn sm ghost" data-act="coachFeedback">Give ${esc(cname)} feedback</button></div>
     <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
     <div class="fp-row"><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
   </section>
@@ -5349,6 +5376,27 @@ function coachLocalMachineDistance(question) {
   if (!m.start) return `${e.name}: last machine reading ${m.final}. The distance covered is unknown without a starting reading.`;
   return `${e.name}: last machine reading ${m.final}. The readings don’t support a reliable distance covered.`;
 }
+// Read back recorded entries, not nutrition targets, recommendations or complete-day totals.
+function coachLocalFoodLog(question){
+  if(question.length>100)return null;
+  const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
+  const protein=/^(?:how much protein (?:did i log|have i logged) today|show my logged protein today)$/.test(q);
+  const count=/^(?:how many food entries (?:did i log|have i logged) today|show my food log count today)$/.test(q);
+  if(!protein&&!count)return null;
+  let facts;
+  try{facts=window.RWNutritionReview?.dayFacts(FOOD[ymd()]||[]);}catch{}
+  if(!facts)return "I couldn’t read the saved food log. Open Nutrition to review its entries.";
+  if(!facts.entries)return "You haven’t logged any food today on this device.";
+  const entries=facts.entries+(facts.entries===1?" food entry":" food entries");
+  if(count)return `You have ${entries} logged today on this device.`;
+  const recorded=facts.entries-facts.unknown.protein;
+  if(!recorded||!Number.isFinite(facts.totals.protein))return `You have ${entries} logged today, but no reliable protein amount is recorded.`;
+  const amount=facts.totals.protein.toLocaleString(undefined,{maximumFractionDigits:1});
+  const missing=facts.unknown.protein, estimated=facts.estimated;
+  return `Recorded protein today: ${amount} g from ${recorded} of ${facts.entries} saved food entries.`+
+    (missing?` ${missing} ${missing===1?"entry has":"entries have"} no confirmed protein amount.`:"")+
+    (estimated?` ${estimated} ${estimated===1?"food entry is an estimate":"food entries are estimates"}.`:"");
+}
 async function askCloudCoach(q) {
   const initial = CHAT, expected = JSON.stringify(initial);
   let pending = null, restoreDraft = false;
@@ -5397,7 +5445,7 @@ async function askCloudCoach(q) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
-    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q);
+    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q);
     if(onDevice!==null){
       coachBusy=true;
       try {
@@ -6377,6 +6425,8 @@ document.addEventListener("click", async e => {
     case "unskip": delete A.exercises[ei].skipped; await saveActive(); render(); break;
     case "exSetup": exSetupSheet(b.dataset.ex); break;
     case "coachMode": void applyCoachMode(b.dataset.mode); break;
+    case "coachFeedback": coachFeedbackSheet(); break;
+    case "coachFeedbackPick": void coachFeedbackPick(b.dataset.kind); break;
     case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}" data-guide-from="${esc(e2.uid)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }

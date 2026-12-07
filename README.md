@@ -26,6 +26,7 @@ For a no-AI check, open **More → Help & status → Device voice check**. Play 
 | `ANTHROPIC_API_KEY` | Alternative provider for the same features. |
 | `APP_PASSCODE` | Required on AI requests so strangers can't use your key. Enter it once in Repwright → Settings → AI. |
 | `ANTHROPIC_MODEL` | Optional model override. |
+| `OPENAI_MODEL_<ROLE>` / `ANTHROPIC_MODEL_<ROLE>` | Optional per-role model: `DIALOGUE` (Coach chat), `TEXT`, `PLANNING` (program design), `STRUCTURED`, `VISION` (photos and workout screenshots). Unset roles use the main model; a failing override falls back once to the main model. Remove the variable to roll back. |
 
 ## Data & privacy
 - Workouts, programs, notes, food logs and clips are stored **only on the device** (IndexedDB). Export backups from Progress or Settings.

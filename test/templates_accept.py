@@ -61,6 +61,16 @@ async def main():
         await page.locator("#libFav").check(); await page.wait_for_timeout(200)
         names = await page.locator("#libList [data-act=exDetail] b").all_inner_texts()
         assert names == ["★ Barbell curl"], names
+        # RW-P48.05: the recap explains unfinished work and never stacks it onto later sessions.
+        recap = await page.evaluate("""() => {
+          const ex = (name, sets, planned, extra={}) => ({exId:name, name, kind:'strength', target:{sets:planned, reps:'8'}, sets, ...extra});
+          const done = n => Array.from({length:n}, (_, i) => ({id:'s'+i, t:'n', w:'100', u:'lb', r:'8', done:true}));
+          const base = {start:Date.now()-3600e3, end:Date.now()};
+          return [workoutLogRecap({...base, id:'p1', exercises:[ex('Bench', done(2), 3), ex('Curl', [], 3, {skipped:'skip'})], unloggedExercises:['Row']}),
+                  workoutLogRecap({...base, id:'p2', exercises:[ex('Bench', done(3), 3)]})]; }""")
+        for phrase in ["Curl: marked skipped", "Bench: 2 of 3 planned sets logged", "No work logged for Row", "missed work isn’t added on top"]:
+            assert phrase in recap[0], (phrase, recap[0])
+        assert "missed work" not in recap[1], recap[1]
         assert not errors, errors
         await browser.close()
     print("PASS Chromium 390px: plan edit keeps a revision and leaves history untouched; repeat starts a fresh copy without changing the original; favourites persist and filter the library")
