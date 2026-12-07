@@ -9,13 +9,23 @@ function createAiRouting(env={}){
     forTask(provider,feature,options){
       if(!enabled||provider?.name!=='openai')return {provider,options,tier:'baseline'};
       if(feature==='training-plan')return {provider:{...provider,model:planning,reasoningEffort:'low'},options,tier:'planning'};
-      if(feature==='dialogue'){
+      if(feature==='dialogue'&&isStandaloneConceptQuestion(options?.messages)){
         return {provider:{...provider,model:light},options:{...options,messages:compactDialogue(options.messages)},tier:'conversation'};
       }
       // Screenshots, vision and arbitrary structured calls retain their exact current quality path.
       return {provider,options,tier:'baseline'};
     },
   };
+}
+const plainConcept='(?:rpe|rir|amrap|emom|deload(?: week)?|working set|warm[ -]up set|progressive overload)';
+const directDefinition=new RegExp('^(?:(?:what is|what[’\']s|define|explain) (?:an? )?'+plainConcept+
+  '|what does '+plainConcept+' (?:mean|stand for))[?.!]?$','i');
+function isStandaloneConceptQuestion(messages){
+  const last=Array.isArray(messages)?messages.at(-1):null;
+  if(last?.role!=='user'||typeof last.content!=='string'||last.content.length>100)return false;
+  // Unknown, multi-part, context-dependent, personal and safety-related questions keep the baseline.
+  // Do not ask a second paid model to decide which model to use.
+  return directDefinition.test(last.content.trim());
 }
 function compactDialogue(messages){
   if(!Array.isArray(messages)||messages.length<3)return messages;
@@ -31,4 +41,4 @@ function compactDialogue(messages){
   }
   return selected;
 }
-module.exports={createAiRouting,compactDialogue};
+module.exports={createAiRouting,compactDialogue,isStandaloneConceptQuestion};
