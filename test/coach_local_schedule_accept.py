@@ -44,6 +44,7 @@ async def main():
         await offline(True)
         await ask("What's today's workout?", "There isn’t an active program on this device")
         await ask("How many workouts did I log today?", "0 workouts logged today")
+        await ask("What workouts did I log today?", "You haven’t logged a workout today on this device.")
         await ask("Are my workout reminders on?", "Workout reminders are off on this device")
         await page.evaluate("""async()=>{
           const settings=RWWorkoutReminders.normalize({...RWWorkoutReminders.defaults,enabled:true,
@@ -87,6 +88,9 @@ async def main():
         await offline(True)
         await ask("What workout is scheduled today?", "today: Monday plan")
         await ask("How many workouts have I logged this week?", "1 workout logged this week")
+        await ask("Which workouts have I logged today?", "Logged today on this device: Logged today (marked done).")
+        await expect(page.locator("#chat .msg.a").last).not_to_contain_text("previous-week")
+
         assert await snapshot()==original and sent==[]
         await offline(False)
         await page.goto(BASE+"/#today")
@@ -158,6 +162,21 @@ async def main():
         }""")
         await page.reload()
         await ask("Machine distance so far", "There’s more than one cardio exercise")
+        await offline(False)
+        await page.evaluate("""async()=>{
+          for(let i=0;i<5;i++){
+            const start=Date.parse('2026-12-07T10:00:00Z')+i*60000,id='record-'+i;
+            await RWDB.put('sessions',id,{id,name:'Coaching test workout '+i,start,end:start+60000,source:'repwright',exercises:[],prs:[],setCount:0,volumeLb:0});
+          }
+          const future=Date.parse('2026-12-07T13:00:00Z');
+          await RWDB.put('sessions','future',{id:'future',name:'Future dummy workout',start:future,end:future+60000,exercises:[],prs:[],setCount:0,volumeLb:0});
+        }""")
+        await page.reload()
+        before=await page.evaluate("()=>RWDB.all('sessions')")
+        await offline(True)
+        await ask("Show my logged workouts today", "Coaching test workout 4; Coaching test workout 3; Coaching test workout 2; Coaching test workout 1. See History for the rest.")
+        await expect(page.locator("#chat .msg.a").last).not_to_contain_text("Future dummy workout")
+        assert await page.evaluate("()=>RWDB.all('sessions')")==before
         assert len(sent)==2 and all(req["task"]=="coach" for req in sent) and not errors
         await browser.close()
     print("PASS Chromium: exact local machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")

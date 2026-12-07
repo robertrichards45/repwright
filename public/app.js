@@ -5283,6 +5283,16 @@ function coachLocalSchedule(question) {
     const time=setting.start+" to "+setting.end+" local time"+(setting.start>setting.end?", with the cutoff the next morning":"");
     return "Workout reminders are on for "+schedule+", "+time+". "+delivery;
   }
+  if (/^(?:(?:what|which) workouts (?:have i logged|did i log) today|show my logged workouts today)$/.test(q)) {
+    const now=new Date(),today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+    const logged=SESS.filter(s=>Number.isFinite(s.start)&&s.start>=+today&&s.start<=+now).sort((a,b)=>b.start-a.start);
+    if(!logged.length) return "You haven’t logged a workout today on this device.";
+    const shown=logged.slice(0,4).map(s=>{
+      const label=String(s.name||"").trim().slice(0,100)||"Unnamed workout";
+      return label+(s.completionOnly?" (marked done)":"");
+    });
+    return "Logged today on this device: "+shown.join("; ")+(logged.length>shown.length?". See History for the rest.":".");
+  }
   if (/^how many workouts (?:have i logged|did i log) (?:today|this week)$/.test(q)) {
     const today = new Date();
     const from = q.endsWith("today") ? new Date(today.getFullYear(),today.getMonth(),today.getDate()) : mondayOf(today);
