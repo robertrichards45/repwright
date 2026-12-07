@@ -862,22 +862,32 @@ async function startBlank(from) {
 }
 function setLabelSeq(e) { let n = 0; return e.sets.map(z => { if (z.t === "w") return "W"; if (z.t === "d") return "D"; if (z.side !== "R") n++; return z.side ? `${z.t === "a" ? "A" : ""}${n}${z.side}` : z.t === "a" ? "A" : String(n); }); }
 let workoutPhaseWrite = false;
-async function changeWorkoutPhase(phase,action) {
+async function changeWorkoutPhase(phase,action,mode) {
   const workout=ACTIVE;
-  if(!workout||workoutPhaseWrite||guidedWrite||finishingWorkout||restEnd>Date.now())return toast("Finish the current timer or save first.");
+  if(!workout||workoutPhaseWrite||guidedWrite||finishingWorkout)return toast("Finish the current save first.");
   if(!window.RWWorkoutPhases)return;
-  const expected=JSON.stringify(workout);
-  let prePost;
-  try{prePost=RWWorkoutPhases.change(workout,{phase,action,category:sessionCategory(workout)||"general",minutes:$("#phaseMinutes_"+phase)?.value});}
-  catch(error){return toast(error.message);}
+  if(restEnd>Date.now()&&!(action==="timer"&&mode==="discard"))return toast("Finish the current rest timer first.");
+  const expected=JSON.stringify(workout),next=JSON.parse(expected);
+  try{
+    const timer=RWWorkoutPhases.timer(workout);
+    if(action==="timer"){
+      const value=RWWorkoutPhases.timerChange(workout,{phase,action:mode,minutes:$("#phaseTarget_"+phase)?.value});
+      if(value)next.phaseTimer=value;else delete next.phaseTimer;
+    }else{
+      if(timer&&timer.phase!==phase)throw Error("Resolve the other phase timer first.");
+      if(timer&&action==="performed"&&timer.status!=="review")throw Error("Review elapsed time before logging it.");
+      next.prePost=RWWorkoutPhases.change(workout,{phase,action,category:sessionCategory(workout)||"general",minutes:$("#phaseMinutes_"+phase)?.value});
+      if(timer)delete next.phaseTimer;
+    }
+  }catch(error){return toast(error.message);}
   workoutPhaseWrite=true;
   try{
-    const next={...JSON.parse(expected),prePost};
     if(!await RWDB.compareAndPutActive(expected,next))return toast("Workout changed in another tab. Reopen it before recording this phase.");
     if(ACTIVE!==workout||JSON.stringify(workout)!==expected)return toast("Workout changed. Reopen it to review the saved phase.");
-    workout.prePost=prePost;
+    if(next.prePost)workout.prePost=next.prePost;
+    if(next.phaseTimer)workout.phaseTimer=next.phaseTimer;else delete workout.phaseTimer;
     if(route()==="train")render();
-    toast(action==="undo"?"Phase record removed":action==="skipped"?"Phase marked skipped":"Phase saved");
+    toast(action==="timer"?(mode==="discard"?"Timer discarded":mode==="review"?"Review actual minutes before saving":"Phase timer updated"):action==="undo"?"Phase record removed":action==="skipped"?"Phase marked skipped":"Phase saved");
   }catch(error){warnSave(error);}finally{workoutPhaseWrite=false;}
 }
 VIEWS.train = () => {
@@ -1421,6 +1431,8 @@ function tickIntervals(now, stop = false) {
 function timerHtml() { const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
 function tickFn() {
   if(workoutPhaseWrite)return;
+  const phaseClock=window.RWWorkoutPhases&&ACTIVE?.phaseTimer?$("#phaseClock"):null;
+  if(phaseClock)phaseClock.textContent=RWWorkoutPhases.timerText(RWWorkoutPhases.timerView(ACTIVE));
   const el = $("#elapsed"); if (el && ACTIVE) el.textContent = workoutDuration(Date.now() - ACTIVE.start);
   if (ACTIVE?.interval) { tickIntervals(Date.now()); return; }
   guide.cardioTick(Date.now());
@@ -2008,6 +2020,7 @@ function workoutReviewEvidence(exercise) {
 function workoutLogRecap(session) {
   const points = [];
   const add = (priority, text) => points.push({priority,text});
+  for(const line of window.RWWorkoutPhases?.summary(session)||[])add(3,line);
   const normalSets = session.exercises.reduce((total,exercise) =>
     total + exercise.sets.filter(set => set.done && set.t !== "w").length,0);
   const summary = normalSets
@@ -2078,6 +2091,7 @@ function workoutReviewData(session) {
     workingSets:session.setCount, volumeLb:session.volumeLb, goals:S.profile.goals, programGoal:profile.goals?.[0], avoidanceRules:profile.limits,
     limitations:profile.limitNotes, workoutNote:session.workoutNote, workoutCountsNewestWeekFirst:workoutCounts,
     unloggedExercises:session.unloggedExercises,
+    ...(window.RWWorkoutPhases?.summary(session).length?{prePostActivities:RWWorkoutPhases.summary(session)}:{}),
     exercises:session.exercises.map(e => {
       const matches = candidate => candidate.exId === e.exId && candidate.kind === e.kind && !candidate.skipped &&
         candidate.sets.some(set => set.done && set.t !== "w");
@@ -2193,7 +2207,7 @@ async function finishWorkout(expected) {
   }
   const unloggedExercises = A.exercises.filter(e => !e.skipped && !e.sets.some(z => recordedSet(e,z))).map(e => e.name);
   const sess = {...A, end, exercises:kept, volumeLb:Math.round(vol), setCount:sets, prs, source:"repwright",
-    ...(unloggedExercises.length ? {unloggedExercises} : {})}; delete sess.restEnd; delete sess.restFor;
+    ...(unloggedExercises.length ? {unloggedExercises} : {})}; delete sess.restEnd; delete sess.restFor; delete sess.phaseTimer;
   const reviewProvider = SERVER.provider || S.settings.aiConsentProvider;
   if (hasAiConsent(reviewProvider)) sess.coachReview = {status:"pending", provider:reviewProvider};
   try {
@@ -4184,6 +4198,7 @@ document.addEventListener("click", async e => {
   const a = b.dataset.act, A = ACTIVE, ei = +b.dataset.ei, si = +b.dataset.si;
   if(workoutPhaseWrite)return;
   switch (a) {
+    case "phaseTimer": await changeWorkoutPhase(b.dataset.phase,"timer",b.dataset.mode); break;
     case "phaseLog": await changeWorkoutPhase(b.dataset.phase,"performed"); break;
     case "phaseSkip": await changeWorkoutPhase(b.dataset.phase,"skipped"); break;
     case "phaseUndo": await changeWorkoutPhase(b.dataset.phase,"undo"); break;
@@ -4365,6 +4380,7 @@ document.addEventListener("click", async e => {
       closeSheet(); const e = makeExercise({exId:b.dataset.ex, sets:3, reps:"", rest:S.settings.restDefault}); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
     case "finishW": {
       if (!A || finishingWorkout) break;
+      if(window.RWWorkoutPhases?.timer(A)){toast("Review or discard the warm-up/cool-down timer before finishing.");break;}
       if (A.interval) tickIntervals(Date.now());
       if (A.interval) { toast(A.interval.steady ? "Tap Finish cardio to log your time before finishing the workout." : "Stop the interval timer or finish the rounds before finishing the workout."); break; }
       if (A.outdoorRun) { toast("Stop and log your outdoor run before finishing."); break; }
