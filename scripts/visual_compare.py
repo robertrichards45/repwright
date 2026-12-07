@@ -74,7 +74,7 @@ async def main():
     changed = sum(1 for s in summary if s["changedPct"] > .2)
     html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{a.title}</title>
 <style>body{{font:14px system-ui;margin:16px;background:#0b0b0c;color:#e9ebee}}table{{border-collapse:collapse}}td{{padding:6px;vertical-align:top;border-top:1px solid #333}}
-img{{width:260px;border-radius:8px;display:block}}.chg{{color:#ff3047;font-weight:700}}.same{{color:#2fbf86}}th{{text-align:left;padding:6px}}</style></head>
+img{{width:260px;border-radius:8px;display:block}}.chg{{color:#ff3047;font-weight:700}}.same{{color:#2fbf86}}th{{text-align:left;padding:6px}}@media(max-width:700px){{body{{margin:8px}}td{{padding:3px}}img{{width:28vw}}td:first-child{{font-size:12px}}}}</style></head>
 <body><h1>{a.title}</h1><p>{changed} of {len(summary)} screen/theme pairs changed visibly. Same synthetic data and a frozen clock on both sides; red marks changed pixels.</p>
 <table><tr><th>Screen</th><th>Before</th><th>After</th><th>Changes</th></tr>{"".join(rows)}</table></body></html>"""
     open(os.path.join(a.out, "report.html"), "w").write(html)
