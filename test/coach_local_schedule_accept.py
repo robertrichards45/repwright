@@ -86,9 +86,41 @@ async def main():
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await page.goto(BASE+"/#coach")
         await ask("What's today's workout, and should I change it if my knee hurts?", "Fixture personalized schedule advice.", local=False)
+        await ask("Machine distance so far", "There isn’t an active workout")
+        await page.evaluate("""async()=>{
+          await RWDB.put('kv','active',{id:'counter',name:'Bike workout',start:Date.now(),swaps:[],exercises:[
+            {exId:'spin-bike-intervals',uid:'m1',name:'Spin bike',kind:'cardio',distanceMode:'cumulative',distanceUnit:'mi',odometerStart:'0.1 mi',
+             sets:[{id:'a',done:true,min:'1.5',dist:'0.2'},{id:'b',done:true,min:'1.5',dist:'0.9'},{id:'c',dist:'99'}]}
+          ]});
+        }""")
+        await page.reload()
+        await offline(True)
+        active=await page.evaluate("()=>RWDB.get('kv','active')")
+        await ask("How far have I gone on this machine?", "Spin bike: 0.8 mi covered")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==active
+        await offline(False)
+        await page.evaluate("""async()=>{
+          const a=await RWDB.get('kv','active');a.exercises[0].sets[1].dist='0.9 km';
+          await RWDB.put('kv','active',a);
+        }""")
+        await page.reload()
+        await ask("What’s my machine distance so far?", "readings don’t support a reliable distance covered")
+        await page.evaluate("""async()=>{
+          const a=await RWDB.get('kv','active');const e=a.exercises[0];
+          e.sets[1].dist='0.9';
+          e.sets.splice(1,0,{id:'missing-middle'});
+          await RWDB.put('kv','active',a);
+        }""")
+        await page.reload()
+        await ask("Machine distance so far", "readings don’t support a reliable distance covered")
+        await page.evaluate("""async()=>{
+          const a=await RWDB.get('kv','active');a.exercises.push({...a.exercises[0],uid:'m2',name:'Elliptical'});await RWDB.put('kv','active',a);
+        }""")
+        await page.reload()
+        await ask("Machine distance so far", "There’s more than one cardio exercise")
         assert len(sent)==1 and sent[0]["task"]=="coach" and not errors
         await browser.close()
-    print("PASS Chromium: exact local schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
+    print("PASS Chromium: exact local machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
 
 if __name__=="__main__":
     asyncio.run(main())
