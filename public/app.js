@@ -1466,7 +1466,10 @@ VIEWS.train = () => {
     ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
     <button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div></details>
   ${progression.length ? `<details class="card"><summary><b>Progression suggestions</b></summary>
-  ${progression.map(({exercise,evidence}) => `<p><b>${esc(exercise.name)}</b> · Consider the smallest load increase your equipment allows. You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
+  ${progression.map(({exercise,evidence}) => `<p><b>${esc(exercise.name)}</b> · ${(() => { const step = stepFor(exercise.exId, evidence[0].unit);
+    // RW-17.01: the user's own weight jump for this exercise wins over a generic hint.
+    return step ? `Consider adding ${step} ${evidence[0].unit} — your saved weight jump — to reach ${Math.round((Number(evidence[0].weight) + step) * 100) / 100} ${evidence[0].unit}.`
+      : "Consider the smallest load increase your equipment allows."; })()} You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
   <button class="btn block" data-act="addEx">${ic("plus",18)} Add exercise</button>
   </div>
