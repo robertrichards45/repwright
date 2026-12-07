@@ -4957,6 +4957,29 @@ async function applyCoachMode(key) {
   guide.setMicMuted(coachMicMuted);
   await saveState(); render(); toast(`Coach mode: ${mode.label}`);
 }
+// RW-P50.05: one-tap Coach feedback that changes only what it is about. Encouragement changes are undoable;
+// command, advice and voice problems go to a problem report with that category. Counts stay on this phone.
+const COACH_FEEDBACK = {talking:"Too much talking", more:"More encouragement", command:"Wrong command", advice:"Unhelpful advice", voice:"Voice quality"};
+function coachFeedbackSheet() {
+  sheet(`<h3>How is ${esc(cnameOf())} doing?</h3><p class="small mute">Pick one. Encouragement changes apply right away and can be undone; the others open a short problem report.</p>
+    <div class="list">${Object.entries(COACH_FEEDBACK).map(([k, l]) => `<button class="li" data-act="coachFeedbackPick" data-kind="${k}">${esc(l)}</button>`).join("")}</div>
+    <button class="btn" data-act="close">Cancel</button>`);
+}
+async function coachFeedbackPick(kind) {
+  if (!COACH_FEEDBACK[kind]) return;
+  S.coachFeedback = {...(S.coachFeedback || {}), [kind]:((S.coachFeedback || {})[kind] || 0) + 1};
+  closeSheet();
+  if (kind === "command" || kind === "advice" || kind === "voice") { await saveState(); openReport("coach", {command:"command", advice:"guidance", voice:"audio"}[kind]); return; }
+  const order = ["minimal","normal","frequent"], before = RWPersonalities.frequencyKey(S.settings.coachFrequency), i = order.indexOf(before);
+  const next = order[Math.max(0, Math.min(order.length - 1, i + (kind === "talking" ? -1 : 1)))];
+  if (next === before) {
+    await saveState();
+    toast(kind === "talking" ? "Encouragement is already at its lowest. Try Coach mode: On demand in Coach settings." : "Encouragement is already at its highest.");
+    return;
+  }
+  S.settings.coachFrequency = next; await saveState(); render();
+  toast(`Encouragement: ${RWPersonalities.frequencyLabels[next]}`, async () => { S.settings.coachFrequency = before; await saveState(); render(); });
+}
 function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
 }
@@ -5011,6 +5034,7 @@ VIEWS.coach = () => {
       ${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
     <div class="fp-pills"><span class="fp-pill ${muted ? "" : "ok"}">${ic("mic",14)} ${muted ? "Microphone muted" : "Mic on only while you talk"}</span><span class="fp-pill">${ic("spark",14)} Learns your plan and history</span></div>
     <p class="small mute" style="margin:0">${cname} is an AI coach. Replies can be wrong and aren’t medical advice; workout commands run on this phone.</p>
+    <div><button class="btn sm ghost" data-act="coachFeedback">Give ${esc(cname)} feedback</button></div>
     <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
     <div class="fp-row"><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
   </section>
@@ -6368,6 +6392,8 @@ document.addEventListener("click", async e => {
     case "unskip": delete A.exercises[ei].skipped; await saveActive(); render(); break;
     case "exSetup": exSetupSheet(b.dataset.ex); break;
     case "coachMode": void applyCoachMode(b.dataset.mode); break;
+    case "coachFeedback": coachFeedbackSheet(); break;
+    case "coachFeedbackPick": void coachFeedbackPick(b.dataset.kind); break;
     case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}" data-guide-from="${esc(e2.uid)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }

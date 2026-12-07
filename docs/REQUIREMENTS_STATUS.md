@@ -103,6 +103,7 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-23.01 (primary actions and Coach status consolidated) | yes | yes | — | n/a | yes | [68] |
 | RW-23.02 (program shortcuts simplified) | yes | yes | — | n/a | yes | [68] |
 | RW-23.03 (useful quick action without clutter) | yes | yes | — | n/a | yes | [68] |
+| RW-P50.05 (low-friction coaching feedback; adapts only in scope) | yes | yes | — | n/a | yes | [69] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
