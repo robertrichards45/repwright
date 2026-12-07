@@ -37,3 +37,21 @@ test('single comparable attempt gap analysis matches shared Node preparation res
  const baseline=Object.fromEntries(Object.entries(r.readings).map(([id,v])=>[id,{...v,date:r.date,fingerprint:t.fingerprint,kind:'test',protocolConfirmed:true}]));
  assert.deepEqual(a,P.analyzePreparation(t,{...opts,baseline}));
 });
+
+test('saved goals keep their exact rules version and are opt-in, removable, and backup-safe',async()=>{
+ let state=await M.addVersion(null,spec(),digest);const t=state.tests[0];
+ const input={goal:{kind:'pass',other:'ignored'},testDate:'2026-12-28',savedOn:'2026-12-07'};
+ state=M.saveGoal(state,t,input);
+ assert.deepEqual(state.goals[0],{fingerprint:t.fingerprint,goal:{kind:'pass'},testDate:'2026-12-28',savedOn:'2026-12-07'});
+ assert.deepEqual(await M.validateState(state,digest),state);
+ assert.throws(()=>M.saveGoal(state,t,{...input,testDate:'2026-12-06'}),/must not precede/);
+ assert.throws(()=>M.saveGoal(state,t,{...input,goal:{kind:'points',points:100}}),/Invalid target/);
+ const other=spec();other.version='v2';state=await M.addVersion(state,other,digest);
+ assert.equal(state.goals.some(g=>g.fingerprint===state.tests[1].fingerprint),false);
+ const conflict=M.saveGoal(state,t,{...input,testDate:'2027-01-02'});
+ const kept=await M.prepareBackupMerge(state,conflict,digest);
+ assert.equal(kept.conflicts,1);assert.deepEqual(kept.next.goals,state.goals);
+ const bad=structuredClone(state);bad.goals[0].fingerprint=state.tests[1].fingerprint;
+ bad.goals[0].goal={kind:'tier',id:'fake'};await assert.rejects(M.validateState(bad,digest),/Unknown classification/);
+ assert.deepEqual(M.removeGoal(state,t.fingerprint),{version:1,tests:state.tests,results:[]});
+});
