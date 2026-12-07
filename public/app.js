@@ -5110,5 +5110,5 @@ const premiumBridge=RWPremium.install({
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
-window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi};
+window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd};
 }
