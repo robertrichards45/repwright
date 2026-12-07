@@ -115,21 +115,24 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-12.03 (minimal context per task) | yes | yes | — | n/a | yes | [72] |
 | RW-14.04 (multi-worker cache and privacy tested; experiments disabled) | yes | yes | — | n/a | yes | [73] |
 | RW-14.01 (reusable cues, context, anti-repetition, device cache, private dynamic audio) | yes | yes | — | n/a | yes | [73] |
-| ['RW-06.01', 'done'] | yes | yes | — | n/a | yes | [74] |
-| ['RW-06.03', 'done'] | yes | yes | — | n/a | yes | [74] |
-| ['RW-08.03', 'done'] | yes | yes | — | n/a | yes | [74] |
-| ['RW-09.01', 'done'] | yes | yes | — | n/a | yes | [74] |
-| ['RW-09.02', 'done (coach replies + typed turns; athlete voice needs paid transcription)'] | yes | yes | — | n/a | yes | [74] |
-| ['RW-09.03', 'done'] | yes | yes | — | n/a | yes | [74] |
-| ['RW-06.02', 'done'] | yes | yes | — | n/a | yes | [75] |
-| ['RW-08.03', 'done (panel filler is silent)'] | yes | yes | — | n/a | yes | [75] |
-| ['RW-05.02', 'done'] | yes | yes | — | n/a | yes | [76] |
-| ['RW-05.03', 'done'] | yes | yes | — | n/a | yes | [76] |
-| ['RW-25.03', 'done'] | yes | yes | — | n/a | yes | [77] |
-| ['RW-P47.05', 'done'] | yes | yes | — | n/a | yes | [78] |
-| ['RW-17.01', 'done (plateaus: BR2-08)'] | yes | yes | — | n/a | yes | [79] |
-| ['RW-41.03', 'done'] | yes | yes | — | n/a | yes | [80] |
-| ['RW-30.02', 'done'] | yes | yes | — | n/a | yes | [80] |
+| RW-06.01 | yes | yes | — | n/a | yes | [74] |
+| RW-06.03 | yes | yes | — | n/a | yes | [74] |
+| RW-08.03 | yes | yes | — | n/a | yes | [74] |
+| RW-09.01 | yes | yes | — | n/a | yes | [74] |
+| RW-09.02 (coach replies + typed turns; athlete voice needs paid transcription) | yes | yes | — | n/a | yes | [74] |
+| RW-09.03 | yes | yes | — | n/a | yes | [74] |
+| RW-06.02 | yes | yes | — | n/a | yes | [75] |
+| RW-08.03 (panel filler is silent) | yes | yes | — | n/a | yes | [75] |
+| RW-05.02 | yes | yes | — | n/a | yes | [76] |
+| RW-05.03 | yes | yes | — | n/a | yes | [76] |
+| RW-25.03 | yes | yes | — | n/a | yes | [77] |
+| RW-P47.05 | yes | yes | — | n/a | yes | [78] |
+| RW-17.01 (plateaus: BR2-08) | yes | yes | — | n/a | yes | [79] |
+| RW-41.03 | yes | yes | — | n/a | yes | [80] |
+| RW-30.02 | yes | yes | — | n/a | yes | [80] |
+| RW-P48.04 (short, travel and different-gym versions) | yes | yes | — | n/a | yes | [81] |
+| RW-VOICE.01 (fixture; real listening is a device check) | yes | yes | — | n/a | yes | [81] |
+| RW-VOICE.02 (fixture; real listening is a device check) | yes | yes | — | n/a | yes | [81] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
