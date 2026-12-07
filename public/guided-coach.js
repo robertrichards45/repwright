@@ -121,39 +121,31 @@
     return {slowing:last > first * 1.35 && last - first > .2, reps:reps.length};
   }
 
-  const prompts = {
-    calm:["Take a breath and reset.", "Set your position before you move.", "Stay smooth through the whole rep.", "One clean rep at a time.", "Find your rhythm again.", "Keep the pace you can control."],
-    motivational:["Good work. Let’s build on it.", "Back in at your pace. Make this one count.", "Bring that same focus to the next set.", "You’re putting the work in. Stay with it.", "Reset and give me a clean first rep.", "Good rhythm. Keep it going."],
-    intense:["Lock in! Make that first rep count!", "Let’s go! Own every inch of this set!", "Get tight! Give me a strong first rep!", "Plant your feet and drive!", "Stay on it! One clean rep at a time!", "Bring the heat! Keep those reps clean!"],
-    gymBro:["Alright, we’re back. Smooth first rep.", "Let’s go. Set up like you mean it.", "Good work. Bring it back around.", "Keep that rhythm. You’ve got this.", "Dial in the setup. One clean rep.", "You’re doing the work. Stay with me."],
-  };
+  // Personality data lives in coach-personalities.js (RW-VOICE.09).
+  const P = typeof module !== "undefined" && module.exports ? require("./coach-personalities") : root.RWPersonalities;
+
   function encouragement(style, index) {
-    const lines = Object.hasOwn(prompts, style) ? prompts[style] : prompts.motivational;
+    const lines = P.get(style).prompts;
     return lines[index % lines.length];
   }
 
   function exerciseEncouragement(style, index, exercise) {
     if (!exercise) return encouragement(style,index);
-    const name = exercise.name;
     const focus = exercise.kind === "cardio" ? ["keep your effort steady", "find a rhythm you can maintain", "stay with your own pace"]
       : exercise.kind === "strength" ? ["keep each rep controlled", "set up the same way for each rep", "finish each rep with the same form"]
       : ["keep the movement controlled", "take your time with the setup", "find a repeatable rhythm"];
-    const cue = focus[index % focus.length];
-    if (style === "intense") return `${name}. Lock in and ${cue}!`;
-    if (style === "gymBro") return `You’ve got this on ${name}. Just ${cue}.`;
-    if (style === "calm") return `Take your time on ${name}, and ${cue}.`;
-    return `Good work on ${name}. Keep going and ${cue}.`;
+    return P.exerciseLine(style, exercise.name, focus[index % focus.length]);
   }
 
   const voices = ["marin", "cedar", "coral", "verse", "sage", "ash", "alloy", "ballad", "echo", "shimmer"];
-  const styleVoices = {calm:"sage", motivational:"marin", intense:"cedar", gymBro:"verse"};
-  const styleLabels = {calm:"Calm", motivational:"Motivational", intense:"Intense", gymBro:"Gym Bro"};
+  const styleVoices = P.autoVoices;
+  const styleLabels = P.labels;
 
   function preferredVoice(settings) {
     if (voices.includes(settings.voiceEngine)) return settings.voiceEngine;
     if (!settings.voiceEngine && voices.includes(settings.liveCoachVoice)) return settings.liveCoachVoice;
     if (settings.voiceEngine === "device") return "marin";
-    return styleVoices[settings.voiceStyle] || styleVoices.motivational;
+    return P.get(settings.voiceStyle).autoVoice;
   }
 
   const api = {parse, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,

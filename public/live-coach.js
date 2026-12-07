@@ -6,7 +6,7 @@ window.RWLiveCoach = (() => {
   function open({sheet, closeSheet, context, style, voice, voiceSetting, passcode, unavailable, previewOnly = false,
     previewAvailable = true, replyAudioAvailable = previewAvailable, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose}) {
     const catalog = window.RWGuided;
-    const styles = catalog?.styleLabels || {calm:"Calm",motivational:"Motivational",intense:"Intense",gymBro:"Gym Bro"};
+    const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
     const options = (keys, label) => keys.map(key=>`<option value="${key}">${label(key)}</option>`).join("");
     const dialog = sheet(`<h3>${previewOnly ? "Coach voice" : "Talk to Coach"}</h3>
@@ -187,7 +187,7 @@ window.RWLiveCoach = (() => {
       }
       if (message && window.speechSynthesis && window.SpeechSynthesisUtterance) {
         const cue = new window.SpeechSynthesisUtterance(message);
-        cue.rate = settings.style === "calm" ? .86 : settings.style === "intense" ? 1.09 : 1;
+        cue.rate = window.RWPersonalities?.get(settings.style).deviceRate ?? 1;
         current.device = true;
         cue.onend = cue.onerror = () => {
           if (playback === current) { playback = null; controls(); }

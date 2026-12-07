@@ -1,6 +1,6 @@
 // Repwright service worker: the app opens and logs workouts with no connection.
-const V = "rw-v37";
-const SHELL = ["./", "index.html", "db.js", "data.js", "program.js", "guides.js", "exercise-reference.js", "live-coach.js", "guided-coach.js", "guided-session.js", "premium.js", "workout-screenshot.js", "app.js", "pose.js", "squat.mjs", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-180.png"];
+const V = "rw-v38";
+const SHELL = ["./", "index.html", "db.js", "data.js", "program.js", "guides.js", "exercise-reference.js", "coach-personalities.js", "live-coach.js", "guided-coach.js", "guided-session.js", "premium.js", "workout-screenshot.js", "app.js", "pose.js", "squat.mjs", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-180.png"];
 SHELL.push("progression.js", "pushup.mjs", "plank.mjs", "barbell-form.mjs");
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(url => new Request(url, {cache:"reload"})))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== "rw-vendor").map(k => caches.delete(k)))).then(() => self.clients.claim())); });
