@@ -1,12 +1,32 @@
 """Actual app: optional nutrition review, explicit completeness, read-only results, age gate."""
-import asyncio,os
+import asyncio,os,re
+from pathlib import Path
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await b.new_context(viewport={"width":390,"height":844})
-        await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        old_ready=asyncio.Event()
+        release_old=asyncio.Event()
+        looked_up=[]
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/"):
+                return await r.abort()
+            if "/api/barcode/" not in r.request.url:
+                return await r.continue_()
+            code=r.request.url.rsplit("/",1)[-1]
+            looked_up.append(code)
+            if code=="12345678":
+                old_ready.set()
+                await release_old.wait()
+            try:
+                return await r.fulfill(json={"name":"Old product" if code=="12345678" else "Verified label fixture","serving":"100 g",
+                    "nutrition":{"cal":200,"protein":10,"carbs":20,"fat":8}})
+            except Exception:
+                # The first request is deliberately cancelled by editing the code.
+                if code!="12345678":raise
+        await ctx.route("**/*",route)
         page=await ctx.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
         await page.goto(BASE+"/#today")
         shortcut=page.get_by_role("region",name="Nutrition shortcut")
@@ -62,7 +82,44 @@ async def main():
         await page.evaluate("""async()=>{const st=await RWDB.get('kv','state');st.profile.age=16;await RWDB.put('kv','state',st)}""")
         await page.reload()
         await expect(page.get_by_text("Adult personalized measurement and food-target review is unavailable",exact=False)).to_be_visible()
+        await page.get_by_role("button",name="Scan barcode").click()
+        dialog=page.get_by_role("dialog",name="Scan a food barcode")
+        code=dialog.get_by_label("Barcode number")
+        lookup=dialog.get_by_role("button",name="Look up product")
+        photo=dialog.locator("#rwBarcodeFile")
+        await photo.set_input_files({"name":"blurred.png","mimeType":"image/png","buffer":b"not an image"})
+        await expect(dialog.get_by_text("Couldn’t read the barcode",exact=False)).to_be_visible()
+        await photo.set_input_files(str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png"))
+        await expect(code).to_have_value("9876543210128")
+        await expect(dialog.get_by_text("Barcode found. Tap Look up product.",exact=True)).to_be_visible()
+        assert looked_up==[]
+        await code.fill("12345678")
+        await lookup.click()
+        await asyncio.wait_for(old_ready.wait(),timeout=5)
+        await code.fill("98765432")
+        await lookup.click()
+        await expect(dialog.get_by_text("Verified label fixture",exact=True)).to_be_visible()
+        release_old.set()
+        await expect(dialog.get_by_text("Old product",exact=True)).to_have_count(0)
+        await code.fill("98765431")
+        await expect(dialog.get_by_role("button",name="Log reviewed serving")).to_have_count(0)
+        await ctx.set_offline(True)
+        await lookup.click()
+        await expect(dialog.get_by_text("Product lookup needs a connection",exact=False)).to_be_visible()
+        assert looked_up==["12345678","98765432"]
+        await ctx.set_offline(False)
+        await lookup.click()
+        await expect(dialog.get_by_text("Verified label fixture",exact=True)).to_be_visible()
+        target_day=re.search(r"\d{4}-\d{2}-\d{2}",await dialog.inner_text()).group()
+        # A different tab can append between review and confirmation; preserve both entries.
+        await page.evaluate("""async d=>{await RWDB.put('meals',d,[{id:'elsewhere',name:'Already logged',cal:45,protein:0,carbs:10,fat:0}]);}""",target_day)
+        await dialog.get_by_label("Amount eaten (grams)").fill("50")
+        await dialog.get_by_role("button",name="Log reviewed serving").click()
+        await expect(dialog).to_have_count(0)
+        logged=await page.evaluate("d=>RWDB.get('meals',d)",target_day)
+        assert [(x["name"],x["cal"]) for x in logged]==[("Already logged",45),("Verified label fixture (50 g)",100)]
+        assert looked_up==["12345678","98765432","98765431"]
         assert not errors,errors
         await b.close()
-    print("PASS real app: local nutrition review, explicit completeness, estimates, comparable body trends, age gate, no writes")
+    print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry, stale/offline lookup protection, explicit same-day save")
 asyncio.run(main())

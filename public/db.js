@@ -162,6 +162,13 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true});
       };
     })),
+    appendFoodEntry: (day, item) => tx("meals","readwrite",async store=>{
+      const current=await req(store.get(day));
+      const list=Array.isArray(current)?current:[];
+      if(list.some(entry=>entry.id===item.id))return list;
+      const next=[...list,item];
+      await req(store.put(next,day));return next;
+    }),
     compareAndPutCardioSession: (id, expected, next) => tx("sessions","readwrite",async store=>{
       const current=await req(store.get(id));
       if(JSON.stringify(current)!==expected)return false;
