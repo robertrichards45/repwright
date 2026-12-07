@@ -85,3 +85,16 @@ test('Marine Corps starter only defines events, with no default scores or user c
   assert.throws(()=>get('auto','2026-12-07'),/administrator/);
   assert.throws(()=>get('pull','2027-03-08'),/Recheck/);
 });
+
+test('source search recognizes agency aliases, combines search terms and never fetches',()=>{
+  const {entries,searchEntries}=require('../public/fitness-source-directory');
+  const ids=query=>searchEntries(query).map(e=>e.id);
+  assert.deepEqual(ids(' UsMc PFT '),['usmc']);
+  assert.deepEqual(ids('Federal Bureau'),['fbi']);
+  assert.deepEqual(ids('usaf'),['airforce']);
+  assert.deepEqual(ids('military navy'),['navy']);
+  assert.deepEqual(ids('coast guard recruiting'),['coastguard']);
+  assert.deepEqual(ids('arbitrary URL https://localhost'),[]);
+  assert.deepEqual(ids(''),entries.map(e=>e.id));
+  assert.deepEqual(ids(null),[]);
+});

@@ -18,6 +18,19 @@ async def main():
         await expect(source_list.get_by_role("link",name="Army Fitness Test",exact=True)).to_have_attribute("href","https://www.army.mil/aft/")
         for item in await source_list.get_by_role("link").all():
             assert await item.get_attribute("rel")=="noopener noreferrer"
+        search=source_list.get_by_role("searchbox",name="Search agency references")
+        matching=source_list.locator('#ftSourceMatches')
+        await search.fill("USMC")
+        await expect(matching).to_have_text("1 agency reference")
+        await expect(source_list.get_by_role("link",name="Marine Corps PFT / CFT",exact=True)).to_be_visible()
+        await expect(source_list.get_by_role("link",name="Army Fitness Test",exact=True)).to_have_count(0)
+        await search.fill("no matching agency")
+        await expect(matching).to_contain_text("No references match")
+        await expect(search).to_be_focused()
+        await expect(source_list.get_by_role("link")).to_have_count(0)
+        await search.fill("")
+        await expect(matching).to_have_text("8 agency references")
+        await expect(source_list.get_by_role("link")).to_have_count(11)
         assert await page.evaluate("()=>RWDB.get('kv','fitnessTests')") is None
         # Fix the wall-clock date for the reviewed-source window. Keep timers running normally.
         await page.clock.set_fixed_time(datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc))
