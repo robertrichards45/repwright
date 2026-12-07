@@ -1,24 +1,13 @@
 'use strict';
 // BR2-09.04/.05/.06/.07 partial: private, confirmed custom test snapshots and measured gaps.
 const {createHash} = require('node:crypto');
-const {validateSpec,scoreCustomTest} = require('./fitness-test-scoring');
+const {normalizeCustomSpec,scoreCustomTest} = require('./fitness-test-scoring');
 const requireThat = (ok,message) => { if (!ok) throw new TypeError(message); };
-const text = (v,n) => typeof v === 'string' && v.trim().length > 0 && v.length <= n;
 const own = (o,k) => Object.prototype.hasOwnProperty.call(o,k);
 const date = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10) === v;
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 function createCustomSnapshot(input) {
-  validateSpec(input);
-  requireThat(text(input.label,160),'Test name required');
-  // Explicit field projection: never preserve arbitrary imported instructions, personal data or official claims.
-  const spec={id:input.id,version:input.version,origin:'custom',confirmed:true,label:input.label.trim(),mode:input.mode,
-    events:input.events.map(e=>{
-      requireThat(text(e.protocol,500),'Each event requires a confirmed protocol');
-      const event={id:e.id,label:e.label.trim(),protocol:e.protocol.trim(),unit:e.unit,direction:e.direction,minimum:e.minimum};
-      if(input.mode==='points') Object.assign(event,{defaultPoints:e.defaultPoints,bands:e.bands.map(b=>({threshold:b.threshold,points:b.points}))});
-      return event;
-    })};
-  if(input.mode==='points') Object.assign(spec,{passPoints:input.passPoints,tiers:(input.tiers??[]).map(t=>({id:t.id,points:t.points}))});
+  const spec=normalizeCustomSpec(input);
   return {schema:1,official:false,fingerprint:digest(spec),spec};
 }
 function verifySnapshot(snapshot) {

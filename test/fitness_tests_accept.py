@@ -1,0 +1,56 @@
+"""Offline custom test rules, versioned result history and safe storage."""
+import asyncio,os,json
+from playwright.async_api import async_playwright,expect
+BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+async def main():
+    async with async_playwright() as p:
+        browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,accept_downloads=True)
+        await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        page=await ctx.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+        await page.goto(BASE+"/#fitnesstests");await page.evaluate("()=>navigator.serviceWorker.ready");await page.reload();await ctx.set_offline(True);await page.reload()
+        g=page.get_by_role("region",name="Fitness test preparation")
+        await g.get_by_role("button",name="Create custom test").click()
+        await g.locator("#ftName").fill("Custom fitness example")
+        async def event(i,label,protocol,unit,direction,minimum):
+            for k,v in [("label",label),("protocol",protocol),("minimum",minimum)]:await g.locator(f'[data-ft-row="{i}"][data-ft-key="{k}"]').fill(v)
+            for k,v in [("unit",unit),("direction",direction)]:await g.locator(f'[data-ft-row="{i}"][data-ft-key="{k}"]').select_option(v)
+        await event(0,"Push-ups","One minute","rep","at-least","30")
+        await g.get_by_role("button",name="Add event",exact=True).click()
+        await event(1,"Run","1.5 miles","s","at-most","720")
+        await g.get_by_role("button",name="Save confirmed rules").click()
+        await expect(g.get_by_role("alert")).to_contain_text("Confirm")
+        await g.locator("#ftConfirmRules").check()
+        await g.get_by_role("button",name="Save confirmed rules").click()
+        await expect(g).to_contain_text("Confirmed custom rules saved")
+        await g.get_by_role("button",name="Open",exact=True).click()
+        await g.locator('[data-ft-reading="0"]').fill("30")
+        await g.locator("#ftProtocol").check()
+        await g.get_by_role("button",name="Review results").click()
+        await expect(g).to_contain_text("Incomplete results")
+        await g.locator('[data-ft-reading="1"]').fill("719")
+        await g.get_by_role("button",name="Review results").click()
+        await expect(g).to_contain_text("Reported results meet these custom thresholds")
+        await g.get_by_role("button",name="Save reviewed result").click()
+        await expect(g).to_contain_text("Result saved to its original rules version")
+        await g.get_by_role("button",name="New rules version").click()
+        await g.locator('[data-ft-row="0"][data-ft-key="minimum"]').fill("35")
+        await g.locator("#ftConfirmRules").check()
+        await g.get_by_role("button",name="Save confirmed rules").click()
+        await expect(g.get_by_role("button",name="Open",exact=True)).to_have_count(2)
+        await page.reload();await expect(g.get_by_role("button",name="Open",exact=True)).to_have_count(2)
+        state=await page.evaluate("async()=>await RWDB.get('kv','fitnessTests')")
+        assert len(state["tests"])==2 and len(state["results"])==1 and state["results"][0]["fingerprint"]==state["tests"][0]["fingerprint"],state
+        assert state["tests"][0]["spec"]["events"][0]["minimum"]==30
+        async with page.expect_download() as dl:await g.get_by_role("button",name="Export fitness tests").click()
+        path=await (await dl.value).path()
+        fresh=await browser.new_context(viewport={"width":390,"height":844})
+        await fresh.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        q=await fresh.new_page();q.on("pageerror",lambda e:errors.append(str(e)));await q.goto(BASE+"/#fitnesstests")
+        h=q.get_by_role("region",name="Fitness test preparation");await expect(h.get_by_role("button",name="Create custom test")).to_be_visible()
+        await h.locator("#ftImport").set_input_files(path);await expect(h).to_contain_text("Fitness tests imported")
+        imported=await q.evaluate("async()=>await RWDB.get('kv','fitnessTests')");assert imported==state
+        assert not errors,errors
+        await browser.close()
+    print("PASS real app: private custom fitness test, confirmed rules, incomplete and complete scores, version history, offline, export/import")
+asyncio.run(main())

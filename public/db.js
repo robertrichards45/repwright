@@ -64,6 +64,15 @@ window.RWDB = (() => {
         } catch (error) { reject(error); store.transaction.abort(); }
       };
     })),
+    compareAndPutFitnessTests: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get("fitnessTests");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        if(JSON.stringify(read.result)!==expected)return resolve(false);
+        const write=store.put(next,"fitnessTests");
+        write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
+      };
+    })),
     compareAndPutActive: (expected, next) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       const read = store.get("active");
       read.onerror = () => reject(read.error);
