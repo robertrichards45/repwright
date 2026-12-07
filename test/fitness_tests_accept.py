@@ -50,6 +50,27 @@ async def main():
         h=q.get_by_role("region",name="Fitness test preparation");await expect(h.get_by_role("button",name="Create custom test")).to_be_visible()
         await h.locator("#ftImport").set_input_files(path);await expect(h).to_contain_text("Fitness tests imported")
         imported=await q.evaluate("async()=>await RWDB.get('kv','fitnessTests')");assert imported==state
+        # Point rules use the same score engine and preserve minimum event thresholds.
+        await g.get_by_role("button",name="Create custom test").click()
+        await g.locator("#ftName").fill("Points example")
+        await g.locator("#ftMode").select_option("points")
+        await event(0,"Push-ups","One minute","rep","at-least","30")
+        await g.locator('[data-ft-row="0"][data-ft-key="defaultPoints"]').fill("0")
+        await g.locator('[data-ft-row="0"][data-ft-key="bandText"]').fill("30,40\n40,60")
+        await g.locator("#ftPassPoints").fill("40");await g.locator("#ftTiers").fill("advanced,60")
+        await g.locator("#ftConfirmRules").check();await g.get_by_role("button",name="Save confirmed rules").click()
+        await expect(g).to_contain_text("Confirmed custom rules saved")
+        await g.get_by_role("button",name="Open",exact=True).first.click()
+        await g.locator('[data-ft-reading="0"]').fill("30");await g.locator("#ftProtocol").check()
+        await g.get_by_role("button",name="Review results").click();await expect(g).to_contain_text("40 points")
+        await g.get_by_role("button",name="Save reviewed result").click();await expect(g).to_contain_text("Result saved")
+        await g.locator("#ftBaseline").select_option(index=1)
+        await g.locator("#ftGoalKind").select_option("tier");await g.locator("#ftGoalTier").select_option("advanced")
+        await g.get_by_role("button",name="Compare with target").click()
+        await expect(g.locator("#ftComparison")).to_contain_text("20 points needed")
+        await expect(g.locator("#ftComparison")).to_contain_text("Measured target not met")
+        state=await page.evaluate("async()=>await RWDB.get('kv','fitnessTests')")
+        assert len(state["tests"])==3 and len(state["results"])==2,state
         # Whole-app backup includes fitness versions and results, not just a separate file.
         await page.goto(BASE+"/#settings")
         async with page.expect_download() as full:await page.locator("[data-act=backup]").first.click()
