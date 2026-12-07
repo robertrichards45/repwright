@@ -98,6 +98,19 @@ async def main():
         await g.get_by_role("button",name="Compare with target").click()
         await expect(g.locator("#ftComparison")).to_contain_text("20 points needed")
         await expect(g.locator("#ftComparison")).to_contain_text("Measured target not met")
+        await g.locator("#ftTargetDate").fill("2026-12-28")
+        await page.evaluate("()=>{window.originalGoalWrite=RWDB.compareAndPutFitnessTests;RWDB.compareAndPutFitnessTests=async()=>false}")
+        await g.get_by_role("button",name="Save this goal").click()
+        await expect(g.get_by_role("alert")).to_contain_text("changed in another tab")
+        assert not (await page.evaluate("()=>RWDB.get('kv','fitnessTests')")).get("goals")
+        await page.evaluate("()=>RWDB.compareAndPutFitnessTests=window.originalGoalWrite")
+        await g.get_by_role("button",name="Save this goal").click()
+        await expect(g).to_contain_text("Goal saved on this device")
+        await page.reload()
+        await g.get_by_role("button",name="Open",exact=True).first.click()
+        await expect(g.locator("#ftGoalTier")).to_have_value("advanced")
+        await expect(g.locator("#ftTargetDate")).to_have_value("2026-12-28")
+        await expect(g.locator("#ftBaseline")).to_have_value("")
         state=await page.evaluate("async()=>await RWDB.get('kv','fitnessTests')")
         assert len(state["tests"])==3 and len(state["results"])==2,state
         # Whole-app backup includes fitness versions and results, not just a separate file.
@@ -123,6 +136,13 @@ async def main():
         await expect(z.locator(".toast")).to_contain_text("changed in another tab")
         concurrent=await z.evaluate("async()=>await RWDB.get('kv','fitnessTests')")
         assert concurrent["tests"]==state["tests"] and concurrent["results"]==[]
+        assert concurrent["goals"]==state["goals"]
+        await page.goto(BASE+"/#fitnesstests")
+        await g.get_by_role("button",name="Open",exact=True).first.click()
+        await g.get_by_role("button",name="Clear saved goal").click()
+        await expect(g).to_contain_text("Saved goal cleared")
+        cleared=await page.evaluate("()=>RWDB.get('kv','fitnessTests')")
+        assert not cleared.get("goals") and cleared["results"]==state["results"]
         assert not errors,errors
         await browser.close()
     print("PASS real app: private custom fitness test, confirmed rules, incomplete and complete scores, version history, offline, export/import")

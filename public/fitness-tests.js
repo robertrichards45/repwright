@@ -30,7 +30,17 @@
       const normalized=normalizeReadings(t.spec,r.readings);if(!Object.keys(normalized).length)throw Error('No recorded event');
       ids.add(r.id);results.push({id:r.id,date:r.date,testId:t.spec.id,testVersion:t.spec.version,fingerprint:t.fingerprint,protocolConfirmed:true,readings:normalized});
     }
-    return {version:1,tests,results};
+    const goals=[];
+    if(value.goals!==undefined){
+      if(!Array.isArray(value.goals)||value.goals.length>200)throw Error('Invalid fitness test goals');
+      const seen=new Set();
+      for(const g of value.goals){
+        const t=tests.find(item=>item.fingerprint===g?.fingerprint);
+        if(!t||seen.has(g.fingerprint))throw Error('Missing or duplicate fitness goal rules version');
+        goals.push(normalizeGoal(t,g));seen.add(g.fingerprint);
+      }
+    }
+    return {version:1,tests,results,...(goals.length?{goals}:{})};
   }
   function normalizeReadings(spec,values){
     if(!values||typeof values!=='object'||Array.isArray(values))throw Error('Readings required');
@@ -60,6 +70,24 @@
     const n=normalizeReadings(saved.spec,readings);if(!Object.keys(n).length)throw Error('Enter at least one actual result');
     return {...state,results:[...state.results,{id,date,testId:saved.spec.id,testVersion:saved.spec.version,fingerprint:saved.fingerprint,protocolConfirmed:true,readings:n}]};
   }
+  function normalizeGoal(test,{fingerprint,goal,testDate,savedOn}){
+    if(fingerprint!==test.fingerprint||!validDate(savedOn)||!goal||typeof goal!=='object'||Array.isArray(goal))throw Error('Invalid saved fitness goal');
+    const kind=goal.kind;
+    const normalized=kind==='points'?{kind,points:goal.points}:kind==='tier'?{kind,id:goal.id}:{kind};
+    S.analyzeVerifiedPreparation(test,{asOf:savedOn,testDate,goal:normalized});
+    return {fingerprint,goal:normalized,testDate:testDate??null,savedOn};
+  }
+  function saveGoal(state,test,{goal,testDate,savedOn}){
+    if(!state.tests.some(t=>t.fingerprint===test.fingerprint))throw Error('Test rules are not saved');
+    const g=normalizeGoal(test,{fingerprint:test.fingerprint,goal,testDate,savedOn});
+    const goals=(state.goals||[]).filter(x=>x.fingerprint!==g.fingerprint);
+    if(goals.length>=200)throw Error('Fitness goal limit reached');
+    return {...state,goals:[...goals,g]};
+  }
+  function removeGoal(state,fingerprint){
+    const {goals,...rest}=state, kept=(goals||[]).filter(x=>x.fingerprint!==fingerprint);
+    return kept.length?{...rest,goals:kept}:rest;
+  }
   function mergeHistories(local,imported){
     // Called only after both histories are normalized and fingerprint checked.
     const tests=[...local.tests],results=[...local.results];let conflicts=0;
@@ -74,8 +102,15 @@
       if(old){if(JSON.stringify(old)!==JSON.stringify(r))conflicts++;continue;}
       results.push(r);
     }
-    if(tests.length>200||results.length>2000)throw Error('Imported history exceeds local limits');
-    return {state:{version:1,tests,results},conflicts};
+    const goals=[...(local.goals||[])];
+    for(const g of imported.goals||[]){
+      if(!tests.some(t=>t.fingerprint===g.fingerprint)){conflicts++;continue;}
+      const old=goals.find(x=>x.fingerprint===g.fingerprint);
+      if(old){if(JSON.stringify(old)!==JSON.stringify(g))conflicts++;continue;}
+      goals.push(g);
+    }
+    if(tests.length>200||results.length>2000||goals.length>200)throw Error('Imported history exceeds local limits');
+    return {state:{version:1,tests,results,...(goals.length?{goals}:{})},conflicts};
   }
   const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const button=(action,label,primary=false)=>`<button type="button" class="btn ${primary?'pri':'sm'}" data-ft="${action}">${escape(label)}</button>`;
@@ -140,6 +175,12 @@
     let comparison=null,compareId='',goalKind='pass',goalPoints='',goalTier='',targetDate='';
     const newEvent=()=>({id:makeId(),label:'',protocol:'',unit:'rep',direction:'at-least',minimum:'',defaultPoints:'',bandText:''});
     const resetComparison=()=>{comparison=null;compareId='';goalKind='pass';goalPoints='';goalTier='';targetDate='';};
+    const currentGoal=()=>goalKind==='points'?{kind:'points',points:numeric(goalPoints)}:goalKind==='tier'?{kind:'tier',id:goalTier}:{kind:'pass'};
+    const savedGoal=()=>state.goals?.find(g=>g.fingerprint===active?.fingerprint);
+    function restoreGoal(){
+      const g=savedGoal();if(!g)return;
+      goalKind=g.goal.kind;goalPoints=g.goal.points??'';goalTier=g.goal.id??'';targetDate=g.testDate??'';
+    }
     const attempts=()=>state.results.filter(r=>r.fingerprint===active.fingerprint&&r.date<=today()).slice().sort((a,b)=>b.date.localeCompare(a.date));
     const scoreDetail=s=>s.total===null?'':(' · '+s.total+' points'+(s.tier?' · '+s.tier:''));
     function renderComparison(){
@@ -162,7 +203,9 @@
         const pointDetail=comparison.targetPoints===null?'':`<p>${comparison.total===null?'Incomplete score':comparison.total+' points'} / ${comparison.targetPoints} target${comparison.pointsGap===null?'':' · '+comparison.pointsGap+' points needed'}</p>`;
         details=`<div id="ftComparison" class="stack"><b>${status}</b>${deadline}${rows}${pointDetail}<p class="small mute">This comparison is not a forecast or official qualification decision.</p></div>`;
       }
-      return `<div class="card stack"><h3>Preparation target</h3><p class="small mute">Compare one recorded attempt against the selected rules. No combined best scores, predicted pass or eligibility claim.</p><label class="f">Recorded baseline<select id="ftBaseline">${option('','No baseline selected',compareId)}${a.map(r=>option(r.id,r.date+' · '+scoreText(S.scoreCustomTest(active.spec,r.readings)),compareId)).join('')}</select></label><label class="f">Test date (optional)<input id="ftTargetDate" type="date" min="${escape(today())}" value="${escape(targetDate)}"></label>${goalFields}${button('compare','Compare with target',true)}${details}</div>`;
+      const saved=savedGoal(), past=saved?.testDate&&saved.testDate<today();
+      const savedInfo=saved?`<p class="small mute">Goal saved for this rules version.${past?' Its test date has passed. Update or clear the date before comparing again.':''}</p>`:'';
+      return `<div class="card stack"><h3>Preparation target</h3>${savedInfo}<p class="small mute">Compare one recorded attempt against the selected rules. No combined best scores, predicted pass or eligibility claim.</p><label class="f">Recorded baseline<select id="ftBaseline">${option('','No baseline selected',compareId)}${a.map(r=>option(r.id,r.date+' · '+scoreText(S.scoreCustomTest(active.spec,r.readings)),compareId)).join('')}</select></label><label class="f">Test date (optional)<input id="ftTargetDate" type="date" min="${escape(today())}" value="${escape(targetDate)}"></label>${goalFields}<div class="row wrap">${button('compare','Compare with target',true)}${button('saveGoal','Save this goal')}${saved?button('removeGoal','Clear saved goal'):''}</div>${details}</div>`;
     }
 
     function draw(){
@@ -219,10 +262,12 @@
           if(!confirmRules)throw Error('Confirm the custom rules first');
           const spec=draftToSpec(draft,draft.id||makeId(),makeId());
           const next=await addVersion(state,spec,digest);await write(next);draft=null;active=null;notice='Confirmed custom rules saved.';
-        }else if(action.startsWith('open_')){active=state.tests[Number(action.slice(5))];resetComparison();readings=Object.create(null);confirmed=false;resultDate=today();preview=null;}
+        }else if(action.startsWith('open_')){active=state.tests[Number(action.slice(5))];resetComparison();restoreGoal();readings=Object.create(null);confirmed=false;resultDate=today();preview=null;}
         else if(action==='back'){active=null;preview=null;}
         else if(action==='revise'){draft=editDraft(active.spec);confirmRules=false;}
-        else if(action==='compare'){const goal=goalKind==='points'?{kind:'points',points:numeric(goalPoints)}:goalKind==='tier'?{kind:'tier',id:goalTier}:{kind:'pass'};const selected=attempts().find(r=>r.id===compareId);if(compareId&&!selected)throw Error('Select a current recorded baseline');comparison=compareAttempt(active,selected,{asOf:today(),testDate:targetDate||null,goal});}
+        else if(action==='compare'){const selected=attempts().find(r=>r.id===compareId);if(compareId&&!selected)throw Error('Select a current recorded baseline');comparison=compareAttempt(active,selected,{asOf:today(),testDate:targetDate||null,goal:currentGoal()});}
+        else if(action==='saveGoal'){await write(saveGoal(state,active,{goal:currentGoal(),testDate:targetDate||null,savedOn:today()}));notice='Goal saved on this device.';}
+        else if(action==='removeGoal'){await write(removeGoal(state,active.fingerprint));resetComparison();notice='Saved goal cleared.';}
         else if(action==='preview')preview=preparePreview();
         else if(action==='saveResult'){if(!preview)throw Error('Review the current result first');await write(preview.next);readings=Object.create(null);confirmed=false;preview=null;notice='Result saved to its original rules version.';}
         else if(action.startsWith('deleteResult_')){const id=action.slice(13);await write({...state,results:state.results.filter(r=>r.id!==id)});preview=null;resetComparison();notice='Result deleted.';}
@@ -240,6 +285,6 @@
     host.addEventListener('input',changed);host.addEventListener('change',changed);host.addEventListener('change',importFile);host.addEventListener('click',click);draw();
     void (async()=>{try{raw=await load();state=await validateState(raw,digest);ready=true;}catch(e){error=e.message||'Could not open test records';}draw();})();
   }
-  const api={blank,snapshot,verify,validateState,addVersion,normalizeReadings,addResult,mergeHistories,prepareBackupMerge,parseRows,draftToSpec,editDraft,compareAttempt,mount};
+  const api={blank,snapshot,verify,validateState,addVersion,normalizeReadings,addResult,mergeHistories,saveGoal,removeGoal,prepareBackupMerge,parseRows,draftToSpec,editDraft,compareAttempt,mount};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWFitnessTests=api;
 })(typeof window==='undefined'?globalThis:window);
