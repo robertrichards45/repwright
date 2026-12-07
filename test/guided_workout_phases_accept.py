@@ -82,17 +82,43 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
-        await page.locator('input[data-ei="0"][data-si="0"][data-in="w"]').fill("135")
-        await page.locator('input[data-ei="0"][data-si="0"][data-in="r"]').fill("8")
-        await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
-        await expect(phase.get_by_role("button",name="Start cool-down timer")).to_be_visible()
-        await expect(status).to_be_visible()
-        rest_skip=page.get_by_role("button",name="Skip",exact=True)
-        if await rest_skip.count():
-            await rest_skip.first.click()
-        await typed("start cool-down")
-        await expect(status).to_contain_text("Start a 5-minute cool-down timer")
-        await spoken("confirm")
+        # This planned fixture has one working set, a small rest period and a
+        # four-minute cool-down. Keep the same Coach panel open at rest end.
+        await page.evaluate("""async()=>{
+          const workout=window.__rw.state.ACTIVE;
+          workout.exercises[0].sets.splice(1);
+          workout.exercises[0].target={...workout.exercises[0].target,rest:5};
+          workout.phaseTargets={version:1,warmup:null,cooldown:4};
+          await RWDB.put("kv","active",workout);
+        }""")
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideEffort").uncheck()
+        await page.locator("#guideStart").click()
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        panel=page.get_by_role("dialog")
+        panel_status=panel.locator("#liveCoachStatus")
+        async def panel_voice(words):
+            await panel.get_by_role("button",name="Tap to speak").click()
+            await page.evaluate("""text=>{
+                const msg=window.bridgeMessages.findLast(m=>m.type==="guidedListen");
+                if(!msg||!String(msg.id).startsWith("voice-"))throw Error("No panel listening window");
+                dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:msg.id,text}}));
+            }""",words)
+        await panel_voice("I did eight at 135 pounds")
+        await expect(panel_status).to_contain_text("Confirm or cancel")
+        await panel_voice("confirm")
+        await expect(panel_status).to_contain_text("Take")
+        await expect(panel_status).to_contain_text("Rest is over. Working sets are done.",timeout=12000)
+        await expect(panel_status).to_contain_text("planned cool-down")
+        assert not (await persisted()).get("phaseTimer")
+        assert "cooldown" not in (await persisted())["prePost"]
+        await panel_voice("start cool-down")
+        await expect(panel_status).to_contain_text("Start a 4-minute cool-down timer")
+        await panel_voice("confirm")
+        await expect(panel_status).to_contain_text("Cool-down timer started for 4 minutes")
+        await panel.get_by_role("button",name="Close",exact=True).click()
         await expect(phase.locator("#phaseClock")).to_be_visible()
         await spoken("finish workout")
         await expect(status).to_contain_text("Finish the workout and save")
@@ -113,7 +139,7 @@ async def main():
         assert saved["prePost"]["warmup"]["minutes"] == 1 and saved["prePost"]["cooldown"]["status"] == "skipped"
         assert "phaseTimer" not in saved and not errors, errors
         await browser.close()
-    print("PASS Chromium: offline guided phase controls, native dictation fixture, confirmation, and saved workout totals")
+    print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 
 
 asyncio.run(main())

@@ -5072,7 +5072,7 @@ VIEWS.coach = () => {
     <div class="fp-coach-top"><span class="fp-coach-av lg" aria-hidden="true">${ic("coach",30)}<i class="${muted ? "off" : "on"}"></i></span>
       <div class="grow"><span class="fp-kicker">YOUR TRAINER <span class="tag">Beta</span></span><h1>${cname}</h1><span class="fp-sub">${style}${inten ? ` · ${inten} intensity` : ""}</span></div>
       ${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
-    <div class="fp-pills"><span class="fp-pill ${muted ? "" : "ok"}">${ic("mic",14)} ${muted ? "Microphone muted" : "Mic on only while you talk"}</span><span class="fp-pill">${ic("spark",14)} Learns your plan and history</span></div>
+    <div class="fp-pills"><span class="fp-pill ${muted ? "" : "ok"}">${ic("mic",14)} ${muted ? "Microphone muted" : "Live voice uses your mic while connected"}</span><span class="fp-pill">${ic("spark",14)} Learns your plan and history</span></div>
     <p class="small mute" style="margin:0">${cname} is an AI coach. Replies can be wrong and aren’t medical advice; workout commands run on this phone.</p>
     <div><button class="btn sm ghost" data-act="coachFeedback">Give ${esc(cname)} feedback</button></div>
     <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>

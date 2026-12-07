@@ -34,6 +34,8 @@ async def main():
         assert await page.evaluate("fixtureMicCalls")==0
         await page.get_by_role("button",name="Use text").click()
         await expect(page.locator("#coachIn")).to_be_visible()
+        await expect(page.get_by_text("Live voice uses your mic while connected",exact=True)).to_be_visible()
+        await expect(page.get_by_text("Mic on only while you talk",exact=True)).to_have_count(0)
         await page.goto(BASE+"/#settings")
         await enable.check()
         await expect(enable).to_be_checked()

@@ -113,8 +113,11 @@ window.RWLiveCoach = (() => {
       }
       const busy = !!(call || speech);
       const notice = feedback?.notice?.() || "";
-      if (notice && notice !== shownNotice && !busy) status.textContent = notice;
-      shownNotice = notice;
+      if (!notice) shownNotice = "";
+      else if (!busy && notice !== shownNotice) {
+        status.textContent = notice;
+        shownNotice = notice;
+      }
       start.hidden = previewOnly || !!call;
       turn.hidden = previewOnly || !onDeviceCheckIn || locallyMuted || !!call;
       turn.disabled = !!speech;
