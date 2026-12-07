@@ -1,8 +1,12 @@
 window.RWLiveCoach = (() => {
-  function open({sheet, closeSheet, context, style, voice, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, speechTurn, native, onSelection}) {
+  const LIVE_IDLE_SECONDS = 60;
+  const LIVE_LIMIT_MINUTES = 12;
+  const FEEDBACK_LISTEN_MS = 10000;
+
+  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
+    previewAvailable = true, replyAudioAvailable = previewAvailable, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose}) {
     const catalog = window.RWGuided;
-    const styles = catalog?.styleLabels || {calm:"Calm",motivational:"Motivational",intense:"Intense",gymBro:"Gym Bro"};
+    const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
     const options = (keys, label) => keys.map(key=>`<option value="${key}">${label(key)}</option>`).join("");
     const dialog = sheet(`<h3>${previewOnly ? "Coach voice" : "Talk to Coach"}</h3>
@@ -10,12 +14,30 @@ window.RWLiveCoach = (() => {
         <label class="f">Voice<select id="liveCoachVoice"><option value="auto">Match the delivery style</option>${options(voices,key=>key[0].toUpperCase()+key.slice(1))}</select></label></div>
       <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button></div>
       ${previewOnly ? '<p class="small mute">Each style reads the same line so you can compare its delivery.</p>' : ''}
-      ${previewOnly ? "" : `<p>Start a two-way conversation about your workout. Speak naturally and interrupt the coach whenever you need to.</p>
-      <p class="small mute">Live voice sends microphone audio and workout context to OpenAI. Mute or end the call to close the mic. Tap to speak uses iPhone dictation for one question at a time and sends its transcript to your configured AI.</p>`}
+      ${previewOnly ? "" : `<p>${commandTurn ? "Log a set, change your rest, or ask a workout question." : "Start a two-way conversation about your workout."}</p>
+      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
+      ${feedback ? `<div class="stack" id="liveCoachFeedback" hidden>
+        <p id="liveCoachFeedbackQuestion" role="status"></p>
+        <form id="liveCoachFeedbackForm" class="row coach-entry">
+          <input id="liveCoachFeedbackText" aria-label="Workout feedback" maxlength="400" autocomplete="off">
+          <button class="btn pri" id="liveCoachFeedbackSave" type="submit">Save feedback</button>
+        </form>
+        <div class="row"><button class="btn" id="liveCoachFeedbackSpeak">Tap to answer</button>
+          <button class="btn ghost" id="liveCoachFeedbackStop" hidden>Stop feedback mic</button>
+          <button class="btn ghost" id="liveCoachFeedbackSkip">Skip feedback</button></div>
+      </div>` : ""}
+      ${!previewOnly && pendingCommand ? `<div class="row" id="liveCoachPending" hidden>
+        <p class="small" id="liveCoachPendingText"></p>
+        <button class="btn pri" id="liveCoachConfirm">Confirm</button>
+        <button class="btn" id="liveCoachCancel">Cancel</button>
+      </div>` : ""}
+      ${!previewOnly && commandTurn ? `<form id="liveCoachCommand" class="row coach-entry">
+        <input id="liveCoachText" aria-label="Command or question" placeholder="Try “log six reps”" maxlength="160" autocomplete="off">
+        <button class="btn pri" id="liveCoachSend" type="submit">Send</button></form>` : ""}
       <div class="row"><button class="btn pri" id="liveCoachStart" ${previewOnly ? "hidden" : ""}>Start live voice</button>
-        <button class="btn" id="liveCoachTurn" ${previewOnly || !speechTurn ? "hidden" : ""}>Tap to speak</button>
+        <button class="btn" id="liveCoachTurn" ${previewOnly || !onDeviceCheckIn ? "hidden" : ""}>Tap to speak</button>
         <button class="btn" id="liveCoachSound" hidden>Enable speaker</button>
         <button class="btn" id="liveCoachMute" aria-pressed="false" hidden>Mute mic</button>
         <button class="btn" id="liveCoachEnd" hidden>End conversation</button>
@@ -30,9 +52,26 @@ window.RWLiveCoach = (() => {
     const voiceSelect = dialog.querySelector("#liveCoachVoice");
     const preview = dialog.querySelector("#liveCoachPreview");
     const turn = dialog.querySelector("#liveCoachTurn");
+    const form = commandTurn ? dialog.querySelector("#liveCoachCommand") : null;
+    const textInput = form && dialog.querySelector("#liveCoachText");
+    const sendButton = form && dialog.querySelector("#liveCoachSend");
+    const pending = pendingCommand && dialog.querySelector("#liveCoachPending");
+    const pendingText = pending && dialog.querySelector("#liveCoachPendingText");
+    const confirmButton = pending && dialog.querySelector("#liveCoachConfirm");
+    const cancelButton = pending && dialog.querySelector("#liveCoachCancel");
+    const feedbackCard = feedback && dialog.querySelector("#liveCoachFeedback");
+    const feedbackQuestion = feedbackCard && dialog.querySelector("#liveCoachFeedbackQuestion");
+    const feedbackForm = feedbackCard && dialog.querySelector("#liveCoachFeedbackForm");
+    const feedbackText = feedbackCard && dialog.querySelector("#liveCoachFeedbackText");
+    const feedbackSave = feedbackCard && dialog.querySelector("#liveCoachFeedbackSave");
+    const feedbackSpeak = feedbackCard && dialog.querySelector("#liveCoachFeedbackSpeak");
+    const feedbackStop = feedbackCard && dialog.querySelector("#liveCoachFeedbackStop");
+    const feedbackSkip = feedbackCard && dialog.querySelector("#liveCoachFeedbackSkip");
+    let shownFeedback = null, readingFeedback = null, attemptedFeedback;
+    let locallyMuted = false;
     styleSelect.value = Object.hasOwn(styles,style) ? style : "motivational";
     voiceSelect.value = voiceSetting === "auto" ? "auto" : voices.includes(voice) ? voice : "auto";
-    const selection = () => ({style:styleSelect.value, voice:voiceSelect.value === "auto" ? catalog?.styleVoices[styleSelect.value] || "marin" : voiceSelect.value});
+    const selection = () => ({style:styleSelect.value, intensity, adult:adult === true, voice:voiceSelect.value === "auto" ? catalog?.styleVoices[styleSelect.value] || "marin" : voiceSelect.value});
     styleSelect.onchange = voiceSelect.onchange = () => {
       if (call || speech) return;
       stopPlayback();
@@ -42,16 +81,76 @@ window.RWLiveCoach = (() => {
     const blocked = unavailable || (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia
       ? "Live voice needs microphone and WebRTC support. Open Repwright on your iPhone or in Safari." : "");
     let call = null, playback = null, speech = null;
+    let greeted = false;
     const history = [];
     function controls() {
+      const target = feedback?.get();
+      if (readingFeedback && (!target?.handsFree || readingFeedback.key !== target.key)) cancelFeedbackReading();
+      if (speech?.automatic && speech.listening && (!target?.handsFree || speech.feedbackKey !== target.key)) {
+        stopSpeech();
+        status.textContent = "Feedback mic off.";
+      }
       const busy = !!(call || speech);
       start.hidden = previewOnly || !!call;
-      turn.hidden = previewOnly || !speechTurn || !!call;
+      turn.hidden = previewOnly || !onDeviceCheckIn || locallyMuted || !!call;
       turn.disabled = !!speech;
+      start.disabled = !!blocked || locallyMuted;
+      if (textInput && sendButton) textInput.disabled = sendButton.disabled = busy;
+      if (pending) {
+        const description = pendingCommand();
+        pending.hidden = !description;
+        pendingText.textContent = description && status.textContent !== description ? description : "";
+        pendingText.hidden = !pendingText.textContent;
+        confirmButton.disabled = cancelButton.disabled = busy;
+      }
+      if (feedbackCard) {
+        feedbackCard.hidden = !target || !!call;
+        if (target?.key !== shownFeedback?.key) feedbackText.value = "";
+        shownFeedback = target;
+        const question = target ? [target.name,target.question].filter(Boolean).join(" · ") : "";
+        if (feedbackQuestion.textContent !== question) feedbackQuestion.textContent = question;
+        feedbackText.placeholder = target?.kind === "heartRate" ? "Heart rate (bpm)" : "How it felt";
+        feedbackText.inputMode = target?.kind === "heartRate" ? "numeric" : "text";
+        feedbackText.disabled = feedbackSave.disabled = feedbackSpeak.disabled = feedbackSkip.disabled = busy || !target;
+        feedbackSpeak.hidden = !onDeviceCheckIn || locallyMuted;
+        feedbackStop.hidden = !readingFeedback && !(speech?.automatic && speech.listening);
+        feedbackStop.textContent = readingFeedback ? "Stop feedback prompt" : "Stop feedback mic";
+        if (onDeviceCheckIn && target?.handsFree && feedback.speak && target.key !== attemptedFeedback && !busy &&
+            !playback && !readingFeedback && !locallyMuted && !pendingCommand?.()) {
+          void Promise.resolve().then(() => promptForFeedback(target.key));
+        }
+      }
       preview.disabled = busy || !previewAvailable;
       voiceSelect.disabled = styleSelect.disabled = busy;
     }
+    function cancelFeedbackReading() {
+      const previous = readingFeedback;
+      readingFeedback = null;
+      previous?.controller.abort();
+    }
+    async function promptForFeedback(key) {
+      const target = feedback.get();
+      if (!onDeviceCheckIn || !dialog.isConnected || document.hidden || !target?.handsFree || target.key !== key ||
+          attemptedFeedback === key || call || speech || playback || readingFeedback || locallyMuted || pendingCommand?.()) return;
+      attemptedFeedback = key;
+      const current = readingFeedback = {key,controller:new AbortController()};
+      status.textContent = "Coach is reading the feedback question…";
+      controls();
+      let spoke;
+      try { spoke = await feedback.speak(key,current.controller.signal); }
+      catch { spoke = false; }
+      if (readingFeedback !== current) return;
+      readingFeedback = null;
+      const after = feedback.get();
+      if (spoke && after?.handsFree && after.key === key && dialog.isConnected && !document.hidden) {
+        listenOnce(key,true);
+      } else {
+        if (after?.key === key) status.textContent = "Tap to answer or type your feedback.";
+        controls();
+      }
+    }
     function stopPlayback() {
+      cancelFeedbackReading();
       playback?.controller.abort();
       if (playback?.url) URL.revokeObjectURL(playback.url);
       if (playback?.device) window.speechSynthesis.cancel();
@@ -61,10 +160,10 @@ window.RWLiveCoach = (() => {
       if (audio.getAttribute?.("src")) audio.removeAttribute("src");
       sound.hidden = true;
     }
-    async function speak(message, settings) {
+    async function speak(message, settings, deviceOnly = false) {
       stopPlayback();
       const current = playback = {controller:new AbortController()};
-      if (previewAvailable) {
+      if (!deviceOnly && (message ? replyAudioAvailable : previewAvailable)) {
         try {
           const response = await fetch(message ? "/api/guided-voice" : "/api/voice", {method:"POST",
             headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
@@ -76,6 +175,9 @@ window.RWLiveCoach = (() => {
           if (playback !== current || !dialog.isConnected || document.hidden) return;
           current.url = URL.createObjectURL(blob);
           audio.src = current.url;
+          audio.onended = () => {
+            if (playback === current) { stopPlayback(); controls(); }
+          };
           try { await audio.play(); } catch { if (playback === current) sound.hidden = false; }
           return current;
         } catch (error) {
@@ -85,9 +187,14 @@ window.RWLiveCoach = (() => {
       }
       if (message && window.speechSynthesis && window.SpeechSynthesisUtterance) {
         const cue = new window.SpeechSynthesisUtterance(message);
-        cue.rate = settings.style === "calm" ? .86 : settings.style === "intense" ? 1.09 : 1;
+        cue.rate = window.RWPersonalities?.deviceRateFor(settings.style, intensity) ?? 1;
         current.device = true;
+        cue.onend = cue.onerror = () => {
+          if (playback === current) { playback = null; controls(); }
+        };
         window.speechSynthesis.speak(cue);
+      } else if (playback === current) {
+        playback = null;
       }
     }
     function stopSpeech() {
@@ -97,39 +204,97 @@ window.RWLiveCoach = (() => {
       speech.controller.abort();
       speech = null;
     }
-    function listenOnce() {
-      if (!speechTurn || speech || call || document.hidden) return;
+    function listenOnce(feedbackKey, automatic = false) {
+      if (!onDeviceCheckIn || locallyMuted || speech || call || document.hidden) return;
+      if (feedbackKey) attemptedFeedback = feedbackKey;
       stopPlayback();
-      const current = speech = {controller:new AbortController(), listening:true, id:`voice-${Date.now()}-${Math.random()}`};
+      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, automatic, id:`voice-${Date.now()}-${Math.random()}`};
       controls();
-      status.textContent = "Listening for one question…";
+      status.textContent = feedbackKey ? "Listening for your feedback…" : "Listening for one check-in…";
       current.timeout = setTimeout(() => {
         if (speech !== current) return;
         stopSpeech(); controls();
         status.textContent = "Mic off. Tap to speak when you’re ready.";
-      },18000);
+      },automatic ? FEEDBACK_LISTEN_MS : 18000);
       native({type:"guidedListen", id:current.id});
+    }
+    async function runTurn(current, words, spoken) {
+      try {
+        if (!words) { status.textContent = "No check-in heard. Tap to try again."; return; }
+        const isCurrent = () => current === speech && !document.hidden && dialog.isConnected;
+        const local = current.feedbackKey ? await feedback.answer(current.feedbackKey,words,current.controller.signal) :
+          await commandTurn?.(words,current.controller.signal);
+        if (!isCurrent()) return;
+        if (current.feedbackKey || local) {
+          status.textContent = local?.text || "Check for a new feedback prompt.";
+          locallyMuted ||= !!local?.muted;
+          if (spoken && !local?.muted) await speak(status.textContent,selection(),!!current.feedbackKey);
+          return;
+        }
+        if (!speechTurn) {
+          status.textContent = "General questions need an internet connection and AI permission. Workout commands still work here.";
+          return;
+        }
+        status.textContent = "Coach is thinking…";
+        const messages = [...history,{role:"user",content:words}].slice(-10);
+        const result = await speechTurn(messages,current.controller.signal);
+        if (!isCurrent()) return;
+        history.splice(0,history.length,...messages,{role:"assistant",content:result});
+        status.textContent = result;
+        if (spoken) await speak(result,selection());
+      } catch (error) {
+        if (speech === current) status.textContent = error.message || "Couldn’t reply. Tap to try again.";
+      } finally {
+        if (speech === current) { speech = null; controls(); }
+      }
     }
     async function receiveSpeech(event) {
       const current = speech;
       if (!current?.listening || current.id !== event.detail?.id) return;
       clearTimeout(current.timeout);
       current.listening = false;
-      const words = event.detail.text;
-      try {
-        if (!words) { status.textContent = event.detail.notice || "No question heard. Tap to try again."; return; }
-        status.textContent = "Coach is thinking…";
-        const messages = [...history,{role:"user",content:words}].slice(-10);
-        const result = await speechTurn(messages,current.controller.signal);
-        if (current !== speech || document.hidden || !dialog.isConnected) return;
-        history.splice(0,history.length,...messages,{role:"assistant",content:result});
-        status.textContent = result;
-        await speak(result,selection());
-      } catch (error) {
-        if (speech === current) status.textContent = error.message || "Couldn’t reply. Tap to try again.";
-      } finally {
-        if (speech === current) { speech = null; controls(); }
+      if (!event.detail.text && event.detail.notice) {
+        status.textContent = event.detail.notice;
+        speech = null;
+        controls();
+        return;
       }
+      await runTurn(current,event.detail.text,true);
+    }
+    async function sendTyped(words, feedbackKey) {
+      if (!words || speech || call || document.hidden) return;
+      if (feedbackKey) attemptedFeedback = feedbackKey;
+      stopPlayback();
+      const current = speech = {controller:new AbortController(),listening:false,feedbackKey};
+      controls();
+      await runTurn(current,words,false);
+    }
+    if (form) form.onsubmit = async event => {
+      event.preventDefault();
+      const words = textInput.value.trim();
+      if (!words || speech || call || document.hidden) return;
+      textInput.value = "";
+      await sendTyped(words);
+      if (dialog.isConnected && !speech && !call) textInput.focus();
+    };
+    if (pending) {
+      confirmButton.onclick = () => sendTyped("confirm");
+      cancelButton.onclick = () => sendTyped("cancel");
+    }
+    if (feedbackForm) {
+      feedbackForm.onsubmit = event => {
+        event.preventDefault();
+        if (shownFeedback) void sendTyped(feedbackText.value.trim(),shownFeedback.key);
+      };
+      feedbackSpeak.onclick = () => { if (shownFeedback) listenOnce(shownFeedback.key); };
+      feedbackSkip.onclick = () => { if (shownFeedback) void sendTyped("skip",shownFeedback.key); };
+      feedbackStop.onclick = () => {
+        cancelFeedbackReading();
+        if (speech?.automatic && speech.listening) stopSpeech();
+        status.textContent = "Feedback mic off. Tap to answer or type your feedback.";
+        controls();
+      };
+      feedback.observe(controls);
     }
 
     function stop(message) {
@@ -137,6 +302,8 @@ window.RWLiveCoach = (() => {
       call = null;
       if (previous) {
         clearTimeout(previous.timeout);
+        clearTimeout(previous.idleTimer);
+        clearTimeout(previous.limitTimer);
         previous.abort.abort();
         previous.stream?.getTracks().forEach(track => track.stop());
         previous.events?.close();
@@ -149,6 +316,13 @@ window.RWLiveCoach = (() => {
       status.textContent = message;
     }
 
+    function startIdleCountdown(current) {
+      clearTimeout(current.idleTimer);
+      current.idleTimer = setTimeout(() => {
+        if (call === current) stop("Live voice ended after a minute without conversation. Start it again when you’re ready.");
+      }, LIVE_IDLE_SECONDS * 1000);
+    }
+
     async function play(current) {
       try {
         await audio.play();
@@ -159,12 +333,14 @@ window.RWLiveCoach = (() => {
     }
 
     async function connect() {
-      if (call || speech || blocked || previewOnly) return;
+      if (call || speech || blocked || locallyMuted || previewOnly) return;
       stopPlayback();
       const selected = selection();
-      const current = {abort:new AbortController()};
+      const current = {abort:new AbortController(), greet:!greeted};
       call = current;
-      current.timeout = setTimeout(() => stop("The voice connection timed out. Try again."), 30000);
+      current.timeout = setTimeout(() => {
+        if (call === current) stop("The voice connection timed out. Try again.");
+      }, 30000);
       controls();
       end.hidden = false;
       status.textContent = "Waiting for microphone access…";
@@ -195,21 +371,28 @@ window.RWLiveCoach = (() => {
         events.onopen = () => {
           if (call !== current) return;
           clearTimeout(current.timeout);
+          startIdleCountdown(current);
+          current.limitTimer = setTimeout(() => {
+            if (call === current) stop("Live voice reached its conversation limit. Start it again when you’re ready.");
+          }, LIVE_LIMIT_MINUTES * 60000);
           mute.hidden = false;
           mute.textContent = "Mute mic";
           mute.setAttribute("aria-pressed", "false");
           status.textContent = "Connected. Ask your coach a question.";
-          events.send(JSON.stringify({type:"response.create"}));
+          if (current.greet) {
+            events.send(JSON.stringify({type:"response.create"}));
+            greeted = true;
+          }
         };
         events.onmessage = event => {
           if (call !== current) return;
           let data;
           try { data = JSON.parse(event.data); } catch { return; }
           switch (data.type) {
-            case "input_audio_buffer.speech_started": status.textContent = "Listening…"; break;
-            case "input_audio_buffer.speech_stopped": status.textContent = "Coach is thinking…"; break;
-            case "output_audio_buffer.started": status.textContent = "Coach is speaking…"; break;
-            case "output_audio_buffer.stopped": status.textContent = "Connected. Ask a follow-up anytime."; break;
+            case "input_audio_buffer.speech_started": startIdleCountdown(current); status.textContent = "Listening…"; break;
+            case "input_audio_buffer.speech_stopped": startIdleCountdown(current); status.textContent = "Coach is thinking…"; break;
+            case "output_audio_buffer.started": startIdleCountdown(current); status.textContent = "Coach is speaking…"; break;
+            case "output_audio_buffer.stopped": startIdleCountdown(current); status.textContent = "Connected. Ask a follow-up anytime."; break;
             case "error": stop("The voice service ended the conversation. Try again."); break;
           }
         };
@@ -221,7 +404,7 @@ window.RWLiveCoach = (() => {
           method:"POST",
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
           signal:current.abort.signal,
-          body:JSON.stringify({sdp:peer.localDescription.sdp, context, ...selected}),
+          body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof context === "function" ? context() : context, greet:current.greet, ...selected}),
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));
@@ -242,7 +425,7 @@ window.RWLiveCoach = (() => {
     status.textContent = (!previewOnly && blocked) || (!previewAvailable && previewOnly ? "An OpenAI connection and app passcode are needed for voice samples." : "");
     controls();
     start.onclick = connect;
-    turn.onclick = listenOnce;
+    turn.onclick = () => listenOnce();
     preview.onclick = async () => {
       if (call || speech || !previewAvailable) return;
       const settings = selection();
@@ -266,19 +449,27 @@ window.RWLiveCoach = (() => {
     };
     end.onclick = () => stop("Conversation ended.");
     dialog.querySelector("#liveCoachClose").onclick = closeSheet;
-    const background = () => { if (document.hidden && (call || speech || playback)) stop("Voice stopped when Repwright left the foreground."); };
+    const background = () => {
+      if (document.hidden && (call || speech || playback || readingFeedback)) stop("Voice stopped when Repwright left the foreground.");
+      else if (feedbackCard) controls();
+    };
     const observer = new MutationObserver(() => { if (!dialog.isConnected) dispose(); });
     function leave() {
       if (dialog.isConnected) closeSheet();
       dispose();
     }
+    let disposed = false;
     function dispose() {
+      if (disposed) return;
+      disposed = true;
       stop("Conversation ended.");
       observer.disconnect();
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("rw-guided-result", receiveSpeech);
       document.removeEventListener("visibilitychange", background);
+      feedback?.observe(undefined);
+      onDispose?.();
     }
     observer.observe(document.body, {childList:true});
     window.addEventListener("hashchange", leave);

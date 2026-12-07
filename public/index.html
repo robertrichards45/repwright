@@ -41,6 +41,7 @@ header.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:
 .brand{display:flex;align-items:center;gap:8px;font:700 clamp(20px,5.5vw,24px)/1 var(--fd);letter-spacing:.02em}
 .brand svg{width:30px;height:30px}
 .top .sp{flex:1}
+.chip:has(input:checked){background:var(--acc);color:#fff}.chip input{position:absolute;opacity:0;pointer-events:none}.chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--card2);font:600 14px/1 var(--ft);border:0;cursor:pointer;white-space:nowrap}
 .iconbtn{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:grid;place-items:center;cursor:pointer}
 .iconbtn svg{width:22px;height:22px}
@@ -198,7 +199,7 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 .thumbbar .tb-main{flex-wrap:nowrap}
 .thumbbar .tb-info{flex:1;min-width:0;display:grid;line-height:1.2}
 .thumbbar .tb-info b{overflow-wrap:anywhere}
-.thumbbar .btn{flex-shrink:0}
+.thumbbar .btn{flex-shrink:0;min-height:44px}
 @media(min-width:900px){.thumbbar{left:96px;bottom:0}}
 .thumbbar .timer{position:static;transform:none;width:auto;box-shadow:none}
 .timer .t-wrap{display:grid;flex:1;line-height:1.1}.timer .t-wrap .small{opacity:.75}
@@ -211,6 +212,7 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 @media(max-width:420px){.bars .bl{font-size:9px;writing-mode:vertical-rl;transform:rotate(180deg)}}
 .verdict{font-size:32px;margin-top:4px}.verdict.ok{color:var(--ok)}.verdict.warn{color:var(--warn)}.verdict.bad{color:var(--acc)}.verdict.mute{color:var(--mute)}
 table.pct{width:100%;border-collapse:collapse}table.pct td{padding:8px 4px;border-top:1px solid var(--line)}table.pct td.num{text-align:right;font-size:20px}
+.coach-entry{flex-wrap:nowrap}
 .composer{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));background:var(--bg);padding:8px 0;flex-wrap:nowrap}
 .sticky-actions{position:sticky;bottom:calc(70px + env(safe-area-inset-bottom));background:var(--bg);padding:10px 0}
 details>summary{cursor:pointer}
@@ -232,8 +234,12 @@ details>summary{cursor:pointer}
 <script src="program.js"></script>
 <script src="guides.js"></script>
 <script src="exercise-reference.js"></script>
+<script src="coach-personalities.js"></script>
 <script src="live-coach.js"></script>
 <script src="guided-coach.js"></script>
+<script src="session-adjust.js"></script>
+<script src="coach-memory.js"></script>
+<script src="problem-report.js"></script>
 <script src="guided-session.js"></script>
 <script src="premium.js"></script>
 <script src="progression.js"></script>

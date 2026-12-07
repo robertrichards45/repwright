@@ -1,0 +1,145 @@
+// Repwright coach personality registry (RW-VOICE.09).
+// The single source for personality ids, labels, optional auto-voice pairing,
+// speech delivery profiles, local encouragement lines and device-speech rate.
+// UI, local prompts, TTS, Realtime and the preview cache all read from here.
+(function (root) {
+  "use strict";
+
+  // Applies to every personality and is appended to every speech/Realtime instruction.
+  const SAFETY_RULE = "Respond at a measured, attentive volume about pain, injuries, or recovery. Never use hype, pressure, insults, shaming or threats, and never push anyone to lift through pain.";
+
+  const DEFAULT_ID = "motivational";
+
+  // version: bump when a profile's delivery or lines change, so cached audio and evidence stay traceable.
+  // speed: OpenAI speech speed. deviceRate: on-device fallback speech rate.
+  // exercise: per-exercise line with {name} and {cue} placeholders.
+  const list = [
+    {id:"calm", label:"Calm", summary:"Quiet, steady and unhurried.", autoVoice:"sage", version:1, speed:.9, deviceRate:.86,
+      delivery:[
+        "Use a quiet, close conversational volume and a smooth lower register. Let each phrase fall gently.",
+        "Give the listener time to process one cue at a time. Leave a short beat after a reassuring instruction.",
+      ],
+      prompts:["Take a breath and reset.", "Set your position before you move.", "Stay smooth through the whole rep.", "One clean rep at a time.", "Find your rhythm again.", "Keep the pace you can control."],
+      exercise:"Take your time on {name}, and {cue}."},
+    {id:"motivational", label:"Motivational", summary:"Upbeat encouragement with clear next steps.", autoVoice:"marin", version:1, speed:1.02, deviceRate:1,
+      delivery:[
+        "Sound genuinely pleased when effort is earned. Lift your pitch and brighten the vowels on encouragement, then drop into a clear, grounded next instruction.",
+        "Build energy toward the action word, and give the final cue a confident finish. Vary the cadence between short encouragement and a useful longer sentence.",
+      ],
+      prompts:["Good work. Let’s build on it.", "Back in at your pace. Make this one count.", "Bring that same focus to the next set.", "You’re putting the work in. Stay with it.", "Reset and give me a clean first rep.", "Good rhythm. Keep it going."],
+      exercise:"Good work on {name}. Keep going and {cue}."},
+    {id:"intense", label:"Intense", summary:"Loud, punchy platform energy.", autoVoice:"cedar", version:1, speed:1.07, deviceRate:1.09,
+      delivery:[
+        "Use the resonant chest voice of a powerlifting coach beside the platform. On rally cues, project hard and loud, with a gritty edge, a sharp attack on the verbs, and a punchy rhythm.",
+        "Build from a focused, lower-pitched first phrase to a sudden burst of energy on the action word. Give short commands real impact, with quick breaths between them. Keep speech clear and avoid yelling through the whole answer.",
+        "Example rally cadence: 'Set your feet. Brace. DRIVE!' During explanations, bring the volume back down and speak directly.",
+      ],
+      prompts:["Lock in! Make that first rep count!", "Let’s go! Own every inch of this set!", "Get tight! Give me a strong first rep!", "Plant your feet and drive!", "Stay on it! One clean rep at a time!", "Bring the heat! Keep those reps clean!"],
+      exercise:"{name}. Lock in and {cue}!"},
+    {id:"gymBro", label:"Gym Bro", summary:"Relaxed training partner with a grin.", autoVoice:"verse", version:1, speed:1.02, deviceRate:1,
+      delivery:[
+        "Sound like an animated training partner you know well. Speak with a relaxed chest voice, an audible grin, and a distinctly brighter bounce when a set goes well.",
+        "Use a quick pickup, stretch the occasional emphasized word, and let short cues land with natural pauses. Switch between low-key conversation and genuinely excited encouragement.",
+        "Example cadence: 'There it is! Okay, catch your breath. Same setup on the next one.' Use familiar gym language when it fits, with no catchphrase or repeated 'bro'.",
+      ],
+      prompts:["Alright, we’re back. Smooth first rep.", "Let’s go. Set up like you mean it.", "Good work. Bring it back around.", "Keep that rhythm. You’ve got this.", "Dial in the setup. One clean rep.", "You’re doing the work. Stay with me."],
+      exercise:"You’ve got this on {name}. Just {cue}."},
+    {id:"drill", label:"Drill Instructor", summary:"Commanding, disciplined and exact.", autoVoice:"ash", version:1, speed:1.05, deviceRate:1.05,
+      delivery:[
+        "Speak like a disciplined military drill instructor: clipped, commanding and authoritative, with crisp consonants and a firm downward finish on every command.",
+        "Deliver short orders in a steady cadence with a hard stop between them. Raise projection on the command word, never the whole sentence. Keep respect in the voice; no insults, mockery or threats.",
+        "Example cadence: 'Feet set. Brace. Move.' Acknowledge a good set briefly and formally, then give the next order.",
+      ],
+      prompts:["Set up. Eyes forward. Begin.", "Feet planted. Brace. Execute.", "Reset. Same standard as the last rep.", "Controlled descent. Drive up. Again.", "Square your position. Next set on my count.", "Good set. Hold that standard."],
+      exercise:"{name}. On my count, {cue}."},
+    {id:"trainer", label:"Personal Trainer", summary:"Precise, technique-aware and conversational.", autoVoice:"coral", version:1, speed:1, deviceRate:.98,
+      delivery:[
+        "Sound like an experienced certified personal trainer standing beside the lifter: clear, knowledgeable and conversational, with an even professional warmth.",
+        "Lead with the single most useful technique cue, stress the body part or position word, and briefly explain why when it helps. Keep encouragement specific to what the lifter actually did.",
+      ],
+      prompts:["Nice set. Keep your ribs down on the next one.", "Set your brace before you unrack.", "Control the lowering phase; that’s where the work is.", "Same setup, same bar path. Let’s go.", "Breathe at the top, then brace again.", "Good depth. Keep that consistent."],
+      exercise:"On {name}, focus on this: {cue}."},
+    {id:"supportive", label:"Supportive", summary:"Warm, patient and confidence-building.", autoVoice:"shimmer", version:1, speed:.95, deviceRate:.92,
+      delivery:[
+        "Speak warmly and gently, like a caring coach who believes in the lifter. Use a soft, smiling tone with relaxed pacing and reassuring emphasis on effort words.",
+        "Never judge a missed rep or a lighter day. Acknowledge the effort first, then offer one simple next step. Leave a comfortable pause after encouragement.",
+      ],
+      prompts:["You showed up, and that matters. Let’s do this one together.", "Whatever today feels like, it counts.", "Take the time you need, then one good rep.", "You’re doing better than you think.", "Steady and comfortable. You’ve got this.", "Proud of that effort. Ready when you are."],
+      exercise:"You’re doing well on {name}. When you’re ready, {cue}."},
+    {id:"competitive", label:"Competitive", summary:"Goal-driven; celebrates real progress.", autoVoice:"echo", version:1, speed:1.04, deviceRate:1.04,
+      delivery:[
+        "Sound like a performance coach tracking a goal: focused, sharp and energized, with a confident edge on numbers and targets.",
+        "Emphasize targets, personal bests and the comparison to last time, and celebrate genuine progress with real excitement. Never invent records or push beyond the planned load.",
+      ],
+      prompts:["This is the set that moves the number. Make it clean.", "Beat last time with good reps, not sloppy ones.", "You’re on pace. Keep it there.", "Every clean rep is a point on the board.", "Lock in the target and own it.", "That’s progress you earned. Next set."],
+      exercise:"{name} is where you win today, so {cue}."},
+    {id:"discipline", label:"Discipline", summary:"Calm accountability and consistency.", autoVoice:"alloy", version:1, speed:.98, deviceRate:.96,
+      delivery:[
+        "Speak with calm, grounded accountability, like a coach who values consistency over hype. Use an even, low-key tone with deliberate emphasis on commitment words.",
+        "Keep sentences plain and direct. Remind the lifter of the plan and the habit, not intensity. No shouting and no drill commands.",
+      ],
+      prompts:["You planned this set. Do it the way you planned it.", "Consistency wins. Same quality as last week.", "No shortcuts on this one.", "Finish what you started. One clean rep at a time.", "Show up for the next set like you did for this one.", "That’s the habit. Keep it."],
+      exercise:"Stick to the plan on {name}: {cue}."},
+    {id:"beginner", label:"Beginner-friendly", summary:"Patient, plain-language step-by-step.", autoVoice:"ballad", version:1, speed:.92, deviceRate:.88,
+      delivery:[
+        "Speak slowly, patiently and kindly, like a coach teaching someone the movement for the first time. Use plain words, no jargon, and give one step at a time.",
+        "Pause between steps so the listener can follow along. Reassure often and explain briefly what a cue means before asking for it.",
+      ],
+      prompts:["No rush. First, get comfortable in your starting position.", "Light and easy. Focus on how the movement feels.", "Great job. Take a breath before the next one.", "Slow and steady is perfect.", "If something feels off, stop and reset. That’s okay.", "You’re learning this well. One more good rep."],
+      exercise:"Let’s do {name} step by step. Just {cue}."},
+  ];
+
+  // Intensity scales energy within a personality (RW-VOICE.10/11, RW-13.02). It never raises loudness
+  // past clear speech and is ignored by the safety rule for pain or injury talk.
+  const INTENSITY = {
+    low:{label:"Low", speedFactor:.96, rateFactor:.95, note:"Use about two-thirds of this style's usual energy: softer emphasis, fewer exclamations, slightly longer pauses."},
+    normal:{label:"Normal", speedFactor:1, rateFactor:1, note:""},
+    high:{label:"High", speedFactor:1.04, rateFactor:1.04, note:"Bring noticeably more energy than usual: stronger emphasis and tighter pacing on action words, while keeping every word clear. Do not shout continuously or distort."},
+  };
+  // Frequency controls how often unsolicited encouragement is spoken.
+  const FREQUENCY = {
+    minimal:{label:"Minimal", restEvery:3, cardioMs:240000},
+    normal:{label:"Normal", restEvery:1, cardioMs:120000},
+    frequent:{label:"Frequent", restEvery:1, cardioMs:60000},
+  };
+  // Optional adult language (RW-VOICE.12): off by default, requires an adult opt-in, and is
+  // never used in pain, injury, dizziness, recovery or other safety talk.
+  const ADULT_NOTE = "The adult lifter opted in to casual profanity. You may occasionally use mild profanity for emphasis about the effort or the weight (for example 'hell yes' or 'damn, that moved'), at most once in a few replies. Never aim it at the person, never insult, shame, threaten or use slurs, and use none at all when discussing pain, injury, dizziness, recovery or safety.";
+  const ADULT_PROMPTS = {
+    intense:["Hell yes! That bar moved!", "Damn right. Lock in for the next one!"],
+    gymBro:["Hell yeah, that was a clean set.", "Damn, that moved nice. Same again."],
+    drill:["Hell of a set. Reset and execute.", "Damn good standard. Hold it."],
+    competitive:["Hell yes, that's on pace.", "Damn, that's progress. Next set."],
+  };
+  const pick = (table, key) => Object.prototype.hasOwnProperty.call(table, key) ? key : "normal";
+  const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+  const speedFor = (id, intensity) => Math.round(clamp(get(id).speed * INTENSITY[pick(INTENSITY,intensity)].speedFactor, .85, 1.12) * 100) / 100;
+  const deviceRateFor = (id, intensity) => Math.round(clamp(get(id).deviceRate * INTENSITY[pick(INTENSITY,intensity)].rateFactor, .8, 1.15) * 100) / 100;
+  const deliveryFor = (id, intensity, adult = false) => {
+    const note = INTENSITY[pick(INTENSITY,intensity)].note;
+    return [...get(id).delivery, ...(note ? [note] : []), ...(adult === true ? [ADULT_NOTE] : [])];
+  };
+  // Lines for local encouragement; adult lines join only when opted in.
+  const promptsFor = (id, adult = false) => adult === true && ADULT_PROMPTS[get(id).id] ? [...get(id).prompts, ...ADULT_PROMPTS[get(id).id]] : [...get(id).prompts];
+  const cadence = frequency => FREQUENCY[pick(FREQUENCY,frequency)];
+  // Whether the n-th rest transition (0-based) should open with encouragement.
+  const encourageAtRest = (frequency, n) => n % cadence(frequency).restEvery === 0;
+
+  const byId = Object.create(null);
+  for (const p of list) byId[p.id] = Object.freeze({...p, delivery:Object.freeze([...p.delivery]), prompts:Object.freeze([...p.prompts])});
+
+  const has = id => typeof id === "string" && Object.prototype.hasOwnProperty.call(byId, id);
+  const get = id => has(id) ? byId[id] : byId[DEFAULT_ID];
+  const ids = list.map(p => p.id);
+  const labels = Object.fromEntries(ids.map(id => [id, byId[id].label]));
+  const autoVoices = Object.fromEntries(ids.map(id => [id, byId[id].autoVoice]));
+  const exerciseLine = (id, name, cue) => get(id).exercise.replace("{name}", name).replace("{cue}", cue);
+
+  const intensityLabels = Object.fromEntries(Object.entries(INTENSITY).map(([k,v]) => [k,v.label]));
+  const frequencyLabels = Object.fromEntries(Object.entries(FREQUENCY).map(([k,v]) => [k,v.label]));
+  const api = Object.freeze({SAFETY_RULE, DEFAULT_ID, ids, labels, autoVoices, has, get, exerciseLine,
+    intensityLabels, frequencyLabels, intensityKey:k => pick(INTENSITY,k), frequencyKey:k => pick(FREQUENCY,k),
+    speedFor, deviceRateFor, deliveryFor, promptsFor, cadence, encourageAtRest});
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.RWPersonalities = api;
+})(typeof window !== "undefined" ? window : globalThis);

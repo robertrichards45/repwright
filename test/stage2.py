@@ -9,6 +9,7 @@ async def main():
         await pg.goto(URL); await pg.wait_for_timeout(600); await pg.click("text=Review & import"); await pg.click("text=Import My Program"); await pg.wait_for_timeout(400)
         # notebook: add pinned note to bench, check it shows before first set
         await pg.goto(URL+"#train"); await pg.wait_for_timeout(300); await pg.locator("[data-act=startDay][data-dow='2']").first.click(); await pg.wait_for_timeout(400)
+        if await pg.locator("#rcSkip").count(): await pg.click("#rcSkip"); await pg.wait_for_timeout(300)  # optional readiness check-in (RW-P47)
         await pg.locator("[data-act=exMenu]").first.click(); await pg.click("[data-act=notes]"); await pg.fill("#noteIn","Safety arms on hole 7"); await pg.click("[data-act=noteAdd]"); await pg.wait_for_timeout(200)
         await pg.keyboard.press("Escape"); await pg.evaluate("()=>document.getElementById('sheet')?.remove()"); await pg.goto(URL+"#train"); await pg.wait_for_timeout(300)
         ok("Safety arms on hole 7" in await pg.inner_text("main"), "pinned note shows before first set")

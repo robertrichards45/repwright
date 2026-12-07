@@ -1,0 +1,37 @@
+# Repwright requirement status (public IDs only)
+
+The authoritative requirement text is the owner's private Master Checklist V2.1 (Rev 4). This public file records only stable IDs and status so the repository stays free of private content. Details and evidence are in `DEVELOPMENT_EVIDENCE.md` (item numbers in brackets).
+
+Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = automated Node/Chromium tests with synthetic data; **Device** = verified on a physical iPhone/headphones; **Live** = verified against a live provider; **Released** = on `main`/production. "—" means not done. Nothing below is released.
+
+| ID | Impl | Fixture | Device | Live | Released | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| RW-VOICE.03–08 (six new personalities) | yes | yes | — | — | — | [17] listening review required |
+| RW-VOICE.09 (single personality registry) | yes | yes | n/a | n/a | — | [17] |
+| RW-VOICE.10 (independent voice/personality/intensity/frequency) | yes | yes | — | — | — | [17][18] |
+| RW-VOICE.11 (style distinction) | partial | partial | — | — | — | [18] audio comparison open |
+| RW-VOICE.12 (adult language opt-in) | yes | yes | — | — | — | [19] |
+| RW-VOICE.13 (calm safety talk in every style) | partial | yes | — | — | — | [17][19] model behaviour unverified |
+| RW-VOICE.14 (anti-repetition) | partial | yes | — | — | — | [19] |
+| RW-13.02 (separate voice/style/intensity/frequency controls) | yes | yes | — | — | — | [18] |
+| RW-P47.01/.02/.04/.06 (readiness check-in) | yes | yes | — | n/a | — | [20] |
+| RW-P48.01/.03 (spoken time budget) | yes | yes | — | n/a | — | [20] reuses existing proposeShort |
+| RW-P49.01/.03/.06 (equipment busy, defer) | yes | yes | — | n/a | — | [20][legacy] |
+| RW-P50.01/.02/.03/.06 (Coach memory page) | yes | yes | — | — | — | [21] accounts needed for separation |
+| RW-P53.01/.02/.04/.06 (problem reports, status) | yes | yes | — | n/a | — | [22] collection off until owner enables |
+| RW-P56.02 (backup status) | yes | yes | — | n/a | — | [23] |
+| RW-P58.01 (move/rest/pause) | yes | yes | — | n/a | — | [24] |
+| RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
+
+## Next actionable (no owner action needed)
+
+RW-VOICE.15–17 (one voice identity across every cue, device-speech fallback disclosure), RW-VOICE.21–23 (single customization panel, previews of the exact configuration, persistence tests), RW-P51.01/.06 (progression regression set), RW-P54.01/.03 (set-type audit, voice corrections), RW-P55.01/.04 (exercise library audit), RW-P56.01/.06 (schema migration tests), RW-P57.01/.05 (nutrition audit), RW-P58.06 (time zone/DST tests).
+
+## Blocked on the owner
+
+- Listening review on iPhone with AirPods for all ten personalities (RW-VOICE.29/30, RW-PG.04).
+- Approval and a durable private volume before setting `RW_FEEDBACK_FILE` or `RW_USAGE_LEDGER_FILE` in staging, and separately in production.
+- A support contact address for Help & status (RW-P53.04).
+- Accounts, entitlements, budgets and billing decisions (RW-PG.05, RW-P53.03, RW-P56.03).
+- "Hey Coach" wake-word approach: Apple Vocal Shortcuts vs. an on-device detector and its licensing (RW-VOICE.24).
+- Merge of draft PR #3 and production release after the gates above.

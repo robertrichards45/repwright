@@ -29,6 +29,7 @@ async def main():
         hero=await page.inner_text(".hero"); print(" home hero:", hero.replace("\n"," | ")[:120])
         await page.goto(URL+"#train"); await page.wait_for_timeout(300)
         await page.locator("[data-act=startDay][data-dow='1']").first.click(); await page.wait_for_timeout(500)
+        if await page.locator("#rcSkip").count(): await page.click("#rcSkip"); await page.wait_for_timeout(300)  # optional readiness check-in (RW-P47)
         inp=page.locator("input[data-in=w]").first; await inp.fill("450")
         r=page.locator("input[data-in=r]").first; await r.fill("8")
         await page.locator("button.ck").first.click(); await page.wait_for_timeout(400)
@@ -46,17 +47,23 @@ async def main():
         await page2.close()
         # 4 swap exercise (equipment busy) then finish
         await page.goto(URL+"#train"); await page.wait_for_timeout(500)
-        name0=await page.evaluate("() => window.__rw.state.ACTIVE.exercises[1].name")
-        await page.locator("[data-act=busy]").nth(1).click(); await page.wait_for_timeout(200)
-        await page.click("[data-act=busySwap]"); await page.wait_for_timeout(300)
+        # Use the first exercise that has an equipment-compatible equivalent; the app correctly offers none for some.
+        idx=None
+        for i in range(1, await page.evaluate("() => window.__rw.state.ACTIVE.exercises.length")):
+            await page.locator("[data-act=busy]").nth(i).click(); await page.wait_for_timeout(200)
+            await page.click("[data-act=busySwap]"); await page.wait_for_timeout(300)
+            if await page.locator("#pickList [data-pick]").count(): idx=i; break
+            await page.evaluate("()=>document.getElementById('sheet')?.remove()")
+        ok(idx is not None, f"an equivalent swap is offered (exercise #{idx})")
+        name0=await page.evaluate(f"() => window.__rw.state.ACTIVE.exercises[{idx}].name")
         await page.locator("#pickList [data-pick]").first.click(); await page.wait_for_timeout(300)
-        name1=await page.evaluate("() => window.__rw.state.ACTIVE.exercises[1].name")
-        w1=await page.evaluate("() => window.__rw.state.ACTIVE.exercises[1].sets[0].w")
+        name1=await page.evaluate(f"() => window.__rw.state.ACTIVE.exercises[{idx}].name")
+        w1=await page.evaluate(f"() => window.__rw.state.ACTIVE.exercises[{idx}].sets[0].w")
         ok(name0!=name1 and w1=="", f"swapped '{name0}' -> '{name1}', weight not copied")
-        await page.locator("input[data-in=w]").nth(4).fill("90") if False else None
-        await page.locator(f"#ex-{await page.evaluate('() => window.__rw.state.ACTIVE.exercises[1].uid')} input[data-in=w]").first.fill("100")
-        await page.locator(f"#ex-{await page.evaluate('() => window.__rw.state.ACTIVE.exercises[1].uid')} input[data-in=r]").first.fill("10")
-        await page.locator(f"#ex-{await page.evaluate('() => window.__rw.state.ACTIVE.exercises[1].uid')} button.ck").first.click(); await page.wait_for_timeout(300)
+        uidx=await page.evaluate(f"() => window.__rw.state.ACTIVE.exercises[{idx}].uid")
+        await page.locator(f"#ex-{uidx} input[data-in=w]").first.fill("100")
+        await page.locator(f"#ex-{uidx} input[data-in=r]").first.fill("10")
+        await page.locator(f"#ex-{uidx} button.ck").first.click(); await page.wait_for_timeout(300)
         await page.click("[data-act=finishW] >> nth=0"); await page.wait_for_timeout(500)
         await page.screenshot(path="/tmp/s5_finish.png")
         sheet=await page.inner_text("#sheet")

@@ -29,6 +29,119 @@ window.RWDB = (() => {
   return {
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
+    compareAndPutActive: (expected, next) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+      const read = store.get("active");
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => {
+        if (JSON.stringify(read.result) !== expected) return resolve(false);
+        try {
+          const write = store.put(next, "active");
+          write.onerror = () => reject(write.error);
+          write.onsuccess = () => resolve(true);
+        } catch (error) { reject(error); }
+      };
+    })),
+    compareAndPutFeedbackTarget: async (expected, next, acceptsHistory) => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["kv","sessions"],"readwrite");
+        const state = transaction.objectStore("kv");
+        let result = {saved:false};
+        const active = state.get("active");
+        active.onsuccess = () => {
+          if (JSON.stringify(active.result) !== expected) return;
+          // Keep the history read and workout write in the same transaction.
+          const history = transaction.objectStore("sessions").getAll();
+          history.onsuccess = () => {
+            try {
+              const sessions = history.result.sort((a,b) => b.start - a.start);
+              if (!acceptsHistory(sessions)) { result = {saved:false,sessions}; return; }
+              state.put(next,"active");
+              result = {saved:true};
+            } catch (error) { reject(error); transaction.abort(); }
+          };
+        };
+        transaction.oncomplete = () => resolve(result);
+        transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Workout target could not be saved."));
+      });
+    },
+    saveWeeklyReviewDecision: async (programId, decide) => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["kv","programs","sessions"],"readwrite");
+        const kv = transaction.objectStore("kv");
+        const state = kv.get("state");
+        const program = transaction.objectStore("programs").get(programId);
+        const history = transaction.objectStore("sessions").getAll();
+        let result;
+        history.onsuccess = () => {
+          try {
+            const sessions = history.result.sort((a,b) => b.start - a.start);
+            const changes = decide(state.result,program.result,sessions);
+            if (changes) kv.put({...state.result,...changes},"state");
+            result = {changes,sessions,state:state.result,program:program.result};
+          } catch (error) { reject(error); transaction.abort(); }
+        };
+        transaction.oncomplete = () => resolve(result);
+        transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Weekly review could not be saved."));
+      });
+    },
+    saveWorkoutReview: (id, expected, review) => tx("sessions", "readwrite", store => new Promise((resolve, reject) => {
+      const read = store.get(id);
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => {
+        const latest = read.result;
+        if (!latest || JSON.stringify(latest) !== expected) return resolve({saved:false,latest});
+        try {
+          const write = store.put({...latest, coachReview:review},id);
+          write.onerror = () => reject(write.error);
+          write.onsuccess = () => resolve({saved:true});
+        } catch (error) { reject(error); }
+      };
+    })),
+    commitFinishedWorkout: async (expected, session) => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["kv","sessions"],"readwrite");
+        const state = transaction.objectStore("kv");
+        const read = state.get("active");
+        let written = false;
+        read.onsuccess = () => {
+          if (JSON.stringify(read.result) !== expected) return;
+          try {
+            transaction.objectStore("sessions").put(session,session.id);
+            state.delete("active");
+            written = true;
+          } catch { transaction.abort(); }
+        };
+        transaction.oncomplete = () => resolve(written);
+        transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Workout could not be saved."));
+      });
+    },
+    savePastWorkouts: (sessions, isDuplicate) => tx("sessions", "readwrite", store => {
+      // Check and write in one transaction so an open review in a second tab cannot add the same import.
+      const read = store.getAll();
+      return new Promise((resolve, reject) => {
+        read.onerror = () => reject(read.error);
+        read.onsuccess = () => {
+          const known = read.result;
+          const added = [], existing = [];
+          try {
+            for (const session of sessions) {
+              const duplicate = known.find(other => isDuplicate(other,session));
+              if (duplicate) { existing.push(duplicate); continue; }
+              store.add(session,session.id);
+              known.push(session);
+              added.push(session);
+            }
+            resolve({added,existing});
+          } catch (error) {
+            reject(error);
+            store.transaction.abort();
+          }
+        };
+      });
+    }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
     putBackup: async changes => {
       const db = await open();
