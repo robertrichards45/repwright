@@ -17,7 +17,14 @@ const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
 const PUB = path.join(__dirname, "public");
 const RWGuidedLines = require("./public/guided-coach");
-const previewCache = createGenericSpeechCache(process.env.RW_GENERIC_AUDIO_CACHE_DIR,{publicDir:PUB});
+// RW-VOICE.17: the generic audio cache folder is created privately at startup (Railway containers start empty).
+const AUDIO_CACHE_DIR = process.env.RW_GENERIC_AUDIO_CACHE_DIR?.trim() || "";
+let audioCacheReady = false;
+if (AUDIO_CACHE_DIR && path.isAbsolute(AUDIO_CACHE_DIR) && !path.resolve(AUDIO_CACHE_DIR).startsWith(PUB)) {
+  try { require("node:fs").mkdirSync(AUDIO_CACHE_DIR, {recursive:true, mode:0o700}); audioCacheReady = true; }
+  catch (error) { console.warn("Generic audio cache unavailable:", error.code || error.message); }
+}
+const previewCache = createGenericSpeechCache(audioCacheReady ? AUDIO_CACHE_DIR : "",{publicDir:PUB});
 const { createFeedbackStore } = require("./feedback");
 const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PUB, warn:console.warn});
 const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
@@ -143,7 +150,7 @@ http.createServer(async (req, res) => {
     }
     if (p === "/api/health") return send(res, 200, {
       ok:true, ai:!!(PROVIDER && PASS), passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
-      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled
+      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady
     }, undefined, {"Cache-Control":"no-store"});
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -197,7 +204,7 @@ http.createServer(async (req, res) => {
             if (!spec) return send(res,400,{error:"Invalid voice selection."});
             const result = await previewCache(spec,() => voiceAttempt("voice-preview",model,
               onUsage => coachAudio(PROVIDER,body.style,body.voice,fetch,{model,onUsage,intensity:body.intensity}),
-              process.env.RW_GENERIC_AUDIO_CACHE_DIR ? "miss" : "disabled"));
+              audioCacheReady ? "miss" : "disabled"));
             audio = result.audio;
             if (result.cacheStatus === "hit" || result.cacheStatus === "coalesced") await recordUsage({
               feature:"voice-preview", model, provider:PROVIDER.name, status:audio ? "completed" : "failed",
