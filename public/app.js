@@ -4665,9 +4665,43 @@ function reviewCoachSet(question) {
     finally { coachBusy=false; render(); }
   };
 }
+const coachWeightUnits = "(?:lbs?|pounds?|kgs?|kilograms?)";
+const coachWeightTo = new RegExp(`^convert\\s+(\\d{1,6}(?:\\.\\d{1,4})?)\\s*(${coachWeightUnits})\\s+(?:to|into)\\s+(${coachWeightUnits})[.!?]?$`, "i");
+const coachWeightHowMany = new RegExp(`^how many\\s+(${coachWeightUnits})\\s+(?:is|are in|in)\\s+(\\d{1,6}(?:\\.\\d{1,4})?)\\s*(${coachWeightUnits})[.!?]?$`, "i");
+function coachLocalMath(question) {
+  const q = question.trim();
+  if (q.length > 100) return null;
+  const direct = coachWeightTo.exec(q), questionMatch = direct ? null : coachWeightHowMany.exec(q);
+  const fmt = n => Number(n).toLocaleString(undefined,{maximumFractionDigits:4});
+  const label = token => /^(?:lb|pound)/i.test(token) ? "lb" : "kg";
+  if (direct || questionMatch) {
+    const [raw,input,output] = direct ? direct.slice(1) : [questionMatch[2],questionMatch[3],questionMatch[1]];
+    const n = Number(raw), from = label(input), to = label(output);
+    if (from === to) return `${fmt(n)} ${from} is already in the requested unit.`;
+    const converted = from === "lb" ? n * KG : n / KG;
+    return `${fmt(n)} ${from} is about ${fmt(converted)} ${to}.`;
+  }
+  if (!/^(?:(?:what(?:'s|’s| is) )?(?:my |the )?(?:current|active) workout volume|how much (?:strength )?volume have i logged (?:this workout|so far))[?.!]?$/i.test(q)) return null;
+  if (!ACTIVE) return "There isn’t an active workout. Open Train to start one, or History to see completed workouts.";
+  const lb = strengthVolumeLb(ACTIVE.exercises.map(e=>({...e,sets:e.sets.filter(z=>z.done === true)})));
+  if (!lb) return "No weighted strength volume has been logged in this workout yet. Warm-up, timed and assisted sets aren’t included.";
+  const unit = S.settings.units === "kg" ? "kg" : "lb";
+  const total = Math.round(unit === "kg" ? lb * KG : lb).toLocaleString();
+  return `You’ve logged about ${total} ${unit} of weighted strength volume in this workout (weight × reps). Warm-up, timed and assisted sets aren’t included.`;
+}
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
+    const math=coachLocalMath(q);
+    if(math!==null){
+      coachBusy=true;
+      try {
+        CHAT.push({role:"user",content:q},{role:"assistant",content:math,local:true});
+        await RWDB.put("kv","chat",CHAT);
+      } catch(error) { warnSave(error); }
+      finally {coachBusy=false;render();}
+      return;
+    }
     if(coachTextSetLead.test(q.trim())){reviewCoachSet(q);return;}
     const oneTime=RWGuided.parseTodayMove?.(q);
     if(oneTime){
