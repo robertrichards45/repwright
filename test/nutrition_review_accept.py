@@ -1,0 +1,40 @@
+"""Actual app: optional nutrition review, explicit completeness, read-only results, age gate."""
+import asyncio,os
+from playwright.async_api import async_playwright,expect
+BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+async def main():
+    async with async_playwright() as p:
+        b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx=await b.new_context(viewport={"width":390,"height":844})
+        await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        page=await ctx.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+        await page.goto(BASE+"/#fuel")
+        await expect(page.get_by_text("Training & nutrition check-in",exact=True)).to_be_visible()
+        await page.evaluate("""async()=>{let st=await RWDB.get('kv','state')||{};st.settings={...(st.settings||{}),bodyOn:true,nutritionOn:true};st.profile={...(st.profile||{}),age:30,foodPreferences:{calories:2200,protein:150}};const today=new Date();const ymd=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');const dates=[1,2,3,7].map(n=>{const d=new Date(today);d.setDate(d.getDate()-n);return ymd(d)});st.body=RWBody.mergeDay([],
+          dates[3],{weight:{value:210,unit:'lb',method:'scale'},bodyFatPct:{value:24,unit:'%',method:'bia'}},ymd(today));st.body=RWBody.mergeDay(st.body,ymd(today),{weight:{value:207,unit:'lb',method:'scale'},bodyFatPct:{value:23,unit:'%',method:'bia'}},ymd(today));await RWDB.put('kv','state',st);for(const d of dates.slice(0,3))await RWDB.put('meals',d,[{id:d,name:'Example meal',cal:2100,protein:150,carbs:200,fat:80,src:'AI estimate'}]);}""")
+        await page.reload()
+        g=page.get_by_role("region",name="Training and nutrition review")
+        await expect(g).to_be_visible()
+        await g.get_by_text("Review my records",exact=True).click()
+        await g.locator("#nrRun").click()
+        await expect(g.locator("#nrOutput")).to_contain_text("unavailable")
+        await g.locator("#nrEligible").check()
+        await g.locator("#nrGoal").select_option("cut")
+        await g.locator("#nrRun").click()
+        await expect(g.locator("#nrOutput")).to_contain_text("Not enough confirmed days")
+        for item in await g.locator("[data-nr-date]:enabled").all():await item.check()
+        before=await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','state'))")
+        await g.locator("#nrRun").click()
+        await expect(g.locator("#nrOutput")).to_contain_text("2100 kcal/day")
+        await expect(g.locator("#nrOutput")).to_contain_text("-3 lb")
+        await expect(g.locator("#nrOutput")).to_contain_text("-1 percentage points")
+        await expect(g.locator("#nrOutput")).to_contain_text("3 estimated food entries")
+        await expect(g.locator("#nrOutput")).to_contain_text("No targets or plans have changed")
+        assert before==await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','state'))")
+        await page.evaluate("""async()=>{const st=await RWDB.get('kv','state');st.profile.age=16;await RWDB.put('kv','state',st)}""")
+        await page.reload()
+        await expect(page.get_by_text("Adult personalized measurement and food-target review is unavailable",exact=False)).to_be_visible()
+        assert not errors,errors
+        await b.close()
+    print("PASS real app: local nutrition review, explicit completeness, estimates, comparable body trends, age gate, no writes")
+asyncio.run(main())

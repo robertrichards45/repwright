@@ -3666,12 +3666,19 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   <p class="small mute" style="margin:0">Photo and description estimates use AI with your consent. The photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
   <div id="foodAI"></div>
   <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${Math.round(f.protein || 0)}P · ${Math.round(f.carbs || 0)}C · ${Math.round(f.fat || 0)}F · ${esc(f.src || "")}</span></span><span class="num" style="font-size:20px">${Math.round(f.cal || 0)}</span><button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
-VIEWS.fuel.after = () => { const f = $("#mealPhoto"); if (f) f.onchange = e => { const file = e.target.files[0]; e.target.value = ""; if (file) mealAI({photo:file}); }; };
+VIEWS.fuel.after = () => {
+  const f = $("#mealPhoto");
+  if (f) f.onchange = e => { const file = e.target.files[0]; e.target.value = ""; if (file) mealAI({photo:file}); };
+  if (!S.settings.nutritionOn) return;
+  const view = $("#view .stack"); if (!view) return;
+  const host = document.createElement("div"); view.appendChild(host);
+  RWNutritionReview.mount(host,{today:ymd(),age:S.profile.age,food:FOOD,body:S.settings.bodyOn?S.body:[],settings:S.settings,targets:targets(),workoutDates:SESS.filter(s=>Number.isFinite(s.start)).map(s=>ymd(new Date(s.start)))});
+};
 async function shrink(file, max = 1024) { const url = URL.createObjectURL(file); try { const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return await new Promise(r => c.toBlob(r, "image/jpeg", .82)); } finally { URL.revokeObjectURL(url); } }
 async function mealAI({photo, text}) {
   const out = $("#foodAI"); out.innerHTML = `<div class="card ai row"><span class="spin"></span> Estimating…</div>`;
   try {
-    const body = {task:"json", system:"You are a registered dietitian. Estimate realistically; say what you assumed.", prompt:`${photo ? "Identify each food and drink in this photo. Estimate portions from visual cues (plate, utensils, hands)." : `Meal described as: "${String(text).replace(/"/g, "'")}". Use typical US portions when unstated.`} Return JSON: {"items":[{"name":string,"portion":string (assumed amount),"cal":number,"protein":number,"carbs":number,"fat":number}],"ambiguous":string|null (ask about a portion if it's unclear),"notes":string}`, maxTokens:1500};
+    const body = {task:"json", system:"You are BeyondRep, an AI food logging assistant, not a registered dietitian. Estimate realistically; say what you assumed. Do not provide medical or restrictive dieting advice. Distinguish missing facts from estimates.", prompt:`${photo ? "Identify each food and drink in this photo. Estimate portions from visual cues (plate, utensils, hands)." : `Meal described as: "${String(text).replace(/"/g, "'")}". Use typical US portions when unstated.`} Return JSON: {"items":[{"name":string,"portion":string (assumed amount),"cal":number,"protein":number,"carbs":number,"fat":number}],"ambiguous":string|null (ask about a portion if it's unclear),"notes":string}`, maxTokens:1500};
     if (photo) body.images = [await blobToB64(await shrink(photo))];
     const r = (await aiCall(body, photo ? "meal photo estimates" : "meal estimates")).json;
     pendingFood = (r.items || []).map(x => cleanFood({id:uid(), name:`${x.name}${x.portion ? " (" + x.portion + ")" : ""}`, cal:x.cal, protein:x.protein, carbs:x.carbs, fat:x.fat, src:photo ? "photo estimate" : "AI estimate"}));
