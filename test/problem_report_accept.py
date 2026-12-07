@@ -8,7 +8,7 @@ CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
 async def run(p, base, collecting):
     browser = await p.chromium.launch(executable_path=CHROMIUM)
-    context = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    context = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, accept_downloads=True)
     await context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base + "/") else r.abort())
     page = await context.new_page(); page.set_default_timeout(8000)
     errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
@@ -53,6 +53,17 @@ async def run(p, base, collecting):
         await expect(item.locator("[data-act=reportShare]")).to_be_visible()
         await item.locator("[data-act=reportDelete]").click()
         await expect(page.locator(".li", has_text="Inaccurate guidance")).to_have_count(0)
+
+    # Backup status (RW-P56.02): never backed up, then a created file is recorded with counts.
+    await page.goto(base + "/#help")
+    await expect(page.locator(".li", has_text="Backup")).to_contain_text("No")
+    await page.goto(base + "/#settings")
+    async with page.expect_download() as dl:
+        await page.locator("[data-act=backup]").click()
+    await (await dl.value).path()
+    await expect(page.locator("text=Last backup file created")).to_be_visible()
+    last = await page.evaluate("async () => (await window.RWDB.get('kv','state')).lastBackup")
+    assert last and last["sessions"] == 0 and isinstance(last["at"], int), last
 
     # Opening a report never disturbs an open sheet underneath.
     await page.goto(base + "/#help")

@@ -2468,6 +2468,14 @@ VIEWS.profile.after = () => {
 let lastErrorCode = null;
 window.addEventListener("error", e => { const where = String(e.filename || "").split("/").pop().replace(/[^\w.-]/g, ""); lastErrorCode = `${e.error?.name || "Error"} ${where}:${e.lineno || 0}`.slice(0, 80); });
 window.addEventListener("unhandledrejection", e => { lastErrorCode = (e.reason?.name || "Rejection").replace(/[^\w]/g, "").slice(0, 40); });
+function backupStatus() {
+  const b = S.lastBackup, since = b ? SESS.filter(s => s.start > b.at || (s.end || 0) > b.at).length : SESS.length;
+  const days = b ? Math.floor((Date.now() - b.at) / 864e5) : null;
+  const due = SESS.length > 0 && (!b || (days >= 14 && since > 0) || since >= 10);
+  const text = !b ? (SESS.length ? `No backup file created yet. ${SESS.length} workouts exist only on this device.` : "No workouts to back up yet.")
+    : `Last backup file created ${new Date(b.at).toLocaleDateString()} with ${b.sessions} workouts and ${b.programs} plans.${since ? ` ${since} newer ${since === 1 ? "workout isn’t" : "workouts aren’t"} in it.` : " It includes everything logged since."}`;
+  return {due, text};
+}
 function routeName() { return (location.hash.slice(1).split("/")[0] || "today").replace(/[^a-z0-9-]/g, "").slice(0, 40) || "today"; }
 function reportDiagnostics(screen) {
   return {build:String(WEB_BUILD), nativeVersion:window.RW_NATIVE?.version || null, platform:RWReport.platformOf(navigator.userAgent, window.RW_NATIVE),
@@ -2544,6 +2552,7 @@ VIEWS.help = () => {
     ${row(h ? true : SERVER.healthAt ? false : null, "Repwright server", h ? "Reachable." : SERVER.healthAt ? "Couldn’t reach the server. Your workouts are saved on this device." : "Not checked yet.")}
     ${row(h ? !!h.ai : null, "AI coaching", h?.ai ? `${providerLabel()} is configured.` : "Not configured on this server. Workout logging is unaffected.")}
     ${row(h ? h.provider === "openai" : null, "Premium voice", h?.provider === "openai" ? "Available after you enter the app passcode in Settings → AI features." : "Needs an OpenAI connection on the server. Device speech is used instead.")}
+    ${row(!backupStatus().due, "Backup", backupStatus().text + " Settings → Your data.")}
     ${row(h ? !!h.reports : null, "Problem reports", h?.reports ? "Reports go privately to the app owner." : "This server isn’t collecting reports. Save or share them instead.")}
   </div></div>
   <div class="card stack"><h3>If something isn’t working</h3><ul style="margin:0;padding-left:20px">
@@ -2655,7 +2664,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
-  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans and workouts. Progress photos have a separate encrypted backup.</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
+  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans and workouts. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => {
   if (routeArg() === "coach") $("#coachSettingsHeading").focus();
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
@@ -3947,6 +3956,9 @@ document.addEventListener("click", async e => {
       delete settings.aiConsentProvider;
       const backup = {app:"Repwright", version:1, exported:new Date().toISOString(), state:{...S, settings}, programs:Object.values(PROGS), sessions:SESS, meals:FOOD};
       download(`repwright-backup-${ymd()}.json`, JSON.stringify(backup, null, 1), "application/json");
+      // RW-P56.02: the app can only confirm it created the file, not where the athlete saved it.
+      S.lastBackup = {at:Date.now(), sessions:SESS.length, programs:Object.keys(PROGS).length};
+      await saveState(); render();
       break;
     }
     case "wipe": sheet(`<h3>Delete all Repwright data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
