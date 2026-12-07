@@ -550,6 +550,21 @@ window.RWGuidedSession = (() => {
         return say(old.command.type === "skip_exercise" ? `Skipped ${result.exercise}. ${describe(currentSet())}`
           : `Added a set to ${result.exercise}.`,true);
       }
+      if (old.kind === "memory") {
+        const result = RWMemory.add(S.coachMemory, {text:old.text, kind:old.memoryKind, source:"coach"});
+        if (!result.ok) return say(result.reason === "duplicate" ? "Coach already has that saved." : "I couldn’t save that note.",true);
+        S.coachMemory = result.list;
+        try { await saveState(true); } catch { S.coachMemory = RWMemory.remove(S.coachMemory, result.entry.id); return say("I couldn’t save that note. Try again.",true); }
+        render();
+        return say("Saved. You can edit it in What Coach knows about me.",true);
+      }
+      if (old.kind === "pref") {
+        const previous = S.settings[old.key];
+        S.settings[old.key] = old.value;
+        try { await saveState(true); } catch { S.settings[old.key] = previous; return say("I couldn’t change that setting.",true); }
+        render();
+        return say(old.value === "minimal" ? "Okay, I’ll talk less." : "Okay, more encouragement.",true);
+      }
       if (old.kind === "load") {
         const target = ACTIVE.exercises.find(e => e.uid === old.exercise && !e.skipped);
         if (!target || (old.target != null && old.target !== workoutTarget(ACTIVE)) || !target.sets.some(z => z.id === old.set && z.done)) {
@@ -655,6 +670,11 @@ window.RWGuidedSession = (() => {
         return propose({kind:"action",command:{type:"apply_exercise_substitution",target,exercise:result.exerciseId,replacement:result.replacement}},
           `Swap the remaining sets of ${result.exercise} to ${result.name} for today? Confirm or cancel.`);
       }
+      // RW-P50.02: explicit preferences are saved or applied only after confirmation.
+      if (command.type === "remember") return propose({kind:"memory", text:command.text, memoryKind:command.kind},
+        `Save “${command.text}” to what Coach knows about you? Confirm or cancel.`);
+      if (command.type === "coach_frequency") return propose({kind:"pref", key:"coachFrequency", value:command.value},
+        command.value === "minimal" ? "Switch to minimal encouragement? Confirm or cancel." : "Switch to frequent encouragement? Confirm or cancel.");
       if (command.type === "time_budget") {
         if (ACTIVE.interval || ACTIVE.outdoorRun) return reply("Finish the running tracker first, then ask me to fit the time.",true);
         return reply(adjustForTime?.(command.minutes) ? `Here’s a version that fits about ${command.minutes} minutes. Review it on screen; nothing changes until you accept.`

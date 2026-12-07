@@ -53,7 +53,13 @@
     // Time budget and equipment requests (RW-P48.01, P49.01) share session-adjust's parser.
     const adjust = adjustApi()?.parseEquipment(input);
     if (adjust) return adjust;
+    const memory = memoryApi()?.parse(input);
+    if (memory) return memory;
     return {type:"question", text:input.trim()};
+  }
+  function memoryApi() {
+    if (typeof module !== "undefined" && module.exports) return require("./coach-memory");
+    return root.RWMemory;
   }
   function adjustApi() {
     if (typeof module !== "undefined" && module.exports) return require("./session-adjust");

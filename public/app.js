@@ -2463,7 +2463,70 @@ VIEWS.profile.after = () => {
     toast("Fitness profile saved");
   };
 };
-VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["profile","Fitness profile"],["plan","Program & routines"],["build","Build a program"],["review","Program review"],["photos","Private progress photos"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fuel","Nutrition"],["coach","AI coach"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
+// RW-P50.03: one page listing what Coach uses, where each item came from, and how to change or remove it.
+VIEWS.coachmemory = () => {
+  const P = S.profile || {}, mem = RWMemory.normalize(S.coachMemory);
+  const when = t => new Date(t).toLocaleDateString();
+  const loads = Object.entries(S.guidedLoads || {}).flatMap(([scope, items]) => Object.entries(items || {}).map(([exId, v]) =>
+    ({scope, exId, text:`${exOf(exId).n}: ${v.weight} ${v.unit}`, where:scope === "__custom__" ? "custom workouts" : (PROGS[scope]?.name || "a program")})));
+  const reps = Object.entries(S.voiceRepPreferences || {}).flatMap(([pid, items]) => Object.entries(items || {}).map(([exId, v]) =>
+    ({pid, exId, text:`${exOf(exId).n}: ${v.reps} reps`, at:v.at})));
+  const profileRows = [
+    ["Goals", (P.goals || []).map(g => RW.FITNESS_GOALS?.[g] || g).join(", ")], ["Specific goal", P.outcome], ["Experience", P.experience],
+    ["Equipment", (P.equipment || []).map(k => RW.EQUIP[k]).join(", ")], ["Limitations", [(P.limits || []).map(k => FITNESS_LIMITS[k] || k).join(", "), P.limitNotes].filter(Boolean).join(" · ")],
+    ["Movements to avoid", P.avoid]].filter(([,v]) => v);
+  return `<div class="stack"><h1>What Coach knows about me</h1>
+  <p class="small mute" style="margin:0">Coach uses these details for workout guidance and AI answers. Everything stays in this app’s storage on your device and goes to the AI provider only when AI features are allowed. Deleting items here doesn’t delete workout history.</p>
+  <div class="card stack"><div class="row between"><h3>Your notes for Coach</h3><span class="small mute">${mem.length}/40</span></div>
+    ${mem.length ? `<div class="list">${mem.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(RWMemory.KINDS[e.kind])} · ${esc(RWMemory.SOURCES[e.source])} · updated ${esc(when(e.updated))}</span></span>
+      <button class="btn sm" data-act="memEdit" data-id="${esc(e.id)}">Edit</button><button class="btn sm ghost" data-act="memDel" data-id="${esc(e.id)}" aria-label="Delete ${esc(e.text)}">Delete</button></div>`).join("")}</div>`
+      : `<p class="small mute" style="margin:0">Nothing yet. Add a note, or tell Coach during a workout, e.g. “I hate burpees” or “remember that I prefer machines”.</p>`}
+    <form id="memAdd" class="stack" style="gap:6px"><label class="f">Add a note<input type="text" id="memText" maxlength="${RWMemory.MAX_TEXT}" placeholder="e.g. I like the bike for cardio"></label>
+      <div class="row"><select id="memKind" aria-label="Note type">${Object.entries(RWMemory.KINDS).map(([k,l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn pri">Save note</button></div></form></div>
+  <div class="card stack"><div class="row between"><h3>From your fitness profile</h3><a class="btn sm" href="#profile">Edit</a></div>
+    ${profileRows.length ? profileRows.map(([k,v]) => `<p style="margin:0"><b>${esc(k)}:</b> ${esc(v)}</p>`).join("") : `<p class="small mute" style="margin:0">No profile details yet.</p>`}<p class="small mute" style="margin:0">You entered these.</p></div>
+  <div class="card stack"><div class="row between"><h3>Coach style</h3><a class="btn sm" href="#settings/coach">Change</a></div>
+    <p style="margin:0">${esc(RWGuided.styleLabels[S.voiceStyle] || "Motivational")} · ${esc(RWPersonalities.intensityLabels[RWPersonalities.intensityKey(S.settings.coachIntensity)])} intensity · ${esc(RWPersonalities.frequencyLabels[RWPersonalities.frequencyKey(S.settings.coachFrequency)])} encouragement${S.settings.coachAdultLanguage === true ? " · casual language on" : ""}</p></div>
+  <div class="card stack"><h3>Learned from your workouts</h3><p class="small mute" style="margin:0">Saved after you confirmed them during a workout. They fill in starting values; your logged history isn’t changed.</p>
+    ${loads.length || reps.length ? `<div class="list">${loads.map(x => `<div class="li"><span class="grow"><b>${esc(x.text)}</b><span class="small mute">Starting weight for ${esc(x.where)}</span></span><button class="btn sm ghost" data-act="memLoadDel" data-scope="${esc(x.scope)}" data-ex="${esc(x.exId)}">Forget</button></div>`).join("")}
+      ${reps.map(x => `<div class="li"><span class="grow"><b>${esc(x.text)}</b><span class="small mute">Rep target from Coach feedback · ${esc(when(x.at))}</span></span><button class="btn sm ghost" data-act="memRepDel" data-pid="${esc(x.pid)}" data-ex="${esc(x.exId)}">Forget</button></div>`).join("")}</div>`
+      : `<p class="small mute" style="margin:0">Nothing learned yet.</p>`}</div>
+  <div class="card stack"><h3>Start over</h3><p class="small mute" style="margin:0">Removes your notes for Coach and everything learned above. Profile, settings and workout history stay.</p><button class="btn" data-act="memReset">Forget what Coach learned</button></div></div>`;
+};
+VIEWS.coachmemory.after = () => {
+  $("#memAdd").onsubmit = async e => {
+    e.preventDefault();
+    const r = RWMemory.add(S.coachMemory, {text:$("#memText").value, kind:$("#memKind").value, source:"you"});
+    if (!r.ok) return toast(r.reason === "duplicate" ? "That note is already saved." : r.reason === "full" ? "Remove a note before adding another." : "Type a note first.");
+    S.coachMemory = r.list; await saveState(); render(); toast("Saved for Coach");
+  };
+};
+async function coachMemoryAction(act, b) {
+  if (act === "memDel") {
+    const before = S.coachMemory; S.coachMemory = RWMemory.remove(S.coachMemory, b.dataset.id); await saveState(); render();
+    return toast("Note deleted", async () => { S.coachMemory = before; await saveState(); render(); });
+  }
+  if (act === "memEdit") {
+    const entry = RWMemory.normalize(S.coachMemory).find(e => e.id === b.dataset.id); if (!entry) return;
+    const view = sheet(`<h3>Edit note</h3><label class="f">Note<input type="text" id="memEditText" maxlength="${RWMemory.MAX_TEXT}" value="${esc(entry.text)}"></label>
+      <select id="memEditKind" aria-label="Note type">${Object.entries(RWMemory.KINDS).map(([k,l]) => `<option value="${k}" ${k === entry.kind ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <div class="row"><button class="btn pri" id="memEditSave">Save</button><button class="btn" data-act="close">Cancel</button></div>`);
+    view.querySelector("#memEditSave").onclick = async () => {
+      const r = RWMemory.update(S.coachMemory, entry.id, {text:view.querySelector("#memEditText").value, kind:view.querySelector("#memEditKind").value});
+      if (!r.ok) return toast("Type a note first.");
+      S.coachMemory = r.list; await saveState(); closeSheet(); render();
+    };
+    return;
+  }
+  if (act === "memLoadDel") { delete S.guidedLoads?.[b.dataset.scope]?.[b.dataset.ex]; await saveState(); render(); return toast("Forgotten"); }
+  if (act === "memRepDel") { delete S.voiceRepPreferences?.[b.dataset.pid]?.[b.dataset.ex]; await saveState(); render(); return toast("Forgotten"); }
+  if (act === "memReset") {
+    const view = sheet(`<h3>Forget what Coach learned?</h3><p>This removes your notes for Coach, saved starting weights and rep targets. It can’t be undone. Workout history, your profile and settings stay.</p>
+      <div class="row"><button class="btn pri" id="memResetGo">Forget</button><button class="btn" data-act="close">Cancel</button></div>`);
+    view.querySelector("#memResetGo").onclick = async () => { S.coachMemory = []; S.guidedLoads = {}; S.voiceRepPreferences = {}; await saveState(); closeSheet(); render(); toast("Coach memory cleared"); };
+  }
+}
+VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["profile","Fitness profile"],["plan","Program & routines"],["build","Build a program"],["review","Program review"],["photos","Private progress photos"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fuel","Nutrition"],["coach","AI coach"],["coachmemory","What Coach knows about me"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
   <p class="small mute">Repwright gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
@@ -2480,6 +2543,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Coach intensity<select id="coachIntensitySetting">${Object.entries(RWPersonalities.intensityLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.intensityKey(st.coachIntensity) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Encouragement frequency<select id="coachFrequencySetting">${Object.entries(RWPersonalities.frequencyLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.frequencyKey(st.coachFrequency) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
+  <a class="btn sm" href="#coachmemory" style="align-self:flex-start">What Coach knows about me</a>
   <label class="switch"><input id="readinessCheckIn" type="checkbox" ${st.readinessCheckIn !== false ? "checked" : ""}> Quick check-in before planned workouts</label>
   <label class="switch"><input id="coachAdultLanguage" type="checkbox" ${st.coachAdultLanguage === true ? "checked" : ""}> I’m 18 or older — allow occasional casual profanity</label><p class="small mute" style="margin:0">Off by default. Never insults, slurs or pressure, and never used about pain or injury.</p><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
   <div class="card stack"><h3>Apple Health</h3>
@@ -3201,6 +3265,7 @@ Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", "
 Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets}x${i.reps}`).join(", ")).join(" | ") : ""}
 This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance]. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval:\n${sessionData.join("\n") || "none"}
+${RWMemory.promptBlock(S.coachMemory)}
 You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
 function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
@@ -3572,6 +3637,7 @@ document.addEventListener("click", async e => {
     case "pauseEnd": { const wk = +$("#retWk").value; const mon = mondayOf(new Date()); mon.setDate(mon.getDate() - (wk - 1) * 7); S.startDate = ymd(mon); S.pause = null; await saveState(); toast(`Resumed at week ${wk}`); go("today"); break; }
     case "shareMake": { const o = {prog:$("#shProg").checked, logs:$("#shLogs").checked, from:$("#shFrom").value, to:$("#shTo").value, notes:$("#shNotes").checked, limits:$("#shLimits").checked}; download(`training-share-${ymd()}.html`, shareHtml(o), "text/html"); break; }
     case "copy": { const t = $("#" + b.dataset.from); try { await navigator.clipboard.writeText(t.value); toast("Copied"); } catch { t.select(); toast("Selected — copy it"); } break; }
+    case "memDel": case "memEdit": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
     case "importHeartRate": {
       const session = SESS.find(s => s.id === routeArg());
