@@ -830,7 +830,7 @@ window.RWGuidedSession = (() => {
       status("Thinking…");
       try {
         const messages = [...scope.history, {role:"user", content:command.text}].slice(-8);
-        const system = coachSystem() + "\nReply in one or two conversational sentences, without markdown. You cannot log sets or change weights. The next set in the workout log is: " + describe(n);
+        const system = coachSystem(command.text) + "\nReply in one or two conversational sentences, without markdown. You cannot log sets or change weights. The next set in the workout log is: " + describe(n);
         const answer = await aiCall({task:"coach", system, messages}, "guided workout questions", {signal:controller.signal});
         if (session !== scope || !available() || controller.signal.aborted) return;
         scope.history = [...messages, {role:"assistant", content:answer.text}].slice(-8);

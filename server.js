@@ -261,7 +261,11 @@ http.createServer(async (req, res) => {
     return serveFile(res, f, nc);
   } catch (e) {
     if (e instanceof URIError) return send(res, 400, {error:"Invalid request URL."});
-    if (e instanceof ProviderError) return send(res, e.status, {error:e.message});
+    if (e instanceof ProviderError) {
+      const realtime=["openai_realtime_quota","openai_realtime_rate","openai_realtime_limit"].includes(e.reason);
+      return send(res,e.status,{error:e.message,...(realtime?{reason:e.reason}:{})},undefined,
+        realtime&&Number.isInteger(e.retryAfter)?{"Retry-After":String(e.retryAfter)}:undefined);
+    }
     console.error("BeyondRep request failed.");
     return send(res, 500, {error:"BeyondRep couldn’t complete that request."});
   }

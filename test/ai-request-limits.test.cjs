@@ -35,6 +35,8 @@ http.Server.prototype.listen=function(...args){ this.once('listening',()=>consol
 global.fetch=async url=>{
  if (String(url).startsWith('https://api.openai.com/')){
   console.log('MOCK_PROVIDER_CALL');
+  if (String(url).endsWith('/v1/realtime/calls') && process.env.FIXTURE_REALTIME_LIMIT)
+    return Response.json({error:{type:'insufficient_quota',code:process.env.FIXTURE_REALTIME_LIMIT,message:'not for display'}},{status:429});
   return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'Fixture reply'}]}]});
  }
  return new Response('',{status:404});
@@ -73,5 +75,19 @@ test('authenticated admitted requests count once; subsequent AI work is blocked 
   assert.equal(denied.status,429);
   assert.equal((await denied.json()).reason,'server_daily_limit');
   assert.ok(Number(denied.headers.get('retry-after'))>0);
+  assert.equal(count(),1);
+});
+
+test('server forwards the safe upstream Realtime reason and never retries quota errors',async t=>{
+  const {base,count}=await launch(t,{FIXTURE_REALTIME_LIMIT:'project_spend_limit_exceeded'});
+  const denied=await fetch(base+'/api/live-coach',{method:'POST',
+    headers:{'x-rw-provider':'openai','x-rw-pass':'fixture-pass','content-type':'application/json'},
+    body:JSON.stringify({sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'})
+  });
+  assert.equal(denied.status,429);
+  const message=await denied.json();
+  assert.equal(message.reason,'openai_realtime_quota');
+  assert.match(message.error,/project spending limit/);
+  assert.doesNotMatch(JSON.stringify(message),/not for display/);
   assert.equal(count(),1);
 });

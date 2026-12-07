@@ -331,3 +331,27 @@ test("Live Coach applies the shared personality registry and intensity to Realti
     });
   }
 });
+
+test("Live Coach distinguishes known API quota and request throttling without exposing raw provider details", async () => {
+  const provider={name:"openai",key:"fixture"};
+  async function rejection(error,headers={}){
+    try {
+      await startCoachCall(provider,{sdp:offer},async()=>Response.json({error},{status:429,headers}));
+      assert.fail("429 must reject");
+    } catch(e){return e;}
+  }
+  const quota=await rejection({type:"insufficient_quota",code:"api_key_spend_limit_exceeded",message:"private project detail"},{"Retry-After":"27"});
+  assert.equal(quota.status,429);
+  assert.equal(quota.reason,"openai_realtime_quota");
+  assert.equal(quota.retryAfter,undefined);
+  assert.match(quota.message,/API key’s spending limit/);
+  assert.doesNotMatch(quota.message,/private project detail/);
+  const throttle=await rejection({type:"rate_limit_error",code:"slow_down",message:"private account detail"},{"Retry-After":"27"});
+  assert.equal(throttle.reason,"openai_realtime_rate");
+  assert.equal(throttle.retryAfter,27);
+  assert.match(throttle.message,/at least 27 seconds/);
+  assert.doesNotMatch(throttle.message,/private account detail/);
+  const ambiguous=await rejection({message:"private detail"},{"Retry-After":"not seconds"});
+  assert.equal(ambiguous.reason,"openai_realtime_limit");
+  assert.match(ambiguous.message,/Check your API rate limits and billing/);
+});
