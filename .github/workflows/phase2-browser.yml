@@ -1,0 +1,44 @@
+name: BeyondRep Phase 2 browser checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'public/**'
+      - 'test/**'
+      - 'package.json'
+      - 'server.js'
+      - '.github/workflows/phase2-browser.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Unit and server regression tests
+        run: npm test
+      - name: Install Chromium test environment
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Real application browser acceptance
+        run: |
+          set -euo pipefail
+          PORT=3187 node server.js > /tmp/beyondrep-browser.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat /tmp/beyondrep-browser.log' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:3187/api/health && break; sleep 1; done
+          python test/body_measurements_accept.py
+          python test/migration_accept.py
+          python test/onboarding_accept.py
+          python test/outage_accept.py
