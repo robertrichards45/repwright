@@ -357,3 +357,54 @@ test("Live Coach distinguishes known API quota and request throttling without ex
   assert.equal(ambiguous.reason,"openai_realtime_limit");
   assert.match(ambiguous.message,/Check your API rate limits and billing/);
 });
+
+test("opt-in device routine readbacks use no provider when tap-to-speak resolves a local command",async()=>{
+  const nodes=new Map(),events=new Map(),native=[],spoken=[],fetched=[];
+  const dialog={isConnected:true,querySelector(id){
+    if(!nodes.has(id))nodes.set(id,{pause(){},setAttribute(){},focus(){},play:async()=>{}});
+    return nodes.get(id);
+  }};
+  const window={addEventListener:(k,cb)=>events.set(k,cb),
+    SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
+    speechSynthesis:{speak(c){spoken.push(c.text);c.onend();},cancel(){}},
+  };
+  runInNewContext(readFileSync(require.resolve("../public/live-coach.js"),"utf8"),{
+    window,document:{body:{},hidden:false,addEventListener(){}},navigator:{},AbortSignal,AbortController,setTimeout,clearTimeout,
+    MutationObserver:class{observe(){}},URL:{createObjectURL:()=>"blob:fixture",revokeObjectURL(){}},
+    fetch:async(url)=>{fetched.push(url);return new Response('audio');},
+  });
+  window.RWLiveCoach.open({sheet:()=>dialog,deviceRoutineReadback:true,replyAudioAvailable:true,onDeviceCheckIn:true,
+    native:event=>native.push(event),commandTurn:async text=>text==="Rest for 30 seconds"?{text:"Confirm rest for 30 seconds."}:null,
+    speechTurn:async()=>"Rest lets you recover for the next set."});
+  nodes.get("#liveCoachTurn").onclick();
+  await events.get('rw-guided-result')({detail:{id:native.at(-1).id,text:"Rest for 30 seconds"}});
+  assert.deepEqual(fetched,[]);
+  assert.deepEqual(spoken,['Confirm rest for 30 seconds.']);
+  nodes.get("#liveCoachTurn").onclick();
+  await events.get('rw-guided-result')({detail:{id:native.at(-1).id,text:"Why do I need rest?"}});
+  assert.deepEqual(fetched,['/api/guided-voice']);
+});
+
+test("automatic Realtime history retention is bounded, optional and keeps the voice direction",async()=>{
+  const {realtimeTruncation}=require('../live-coach');
+  for(const value of ['',null,'8000.0','20e3','-3000','999','17000'])assert.equal(realtimeTruncation(value),null);
+  assert.deepEqual(realtimeTruncation('8000'),
+    {type:'retention_ratio',retention_ratio:.8,token_limits:{post_instructions:8000}});
+  const old=process.env.RW_REALTIME_HISTORY_LIMIT;
+  process.env.RW_REALTIME_HISTORY_LIMIT='8000';
+  try{
+    await startCoachCall({name:'openai',key:'fixture'},{
+      sdp:"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",voice:'alloy',context:'Existing workout context from a fixture.'
+    },async(_url,req)=>{
+      const s=JSON.parse(req.body.get('session'));
+      assert.equal(s.truncation.token_limits.post_instructions,8000);
+      assert.match(s.instructions,/Existing workout context/);
+      assert.equal(s.audio.output.voice,'alloy');
+      assert.equal(req.redirect,'error');
+      return new Response("v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n");
+    });
+  }finally{
+    if(old===undefined)delete process.env.RW_REALTIME_HISTORY_LIMIT;
+    else process.env.RW_REALTIME_HISTORY_LIMIT=old;
+  }
+});

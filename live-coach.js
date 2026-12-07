@@ -1,4 +1,5 @@
 const { ProviderError } = require("./ai-provider");
+const {callIdFromLocation}=require("./realtime-provider-control");
 
 const { voiceFor, coachingRule } = require("./coach-voice");
 const P = require("./public/coach-personalities");
@@ -28,12 +29,20 @@ async function realtimeLimit(reply) {
   if(reason==="openai_realtime_rate"&&wait)error.retryAfter=wait;
   return error;
 }
-async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult}, request = fetch) {
+function realtimeTruncation(value){
+  const raw=String(value??"").trim();
+  if(!/^\d{4,5}$/.test(raw))return null;
+  const afterInstructions=Number(raw);
+  if(afterInstructions<2000||afterInstructions>16000)return null;
+  return {type:"retention_ratio",retention_ratio:0.8,token_limits:{post_instructions:afterInstructions}};
+}
+async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult}, request = fetch, {onProviderCall}={}) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
     throw new ProviderError("Invalid voice connection offer.", 400);
   }
 
+  const truncation=realtimeTruncation(process.env.RW_REALTIME_HISTORY_LIMIT);
   const form = new FormData();
   form.set("sdp", sdp);
   form.set("session", JSON.stringify({
@@ -41,6 +50,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
     model:process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
     output_modalities:["audio"],
     max_output_tokens:500,
+    ...(truncation?{truncation}:{}),
     instructions:[
       "# Role and opening",
       "You are Repwright’s AI strength coach talking to one lifter beside the rack. Ask one focused follow-up if useful.",
@@ -73,6 +83,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       method:"POST",
       headers:{Authorization:`Bearer ${provider.key}`},
       body:form,
+      redirect:"error",
       signal:AbortSignal.timeout(18000),
     });
   } catch {
@@ -80,9 +91,15 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
   }
   if (reply.status === 429) throw await realtimeLimit(reply);
   if (!reply.ok) throw new ProviderError("OpenAI could not start Live Coach. Check Realtime model access and API billing.");
+  // The optional hook retains the provider call handle on the server only.
+  if(typeof onProviderCall==="function"){
+    const id=callIdFromLocation(reply.headers?.get("location"));
+    if(!id)throw new ProviderError("The voice service did not return a controllable call.");
+    await onProviderCall({id,model:process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"});
+  }
   const answer = await reply.text();
   if (!/^v=0\r?\n/.test(answer)) throw new ProviderError("The voice service returned an invalid connection answer.");
   return answer;
 }
 
-module.exports = {startCoachCall};
+module.exports = {startCoachCall,realtimeTruncation};

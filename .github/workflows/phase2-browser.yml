@@ -56,6 +56,7 @@ jobs:
           python test/cardio_variety_accept.py
           python test/device_readiness_accept.py
           python test/one_tap_coach_accept.py
+          python test/owner_voice_report_accept.py
           python test/voice_routine_device_accept.py
           python test/coach_local_read_accept.py
           python test/coach_local_set_accept.py

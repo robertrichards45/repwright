@@ -7,12 +7,17 @@ const { selectProvider, requestCompletion, ProviderError } = require("./ai-provi
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate } = require("./ai-request-limits");
+const { createAiRouting } = require("./ai-task-routing");
+const AI_ROUTING = createAiRouting(process.env);
+if(AI_ROUTING.invalid)console.warn("Unrecognized AI text routing; using the configured model.");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
 const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
+const { configureRealtimeObservation } = require("./realtime-observation-config");
+const OWNER_VOICE_PAGE = require("./realtime-owner-page");
 const { createResearchLookup, publicResearch } = require("./training-research");
 const trainingResearch = createResearchLookup();
 
@@ -20,6 +25,7 @@ const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
 const PUB = path.join(__dirname, "public");
+const VOICE_OBSERVATION = configureRealtimeObservation(process.env,{provider:PROVIDER,publicDir:PUB,passcode:PASS,warn:console.warn});
 // RW-VOICE.17: the generic audio cache folder is created privately at startup (Railway containers start empty).
 const AUDIO_CACHE_DIR = process.env.RW_GENERIC_AUDIO_CACHE_DIR?.trim() || "";
 let audioCacheReady = false;
@@ -32,8 +38,9 @@ const { createFeedbackStore } = require("./feedback");
 const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PUB, warn:console.warn});
 const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
 function completeAi(feature, options, imageCount = 0) {
-  return requestCompletion(PROVIDER, {...options,
-    onUsage: process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature, provider:PROVIDER.name, imageCount}) : undefined
+  const routed=AI_ROUTING.forTask(PROVIDER,feature,options);
+  return requestCompletion(routed.provider, {...routed.options,
+    onUsage: process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature, provider:routed.provider.name, imageCount}) : undefined
   });
 }
 async function voiceAttempt(feature, model, perform, cacheStatus = "disabled") {
@@ -152,10 +159,56 @@ http.createServer(async (req, res) => {
       return send(res, 200, publicResearch(await trainingResearch(goal)));
     }
     if (p === "/api/health") return send(res, 200, {
-      ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused), aiPaused:requestGate.paused, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
-      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
+      ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused && !VOICE_OBSERVATION.stagingOnly), aiPaused:requestGate.paused || VOICE_OBSERVATION.stagingOnly===true, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
+      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady,
+      liveVoicePaused:VOICE_OBSERVATION.mode==="blocked", guidedCueLookup:audioCacheReady,
       limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null}
     }, undefined, {"Cache-Control":"no-store"});
+    if ((p==="/api/owner/voice-cost/test-turn"||p==="/api/owner/voice-cost/test-pause")&&req.method==="POST") {
+      const privateHeaders={"Cache-Control":"no-store","Pragma":"no-cache"};
+      const staging=VOICE_OBSERVATION.staging;
+      if(!staging)return send(res,404,{error:"Not found."},undefined,privateHeaders);
+      if(!staging.authorized(req.headers.authorization))return send(res,403,{error:"Forbidden."},undefined,privateHeaders);
+      if(p.endsWith("/test-pause")){
+        try{return send(res,200,await staging.pause(),undefined,privateHeaders);}
+        catch{return send(res,503,{error:"Local cancellation applied; durable pause is unconfirmed."},undefined,privateHeaders);}
+      }
+      let body;
+      try{body=await readBody(req,4096);}
+      catch{return send(res,400,{error:"Invalid voice test payload."},undefined,privateHeaders);}
+      const abort=new AbortController();
+      const closed=()=>{if(!res.writableEnded)abort.abort();};
+      res.once("close",closed);
+      let sample;
+      try{sample=await staging.sample(body,{signal:abort.signal});}
+      finally{res.removeListener("close",closed);}
+      if(abort.signal.aborted)return;
+      if(!sample.ok){
+        const status=sample.reason==="invalid-input"?400:sample.reason==="duplicate"?409:["limit","paused","busy"].includes(sample.reason)?429:503;
+        return send(res,status,{error:"Voice test did not complete.",reason:sample.reason,usageHeld:sample.usageHeld===true},undefined,privateHeaders);
+      }
+      return send(res,200,sample.audio,sample.mime,{...privateHeaders,
+        "X-RW-Estimated-Micros":String(sample.estimatedMicros),"X-RW-Input-Mode":sample.inputMode,
+        ...(Number.isSafeInteger(sample.firstAudioMs)?{"X-RW-First-Audio-Ms":String(sample.firstAudioMs)}:{}),
+        ...(sample.approaching?.length?{"X-RW-Budget-Notice":"approaching-test-limit"}:{})});
+    }
+    if (p === "/api/owner/voice-cost/dashboard" && req.method === "GET") {
+      if(!VOICE_OBSERVATION.owner)return send(res,404,{error:"Not found."},undefined,{"Cache-Control":"no-store"});
+      return send(res,200,OWNER_VOICE_PAGE.page,"text/html; charset=utf-8",OWNER_VOICE_PAGE.headers);
+    }
+    if (p === "/api/owner/voice-cost" && req.method === "POST") {
+      const privateHeaders={"Cache-Control":"no-store","Pragma":"no-cache"};
+      const owner=VOICE_OBSERVATION.owner;
+      if(!owner)return send(res,404,{error:"Not found."},undefined,privateHeaders);
+      if(!owner.authorized(req.headers.authorization))return send(res,403,{error:"Forbidden."},undefined,privateHeaders);
+      let report;
+      try{
+        const body=await readBody(req,1024);
+        report=await owner.report({from:body?.from,through:body?.through});
+      }catch{return send(res,503,{error:"Voice report unavailable."},undefined,privateHeaders);}
+      if(!report.ok)return send(res,400,{error:"Choose a valid UTC date range up to 31 days."},undefined,privateHeaders);
+      return send(res,200,report,undefined,privateHeaders);
+    }
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
       if (limited("feedback:" + ip)) return send(res, 429, {error:"Too many reports. Try again in a minute."});
@@ -178,6 +231,7 @@ http.createServer(async (req, res) => {
       } catch { return send(res, 502, {error:"The food database is unavailable. Enter the label values manually."}); }
     }
     if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice"].includes(p) && req.method === "POST") {
+      if(VOICE_OBSERVATION.stagingOnly)return send(res,503,{error:"Regular AI is unavailable in the isolated benchmark environment."},undefined,{"Cache-Control":"no-store"});
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
       if (!PROVIDER || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -207,9 +261,16 @@ http.createServer(async (req, res) => {
       }
       try {
         if (p === "/api/live-coach") {
-          const sdp = await voiceAttempt("realtime-connect", process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
-            () => startCoachCall(PROVIDER,body));
-          return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
+          if(VOICE_OBSERVATION.mode==="blocked")return send(res,503,{error:"Live Coach is paused. Use Guided Coach or text."},undefined,{"Cache-Control":"no-store"});
+          const abort=new AbortController();
+          const onClose=()=>{if(!res.writableEnded)abort.abort();};
+          res.once("close",onClose);
+          let sdp;
+          try{sdp = await voiceAttempt("realtime-connect", process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
+            () => VOICE_OBSERVATION.monitor?VOICE_OBSERVATION.monitor.start(body,{signal:abort.signal}):startCoachCall(PROVIDER,body));}
+          finally{res.removeListener("close",onClose);}
+          if(!abort.signal.aborted)return send(res,200,sdp,"application/sdp",{"Cache-Control":"no-store"});
+          return;
         }
         if (p === "/api/voice" || p === "/api/guided-voice") {
           if (PROVIDER.name !== "openai") return send(res, 503, {error:"AI voice requires OpenAI."});

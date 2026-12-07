@@ -165,7 +165,7 @@ async function checkServer() {
     if (!r.ok) throw new Error("BeyondRep is unavailable");
     const j = await r.json();
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null};
+    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, liveVoicePaused:j.liveVoicePaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
       S.settings.aiConsent = false;
       S.settings.aiConsentProvider = null;
@@ -4482,6 +4482,7 @@ function liveCoach(previewOnly = false) {
   if (S.settings.coachMicMuted) unavailable = "Coach’s microphone is muted. Unmute it in Settings to start a conversation.";
   else if (!SERVER.online) unavailable = "Live Coach needs an internet connection. Reopen it when you’re online.";
   else if (!SERVER.checked) unavailable = "BeyondRep is checking the AI connection. Close this and try again in a moment.";
+  else if (SERVER.liveVoicePaused) unavailable = "Live Coach is paused. Use Guided Coach or text.";
   else if (!SERVER.ai || SERVER.provider !== "openai") unavailable = "Live Coach requires an OpenAI connection.";
   else if (SERVER.passcode && !S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
   else if (!hasAiConsent("openai")) unavailable = "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
@@ -4505,7 +4506,7 @@ function liveCoach(previewOnly = false) {
     unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, speechTurn,
     autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true,
-    mayStart:()=>hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
+    mayStart:()=>hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&!SERVER.liveVoicePaused&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
     onVoiceConsent:()=>{ if(hasAiConsent("openai")&&S.settings.liveVoiceConsent!==true){S.settings.liveVoiceConsent=true;void saveState();} },
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
     commandTurn:commandEnabled ? releaseGuidance.command : undefined,
