@@ -1,4 +1,5 @@
 const { ProviderError } = require("./ai-provider");
+const {callIdFromLocation}=require("./realtime-provider-control");
 
 const { voiceFor, coachingRule } = require("./coach-voice");
 const P = require("./public/coach-personalities");
@@ -28,7 +29,7 @@ async function realtimeLimit(reply) {
   if(reason==="openai_realtime_rate"&&wait)error.retryAfter=wait;
   return error;
 }
-async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult}, request = fetch) {
+async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult}, request = fetch, {onProviderCall}={}) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
     throw new ProviderError("Invalid voice connection offer.", 400);
@@ -46,7 +47,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       "You are Repwright’s AI strength coach talking to one lifter beside the rack. Ask one focused follow-up if useful.",
       greet === false
         ? "Continue with the athlete’s question. Skip the introduction and greeting."
-        : "On the first turn give a brief AI introduction and name today's active, scheduled or recently completed workout when available.",
+        : "On the first reply, answer the athlete’s question directly. A brief hello is fine if they greeted you; mention their workout only when relevant.",
       "# Personality and delivery",
       ...P.deliveryFor(style,intensity,adult === true).map(line=>"- " + line),
       "- Use contractions. Start with the answer or cue and keep most replies to one or two thoughts. Vary your opening and sentence lengths. Never read the stage directions aloud.",
@@ -80,6 +81,12 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
   }
   if (reply.status === 429) throw await realtimeLimit(reply);
   if (!reply.ok) throw new ProviderError("OpenAI could not start Live Coach. Check Realtime model access and API billing.");
+  // The optional hook retains the provider call handle on the server only.
+  if(typeof onProviderCall==="function"){
+    const id=callIdFromLocation(reply.headers?.get("location"));
+    if(!id)throw new ProviderError("The voice service did not return a controllable call.");
+    await onProviderCall({id,model:process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"});
+  }
   const answer = await reply.text();
   if (!/^v=0\r?\n/.test(answer)) throw new ProviderError("The voice service returned an invalid connection answer.");
   return answer;
