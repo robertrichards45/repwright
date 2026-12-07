@@ -122,16 +122,41 @@
   const option=(value,label,selected)=>`<option value="${escape(value)}" ${selected===value?'selected':''}>${escape(label)}</option>`;
   const scoreText=s=>s.status==='incomplete'?'Incomplete results':s.status==='pass'?'Reported results meet these custom thresholds':'Reported results do not meet all custom thresholds';
   const resultValue=r=>r.value===null?'Unknown':r.unit==='bool'?(r.value===1?'Completed':'Not completed'):r.value+' '+r.unit;
-  function sourceDirectory(asOf){
+  const referenceStorageKey='beyondrep-fitness-reference-status-v1';
+  const referenceKinds=['retrieved-unreviewed','cached-unreviewed','stale-unreviewed','unavailable'];
+  function validReferenceStatus(id,data){
+    return data?.sourceId===id&&data.verified===false&&referenceKinds.includes(data.status)&&
+      (data.fetchedAt===null||typeof data.fetchedAt==='string'&&data.fetchedAt.length===24&&Number.isFinite(Date.parse(data.fetchedAt)));
+  }
+  function readReferenceChecks(){
+    const valid=Object.create(null);
+    try{
+      const stored=JSON.parse(root.localStorage.getItem(referenceStorageKey)||'{}');
+      for(const id of Object.keys(root.RWFitnessSources?.anchors||{}))if(validReferenceStatus(id,stored?.[id]))valid[id]=publicReferenceFields(stored[id]);
+    }catch{}
+    return valid;
+  }
+  function publicReferenceFields(data){
+    return {sourceId:data.sourceId,status:data.status,verified:false,fetchedAt:data.fetchedAt,contentChanged:data.contentChanged===true};
+  }
+  function referenceMessage(data){
+    if(!data)return '';
+    if(!data.fetchedAt||data.status==='unavailable')return 'Could not check this reference. Open the official site when available.';
+    const when=new Date(data.fetchedAt).toLocaleString();
+    if(data.status==='stale-unreviewed')return 'Could not retrieve the page again. Last retrieved '+when+'. This is not verified guidance.';
+    if(data.status==='cached-unreviewed')return 'Server’s last retrieval: '+when+'. Rules and applicability are not verified.';
+    return 'Page retrieved '+when+'. '+(data.contentChanged===true?'The page content changed; that does not establish a rule change. ':'')+'Rules and applicability are not verified.';
+  }
+  function sourceDirectory(asOf,checks){
     const directory=root.RWFitnessSources;
     if(!directory)return '';
     const link=({url,label})=>`<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>`;
     return `<details class="card stack" aria-label="Official fitness test references"><summary>Official agency references</summary>
       <p class="small mute">These links open agency websites. BeyondRep does not import their scoring tables, verify your eligibility, or send your results to an agency. Check your test date, role, and event protocol before copying any rules into a custom test.</p>
-      <p class="small mute">Links last reviewed ${escape(directory.checkedOn)}. An internet connection is required to open them.</p>
+      <p class="small mute">Links last reviewed ${escape(directory.checkedOn)}. An optional server check retrieves only the reference page, never your scores or fitness profile.</p>
       <label class="f">Search agency references<input type="search" id="ftSourceQuery" maxlength="120" autocomplete="off" placeholder="Try USMC or police"></label>
       <p class="small mute" id="ftSourceMatches" aria-live="polite">${directory.entries.length} agency references</p>
-      ${[...new Set(directory.entries.map(e=>e.group))].map(group=>`<div data-ft-source-group><h3>${escape(group)}</h3><ul>${directory.entries.filter(e=>e.group===group).map(e=>`<li data-ft-source="${escape(e.id)}">${link({url:e.url,label:e.title})} <span class="small mute">${escape(e.note)}</span>${e.update?`<br>${link(e.update)}`:''}</li>`).join('')}</ul></div>`).join('')}
+      ${[...new Set(directory.entries.map(e=>e.group))].map(group=>`<div data-ft-source-group><h3>${escape(group)}</h3><ul>${directory.entries.filter(e=>e.group===group).map(e=>`<li data-ft-source="${escape(e.id)}">${link({url:e.url,label:e.title})} <span class="small mute">${escape(e.note)}</span>${e.update?`<br>${link(e.update)}`:''}<div class="row wrap"><button type="button" class="btn sm" data-ft-reference="${escape(e.id)}" aria-label="Check ${escape(e.title)} reference">Check reference</button><span class="small mute" data-ft-reference-status aria-live="polite">${escape(referenceMessage(checks[e.id]))}</span></div></li>`).join('')}</ul></div>`).join('')}
       <h3>Practice drafts</h3>
       <section class="card stack" aria-label="Marine Corps PFT practice starter"><h3>Marine Corps PFT practice starter</h3><p class="small mute">Choose the first event your test administrator confirmed. This starter lists events only. Enter your applicable thresholds yourself; it does not calculate official points, class, or eligibility.</p>
       ${directory.templateCurrent(asOf)?`<div class="row wrap">${button("usmc_pull","Start pull-up practice draft")}${button("usmc_push","Start push-up practice draft")}</div>`:'<p class="small mute">Review the official references or create a custom test.</p>'}</section>
@@ -186,6 +211,7 @@
     let state=blank(),raw=null,draft=null,active=null,readings=Object.create(null),resultDate=today(),confirmed=false,confirmRules=false,notice='',error='',busy=false,ready=false,preview=null;
     let comparison=null,compareId='',goalKind='pass',goalPoints='',goalTier='',targetDate='';
     let intakeOpen=false,intakeForm={},intakeResult=null;
+    const referenceChecks=readReferenceChecks(),checkingReferences=new Set();
     const newEvent=()=>({id:makeId(),label:'',protocol:'',unit:'rep',direction:'at-least',minimum:'',defaultPoints:'',bandText:''});
     const resetComparison=()=>{comparison=null;compareId='';goalKind='pass';goalPoints='';goalTier='';targetDate='';intakeOpen=false;intakeForm={};intakeResult=null;};
     const currentGoal=()=>goalKind==='points'?{kind:'points',points:numeric(goalPoints)}:goalKind==='tier'?{kind:'tier',id:goalTier}:{kind:'pass'};
@@ -294,7 +320,7 @@
       }else if(active){
         html=`<h2>${escape(active.spec.label)}</h2><p class="small mute">Version ${escape(active.spec.version)} · custom, unverified by any agency. Record prior results, not a requirement to perform a maximal test now.</p><label class="f">Result date<input type="date" id="ftDate" max="${escape(today())}" value="${escape(resultDate)}"></label>${active.spec.events.map((e,i)=>`<div class="card stack"><b>${escape(e.label)}</b><p class="small mute">${escape(e.protocol)} · ${e.direction==='at-least'?'At least':'At most'} ${escape(e.minimum)} ${escape(e.unit)}</p><label class="f">Actual result (leave blank if unknown)${e.unit==='bool'?`<select data-ft-reading="${i}">${option('','Unknown',readings[e.id]??'')}${option('1','Completed',readings[e.id]??'')}${option('0','Not completed',readings[e.id]??'')}</select>`:`<input data-ft-reading="${i}" inputmode="decimal" value="${escape(readings[e.id]??'')}">`}</label></div>`).join('')}<label class="row"><input type="checkbox" id="ftProtocol" ${confirmed?'checked':''}> These results used this version's stated protocol, not an unrelated practice effort.</label><div class="row wrap">${button('preview','Review results',true)}${button('revise','New rules version')}${button('back','Back to tests')}</div>${preview?`<div class="card stack"><h3>${escape(scoreText(preview.score)+scoreDetail(preview.score))}</h3>${preview.score.events.map((r,i)=>`<div class="li"><span class="grow">${escape(active.spec.events[i].label)}</span><span>${escape(resultValue(r))} · ${escape(r.status)}${r.points===null?'':' · '+escape(r.points)+' points'}</span></div>`).join('')}${button('saveResult','Save reviewed result',true)}</div>`:''}<h3>Recorded results for this version</h3>${state.results.filter(r=>r.fingerprint===active.fingerprint).slice().reverse().map(r=>`<div class="li"><span class="grow">${escape(r.date)} · ${escape(scoreText(S.scoreCustomTest(active.spec,r.readings))+scoreDetail(S.scoreCustomTest(active.spec,r.readings)))}</span>${button('deleteResult_'+r.id,'Delete result')}</div>`).join('')||'<p class="small mute">No saved results.</p>'}${renderComparison()}${renderIntake()}`;
       }else{
-        html=`<h2>Custom tests</h2><p class="small mute">Create your own confirmed event thresholds for a military, police, fire or other fitness goal. No official standards are asserted. Supports manual event minimums, point tables and classifications.</p>${sourceDirectory(today())}${button('new','Create custom test',true)}${state.tests.slice().reverse().map((t,i)=>`<div class="li"><span class="grow"><b>${escape(t.spec.label)}</b><span class="small mute">${escape(t.spec.version)} · ${t.spec.events.length} events</span></span>${button('open_'+(state.tests.length-1-i),'Open')}</div>`).join('')}<div class="row wrap">${button('export','Export fitness tests')}<label class="btn">Import fitness tests<input type="file" id="ftImport" accept=".json,application/json" hidden></label></div><p class="small mute">Saved on this device, separate from workout history. Included in regular BeyondRep backups; you can also export just the fitness tests. No data is sent to Coach or an agency.</p><a class="btn" href="#build">Open regular program builder</a>`;
+        html=`<h2>Custom tests</h2><p class="small mute">Create your own confirmed event thresholds for a military, police, fire or other fitness goal. No official standards are asserted. Supports manual event minimums, point tables and classifications.</p>${sourceDirectory(today(),referenceChecks)}${button('new','Create custom test',true)}${state.tests.slice().reverse().map((t,i)=>`<div class="li"><span class="grow"><b>${escape(t.spec.label)}</b><span class="small mute">${escape(t.spec.version)} · ${t.spec.events.length} events</span></span>${button('open_'+(state.tests.length-1-i),'Open')}</div>`).join('')}<div class="row wrap">${button('export','Export fitness tests')}<label class="btn">Import fitness tests<input type="file" id="ftImport" accept=".json,application/json" hidden></label></div><p class="small mute">Saved on this device, separate from workout history. Included in regular BeyondRep backups; you can also export just the fitness tests. No data is sent to Coach or an agency.</p><a class="btn" href="#build">Open regular program builder</a>`;
       }
       host.innerHTML=`<section class="card stack" aria-label="Fitness test preparation"><h1>Fitness test preparation</h1>${status}${html}</section>`;
     }
@@ -333,7 +359,36 @@
       const next=addResult(state,active,{id:makeId(),date:resultDate,today:today(),confirmed,readings:values});
       return {next,score:S.scoreCustomTest(active.spec,next.results.at(-1).readings)};
     }
+    async function checkReference(button){
+      const id=button.dataset.ftReference;
+      if(!Object.hasOwn(root.RWFitnessSources?.anchors||{},id)||checkingReferences.has(id))return;
+      const node=button.closest('[data-ft-source]').querySelector('[data-ft-reference-status]');
+      const previous=referenceChecks[id];
+      if(root.navigator.onLine===false){
+        node.textContent='Offline. '+(previous?.fetchedAt?'Last retrieved '+new Date(previous.fetchedAt).toLocaleString()+'. Rules are not verified.':'No previous retrieval is saved on this device.');
+        return;
+      }
+      const remember=data=>{
+        referenceChecks[id]=publicReferenceFields(data);
+        try{root.localStorage.setItem(referenceStorageKey,JSON.stringify(referenceChecks));}catch{}
+      };
+      checkingReferences.add(id);button.disabled=true;node.textContent='Checking reference page…';
+      try{
+        const response=await root.fetch('/api/fitness-reference/'+encodeURIComponent(id),{cache:'no-store',credentials:'omit'});
+        if(!response.ok)throw Error('Reference check unavailable');
+        const data=await response.json();
+        if(!validReferenceStatus(id,data))throw Error('Reference check unavailable');
+        // A server restart or an unavailable response must not wipe a previous good local retrieval.
+        remember(!data.fetchedAt&&previous?.fetchedAt?{...previous,status:'stale-unreviewed'}:data);
+        if(node.isConnected)node.textContent=referenceMessage(referenceChecks[id]);
+      }catch{
+        if(previous?.fetchedAt)remember({...previous,status:'stale-unreviewed'});
+        if(node.isConnected)node.textContent=referenceChecks[id]?referenceMessage(referenceChecks[id]):'Could not check this reference. You can still open the official site.';
+      }finally{checkingReferences.delete(id);if(button.isConnected)button.disabled=false;}
+    }
     async function click(event){
+      const reference=event.target.closest('[data-ft-reference]');
+      if(reference){void checkReference(reference);return;}
       const action=event.target.closest('[data-ft]')?.dataset.ft;if(!action||busy||!ready)return;
       busy=true;error='';notice='';
       try{

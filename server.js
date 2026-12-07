@@ -15,6 +15,8 @@ const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = 
 const { startCoachCall } = require("./live-coach");
 const { createResearchLookup, publicResearch } = require("./training-research");
 const trainingResearch = createResearchLookup();
+const { createReferenceStatus, anchors: fitnessReferences } = require("./fitness-test-sources");
+const fitnessReferenceStatus=createReferenceStatus();
 
 const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
@@ -150,6 +152,11 @@ http.createServer(async (req, res) => {
     if (p === "/api/training-research" && req.method === "GET") {
       const goal = new URL(req.url, "http://localhost").searchParams.get("goal");
       return send(res, 200, publicResearch(await trainingResearch(goal)));
+    }
+    if (p.startsWith("/api/fitness-reference/") && req.method === "GET"){
+      const id=p.slice("/api/fitness-reference/".length), media={"Cache-Control":"no-store"};
+      if(url.search||!Object.hasOwn(fitnessReferences,id))return send(res,404,{error:"Unknown fitness reference."},undefined,media);
+      return send(res,200,await fitnessReferenceStatus(id),undefined,media);
     }
     if (p === "/api/health") return send(res, 200, {
       ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused), aiPaused:requestGate.paused, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,

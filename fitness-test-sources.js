@@ -49,4 +49,31 @@ function createStandardsDiscovery({fetcher=fetch, now=Date.now, ttlMs=6*60*60*10
     try { return copy(await pending); } finally { inflight.delete(sourceId); }
   };
 }
-module.exports={anchors,createStandardsDiscovery};
+function createReferenceStatus({discover=createStandardsDiscovery(),now=Date.now}={}){
+  const statusCache=new Map(),inflight=new Map();
+  const allowed=new Set(['retrieved-unreviewed','cached-unreviewed','stale-unreviewed','unavailable']);
+  return async function referenceStatus(sourceId){
+    if(typeof sourceId!=='string'||!own(anchors,sourceId))throw TypeError('Unknown discovery source');
+    const previous=statusCache.get(sourceId);
+    if(previous&&now()<previous.expires){
+      const {result,success}=previous;
+      return success?{...result,status:'cached-unreviewed',contentChanged:false}:{...result};
+    }
+    if(inflight.has(sourceId))return {...await inflight.get(sourceId)};
+    const pending=(async()=>{
+      let snapshot;
+      try{snapshot=await discover(sourceId);}catch{snapshot={};}
+      const status=allowed.has(snapshot.status)?snapshot.status:'unavailable';
+      const fetchedAt=status!=='unavailable'&&typeof snapshot.fetchedAt==='string'&&Number.isFinite(Date.parse(snapshot.fetchedAt))?snapshot.fetchedAt:null;
+      // Keep document bytes, URLs and any unexpected upstream fields out of this response.
+      const result={sourceId,status,verified:false,fetchedAt,
+        contentChanged:status==='retrieved-unreviewed'&&snapshot.contentChanged===true};
+      const success=!!fetchedAt&&(status==='retrieved-unreviewed'||status==='cached-unreviewed');
+      statusCache.set(sourceId,{result,success,expires:now()+(success?6*60*60*1000:60000)});
+      return result;
+    })();
+    inflight.set(sourceId,pending);
+    try{return {...await pending};}finally{inflight.delete(sourceId);}
+  };
+}
+module.exports={anchors,createStandardsDiscovery,createReferenceStatus};

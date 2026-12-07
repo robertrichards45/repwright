@@ -7,7 +7,18 @@ async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,accept_downloads=True)
-        await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        checked=[]
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/"):return await r.abort()
+            if r.request.url==BASE+"/api/fitness-reference/usmc":
+                assert r.request.method=="GET" and r.request.post_data is None
+                checked.append("usmc")
+                data={"sourceId":"usmc","status":"retrieved-unreviewed","verified":False,
+                      "fetchedAt":"2026-12-07T14:58:00.000Z","contentChanged":True} if len(checked)==1 else {
+                       "sourceId":"usmc","status":"unavailable","verified":False,"fetchedAt":None,"contentChanged":False}
+                return await r.fulfill(json=data)
+            await r.continue_()
+        await ctx.route("**/*",route)
         page=await ctx.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
         await page.goto(BASE+"/#fitnesstests");await page.evaluate("()=>navigator.serviceWorker.ready");await page.reload();await ctx.set_offline(True);await page.reload()
         g=page.get_by_role("region",name="Fitness test preparation")
@@ -32,6 +43,23 @@ async def main():
         await expect(matching).to_have_text("8 agency references")
         await expect(source_list.get_by_role("link")).to_have_count(11)
         assert await page.evaluate("()=>RWDB.get('kv','fitnessTests')") is None
+        check=source_list.get_by_role("button",name="Check Marine Corps PFT / CFT reference")
+        await check.click()
+        await expect(source_list.get_by_text("No previous retrieval is saved",exact=False)).to_be_visible()
+        assert checked==[]
+        await ctx.set_offline(False)
+        await check.click()
+        await expect(source_list.get_by_text("The page content changed; that does not establish a rule change.",exact=False)).to_be_visible()
+        await check.click()
+        await expect(source_list.get_by_text("Could not retrieve the page again.",exact=False)).to_be_visible()
+        assert checked==["usmc","usmc"]
+        await ctx.set_offline(True)
+        await page.reload()
+        await source_list.locator("summary").click()
+        await expect(source_list.get_by_text("Last retrieved",exact=False)).to_be_visible()
+        await check.click()
+        await expect(source_list.get_by_text("Offline. Last retrieved",exact=False)).to_be_visible()
+        assert checked==["usmc","usmc"] and await page.evaluate("()=>RWDB.get('kv','fitnessTests')") is None
         # Fix the wall-clock date for the reviewed-source window. Keep timers running normally.
         await page.clock.set_fixed_time(datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc))
         await page.reload()
@@ -207,5 +235,5 @@ async def main():
         assert not cleared.get("goals") and cleared["results"]==state["results"]
         assert not errors,errors
         await browser.close()
-    print("PASS real app: private custom fitness test, confirmed rules, incomplete and complete scores, version history, offline, export/import")
+    print("PASS Chromium: bounded fitness-reference status, honest stale/offline handling, private versioned scoring, export/import")
 asyncio.run(main())

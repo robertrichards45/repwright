@@ -98,3 +98,24 @@ test('source search recognizes agency aliases, combines search terms and never f
   assert.deepEqual(ids(''),entries.map(e=>e.id));
   assert.deepEqual(ids(null),[]);
 });
+
+test('public reference status keeps agency bytes private and coalesces explicit checks',async()=>{
+  const {createReferenceStatus}=require('../fitness-test-sources');
+  let t=Date.parse('2026-12-07T12:00:00Z'), calls=0, fail=false;
+  const lookup=createReferenceStatus({now:()=>t,discover:async()=>{
+    calls++;
+    if(fail)return {status:'stale-unreviewed',fetchedAt:'2026-12-07T12:00:00.000Z',document:Buffer.from('PRIVATE UPSTREAM'),verified:true,unsafe:'omit'};
+    return {status:'retrieved-unreviewed',fetchedAt:new Date(t).toISOString(),document:Buffer.from('PRIVATE UPSTREAM'),verified:true,contentChanged:true};
+  }});
+  const [a,b]=await Promise.all([lookup('usmc'),lookup('usmc')]);
+  assert.deepEqual(a,b);assert.equal(calls,1);
+  assert.deepEqual(a,{sourceId:'usmc',status:'retrieved-unreviewed',verified:false,fetchedAt:'2026-12-07T12:00:00.000Z',contentChanged:true});
+  a.status='mutated';
+  assert.equal((await lookup('usmc')).status,'cached-unreviewed');assert.equal(calls,1);
+  t+=6*3600000;fail=true;
+  assert.equal((await lookup('usmc')).status,'stale-unreviewed');assert.equal(calls,2);
+  assert.equal((await lookup('usmc')).status,'stale-unreviewed');assert.equal(calls,2);
+  t+=60000;assert.equal((await lookup('usmc')).status,'stale-unreviewed');assert.equal(calls,3);
+  await assert.rejects(lookup('__proto__'),/Unknown discovery source/);
+  assert.equal(calls,3);
+});
