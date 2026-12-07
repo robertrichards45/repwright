@@ -530,7 +530,73 @@ async function startDay(wk, dow) {
     for (const set of exercise.sets) set.r = String(hint.reps);
     (ACTIVE.adjustLog ||= []).push({title:`${exercise.name}: ${hint.reps} reps from recent coach feedback`});
   }
+  if (S.settings.readinessCheckIn !== false) return readinessCheckIn(ACTIVE);
   await saveActive(); native({type:"keepAwake", on:true}); guide.autoStart?.(); go("train");
+}
+// Optional pre-workout check-in (RW-P47.01/02/04). Skippable in one tap; today's answers are reused.
+function lastSessionWasHard() {
+  const last = SESS.find(s => !s.completionOnly);
+  return !!last && Date.now() - last.start < 3 * 864e5 && last.exercises.some(e => e.feedback?.effort === "hard" || e.sets.some(z => z.feedback?.effort === "hard"));
+}
+function readinessCheckIn(draft) {
+  const today = S.readinessToday?.date === ymd() ? S.readinessToday.answers : {};
+  const pick = (name, label, opts) => `<div class="stack" style="gap:4px"><b class="small">${label}</b><div class="chips">${opts.map(([v,l]) =>
+    `<label class="chip"><input type="radio" name="rc_${name}" value="${v}" ${today[name] === v ? "checked" : ""}>${l}</label>`).join("")}</div></div>`;
+  const dialog = sheet(`<h3>Quick check-in</h3><p class="small mute" style="margin:0">Optional. Tap what fits or skip. ${S.readinessToday?.date === ymd() ? "Today’s answers are filled in." : ""}</p>
+    ${pick("sleep","Sleep",[["poor","Poor"],["ok","OK"],["good","Good"]])}${pick("energy","Energy",[["low","Low"],["ok","OK"],["high","High"]])}
+    ${pick("soreness","Soreness",[["none","None"],["some","Some"],["high","Very sore"]])}${pick("motivation","Motivation",[["low","Low"],["ok","OK"],["high","High"]])}
+    <label class="f">Time available<select id="rcMinutes"><option value="">Full session (about ${Math.ceil(sessionMinutes(draft.exercises))} min)</option>${[15,20,25,30,40,45,60].map(m => `<option value="${m}" ${today.minutes === m ? "selected" : ""}>${m} min</option>`).join("")}</select></label>
+    <label class="f">Anything hurting, or tell Coach how you feel<input type="text" id="rcText" placeholder="e.g. lower back is sore, slept 5 hours" value="${esc(today.text || "")}"></label>
+    <div class="row"><button class="btn pri" id="rcGo">Continue</button><button class="btn" id="rcSkip">Skip</button></div>`);
+  const start = async () => { closeSheet(); await saveActive(); native({type:"keepAwake", on:true}); guide.autoStart?.(); go("train"); };
+  dialog.querySelector("#rcSkip").onclick = start;
+  dialog.querySelector("#rcGo").onclick = async () => {
+    const text = dialog.querySelector("#rcText").value.trim();
+    const parsed = RWAdjust.parseCheckIn(text);
+    const tapped = Object.fromEntries(["sleep","energy","soreness","motivation"].map(k => [k, dialog.querySelector(`[name=rc_${k}]:checked`)?.value || null]));
+    const minutes = Number(dialog.querySelector("#rcMinutes").value) || parsed.minutes || null;
+    // Taps win over parsed text for the same field; text adds pain and safety signals.
+    const answers = {...parsed, ...Object.fromEntries(Object.entries(tapped).filter(([,v]) => v)), minutes};
+    S.readinessToday = {date:ymd(), answers:{...tapped, minutes, text}};
+    void saveState();
+    const proposal = RWAdjust.proposeReadiness(draft, answers, {hardLastSession:lastSessionWasHard()});
+    draft.readiness = {at:Date.now(), answers:{...answers, text:undefined}, level:proposal.level, applied:false};
+    if (proposal.level === "keep" && !proposal.advice && !proposal.minutes) { toast("Checked in. Train as planned."); return start(); }
+    showReadiness(draft, proposal, start);
+  };
+}
+function describeReadinessChange(c) {
+  return c.type === "load" ? `${c.name}: about ${Math.round((1 - c.factor) * 100)}% lighter`
+    : c.type === "sets" ? `${c.name}: ${c.to} sets instead of ${c.from}` : `${c.name}: rest ${c.to}s instead of ${c.from}s`;
+}
+function showReadiness(draft, proposal, start) {
+  const loads = proposal.changes.filter(c => c.type !== "rest"), rests = proposal.changes.filter(c => c.type === "rest");
+  const list = [...loads.map(describeReadinessChange), ...(rests.length ? [`Rest +30s on ${rests.length} ${rests.length === 1 ? "exercise" : "exercises"}`] : [])];
+  const urgent = proposal.level === "urgent";
+  const dialog = sheet(`<span class="tag">${urgent ? "Safety first" : "Today’s suggestion"}</span><h3 style="margin-top:8px">${esc(proposal.title)}</h3>
+    ${proposal.reasons.map(r => `<p>${esc(r)}</p>`).join("")}
+    ${proposal.advice ? `<p class="card" style="border-left:4px solid var(--warn);margin:0">${esc(proposal.advice)}</p>` : ""}
+    ${list.length ? `<ul>${list.map(x => `<li>${esc(x)}</li>`).join("")}</ul><p class="small mute">Applies to today only. Your program keeps its planned values.</p>` : ""}
+    <div class="row">${urgent ? `<button class="btn pri" id="rdStop">Don’t train today</button><button class="btn ghost" id="rdAnyway">Start anyway</button>`
+      : list.length ? `<button class="btn pri" id="rdUse">Use these changes</button><button class="btn" id="rdKeep">Keep my plan</button>`
+      : `<button class="btn pri" id="rdKeep">Start workout</button>`}</div>`);
+  const shorten = () => { if (proposal.minutes && sessionMinutes(ACTIVE.exercises) > proposal.minutes) showProposal(proposeShort(proposal.minutes)); };
+  dialog.querySelector("#rdStop")?.addEventListener("click", () => { ACTIVE = null; closeSheet(); toast("No workout started. Take care of yourself today."); render(); });
+  dialog.querySelector("#rdAnyway")?.addEventListener("click", start);
+  dialog.querySelector("#rdKeep")?.addEventListener("click", async () => { await start(); shorten(); });
+  dialog.querySelector("#rdUse")?.addEventListener("click", async () => {
+    const {workout, undo} = RWAdjust.applyChanges(draft, proposal.changes);
+    ACTIVE = Object.assign(draft, {exercises:workout.exercises});
+    ACTIVE.readiness.applied = true;
+    (ACTIVE.adjustLog ||= []).push({at:Date.now(), title:`Check-in: ${proposal.title.toLowerCase()}`, diff:list});
+    await start();
+    toast("Applied to today only", async () => {
+      if (!ACTIVE || ACTIVE.id !== draft.id || !RWAdjust.canUndo(ACTIVE, undo, proposal.changes)) return toast("Sets were logged, so this can’t be undone.");
+      ACTIVE.exercises = RWAdjust.undoChanges(ACTIVE, undo).exercises; ACTIVE.readiness.applied = false; ACTIVE.adjustLog.pop();
+      await saveActive(); render();
+    });
+    shorten();
+  });
 }
 async function startBlank(from) {
   ACTIVE = {id:uid(), name:from ? from.name : "Workout", start:Date.now(), exercises:[], swaps:[]};
@@ -1380,6 +1446,13 @@ async function dispatchGuidedAction(action) {
       if (!replacement || replacement.p !== exOf(next.e.exId).p ||
           validateSwap(replacement.id,profile.equipment || [],workout.exercises,next.e.uid,profile,next.e) ||
           !replaceWorkoutExercise(draft,draft.exercises[next.ei],replacement)) return {ok:false, reason:"invalid"};
+    } else if (action.type === "defer_exercise") {
+      // RW-P49.03: move the unstarted current exercise behind the remaining work, once.
+      if (!next || action.exercise !== next.e.uid || next.e.sets.some(z => recordedSet(next.e,z)) ||
+          !workout.exercises.slice(next.ei + 1).some(e => !e.skipped && e.sets.some(z => !recordedSet(e,z)))) return {ok:false, reason:"invalid"};
+      const moved = RWAdjust.deferExercise(draft, next.e.uid);
+      if (!moved.ok) return {ok:false, reason:"invalid"};
+      draft.exercises = moved.workout.exercises;
     } else if (action.type === "skip_exercise" || action.type === "add_set") {
       if (!set || action.exercise !== next.e.uid || action.set !== set.id) return {ok:false, reason:"changed"};
       const exercise = draft.exercises[next.ei];
@@ -1399,6 +1472,11 @@ async function dispatchGuidedAction(action) {
       if (seconds) native({type:"restStart", seconds, title:restFor || nextOpenSet()?.e.name || "Rest"});
       render();
       return {ok:true, seconds};
+    }
+    if (action.type === "defer_exercise") {
+      workout.exercises = draft.exercises;
+      render();
+      return {ok:true, exercise:next.e.name, next:nextOpenSet()?.e.name};
     }
     if (action.type === "apply_exercise_substitution") {
       workout.exercises = draft.exercises;
@@ -2402,6 +2480,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Coach intensity<select id="coachIntensitySetting">${Object.entries(RWPersonalities.intensityLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.intensityKey(st.coachIntensity) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Encouragement frequency<select id="coachFrequencySetting">${Object.entries(RWPersonalities.frequencyLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.frequencyKey(st.coachFrequency) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
+  <label class="switch"><input id="readinessCheckIn" type="checkbox" ${st.readinessCheckIn !== false ? "checked" : ""}> Quick check-in before planned workouts</label>
   <label class="switch"><input id="coachAdultLanguage" type="checkbox" ${st.coachAdultLanguage === true ? "checked" : ""}> I’m 18 or older — allow occasional casual profanity</label><p class="small mute" style="margin:0">Off by default. Never insults, slurs or pressure, and never used about pain or injury.</p><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
   <div class="card stack"><h3>Apple Health</h3>
     <label class="switch"><input type="checkbox" id="autoHeartRate" ${st.autoHeartRateSince ? "checked" : ""} ${window.RW_NATIVE?.heartRateAuto ? "" : "disabled"}> Automatically import Apple Watch heart rate</label>
@@ -2422,6 +2501,7 @@ VIEWS.settings.after = () => {
   $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
+  $("#readinessCheckIn").onchange = e => { S.settings.readinessCheckIn = e.target.checked; void saveState(); };
   $("#coachAdultLanguage").onchange = e => { S.settings.coachAdultLanguage = e.target.checked; void saveState(); };
   $("#coachFrequencySetting").onchange = e => { S.settings.coachFrequency = RWPersonalities.frequencyKey(e.target.value); void saveState(); };
   $("#restore").onchange = async event => {
@@ -3789,7 +3869,7 @@ const guide = RWGuidedSession.install({
       || prevSetsFor(e.exId)?.sets.filter(z => z.t === "n")[e.sets.slice(0,si).filter(z => z.t === "n").length];
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
-  dispatchAction:dispatchGuidedAction, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
+  dispatchAction:dispatchGuidedAction, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
   savePromptAnswer:saveGuidedPromptAnswer,
 });
 

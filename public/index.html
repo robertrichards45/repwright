@@ -41,6 +41,7 @@ header.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:
 .brand{display:flex;align-items:center;gap:8px;font:700 clamp(20px,5.5vw,24px)/1 var(--fd);letter-spacing:.02em}
 .brand svg{width:30px;height:30px}
 .top .sp{flex:1}
+.chip:has(input:checked){background:var(--acc);color:#fff}.chip input{position:absolute;opacity:0;pointer-events:none}.chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--card2);font:600 14px/1 var(--ft);border:0;cursor:pointer;white-space:nowrap}
 .iconbtn{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:grid;place-items:center;cursor:pointer}
 .iconbtn svg{width:22px;height:22px}
@@ -236,6 +237,7 @@ details>summary{cursor:pointer}
 <script src="coach-personalities.js"></script>
 <script src="live-coach.js"></script>
 <script src="guided-coach.js"></script>
+<script src="session-adjust.js"></script>
 <script src="guided-session.js"></script>
 <script src="premium.js"></script>
 <script src="progression.js"></script>

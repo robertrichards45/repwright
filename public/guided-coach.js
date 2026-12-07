@@ -50,7 +50,14 @@
         return {type:"set", reps, load, unit:set[3] ? (/^k/.test(set[3]) ? "kg" : "lb") : null, bodyweight:!!set[4]};
       }
     }
+    // Time budget and equipment requests (RW-P48.01, P49.01) share session-adjust's parser.
+    const adjust = adjustApi()?.parseEquipment(input);
+    if (adjust) return adjust;
     return {type:"question", text:input.trim()};
+  }
+  function adjustApi() {
+    if (typeof module !== "undefined" && module.exports) return require("./session-adjust");
+    return root.RWAdjust;
   }
 
   function parseHeartRate(input) {

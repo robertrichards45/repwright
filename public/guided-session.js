@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, setNumber, previousLoad, dispatchAction, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer} = api;
+    const {state, currentSet, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
@@ -540,6 +540,7 @@ window.RWGuidedSession = (() => {
           : "The workout or timer changed, or that action is unavailable.";
         if (!result.ok) return say(failure,true);
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
+        if (old.command.type === "defer_exercise") return say(`Moved ${result.exercise} to the end.${result.next ? ` Next up: ${result.next}.` : ""}`,true);
         if (old.command.type === "undo_last_set") return say(`Unmarked your last set of ${result.exercise}.`,true);
         if (old.command.type === "update_set" || old.command.type.startsWith("record_")) {
           return say(old.command.type === "record_effort" && old.command.value === "pain"
@@ -595,6 +596,8 @@ window.RWGuidedSession = (() => {
       const {ACTIVE,S} = state();
       const reply = message => say(message,true);
       const command = RWGuided.parse(text);
+      // "I don't have that machine" goes straight to the existing ranked substitution (RW-P49.01/02).
+      if (command.type === "equipment_missing") command.type = "suggest_exercise_substitution";
       const n = currentSet();
       if (command.type === "mute_coach_mic") { setMicMuted(true); return; }
       if (command.type === "pause_coach" || command.type === "resume_coach") {
@@ -651,6 +654,22 @@ window.RWGuidedSession = (() => {
         if (!result.ok) return reply("I don’t have a suitable swap for this exercise. Use the exercise options if you want to move on.");
         return propose({kind:"action",command:{type:"apply_exercise_substitution",target,exercise:result.exerciseId,replacement:result.replacement}},
           `Swap the remaining sets of ${result.exercise} to ${result.name} for today? Confirm or cancel.`);
+      }
+      if (command.type === "time_budget") {
+        if (ACTIVE.interval || ACTIVE.outdoorRun) return reply("Finish the running tracker first, then ask me to fit the time.",true);
+        return reply(adjustForTime?.(command.minutes) ? `Here’s a version that fits about ${command.minutes} minutes. Review it on screen; nothing changes until you accept.`
+          : "I couldn’t build a shorter version right now. Use Adjust today in the workout.",true);
+      }
+      if (command.type === "equipment_busy" || command.type === "defer_exercise") {
+        if (!n) return reply("There’s no next exercise to move.",true);
+        if (n.e.sets.some(z => z.done)) return reply(`You’ve started ${n.e.name}. Finish it or say find a substitute.`,true);
+        if ((n.e.deferCount || 0) >= 1) return reply(`${n.e.name} was already moved once. Say find a substitute or skip this exercise.`,true);
+        return propose({kind:"action",command:{type:"defer_exercise",target:workoutTarget(ACTIVE),exercise:n.e.uid}},
+          `${command.type === "equipment_busy" ? `No problem. ` : ""}Move ${n.e.name} to the end of today’s workout? Confirm or cancel. You can also say find a substitute.`);
+      }
+      if (command.type === "equipment_free") {
+        const waiting = ACTIVE.exercises.find(e => e.deferCount && !e.skipped && e.sets.some(z => !z.done));
+        return reply(waiting ? `Good. ${waiting.name} is waiting later in your workout.` : "Got it.",true);
       }
       if (command.type === "finish_workout") {
         if (ACTIVE.interval || ACTIVE.outdoorRun) return reply("Finish or stop the running tracker before ending the workout.",true);
