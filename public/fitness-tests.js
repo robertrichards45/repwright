@@ -173,8 +173,9 @@
   function mount(host,{load,commit,today,makeId,download,digest=browserDigest}){
     let state=blank(),raw=null,draft=null,active=null,readings=Object.create(null),resultDate=today(),confirmed=false,confirmRules=false,notice='',error='',busy=false,ready=false,preview=null;
     let comparison=null,compareId='',goalKind='pass',goalPoints='',goalTier='',targetDate='';
+    let intakeOpen=false,intakeForm={},intakeResult=null;
     const newEvent=()=>({id:makeId(),label:'',protocol:'',unit:'rep',direction:'at-least',minimum:'',defaultPoints:'',bandText:''});
-    const resetComparison=()=>{comparison=null;compareId='';goalKind='pass';goalPoints='';goalTier='';targetDate='';};
+    const resetComparison=()=>{comparison=null;compareId='';goalKind='pass';goalPoints='';goalTier='';targetDate='';intakeOpen=false;intakeForm={};intakeResult=null;};
     const currentGoal=()=>goalKind==='points'?{kind:'points',points:numeric(goalPoints)}:goalKind==='tier'?{kind:'tier',id:goalTier}:{kind:'pass'};
     const savedGoal=()=>state.goals?.find(g=>g.fingerprint===active?.fingerprint);
     function restoreGoal(){
@@ -208,6 +209,48 @@
       return `<div class="card stack"><h3>Preparation target</h3>${savedInfo}<p class="small mute">Compare one recorded attempt against the selected rules. No combined best scores, predicted pass or eligibility claim.</p><label class="f">Recorded baseline<select id="ftBaseline">${option('','No baseline selected',compareId)}${a.map(r=>option(r.id,r.date+' · '+scoreText(S.scoreCustomTest(active.spec,r.readings)),compareId)).join('')}</select></label><label class="f">Test date (optional)<input id="ftTargetDate" type="date" min="${escape(today())}" value="${escape(targetDate)}"></label>${goalFields}<div class="row wrap">${button('compare','Compare with target',true)}${button('saveGoal','Save this goal')}${saved?button('removeGoal','Clear saved goal'):''}</div>${details}</div>`;
     }
 
+    const intakeLabels={bw:"Bodyweight only",db:"Dumbbells",bb:"Barbell and appropriate setup",bd:"Bands",tm:"Treadmill",run:"Safe running route",pool:"Pool",gym:"Other gym access"};
+    function renderIntake(){
+      if(!root.RWFitnessIntake)return '';
+      if(!intakeOpen)return button('openIntake','Review a training setup');
+      const f=intakeForm, result=intakeResult;
+      let review='';
+      if(result?.status==='blocked'){
+        const reasons={'stop-exercise-and-seek-appropriate-urgent-care':'Stop exercising and seek appropriate urgent care.',
+          'youth-policy-and-qualified-review-required':'This adult-only preparation review is not suitable for someone under 18.',
+          'qualified-review-of-restrictions-required':'A qualified professional should review your exercise restrictions before you plan for this test.'};
+        review=`<p role="alert">${escape(reasons[result.reason]||'A qualified review is needed.')}</p>`;
+      }else if(result?.status==='question'){
+        review=`<p role="alert">${escape(result.prompt)}</p>`;
+      }else if(result?.status==='review'){
+        const {draft}=result;
+        review=`<div id="ftIntakeReview" class="stack"><h4>Training setup for review</h4><p>${draft.daysPerWeek} training days per week, ${draft.minutesPerSession} minutes available per session.</p><p>${draft.analysis.missingEvents.length} test event${draft.analysis.missingEvents.length===1?'':'s'} without a comparable recorded result. Unknowns remain unknown.</p><p class="small mute">No training plan, pass prediction, medical clearance, or official result is generated here.</p></div>`;
+      }
+      return `<section class="card stack" aria-label="Fitness training setup"><h3>Review a training setup</h3>
+        <p class="small mute">Only for preparation. These answers stay on this screen and are not saved or sent to Coach. Pick your goal and optional comparable baseline above.</p>
+        <label class="f">Age<input id="ftIntakeAge" type="number" min="1" max="120" value="${escape(f.age??'')}"></label>
+        <label class="f">Exercise restrictions<select id="ftIntakeSafety">${option('','Choose one',f.safety)}${option('no-reported-restrictions','None reported',f.safety)}${option('restricted','Pain, injury or exercise restrictions',f.safety)}${option('urgent','Urgent symptoms',f.safety)}</select></label>
+        <label class="f">Training experience<select id="ftIntakeExperience">${option('','Choose one',f.experience)}${option('beginner','Beginner',f.experience)}${option('intermediate','Intermediate',f.experience)}${option('advanced','Advanced',f.experience)}</select></label>
+        <div class="grid2"><label class="f">Days available per week<input type="number" id="ftIntakeDays" min="1" max="7" value="${escape(f.daysPerWeek??'')}"></label>
+          <label class="f">Minutes available per session<input type="number" id="ftIntakeMinutes" min="5" max="180" value="${escape(f.minutesPerSession??'')}"></label></div>
+        <fieldset class="fs"><legend>Equipment or facilities you can use</legend><div class="checks">${Object.entries(intakeLabels).map(([id,label])=>`<label><input type="checkbox" data-intake-equipment="${id}" ${f.equipmentIds?.includes(id)?'checked':''}> ${label}</label>`).join('')}</div></fieldset>
+        <div class="row wrap">${button('reviewIntake','Review setup',true)}${button('closeIntake','Close setup')}</div>${review}</section>`;
+    }
+    function reviewIntake(){
+      const read=id=>host.querySelector('#'+id)?.value||'';
+      const picked=[...host.querySelectorAll('[data-intake-equipment]:checked')].map(x=>x.dataset.intakeEquipment);
+      intakeForm={age:read('ftIntakeAge'),safety:read('ftIntakeSafety'),experience:read('ftIntakeExperience'),daysPerWeek:read('ftIntakeDays'),minutesPerSession:read('ftIntakeMinutes'),equipmentIds:picked};
+      const age=Number(intakeForm.age),safety=intakeForm.safety,safetyFirst=safety==='urgent'||safety==='restricted'||age<18;
+      if(!safetyFirst&&picked.includes('bw')&&picked.length>1)throw Error('Choose bodyweight only or choose the equipment you can use.');
+      const selected=attempts().find(r=>r.id===compareId), observations=Object.create(null);
+      for(const e of active.spec.events){
+        const row=selected?.readings?.[e.id];
+        observations[e.id]=row?{kind:'test',fingerprint:active.fingerprint,date:selected.date,protocolConfirmed:selected.protocolConfirmed,...row}:{kind:'unknown',fingerprint:active.fingerprint};
+      }
+      intakeResult=root.RWFitnessIntake.prepareIntake(active,{asOf:today(),testDate:targetDate||null,goal:safetyFirst?{kind:'pass'}:currentGoal(),
+        age,safety,experience:intakeForm.experience,daysPerWeek:Number(intakeForm.daysPerWeek),
+        minutesPerSession:Number(intakeForm.minutesPerSession),equipmentIds:picked.length?picked:undefined,observations});
+    }
     function draw(){
       if(!host.isConnected)return;
       const status=`<p role="status" class="small">${escape(notice)}</p>${error?`<p role="alert" class="small">${escape(error)}</p>`:''}`;
@@ -216,7 +259,7 @@
       else if(draft){
         html=`<h2>${draft.id?'New version':'Create a custom test'}</h2><label class="f">Test name<input id="ftName" maxlength="160" value="${escape(draft.label)}"></label><label class="f">Scoring mode<select id="ftMode">${option('pass-fail','Event minimums only',draft.mode)}${option('points','Points and event minimums',draft.mode)}</select></label>${draft.mode==='points'?`<p class="small mute">Enter the overall passing score and optional classifications. Each scoring row is one threshold,points pair, easiest to hardest.</p><label class="f">Passing points<input id="ftPassPoints" inputmode="decimal" value="${escape(draft.passPoints)}"></label><label class="f">Classifications (optional: name,points per line)<textarea id="ftTiers" rows="3" maxlength="100000">${escape(draft.tierText)}</textarea></label>`:''}${draft.events.map((e,i)=>`<fieldset class="fs"><legend>Event ${i+1}</legend><div class="stack"><label class="f">Event name<input data-ft-row="${i}" data-ft-key="label" maxlength="160" value="${escape(e.label)}"></label><label class="f">Protocol and conditions<textarea data-ft-row="${i}" data-ft-key="protocol" maxlength="500" rows="2">${escape(e.protocol)}</textarea></label><div class="grid2"><label class="f">Unit<select data-ft-row="${i}" data-ft-key="unit">${Object.entries(units).map(([v,l])=>option(v,l,e.unit)).join('')}</select></label><label class="f">Required result<select data-ft-row="${i}" data-ft-key="direction">${option('at-least','At least',e.direction)}${option('at-most','At most',e.direction)}</select></label></div><label class="f">Threshold (0 or 1 for pass/fail)<input data-ft-row="${i}" data-ft-key="minimum" inputmode="decimal" value="${escape(e.minimum)}"></label>${draft.mode==='points'?`<label class="f">Points below first scoring threshold<input data-ft-row="${i}" data-ft-key="defaultPoints" inputmode="decimal" value="${escape(e.defaultPoints)}"></label><label class="f">Scoring rows (threshold,points)<textarea data-ft-row="${i}" data-ft-key="bandText" rows="4" maxlength="100000" placeholder="30,40&#10;40,60">${escape(e.bandText)}</textarea></label>`:''}${draft.events.length>1?button('remove_'+i,'Remove event '+(i+1)):''}</div></fieldset>`).join('')}<div class="row wrap">${draft.events.length<20?button('add','Add event'):''}</div><label class="row"><input type="checkbox" id="ftConfirmRules" ${confirmRules?'checked':''}> I checked these custom rules and their units against my authorized source. This is not an official BeyondRep score table.</label><div class="row wrap">${button('saveRules','Save confirmed rules',true)}${button('cancel','Cancel')}</div>`;
       }else if(active){
-        html=`<h2>${escape(active.spec.label)}</h2><p class="small mute">Version ${escape(active.spec.version)} · custom, unverified by any agency. Record prior results, not a requirement to perform a maximal test now.</p><label class="f">Result date<input type="date" id="ftDate" max="${escape(today())}" value="${escape(resultDate)}"></label>${active.spec.events.map((e,i)=>`<div class="card stack"><b>${escape(e.label)}</b><p class="small mute">${escape(e.protocol)} · ${e.direction==='at-least'?'At least':'At most'} ${escape(e.minimum)} ${escape(e.unit)}</p><label class="f">Actual result (leave blank if unknown)${e.unit==='bool'?`<select data-ft-reading="${i}">${option('','Unknown',readings[e.id]??'')}${option('1','Completed',readings[e.id]??'')}${option('0','Not completed',readings[e.id]??'')}</select>`:`<input data-ft-reading="${i}" inputmode="decimal" value="${escape(readings[e.id]??'')}">`}</label></div>`).join('')}<label class="row"><input type="checkbox" id="ftProtocol" ${confirmed?'checked':''}> These results used this version's stated protocol, not an unrelated practice effort.</label><div class="row wrap">${button('preview','Review results',true)}${button('revise','New rules version')}${button('back','Back to tests')}</div>${preview?`<div class="card stack"><h3>${escape(scoreText(preview.score)+scoreDetail(preview.score))}</h3>${preview.score.events.map((r,i)=>`<div class="li"><span class="grow">${escape(active.spec.events[i].label)}</span><span>${escape(resultValue(r))} · ${escape(r.status)}${r.points===null?'':' · '+escape(r.points)+' points'}</span></div>`).join('')}${button('saveResult','Save reviewed result',true)}</div>`:''}<h3>Recorded results for this version</h3>${state.results.filter(r=>r.fingerprint===active.fingerprint).slice().reverse().map(r=>`<div class="li"><span class="grow">${escape(r.date)} · ${escape(scoreText(S.scoreCustomTest(active.spec,r.readings))+scoreDetail(S.scoreCustomTest(active.spec,r.readings)))}</span>${button('deleteResult_'+r.id,'Delete result')}</div>`).join('')||'<p class="small mute">No saved results.</p>'}${renderComparison()}`;
+        html=`<h2>${escape(active.spec.label)}</h2><p class="small mute">Version ${escape(active.spec.version)} · custom, unverified by any agency. Record prior results, not a requirement to perform a maximal test now.</p><label class="f">Result date<input type="date" id="ftDate" max="${escape(today())}" value="${escape(resultDate)}"></label>${active.spec.events.map((e,i)=>`<div class="card stack"><b>${escape(e.label)}</b><p class="small mute">${escape(e.protocol)} · ${e.direction==='at-least'?'At least':'At most'} ${escape(e.minimum)} ${escape(e.unit)}</p><label class="f">Actual result (leave blank if unknown)${e.unit==='bool'?`<select data-ft-reading="${i}">${option('','Unknown',readings[e.id]??'')}${option('1','Completed',readings[e.id]??'')}${option('0','Not completed',readings[e.id]??'')}</select>`:`<input data-ft-reading="${i}" inputmode="decimal" value="${escape(readings[e.id]??'')}">`}</label></div>`).join('')}<label class="row"><input type="checkbox" id="ftProtocol" ${confirmed?'checked':''}> These results used this version's stated protocol, not an unrelated practice effort.</label><div class="row wrap">${button('preview','Review results',true)}${button('revise','New rules version')}${button('back','Back to tests')}</div>${preview?`<div class="card stack"><h3>${escape(scoreText(preview.score)+scoreDetail(preview.score))}</h3>${preview.score.events.map((r,i)=>`<div class="li"><span class="grow">${escape(active.spec.events[i].label)}</span><span>${escape(resultValue(r))} · ${escape(r.status)}${r.points===null?'':' · '+escape(r.points)+' points'}</span></div>`).join('')}${button('saveResult','Save reviewed result',true)}</div>`:''}<h3>Recorded results for this version</h3>${state.results.filter(r=>r.fingerprint===active.fingerprint).slice().reverse().map(r=>`<div class="li"><span class="grow">${escape(r.date)} · ${escape(scoreText(S.scoreCustomTest(active.spec,r.readings))+scoreDetail(S.scoreCustomTest(active.spec,r.readings)))}</span>${button('deleteResult_'+r.id,'Delete result')}</div>`).join('')||'<p class="small mute">No saved results.</p>'}${renderComparison()}${renderIntake()}`;
       }else{
         html=`<h2>Custom tests</h2><p class="small mute">Create your own confirmed event thresholds for a military, police, fire or other fitness goal. No official standards are asserted. Supports manual event minimums, point tables and classifications.</p>${sourceDirectory(today())}${button('new','Create custom test',true)}${state.tests.slice().reverse().map((t,i)=>`<div class="li"><span class="grow"><b>${escape(t.spec.label)}</b><span class="small mute">${escape(t.spec.version)} · ${t.spec.events.length} events</span></span>${button('open_'+(state.tests.length-1-i),'Open')}</div>`).join('')}<div class="row wrap">${button('export','Export fitness tests')}<label class="btn">Import fitness tests<input type="file" id="ftImport" accept=".json,application/json" hidden></label></div><p class="small mute">Saved on this device, separate from workout history. Included in regular BeyondRep backups; you can also export just the fitness tests. No data is sent to Coach or an agency.</p><a class="btn" href="#build">Open regular program builder</a>`;
       }
@@ -224,10 +267,14 @@
     }
     function changed(event){
       const t=event.target;
+      if(intakeOpen&&(t.id.startsWith("ftIntake")||t.dataset.intakeEquipment)){
+        intakeResult=null;host.querySelector("#ftIntakeReview")?.remove();
+        host.querySelector('[aria-label="Fitness training setup"] [role="alert"]')?.remove();
+      }
       if(draft&&t.dataset.ftRow!==undefined){const i=Number(t.dataset.ftRow),key=t.dataset.ftKey;if(draft.events[i]&&['label','protocol','unit','direction','minimum','defaultPoints','bandText'].includes(key))draft.events[i][key]=t.value;confirmRules=false;const c=host.querySelector('#ftConfirmRules');if(c)c.checked=false;}
       else if(t.id==='ftMode'&&event.type==='change'){draft.mode=t.value;confirmRules=false;draw();}
       else if(t.id==='ftPassPoints'||t.id==='ftTiers'){draft[t.id==='ftPassPoints'?'passPoints':'tierText']=t.value;confirmRules=false;const c=host.querySelector('#ftConfirmRules');if(c)c.checked=false;}
-      else if(t.id==='ftBaseline'||t.id==='ftTargetDate'||t.id==='ftGoalKind'||t.id==='ftGoalPoints'||t.id==='ftGoalTier'){if(t.id==='ftBaseline')compareId=t.value;else if(t.id==='ftTargetDate')targetDate=t.value;else if(t.id==='ftGoalKind')goalKind=t.value;else if(t.id==='ftGoalPoints')goalPoints=t.value;else goalTier=t.value;comparison=null;host.querySelector('#ftComparison')?.remove();if(t.id==='ftGoalKind'&&event.type==='change')draw();}
+      else if(t.id==='ftBaseline'||t.id==='ftTargetDate'||t.id==='ftGoalKind'||t.id==='ftGoalPoints'||t.id==='ftGoalTier'){if(t.id==='ftBaseline')compareId=t.value;else if(t.id==='ftTargetDate')targetDate=t.value;else if(t.id==='ftGoalKind')goalKind=t.value;else if(t.id==='ftGoalPoints')goalPoints=t.value;else goalTier=t.value;comparison=null;intakeResult=null;host.querySelector('#ftComparison')?.remove();host.querySelector('#ftIntakeReview')?.remove();if(t.id==='ftGoalKind'&&event.type==='change')draw();}
       else if(t.id==='ftName'){draft.label=t.value;confirmRules=false;const c=host.querySelector('#ftConfirmRules');if(c)c.checked=false;}
       else if(t.id==='ftConfirmRules')confirmRules=t.checked;
       else if(active&&t.dataset.ftReading!==undefined){const e=active.spec.events[Number(t.dataset.ftReading)];if(e)readings[e.id]=t.value;preview=null;host.querySelector('[data-ft=saveResult]')?.remove();}
@@ -263,7 +310,10 @@
           const spec=draftToSpec(draft,draft.id||makeId(),makeId());
           const next=await addVersion(state,spec,digest);await write(next);draft=null;active=null;notice='Confirmed custom rules saved.';
         }else if(action.startsWith('open_')){active=state.tests[Number(action.slice(5))];resetComparison();restoreGoal();readings=Object.create(null);confirmed=false;resultDate=today();preview=null;}
-        else if(action==='back'){active=null;preview=null;}
+        else if(action==='back'){active=null;preview=null;resetComparison();}
+        else if(action==='openIntake'){intakeOpen=true;intakeForm={};intakeResult=null;}
+        else if(action==='closeIntake'){intakeOpen=false;intakeForm={};intakeResult=null;}
+        else if(action==='reviewIntake'){intakeResult=null;reviewIntake();}
         else if(action==='revise'){draft=editDraft(active.spec);confirmRules=false;}
         else if(action==='compare'){const selected=attempts().find(r=>r.id===compareId);if(compareId&&!selected)throw Error('Select a current recorded baseline');comparison=compareAttempt(active,selected,{asOf:today(),testDate:targetDate||null,goal:currentGoal()});}
         else if(action==='saveGoal'){await write(saveGoal(state,active,{goal:currentGoal(),testDate:targetDate||null,savedOn:today()}));notice='Goal saved on this device.';}
