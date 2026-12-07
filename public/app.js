@@ -3062,9 +3062,30 @@ async function deleteBodyDay(index) {
   const previous = S.body, next = previous.filter((_,i)=>i!==index);
   if (await commitBodyChange(previous,next)) toast("Measurement day deleted",async () => { if (await commitBodyChange(next,previous)) toast("Measurement day restored"); });
 }
-VIEWS.body = () => S.settings.bodyOn ? RWBody.render(S.body,ymd(),S.settings) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
+let bodyGuidedController;
+function mountBodyGuided() {
+  const host = $("#guidedMeasurements");
+  if (!host) return;
+  bodyGuidedController ||= RWMeasurementSession.createController({
+    today:ymd,settings:()=>S.settings,records:()=>S.body,
+    canEdit:()=>route()==="body"&&S.settings.bodyOn&&!bodySavePending,
+    save:async req=>{
+      const previous=S.body,next=RWBody.mergeDay(previous,req.date,req.entries,ymd());
+      const options={},previousWeight=S.profile.weightLb;
+      if(req.date===ymd()&&req.entries.weight)options.weight=next.find(r=>r.date===req.date).weight;
+      return await commitBodyChange(previous,next,options)?{previous,next,options,previousWeight}:null;
+    },
+    undo:async receipt=>{
+      const options=Object.hasOwn(receipt.options,"weight")?{weight:receipt.previousWeight,expectedWeight:receipt.options.weight}:{};
+      return commitBodyChange(receipt.next,receipt.previous,options);
+    }
+  });
+  bodyGuidedController.mount(host);
+}
+VIEWS.body = () => S.settings.bodyOn ? '<div id="guidedMeasurements"></div>'+RWBody.render(S.body,ymd(),S.settings) : `<div class="card empty">Body tracking is off. Turn it on in <a href="#settings">Settings</a>.</div>`;
 VIEWS.body.after = () => {
-  if (!S.settings.bodyOn) return;
+  if (!S.settings.bodyOn) { bodyGuidedController=null; return; }
+  mountBodyGuided();
   for (const key of ["weight","bodyFatPct","waist"]) {
     const unit = RWBody.displayUnit(key,S.settings), t = RWBody.trend(S.body,key,unit);
     // Only draw a connected trend when all included readings use the same reported method.
