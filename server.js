@@ -17,6 +17,8 @@ const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
 const PUB = path.join(__dirname, "public");
 const previewCache = createGenericSpeechCache(process.env.RW_GENERIC_AUDIO_CACHE_DIR,{publicDir:PUB});
+const { createFeedbackStore } = require("./feedback");
+const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PUB, warn:console.warn});
 const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
 function completeAi(feature, options, imageCount = 0) {
   return requestCompletion(PROVIDER, {...options,
@@ -140,8 +142,18 @@ http.createServer(async (req, res) => {
     }
     if (p === "/api/health") return send(res, 200, {
       ok:true, ai:!!(PROVIDER && PASS), passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
-      provider:PASS ? PROVIDER?.name || null : null
+      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled
     }, undefined, {"Cache-Control":"no-store"});
+    if (p === "/api/feedback" && req.method === "POST") {
+      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      if (limited("feedback:" + ip)) return send(res, 429, {error:"Too many reports. Try again in a minute."});
+      if (!FEEDBACK.enabled) return send(res, 503, {error:"Problem reports aren’t collected on this server yet.", collected:false});
+      let body;
+      try { body = await readBody(req, 16000); } catch { return send(res, 400, {error:"Invalid report."}); }
+      const result = await FEEDBACK.submit(body);
+      return result.ok ? send(res, 200, {ok:true, duplicate:result.duplicate})
+        : send(res, result.status, {error:result.status === 400 ? "Invalid report." : "The report couldn’t be saved. Try again later."});
+    }
     if (p.startsWith("/api/barcode/") && req.method === "GET") {
       const code = p.slice("/api/barcode/".length);
       if (!barcodeValid(code)) return send(res, 400, {error:"Enter a valid UPC, EAN or GTIN barcode."});
@@ -200,6 +212,8 @@ http.createServer(async (req, res) => {
       }
       return send(res, 200, await aiTask(body));
     }
+    // Unknown API paths answer as API errors instead of falling back to the app shell.
+    if (p === "/api" || p.startsWith("/api/")) return send(res, 404, {error:"Not found."});
     if (p === "/vendor/pose_landmarker_lite.task") {
       if (!fs.existsSync(POSE_FILE)) await ensurePoseModel();
       return serveFile(res, POSE_FILE, "public, max-age=2592000");

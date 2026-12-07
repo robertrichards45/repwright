@@ -25,13 +25,14 @@ function tokenUsage(provider, raw) {
   return null;
 }
 
-function createUsageLedger(file, {publicDir, warn = () => {}} = {}) {
-  if (!file) return async () => {};
+// Append-only JSON-lines writer for private server files (usage ledger, problem reports).
+// Refuses public paths, symlinks, hard links and group/world-readable files.
+function createSecureAppend(file, {publicDir, name = "RW_USAGE_LEDGER_FILE"} = {}) {
   const location = path.resolve(file);
   if (!path.isAbsolute(file) || (publicDir && (location === publicDir || location.startsWith(publicDir + path.sep)))) {
-    throw new Error("RW_USAGE_LEDGER_FILE must be an absolute private path outside the public directory.");
+    throw new Error(`${name} must be an absolute private path outside the public directory.`);
   }
-  async function append(entry) {
+  return async function append(entry) {
     const parent = await fs.realpath(path.dirname(location));
     if (publicDir) {
       const publicRoot = await fs.realpath(publicDir);
@@ -44,7 +45,12 @@ function createUsageLedger(file, {publicDir, warn = () => {}} = {}) {
       if (!stat.isFile() || (stat.mode & 0o077) || stat.nlink !== 1) throw new Error("Unsafe usage file");
       await handle.appendFile(JSON.stringify(entry) + "\n");
     } finally { await handle.close(); }
-  }
+  };
+}
+
+function createUsageLedger(file, {publicDir, warn = () => {}} = {}) {
+  if (!file) return async () => {};
+  const append = createSecureAppend(file, {publicDir});
   let queue = Promise.resolve();
   let warned = false;
   return event => {
@@ -65,4 +71,4 @@ function createUsageLedger(file, {publicDir, warn = () => {}} = {}) {
     return queue;
   };
 }
-module.exports = {createUsageLedger, tokenUsage};
+module.exports = {createUsageLedger, createSecureAppend, tokenUsage};

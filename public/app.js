@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "37";
+const WEB_BUILD = "41";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parseYmd = s => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, m - 1, d); };
@@ -1929,6 +1929,7 @@ async function finishWorkout(expected) {
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
   <details class="card"><summary>How each exercise felt</summary>${kept.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(sess,e,i)}</div>`).join("")}</details>
   ${workoutReviewHtml(sess)}
+  <p class="small" style="margin:8px 0 0"><button class="btn sm ghost" data-act="reportProblem" data-screen="recap" data-cat="data">Report a problem with this recap</button></p>
   ${swaps.length && A.programId && PROGS[A.programId] ? `<div class="card stack" style="margin-top:12px"><b>You swapped exercises today.</b><p class="small mute" style="margin:0">Your saved routine is unchanged. Apply any swap permanently?</p>${swaps.map((s, i) => `<label class="radio"><input type="checkbox" data-swap="${i}"> ${esc(exOf(s.from).n)} → ${esc(exOf(s.to).n)} (all phases, ${DOWL[A.dow]})</label>`).join("")}<button class="btn" id="applySwaps">Apply selected</button></div>` : ""}
   <div class="row" style="margin-top:12px"><button class="btn pri" data-act="close">Done</button><button class="btn" data-act="copyText" data-id="${esc(sess.id)}">Share workout</button><a class="btn" href="#session/${sess.id}" data-act="close">View session</a></div>`);
   const ap = $("#applySwaps"); if (ap) ap.onclick = () => { const p = PROGS[A.programId]; const sel = $$("[data-swap]:checked").map(i => swaps[+i.dataset.swap]); if (!sel.length) return closeSheet(); snapshot(p, `swap ${sel.map(s => exOf(s.from).n + " → " + exOf(s.to).n).join(", ")}`); for (const s of sel) for (const b of p.blocks) for (const d of b.days) if (d.dow === A.dow) for (const it of d.items) if ((it.exId || exOf(it.ex).id) === s.from) { it.ex = exOf(s.to).n; it.exId = s.to; } saveProgram(p); toast("Routine updated (undo in Edit history)"); closeSheet(); };
@@ -2463,6 +2464,101 @@ VIEWS.profile.after = () => {
     toast("Fitness profile saved");
   };
 };
+// ---- Problem reports and service status (RW-P53.01/02/04/06) ----
+let lastErrorCode = null;
+window.addEventListener("error", e => { const where = String(e.filename || "").split("/").pop().replace(/[^\w.-]/g, ""); lastErrorCode = `${e.error?.name || "Error"} ${where}:${e.lineno || 0}`.slice(0, 80); });
+window.addEventListener("unhandledrejection", e => { lastErrorCode = (e.reason?.name || "Rejection").replace(/[^\w]/g, "").slice(0, 40); });
+function routeName() { return (location.hash.slice(1).split("/")[0] || "today").replace(/[^a-z0-9-]/g, "").slice(0, 40) || "today"; }
+function reportDiagnostics(screen) {
+  return {build:String(WEB_BUILD), nativeVersion:window.RW_NATIVE?.version || null, platform:RWReport.platformOf(navigator.userAgent, window.RW_NATIVE),
+    screen, errorCode:lastErrorCode, online:navigator.onLine, aiEnabled:!!SERVER.ai, activeWorkout:!!ACTIVE,
+    exerciseCount:ACTIVE ? ACTIVE.exercises.length : null, coachStyle:S.voiceStyle || "motivational"};
+}
+// Separate layer so an open recap, import review or workout stays exactly as it was.
+function openReport(screen, category = "other") {
+  document.getElementById("reportLayer")?.remove();
+  const layer = document.createElement("div");
+  layer.className = "sheet-bg"; layer.id = "reportLayer"; layer.style.zIndex = "1000";
+  layer.innerHTML = `<div class="sheet stack" role="dialog" aria-modal="true" aria-labelledby="reportTitle"><div class="grab"></div><h3 id="reportTitle">Report a problem</h3>
+    <label class="f">What went wrong?<select id="rpCat">${Object.entries(RWReport.CATEGORIES).map(([k,l]) => `<option value="${k}" ${k === category ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+    <label class="f">Details (optional)<textarea id="rpText" rows="4" maxlength="${RWReport.MAX_DESCRIPTION}" placeholder="What happened, and what did you expect?"></textarea></label>
+    <label class="switch"><input type="checkbox" id="rpDiag"> Include basic app details</label>
+    <details><summary class="small">Preview exactly what will be sent</summary><pre id="rpPreview" class="small" style="white-space:pre-wrap;word-break:break-word;margin:6px 0 0"></pre></details>
+    <p class="small mute" style="margin:0">Never included: passcodes, voice recordings, photos, workout contents, health values, notes or location. Emails and long numbers in your text are removed.</p>
+    <div class="row"><button class="btn pri" id="rpSend">Send report</button><button class="btn" id="rpDraft">Save draft</button><button class="btn ghost" id="rpCancel">Cancel</button></div></div>`;
+  document.body.appendChild(layer);
+  const $l = sel => layer.querySelector(sel);
+  const current = () => RWReport.build({id:layer.dataset.id, category:$l("#rpCat").value, description:$l("#rpText").value, includeDiagnostics:$l("#rpDiag").checked, diagnostics:reportDiagnostics(screen)});
+  layer.dataset.id = current().id;
+  const preview = () => { $l("#rpPreview").textContent = JSON.stringify(current(), null, 2); };
+  ["#rpCat","#rpText","#rpDiag"].forEach(sel => $l(sel).addEventListener("input", preview)); $l("#rpDiag").addEventListener("change", preview); preview();
+  const close = () => layer.remove();
+  layer.addEventListener("click", e => { if (e.target === layer) close(); });
+  $l("#rpCancel").onclick = close;
+  const queue = async () => {
+    const report = current();
+    S.reportOutbox = [...(S.reportOutbox || []).filter(x => x.report.id !== report.id), {report, status:"draft", at:Date.now()}].slice(-20);
+    await saveState(); return report;
+  };
+  $l("#rpDraft").onclick = async () => { await queue(); close(); toast("Draft saved in Help & status."); };
+  $l("#rpSend").onclick = async () => { $l("#rpSend").disabled = true; const report = await queue(); close(); await sendReport(report.id); if (routeName() === "help") render(); };
+}
+async function sendReport(id, retry = false) {
+  const item = (S.reportOutbox || []).find(x => x.report.id === id);
+  if (!item || item.status === "sent" || item.sending) return;
+  item.sending = true;
+  let outcome;
+  try {
+    const res = await fetch("/api/feedback", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(item.report), signal:AbortSignal.timeout(10000)});
+    outcome = res.ok ? "sent" : res.status === 503 ? "not_collected" : res.status === 400 ? "invalid" : "failed";
+  } catch { outcome = "failed"; }
+  delete item.sending;
+  item.status = outcome; item.tried = Date.now();
+  if (outcome === "sent") item.sentAt = Date.now();
+  await saveState();
+  toast(outcome === "sent" ? "Report sent. Thank you." : outcome === "not_collected" ? "This server isn’t collecting reports yet. Your report is saved; you can share it from Help & status."
+    : outcome === "invalid" ? "The report couldn’t be accepted. Edit it and try again." : retry ? "Still couldn’t send. It will retry when you’re online." : "Saved. Repwright will send it when you’re back online.");
+}
+async function retryReports() {
+  for (const item of S.reportOutbox || []) if (item.status === "failed") await sendReport(item.report.id, true);
+}
+window.addEventListener("online", () => { void retryReports(); });
+function shareReport(id) {
+  const item = (S.reportOutbox || []).find(x => x.report.id === id); if (!item) return;
+  const text = `Repwright problem report (${RWReport.CATEGORIES[item.report.category]})\n${item.report.description || ""}\n${item.report.diagnostics ? JSON.stringify(item.report.diagnostics) : ""}`.trim();
+  if (navigator.share) navigator.share({title:"Repwright problem report", text}).catch(() => {});
+  else navigator.clipboard?.writeText(text).then(() => toast("Report copied."), () => toast("Couldn’t copy the report."));
+}
+async function refreshHealth() {
+  try { const r = await fetch("/api/health", {cache:"no-store", signal:AbortSignal.timeout(6000)}); SERVER.health = r.ok ? await r.json() : null; SERVER.healthAt = Date.now(); }
+  catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
+}
+VIEWS.help = () => {
+  const h = SERVER.health, online = navigator.onLine;
+  const row = (ok, label, detail) => `<div class="li"><span class="tag ${ok === true ? "" : "gold"}">${ok === true ? "OK" : ok === false ? "Off" : "?"}</span><span class="grow"><b>${esc(label)}</b><span class="small mute">${esc(detail)}</span></span></div>`;
+  const outbox = (S.reportOutbox || []).slice().reverse();
+  const label = {draft:"Draft", sent:"Sent", failed:"Waiting to send", not_collected:"Not collected by this server", invalid:"Needs editing"};
+  return `<div class="stack"><h1>Help & status</h1>
+  <div class="card stack"><div class="row between"><h3>Service status</h3><button class="btn sm" data-act="statusCheck">Check again</button></div>${SERVER.healthAt ? `<p class="small mute" style="margin:0">Checked at ${esc(new Date(SERVER.healthAt).toLocaleTimeString())}</p>` : ""}<div class="list">
+    ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI and voice wait for a connection.")}
+    ${row(h ? true : SERVER.healthAt ? false : null, "Repwright server", h ? "Reachable." : SERVER.healthAt ? "Couldn’t reach the server. Your workouts are saved on this device." : "Not checked yet.")}
+    ${row(h ? !!h.ai : null, "AI coaching", h?.ai ? `${providerLabel()} is configured.` : "Not configured on this server. Workout logging is unaffected.")}
+    ${row(h ? h.provider === "openai" : null, "Premium voice", h?.provider === "openai" ? "Available after you enter the app passcode in Settings → AI features." : "Needs an OpenAI connection on the server. Device speech is used instead.")}
+    ${row(h ? !!h.reports : null, "Problem reports", h?.reports ? "Reports go privately to the app owner." : "This server isn’t collecting reports. Save or share them instead.")}
+  </div></div>
+  <div class="card stack"><h3>If something isn’t working</h3><ul style="margin:0;padding-left:20px">
+    <li><b>AI or voice says unavailable:</b> check the connection above, then enter your passcode in Settings → AI features. You can keep logging sets by hand.</li>
+    <li><b>Coach can’t hear you:</b> unmute the Coach microphone in Settings → Coach settings, allow microphone access for Repwright in iPhone Settings, and use headphones with a mic in a loud gym.</li>
+    <li><b>App looks out of date:</b> Settings → Reload app update.</li>
+    <li><b>Data looks wrong or missing:</b> don’t delete anything. Save a backup from Settings → Your data, then report it below.</li>
+    <li><b>Cancellation or restore:</b> Repwright has no paid subscription yet. To move to a new phone, save a backup and restore it there.</li></ul></div>
+  <div class="card stack"><div class="row between"><h3>Problem reports</h3><button class="btn sm pri" data-act="reportProblem" data-screen="help">Report a problem</button></div>
+    ${outbox.length ? `<div class="list">${outbox.map(x => `<div class="li"><span class="grow"><b>${esc(RWReport.CATEGORIES[x.report.category])}</b><span class="small mute">${esc(label[x.status] || x.status)} · ${esc(new Date(x.at).toLocaleString())}${x.report.description ? " · " + esc(x.report.description.slice(0,60)) : ""}</span></span>
+      ${x.status === "sent" ? "" : `<button class="btn sm" data-act="reportRetry" data-id="${esc(x.report.id)}">Send</button><button class="btn sm ghost" data-act="reportShare" data-id="${esc(x.report.id)}">Share</button>`}<button class="btn sm ghost" data-act="reportDelete" data-id="${esc(x.report.id)}" aria-label="Delete report">Delete</button></div>`).join("")}</div>`
+      : `<p class="small mute" style="margin:0">No reports yet.</p>`}</div></div>`;
+};
+VIEWS.help.after = () => { if (!SERVER.healthAt || Date.now() - SERVER.healthAt > 30000) refreshHealth().then(() => { if (routeName() === "help") render(); }); };
+
 // RW-P50.03: one page listing what Coach uses, where each item came from, and how to change or remove it.
 VIEWS.coachmemory = () => {
   const P = S.profile || {}, mem = RWMemory.normalize(S.coachMemory);
@@ -2526,7 +2622,7 @@ async function coachMemoryAction(act, b) {
     view.querySelector("#memResetGo").onclick = async () => { S.coachMemory = []; S.guidedLoads = {}; S.voiceRepPreferences = {}; await saveState(); closeSheet(); render(); toast("Coach memory cleared"); };
   }
 }
-VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["profile","Fitness profile"],["plan","Program & routines"],["build","Build a program"],["review","Program review"],["photos","Private progress photos"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fuel","Nutrition"],["coach","AI coach"],["coachmemory","What Coach knows about me"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
+VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["profile","Fitness profile"],["plan","Program & routines"],["build","Build a program"],["review","Program review"],["photos","Private progress photos"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fuel","Nutrition"],["coach","AI coach"],["coachmemory","What Coach knows about me"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["help","Help, status & report a problem"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
   <p class="small mute">Repwright gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
@@ -2557,6 +2653,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   <p class="small mute">When AI is allowed, finishing a workout sends its logged sets, including recorded cardio metrics, past sets, exercise feedback, goals, and limitations for an automatic review.</p>
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
+  <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans and workouts. Progress photos have a separate encrypted backup.</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => {
@@ -3048,7 +3145,7 @@ function pastWorkoutSheet(offset) {
       <button type="button" class="btn sm" id="pastParse">Review pasted workout</button></details>
       <p class="small mute" role="status" id="pastStatus" ${notice ? "" : "hidden"}>${esc(notice)}</p>
       <div class="stack">${drafts.map(draftHtml).join("")}</div>
-      <div class="row"><button class="btn pri" type="submit" id="pastSave">Save selected workouts</button><button class="btn ghost" type="button" data-act="close">Cancel</button></div></form>`);
+      <div class="row"><button class="btn pri" type="submit" id="pastSave">Save selected workouts</button><button class="btn ghost" type="button" data-act="close">Cancel</button><button class="btn sm ghost" type="button" data-act="reportProblem" data-screen="import" data-cat="import">Report a wrong import</button></div></form>`);
     const el = id => dialog.querySelector("#" + id);
     function status(message) { el("pastStatus").hidden = !message; el("pastStatus").textContent = message; }
     function loadRows(rows, scan = null) {
@@ -3305,6 +3402,7 @@ function liveCoach(previewOnly = false) {
 VIEWS.coach = () => `<div class="stack" style="padding-bottom:80px"><div class="row between"><h1>Coach <span class="tag">Beta</span></h1>${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
   <div class="row"><button class="btn pri" data-act="liveCoach">Start voice conversation</button><button class="btn" data-act="previewCoachVoice">Compare voices</button></div>
   <div class="row"><a class="btn" href="#build">Build a program with Coach</a><a class="btn" href="#build/manual">Build my own</a></div>
+  <p class="small" style="margin:0"><a href="#help">Help & status</a> · <button class="btn sm ghost" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
   <p class="small mute" style="margin:0">Uses AI (opt-in). Sends your plan, avoidance rules and last 5 sessions with each message — no food, photos or body measurements.</p>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("") || `<div class="seg" style="flex-wrap:wrap">${["I only have 25 minutes today — what should I keep?","The cable tower is taken. What do I swap?","I missed Tuesday. What now?","My lower back feels tight — what should I change today?"].map(q => `<button data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`}</div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask your coach" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">Voice</button></form></div>`;
@@ -3637,6 +3735,11 @@ document.addEventListener("click", async e => {
     case "pauseEnd": { const wk = +$("#retWk").value; const mon = mondayOf(new Date()); mon.setDate(mon.getDate() - (wk - 1) * 7); S.startDate = ymd(mon); S.pause = null; await saveState(); toast(`Resumed at week ${wk}`); go("today"); break; }
     case "shareMake": { const o = {prog:$("#shProg").checked, logs:$("#shLogs").checked, from:$("#shFrom").value, to:$("#shTo").value, notes:$("#shNotes").checked, limits:$("#shLimits").checked}; download(`training-share-${ymd()}.html`, shareHtml(o), "text/html"); break; }
     case "copy": { const t = $("#" + b.dataset.from); try { await navigator.clipboard.writeText(t.value); toast("Copied"); } catch { t.select(); toast("Selected — copy it"); } break; }
+    case "reportProblem": openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
+    case "reportRetry": await sendReport(b.dataset.id, true); render(); break;
+    case "reportShare": shareReport(b.dataset.id); break;
+    case "reportDelete": S.reportOutbox = (S.reportOutbox || []).filter(x => x.report.id !== b.dataset.id); await saveState(); render(); break;
+    case "statusCheck": await refreshHealth(); render(); break;
     case "memDel": case "memEdit": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
     case "importHeartRate": {
