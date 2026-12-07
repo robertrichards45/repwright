@@ -50,6 +50,29 @@ async def main():
         h=q.get_by_role("region",name="Fitness test preparation");await expect(h.get_by_role("button",name="Create custom test")).to_be_visible()
         await h.locator("#ftImport").set_input_files(path);await expect(h).to_contain_text("Fitness tests imported")
         imported=await q.evaluate("async()=>await RWDB.get('kv','fitnessTests')");assert imported==state
+        # Whole-app backup includes fitness versions and results, not just a separate file.
+        await page.goto(BASE+"/#settings")
+        async with page.expect_download() as full:await page.locator("[data-act=backup]").first.click()
+        fullpath=await (await full.value).path()
+        with open(fullpath) as bf:backup=json.load(bf)
+        assert backup["fitnessTests"]==state
+        third=await browser.new_context(viewport={"width":390,"height":844})
+        await third.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        z=await third.new_page();z.on("pageerror",lambda e:errors.append(str(e)));await z.goto(BASE+"/#settings")
+        await z.locator("#restore").set_input_files(fullpath);await z.locator("#restoreConfirm").click()
+        await expect(z.locator(".toast")).to_contain_text("Backup restored")
+        assert await z.evaluate("async()=>await RWDB.get('kv','fitnessTests')")==state
+        # Restoring an older file without fitness data must not erase newer tests.
+        old=dict(backup);old.pop("fitnessTests")
+        await z.locator("#restore").set_input_files({"name":"old.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
+        await z.locator("#restoreConfirm").click();await expect(z.locator(".toast")).to_contain_text("Backup restored")
+        assert await z.evaluate("async()=>await RWDB.get('kv','fitnessTests')")==state
+        # A local edit between validation and transaction causes a rejection, never a partial restore.
+        await z.evaluate("""()=>{const original=RWDB.putBackup;RWDB.putBackup=async(changes,body,fit)=>{await RWDB.put('kv','fitnessTests',{...fit.next,results:[]});return original(changes,body,fit);}}""")
+        await z.locator("#restore").set_input_files(fullpath);await z.locator("#restoreConfirm").click()
+        await expect(z.locator(".toast")).to_contain_text("changed in another tab")
+        concurrent=await z.evaluate("async()=>await RWDB.get('kv','fitnessTests')")
+        assert concurrent["tests"]==state["tests"] and concurrent["results"]==[]
         assert not errors,errors
         await browser.close()
     print("PASS real app: private custom fitness test, confirmed rules, incomplete and complete scores, version history, offline, export/import")
