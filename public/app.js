@@ -4993,12 +4993,50 @@ function equipmentTodaySheet(){
     }
   };
 }
+function cardioVarietyOptions(workout,exercise){
+  if(!cardioSeconds(exercise.target?.reps))return [];
+  const current=exOf(exercise.exId), gear=workoutEquipment(workout.exercises);
+  const profile={...trainingProfile(),equipment:gear},interval=!!cardioInterval(exercise.target);
+  const machine=x=>String(x.e||"").split(/[+|]/)[0];
+  return rankSwaps(exercise,gear,workout.exercises,profile).filter(({x})=>
+    (x.r??1)<=(current.r??1)&&machine(x)!==machine(current)&&
+    /^(tm|el|bk|rw|ab|sk|st|cy|bw)$/.test(machine(x))&&/\b(intervals?|sprints?)\b/i.test(x.n)===interval).slice(0,5);
+}
+function openCardioVariety(){
+  const workout=ACTIVE;
+  if(!workout||workout.interval||workout.outdoorRun)return toast("Finish the active cardio tracker before changing activities.");
+  const target=workout.exercises.find(e=>e.kind==="cardio"&&!e.skipped&&!started(e));
+  const expected=JSON.stringify(workout);
+  const options=target?cardioVarietyOptions(workout,target):[];
+  const dialog=sheet(`<h3>Change cardio for this workout</h3><p class="small mute">Choose variety only if you feel well. This keeps the planned time or interval format; it doesn’t add work or change future workouts.</p>
+    ${target?`<p>Alternatives for <b>${esc(target.name)}</b></p>`:'<p>There’s no unstarted cardio to swap in this workout. Your logged efforts are unchanged.</p>'}
+    ${target&&!options.length?'<p>No comparable activity fits the current equipment. You can leave the plan as it is.</p>':''}
+    ${options.map(({x})=>`<button type="button" class="btn" data-cardio-alt="${esc(x.id)}">${esc(x.n)}</button>`).join("")}
+    <div class="row wrap"><button type="button" class="btn sm" id="cardioVarietyTime">I’m short on time</button>
+    <button type="button" class="btn sm" id="cardioVarietyUnwell">I don’t feel well</button><button class="btn ghost" data-act="close">Cancel</button></div>`);
+  $("#cardioVarietyTime",dialog).onclick=()=>{if(ACTIVE===workout)adjustSheet();};
+  $("#cardioVarietyUnwell",dialog).onclick=()=>sheet('<h3>Stop and check how you feel</h3><p>Don’t switch exercises to push through concerning symptoms. BeyondRep can’t tell what’s causing them. Stop exercising and get appropriate medical help if your symptoms are new, severe, or worrying.</p><button class="btn" data-act="close">Close</button>');
+  for(const button of $$("[data-cardio-alt]",dialog))button.onclick=()=>{
+    if(!dialog.isConnected||ACTIVE!==workout||JSON.stringify(workout)!==expected||!target)
+      return toast("Your workout changed. Review cardio options again.");
+    const candidate=cardioVarietyOptions(workout,target).find(({x})=>x.id===button.dataset.cardioAlt)?.x;
+    if(!candidate)return toast("That activity no longer fits the workout.");
+    const next=cloneEx(workout.exercises),entry=next.find(x=>x.uid===target.uid);
+    if(!entry)return;
+    applySwap(entry,candidate);
+    delete entry.distanceUnit;
+    entry.distanceMode="unknown";
+    showProposal({title:"Vary today’s cardio",after:next,
+      diff:[`${target.name} → ${candidate.n}`],explain:"The planned cardio time or interval format stays the same. Record new distance in the units shown by the new equipment."});
+  };
+}
 function adjustSheet() {
   const m = Math.ceil(sessionMinutes(ACTIVE.exercises));
   sheet(`<h3>Adjust today</h3><p class="small mute">Changes apply to today only and you'll see exactly what changes before anything happens. Currently about ${m} min left including rest.</p>
   <div class="card stack" style="gap:8px"><b>Short on time</b><div class="row" style="flex-wrap:nowrap"><select id="adjMin">${[15,20,25,30,40,45,60].map(x => `<option ${x === 25 ? "selected" : ""}>${x}</option>`).join("")}</select><span>minutes</span><button class="btn pri" data-act="adjShort">Fit it</button></div></div>
   <div class="card stack" style="gap:8px"><b>Equipment taken or missing</b><div class="checks">${workoutEquipment().filter(k => k !== "bw" && RW.EQUIP[k]).map(k => `<label><input type="checkbox" data-miss="${k}"> ${esc(RW.EQUIP[k])}</label>`).join("")}</div><button class="btn" data-act="adjEquip">Swap around it</button></div>
   <div class="card stack" style="gap:8px"><b>Different gym today</b><p class="small mute">Use only equipment you confirm for this workout, without changing your home profile or program.</p><button class="btn" data-act="equipmentToday">Choose today's equipment</button></div>
+  <div class="card stack" style="gap:8px"><b>Cardio</b><button class="btn" data-act="cardioVariety">Vary cardio today</button></div>
   <div class="card stack" style="gap:8px"><b>Hotel / travel version</b><p class="small mute" style="margin:0">Uses your travel equipment: ${equipFor("travel").map(k => esc(RW.EQUIP[k])).join(", ")}.</p><button class="btn" data-act="adjTravel">Build travel version</button></div>
   ${aiReady() ? `<div class="card ai stack" style="gap:8px"><b>Ask the coach</b><input type="text" id="adjAsk" placeholder="e.g. my lower back is tight, keep it light"><button class="btn" data-act="adjAI">Suggest changes</button><p class="small mute" style="margin:0">AI suggestions are checked against the library, your equipment, your avoidance rules and the time limit before they're shown.</p></div>` : ""}`);
 }
@@ -5077,6 +5115,7 @@ document.addEventListener("click", async e => {
           explain:"Current exercises and logged sets stay unchanged. Your saved program and home equipment are not edited."});
       }
       break;
+    case "cardioVariety": openCardioVariety(); break;
     case "adjTravel": showProposal(proposeEquip([], "travel")); break;
     case "adjAI": { const q = $("#adjAsk").value.trim(); if (!q) break; b.disabled = true; b.innerHTML = '<span class="spin"></span>'; const mm = (q.match(/(\d+)\s*min/) || [])[1]; try { await aiAdjust(q, mm ? +mm : null); } catch (er) { toast(er.message); b.disabled = false; b.textContent = "Suggest changes"; } break; }
     case "propAccept": acceptProposal(false); break;
