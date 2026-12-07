@@ -49,6 +49,8 @@ async def main():
         assert await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutline") == saved
 
         await panel.locator("#mpDiet").select_option("any")
+        await expect(preview).to_contain_text("Your choices changed")
+        await expect(preview.get_by_role("list")).to_have_count(0)
         await panel.locator("#mpAvoid").fill("")
         for count in (4,5,6):
             await panel.get_by_label("Meals per day").select_option(str(count))

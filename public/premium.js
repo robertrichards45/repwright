@@ -874,7 +874,7 @@ window.RWPremium = (() => {
       let choicesVersion=0;
       const invalidateChoices=()=>{
         choicesVersion++;
-        if(preview.querySelector("#mpSaveOutline"))preview.textContent="Your choices changed. Build a fresh outline before saving.";
+        if(preview.querySelector("#mpSaveOutline, ol"))preview.textContent="Your choices changed. Refresh the saved outline or build a new one.";
       };
       dialog.addEventListener("change",event=>{
         if(event.target.matches?.("input,select"))invalidateChoices();
