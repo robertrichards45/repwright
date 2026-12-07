@@ -4689,6 +4689,50 @@ function coachLocalMath(question) {
   const total = Math.round(unit === "kg" ? lb * KG : lb).toLocaleString();
   return `You’ve logged about ${total} ${unit} of weighted strength volume in this workout (weight × reps). Warm-up, timed and assisted sets aren’t included.`;
 }
+async function askCloudCoach(q) {
+  const initial = CHAT, expected = JSON.stringify(initial);
+  let pending = null, restoreDraft = false;
+  coachBusy = true;
+  const run = async () => {
+    const saved = await RWDB.get("kv","chat"), current = Array.isArray(saved) ? saved : [];
+    if (CHAT !== initial) return;
+    if (JSON.stringify(current) !== expected) {
+      CHAT = current;
+      const alreadyAnswered = current.length === initial.length + 2 &&
+        JSON.stringify(current.slice(0,-2)) === expected &&
+        current.at(-2)?.role === "user" && current.at(-2).content === q && current.at(-1)?.role === "assistant";
+      if (alreadyAnswered) return toast("This question was already answered in another tab.");
+      restoreDraft = true;
+      return toast("Your Coach chat changed in another tab. Review it, then send again.");
+    }
+    pending = [...current,{role:"user",content:q}];
+    CHAT = pending; render();
+    const box = document.createElement("div"); box.className = "msg a"; box.innerHTML = '<span class="spin"></span>';
+    $("#chat")?.appendChild(box);
+    const r = await aiCall({task:"coach",system:coachSystem(q),messages:pending.slice(-12)},"the AI coach");
+    if (CHAT !== pending) return; // This tab started a new chat while the request was in flight.
+    const next = [...pending,{role:"assistant",content:r.text}];
+    const result = await RWDB.compareAndPutCoachChat(expected,next);
+    if (CHAT !== pending) return;
+    CHAT = result.saved ? next : result.current;
+    if (!result.saved) toast("Your newer Coach chat was kept. The earlier reply wasn’t saved.");
+  };
+  try {
+    if (typeof navigator.locks?.request === "function") {
+      await navigator.locks.request("beyondrep-coach-cloud-chat",{mode:"exclusive",ifAvailable:true},async lock=>{
+        if (lock) return run();
+        restoreDraft = true;
+        toast("Coach is answering in another tab. Try again when it finishes.");
+      });
+    } else await run();
+  } catch (error) {
+    if (CHAT === pending) CHAT = initial;
+    toast(error.message);
+  } finally {
+    coachBusy = false; render();
+    if (restoreDraft && route()==="coach" && $("#coachIn")) $("#coachIn").value = q;
+  }
+}
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
@@ -4726,11 +4770,7 @@ async function ask(q) {
       return;
     }
   }
-  coachBusy = true; CHAT.push({role:"user", content:q}); render();
-  const box = document.createElement("div"); box.className = "msg a"; box.innerHTML = `<span class="spin"></span>`; $("#chat").appendChild(box);
-  try { const r = await aiCall({task:"coach", system:coachSystem(CHAT.filter(m => m.role === "user").at(-1)?.content || ""), messages:CHAT.slice(-12)}, "the AI coach"); CHAT.push({role:"assistant", content:r.text}); RWDB.put("kv", "chat", CHAT); }
-  catch (e) { CHAT.pop(); toast(e.message); }
-  coachBusy = false; render();
+  await askCloudCoach(q);
 }
 
 /* ================= CAMERA COACH (on-device; module loaded on demand) ================= */
