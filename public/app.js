@@ -1590,7 +1590,7 @@ function exCard(e, ei) {
   const adjustment = feedbackProposal(ACTIVE,e);
   return `<div class="card exc" id="ex-${e.uid}">
     ${e.group ? `<span class="tag">Superset ${esc(e.group)}</span>` : ""}
-    <div class="hd"><div class="grow"><button class="nm" data-act="exDetail" data-ex="${esc(e.exId)}">${esc(e.name)}</button>
+    <div class="hd"><div class="grow"><button class="nm" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${esc(e.name)}</button>
     <div class="tgt">${e.target ? `Target ${esc(e.target.sets)} × ${esc(e.target.reps)} · ${esc(e.target.load || "")} · rest ${Math.round((e.target.rest || 0) / 6) / 10} min` : "No target — log what you do"}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${e.feedbackAdjustment ? `<p class="small mute">${esc(e.feedbackAdjustment)}</p>` : ""}
@@ -3334,13 +3334,32 @@ VIEWS.library.after = () => {
   $("#libSafe").addEventListener("change", e => { libSafe = e.target.checked; draw(); }); $("#libFav").addEventListener("change", e => { libFav = e.target.checked; draw(); });
   draw();
 };
-function exDetail(id) {
+const guideWorkoutContext=new WeakMap();
+function activeWrittenGuideContext(button){
+  if(route()!=="train"||!ACTIVE)return null;
+  const existing=guideWorkoutContext.get(button.closest("#sheet"));
+  if(existing?.workoutId===ACTIVE.id)return existing;
+  const uid=button.dataset.guideFrom;
+  return uid&&ACTIVE.exercises.some(e=>e.uid===uid)?{workoutId:ACTIVE.id,uid}:null;
+}
+function returnFromWrittenGuide(button){
+  const context=guideWorkoutContext.get(button.closest("#sheet"));
+  closeSheet();
+  if(!context||route()!=="train"||ACTIVE?.id!==context.workoutId)return;
+  const card=document.getElementById("ex-"+context.uid), title=card?.querySelector("[data-guide-from]");
+  if(title){
+    title.scrollIntoView({block:"nearest",behavior:"auto"});
+    title.focus({preventScroll:true});
+  }
+}
+function exDetail(id,workoutContext=null) {
   const x = exOf(id); const g = guideOf(x); const best = bestOf(x.id); const r = x.r == null ? null : riskFor(x);
   const why = r === "bad" ? "Excluded by your avoidance rules (heavy spinal loading, loaded spinal bending, or impact)." : r === "warn" ? "Partly conflicts with your avoidance rules. Check with your doctor or physical therapist before using it." : r === "ok" ? "Doesn't conflict with your avoidance rules. That's not a guarantee it's right for your condition — stop if anything hurts." : "";
   const alts = (g && g.subs ? g.subs.map(n => byName(n)).filter(Boolean) : []).concat(EX.filter(y => y.p === x.p && y.id !== x.id && allowed(y))).filter((v, i, a) => a.indexOf(v) === i).slice(0, 6);
   const cues = g ? g.cues : (RW.CUE_OVERRIDE[x.n] || RW.CUES[x.p] || []);
   const fav = S.favorites.includes(x.id);
-  sheet(`<div class="stack"><div><div class="row">${riskTag(x)}${x.m ? `<span class="tag">${esc(x.m)}</span>` : ""}<span class="tag">${difficulty(x)}</span>${g ? `<span class="tag ok">Full guide</span>` : `<span class="tag">Basic guide</span>`}</div><h2 style="margin-top:8px">${esc(x.n)}</h2>${x.s ? `<p class="mute small" style="margin:4px 0 0">Also works: ${esc(x.s)}</p>` : ""}</div>
+  const dialog=sheet(`<div class="stack"><div><div class="row">${riskTag(x)}${x.m ? `<span class="tag">${esc(x.m)}</span>` : ""}<span class="tag">${difficulty(x)}</span>${g ? `<span class="tag ok">Full guide</span>` : `<span class="tag">Basic guide</span>`}</div><h2 style="margin-top:8px">${esc(x.n)}</h2>${x.s ? `<p class="mute small" style="margin:4px 0 0">Also works: ${esc(x.s)}</p>` : ""}</div>
+  ${workoutContext?'<p class="small mute">Written form guide. Opening this guide doesn’t change your workout or timer.</p>':""}
   ${why ? `<p class="small" style="margin:0">${esc(why)}</p>` : ""}
   ${x.e ? `<p class="small mute" style="margin:0">Equipment: ${esc(x.e.split("|").map(a => a.split("+").map(k => RW.EQUIP[k] || k).join(" + ")).join("  or  "))}</p>` : ""}
   ${x.reference ? `<p class="small mute">Equipment: ${esc(x.equipment || "see instructions")}. This entry has no reviewed limitation tags. <a href="https://github.com/yuhonas/free-exercise-db" rel="noreferrer">Free Exercise DB</a></p><h3>Reference instructions</h3><ol>${x.instructions.map(step => `<li>${esc(step)}</li>`).join("")}</ol>` : '<p class="small mute" style="margin:0">No demo video yet — written guide below.</p>'}
@@ -3349,7 +3368,8 @@ function exDetail(id) {
   ${g ? `<div><h3>Common mistakes</h3><ul>${g.mistakes.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
   ${best.e1 ? `<div class="card"><div class="kpi"><span class="v">~${Math.round(S.settings.units === "kg" ? best.e1 * KG : best.e1)}</span><span class="l">Best estimated 1RM (${esc(fmtW(best.w, best.u))} × ${esc(best.r)}, ${esc(fmtDate(best.date))})</span></div></div>` : ""}
   ${alts.length ? `<div><h3>Substitutions</h3><div class="list">${alts.map(a => `<button class="li" data-act="exDetail" data-ex="${esc(a.id)}"><span class="grow"><b>${esc(a.n)}</b></span>${riskTag(a)}</button>`).join("")}</div></div>` : ""}
-  <div class="row"><button class="btn" data-act="fav" data-ex="${esc(x.id)}">${fav ? "★ Favorited" : "☆ Favorite"}</button>${ACTIVE ? `<button class="btn pri" data-act="addToActive" data-ex="${esc(x.id)}">Add to workout</button>` : ""}<button class="btn ghost" data-act="close">Close</button></div></div>`);
+  <div class="row"><button class="btn" data-act="fav" data-ex="${esc(x.id)}">${fav ? "★ Favorited" : "☆ Favorite"}</button>${ACTIVE&&!workoutContext ? `<button class="btn pri" data-act="addToActive" data-ex="${esc(x.id)}">Add to workout</button>` : ""}${workoutContext?'<button class="btn pri" data-act="returnWrittenGuide">Back to workout</button>':'<button class="btn ghost" data-act="close">Close</button>'}</div></div>`);
+  if(workoutContext)guideWorkoutContext.set(dialog,workoutContext);
 }
 
 /* ================= TOOLS: plate & warm-up calculator ================= */
@@ -6270,7 +6290,7 @@ document.addEventListener("click", async e => {
     case "unskip": delete A.exercises[ei].skipped; await saveActive(); render(); break;
     case "exSetup": exSetupSheet(b.dataset.ex); break;
     case "coachMode": void applyCoachMode(b.dataset.mode); break;
-    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
+    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}" data-guide-from="${esc(e2.uid)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
@@ -6301,8 +6321,9 @@ document.addEventListener("click", async e => {
     }
     case "cancelW": if(equipmentTodayWrite){toast("Finish the current save first.");break;} if (A.outdoorRun) { toast("Discard the outdoor run from its tracker first."); break; } sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
     case "discardActive": if(equipmentTodayWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
-    case "exDetail": exDetail(b.dataset.ex); break;
-    case "fav": { const id = b.dataset.ex; S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id]; await saveState(); exDetail(id); break; }
+    case "exDetail": exDetail(b.dataset.ex,activeWrittenGuideContext(b)); break;
+    case "returnWrittenGuide": returnFromWrittenGuide(b); break;
+    case "fav": { const id=b.dataset.ex, original=b.closest("#sheet"), returnContext=activeWrittenGuideContext(b); S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id]; await saveState(); if(original?.isConnected)exDetail(id,returnContext); break; }
     case "customEx": pickExercise("Find or create an exercise", {}, id => exDetail(id)); break;
     case "calNav": { const n = new Date(); const m = calMonth || new Date(n.getFullYear(), n.getMonth(), 1); calMonth = new Date(m.getFullYear(), m.getMonth() + +b.dataset.d, 1); render(); break; }
     case "calcMode": calc.mode = b.dataset.m; render(); break;
