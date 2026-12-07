@@ -23,3 +23,17 @@ test('provider cost export separates matched project from organization component
  const partial=summarizeCostExport([p2],range);
  assert.equal(partial.allDailyBucketsPresent,false);
 });
+
+test('ranks provider-labeled billing categories without printing identifiers or mistaking other projects for app spend',()=>{
+ const out=summarizeCostExport([page([bucket(at,[
+   row(13,'proj_fixture','gpt-realtime-1.5',{line_item:'gpt-realtime-1.5, audio_input_tokens',token_type:'input'}),
+   row(4,'proj_fixture','gpt-realtime-1.5',{line_item:'gpt-realtime-1.5, audio_input_tokens',token_type:'input'}),
+   row(.5,'proj_fixture',null,{line_item:'Audio storage',user_id:'user-private-sensitive',api_key_id:'key-private-sensitive'}),
+   row(.01,'proj_fixture','sk-ignoreFixture1234',{line_item:'sk-ignoreFixture1234',token_type:'made-up'}),
+   row(19,'proj_other','gpt-realtime-1.5',{line_item:'gpt-realtime-1.5, audio_input_tokens',token_type:'input'})
+ ]),bucket(at+86400,[])])],range);
+ assert.deepEqual(out.billedLineItems[0],{model:'gpt-realtime-1.5',lineItem:'gpt-realtime-1.5, audio_input_tokens',tokenType:'input',usd:17,rows:2});
+ assert.deepEqual(out.dailyAttributedProjectCosts,[{date:'2026-12-07',usd:17.51,rows:4},{date:'2026-12-08',usd:0,rows:0}]);
+ assert.equal(out.excludedOtherProjectCosts.usd,19);
+ assert.doesNotMatch(JSON.stringify(out),/ignoreFixture|private-sensitive|made-up/);
+});
