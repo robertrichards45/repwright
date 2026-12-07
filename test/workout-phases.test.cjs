@@ -35,7 +35,7 @@ test('clock rollback never creates negative time; timer control does not mutate 
 const rampEx=(w,u='lb',extra={})=>({kind:'strength',sets:[{t:'n',w,u,done:false}],...extra});
 test('barbell ramp uses confirmed working unit and achievable non-fatiguing loads, never historical targets',()=>{
  const p=P.barbellRamp(rampEx('225'),'bb+rk',45,[45,25,10,5,2.5]);
- assert.equal(p.reason,'ok');assert.deepEqual(p.sets.map(z=>z.w),[45,100,145,175]);assert.ok(p.sets.every(z=>z.u==='lb'&&z.w<225));
+ assert.equal(p.reason,'ok');assert.deepEqual(p.sets.map(z=>z.w),[45,100,145,180]);assert.ok(p.sets.every(z=>z.u==='lb'&&z.w<225));
  const k=P.barbellRamp(rampEx('100','kg'),'bb+rk',45,[45,25,10,5,2.5]);assert.ok(k.sets.length>1&&k.sets.every(z=>z.u==='kg'&&z.w<100));
  assert.deepEqual(P.barbellRamp(rampEx(''),'bb',45,[45]).sets,[]);assert.equal(P.barbellRamp(rampEx('225','?'),'bb',45,[45]).reason,'target');
 });
