@@ -220,3 +220,7 @@ The app now reports known OpenAI Realtime quota and limits separately from a tem
 ## Phase 2: local backup checksum verification (BR2-13.03 partial)
 
 New JSON exports include a SHA-256 checksum when browser verification is available. The check runs on-device before import preview, accepts different JSON formatting or key ordering, and rejects modified or corrupted checked payloads without changing records. Older backups without checksums still restore. This is an accidental-damage check, not encryption, proof of authorship, or a cloud service. Browser fixtures verify both a damaged copy and the unmodified round trip.
+
+## Phase 2: backup restore preview counts (BR2-13.03 partial)
+
+The restore dialog reads local IndexedDB keys without reading record contents for the preview. It shows how many distinct plans, workouts and meal-log days can be added and how many already exist on this device. It retains the explicit confirmation and all-or-nothing collision check. Counts are local to the moment of preview; concurrent records remain protected. No upload, cloud sync or automated overwrite is enabled.

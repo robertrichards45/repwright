@@ -3239,8 +3239,11 @@ VIEWS.settings.after = () => {
       if(Object.hasOwn(backup,"fitnessTests")){
         await RWFitnessTests.prepareBackupMerge(undefined,backup.fitnessTests);
       }
+      const preview=await backupRestorePreview(backup);
       if(route()!=="settings")return;
-      const dialog = sheet(`<h3>Restore backup</h3><p>${backup.programs.length} plans and ${backup.sessions.length} workouts in this backup. Existing records with the same ID stay on this device. Body measurements are merged by date and field; existing conflicting measurements stay on this device. Custom fitness tests and results in newer backups are also merged without replacing conflicting local versions.</p>
+      const dialog = sheet(`<h3>Restore backup</h3><p>Review what this file can add on this device. Local records with the same key stay as they are.</p>
+        <ul class="small" aria-label="Backup restore counts">${preview.map(([label,stats])=>`<li><b>${label}:</b> ${stats.added} to add · ${stats.kept} already here</li>`).join("")}</ul>
+        <p class="small mute">Body measurements merge by date and field; conflicting local measurements and fitness test records stay. Changes in another tab can stop the restore, so no partial import is saved.</p>
         <p class="small mute">${integrity==="checked"?"Backup checksum matches. This checks for file damage, not who created it.":"Older backup without a checksum. Restore only from a file you trust."}</p>
         <label class="switch"><input type="checkbox" id="restorePreferences"> Restore preferences and choose the backup’s active plan</label>
         <div class="row"><button class="btn pri" id="restoreConfirm">Restore</button><button class="btn" data-act="close">Cancel</button></div>`);
@@ -3255,6 +3258,19 @@ VIEWS.settings.after = () => {
     } catch (error) { toast(error.message); }
   };
 };
+async function backupRestorePreview(backup){
+  const current=await Promise.all(["programs","sessions","meals"].map(store=>RWDB.keys(store)));
+  const compare=(keys,here)=>{
+    const local=new Set(here);
+    let added=0,kept=0;
+    for(const key of new Set(keys))if(local.has(key))kept++;else added++;
+    return {added,kept};
+  };
+  const eligibleMeals=Object.entries(backup.meals||{}).filter(([day,value])=>/^\d{4}-\d{2}-\d{2}$/.test(day)&&Array.isArray(value)).map(([day])=>day);
+  return [["Plans",compare(backup.programs.map(p=>p.id),[...current[0],...Object.keys(PROGS)])],
+    ["Workouts",compare(backup.sessions.map(s=>s.id),current[1])],
+    ["Meal log days",compare(eligibleMeals,current[2])]];
+}
 async function restoreBackup(d, preferences) {
   const persisted=await RWDB.get("kv","state");
   const local={...S,...persisted,settings:{...S.settings,...persisted?.settings},profile:{...S.profile,...persisted?.profile}};
