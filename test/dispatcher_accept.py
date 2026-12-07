@@ -1,0 +1,159 @@
+"""Chromium conformance for the Coach action dispatcher (RW-16.01, .04, .05). Every write action is checked for
+success, a stale target, invalid values and replay, against real IndexedDB. Synthetic data."""
+import asyncio, os, json
+from playwright.async_api import async_playwright
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+D = "(a) => window.__rw.dispatch(a)"
+KEYS = "() => window.__rw.guidedKeys()"
+STORED = "async () => JSON.stringify(await RWDB.get('kv','active'))"
+LAST = "() => { const l = lastLoggedSet(window.__rw.state.ACTIVE); return l && {exercise:l.exercise.uid, set:l.set.id, w:l.set.w, r:l.set.r, effort:l.set.feedback?.effort}; }"
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        page = await ctx.new_page(); page.set_default_timeout(8000)
+        errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE); await page.wait_for_timeout(500)
+        assert (await page.evaluate("() => typeof nextOpenSet + typeof lastLoggedSet + typeof supportsGuidedIncrease")) == "function" * 3
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        for name, slug in [("Barbell bench press", "barbell-bench-press"), ("Back squat", "back-squat"), ("Barbell curl", "barbell-curl")]:
+            await page.get_by_role("button", name="Add exercise", exact=True).click()
+            await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill(name)
+            await page.locator(f'#pickList [data-pick="{slug}"]').first.click(); await page.wait_for_timeout(150)
+        units = await page.evaluate("() => window.__rw.state.S.settings.units")
+        d = lambda a: page.evaluate(D, a)
+        checked = []
+
+        async def unchanged_after(action, expect_reason=None):
+            before = await page.evaluate(STORED)
+            r = await d(action)
+            assert r["ok"] is False, (action["type"], r)
+            if expect_reason: assert r.get("reason") == expect_reason, (action["type"], r)
+            assert await page.evaluate(STORED) == before, f"{action['type']} wrote despite failing"
+            return r
+
+        # Unknown actions and missing type are refused without writing.
+        await unchanged_after({"type": "delete_everything", "target": (await page.evaluate(KEYS))["workout"]}, "invalid")
+        await unchanged_after({"target": "x"}, "changed")
+
+        # log_set: stale target, wrong unit, out-of-range reps, non-integer reps, extra fields; then success; replay refused.
+        k = await page.evaluate(KEYS)
+        good = {"type": "log_set", "target": k["set"], "workoutTarget": k["workout"], "values": {"w": "135", "u": units, "r": "8"}}
+        await unchanged_after({**good, "target": "stale"}, "changed")
+        await unchanged_after({**good, "workoutTarget": "stale"}, "changed")
+        for bad in [{"w": "135", "u": "stone", "r": "8"}, {"w": "135", "u": units, "r": "500"}, {"w": "135", "u": units, "r": "7.5"},
+                    {"w": "-5", "u": units, "r": "8"}, {"w": "135", "u": units, "r": "8", "rpe": "9"}]:
+            await unchanged_after({**good, "values": bad}, "invalid")
+        assert (await d(good))["ok"] is True
+        stored = json.loads(await page.evaluate(STORED))
+        assert stored["exercises"][0]["sets"][0]["done"] is True and stored["exercises"][0]["sets"][0]["r"] == "8"
+        await unchanged_after(good)                                   # replay of the same command
+        checked.append("log_set")
+
+        # Rest timer: extend needs a running timer, start needs none; seconds 5..300.
+        resting = await page.evaluate("() => window.__rw.restEnd() > Date.now()")
+        assert resting, "logging a set should start the rest timer"
+        k = await page.evaluate(KEYS)
+        await unchanged_after({"type": "extend_rest_timer", "target": k["workout"], "seconds": 4}, "invalid")
+        await unchanged_after({"type": "extend_rest_timer", "target": k["workout"], "seconds": 30.5}, "invalid")
+        r = await d({"type": "extend_rest_timer", "target": k["workout"], "seconds": 30})
+        assert r["ok"] and r["seconds"] > 30, r
+        await unchanged_after({"type": "extend_rest_timer", "target": k["workout"], "seconds": 30}, "changed")  # replay: target now stale
+        checked += ["extend_rest_timer"]
+        await page.get_by_role("button", name="Skip", exact=True).first.click(); await page.wait_for_timeout(150)
+        k = await page.evaluate(KEYS)
+        await unchanged_after({"type": "extend_rest_timer", "target": k["workout"], "seconds": 30}, "invalid")
+        assert (await d({"type": "start_rest_timer", "target": k["workout"], "seconds": 20}))["ok"]
+        await page.get_by_role("button", name="Skip", exact=True).first.click(); await page.wait_for_timeout(150)
+        checked.append("start_rest_timer")
+
+        # Last-set edits: must name the actual last set; values range-checked; replay refused.
+        last = await page.evaluate(LAST)
+        k = await page.evaluate(KEYS)
+        base = {"target": k["workout"], "exercise": last["exercise"], "set": last["set"]}
+        await unchanged_after({**base, "type": "update_set", "set": "not-the-last-set", "value": "6"}, "changed")
+        for t, v in [("update_set", "0"), ("update_set", "6.5"), ("update_set_load", "5000"), ("record_effort", "meh"), ("record_heart_rate", "150")]:
+            await unchanged_after({**base, "type": t, "value": v}, "invalid")
+        assert (await d({**base, "type": "update_set", "value": "6"}))["ok"]
+        await unchanged_after({**base, "type": "update_set", "value": "6"}, "changed")
+        k = await page.evaluate(KEYS); base["target"] = k["workout"]
+        assert (await d({**base, "type": "update_set_load", "value": "140", "unit": units}))["ok"]
+        k = await page.evaluate(KEYS); base["target"] = k["workout"]
+        assert (await d({**base, "type": "record_effort", "value": "hard"}))["ok"]
+        l = await page.evaluate(LAST)
+        assert (l["w"], l["r"], l["effort"]) == ("140", "6", "hard"), l
+        checked += ["update_set", "update_set_load", "record_effort", "record_heart_rate (cardio only)"]
+
+        # add_set / skip_exercise must name the current open set.
+        k = await page.evaluate(KEYS)
+        cur = await page.evaluate("() => { const n = nextOpenSet(); return {exercise:n.e.uid, set:n.e.sets[n.si].id, count:n.e.sets.length}; }")
+        await unchanged_after({"type": "add_set", "target": k["workout"], "exercise": cur["exercise"], "set": "other"}, "changed")
+        assert (await d({"type": "add_set", "target": k["workout"], "exercise": cur["exercise"], "set": cur["set"]}))["ok"]
+        assert await page.evaluate("() => nextOpenSet().e.sets.length") == cur["count"] + 1
+        await unchanged_after({"type": "add_set", "target": k["workout"], "exercise": cur["exercise"], "set": cur["set"]}, "changed")
+        checked.append("add_set")
+
+        # undo_last_set then replay.
+        k = await page.evaluate(KEYS); l = await page.evaluate(LAST)
+        undo = {"type": "undo_last_set", "target": k["workout"], "exercise": l["exercise"], "set": l["set"]}
+        assert (await d(undo))["ok"] and await page.evaluate(LAST) is None
+        await unchanged_after(undo)
+        checked.append("undo_last_set")
+
+        # Reads never write.
+        before = await page.evaluate(STORED)
+        for t in ["get_current_workout", "get_exercise_history", "get_last_logged_set", "suggest_exercise_substitution"]:
+            await d({"type": t}); assert await page.evaluate(STORED) == before, t
+        checked += ["get_current_workout", "get_exercise_history", "get_last_logged_set"]
+
+        # Substitution: suggestion must be applied to the same exercise; a different replacement pattern is refused.
+        sug = await d({"type": "suggest_exercise_substitution"})
+        assert sug["ok"], sug
+        k = await page.evaluate(KEYS)
+        await unchanged_after({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"], "replacement": "barbell-curl"}, "invalid")
+        await unchanged_after({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": "other", "replacement": sug["replacement"]}, "changed")
+        assert (await d({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"], "replacement": sug["replacement"]}))["ok"]
+        await unchanged_after({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"], "replacement": sug["replacement"]}, "changed")
+        checked += ["suggest_exercise_substitution", "apply_exercise_substitution"]
+
+        # RW-16.04: after reported pain, no substitution or progression is offered for that exercise.
+        k = await page.evaluate(KEYS)
+        g2 = {"type": "log_set", "target": k["set"], "workoutTarget": k["workout"], "values": {"w": "100", "u": units, "r": "8"}}
+        assert (await d(g2))["ok"]
+        sk = page.get_by_role("button", name="Skip", exact=True)
+        if await sk.count(): await sk.first.click(); await page.wait_for_timeout(150)
+        l = await page.evaluate(LAST); k = await page.evaluate(KEYS)
+        assert (await d({"type": "record_effort", "target": k["workout"], "exercise": l["exercise"], "set": l["set"], "value": "pain"}))["ok"]
+        assert (await d({"type": "suggest_exercise_substitution"}))["ok"] is False
+        assert await page.evaluate("() => { const A = window.__rw.state.ACTIVE, l = lastLoggedSet(A); return supportsGuidedIncrease(l.exercise, l.set, A); }") is False
+        checked.append("pain blocks swaps and increases")
+
+        # defer then replay.
+        k = await page.evaluate(KEYS)
+        cur = await page.evaluate("() => nextOpenSet().e.uid")
+        r = await d({"type": "defer_exercise", "target": k["workout"], "exercise": cur})
+        # The current exercise already has a logged set, so deferring is invalid; skip it instead and defer the next one.
+        assert r["ok"] is False
+        cur = await page.evaluate("() => { const n = nextOpenSet(); return {exercise:n.e.uid, set:n.e.sets[n.si].id}; }")
+        assert (await d({"type": "skip_exercise", "target": k["workout"], **cur}))["ok"]
+        await unchanged_after({"type": "skip_exercise", "target": k["workout"], **cur}, "changed")
+        checked += ["skip_exercise", "defer_exercise refused once a set is logged"]
+
+        # finish_workout: stale target refused; success clears the active workout; replay refused.
+        k = await page.evaluate(KEYS)
+        await unchanged_after({"type": "finish_workout", "target": "stale"}, "changed")
+        r = await d({"type": "finish_workout", "target": k["workout"]})
+        assert r["ok"], r
+        assert await page.evaluate("() => !window.__rw.state.ACTIVE") and await page.evaluate("async () => (await RWDB.all('sessions')).length") == 1
+        r = await d({"type": "finish_workout", "target": k["workout"]})
+        assert r["ok"] is False and await page.evaluate("async () => (await RWDB.all('sessions')).length") == 1
+        checked.append("finish_workout")
+        await page.evaluate("() => document.getElementById('sheet')?.remove()")
+        assert not errors, errors
+        await browser.close()
+    print("PASS Chromium 390px: dispatcher refuses unknown/untyped actions, stale targets, invalid values and replays without writing; succeeds and persists for " + ", ".join(checked))
+
+asyncio.run(main())

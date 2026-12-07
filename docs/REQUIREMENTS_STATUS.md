@@ -44,6 +44,9 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-38.01 (offline workout, reload, weak network, 429/timeout/outage) | yes | yes | — | n/a | yes | [45] |
 | RW-38.02 (local timers/voice/camera preserved) | yes | yes | — | n/a | yes | [45] |
 | RW-38.03 (clear cloud availability and retry; no fabricated answers) | yes | yes | — | n/a | yes | [45] |
+| RW-16.01 (every action: authorization, confirmation, idempotency, replay, errors) | yes | yes | — | n/a | yes | [46] |
+| RW-16.04 (pain and load-increase rules) | yes | yes | — | n/a | yes | [46] |
+| RW-16.05 (claims only after success) | yes | yes | — | n/a | yes | [46] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
