@@ -6,3 +6,7 @@ Second increment: backup merge independent of preference restoration, explicit c
 ## Optional in-app measurement check-ins
 
 Choose an interval of 7, 14, or 30 calendar days. Today shows a discreet card only once the chosen interval has elapsed since enabling, skipping, or a locally saved measurement. Suppressed while body tracking is disabled or a workout is active. Skipping changes only the local reminder preference, not measurement history. No lock-screen notifications, remote uploads, billing changes, or medical claims. The setting can be disabled and is deliberately device-local.
+
+## Quick typed or dictated body check-in
+
+Explicit weight and body-fat values with units can be entered as one local check-in. On supported iPhones the existing on-device dictation bridge opens for one requested entry; typed input is always available. Values are shown for review and saved only on confirmation, using the existing atomic body store and same-day partial merge. Ambiguous, unitless, repeated, and out-of-range values are rejected. No always-listening mode, third-party transcription, or medical inference. The browser exercises a synthetic native bridge; actual iPhone speech recognition is not verified.
