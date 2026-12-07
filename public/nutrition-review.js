@@ -72,5 +72,29 @@
     for(const id of ['#nrGoal','#nrEligible','#nrDays'])host.querySelector(id).addEventListener('change',()=>{out.textContent='';});
     host.querySelector('#nrRun').onclick=()=>{try{out.innerHTML=renderResult(review({...input,age,eligible:host.querySelector('#nrEligible').checked,windowDays,goal:host.querySelector('#nrGoal').value,completeDates:dates()}));}catch(e){out.textContent=e.message;}};
   }
-  const api={daysBefore,dayFacts,review,renderResult,mount};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
+  const validMealTime=value=>typeof value==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  function savedMealTimes(state,count=6){
+    const outline=state?.mealOutline, timing=state?.mealOutlineTimes;
+    if(!Array.isArray(outline)||!outline.length||outline.length>7||
+       !outline.every(day=>Array.isArray(day)&&day.length>=2&&day.length<=6&&day.length===outline[0].length&&day.every(id=>typeof id==="string"&&id.length<=80))||
+       timing?.outlineKey!==JSON.stringify(outline)||!Array.isArray(timing.slots))return Array(count).fill("");
+    return Array.from({length:count},(_,i)=>i<outline[0].length&&validMealTime(timing.slots[i])?timing.slots[i]:"");
+  }
+  function mealTimeAnswer(question,state){
+    if(typeof question!=="string"||question.length>100)return null;
+    const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]+$/,"");
+    const all=/^(?:saved meal times|my saved meal times|(?:show me |show |list )my (?:saved )?meal times|what(?:'re| are) my (?:saved )?meal times|what(?:'s| is) my saved meal schedule)$/.test(q);
+    const one=/^(?:what time is|when is) (?:my )?meal (one|two|three|four|five|six|[1-6])$/.exec(q);
+    if(!all&&!one)return null;
+    const times=savedMealTimes(state);
+    if(one){
+      const n=+one[1]||["","one","two","three","four","five","six"].indexOf(one[1]);
+      if(!times[n-1])return `There’s no time saved for meal ${n} on this device. Set it in Nutrition → Meal planner.`;
+      return `Meal ${n} is set for ${times[n-1]} local time in your saved outline. It isn’t a reminder.`;
+    }
+    const entries=times.flatMap((time,i)=>time?[`meal ${i+1} at ${time}`]:[]);
+    return entries.length?`Saved meal times (local time): ${entries.join("; ")}. These aren’t reminders.`
+      :"There are no meal times saved on this device. Set them in Nutrition → Meal planner.";
+  }
+  const api={daysBefore,dayFacts,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
 })(typeof window==='undefined'?globalThis:window);

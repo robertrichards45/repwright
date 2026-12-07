@@ -839,14 +839,11 @@ window.RWPremium = (() => {
     }
     const mealById = new Map(meals.map(m=>[m[0],m]));
     const mealCounts=[2,3,4,5,6], mealDays=[1,2,3,5,7];
-    const validMealTime=value=>typeof value==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+    const validMealTime=value=>window.RWNutritionReview?.validMealTime?.(value)??
+      (typeof value==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value));
     const safeMealTimes=(value,count=6)=>Array.from({length:count},(_,i)=>
       Array.isArray(value)&&validMealTime(value[i])?value[i]:"");
-    function savedMealTimes(state){
-      const timing=state.mealOutlineTimes;
-      // Restoring an older or different outline must not carry over unrelated times.
-      return safeMealTimes(timing?.outlineKey===JSON.stringify(state.mealOutline)?timing?.slots:null);
-    }
+    const savedMealTimes=state=>window.RWNutritionReview?.savedMealTimes?.(state)??Array(6).fill("");
     function mealOutline(schedule,times=[],allowed=null) {
       return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}</h4><ol class="stack" aria-label="Meals for day ${i+1}" style="margin:0;padding-left:1.3em">${day.map((id,slot)=>{
         const entry = mealById.get(id);

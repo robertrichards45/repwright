@@ -21,3 +21,17 @@ test('longer nutrition views count only the selected window and make coverage ex
  assert.throws(()=>N.review({...i,windowDays:29}),/supported review window/);
  assert.throws(()=>N.review({...i,windowDays:14,completeDates:[far]}),/within the review window/);
 });
+
+test("meal-time readback does not use invalid or mismatched outline metadata",()=>{
+  const {mealTimeAnswer,savedMealTimes}=require("../public/nutrition-review");
+  const mealOutline=[["first","second","third"],["third","first","second"]];
+  const mealOutlineTimes={outlineKey:JSON.stringify(mealOutline),slots:["22:00","01:15","", "13:00"]};
+  const state={mealOutline,mealOutlineTimes};
+  assert.deepEqual(savedMealTimes(state),["22:00","01:15","","","",""]);
+  assert.match(mealTimeAnswer("What are my saved meal times?",state),/meal 1 at 22:00; meal 2 at 01:15.*aren’t reminders/);
+  assert.match(mealTimeAnswer("When is meal two?",state),/01:15 local time/);
+  assert.match(mealTimeAnswer("When is meal four?",state),/no time saved/);
+  assert.match(mealTimeAnswer("What are my saved meal times?",{...state,mealOutline:[["other","plan"]]}),/no meal times saved/);
+  assert.equal(mealTimeAnswer("When should I eat today?",state),null);
+  assert.equal(mealTimeAnswer("Change meal two to noon",state),null);
+});
