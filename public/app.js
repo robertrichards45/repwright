@@ -847,12 +847,13 @@ VIEWS.fitnesstests.after = () => {
 };
 let pastedPlanInput={name:"",text:""};
 VIEWS.planimport=()=>`<section class="card stack" aria-label="Import training plan"><h1>Import a training plan</h1>
-  <p class="small mute">Choose a CSV/TSV file or paste spreadsheet rows using the template headings. This saves a future program, not workout history. Nothing is uploaded or activated.</p>
+  <p class="small mute">Choose CSV, TSV or an Excel workbook (.xlsx) with one visible sheet, or paste spreadsheet rows using the template headings. This saves a future program, not workout history. Nothing is uploaded or activated.</p>
   <label class="f">Plan name<input id="pastedPlanName" maxlength="80" value="${esc(pastedPlanInput.name)}" autocomplete="off"></label>
   <label class="f">Plan CSV or spreadsheet rows<textarea id="pastedPlanText" rows="9" maxlength="64000" spellcheck="false">${esc(pastedPlanInput.text)}</textarea></label>
-  <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose CSV or TSV</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,text/csv,text/tab-separated-values" hidden><button class="btn" id="pastedPlanExample">Load example</button><button class="btn pri" id="pastedPlanReview">Review pasted plan</button></div>
+  <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose a plan file</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,.xlsx,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><button class="btn" id="pastedPlanExample">Load example</button><button class="btn pri" id="pastedPlanReview">Review pasted plan</button></div>
   <div class="row wrap"><button class="btn" id="pastedPlanTemplate">Download CSV template</button><span class="small mute">Includes only the column headings. Use Load example to see two sample rows.</span></div>
   <p class="small mute">Use exact Exercise Library names for supported strength or timed cardio moves. Loads and units stay as written, for reference only. Load and Notes can be blank.</p>
+  <p class="small mute">In Excel, format Weeks and Reps or time as Text before entering ranges like 1-2 or 8-10, so Excel doesn’t turn them into dates. Use values, not formulas.</p>
   <details><summary>Optional warm-up and cool-down targets</summary><p class="small mute">Use the timer-target template to add planned warm-up and cool-down minutes for each workout day. Enter a whole number from 1 to 15, or leave it blank. You can fill a target on any row for the day; if you repeat it, use the same value. This won’t mark either phase complete.</p><button type="button" class="btn" id="pastedPlanTargetTemplate">Download CSV with timer targets</button></details>
   <p class="small" id="pastedPlanStatus" role="status"></p><div class="stack" id="pastedPlanPreview"></div><a class="btn" href="#plan">Back to saved plans</a></section>`;
 function pastedPlanExercise(input){
@@ -877,13 +878,25 @@ VIEWS.planimport.after=()=>{
     if(!f)return;
     const current=++fileRead;
     if(text.value.trim())return void(status.textContent="Clear the current rows before loading a file.");
-    if(!/\.(csv|tsv)$/i.test(f.name)||!f.size||f.size>RWPlanImport.maxBytes)
-      return void(status.textContent="Choose a nonempty CSV or TSV file up to 64 KB.");
+    const workbook=/\.xlsx$/i.test(f.name), tabular=/\.(csv|tsv)$/i.test(f.name);
+    if((!workbook&&!tabular)||!f.size||f.size>(workbook?(window.RWPlanWorkbook?.maxFile||0):RWPlanImport.maxBytes))
+      return void(status.textContent="Choose CSV or TSV up to 64 KB, or Excel (.xlsx) up to 1 MB.");
     try {
-      const raw=new TextDecoder("utf-8",{fatal:true}).decode(await f.arrayBuffer());
+      const data=await f.arrayBuffer();
       if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
+      const raw=workbook?await RWPlanWorkbook.toRows(data):new TextDecoder("utf-8",{fatal:true}).decode(data);
+      if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
+      if(new TextEncoder().encode(raw).length>RWPlanImport.maxBytes)
+        return void(status.textContent="The plan rows exceed 64 KB. Shorten the sheet and try again.");
       text.value=raw;invalidate();status.textContent="File loaded on this device. Review it before saving.";
-    }catch{if(current===fileRead&&file.isConnected)status.textContent="The file could not be read as UTF-8. Export it again as CSV or TSV, or paste its rows.";}
+    }catch(error){
+      if(current!==fileRead||!file.isConnected)return;
+      if(error?.name==="NotReadableError"){
+        status.textContent="This browser couldn’t open the local file. Try pasting the rows, or reconnect and choose the file again. BeyondRep won’t upload it.";
+      }else status.textContent=workbook?
+        (error instanceof TypeError||!(error instanceof Error)?"Couldn’t read the workbook. Save the training-plan sheet as CSV or TSV instead.":error.message):
+        "The file could not be read as UTF-8. Export it again as CSV or TSV, or paste its rows.";
+    }
   };
   $("#pastedPlanExample").onclick=()=>{
     fileRead++;

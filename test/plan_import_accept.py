@@ -1,7 +1,41 @@
 """Pasted future plans are reviewed locally and saved only once, never activated or logged."""
-import asyncio, os
+import asyncio, os, io, zipfile
+from xml.sax.saxutils import escape
 from playwright.async_api import async_playwright, expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+
+NS="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+DOC_REL="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PKG_REL="http://schemas.openxmlformats.org/package/2006/relationships"
+CONTENT_NS="http://schemas.openxmlformats.org/package/2006/content-types"
+
+def workbook(variant="plain"):
+    book_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+    headers=["weeks","day","workout","exercise","sets","reps or time","rest seconds","load","notes","warm-up minutes","cool-down minutes"]
+    def cell(value,i,row):
+        ref=f'{chr(65+i)}{row}'
+        if row==2 and i==8:return f'<c r="{ref}" t="s"><v>0</v></c>'
+        if row==2 and i==4:
+            formula='<f>2+1</f>' if variant=="formula" else ''
+            return f'<c r="{ref}">{formula}<v>{value}</v></c>'
+        return f'<c r="{ref}" t="inlineStr"><is><t>{escape(str(value))}</t></is></c>'
+    vals=["1-2","Tuesday","Upper","Barbell bench press",3,"8-10",90,"22 kg","","7","3"]
+    r1=''.join(cell(v,i,1) for i,v in enumerate(headers))
+    r2=''.join(cell(v,i,2) for i,v in enumerate(vals))
+    files={
+      '[Content_Types].xml':f'<Types xmlns="{CONTENT_NS}"><Override PartName="/xl/workbook.xml" ContentType="{book_type}"/></Types>',
+      '_rels/.rels':f'<Relationships xmlns="{PKG_REL}"><Relationship Id="rId1" Type="{DOC_REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+      'xl/workbook.xml':f'<workbook xmlns="{NS}" xmlns:r="{DOC_REL}"><sheets><sheet name="Training Plan" sheetId="1" r:id="rId1"'+(' state="hidden"' if variant=="hidden sheet" else '')+'/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':f'<Relationships xmlns="{PKG_REL}"><Relationship Id="rId1" Type="{DOC_REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{DOC_REL}/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
+      'xl/sharedStrings.xml':f'<sst xmlns="{NS}"><si><r><t>&lt;b&gt;</t></r><r><t>literal workbook note&lt;/b&gt;</t></r></si></sst>',
+      'xl/worksheets/sheet1.xml':f'<worksheet xmlns="{NS}"><sheetData><row r="1">{r1}</row><row r="2"'+(' hidden="1"' if variant=="hidden row" else '')+f'>{r2}</row></sheetData></worksheet>',
+    }
+    if variant=="external":files['xl/_rels/workbook.xml.rels']=files['xl/_rels/workbook.xml.rels'].replace('Target="worksheets/sheet1.xml"','Target="https://example.invalid/sheet1.xml" TargetMode="External"')
+    if variant=="oversized":files['xl/worksheets/sheet1.xml']+=' '*400000
+    m=io.BytesIO()
+    with zipfile.ZipFile(m,'w',compression=zipfile.ZIP_DEFLATED) as z:
+        for path,data in files.items(): z.writestr(path,data)
+    return m.getvalue()
 
 async def main():
     async with async_playwright() as p:
@@ -44,7 +78,7 @@ async def main():
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("could not be read as UTF-8")
         await expect(raw).to_have_value("")
         async with q.expect_file_chooser() as chosen:
-            await q.get_by_role("button",name="Choose CSV or TSV").press("Enter")
+            await q.get_by_role("button",name="Choose a plan file").press("Enter")
         await (await chosen.value).set_files({"name":"import.tsv","mimeType":"text/tab-separated-values","buffer":example.replace("Easy pace","<b>literal note</b>").encode()})
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device")
         await q.get_by_role("button",name="Review pasted plan").click()
@@ -126,10 +160,34 @@ async def main():
         target_day=next(record for key,record in with_targets if record["name"]=="Targets prescription")["blocks"][0]["days"][0]
         assert target_day["phaseTargets"]=={"version":1,"warmup":6,"cooldown":4}
         assert "phases" not in target_day and len(target_day["items"])==2
+        await q.get_by_role("link",name="Import a training plan").click()
+        await q.get_by_label("Plan name").fill("Workbook prescription")
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        await q.evaluate("()=>{File.prototype.arrayBuffer=async()=>{throw new DOMException('Local file blocked','NotReadableError')};}")
+        await q.locator("#pastedPlanFile").set_input_files({"name":"training.xlsx","mimeType":content_type,"buffer":workbook()})
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("Try pasting the rows")
+        await expect(raw).to_have_value("")
+        await q.evaluate("()=>{delete File.prototype.arrayBuffer;}")
+        for variant,error in [("formula","plain values, not formulas"),("hidden row","Unhide all"),("hidden sheet","one visible"),("external","Remove external workbook links"),("oversized","format is unsupported")]:
+            await q.locator("#pastedPlanFile").set_input_files({"name":"training.xlsx","mimeType":content_type,"buffer":workbook(variant)})
+            await expect(q.locator("#pastedPlanStatus")).to_contain_text(error)
+            await expect(raw).to_have_value("")
+            await expect(q.get_by_role("button",name="Save as a new plan")).to_have_count(0)
+        await q.locator("#pastedPlanFile").set_input_files({"name":"training.xlsx","mimeType":content_type,"buffer":workbook()})
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device")
+        await q.get_by_role("button",name="Review pasted plan").click()
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("Warm-up target: 7 min (optional)")
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("22 kg")
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("<b>literal workbook note</b>")
+        await expect(q.locator("#pastedPlanPreview b")).to_have_count(0)
+        assert await q.evaluate("()=>RWDB.all('programs')")==with_targets
+        await q.get_by_role("button",name="Save as a new plan").click()
+        await expect(q.get_by_role("button",name="Activate Workbook prescription")).to_be_visible()
+        assert await inactive()==before
         assert not any("/api/ai" in r for r in requests)
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: offline prescription and timer-target import, escaped preview, explicit save, duplicate protection and no activation/history write")
+    print("PASS Chromium: offline CSV, TSV and XLSX prescription and timer-target import, escaped preview, explicit save, duplicate protection and no activation/history write")
 
 if __name__=="__main__":
     asyncio.run(main())
