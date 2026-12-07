@@ -33,6 +33,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-VOICE.17 (preloaded recurring audio) | yes | yes | — | — | yes | [38] device listening check pending |
 | RW-VOICE.23 (voice setting persistence) | yes | yes | — | n/a | yes | [36] |
 | BeyondRep Forged Performance design | yes | yes | — | yes | yes | [29] |
+| RW-23.04 (owner plan out of customer onboarding) | yes | yes | — | n/a | yes | [39] |
+| RW-40.01/.02 (generic onboarding, tour, skip/start paths) | yes | yes | — | n/a | yes | [39] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

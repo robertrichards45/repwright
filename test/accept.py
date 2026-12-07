@@ -13,10 +13,10 @@ async def main():
         await page.goto(URL); await page.wait_for_timeout(800)
         await page.screenshot(path="/tmp/s1_today.png")
         # 1 import
-        await page.click("text=Review & import"); await page.wait_for_timeout(300)
+        await page.goto(URL+"#import"); await page.wait_for_timeout(300)
         await page.screenshot(path="/tmp/s2_import.png", full_page=False)
         await page.check("input[name=amb_legcurl][value='Standing cable leg curl (ankle strap)']")
-        await page.click("text=Import My Program"); await page.wait_for_timeout(500)
+        await page.click("text=Import plan"); await page.wait_for_timeout(500)
         st=await page.evaluate("() => { const s = window.__rw.state; const p = s.PROGS['my-program']; return {blocks:p.blocks.length, days:p.blocks.map(b=>b.days.length), items:p.blocks[0].days.map(d=>d.items.length), first:p.blocks[0].days[0].items.map(i=>i.ex+'|'+i.sets+'|'+i.reps+'|'+i.rest)}; }")
         ok(st["blocks"]==6 and st["days"][:5]==[6,6,6,6,6] and st["days"][5]==4, f"program imported: {st['blocks']} phases, days {st['days']}, items/day {st['items']}")
         ok(any("Standing cable leg curl" in x for x in st["first"]), "ambiguity choice applied (ankle-strap leg curl)")

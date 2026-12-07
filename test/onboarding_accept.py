@@ -1,0 +1,65 @@
+"""Chromium acceptance for generic first-run onboarding (RW-23.04, RW-40.01, RW-40.02). Synthetic, fresh install."""
+import asyncio, os
+from playwright.async_api import async_playwright, expect
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+OWNER_WORDS = ["spine-friendly", "Spine-Friendly", "My Program", "our conversation", "Robert"]
+
+async def counts(page):
+    return await page.evaluate("async () => ({s:(await RWDB.all('sessions')).length, p:(await RWDB.all('programs')).length})")
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        page = await ctx.new_page(); page.set_default_timeout(8000)
+        errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE); await page.wait_for_timeout(500)
+
+        # Generic welcome: four start paths and an AI disclosure; nothing owner-specific on Today or Plans.
+        card = page.locator(".fp-welcome")
+        await expect(card).to_be_visible()
+        for label in ["Build a plan with Coach", "Build my own", "Bring my history", "Start a blank workout"]:
+            await expect(card).to_contain_text(label)
+        await expect(card).to_contain_text("Everything works without AI")
+        for route in ["#today", "#plan"]:
+            await page.goto(BASE + "/" + route); await page.wait_for_timeout(300)
+            text = await page.inner_text("main")
+            assert not any(w in text for w in OWNER_WORDS), (route, text[:500])
+
+        # Quick tour: four steps, back/next/skip, and it writes no workouts or plans.
+        await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
+        await page.get_by_role("button", name="Take the 30-second tour").click()
+        for step in range(1, 5):
+            await expect(page.locator(".fp-tour")).to_contain_text(f"STEP {step} OF 4")
+            if step == 3: await expect(page.locator(".fp-tour")).to_contain_text("optional AI")
+            await page.locator("#tourNext").click()
+        await expect(page.locator(".fp-tour")).to_have_count(0)
+        assert await counts(page) == {"s": 0, "p": 0}
+
+        # Paths: Build opens the builder; Bring my history opens Connections; blank workout starts logging.
+        await page.locator(".fp-welcome a", has_text="Build a plan with Coach").click()
+        assert page.url.endswith("#build"), page.url
+        await page.goto(BASE + "/#today"); await page.locator(".fp-welcome a", has_text="Bring my history").click()
+        assert page.url.endswith("#connect"), page.url
+        await page.goto(BASE + "/#today")
+        await page.get_by_role("button", name="Start a blank workout").first.click(); await page.wait_for_timeout(400)
+        assert await page.evaluate("async () => !!(await RWDB.get('kv','active'))")
+        await page.evaluate("async () => { await RWDB.del('kv','active'); }")
+
+        # "Not now" hides the card and stays hidden after reload; the starter plan remains reachable but is neutral.
+        await page.goto(BASE + "/#today"); await page.reload(); await page.wait_for_timeout(500)
+        if await page.locator(".fp-welcome").count():
+            await page.locator(".fp-welcome [data-act=welcomeDismiss]").click(); await page.wait_for_timeout(200)
+        await page.reload(); await page.wait_for_timeout(500)
+        await expect(page.locator(".fp-welcome")).to_have_count(0)
+        await page.goto(BASE + "/#import"); await page.wait_for_timeout(300)
+        text = await page.inner_text("main")
+        assert "Starter plan" in text and "our conversation" not in text and "My Program" not in text, text[:300]
+        assert await counts(page) == {"s": 0, "p": 0}, "viewing the starter plan imports nothing"
+        assert not errors, errors
+        await browser.close()
+    print("PASS Chromium 390px: fresh install shows generic welcome (4 paths, AI disclosure), no owner plan/wording, tour writes nothing, Not now persists, starter plan neutral and import-only-on-confirm")
+
+asyncio.run(main())

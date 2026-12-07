@@ -6,7 +6,7 @@ async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(); ctx=await b.new_context(viewport={"width":375,"height":812},is_mobile=True,accept_downloads=True)
         pg=await ctx.new_page(); errs=[]; pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("console", lambda m: errs.append(m.text) if m.type=="error" else None)
-        await pg.goto(URL); await pg.wait_for_timeout(600); await pg.click("text=Review & import"); await pg.click("text=Import My Program"); await pg.wait_for_timeout(400)
+        await pg.goto(URL); await pg.wait_for_timeout(600); await pg.goto(URL+"#import"); await pg.wait_for_timeout(300); await pg.click("text=Import plan"); await pg.wait_for_timeout(400)
         # notebook: add pinned note to bench, check it shows before first set
         await pg.goto(URL+"#train"); await pg.wait_for_timeout(300); await pg.locator("[data-act=startDay][data-dow='2']").first.click(); await pg.wait_for_timeout(400)
         if await pg.locator("#rcSkip").count(): await pg.click("#rcSkip"); await pg.wait_for_timeout(300)  # optional readiness check-in (RW-P47)

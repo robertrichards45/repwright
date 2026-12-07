@@ -440,7 +440,16 @@ window.addEventListener("hashchange", render);
 /* ================= TODAY ================= */
 VIEWS.today = () => {
   const p = prog(); const nx = nextPlanned(p);
-  const imp = !S.imported ? `<div class="card ai stack"><span class="tag">Step 1</span><h2>Import My Program</h2><p class="mute" style="margin:0">Your 12-week spine-friendly strength, muscle and fat-loss plan from our conversation is ready to import. You'll review it and answer ${AMBIG.length} quick questions first.</p><div class="row"><a class="btn pri" href="#import">Review & import</a><button class="btn" data-act="startEmpty">Start a blank workout</button></div></div>` : "";
+  // RW-23.04 / RW-40.01: generic first-run welcome. No owner plan is offered by default; nothing is written to history.
+  const imp = !Object.keys(PROGS).length && !S.welcomeDismissed ? `<section class="fp-card fp-welcome" aria-label="Get started">
+    <div class="fp-card-hd"><h3>${ic("spark",18)} Welcome to BeyondRep</h3><button class="fp-link" data-act="welcomeDismiss">Not now</button></div>
+    <p class="fp-sub">Pick how you want to start. Everything works without AI; Coach is an optional AI trainer you can talk to when you want.</p>
+    <div class="fp-quick"><a class="fp-qa" href="#build">${ic("coach",20)}<b>Build a plan with Coach</b><span>Answer a few questions; review before anything is saved.</span></a>
+      <a class="fp-qa" href="#build/manual">${ic("train",20)}<b>Build my own</b><span>Choose days and exercises yourself.</span></a>
+      <a class="fp-qa" href="#connect">${ic("progress",20)}<b>Bring my history</b><span>Import a Strong CSV or a BeyondRep backup.</span></a>
+      <button class="fp-qa" data-act="startEmpty">${ic("plus",20)}<b>Start a blank workout</b><span>Log as you go. No plan needed.</span></button></div>
+    <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#settings">Restore a backup</a></div>
+  </section>` : "";
   const ns = nx ? nx.day : null;
   const when = nx ? (nx.inDays === 0 ? "Today" : nx.inDays === 1 ? "Tomorrow" : DOWL[nx.date.getDay()]) : "";
   const wkStart = mondayOf(new Date()).getTime();
@@ -492,11 +501,12 @@ VIEWS.today = () => {
     <div class="fp-chips"><a href="#review">Weekly review</a><a href="#build">Build a program</a><a href="#build/manual">Build my own</a><a href="#plan">Saved plans</a></div>
   </section>`;
   return `${dash}
+  ${imp}
   ${work}
   ${progress}
   ${coach}
   ${missedHtml}
-  ${imp}
+
   <div class="fp-section-hd"><h3>Tools</h3><button class="fp-link" data-premium="music">${ic("music",14)} Workout music</button></div>
   <div class="quick">
     <a href="#checkin" class="qa">${ic("progress",24)}<b>Weekly check-in</b><span>${done} of ${planned} sessions this week</span></a>
@@ -513,14 +523,14 @@ VIEWS.today = () => {
 let impChoices = {legcurl:"Leg curl attachment (cable tower)", legext:"Leg extension (cable or ankle strap)", rear:"Rear-delt dumbbell fly (chest on incline bench)", cardio:"Spin bike — steady", start:"this"};
 VIEWS.import = () => {
   const src = RW.makeStarterProgram();
-  return `<div class="stack"><div><span class="tag">Import</span><h1 style="margin-top:8px">My Program</h1><p class="mute">From our conversation: <b>${esc(src.name)}</b>. ${esc(src.desc)}</p></div>
+  return `<div class="stack"><div><span class="tag">Starter plan</span><h1 style="margin-top:8px">${esc(src.name)}</h1><p class="mute">${esc(src.desc)}</p></div>
   <div class="card stack"><h3>Please confirm before I apply anything</h3>
   ${AMBIG.map(a => `<fieldset class="fs"><legend>${esc(a.q)}</legend>${a.opts.map(([v, l]) => `<label class="radio"><input type="radio" name="amb_${a.k}" value="${esc(v)}" ${impChoices[a.k] === v ? "checked" : ""}> ${esc(l)}</label>`).join("")}</fieldset>`).join("")}
   <p class="small mute" style="margin:0">No supersets were specified in the plan, so none are added. Rest times, sets, reps, effort targets and notes are copied exactly. You can edit anything later, and the original stays saved.</p></div>
-  <div class="card"><h3>What will be imported</h3><p class="small mute">Compare with the plan we agreed. Showing every phase.</p>
+  <div class="card"><h3>What will be imported</h3><p class="small mute">Every phase is shown. Nothing is saved until you import.</p>
   ${src.blocks.map(b => `<details ${b.weeks[0] === 1 ? "open" : ""}><summary><b>${esc(b.name)}</b></summary><p class="small mute">${esc(b.note)}</p>${b.days.map(d => `<div class="impday"><b>${DOWL[d.dow]} · ${esc(d.name)}</b><table class="imp"><tbody>${d.items.map(i => `<tr><td>${esc(i.ex)}</td><td class="num">${esc(i.sets)} × ${esc(i.reps)}</td><td class="small mute">${i.rest ? Math.round(i.rest / 60 * 10) / 10 + " min rest" : ""}</td></tr>`).join("")}</tbody></table></div>`).join("")}</details>`).join("")}
   </div>
-  <div class="row"><button class="btn pri big" data-act="doImport">Import My Program</button><a class="btn" href="#today">Not now</a></div></div>`;
+  <div class="row"><button class="btn pri big" data-act="doImport">Import plan</button><a class="btn" href="#today">Not now</a></div></div>`;
 };
 
 /* ================= PLAN (view + edit + revisions) ================= */
@@ -532,7 +542,7 @@ VIEWS.plan = () => {
       <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span></span>
       <button class="btn sm ghost" data-act="sharePlan" data-id="${esc(saved.id)}" aria-label="Share ${esc(saved.name)}">Share</button>
       ${saved.id === p?.id ? '<span class="tag ok">Active</span>' : `<button class="btn sm" data-act="switchPlan" data-id="${esc(saved.id)}" aria-label="Activate ${esc(saved.name)}">Activate</button>`}
-    </div>`).join("")}</div>` : `<p class="mute">You haven’t saved a plan yet.</p><a class="btn" href="#import">Import My Program</a>`}
+    </div>`).join("")}</div>` : `<p class="mute">You haven’t saved a plan yet.</p><div class="row"><a class="btn pri" href="#build">Build a plan</a><a class="btn" href="#build/manual">Build my own</a></div>`}
     ${ACTIVE ? '<p class="small mute">You can switch plans during a workout. Finish your current session from Train.</p>' : ""}
   </div>`;
   if (!p) return `<div class="stack"><h1>Plan</h1>${savedPlans}</div>`;
@@ -623,6 +633,21 @@ function setOptionsSheet(e) {
     S.setModes ||= {}; S.setModes[e.exId] = {sides, timed, assisted};
     await saveActive(); void saveState(); closeSheet(); render();
   };
+}
+// RW-40.01: optional quick tour. Shows what each area does; writes no workouts, plans or history.
+const TOUR = [
+  ["today","Today","Your next workout, weekly progress and one-tap Start. The ring and tiles use only what you actually log."],
+  ["train","Train","Log sets by tapping the check mark. Rest timers start on their own. Tap a set number for warm-up, drop or AMRAP."],
+  ["coach","Coach (optional AI)","Talk or type to an AI trainer that knows your plan. It suggests; you confirm. Turn it off anytime — logging never needs it."],
+  ["progress","Progress","Charts, records and history from your real workouts. Export or back up your data whenever you like."]
+];
+function showTour(i) {
+  const [icon, title, text] = TOUR[i];
+  const box = sheet(`<div class="fp-tour"><span class="fp-coach-av lg" aria-hidden="true">${ic(icon,28)}</span><span class="fp-kicker">STEP ${i + 1} OF ${TOUR.length}</span><h3>${esc(title)}</h3><p>${esc(text)}</p>
+    <div class="fp-row">${i ? '<button class="fp-btn sm" id="tourBack">Back</button>' : ""}<button class="fp-btn pri sm" id="tourNext">${i < TOUR.length - 1 ? "Next" : "Done"}</button><button class="fp-btn sm ghost" id="tourSkip">Skip tour</button></div></div>`);
+  box.querySelector("#tourNext").onclick = () => i < TOUR.length - 1 ? showTour(i + 1) : closeSheet();
+  box.querySelector("#tourSkip").onclick = () => closeSheet();
+  const back = box.querySelector("#tourBack"); if (back) back.onclick = () => showTour(i - 1);
 }
 function strengthVolumeLb(exercises) {
   let vol = 0;
@@ -4036,7 +4061,9 @@ document.addEventListener("click", async e => {
     case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
     case "repeat": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startBlank(SESS.find(s => s.id === b.dataset.id)); break;
-    case "doImport": { AMBIG.forEach(q => { const r = $(`input[name=amb_${q.k}]:checked`); if (r) impChoices[q.k] = r.value; }); const p = buildMyProgram(impChoices); PROGS[p.id] = p; S.imported = true; const mon = mondayOf(new Date()); if (impChoices.start === "next") mon.setDate(mon.getDate() + 7); await saveProgram(p); await activateProgram(p.id, ymd(mon)); await saveState(); toast("My Program imported"); go("today"); break; }
+    case "welcomeDismiss": S.welcomeDismissed = true; await saveState(); render(); break;
+    case "tour": showTour(0); break;
+    case "doImport": { AMBIG.forEach(q => { const r = $(`input[name=amb_${q.k}]:checked`); if (r) impChoices[q.k] = r.value; }); const p = buildMyProgram(impChoices); PROGS[p.id] = p; S.imported = true; const mon = mondayOf(new Date()); if (impChoices.start === "next") mon.setDate(mon.getDate() + 7); await saveProgram(p); await activateProgram(p.id, ymd(mon)); await saveState(); toast("Plan imported"); go("today"); break; }
     case "planWeek": planWeek = +b.dataset.wk; render(); break;
     case "switchPlan": {
       const plan = PROGS[b.dataset.id];
