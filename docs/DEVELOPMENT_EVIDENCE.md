@@ -158,3 +158,11 @@ These are process-local request limits, not a durable dollar budget or per-accou
 ## Phase 2: optional in-app workout reminder windows (BR2-12.01/.02 partial)
 
 A private, opt-in card on Today supports planned days or selected weekdays, local start and cutoff (including overnight windows), quiet hours, limited snoozes and a skip. Active workouts, logged workouts within the window's logical training day, explicit rest days and program pauses suppress it. It never sends background, lock-screen, watch, SMS or push notifications, requests notification permission or changes the workout schedule. Settings are device-local. Voice configuration, native delivery and physical-device verification remain open.
+
+## Phase 2: account-scoped sync transition contract (BR2-13.03 partial)
+
+The server-only transition module does not start an endpoint or move any data. It accepts owner scope from a future authenticated caller and requires that the adapter serialize each authenticated account's durable record and operation receipt in one transaction. The versioned operation uses immutable record IDs, expected revisions, conflict return values, idempotent replay, and tombstones that do not carry active record data. It is verified against a synthetic transaction fixture only. Authentication, a production data adapter, queue integration, backup retention, and end-to-end account migration remain out of scope for this increment and are not represented as shipped features.
+
+## Phase 2: beta and founder entitlement policy contract (BR2-13.02 / BR2-14.01–.03 partial)
+
+The server-only policy evaluates authenticated active identity, approved expiring beta grants and time-limited or explicitly lifetime complimentary grants, verified transaction records, and a separate trusted founder binding. Founder premium does not require a purchase; administrative access requires a verified MFA session. Grants are scoped to the matching account and revoked, expired or future grants do not apply. These modules are not wired to an endpoint or persistence layer. No account, role, trial, payment, App Store transaction, production data migration, or real founder entitlement was created or activated.
