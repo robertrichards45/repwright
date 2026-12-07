@@ -90,7 +90,7 @@ test('intensity reaches speech requests, previews and live calls with the safety
   assert.ok(high.instructions.endsWith(coachingRule));
   const { guidedSpeech } = require('../coach-voice');
   let sent;
-  await guidedSpeech({key:'fixture'},'supportive','auto','Nice set.',async (_,req) => { sent = JSON.parse(req.body); return {ok:true, arrayBuffer:async()=>new ArrayBuffer(4)}; },{model:'gpt-4o-mini-tts',intensity:'low'});
+  await guidedSpeech({key:'fixture'},'supportive','auto','Nice set.',async (_,req) => { sent = JSON.parse(req.body); return {ok:true, arrayBuffer:async()=>Uint8Array.from(Buffer.from('ID3 fixture audio')).buffer}; },{model:'gpt-4o-mini-tts',intensity:'low'});
   assert.equal(sent.speed, P.speedFor('supportive','low'));
   assert.match(sent.instructions, /two-thirds/);
   assert.match(sent.instructions, /lift through pain/);

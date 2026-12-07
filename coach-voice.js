@@ -24,6 +24,13 @@ async function guidedSpeech(provider, style, voice, text, request = fetch, optio
   return renderSpeech(provider, style, voice, text.trim(), request, options);
 }
 
+// MP3 (ID3 tag or frame sync) or WAV (RIFF), with more than a header's worth of bytes.
+function isAudio(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 16) return false;
+  if (buffer.subarray(0,3).toString("latin1") === "ID3") return true;
+  if (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0) return true;
+  return buffer.subarray(0,4).toString("latin1") === "RIFF" && buffer.subarray(8,12).toString("latin1") === "WAVE";
+}
 function speechModel() {
   return process.env.RW_STAGING_REALTIME_SPEECH === "1" ? REALTIME_SPEECH_MODEL : "gpt-4o-mini-tts";
 }
@@ -42,7 +49,10 @@ async function renderSpeech(provider, style, voice, input, request, options = {}
     signal:AbortSignal.timeout(12000),
   });
   if (!response.ok) throw new Error("Voice provider unavailable");
-  return Buffer.from(await response.arrayBuffer());
+  const audio = Buffer.from(await response.arrayBuffer());
+  // RW-VOICE.31: a provider answer that is not audio is a failure, so the phone falls back to its own voice.
+  if (!isAudio(audio)) throw new Error("Voice provider returned invalid audio");
+  return audio;
 }
 
-module.exports = {coachAudio, guidedSpeech, styleFor, voiceFor, coachingRule, speechModel, previewCue};
+module.exports = {isAudio, coachAudio, guidedSpeech, styleFor, voiceFor, coachingRule, speechModel, previewCue};

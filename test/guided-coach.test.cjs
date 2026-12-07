@@ -111,9 +111,9 @@ test("guided speech generates the actual cue with the selected coaching tone", a
     assert.equal(body.input,"Rest is over. Bench press, set two.");
     assert.equal(body.voice,"cedar");
     assert.match(body.instructions,/project hard and loud/i);
-    return new Response("mock audio");
+    return new Response("ID3 mock audio data");
   });
-  assert.equal(result.toString(),"mock audio");
+  assert.equal(result.toString(),"ID3 mock audio data");
   assert.equal(await guidedSpeech(provider,"calm","unknown","Test",() => assert.fail("Unexpected request")),null);
 });
 
@@ -257,7 +257,7 @@ test("voice comparison keeps the words constant while changing voice and deliver
   const captures = [];
   for (const style of ['intense','gymBro']) await coachAudio({key:'fixture'},style,'auto',async (_,request)=> {
     captures.push(JSON.parse(request.body));
-    return new Response('mock mp3');
+    return new Response('ID3 mock mp3 audio');
   });
   assert.equal(captures[0].input,captures[1].input);
   assert.equal(captures[0].voice,'cedar');
