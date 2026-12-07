@@ -274,3 +274,7 @@ An explicit typed saved-plan weekday move can also prefill the protected Plan ed
 An unstarted workout can be moved explicitly to an open date in the next seven days of its program, rather than stacking it on an occupied date. The saved program and logs stay unchanged; switching programs preserves their separate schedule overrides. A newer schedule edit causes the confirm or Undo operation to fail rather than replace it. This does not introduce automatic rescheduling or a persistent change from an ambiguous Coach request.
 
 A narrow typed Coach command for today’s workout can preselect a named future weekday or tomorrow in the same one-time move preview. The explicit Confirm control and open-date check still apply. It never updates the saved phase, and differs from the explicit “in my saved plan” editor handoff.
+
+## Phase 2: optional cardio variety without adding work (BR2-08.02 partial)
+
+An unstarted cardio block can be reviewed for an equipment-compatible, no-higher-ranked alternate machine in the same interval or steady format. It keeps the time target and clears old machine distance settings. A separate “I don’t feel well” path recommends stopping rather than proposing a swap, without diagnosing symptoms. Nothing applies without the normal version-checked confirmation. No live AI or automatic plan change is used.
