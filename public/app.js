@@ -780,7 +780,7 @@ VIEWS.today = () => {
   const wkStart = mondayOf(new Date()).getTime();
   const done = SESS.filter(s => s.start >= wkStart).length;
   const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
-  if (S.pause && !ACTIVE) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><button class="btn" data-act="liveCoach">Talk to Coach</button></div></section>${todayNutritionShortcut()}`;
+  if (S.pause && !ACTIVE) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><button class="btn" data-act="liveCoach">Talk to Coach</button></div></section>${todayNutritionShortcut()}<div id="fitnessGoalToday"></div>`;
   const missed = missedThisWeek() || [];
   const missedHtml = missed.length ? `<section class="fp-card fp-missed" aria-label="Missed workouts"><div class="fp-card-hd"><h3>${ic("cal",18)} ${missed.length} missed this week</h3></div>
     <ul class="fp-missed-list">${missed.map(r => `<li><b>${esc(r.d.name)}</b><span>${DOW[r.d.dow]}</span></li>`).join("")}</ul>
@@ -831,6 +831,7 @@ VIEWS.today = () => {
   ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
   ${work}
   ${todayNutritionShortcut()}
+  ${ACTIVE?"":'<div id="fitnessGoalToday"></div>'}
   ${!ACTIVE&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general') : ""}
   ${progress}
   ${coach}
@@ -847,6 +848,18 @@ VIEWS.today = () => {
   ${SESS[0] ? `<div class="fp-section-hd"><h3>Last session</h3><a class="fp-link" href="#history">All history ${ic("chev",14)}</a></div><a class="fp-card fp-last li" href="#session/${SESS[0].id}"><span class="grow"><b>${esc(SESS[0].name)}</b><span class="small mute">${esc(fmtDate(SESS[0].start))} · ${SESS[0].setCount || 0} sets${(SESS[0].prs || []).length ? ` · ${SESS[0].prs.length} PR` : ""}</span></span>›</a>` : ""}
   ${p && !ACTIVE ? `<p class="fp-foot">Proposed plan changes: none.${p.revisions && p.revisions.length ? ` Last edit: ${esc(p.revisions[0].label)}.` : ""}</p>` : ""}
   ${!SERVER.online ? `<p class="fp-foot">Offline — logging works normally and everything saves on this phone.</p>` : ""}`;
+};
+
+VIEWS.today.after=()=>{
+  const host=$("#fitnessGoalToday"),module=window.RWFitnessTests;
+  if(!host||!module?.upcomingTodayGoal)return;
+  void RWDB.get("kv","fitnessTests").then(state=>{
+    if(!host.isConnected||route()!=="today"||ACTIVE)return;
+    const goal=module.upcomingTodayGoal(state,ymd());
+    if(!goal)return;
+    const when=goal.days===0?"Today":goal.days===1?"Tomorrow":`${goal.days} days away`;
+    host.innerHTML=`<section class="fp-card stack" aria-label="Upcoming saved fitness test"><h3>Upcoming fitness test</h3><p>${esc(goal.label)} · ${esc(when)}</p><div><a class="btn sm" href="#fitnesstests/${esc(goal.fingerprint)}">Open saved fitness goal</a></div></section>`;
+  }).catch(()=>{});
 };
 
 /* ================= IMPORT ================= */
@@ -867,7 +880,7 @@ VIEWS.import = () => {
 let planWeek = null;
 VIEWS.fitnesstests = () => '<div id="fitnessTestHost"></div>';
 VIEWS.fitnesstests.after = () => {
-  const host=$("#fitnessTestHost");if(host&&window.RWFitnessTests)RWFitnessTests.mount(host,{load:()=>RWDB.get("kv","fitnessTests"),commit:(expected,next)=>RWDB.compareAndPutFitnessTests(expected,next),today:ymd,makeId:uid,download,availableGear:Object.keys(RW.EQUIP),openBuilder:premiumBridge.openFitnessBuilder});
+  const host=$("#fitnessTestHost");if(host&&window.RWFitnessTests)RWFitnessTests.mount(host,{load:()=>RWDB.get("kv","fitnessTests"),commit:(expected,next)=>RWDB.compareAndPutFitnessTests(expected,next),today:ymd,makeId:uid,download,availableGear:Object.keys(RW.EQUIP),openBuilder:premiumBridge.openFitnessBuilder,initialFingerprint:routeArg()});
 };
 let pastedPlanInput={name:"",text:""};
 VIEWS.planimport=()=>`<section class="card stack" aria-label="Import training plan"><h1>Import a training plan</h1>

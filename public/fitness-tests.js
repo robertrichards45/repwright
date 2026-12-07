@@ -75,19 +75,41 @@
     const n=normalizeReadings(saved.spec,readings);if(!Object.keys(n).length)throw Error('Enter at least one actual result');
     return {...state,results:[...state.results,{id,date,testId:saved.spec.id,testVersion:saved.spec.version,fingerprint:saved.fingerprint,protocolConfirmed:true,readings:n}]};
   }
-  function normalizeGoal(test,{fingerprint,goal,testDate,savedOn}){
+  function normalizeGoal(test,{fingerprint,goal,testDate,savedOn,showOnToday}){
     if(fingerprint!==test.fingerprint||!validDate(savedOn)||!goal||typeof goal!=='object'||Array.isArray(goal))throw Error('Invalid saved fitness goal');
     const kind=goal.kind;
     const normalized=kind==='points'?{kind,points:goal.points}:kind==='tier'?{kind,id:goal.id}:{kind};
     S.analyzeVerifiedPreparation(test,{asOf:savedOn,testDate,goal:normalized});
-    return {fingerprint,goal:normalized,testDate:testDate??null,savedOn};
+    if(showOnToday!==undefined&&typeof showOnToday!=='boolean')throw Error('Invalid Today reminder preference');
+    if(showOnToday===true&&!validDate(testDate))throw Error('Choose a test date before showing it on Today.');
+    return {fingerprint,goal:normalized,testDate:testDate??null,savedOn,...(showOnToday===true?{showOnToday:true}:{})};
   }
-  function saveGoal(state,test,{goal,testDate,savedOn}){
+  function saveGoal(state,test,{goal,testDate,savedOn,showOnToday}){
     if(!state.tests.some(t=>t.fingerprint===test.fingerprint))throw Error('Test rules are not saved');
-    const g=normalizeGoal(test,{fingerprint:test.fingerprint,goal,testDate,savedOn});
+    const g=normalizeGoal(test,{fingerprint:test.fingerprint,goal,testDate,savedOn,showOnToday});
     const goals=(state.goals||[]).filter(x=>x.fingerprint!==g.fingerprint);
     if(goals.length>=200)throw Error('Fitness goal limit reached');
     return {...state,goals:[...goals,g]};
+  }
+  function upcomingTodayGoal(state,today){
+    if(state?.version!==1||!validDate(today)||!Array.isArray(state.tests)||!Array.isArray(state.goals))return null;
+    const latest=new Map(), byFingerprint=new Map();
+    for(const t of state.tests){
+      if(t?.official===false&&hash(t.fingerprint)&&uid(t.spec?.id)&&typeof t.spec.label==='string'){
+        latest.set(t.spec.id,t.fingerprint);
+        byFingerprint.set(t.fingerprint,t);
+      }
+    }
+    const now=Date.parse(today), candidates=[];
+    for(const goal of state.goals){
+      if(goal?.showOnToday!==true||!validDate(goal.testDate))continue;
+      const test=byFingerprint.get(goal.fingerprint);
+      if(!test||latest.get(test.spec.id)!==goal.fingerprint)continue;
+      const days=(Date.parse(goal.testDate)-now)/86400000;
+      if(days<0||days>28)continue;
+      candidates.push({fingerprint:goal.fingerprint,days,date:goal.testDate,label:test.spec.label.slice(0,100)});
+    }
+    return candidates.sort((a,b)=>a.days-b.days||a.fingerprint.localeCompare(b.fingerprint))[0]||null;
   }
   function removeGoal(state,fingerprint){
     const {goals,...rest}=state, kept=(goals||[]).filter(x=>x.fingerprint!==fingerprint);
@@ -207,18 +229,18 @@
     }
     return S.analyzeVerifiedPreparation(test,{baseline,goal,testDate,asOf});
   }
-  function mount(host,{load,commit,today,makeId,download,digest=browserDigest,openBuilder,availableGear=[]}){
+  function mount(host,{load,commit,today,makeId,download,digest=browserDigest,openBuilder,availableGear=[],initialFingerprint=""}){
     let state=blank(),raw=null,draft=null,active=null,readings=Object.create(null),resultDate=today(),confirmed=false,confirmRules=false,notice='',error='',busy=false,ready=false,preview=null;
-    let comparison=null,compareId='',goalKind='pass',goalPoints='',goalTier='',targetDate='';
+    let comparison=null,compareId='',goalKind='pass',goalPoints='',goalTier='',targetDate='',showOnToday=false;
     let intakeOpen=false,intakeForm={},intakeResult=null;
     const referenceChecks=readReferenceChecks(),checkingReferences=new Set();
     const newEvent=()=>({id:makeId(),label:'',protocol:'',unit:'rep',direction:'at-least',minimum:'',defaultPoints:'',bandText:''});
-    const resetComparison=()=>{comparison=null;compareId='';goalKind='pass';goalPoints='';goalTier='';targetDate='';intakeOpen=false;intakeForm={};intakeResult=null;};
+    const resetComparison=()=>{comparison=null;compareId='';goalKind='pass';goalPoints='';goalTier='';targetDate='';showOnToday=false;intakeOpen=false;intakeForm={};intakeResult=null;};
     const currentGoal=()=>goalKind==='points'?{kind:'points',points:numeric(goalPoints)}:goalKind==='tier'?{kind:'tier',id:goalTier}:{kind:'pass'};
     const savedGoal=()=>state.goals?.find(g=>g.fingerprint===active?.fingerprint);
     function restoreGoal(){
       const g=savedGoal();if(!g)return;
-      goalKind=g.goal.kind;goalPoints=g.goal.points??'';goalTier=g.goal.id??'';targetDate=g.testDate??'';
+      goalKind=g.goal.kind;goalPoints=g.goal.points??'';goalTier=g.goal.id??'';targetDate=g.testDate??'';showOnToday=g.showOnToday===true;
     }
     const attempts=()=>state.results.filter(r=>r.fingerprint===active.fingerprint&&r.date<=today()).slice().sort((a,b)=>b.date.localeCompare(a.date));
     const scoreDetail=s=>s.total===null?'':(' · '+s.total+' points'+(s.tier?' · '+s.tier:''));
@@ -244,7 +266,7 @@
       }
       const saved=savedGoal(), past=saved?.testDate&&saved.testDate<today();
       const savedInfo=saved?`<p class="small mute">Goal saved for this rules version.${past?' Its test date has passed. Update or clear the date before comparing again.':''}</p>`:'';
-      return `<div class="card stack"><h3>Preparation target</h3>${savedInfo}<p class="small mute">Compare one recorded attempt against the selected rules. No combined best scores, predicted pass or eligibility claim.</p><label class="f">Recorded baseline<select id="ftBaseline">${option('','No baseline selected',compareId)}${a.map(r=>option(r.id,r.date+' · '+scoreText(S.scoreCustomTest(active.spec,r.readings)),compareId)).join('')}</select></label><label class="f">Test date (optional)<input id="ftTargetDate" type="date" min="${escape(today())}" value="${escape(targetDate)}"></label>${goalFields}<div class="row wrap">${button('compare','Compare with target',true)}${button('saveGoal','Save this goal')}${saved?button('removeGoal','Clear saved goal'):''}</div>${details}</div>`;
+      return `<div class="card stack"><h3>Preparation target</h3>${savedInfo}<p class="small mute">Compare one recorded attempt against the selected rules. No combined best scores, predicted pass or eligibility claim.</p><label class="f">Recorded baseline<select id="ftBaseline">${option('','No baseline selected',compareId)}${a.map(r=>option(r.id,r.date+' · '+scoreText(S.scoreCustomTest(active.spec,r.readings)),compareId)).join('')}</select></label><label class="f">Test date (optional)<input id="ftTargetDate" type="date" min="${escape(today())}" value="${escape(targetDate)}"></label><label class="row"><input type="checkbox" id="ftShowToday" ${showOnToday?'checked':''}> Show this test date on Today</label><p class="small mute">Optional. Shown during the 28 days before the test, inside this app only; no alerts.</p>${goalFields}<div class="row wrap">${button('compare','Compare with target',true)}${button('saveGoal','Save this goal')}${saved?button('removeGoal','Clear saved goal'):''}</div>${details}</div>`;
     }
 
     const intakeLabels={bw:"Bodyweight only",db:"Dumbbells",bb:"Barbell and appropriate setup",bd:"Bands",tm:"Treadmill",run:"Safe running route",pool:"Pool",gym:"Other gym access"};
@@ -343,6 +365,7 @@
       else if(t.id==='ftMode'&&event.type==='change'){draft.mode=t.value;confirmRules=false;draw();}
       else if(t.id==='ftPassPoints'||t.id==='ftTiers'){draft[t.id==='ftPassPoints'?'passPoints':'tierText']=t.value;confirmRules=false;const c=host.querySelector('#ftConfirmRules');if(c)c.checked=false;}
       else if(t.id==='ftBaseline'||t.id==='ftTargetDate'||t.id==='ftGoalKind'||t.id==='ftGoalPoints'||t.id==='ftGoalTier'){if(t.id==='ftBaseline')compareId=t.value;else if(t.id==='ftTargetDate')targetDate=t.value;else if(t.id==='ftGoalKind')goalKind=t.value;else if(t.id==='ftGoalPoints')goalPoints=t.value;else goalTier=t.value;comparison=null;intakeResult=null;host.querySelector('#ftComparison')?.remove();host.querySelector('#ftIntakeReview')?.remove();if(t.id==='ftGoalKind'&&event.type==='change')draw();}
+      else if(t.id==='ftShowToday'){showOnToday=t.checked;}
       else if(t.id==='ftName'){draft.label=t.value;confirmRules=false;const c=host.querySelector('#ftConfirmRules');if(c)c.checked=false;}
       else if(t.id==='ftConfirmRules')confirmRules=t.checked;
       else if(active&&t.dataset.ftReading!==undefined){const e=active.spec.events[Number(t.dataset.ftReading)];if(e)readings[e.id]=t.value;preview=null;host.querySelector('[data-ft=saveResult]')?.remove();}
@@ -426,7 +449,7 @@
         else if(action==='handoffIntake'&&openBuilder){openBuilder(root.RWFitnessIntake.builderFields(intakeResult,active.spec.label,availableGear,today()));}
         else if(action==='revise'){draft=editDraft(active.spec);confirmRules=false;}
         else if(action==='compare'){const selected=attempts().find(r=>r.id===compareId);if(compareId&&!selected)throw Error('Select a current recorded baseline');comparison=compareAttempt(active,selected,{asOf:today(),testDate:targetDate||null,goal:currentGoal()});}
-        else if(action==='saveGoal'){await write(saveGoal(state,active,{goal:currentGoal(),testDate:targetDate||null,savedOn:today()}));notice='Goal saved on this device.';}
+        else if(action==='saveGoal'){await write(saveGoal(state,active,{goal:currentGoal(),testDate:targetDate||null,savedOn:today(),showOnToday}));notice='Goal saved on this device.';}
         else if(action==='removeGoal'){await write(removeGoal(state,active.fingerprint));resetComparison();notice='Saved goal cleared.';}
         else if(action==='preview')preview=preparePreview();
         else if(action==='saveResult'){if(!preview)throw Error('Review the current result first');await write(preview.next);readings=Object.create(null);confirmed=false;preview=null;notice='Result saved to its original rules version.';}
@@ -443,8 +466,9 @@
       finally{busy=false;draw();}
     }
     host.addEventListener('input',changed);host.addEventListener('change',changed);host.addEventListener('change',importFile);host.addEventListener('click',click);draw();
-    void (async()=>{try{raw=await load();state=await validateState(raw,digest);ready=true;}catch(e){error=e.message||'Could not open test records';}draw();})();
+    void (async()=>{try{raw=await load();state=await validateState(raw,digest);ready=true;
+      if(hash(initialFingerprint)){active=state.tests.find(t=>t.fingerprint===initialFingerprint)||null;if(active)restoreGoal();}}catch(e){error=e.message||'Could not open test records';}draw();})();
   }
-  const api={blank,snapshot,verify,validateState,addVersion,normalizeReadings,addResult,mergeHistories,saveGoal,removeGoal,prepareBackupMerge,parseRows,draftToSpec,editDraft,compareAttempt,mount};
+  const api={blank,snapshot,verify,validateState,addVersion,normalizeReadings,addResult,mergeHistories,saveGoal,removeGoal,upcomingTodayGoal,prepareBackupMerge,parseRows,draftToSpec,editDraft,compareAttempt,mount};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWFitnessTests=api;
 })(typeof window==='undefined'?globalThis:window);
