@@ -88,3 +88,36 @@ test('a synthetic durable transaction preserves active holds and emergency pause
   assert.deepEqual(env.read('bucket:global:day:2026-12-31'),{held:0,spent:210000});
  }finally{env.db.close();}
 });
+
+test('15m through 6h synthetic active-turn simulations keep admission inside daily/monthly limits without real calls',async()=>{
+ const origin=Date.parse('2026-12-31T23:59:30Z');
+ const holdMicros=1290000,ceiling=1500000;
+ const policy={globalDaily:ceiling,userDaily:ceiling,globalMonthly:ceiling,userMonthly:ceiling};
+ for(const minutes of [15,30,60,180,360]){
+   const {store,inspect}=fixture();
+   const crossing=await reserveVoice(store,{actor:'synthetic-owner',operation:'across-midnight',
+     now:origin,endsBy:origin+50000,holdMicros,policy});
+   assert.equal(crossing.status,'admitted');
+   assert.deepEqual(new Set(crossing.approaching),new Set(Object.keys(policy)));
+   assert.equal(inspect().buckets['global:month:2027-01'].held,holdMicros);
+   assert.equal((await reserveVoice(store,{actor:'another-synthetic-owner',operation:'blocked-while-active',
+     now:origin+40000,endsBy:origin+50000,holdMicros,policy})).status,'limit');
+   // End the first simulated turn with a receipt, returning unused reservation capacity.
+   await settleVoice(store,{actor:'synthetic-owner',operation:'across-midnight',complete:true,
+     receipts:[{id:'r-crossing',at:origin+50000,micros:3500}]});
+   let admitted=0,blocked=0;
+   for(let i=0;i<minutes*2;i++){
+     const at=origin+60000+i*30000,actor=i%2?'synthetic-owner':'another-synthetic-owner',operation='turn-'+i;
+     const result=await reserveVoice(store,{actor,operation,now:at,endsBy:at+10000,holdMicros,policy});
+     if(result.status==='admitted'){
+       admitted++;
+       const settle=await settleVoice(store,{actor,operation,complete:i%71!==5,
+         receipts:i%71===5?[]:[{id:'synthetic-'+i,at:at+1000,micros:2000}]});
+       assert.ok(settle.status==='settled'||settle.status==='held');
+     }else{assert.equal(result.status,'limit');blocked++;}
+   }
+   for(const b of Object.values(inspect().buckets))assert.ok(b.spent+b.held<=ceiling);
+   assert.equal(admitted+blocked,minutes*2);
+   assert.ok(admitted>0&&blocked>0);
+ }
+});

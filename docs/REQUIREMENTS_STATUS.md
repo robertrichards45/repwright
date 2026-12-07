@@ -88,6 +88,9 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-P52.03 (weekly summary; optional spoken recognition) | yes | yes | — | n/a | yes | [61] |
 | RW-P52.04 (recovery-friendly consistency metric, no punitive streaks) | yes | yes | — | n/a | yes | [61] |
 | RW-P52.05 (opt-in sharing of one record without private data) | yes | yes | — | n/a | yes | [61] |
+| RW-P54.04 (machine setup notes, custom exercises, equipment-specific increments) | yes | yes | — | n/a | yes | [62] |
+| RW-P54.05 (templates/routines, favourites, reusable sections; history preserved) | yes | yes | — | n/a | yes | [63] |
+| RW-31.03 (usage limits disclosed; essential workout retained during outages) | yes | yes | — | n/a | yes | [64] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

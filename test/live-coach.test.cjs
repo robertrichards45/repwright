@@ -384,3 +384,27 @@ test("opt-in device routine readbacks use no provider when tap-to-speak resolves
   await events.get('rw-guided-result')({detail:{id:native.at(-1).id,text:"Why do I need rest?"}});
   assert.deepEqual(fetched,['/api/guided-voice']);
 });
+
+test("automatic Realtime history retention is bounded, optional and keeps the voice direction",async()=>{
+  const {realtimeTruncation}=require('../live-coach');
+  for(const value of ['',null,'8000.0','20e3','-3000','999','17000'])assert.equal(realtimeTruncation(value),null);
+  assert.deepEqual(realtimeTruncation('8000'),
+    {type:'retention_ratio',retention_ratio:.8,token_limits:{post_instructions:8000}});
+  const old=process.env.RW_REALTIME_HISTORY_LIMIT;
+  process.env.RW_REALTIME_HISTORY_LIMIT='8000';
+  try{
+    await startCoachCall({name:'openai',key:'fixture'},{
+      sdp:"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",voice:'alloy',context:'Existing workout context from a fixture.'
+    },async(_url,req)=>{
+      const s=JSON.parse(req.body.get('session'));
+      assert.equal(s.truncation.token_limits.post_instructions,8000);
+      assert.match(s.instructions,/Existing workout context/);
+      assert.equal(s.audio.output.voice,'alloy');
+      assert.equal(req.redirect,'error');
+      return new Response("v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n");
+    });
+  }finally{
+    if(old===undefined)delete process.env.RW_REALTIME_HISTORY_LIMIT;
+    else process.env.RW_REALTIME_HISTORY_LIMIT=old;
+  }
+});

@@ -21,11 +21,11 @@ function configureRealtimeObservation(env,{provider,publicDir,passcode,warn=()=>
       ledgerFile:env.RW_USAGE_LEDGER_FILE,catalogFile:env.RW_AI_RATE_CATALOG_FILE,
       privateDir:env.RW_REALTIME_METER_DIRECTORY,publicDir,...range
     }):undefined;
-    const owner=createOwnerVoiceReport({store,ownerToken:env.RW_REALTIME_OWNER_REPORT_TOKEN,appPasscode:passcode,readHttpCosts});
-    if(env.RW_REALTIME_OWNER_REPORT_TOKEN&&!owner)warn('Live Coach owner report is disabled due to its configuration.');
     let staging;
     try{if(selected==='staging')staging=createGovernedVoiceStaging(env,{store,provider,passcode});}
     catch{warn('The isolated voice budget test is disabled because its explicit configuration is invalid.');}
+    const owner=createOwnerVoiceReport({store,ownerToken:env.RW_REALTIME_OWNER_REPORT_TOKEN,appPasscode:passcode,readHttpCosts,readBenchmarkBudget:staging?.budget});
+    if(env.RW_REALTIME_OWNER_REPORT_TOKEN&&!owner)warn('Live Coach owner report is disabled due to its configuration.');
     return {mode:selected==='observe'?'observe':'blocked',monitor,owner,staging,close:async()=>{await monitor?.close();await store.close();}};
   }catch{
     if(store)void store.close().catch(()=>{});

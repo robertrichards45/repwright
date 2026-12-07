@@ -32,6 +32,17 @@ const script=String.raw
       const c=p.receiptCoverage;
       add(result,'p','Observing or interrupted sessions: '+(c.observing+c.unconfirmed+c.failed)+'. Sessions with no receipts in range: '+c.sessionsWithoutReceipts+'.');
       if(c.truncated)add(result,'p','Only part of this date range fits the report. Narrow the dates.');
+      const b=p.benchmarkBudget;
+      if(b){
+        add(result,'h3','Isolated benchmark budget');
+        if(b.unavailable)add(result,'p','Benchmark budget status is unavailable.');
+        else{
+          add(result,'p',b.paused?'Benchmark paused.':'Benchmark configured. This cap does not include normal app traffic.');
+          for(const [period,w] of Object.entries(b.limits)){
+            add(result,'p',period+' cap '+currency.format(w.capMicros/1e6)+' · '+currency.format(w.heldMicros/1e6)+' held · '+currency.format(w.observedMicros/1e6)+' observed'+(w.atLimit?' · limit reached':w.approaching?' · nearing limit':'')+'.');
+          }
+        }
+      }
       const h=p.httpUsage;
       add(result,'h3','Other AI requests');
       if(h.status==='observed-text-estimates'){

@@ -2,6 +2,7 @@
 const {createHash,timingSafeEqual}=require('node:crypto');
 const {RATE_DATE}=require('./realtime-cost');
 const {createGovernedVoiceTurn}=require('./governed-voice-turn');
+const {keysAt}=require('./ai-spend-guard');
 const choices=Object.freeze({reference:'gpt-realtime-1.5',candidate:'gpt-realtime-2.1-mini'});
 const token=/^[A-Za-z0-9_-]{32,128}$/;
 const hash=x=>createHash('sha256').update(x).digest();
@@ -56,6 +57,20 @@ function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGo
     await store.transact(tx=>tx.pauseForOverrun('owner-pause'));
     return {ok:true,paused:true,scope:'isolated-voice-benchmark'};
   }
-  return {authorized,sample,pause};
+  async function budget(){
+    const at=now(),keys=keysAt('owner-voice-benchmark',at).filter(b=>b.cap==='globalDaily'||b.cap==='globalMonthly');
+    return store.transact(async tx=>{
+      const limits={};
+      for(const b of keys){
+        const v=await tx.getBucket(b.key);
+        const held=v?.held??0,observed=v?.spent??0,committed=held+observed;
+        limits[b.cap==='globalDaily'?'daily':'monthly']={capMicros:cap,heldMicros:held,observedMicros:observed,
+          approaching:committed>=Math.ceil(cap*.8),atLimit:committed>=cap};
+      }
+      return {scope:'isolated-voice-benchmark',paused:pauseRequested||await tx.isPaused('owner-voice-benchmark'),
+        active:!!active,limits};
+    });
+  }
+  return {authorized,sample,pause,budget};
 }
 module.exports={createGovernedVoiceStaging};

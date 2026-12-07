@@ -11,7 +11,7 @@ function parseDay(value){
   const t=Date.parse(value+'T00:00:00.000Z');
   return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===value?t:NaN;
 }
-function createOwnerVoiceReport({store,ownerToken,appPasscode,readHttpCosts,now=Date.now}={}){
+function createOwnerVoiceReport({store,ownerToken,appPasscode,readHttpCosts,readBenchmarkBudget,now=Date.now}={}){
   if(!store||typeof store.snapshot!=='function'||typeof ownerToken!=='string'||!token.test(ownerToken)||ownerToken===appPasscode)return null;
   const expected=digest(ownerToken);
   function authorized(header){
@@ -47,7 +47,12 @@ function createOwnerVoiceReport({store,ownerToken,appPasscode,readHttpCosts,now=
         httpUsage={status:'observed-text-estimates',basis:h.basis,total:h.total,groups:h.groups};
       }catch{httpUsage={status:'unavailable'};}
     }
-    return {ok:true,from,through,rateDate:RATE_DATE,httpUsage,receiptCoverage:{...sessions,
+    let benchmarkBudget=null;
+    if(typeof readBenchmarkBudget==='function'){
+      try{benchmarkBudget=await readBenchmarkBudget();}
+      catch{benchmarkBudget={scope:'isolated-voice-benchmark',unavailable:true};}
+    }
+    return {ok:true,from,through,rateDate:RATE_DATE,httpUsage,benchmarkBudget,receiptCoverage:{...sessions,
       sessionsWithoutReceipts,truncated:snapshot.truncated,invoiceVerified:false},
       providerOnly:true,budgetEnforced:false,
       basis:results.basis,total:{...results.total,complete:false},dimensions:results.dimensions};
