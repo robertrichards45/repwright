@@ -10,6 +10,14 @@ async def main():
         page=await ctx.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
         await page.goto(BASE+"/#fitnesstests");await page.evaluate("()=>navigator.serviceWorker.ready");await page.reload();await ctx.set_offline(True);await page.reload()
         g=page.get_by_role("region",name="Fitness test preparation")
+        source_list=g.locator('details[aria-label="Official fitness test references"]')
+        await source_list.locator("summary").click()
+        await expect(source_list).to_contain_text("does not import their scoring tables")
+        await expect(source_list.get_by_role("link")).to_have_count(9)
+        await expect(source_list.get_by_role("link",name="Army Fitness Test",exact=True)).to_have_attribute("href","https://www.army.mil/aft/")
+        for item in await source_list.get_by_role("link").all():
+            assert await item.get_attribute("rel")=="noopener noreferrer"
+        assert await page.evaluate("()=>RWDB.get('kv','fitnessTests')") is None
         await g.get_by_role("button",name="Create custom test").click()
         await g.locator("#ftName").fill("Custom fitness example")
         async def event(i,label,protocol,unit,direction,minimum):
