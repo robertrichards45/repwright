@@ -133,3 +133,15 @@ test('listed supporting documents are separate fixed references, not arbitrary U
  await assert.rejects(lookup('army-url-override'),/Unknown discovery source/);
  assert.equal(followed.length,1);
 });
+
+
+test('direct Marine Corps orders are discoverable but distinct from live check identities and automatic scoring',()=>{
+  const dirs=require('../public/fitness-source-directory');
+  assert.deepEqual(dirs.searchEntries('6100 13A').map(r=>r.id),['usmc']);
+  assert.equal(dirs.marineDocs.length,3);
+  for(const doc of dirs.marineDocs){
+    const url=new URL(doc.url);assert.equal(url.protocol,'https:');assert.match(url.hostname,/(^|\.)marines\.mil$/);
+    assert.ok(!Object.values(dirs.referenceAnchors).includes(doc.url));
+  }
+  assert.ok(dirs.marineGeneralPracticeDraft('pull','2026-12-07').events.every(e=>e.minimum===''));
+});

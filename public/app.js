@@ -5015,6 +5015,15 @@ VIEWS.coach = () => {
     <div class="fp-row"><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
   </section>
   ${CHAT.length ? "" : `<div class="fp-section-hd"><h3>Quick coaching</h3></div><div class="fp-quick">${quick.map(([i, t, q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b><span>${esc(q)}</span></button>`).join("")}</div>`}
+  <details class="fp-card stack" aria-label="On-device Coach shortcuts">
+    <summary>Coach shortcuts that work offline</summary>
+    <p class="small mute">These answers come from this device. They don’t need an AI call or change your records.</p>
+    <div class="row wrap">
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="Which workouts did I log today?">Today’s workout log</button>
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="What was my last logged workout?">Last logged workout</button>
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="Workout reminder status">Workout reminders</button>
+    </div>
+  </details>
   <div class="fp-section-hd"><h3>Plan with ${cname}</h3></div>
   <div class="fp-chips"><a href="#build">Build a program with Coach</a><a href="#build/manual">Build my own</a><a href="#review">Weekly review</a></div>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}</div>`).join("")}</div>

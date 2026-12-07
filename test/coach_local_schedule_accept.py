@@ -42,6 +42,12 @@ async def main():
             await ctx.set_offline(on)
             await page.wait_for_timeout(350)
         await offline(True)
+        shortcuts=page.get_by_label("On-device Coach shortcuts",exact=True)
+        await shortcuts.get_by_text("Coach shortcuts that work offline",exact=True).click()
+        await shortcuts.get_by_role("button",name="Today’s workout log",exact=True).click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("You haven’t logged a workout today on this device.")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("On-device answer")
+        assert sent==[]
         await ask("What's today's workout?", "There isn’t an active program on this device")
         await ask("How many workouts did I log today?", "0 workouts logged today")
         await ask("What workouts did I log today?", "You haven’t logged a workout today on this device.")
