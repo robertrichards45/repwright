@@ -4,7 +4,7 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, deviceRoutineReadback = false, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -240,7 +240,7 @@ window.RWLiveCoach = (() => {
         if (current.feedbackKey || local) {
           status.textContent = local?.text || "Check for a new feedback prompt.";
           locallyMuted ||= !!local?.muted;
-          if (spoken && !local?.muted) await speak(status.textContent,selection(),!!current.feedbackKey);
+          if (spoken && !local?.muted) await speak(status.textContent,selection(),!!current.feedbackKey || deviceRoutineReadback);
           return;
         }
         if (!speechTurn) {
