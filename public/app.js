@@ -169,6 +169,11 @@ async function load() {
     if (st) await RWDB.putStatePreservingBody({...(await RWDB.get("kv", "state")), volumeBasisVersion:1});
   }
 }
+function redrawAfterConnectionChange(){
+  // This view has its own editable drafts and explicit offline checks, so don't remount it mid-task.
+  if(route()==="fitnesstests"&&$("#fitnessTestHost > section"))return;
+  render();
+}
 async function checkServer() {
   try {
     const r = await fetch("/api/health", {cache:"no-store"});
@@ -184,11 +189,11 @@ async function checkServer() {
     }
   }
   catch { SERVER = {ai:false, checked:true, online:false}; }
-  render();
+  redrawAfterConnectionChange();
   resumeWorkoutReviews();
 }
 window.addEventListener("online", () => { SERVER.online = true; checkServer(); });
-window.addEventListener("offline", () => { SERVER.online = false; render(); });
+window.addEventListener("offline", () => { SERVER.online = false; redrawAfterConnectionChange(); });
 
 /* ================= native iPhone shell bridge (no-ops in a browser) ================= */
 const NATIVE = () => !!window.ReactNativeWebView;
