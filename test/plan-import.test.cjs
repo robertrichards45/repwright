@@ -33,3 +33,12 @@ test('bad and ambiguous rows fail closed so no unknown facts are silently accept
   ['x'.repeat(P.maxBytes+1),/64 KB/]
  ])assert.throws(()=>parse(t),pattern);
 });
+
+test('downloaded blank template and sample files use the importer’s supported columns',()=>{
+ const blank=P.template('csv');
+ assert.deepEqual(blank.trim().split(','),P.header);
+ assert.doesNotMatch(blank,/bench|workout history|lb/i);
+ assert.equal(parse(P.template('csv',true)).rowCount,2);
+ assert.equal(parse(P.template('tsv',true)).rowCount,2);
+ assert.throws(()=>P.template('xlsx'),/CSV or TSV/);
+});

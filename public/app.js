@@ -621,6 +621,9 @@ function render() {
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
   $("#netDot").hidden = SERVER.online;
+  // This editor has no live server content. A status refresh must not discard a reviewed import
+  // or detach the file input while a local file is being read.
+  if(r==="planimport"&&lastRoute==="planimport"&&$("#pastedPlanText")){fpHeaderWatch();return;}
   const v = VIEWS[r] || VIEWS.today;
   const bodyDraft = r === "body" && lastRoute === "body" && !bodyClearDraftOnRender ? RWBody.captureDraft(document) : null;
   const composer = r === "coach" && lastRoute === "coach" ? $("#coachIn") : null;
@@ -848,6 +851,7 @@ VIEWS.planimport=()=>`<section class="card stack" aria-label="Import training pl
   <label class="f">Plan name<input id="pastedPlanName" maxlength="80" value="${esc(pastedPlanInput.name)}" autocomplete="off"></label>
   <label class="f">Plan CSV or spreadsheet rows<textarea id="pastedPlanText" rows="9" maxlength="64000" spellcheck="false">${esc(pastedPlanInput.text)}</textarea></label>
   <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose CSV or TSV</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,text/csv,text/tab-separated-values" hidden><button class="btn" id="pastedPlanExample">Load example</button><button class="btn pri" id="pastedPlanReview">Review pasted plan</button></div>
+  <div class="row wrap"><button class="btn" id="pastedPlanTemplate">Download CSV template</button><span class="small mute">Includes only the column headings. Use Load example to see two sample rows.</span></div>
   <p class="small mute">Use exact Exercise Library names for supported strength or timed cardio moves. Loads and units stay as written, for reference only. Load and Notes can be blank.</p>
   <p class="small" id="pastedPlanStatus" role="status"></p><div class="stack" id="pastedPlanPreview"></div><a class="btn" href="#plan">Back to saved plans</a></section>`;
 function pastedPlanExercise(input){
@@ -864,6 +868,7 @@ VIEWS.planimport.after=()=>{
   const file=$("#pastedPlanFile");
   let fileRead=0;
   $("#pastedPlanChoose").onclick=()=>file.click();
+  $("#pastedPlanTemplate").onclick=()=>download("beyondrep-training-plan-template.csv",RWPlanImport.template("csv"),"text/csv;charset=utf-8");
   name.oninput=text.oninput=()=>{fileRead++;invalidate();};
   file.onchange=async()=>{
     const f=file.files[0];file.value="";

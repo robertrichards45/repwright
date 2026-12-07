@@ -91,7 +91,17 @@
     if(typeof hash!=='string'||!/^[0-9a-f]{64}$/.test(hash))fail(0,'Couldn’t verify the imported draft.');
     return 'pasted-plan-'+hash;
   }
-  const example=header.join('\t')+'\n1-2\tMonday\tStrength\tBarbell bench press\t3\t8-10\t90\t75 lb\tKeep two reps in reserve\n1-2\tWednesday\tCardio\tIncline treadmill walk\t1\t20 min\t0\t\tEasy pace';
-  const api={header,parse,identity,example,maxBytes};
+  const exampleRows=[
+    ['1-2','Monday','Strength','Barbell bench press','3','8-10','90','75 lb','Keep two reps in reserve'],
+    ['1-2','Wednesday','Cardio','Incline treadmill walk','1','20 min','0','','Easy pace'],
+  ];
+  function template(format,includeExamples=false){
+    const separator=format==='csv'?',':format==='tsv'?'\t':null;
+    if(!separator)throw Error('Choose CSV or TSV.');
+    const safe=value=>value.includes(separator)||value.includes('"')?'"'+value.replaceAll('"','""')+'"':value;
+    return [header,...(includeExamples===true?exampleRows:[])].map(row=>row.map(safe).join(separator)).join('\n')+'\n';
+  }
+  const example=template('tsv',true);
+  const api={header,parse,identity,template,example,maxBytes};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWPlanImport=api;
 })(typeof window==='undefined'?globalThis:window);

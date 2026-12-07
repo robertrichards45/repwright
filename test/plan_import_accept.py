@@ -29,6 +29,13 @@ async def main():
         raw=q.get_by_label("Plan CSV or spreadsheet rows")
         await q.get_by_role("button",name="Load example").click()
         example=await raw.input_value()
+        async with q.expect_download() as downloaded:
+            await q.get_by_role("button",name="Download CSV template").click()
+        template=await downloaded.value
+        assert template.suggested_filename=="beyondrep-training-plan-template.csv"
+        template_bytes=(await template.path()).read_bytes()
+        assert template_bytes==b"weeks,day,workout,exercise,sets,reps or time,rest seconds,load,notes\n"
+        await expect(raw).to_have_value(example)
         await raw.fill("Date,Workout Name,Exercise Name\n2026-12-01,Lifting,Bench")
         await q.get_by_role("button",name="Review pasted plan").click()
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("History exports do not belong here")
@@ -45,6 +52,9 @@ async def main():
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("75 lb")
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("<b>literal note</b>")
         await expect(q.locator("#pastedPlanPreview b")).to_have_count(0)
+        await q.evaluate("()=>window.dispatchEvent(new Event('offline'))")
+        await expect(q.get_by_role("heading",name="Review the prescribed plan")).to_be_visible()
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("75 lb")
         previous=await q.evaluate("()=>RWDB.all('programs')")
         assert len(previous)==1 and previous[0][0]=="retained-existing-plan"
         await q.get_by_label("Plan name").fill("Imported prescription")
