@@ -107,3 +107,18 @@ test('optional authored targets are bounded and never become performed phase dat
  assert.equal(P.scheduledTargets({phaseTargets:{version:2,warmup:7}}),null);
  assert.doesNotMatch(P.render({...w,prePost:null,readiness:{level:'urgent'}},'full'),/Start warm-up timer/);
 });
+
+
+test('legacy warm-up notes appear inside preparations as escaped reference, not another timer or activity',()=>{
+  const note='<b>Rehearse with an empty bar</b>', targets={version:1,warmup:7,cooldown:4};
+  const day={name:'Strength',items:[{kind:'warmup',note},{kind:'strength'}],phaseTargets:targets};
+  for(const markup of [P.renderPlannedDay(day),P.render({...workout(),warmupNote:note,phaseTargets:targets},'upper')]){
+    assert.match(markup,/aria-label="Plan warm-up note"/);
+    assert.match(markup,/&lt;b&gt;Rehearse with an empty bar&lt;\/b&gt;/);
+    assert.doesNotMatch(markup,/<b>Rehearse with an empty bar<\/b>/);
+    assert.match(markup,/Optional planned target: 7 min/);
+    assert.doesNotMatch(markup,/· 10 min|reported performed/);
+    assert.match(markup,/does not set a timer or record activity/);
+  }
+  assert.doesNotMatch(P.render({...workout(),warmupNote:note,readiness:{level:'urgent'}},'upper'),/Plan warm-up note/);
+});

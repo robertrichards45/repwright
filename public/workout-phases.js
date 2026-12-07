@@ -190,6 +190,9 @@
       return [labels[p]+': '+goal+outcome];
     });
   }
+  function warmupNote(text){
+    return typeof text==="string"&&text.trim()? `<details class="stack" aria-label="Plan warm-up note"><summary>Plan warm-up note</summary><p class="small">${esc(text)}</p><p class="small mute">This note is for reference. It does not set a timer or record activity.</p></details>` : '';
+  }
   function renderPlannedDay(day,limits=[],category='general'){
     if(!Array.isArray(day?.items))return '';
     const exercises=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest').map(({kind})=>({kind}));
@@ -197,12 +200,12 @@
     const state={exercises};
     return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
       <p class="small mute">For ${esc(day.name||'your next workout')}. These are optional suggestions, not logged activity or part of the workout estimate.</p>
-      ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
+      ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${phase==="warmup"&&!info.warning?warmupNote(day.items.find(item=>item?.kind==="warmup")?.note):""}${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
       <p class="small mute">In Train you can use the timers, log what you actually did, or skip either phase.</p></details>`;
   }
   function render(workout,category,limits=[]){
     const r=records(workout),warning=safety(workout),active=workout.interval||workout.outdoorRun,t=timerView(workout),planned=scheduledTargets(workout);
-    return `<section class="card stack" aria-label="Workout preparation and recovery"><h3>Warm-up &amp; cool-down</h3><p class="small mute">Optional, separate from working sets and progression. Log only what you actually do.</p>${warning?`<p role="alert">${esc(warning)}</p>`:''}${phases.map(p=>{
+    return `<section class="card stack" aria-label="Workout preparation and recovery"><h3>Warm-up &amp; cool-down</h3><p class="small mute">Optional, separate from working sets and progression. Log only what you actually do.</p>${warning?`<p role="alert">${esc(warning)}</p>`:warmupNote(workout.warmupNote)}${phases.map(p=>{
       const row=r[p],suggestion=plan(p,category,workout,limits),allowed=canChange(workout,p);
       if(t?.phase===p&&(!allowed||warning||row))return `<div class="stack"><b>${labels[p]}</b><p class="small mute">This phase timer is no longer eligible. Discard it; no activity was automatically logged.</p><button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="discard">Discard timer</button></div>`;
       if(row)return `<div class="stack"><b>${labels[p]}</b><span>${esc(summary({prePost:{version:1,[p]:row}})[0])}</span>${allowed?`<button class="btn sm" data-act="phaseUndo" data-phase="${p}">Undo ${labels[p].toLowerCase()} record</button>`:''}</div>`;

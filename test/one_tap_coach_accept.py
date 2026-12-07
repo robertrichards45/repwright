@@ -84,7 +84,7 @@ async def main():
           Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>({
             getTracks:()=>[track], getAudioTracks:()=>[track]})});
           window.RTCPeerConnection=class{
-            createDataChannel(){return this.events={send(){},close(){}};}
+            createDataChannel(){return window.fixtureVoiceEvents=this.events={send(){},close(){}};}
             addTrack(){}
             createOffer(){return {sdp:'fixture-offer'};}
             setLocalDescription(offer){this.localDescription=offer;}
@@ -125,6 +125,30 @@ async def main():
         assert await caller.evaluate("async()=> (await RWDB.all('sessions')).length")==8
         await caller.get_by_role("button",name="End conversation").click()
         assert await caller.evaluate("trackStopped") is True
+        # Check the existing absolute 12-minute cutoff under activity without real voice traffic.
+        await caller.clock.install()
+        await caller.get_by_role("button",name="Start live voice").click()
+        await expect(caller.locator("#liveCoachStatus")).to_have_text("Connected. Ask your coach a question.")
+        limit=caller.locator("#liveCoachLimitNotice")
+        await expect(limit).to_be_hidden()
+        async def activity():
+            await caller.evaluate("()=>fixtureVoiceEvents.onmessage({data: JSON.stringify({type:'input_audio_buffer.speech_started'})})")
+        for _ in range(14):
+            await caller.clock.fast_forward(45_000)
+            await activity()
+        await caller.clock.fast_forward(29_000)
+        await expect(limit).to_be_hidden()
+        await caller.clock.fast_forward(1000)
+        await expect(limit).to_contain_text("call limit in about a minute")
+        await expect(caller.get_by_role("button",name="End conversation")).to_be_visible()
+        await activity()
+        await caller.clock.fast_forward(59_000)
+        await activity()
+        await expect(limit).to_be_visible()
+        await caller.clock.fast_forward(1000)
+        await expect(caller.locator("#liveCoachStatus")).to_contain_text("reached its conversation limit")
+        await expect(limit).to_be_hidden()
+        assert len(handshake)==2 and len(typed_context)==1
         assert not errors, errors
         await b.close()
     print("PASS Chromium: first-use voice disclosure, one-tap return, opt-out, permission denial and text fallback; text and Live voice send at most five recent workouts without deleting history")
