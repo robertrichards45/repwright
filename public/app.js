@@ -2550,7 +2550,8 @@ function workoutReviewContent(session) {
   const review = session.coachReview;
   if (review?.status === "ready") return `<p>${esc(review.summary)}</p>
     ${Array.isArray(review.highlights) && review.highlights.length ? `<ul>${review.highlights.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
-    ${Array.isArray(review.nextTime) && review.nextTime.length ? `<h4>Next workout</h4><ul>${review.nextTime.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}`;
+    ${Array.isArray(review.nextTime) && review.nextTime.length ? `<h4>Next workout</h4><ul>${review.nextTime.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
+    <p class="small mute" style="margin:0">Written by AI from this workout’s log. It can be wrong and isn’t medical advice.</p>`;
   const recap = workoutLogRecap(session);
   if (reviewsInFlight.has(session.id)) return recap + `<p class="mute" role="status">Coach is preparing more feedback…</p>`;
   if (!S.settings.aiConsent || (SERVER.provider && !hasAiConsent(SERVER.provider)) || (SERVER.passcode && !S.settings.aiPass)) {
@@ -4453,6 +4454,7 @@ VIEWS.coach = () => {
       <div class="grow"><span class="fp-kicker">YOUR TRAINER <span class="tag">Beta</span></span><h1>${cname}</h1><span class="fp-sub">${style}${inten ? ` · ${inten} intensity` : ""}</span></div>
       ${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
     <div class="fp-pills"><span class="fp-pill ${muted ? "" : "ok"}">${ic("mic",14)} ${muted ? "Microphone muted" : "Mic on only while you talk"}</span><span class="fp-pill">${ic("spark",14)} Learns your plan and history</span></div>
+    <p class="small mute" style="margin:0">${cname} is an AI coach. Replies can be wrong and aren’t medical advice; workout commands run on this phone.</p>
     <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
     <div class="fp-row"><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
   </section>
@@ -4503,6 +4505,62 @@ function reviewCoachPlanMove(move){
     closeSheet();go("edit/"+key);
   };
 }
+function reviewCoachPhaseTarget(request){
+  const engine=window.RWWorkoutPhases,p=prog();
+  if(request.invalid)return toast("Enter a whole number from 1 to 15 minutes. Nothing changed.");
+  if(!engine||!p)return toast("Activate a saved program before editing a phase target.");
+  const week=curWeek(p),block=blockFor(p,week),day=dayFor(p,week,request.weekday);
+  if(!day)return toast("That weekday has no workout in the current phase. Nothing changed.");
+  const baseline=engine.scheduledTargets(day)||{},before=baseline[request.phase]??null;
+  if(before===request.minutes)return toast("That saved target is already set. Nothing changed.");
+  const phase=request.phase==="warmup"?"Warm-up":"Cool-down",expected=JSON.stringify(p);
+  const dialog=sheet(`<h3>Review a phase target change</h3>
+    <p><b>${esc(day.name)}</b> · ${esc(DOWL[request.weekday])} · ${esc(block.name)}.</p>
+    <p>${phase}: ${before===null?"no target":before+" min"} → ${request.minutes===null?"no target":request.minutes+" min"}.</p>
+    <p class="small mute">This prepares an optional timer target for this plan day only. It won’t start or log a phase, or change an active workout. Nothing changes until you save the edit.</p>
+    <div class="row"><button type="button" class="btn pri" id="coachPhaseTargetEdit">Review in Plan editor</button><button class="btn" data-act="close">Cancel</button></div>`);
+  $("#coachPhaseTargetEdit",dialog).onclick=()=>{
+    if(!dialog.isConnected||route()!=="coach"||prog()!==p||JSON.stringify(p)!==expected)
+      return toast("Your saved plan changed. Ask again before opening an edit.");
+    const key=`${week}:${request.weekday}`;
+    editBuf={key,programId:p.id,expectedProgram:expected,day:JSON.parse(JSON.stringify(day)),
+      phaseTargetValues:{...baseline,[request.phase]:request.minutes===null?"":String(request.minutes)}};
+    closeSheet();go("edit/"+key);
+  };
+}
+function reviewCoachSetReduction(request){
+  const program=prog();
+  if(request.invalid)return toast("Enter a whole number from 1 to 6 sets. Nothing changed.");
+  if(!program)return toast("Activate a saved program before changing its sets.");
+  const week=curWeek(program),block=blockFor(program,week),day=dayFor(program,week,request.weekday);
+  if(!day)return toast("That weekday has no workout in the current phase. Nothing changed.");
+  const keyOf=name=>String(name||"").toLowerCase().replace(/[–—]/g,"-").replace(/\s+/g," ").trim();
+  const query=keyOf(request.exercise);
+  const matches=day.items.map((item,index)=>({item,index,x:exOf(item.exId||item.ex)}))
+    .filter(({item,x})=>[item.ex,x.n].some(n=>keyOf(n)===query));
+  if(matches.length!==1)return toast("Use the exact name of one exercise on that plan day. Nothing changed.");
+  const {item,index,x}=matches[0];
+  const modes=setModesFor(x);
+  if(x.custom||item.kind==="warmup"||item.kind==="cardio"||kindOf(x)!=="strength"||item.group||modes.timed||modes.sides||modes.assisted)
+    return toast("Open the Plan editor to review this exercise and its set format. Nothing changed.");
+  const before=typeof item.sets==="number"?item.sets:/^\d{1,2}$/.test(item.sets)?Number(item.sets):null;
+  if(!Number.isInteger(before)||before<2||request.sets>=before)
+    return toast("Choose fewer sets than are currently planned. Nothing changed.");
+  const expected=JSON.stringify(program);
+  const dialog=sheet(`<h3>Review fewer planned sets</h3>
+    <p><b>${esc(item.ex)}</b> · ${esc(DOWL[request.weekday])} · ${esc(block.name)}.</p>
+    <p>${before} sets → ${request.sets} ${request.sets===1?"set":"sets"}.</p>
+    <p class="small mute">This prepares one exercise edit in the current plan phase. Reps, load, other days, and any active or completed workout stay the same. Nothing changes until you save.</p>
+    <div class="row"><button type="button" class="btn pri" id="coachFewerSetsEdit">Review in Plan editor</button><button class="btn" data-act="close">Cancel</button></div>`);
+  $("#coachFewerSetsEdit",dialog).onclick=()=>{
+    if(!dialog.isConnected||route()!=="coach"||prog()!==program||JSON.stringify(program)!==expected)
+      return toast("Your saved plan changed. Ask again before opening an edit.");
+    const key=`${week}:${request.weekday}`,draft=JSON.parse(JSON.stringify(day));
+    draft.items[index].sets=request.sets;
+    editBuf={key,programId:program.id,expectedProgram:expected,day:draft};
+    closeSheet();go("edit/"+key);
+  };
+}
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
@@ -4512,6 +4570,10 @@ async function ask(q) {
       const days=oneTime.tomorrow?1:(oneTime.weekday-now.getDay()+7)%7||7;
       openMoveToday(ymd(addDays(now,days)));return;
     }
+    const fewer=RWGuided.parseSavedSetReduction?.(q);
+    if(fewer){reviewCoachSetReduction(fewer);return;}
+    const phase=RWGuided.parseSavedPhaseTarget?.(q);
+    if(phase){reviewCoachPhaseTarget(phase);return;}
     const move=RWGuided.parseSavedPlanMove?.(q);
     if(move){reviewCoachPlanMove(move);return;}
     const draft=RWGuided.parseNewPlanIntent?.(q);

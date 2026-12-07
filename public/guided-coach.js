@@ -34,6 +34,31 @@
     const days=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
     return {from:days.indexOf(match[1]),to:days.indexOf(match[2])};
   }
+  function parseSavedPhaseTarget(input) {
+    if(typeof input!=="string"||input.length>230)return null;
+    const text=input.toLowerCase().trim().replace(/[.!?]+$/,"").replace(/[–—]/g,"-")
+      .replace(/^(?:(?:(?:hey|ok|okay) )?coach[,.:]?\s+)?(?:(?:can|could|would) you )?(?:please )?/,"")
+      .replace(/\s+/g," ");
+    const setting=/^set (?:my |the )?(warm-?up|cool-?down)(?: target)? to (\d{1,3}(?:\.\d+)?) minutes? for (sunday|monday|tuesday|wednesday|thursday|friday|saturday) in (?:my|the) saved (?:workout )?(?:plan|program)$/.exec(text);
+    const clearing=/^(?:clear|remove) (?:my |the )?(warm-?up|cool-?down) target for (sunday|monday|tuesday|wednesday|thursday|friday|saturday) in (?:my|the) saved (?:workout )?(?:plan|program)$/.exec(text);
+    if(!setting&&!clearing)return null;
+    const days=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
+    const phase=(setting||clearing)[1].replace("-","");
+    const minutes=setting?Number(setting[2]):null;
+    const invalid=minutes!==null&&(!/^\d{1,2}$/.test(setting[2])||minutes<1||minutes>15);
+    return {weekday:days.indexOf(setting?setting[3]:clearing[2]),phase,minutes,invalid:!!invalid};
+  }
+  function parseSavedSetReduction(input) {
+    if(typeof input!=="string"||input.length>260)return null;
+    const text=input.toLowerCase().trim().replace(/[.!?]+$/,"")
+      .replace(/^(?:(?:(?:hey|ok|okay) )?coach[,.:]?\s+)?(?:(?:can|could|would) you )?(?:please )?/,"")
+      .replace(/\s+/g," ");
+    const m=/^reduce (?:my |the )?(.{1,105}?) to (\d{1,3}(?:\.\d+)?) sets? on (sunday|monday|tuesday|wednesday|thursday|friday|saturday) in (?:my|the) saved (?:workout )?(?:plan|program)$/.exec(text);
+    if(!m)return null;
+    const weekday=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"].indexOf(m[3]);
+    const sets=Number(m[2]),invalid=!/^[1-6]$/.test(m[2]);
+    return {exercise:m[1],weekday,sets,invalid};
+  }
   function parseTodayMove(input) {
     if(typeof input!=="string"||input.length>220)return null;
     const text=input.toLowerCase().trim().replaceAll("’","'").replace(/[.!?]+$/,"");
@@ -257,7 +282,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseTodayMove, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
