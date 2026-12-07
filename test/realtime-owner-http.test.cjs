@@ -122,4 +122,12 @@ test('owner-only isolated HTTP benchmark blocks legacy live voice and persists t
   assert.equal((await call('test-turn',spendToken,{lane:'candidate',text:'A new attempt',attemptId:'00000000-0000-4000-8000-000000000002'})).status,429);
   const health=await(await fetch(url+'/api/health')).json();
   assert.equal(health.liveVoicePaused,true);
+  assert.equal(health.ai,false);
+  assert.equal(health.aiPaused,true);
+  for(const route of ['live-coach','voice','guided-voice','ai']){
+    const rejected=await fetch(url+'/api/'+route,{method:'POST',headers:{'Content-Type':'application/json',
+      'X-RW-Pass':'legacy','X-RW-Provider':'openai'},body:'{"sdp":"fixture"}'});
+    assert.equal(rejected.status,503);
+    assert.match((await rejected.json()).error,/isolated benchmark environment/);
+  }
 });

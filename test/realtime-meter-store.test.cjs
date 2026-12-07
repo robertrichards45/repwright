@@ -89,6 +89,7 @@ test('configured observation rejects public, symlink and insecure storage rules;
   assert.equal(configureRealtimeObservation({RW_REALTIME_OBSERVATION:'typo'}).mode,'blocked');
   assert.equal(configureRealtimeObservation({RW_REALTIME_OBSERVATION:'observe',RW_REALTIME_METER_DIRECTORY:dir},
     {provider:{name:'openai',key:'fake'}}).mode,'blocked');
+  assert.equal(configureRealtimeObservation({RW_REALTIME_OBSERVATION:'staging'},{provider:{name:'anthropic'}}).stagingOnly,true);
 });
 
 test('older metering stores retain receipts and isolate future benchmark attribution',opts,async t=>{

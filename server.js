@@ -165,7 +165,7 @@ http.createServer(async (req, res) => {
       return send(res, 200, publicResearch(await trainingResearch(goal)));
     }
     if (p === "/api/health") return send(res, 200, {
-      ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused), aiPaused:requestGate.paused, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
+      ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused && !VOICE_OBSERVATION.stagingOnly), aiPaused:requestGate.paused || VOICE_OBSERVATION.stagingOnly===true, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
       provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady,
       liveVoicePaused:VOICE_OBSERVATION.mode==="blocked", guidedCueLookup:audioCacheReady,
       limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null}
@@ -237,6 +237,7 @@ http.createServer(async (req, res) => {
       } catch { return send(res, 502, {error:"The food database is unavailable. Enter the label values manually."}); }
     }
     if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice"].includes(p) && req.method === "POST") {
+      if(VOICE_OBSERVATION.stagingOnly)return send(res,503,{error:"Regular AI is unavailable in the isolated benchmark environment."},undefined,{"Cache-Control":"no-store"});
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
       if (!PROVIDER || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
