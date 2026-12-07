@@ -66,9 +66,25 @@ async def main():
         assert sets[0]["done"] and (sets[0]["r"],sets[0]["w"],sets[0]["u"])==("8","135","lb")
         assert not any(z["done"] for z in sets[1:])
         assert valid[0]["workoutNote"]=="Edited from a different view"
-        assert valid[1]==original[1] and paid==[] and errors==[]
+        assert valid[1]==original[1]
+        await page.goto(BASE+"/#train")
+        origin=page.get_by_role("button",name="Barbell bench press",exact=True)
+        await origin.click()
+        guide=page.get_by_role("dialog",name="Barbell bench press")
+        await expect(guide).to_contain_text("doesn’t change your workout or timer")
+        await expect(guide.get_by_role("button",name="Add to workout")).to_have_count(0)
+        await guide.get_by_role("button",name="☆ Favorite",exact=True).click()
+        await expect(guide.get_by_role("button",name="★ Favorited",exact=True)).to_be_visible()
+        await expect(guide.get_by_role("button",name="Add to workout")).to_have_count(0)
+        alternate=guide.locator('[data-act="exDetail"]').first
+        if await alternate.count():
+            await alternate.click()
+        await page.get_by_role("button",name="Back to workout").click()
+        await expect(origin).to_be_focused()
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==valid
+        assert paid==[] and errors==[]
         await browser.close()
-    print("PASS Chromium: typed local strength entry requires a review, ignores stale edits, and writes one set offline without AI.")
+    print("PASS Chromium: typed local strength entry requires a review, ignores stale edits, writes one set offline, and restores workout focus after written guides without AI.")
 
 if __name__=="__main__":
     asyncio.run(main())
