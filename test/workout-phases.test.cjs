@@ -47,3 +47,18 @@ test('ramp does not invent dumbbell machine or ambiguous equipment loads or repl
  assert.equal(P.barbellRamp(rampEx(225),'bb',0,[45]).reason,'equipment');
  assert.deepEqual(P.barbellRamp(rampEx(225),'bb',45,[]).sets,[{w:45,u:'lb',r:8}]);
 });
+
+test('Coach phase operations share timer ordering and still require actual completed minutes',()=>{
+ const w=workout();
+ assert.match(P.coachStatus(w,'warmup','guide','upper'),/comfortably light load/);
+ assert.match(P.coachStatus(w,'cooldown','status','upper'),/after working sets/);
+ const start=P.changeFields(w,{phase:'warmup',action:'timer',mode:'start',minutes:5},1000);
+ assert.equal(start.phaseTimer.target,300);
+ w.phaseTimer=start.phaseTimer;
+ assert.throws(()=>P.changeFields(w,{phase:'warmup',action:'performed',minutes:4,category:'upper'},3000),/Review elapsed/);
+ assert.match(P.coachStatus(w,'warmup','status','upper',[],61000),/240 seconds/);
+ w.phaseTimer=P.changeFields(w,{phase:'warmup',action:'timer',mode:'review'},61000).phaseTimer;
+ const done=P.changeFields(w,{phase:'warmup',action:'performed',minutes:2,category:'upper'},62000);
+ assert.equal(done.prePost.warmup.minutes,2);assert.equal(done.phaseTimer,null);
+ assert.equal(P.records(w).warmup,undefined);
+});

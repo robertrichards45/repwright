@@ -866,33 +866,38 @@ async function startBlank(from) {
 }
 function setLabelSeq(e) { let n = 0; return e.sets.map(z => { if (z.t === "w") return "W"; if (z.t === "d") return "D"; if (z.side !== "R") n++; return z.side ? `${z.t === "a" ? "A" : ""}${n}${z.side}` : z.t === "a" ? "A" : String(n); }); }
 let workoutPhaseWrite = false;
-async function changeWorkoutPhase(phase,action,mode) {
-  const workout=ACTIVE;
-  if(!workout||workoutPhaseWrite||guidedWrite||finishingWorkout)return toast("Finish the current save first.");
-  if(!window.RWWorkoutPhases)return;
-  if(restEnd>Date.now()&&!(action==="timer"&&mode==="discard"))return toast("Finish the current rest timer first.");
-  const expected=JSON.stringify(workout),next=JSON.parse(expected);
-  try{
-    const timer=RWWorkoutPhases.timer(workout);
-    if(action==="timer"){
-      const value=RWWorkoutPhases.timerChange(workout,{phase,action:mode,minutes:$("#phaseTarget_"+phase)?.value});
-      if(value)next.phaseTimer=value;else delete next.phaseTimer;
-    }else{
-      if(timer&&timer.phase!==phase)throw Error("Resolve the other phase timer first.");
-      if(timer&&action==="performed"&&timer.status!=="review")throw Error("Review elapsed time before logging it.");
-      next.prePost=RWWorkoutPhases.change(workout,{phase,action,category:sessionCategory(workout)||"general",minutes:$("#phaseMinutes_"+phase)?.value});
-      if(timer)delete next.phaseTimer;
-    }
-  }catch(error){return toast(error.message);}
+const phaseCategory=workout=>sessionCategory(workout)||"general";
+function prepareWorkoutPhase(workout,phase,action,mode,minutes){
+  if(!workout||!window.RWWorkoutPhases||workoutPhaseWrite||guidedWrite||finishingWorkout)throw Error("Finish the current save first.");
+  if(restEnd>Date.now()&&!(action==="timer"&&mode==="discard"))throw Error("Finish the current rest timer first.");
+  return RWWorkoutPhases.changeFields(workout,{phase,action,mode,minutes,category:phaseCategory(workout)});
+}
+async function saveWorkoutPhase(phase,action,mode,minutes,target){
+  const workout=ACTIVE,expected=JSON.stringify(workout);
+  if(target!=null&&target!==expected)return {ok:false,reason:"changed",message:"The workout changed. Ask again before making that change."};
+  let fields;
+  try{fields=prepareWorkoutPhase(workout,phase,action,mode,minutes);}
+  catch(error){return {ok:false,reason:"invalid",message:error.message};}
+  const next=JSON.parse(expected);
+  if(fields.prePost)next.prePost=fields.prePost;
+  if(fields.phaseTimer)next.phaseTimer=fields.phaseTimer;else delete next.phaseTimer;
   workoutPhaseWrite=true;
   try{
-    if(!await RWDB.compareAndPutActive(expected,next))return toast("Workout changed in another tab. Reopen it before recording this phase.");
-    if(ACTIVE!==workout||JSON.stringify(workout)!==expected)return toast("Workout changed. Reopen it to review the saved phase.");
-    if(next.prePost)workout.prePost=next.prePost;
-    if(next.phaseTimer)workout.phaseTimer=next.phaseTimer;else delete workout.phaseTimer;
+    if(!await RWDB.compareAndPutActive(expected,next))return {ok:false,reason:"changed",message:"Workout changed in another tab. Reopen it before recording this phase."};
+    if(ACTIVE!==workout||JSON.stringify(workout)!==expected)return {ok:false,reason:"changed",message:"Workout changed. Reopen it to review the saved phase."};
+    if(fields.prePost)workout.prePost=fields.prePost;
+    if(fields.phaseTimer)workout.phaseTimer=fields.phaseTimer;else delete workout.phaseTimer;
     if(route()==="train")render();
-    toast(action==="timer"?(mode==="discard"?"Timer discarded":mode==="review"?"Review actual minutes before saving":"Phase timer updated"):action==="undo"?"Phase record removed":action==="skipped"?"Phase marked skipped":"Phase saved");
-  }catch(error){warnSave(error);}finally{workoutPhaseWrite=false;}
+    const label=phase==="warmup"?"Warm-up":"Cool-down";
+    const message=action==="timer"?({start:`${label} timer started for ${minutes} minutes.`,pause:`${label} timer paused.`,resume:`${label} timer resumed.`,review:"Review elapsed time. Log only the minutes you actually completed.",discard:"Timer discarded. No time was logged."})[mode]:
+      action==="undo"?"Phase record removed":action==="skipped"?`${label} marked skipped.`:`${label} saved: ${minutes} minutes.`;
+    return {ok:true,message};
+  }catch(error){warnSave(error);return {ok:false,reason:"storage",message:"I couldn’t save that phase. Try again."};}finally{workoutPhaseWrite=false;}
+}
+async function changeWorkoutPhase(phase,action,mode){
+  const minutes=$(action==="timer"?"#phaseTarget_"+phase:"#phaseMinutes_"+phase)?.value;
+  const result=await saveWorkoutPhase(phase,action,mode,minutes);
+  toast(result.message);
 }
 VIEWS.train = () => {
   const A = ACTIVE;
@@ -1628,6 +1633,18 @@ function applyGuidedSetEdit(action, exercise, set) {
 async function dispatchGuidedAction(action) {
   const workout = ACTIVE, next = nextOpenSet(), set = next?.e.sets[next.si];
   if (!workout || !action || !Object.hasOwn(action,"type")) return {ok:false, reason:"changed"};
+  if(action.type==="workout_phase_read"&&window.RWWorkoutPhases){
+    return {ok:true,message:RWWorkoutPhases.coachStatus(workout,action.phase,action.mode,phaseCategory(workout),trainingProfile().limits||[])};
+  }
+  if((action.type==="preview_workout_phase"||action.type==="workout_phase")&&window.RWWorkoutPhases){
+    const mode=action.mode, changes=["performed","skipped"].includes(mode)?mode:"timer";
+    if(action.type==="preview_workout_phase"){
+      try{prepareWorkoutPhase(workout,action.phase,changes,mode,action.minutes);return {ok:true};}
+      catch(error){return {ok:false,message:error.message};}
+    }
+    if(typeof action.target!=="string")return {ok:false,reason:"changed"};
+    return saveWorkoutPhase(action.phase,changes,mode,action.minutes,action.target);
+  }
   if (action.type === "get_current_workout") {
     return {ok:true, name:workout.name, exercise:next?.e.name, set:next ? setLabelSeq(next.e)[next.si] : null,
       restSeconds:Math.max(0, Math.ceil((restEnd - Date.now()) / 1000))};
@@ -1664,6 +1681,7 @@ async function dispatchGuidedAction(action) {
     }
     if (action.target !== expected) return {ok:false, reason:"changed"};
     if (action.type === "finish_workout") {
+      if (window.RWWorkoutPhases?.timer(workout)) return {ok:false,message:"Review or discard the warm-up or cool-down timer before finishing."};
       if (finishingWorkout || !workout.exercises.some(exercise => exercise.sets.some(set => recordedSet(exercise,set)))) {
         return {ok:false, reason:"no_history"};
       }
@@ -4425,6 +4443,7 @@ document.addEventListener("click", async e => {
       closeSheet(); const e = makeExercise({exId:b.dataset.ex, sets:3, reps:"", rest:S.settings.restDefault}); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
     case "finishW": {
       if (!A || finishingWorkout) break;
+      if(workoutPhaseWrite||guidedWrite){toast("Finish the current save first.");break;}
       if(window.RWWorkoutPhases?.timer(A)){toast("Review or discard the warm-up/cool-down timer before finishing.");break;}
       if (A.interval) tickIntervals(Date.now());
       if (A.interval) { toast(A.interval.steady ? "Tap Finish cardio to log your time before finishing the workout." : "Stop the interval timer or finish the rounds before finishing the workout."); break; }

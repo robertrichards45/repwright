@@ -120,6 +120,24 @@
     if(action==='review'&&['running','paused'].includes(t.status))return {...base,status:'review',startedAt:null};
     throw Error('Invalid timer action');
   }
+  function changeFields(workout,{phase,action,mode,minutes,category},now=Date.now()){
+    const current=timer(workout);
+    if(action==="timer")return {phaseTimer:timerChange(workout,{phase,action:mode,minutes},now)};
+    if(current&&current.phase!==phase)throw Error("Resolve the other phase timer first.");
+    if(current&&action==="performed"&&current.status!=="review")throw Error("Review elapsed time before logging it.");
+    return {phaseTimer:null,prePost:change(workout,{phase,action,minutes,category},now)};
+  }
+  function coachStatus(workout,phase,mode,category,limits=[],now=Date.now()){
+    if(!validPhase(phase)||!["guide","status"].includes(mode))throw Error("Unknown phase request.");
+    const label=labels[phase], row=records(workout)[phase], t=timerView(workout,now), suggestion=plan(phase,category,workout,limits);
+    if(suggestion.warning)return suggestion.warning;
+    if(row)return label+(row.status==="skipped"?" was skipped.":` was logged at ${row.minutes} minutes.`);
+    if(!canChange(workout,phase))return phase==="warmup"?"Warm-up is available before your working sets.":"Cool-down is available after working sets and after stopping the cardio tracker.";
+    if(mode==="guide")return suggestion.steps.join(" ");
+    if(!t||t.phase!==phase)return `No ${label.toLowerCase()} timer is running.`;
+    if(t.status==="review"||t.left===0)return `${label} timer: review the elapsed time and log only the minutes you actually completed.`;
+    return `${label} timer is ${t.status} with ${t.left} seconds left.`;
+  }
   function timerText(t){if(!t)return '';return Math.floor(t.left/60)+':'+String(t.left%60).padStart(2,'0')+(t.left===0?' · Time reached; review when ready.':t.status==='paused'?' · Paused':t.status==='review'?' · Review':'');}
   function summary(workout){
     const r=records(workout);
@@ -139,6 +157,6 @@
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,barbellRamp,records,canChange,change,summary,render,hasWork,timer,timerView,timerChange,timerText};
+  const api={plan,barbellRamp,changeFields,coachStatus,records,canChange,change,summary,render,hasWork,timer,timerView,timerChange,timerText};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

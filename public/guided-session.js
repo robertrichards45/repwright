@@ -488,7 +488,7 @@ window.RWGuidedSession = (() => {
     }
     function type() {
       if (!enabled()) return;
-      const view = sheet(`<h3>Coach check-in</h3><p class="small mute">Try “I did six at 135 pounds”, “that felt too hard”, or “what’s next?”</p>
+      const view = sheet(`<h3>Coach check-in</h3><p class="small mute">Try “I did six at 135 pounds”, “start warm-up for five minutes”, or “guide me through cool-down”.</p>
         <form id="guideForm" class="stack"><label class="f">Command or question<input id="guideInput" maxlength="160" autocomplete="off"></label><button class="btn pri">Send</button></form>`);
       view.querySelector("#guideForm").onsubmit = event => {
         event.preventDefault();
@@ -572,7 +572,8 @@ window.RWGuidedSession = (() => {
         render();
         const failure = result.reason === "storage" ? "I couldn’t save that. Try the command again."
           : "The workout or timer changed, or that action is unavailable.";
-        if (!result.ok) return say(failure,true);
+        if (!result.ok) return say(result.message || failure,true);
+        if (old.command.type === "workout_phase") return say(result.message,true);
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
         if (old.command.type === "defer_exercise") return say(`Moved ${result.exercise} to the end.${result.next ? ` Next up: ${result.next}.` : ""}`,true);
         if (old.command.type === "undo_last_set") return say(`Unmarked your last set of ${result.exercise}.`,true);
@@ -665,6 +666,23 @@ window.RWGuidedSession = (() => {
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restEnd ? "You’re still resting. " + describe(n) : describe(n),true);
+      if (command.type === "workout_phase_invalid") return reply(command.mode === "start"
+        ? "Choose a phase timer between one and fifteen whole minutes." : "Say how many minutes you actually completed, up to sixty.");
+      if (command.type === "workout_phase_read") {
+        const result = await dispatchAction(command);
+        return reply(result.message || "That phase is unavailable.");
+      }
+      if (command.type === "workout_phase") {
+        const scope=session, target=workoutTarget(ACTIVE);
+        const result=await dispatchAction({...command,type:"preview_workout_phase"});
+        if(!available()||session!==scope||target!==workoutTarget(state().ACTIVE))return;
+        if(!result.ok)return reply(result.message||"That phase is unavailable.");
+        const name=command.phase==="warmup"?"warm-up":"cool-down", m=command.minutes;
+        const prompt=({start:`Start a ${m}-minute ${name} timer?`,pause:`Pause the ${name} timer?`,resume:`Resume the ${name} timer?`,
+          review:`Review elapsed ${name} time? Nothing will be logged yet.`,discard:`Discard the ${name} timer without logging time?`,
+          skipped:`Mark the ${name} skipped?`,performed:`Log ${m} minutes of ${name} as completed?`})[command.mode];
+        return propose({kind:"action",command:{...command,target}},prompt+" Confirm or cancel.");
+      }
       if (command.type === "get_current_workout" || command.type === "get_exercise_history") {
         const result = await dispatchAction(command);
         if (!available()) return;

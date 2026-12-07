@@ -19,6 +19,7 @@ test("literal check-ins recognize a finished set without treating gym chatter as
   assert.equal(RWGuided.parse("What did I lift last time?").type,"get_exercise_history");
   assert.equal(RWGuided.parse("I told him to skip this exercise").type,"question");
   assert.equal(RWGuided.parse("Add another set").type,"add_set");
+  assert.equal(RWGuided.parse("finish workout").type,"finish_workout");
 });
 
 test("workout coach honors the saved voice ahead of the legacy Live Coach choice", () => {
@@ -387,4 +388,15 @@ test("spoken corrections of the last set's weight and reps (RW-P54.03)", () => {
   assert.notEqual(RWGuided.parse("That was 8").type, "update_set_load");
   assert.equal(RWGuided.parse("That was easy").type, "effort");
   assert.equal(RWGuided.parse("That was hard").type, "effort");
+});
+
+test("warm-up and cool-down commands are specific and require actual durations for logs", () => {
+  assert.deepEqual(RWGuided.parse("Hey Coach, start warm-up for five minutes."),{type:"workout_phase",phase:"warmup",mode:"start",minutes:5});
+  assert.deepEqual(RWGuided.parse("pause cooldown timer"),{type:"workout_phase",phase:"cooldown",mode:"pause"});
+  assert.deepEqual(RWGuided.parse("log cool-down as 3.5 minutes"),{type:"workout_phase",phase:"cooldown",mode:"performed",minutes:3.5});
+  assert.deepEqual(RWGuided.parse("guide me through warm up"),{type:"workout_phase_read",phase:"warmup",mode:"guide"});
+  assert.equal(RWGuided.parse("log warm-up").type,"workout_phase_invalid");
+  assert.equal(RWGuided.parse("start warm-up for 40 minutes").type,"workout_phase_invalid");
+  assert.equal(RWGuided.parse("could you start warming up with me").type,"question");
+  assert.equal(RWGuided.parse("I already told her to skip the cool-down").type,"question");
 });
