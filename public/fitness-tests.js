@@ -217,6 +217,25 @@
     }
 
     const intakeLabels={bw:"Bodyweight only",db:"Dumbbells",bb:"Barbell and appropriate setup",bd:"Bands",tm:"Treadmill",run:"Safe running route",pool:"Pool",gym:"Other gym access"};
+    function renderPrepPreview(result){
+      const p=root.RWFitnessIntake.preparationPreview(result);
+      if(!p)return '';
+      const labels={
+        baseline:['Baseline review','Confirm event protocol and equipment. List the events that still lack comparable results.'],
+        'practice-review':['Practice review','Use the confirmed event list to review your routine. Check a later comparable result before changing it.'],
+        'final-review':['Final review','Check official instructions, equipment and logistics. Do not add a new training load here.'],
+        'short-window':['Short time window','Review official instructions and what you have actually logged. Do not squeeze a full training plan into this window.']
+      };
+      const status={'below-minimum':'Below the recorded rule minimum','recorded-minimum-met':'Meets the recorded event minimum',
+        'not-comparable':'No comparable result'};
+      const timing=p.days===null?'No test date yet. Start with the baseline review.':p.days===0?'Test day. No new training timeline is suggested.':`${p.days} day${p.days===1?'':'s'} until the selected date.`;
+      return `<section class="stack" aria-label="Preparation timeline"><h4>Preparation timeline</h4><p>${timing}</p>
+        ${p.phases.map(x=>`<div><b>${labels[x.kind][0]}</b>${x.start?` <span class="small mute">${escape(x.start)} to ${escape(x.end)}</span>`:''}<p class="small">${labels[x.kind][1]}</p></div>`).join('')}
+        <h4>Event priorities</h4><ul class="small">${p.events.map(e=>`<li><b>${escape(e.label)}</b>: ${status[e.status]}${e.status!=='not-comparable'?` (${escape(e.value)} ${escape(units[e.unit]||e.unit)} recorded)`:''}.</li>`).join('')}</ul>
+        ${p.pointsGap>0?`<p class="small">The recorded total is ${escape(p.pointsGap)} point${p.pointsGap===1?'':'s'} below your selected score target. Meeting individual event minimums is not the same as reaching that target.</p>`:''}
+        <p class="small mute">These dates organize your review. They don't prescribe sessions or predict a pass. <a href="https://odphp.health.gov/our-work/nutrition-physical-activity/physical-activity-guidelines/about-physical-activity-guidelines/questions-answers" target="_blank" rel="noopener noreferrer">HHS guidance on gradual activity progression</a></p>
+      </section>`;
+    }
     function renderIntake(){
       if(!root.RWFitnessIntake)return '';
       if(!intakeOpen)return button('openIntake','Review a training setup');
@@ -232,6 +251,7 @@
       }else if(result?.status==='review'){
         const {draft}=result;
         review=`<div id="ftIntakeReview" class="stack"><h4>Training setup for review</h4><p>${draft.daysPerWeek} training days per week, ${draft.minutesPerSession} minutes available per session.</p><p>${draft.analysis.missingEvents.length} test event${draft.analysis.missingEvents.length===1?'':'s'} without a comparable recorded result. Unknowns remain unknown.</p><p class="small mute">No training plan, pass prediction, medical clearance, or official result is generated here.</p>
+          ${renderPrepPreview(result)}
           ${openBuilder&&draft.minutesPerSession>=15?button('handoffIntake','Take setup to program builder'):'<p class="small mute">The program builder needs at least 15 minutes per session.</p>'}</div>`;
       }
       return `<section class="card stack" aria-label="Fitness training setup"><h3>Review a training setup</h3>

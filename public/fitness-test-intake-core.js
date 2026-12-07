@@ -60,6 +60,32 @@ function prepareIntake(snapshot,input={}) {
       eventDate:d.testDate||'',outcome:'Prepare for '+label.trim().slice(0,160),
       adjusted:d.daysPerWeek>6||d.minutesPerSession>120||d.minutesPerSession%5!==0};
   }
-  const api={prepareIntake,builderFields};
+  const DAY_MS=86400000;
+  const plus=(day,n)=>new Date(Date.parse(day)+n*DAY_MS).toISOString().slice(0,10);
+  const stage=(kind,start=null,end=null)=>({kind,start,end});
+  function preparationPreview(review) {
+    if(review?.status!=='review'||!review.draft)return null;
+    const d=review.draft,a=d.analysis;
+    if(!integer(d.age,18,120)||!date(d.asOf)||!Array.isArray(a?.events)||!a.events.length||
+      a.asOf!==d.asOf||a.testDate!==d.testDate||a.fingerprint!==d.fingerprint||
+      (d.testDate!==null&&(!date(d.testDate)||d.testDate<d.asOf)))return null;
+    const days=d.testDate===null?null:(Date.parse(d.testDate)-Date.parse(d.asOf))/DAY_MS;
+    // These are calendar navigation checkpoints, not evidence-based durations or a workout prescription.
+    let phases;
+    if(days===0)phases=[];
+    else if(days===null)phases=[stage('baseline')];
+    else if(days<14)phases=[stage('short-window',d.asOf,plus(d.testDate,-1))];
+    else if(days<42)phases=[stage('baseline',d.asOf,plus(d.asOf,6)),stage('practice-review',plus(d.asOf,7),plus(d.testDate,-1))];
+    else {
+      const endBaseline=plus(d.asOf,13), finalStart=plus(d.testDate,-7);
+      phases=[stage('baseline',d.asOf,endBaseline),stage('practice-review',plus(endBaseline,1),plus(finalStart,-1)),
+        stage('final-review',finalStart,plus(d.testDate,-1))];
+    }
+    const events=a.events.map(e=>({id:e.id,label:e.label,unit:e.unit,value:e.value,
+      status:e.status==='fail'?'below-minimum':e.status==='pass'?'recorded-minimum-met':'not-comparable',
+      minimum:e.minimum,direction:e.direction}));
+    return {days,phases,events,pointsGap:a.pointsGap,predictsPass:false};
+  }
+  const api={prepareIntake,builderFields,preparationPreview};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWFitnessIntake=api;
 })(typeof window==='undefined'?globalThis:window);
