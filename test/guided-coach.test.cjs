@@ -416,3 +416,16 @@ test("guided gym changes require explicit inventory and do not guess unknown mac
   assert.equal(RWGuided.parse("Today I only have twenty minutes").type,"time_budget");
   assert.notEqual(RWGuided.parse("Today I have a headache").type,"workout_equipment_unrecognized");
 });
+
+test("later and lasting workout requests never become current-workout mutations",()=>{
+  for(const [text,scope] of [
+    ["Change my workout tomorrow","future"],["Adjust my plan while traveling","future"],
+    ["Use a bench from now on","program"],["Swap this workout today and next week","clarify"]
+  ]){
+    assert.deepEqual(RWGuided.parse(text),{type:"workout_scope_review",scope});
+    assert.match(RWGuided.workoutScopeNotice(scope),/unchanged|Nothing changed/);
+  }
+  assert.equal(RWGuided.parse("What workout is next week?").type,"question");
+  assert.equal(RWGuided.workoutChangeScope("Today I have dumbbells"),"current");
+  assert.equal(RWGuided.parse("Today I have dumbbells").type,"workout_equipment");
+});

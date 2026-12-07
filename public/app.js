@@ -715,12 +715,12 @@ VIEWS.plan = () => {
     <div class="row"><button class="btn" data-act="saveProgSettings">Save</button><button class="btn" data-act="dupProgram">Duplicate program</button><a class="btn" href="#revisions">Edit history & undo</a></div>
   </div></div>`;
 };
-let editBuf = null;
+let editBuf = null, planEditSaving=false;
 VIEWS.edit = () => {
   const p = prog(); if (!p) return VIEWS.plan();
   const [wk, dow] = routeArg().split(":").map(Number); const b = blockFor(p, wk); const d = b.days.find(x => x.dow === dow);
   if (!d) return `<div class="card empty">That day isn't in the plan.</div>`;
-  if (!editBuf || editBuf.key !== routeArg() || editBuf.programId !== p.id) editBuf = {key:routeArg(), programId:p.id, day:JSON.parse(JSON.stringify(d))};
+  if (!editBuf || editBuf.key !== routeArg() || editBuf.programId !== p.id) editBuf = {key:routeArg(), programId:p.id, expectedProgram:JSON.stringify(p), day:JSON.parse(JSON.stringify(d))};
   const D = editBuf.day;
   return `<div class="stack"><div><span class="tag">${esc(b.name)}</span><h1 style="margin-top:8px">Edit ${esc(d.name)}</h1><p class="small mute">Changes apply to this phase. The original plan and every earlier version stay in Edit history.</p></div>
   <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
@@ -730,6 +730,76 @@ VIEWS.edit = () => {
   <div class="row"><button class="btn" data-act="edAdd">${ic("plus",18)} Add exercise</button><button class="btn" data-premium="saveBlock">Save a workout block</button><button class="btn" data-premium="insertBlock">Insert a workout block</button><button class="btn" data-premium="editBalance">Preview balance</button></div>
   <div class="row sticky-actions"><button class="btn pri" data-act="edSave">Save changes</button><button class="btn" data-act="edDup">Duplicate this day</button><a class="btn ghost" href="#plan" data-act="edCancel">Cancel</a></div></div>`;
 };
+async function persistDayEdit(copy=false) {
+  const p=prog(),edit=editBuf;
+  if(planEditSaving||!edit)return;
+  if(!p||p.id!==edit.programId||JSON.stringify(p)!==edit.expectedProgram)
+    return toast("Your plan changed. Reopen the editor before saving.");
+  const [wk,dow]=edit.key.split(":").map(Number);
+  if(!Number.isInteger(wk)||wk<1||wk>p.weeksTotal||!Number.isInteger(dow)||dow<0||dow>6)
+    return toast("That workout day is no longer available.");
+  const next=JSON.parse(edit.expectedProgram),block=blockFor(next,wk),index=block.days.findIndex(day=>day.dow===dow);
+  if(index<0)return toast("That workout day is no longer available.");
+  const draft=JSON.parse(JSON.stringify(edit.day));
+  if(copy){
+    const free=[0,1,2,3,4,5,6].find(day=>!block.days.some(x=>x.dow===day));
+    if(free==null)return toast("Every day already has a session.");
+    snapshot(next,`duplicate ${draft.name}`);
+    draft.dow=free;draft.name+=" (copy)";block.days.push(draft);
+  }else{
+    const requested=$("#ed_dow")?.value;
+    if(!/^[0-6]$/.test(requested||""))return toast("Choose a valid day of the week.");
+    draft.dow=Number(requested);
+    if(block.days.some((day,i)=>i!==index&&day.dow===draft.dow))return toast("That day already has a workout in this phase. Choose a different day.");
+    draft.name=$("#ed_name")?.value.trim()||draft.name;
+    draft.items.forEach(item=>{
+      if(typeof item.rest==="string")item.rest=+item.rest||0;
+      if(/^\d+$/.test(String(item.sets)))item.sets=+item.sets;
+    });
+    snapshot(next,`edit ${block.name} · ${DOWL[dow]} ${block.days[index].name}`);
+    block.days[index]=draft;
+  }
+  planEditSaving=true;
+  try{
+    if(!await RWDB.compareAndPutProgram(p.id,edit.expectedProgram,next))
+      return toast("Your plan changed in another tab. Reload before saving this edit.");
+    PROGS[p.id]=next;
+    if(editBuf===edit)editBuf=null;
+    toast(copy?`Copied to ${DOWL[draft.dow]}`:"Saved — undo any time in Edit history");
+    if(route()==="edit")go("plan");else render();
+  }catch(error){warnSave(error);}
+  finally{planEditSaving=false;}
+}
+function reviewPlanRestore(index=null) {
+  const p=prog();
+  if(!p||planEditSaving)return;
+  const selected=index===null?{blocks:p.original,label:"Original imported plan"}:
+    Number.isInteger(index)?p.revisions?.[index]:null;
+  if(!Array.isArray(selected?.blocks)||!selected.blocks.length)return toast("That saved version is no longer available.");
+  const expected=JSON.stringify(p),blocks=JSON.parse(JSON.stringify(selected.blocks));
+  const dialog=sheet(`<h3>Restore plan version?</h3><p>${esc(selected.label||"Earlier version")}</p>
+    <p class="small mute">This replaces the saved program phases, not your active or completed workouts. The current version stays in Edit history.</p>
+    <div class="row"><button class="btn pri" id="confirmPlanRestore">Restore this version</button><button class="btn" data-act="close">Cancel</button></div>`);
+  $("#confirmPlanRestore",dialog).onclick=async event=>{
+    if(planEditSaving)return;
+    if(prog()!==p||JSON.stringify(p)!==expected)return toast("Your plan changed. Reopen Edit history to review it.");
+    const next=JSON.parse(expected);
+    snapshot(next,index===null?"restore of the original":"restore of an earlier version");
+    next.blocks=blocks;
+    const button=event.currentTarget;
+    button.disabled=true;planEditSaving=true;
+    try{
+      if(!await RWDB.compareAndPutProgram(p.id,expected,next))
+        return toast("Your plan changed in another tab. Reload before restoring it.");
+      PROGS[p.id]=next;
+      if(editBuf?.programId===p.id)editBuf=null;
+      if(dialog.isConnected)closeSheet();
+      toast(index===null?"Original restored":"Plan version restored");
+      if(route()==="revisions")go("plan");else render();
+    }catch(error){warnSave(error);}
+    finally{planEditSaving=false;if(button.isConnected)button.disabled=false;}
+  };
+}
 VIEWS.revisions = () => {
   const p = prog(); if (!p) return VIEWS.plan();
   return `<div class="stack"><h1>Edit history</h1><p class="mute">Every change saves the previous version. Restoring also saves the current one first, so you can always go back.</p>
@@ -1807,7 +1877,7 @@ async function dispatchGuidedAction(action) {
     if(proposal.rejected.length||proposal.diff.length>4)
       return {ok:false,message:"This needs a longer review. In Train, open Adjust today, then Choose today’s equipment."};
     if(action.type==="preview_workout_equipment")return {ok:true,message:proposal.diff.join(". ")+". This workout only. Confirm or cancel."};
-    return applyEquipmentToday({...proposal,expectedWorkout:action.target},true);
+    return applyWorkoutProposal({...proposal,expectedWorkout:action.target},true);
   }
   if(action.type==="workout_phase_read"&&window.RWWorkoutPhases){
     return {ok:true,message:RWWorkoutPhases.coachStatus(workout,action.phase,action.mode,phaseCategory(workout),trainingProfile().limits||[])};
@@ -4499,21 +4569,21 @@ function swapForToday(workout,exercise) {
 }
 function showProposal(P) {
   if (!P.diff.length) { sheet(`<h3>${esc(P.title)}</h3><p>${P.overLimit ? esc(P.explain) : "No changes needed — today’s session already fits."}</p><button class="btn pri" data-act="close">OK</button>`); return; }
-  window.__rwProposal = {...P,workout:ACTIVE.id,snapshot:JSON.stringify(ACTIVE.exercises),...((P.equipmentToday||P.clearEquipmentToday)?{expectedWorkout:JSON.stringify(ACTIVE)}:{})};
+  window.__rwProposal = {...P,workout:ACTIVE.id,expectedWorkout:JSON.stringify(ACTIVE)};
   sheet(`<span class="tag">Proposed change</span><h3 style="margin-top:8px">${esc(P.title)}</h3><ul>${P.diff.map(d => `<li>${esc(d)}</li>`).join("")}</ul><p class="small mute">${esc(P.explain)}</p>${P.rejected && P.rejected.length ? `<p class="small" style="color:var(--warn)">Not offered (failed checks): ${P.rejected.map(esc).join("; ")}</p>` : ""}
   <div class="row"><button class="btn pri" data-act="propAccept">Accept</button>${P.equipmentToday||P.clearEquipmentToday?"":'<button class="btn" data-act="propEdit">Accept, then edit</button>'}<button class="btn ghost" data-act="close">Decline</button></div>`);
 }
 let equipmentTodayWrite=false;
-async function applyEquipmentToday(P,fromCoach=false){
-  const workout=ACTIVE,expected=P.expectedWorkout;
+async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false){
+  const workout=ACTIVE,expected=P.expectedWorkout,changesEquipment=!!(P.equipmentToday||P.clearEquipmentToday);
   const unable=message=>{toast(message);return {ok:false,message};};
-  if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||JSON.stringify(workout)!==expected)
+  if(!workout||typeof expected!=="string"||workout.interval||workout.outdoorRun||equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||JSON.stringify(workout)!==expected)
     return unable("Workout changed. Open Adjust today again.");
   const before=JSON.parse(expected), next=JSON.parse(expected);
   if(P.clearEquipmentToday)delete next.equipmentToday;
-  else next.equipmentToday=P.equipmentToday;
+  else if(P.equipmentToday)next.equipmentToday=P.equipmentToday;
   (next.adjustLog||=[]).push({at:Date.now(),title:P.title,diff:P.diff});
-  next.exercises=P.after;
+  next.exercises=cloneEx(P.after);
   for(const e of next.exercises){
     const old=before.exercises.find(x=>x.uid===e.uid);
     if(old&&e.exId!==old.exId)(next.swaps||=[]).push({from:old.planned||old.exId,to:e.exId});
@@ -4522,38 +4592,40 @@ async function applyEquipmentToday(P,fromCoach=false){
   try{
     if(!await RWDB.compareAndPutActive(expected,next)||ACTIVE!==workout||JSON.stringify(workout)!==expected){
       if(!fromCoach)closeSheet();
-      return unable("Workout changed in another tab. Reopen it before applying equipment changes.");
+      return unable("Workout changed in another tab. Reopen it before applying changes.");
     }
     ACTIVE=next;if(!fromCoach)closeSheet();render();
     const applied=JSON.stringify(next);
-    toast(P.clearEquipmentToday?"Usual equipment restored for this workout":"Equipment applied to this workout only",async()=>{
+    const appliedMessage=changesEquipment?(P.clearEquipmentToday?"Usual equipment restored for this workout":"Equipment applied to this workout only"):
+      thenEdit?"Applied to today only. You can edit the workout below.":"Applied to today only";
+    toast(appliedMessage,async()=>{
       if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||ACTIVE!==next||JSON.stringify(next)!==applied)
-        return toast("Workout changed. Equipment adjustment can no longer be undone.");
+        return toast("Workout changed. This adjustment can no longer be undone.");
       equipmentTodayWrite=true;
       try{
         if(!await RWDB.compareAndPutActive(applied,before)||ACTIVE!==next||JSON.stringify(next)!==applied)
-          return toast("Workout changed in another tab. Equipment adjustment was not undone.");
-        ACTIVE=before;render();toast("Equipment adjustment undone.");
+          return toast("Workout changed in another tab. Adjustment was not undone.");
+        ACTIVE=before;render();toast(changesEquipment?"Equipment adjustment undone.":"Workout adjustment undone.");
       }catch(error){warnSave(error);}finally{equipmentTodayWrite=false;}
     });
-    return {ok:true,message:P.clearEquipmentToday?"Usual equipment restored for this workout. Existing exercises did not change.":"Equipment applied to this workout only. Your saved program and home equipment did not change."};
-  }catch(error){warnSave(error);return {ok:false,reason:"storage",message:"Could not save the equipment change."};}finally{equipmentTodayWrite=false;}
+    return {ok:true,message:changesEquipment?(P.clearEquipmentToday?"Usual equipment restored for this workout. Existing exercises did not change.":"Equipment applied to this workout only. Your saved program and home equipment did not change."):appliedMessage};
+  }catch(error){warnSave(error);return {ok:false,reason:"storage",message:"Could not save the workout change."};}finally{equipmentTodayWrite=false;}
 }
 async function acceptProposal(thenEdit) {
-  const P = window.__rwProposal; if (!P || !ACTIVE) return;
-  if (P.workout !== ACTIVE.id || P.snapshot !== JSON.stringify(ACTIVE.exercises) || ACTIVE.interval || ACTIVE.outdoorRun) {
-    closeSheet(); return toast("Your workout changed. Open Adjust today again.");
+  const P=window.__rwProposal;
+  window.__rwProposal=null;
+  if(!P||!ACTIVE)return;
+  if(P.workout!==ACTIVE.id||P.expectedWorkout!==JSON.stringify(ACTIVE)){
+    closeSheet();return toast("Your workout changed. Open Adjust today again.");
   }
-  window.__rwProposal = null;
-  if(P.equipmentToday||P.clearEquipmentToday)return applyEquipmentToday(P);
-  const before = cloneEx(ACTIVE.exercises); ACTIVE.adjustLog = ACTIVE.adjustLog || []; ACTIVE.adjustLog.push({at:Date.now(), title:P.title, diff:P.diff});
-  for (const e of P.after) { const orig = before.find(b => b.uid === e.uid); if (orig && orig.exId !== e.exId) { ACTIVE.swaps = ACTIVE.swaps || []; ACTIVE.swaps.push({from:orig.planned || orig.exId, to:e.exId}); } }
-  ACTIVE.exercises = P.after; await saveActive(); closeSheet(); render();
-  toast("Applied to today only", async () => { ACTIVE.exercises = before; ACTIVE.adjustLog.pop(); await saveActive(); render(); });
-  if (thenEdit) toast("Applied — edit anything below; Undo is in the toast");
+  return applyWorkoutProposal(P,false,thenEdit);
 }
 async function aiAdjust(request, mins) {
-  const P0 = ACTIVE, snapshot = JSON.stringify(P0.exercises); const eq = P0.equipmentToday?workoutEquipment(P0.exercises):equipFor(S.activeEquip || "home");
+  const scope=RWGuided.workoutChangeScope(request);
+  if(scope&&scope!=="current")throw Error(RWGuided.workoutScopeNotice(scope));
+  const P0 = ACTIVE;
+  if(!P0||P0.interval||P0.outdoorRun)throw Error("Finish the active timer before asking for a workout change.");
+  const snapshot=JSON.stringify(P0); const eq = P0.equipmentToday?workoutEquipment(P0.exercises):equipFor(S.activeEquip || "home");
   const allowedNames = EX.filter(x => !validateSwap(x.id, eq, [], null)).map(x => x.n);
   const cur = P0.exercises.map(e => ({name:e.name, sets:e.sets.length, done:e.sets.filter(z => z.done).length, target:e.target ? `${e.target.sets}x${e.target.reps}` : "", main:e.role === "main", skipped:!!e.skipped}));
   const body = {task:"json", system:"You adapt one training session. You never diagnose, never claim an exercise is safe for a condition, and only use the exercise names provided.", prompt:`User request: "${String(request).replace(/"/g, "'")}". ${mins ? `Time limit: ${mins} minutes including rest.` : ""}
@@ -4562,7 +4634,7 @@ Goal of the program: ${(trainingProfile().goals || []).join(", ")}. Preferred ac
 Allowed replacement exercises (exact names): ${allowedNames.join("; ")}
 Return JSON: {"explain":string (plain English, 2 sentences),"changes":[{"op":"remove"|"swap"|"sets"|"move_last","exercise":string (exact current name),"to":string (for swap, exact allowed name),"sets":int (for sets),"why":string}]}`, maxTokens:1500};
   const r = (await aiCall(body, "adjusting today's session")).json;
-  if (ACTIVE !== P0 || snapshot !== JSON.stringify(P0.exercises) || P0.interval || P0.outdoorRun) return;
+  if (ACTIVE !== P0 || snapshot !== JSON.stringify(P0) || P0.interval || P0.outdoorRun) return;
   const exs = cloneEx(P0.exercises); const diff = [], rejected = [];
   for (const c of (r.changes || []).slice(0, 8)) {
     const e = exs.find(x => x.name === c.exercise); if (!e) { rejected.push(`"${c.exercise}" isn't in today's session`); continue; }
@@ -4963,12 +5035,11 @@ document.addEventListener("click", async e => {
     case "edDel": editBuf.day.items.splice(+b.dataset.i, 1); render(); break;
     case "edSwap": { const i = +b.dataset.i; const it = editBuf.day.items[i]; pickExercise("Swap exercise", {pattern:exOf(it.exId || it.ex).p || null, profile:trainingProfile(prog())}, id => { it.ex = exOf(id).n; it.exId = id; render(); }); break; }
     case "edAdd": pickExercise("Add exercise", {profile:trainingProfile(prog())}, id => { editBuf.day.items.push({ex:exOf(id).n, exId:id, sets:3, reps:"10", load:"Could do 2 more reps", rest:90, note:"", uid:uid()}); render(); }); break;
-    case "edSave": { const p = prog(); const [wk, dow] = editBuf.key.split(":").map(Number); const blk = blockFor(p, wk); const di = blk.days.findIndex(x => x.dow === dow); const D = editBuf.day; D.name = $("#ed_name").value || D.name; D.dow = +$("#ed_dow").value; D.items.forEach(it => { if (typeof it.rest === "string") it.rest = +it.rest || 0; if (/^\d+$/.test(String(it.sets))) it.sets = +it.sets; });
-      snapshot(p, `edit ${blk.name} · ${DOWL[dow]} ${blk.days[di].name}`); blk.days[di] = D; await saveProgram(p); editBuf = null; toast("Saved — undo any time in Edit history"); go("plan"); break; }
-    case "edDup": { const p = prog(); const [wk] = editBuf.key.split(":").map(Number); const blk = blockFor(p, wk); const free = [0,1,2,3,4,5,6].find(d => !blk.days.some(x => x.dow === d)); if (free == null) { toast("Every day already has a session"); break; } snapshot(p, `duplicate ${editBuf.day.name}`); const c = JSON.parse(JSON.stringify(editBuf.day)); c.dow = free; c.name += " (copy)"; blk.days.push(c); await saveProgram(p); toast(`Copied to ${DOWL[free]}`); go("plan"); break; }
+    case "edSave": await persistDayEdit(false); break;
+    case "edDup": await persistDayEdit(true); break;
     case "edCancel": editBuf = null; break;
-    case "restoreRev": { const p = prog(); const r = p.revisions[+b.dataset.i]; snapshot(p, "restore of an earlier version"); p.blocks = JSON.parse(JSON.stringify(r.blocks)); await saveProgram(p); toast("Restored"); go("plan"); break; }
-    case "restoreOrig": { const p = prog(); snapshot(p, "restore of the original"); p.blocks = JSON.parse(JSON.stringify(p.original)); await saveProgram(p); toast("Original restored"); go("plan"); break; }
+    case "restoreRev": reviewPlanRestore(Number(b.dataset.i)); break;
+    case "restoreOrig": reviewPlanRestore(); break;
     case "reviewFeedbackTarget": if (A?.exercises[ei]) feedbackTargetEditor(A,A.exercises[ei]); break;
     case "undoFeedbackTarget": {
       const e = A?.exercises[ei];

@@ -100,6 +100,15 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
     })),
+    compareAndPutProgram: (id, expected, next) => tx("programs","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get(id);
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        if(!read.result||JSON.stringify(read.result)!==expected||next?.id!==id)return resolve(false);
+        const write=store.put(next,id);
+        write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
+      };
+    })),
     compareAndPutActive: (expected, next) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       const read = store.get("active");
       read.onerror = () => reject(read.error);
