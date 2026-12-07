@@ -2669,7 +2669,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Coach intensity<select id="coachIntensitySetting">${Object.entries(RWPersonalities.intensityLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.intensityKey(st.coachIntensity) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Encouragement frequency<select id="coachFrequencySetting">${Object.entries(RWPersonalities.frequencyLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.frequencyKey(st.coachFrequency) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
-  <a class="btn sm" href="#coachmemory" style="align-self:flex-start">What Coach knows about me</a>
+  <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
+  <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">Coach always tries your chosen AI voice first. Turn this off to see check-in questions as text instead of hearing a different voice.</p>
   <label class="switch"><input id="readinessCheckIn" type="checkbox" ${st.readinessCheckIn !== false ? "checked" : ""}> Quick check-in before planned workouts</label>
   <label class="switch"><input id="coachAdultLanguage" type="checkbox" ${st.coachAdultLanguage === true ? "checked" : ""}> I’m 18 or older — allow occasional casual profanity</label><p class="small mute" style="margin:0">Off by default. Never insults, slurs or pressure, and never used about pain or injury.</p><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
   <div class="card stack"><h3>Apple Health</h3>
@@ -2692,6 +2693,7 @@ VIEWS.settings.after = () => {
   $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
+  $("#deviceVoiceFallback").onchange = e => { S.settings.deviceVoiceFallback = e.target.checked; void saveState(); };
   $("#readinessCheckIn").onchange = e => { S.settings.readinessCheckIn = e.target.checked; void saveState(); };
   $("#coachAdultLanguage").onchange = e => { S.settings.coachAdultLanguage = e.target.checked; void saveState(); };
   $("#coachFrequencySetting").onchange = e => { S.settings.coachFrequency = RWPersonalities.frequencyKey(e.target.value); void saveState(); };
@@ -3420,7 +3422,7 @@ function liveCoach(previewOnly = false) {
   window.RWLiveCoach.open({
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
-    unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && canAsk, speechTurn,
+    unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly), speechTurn,
     commandTurn:commandEnabled ? releaseGuidance.command : undefined,
     pendingCommand:commandEnabled ? releaseGuidance.pending : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,

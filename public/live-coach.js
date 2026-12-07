@@ -12,7 +12,8 @@ window.RWLiveCoach = (() => {
     const dialog = sheet(`<h3>${previewOnly ? "Coach voice" : "Talk to Coach"}</h3>
       <div class="grid2"><label class="f">Delivery<select id="liveCoachStyle">${options(Object.keys(styles),key=>styles[key])}</select></label>
         <label class="f">Voice<select id="liveCoachVoice"><option value="auto">Match the delivery style</option>${options(voices,key=>key[0].toUpperCase()+key.slice(1))}</select></label></div>
-      <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button></div>
+      ${previewOnly ? `<label class="f">Sample<select id="liveCoachSample"><option value="neutral">Same line for every style</option><option value="rally">Encouragement in this style</option><option value="set">Set confirmation</option><option value="rest">Rest cue</option><option value="pain">Pain response (calm in every style)</option></select></label>` : ""}
+      <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button>${previewOnly ? '<button class="btn ghost" id="liveCoachPreviewStop">Stop</button>' : ""}</div>
       ${previewOnly ? '<p class="small mute">Each style reads the same line so you can compare its delivery.</p>' : ''}
       ${previewOnly ? "" : `<p>${commandTurn ? "Log a set, change your rest, or ask a workout question." : "Start a two-way conversation about your workout."}</p>
       <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
@@ -426,12 +427,20 @@ window.RWLiveCoach = (() => {
     controls();
     start.onclick = connect;
     turn.onclick = () => listenOnce();
+    // RW-VOICE.22: context samples use the exact style, voice and intensity selected.
+    const sampleText = (kind, style) => kind === "rally" ? window.RWPersonalities?.get(style).prompts[0]
+      : kind === "set" ? "Bench press, eight reps at one hundred thirty-five pounds. Logged."
+      : kind === "rest" ? "Ninety seconds of rest. Breathe, then same setup on the next set."
+      : kind === "pain" ? "Stop that movement. Don’t push through pain. We can pick something that feels okay, or end here for today." : null;
+    const previewStop = dialog.querySelector("#liveCoachPreviewStop");
+    if (previewStop) previewStop.onclick = () => { stopPlayback(); window.speechSynthesis?.cancel(); status.textContent = "Stopped."; };
     preview.onclick = async () => {
       if (call || speech || !previewAvailable) return;
       const settings = selection();
+      const text = sampleText(dialog.querySelector("#liveCoachSample")?.value, settings.style);
       status.textContent = "Generating sample…";
       try {
-        const sample = await speak(null,settings);
+        const sample = await speak(text || null,settings);
         if (!call && !speech && sample && playback === sample) status.textContent = `${styles[settings.style]} · ${settings.voice}`;
       } catch (error) { if (!call && !speech) status.textContent = error.message; }
     };

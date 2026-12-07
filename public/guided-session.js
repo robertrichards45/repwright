@@ -94,7 +94,7 @@ window.RWGuidedSession = (() => {
         const target = feedback();
         if (!target || target !== key || !scope.spoken || !canListen() || micMuted()) return false;
         target.panelSpoken = true;
-        return speakOnDevice([target.exercise?.name,target.question].filter(Boolean).join(". "),signal,scope.style);
+        return speakPrompt([target.exercise?.name,target.question].filter(Boolean).join(". "),scope,signal);
       };
       release.observeFeedback = listener => { token.refreshFeedback = listener; };
       release.answerFeedback = async (key,text,signal) => {
@@ -202,6 +202,25 @@ window.RWGuidedSession = (() => {
       return {intensity:RWGuided.personalities.intensityKey(st.coachIntensity), frequency:RWGuided.personalities.frequencyKey(st.coachFrequency), adult:st.coachAdultLanguage === true};
     }
     function cardioGap() { return RWGuided.personalities.cadence(coachPrefs().frequency).cardioMs; }
+    // RW-VOICE.15/16: questions use the chosen AI voice first so Coach keeps one identity.
+    // The phone voice is used only when the AI voice is unavailable, is announced once per
+    // workout, and can be turned off in Coach settings.
+    async function speakPrompt(text, scope, signal, stillValid = () => true) {
+      if (audioReady()) {
+        try {
+          scope.promptAudio ||= new Map();
+          let blob = scope.promptAudio.get(text);
+          if (!blob) {
+            blob = await voiceBlob(text, scope, AbortSignal.any([signal, AbortSignal.timeout(4000)]));
+            scope.promptAudio.set(text, blob);
+          }
+          if (await playWorkoutPrompt(blob, signal)) return true;
+        } catch { /* fall through to the disclosed fallback */ }
+      }
+      if (signal.aborted || !stillValid() || state().S.settings.deviceVoiceFallback === false) return false;
+      if (audioReady() && !scope.fallbackNoted) { scope.fallbackNoted = true; toast("AI voice unavailable. Using your phone’s voice for check-ins."); }
+      return speakOnDevice(text, signal, scope.style);
+    }
     function speakOnDevice(text, signal, style) {
       const synthesis = window.speechSynthesis;
       if (!synthesis || !window.SpeechSynthesisUtterance || signal.aborted) return false;
@@ -236,19 +255,7 @@ window.RWGuidedSession = (() => {
       status(target.question);
       if (options.textOnly || !canListen() || scope.listening || micMuted()) return true;
       silence();
-      let spoken = false;
-      if (audioReady()) {
-        try {
-          scope.promptAudio ||= new Map();
-          let blob = scope.promptAudio.get(target.question);
-          if (!blob) {
-            blob = await voiceBlob(target.question, scope, AbortSignal.any([signal, AbortSignal.timeout(4000)]));
-            scope.promptAudio.set(target.question, blob);
-          }
-          spoken = await playWorkoutPrompt(blob, signal);
-        } catch { /* Use the device voice if the coach audio is unavailable. */ }
-      }
-      if (!spoken && currentPrompt(target) && !signal.aborted) spoken = await speakOnDevice(target.question, signal);
+      const spoken = await speakPrompt(target.question, scope, signal, () => currentPrompt(target));
       if (currentPrompt(target) && !signal.aborted) {
         if (spoken) listen();
         else if (target.followUp) endPrompt(target);

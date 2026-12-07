@@ -320,3 +320,50 @@ test("opt-in confirmation opens one local mic window after speech and accepts on
   guide.listen();
   assert.equal(messages.filter(m=>m.type === "guidedListen").length,count+1);
 });
+
+test("check-in questions keep the chosen AI voice and disclose or skip the phone-voice fallback", async () => {
+  async function run({voiceOk, fallback}) {
+    const played = [], devices = [], toasts = [], requests = [], messages = [];
+    const listeners = new Map(), controls = new Map();
+    const window = {
+      RW_NATIVE:{guidedCoach:true}, addEventListener:(event, fn) => listeners.set(event, fn),
+      SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+      speechSynthesis:{speak(cue) { devices.push(cue.text); cue.onend(); }},
+    };
+    const document = {hidden:false, addEventListener() {}, querySelector:() => null};
+    const fetch = async (url, init) => { requests.push(JSON.parse(init.body)); if (!voiceOk) throw new Error("offline"); return {ok:true, blob:async () => ({size:10, type:"audio/mpeg"})}; };
+    runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {
+      window, document, RWGuided, AbortController, AbortSignal, setTimeout, clearTimeout, fetch,
+    });
+    const set = {id:"s1"}, exercise = {kind:"cardio", sets:[set]};
+    const ACTIVE = {id:"w", exercises:[exercise]};
+    const S = {voiceStyle:"drill", voiceEngine:"ash", settings:{aiPass:"fixture", coachIntensity:"high", ...(fallback === false ? {deviceVoiceFallback:false} : {})}};
+    const guide = window.RWGuidedSession.install({
+      state:() => ({S, ACTIVE, SERVER:{online:true, ai:true, provider:"openai"}}), currentSet:() => ({e:exercise, si:0}),
+      sheet:() => ({querySelector(selector) { if (!controls.has(selector)) controls.set(selector, {checked:selector !== "#guideConfirmationMic"}); return controls.get(selector); }}),
+      closeSheet() {}, render() {}, saveState() {}, esc:x=>x, toast:t => toasts.push(t),
+      native:m => messages.push(m), playWorkoutPrompt:async () => { played.push("ai"); return true; },
+      savePromptAnswer:async () => ({ok:true}),
+    });
+    guide.open();
+    controls.get("#guideStart").onclick();
+    await guide.askHeartRate(exercise, set, () => true);
+    guide.clearHeartRate();
+    await guide.askHeartRate(exercise, set, () => true);
+    return {played, devices, toasts, requests, listened:messages.filter(m => m.type === "guidedListen").length};
+  }
+  const ok = await run({voiceOk:true});
+  assert.deepEqual(ok.devices, []);
+  assert.equal(ok.played.length, 2);
+  const question = ok.requests.filter(r => /heart rate/.test(r.text));
+  assert.equal(question.length, 1, "the same question reuses its audio");
+  assert.deepEqual([question[0].style, question[0].voice, question[0].intensity], ["drill", "ash", "high"]);
+  const down = await run({voiceOk:false});
+  assert.equal(down.devices.length, 2);
+  assert.equal(down.toasts.length, 1, "fallback is announced once");
+  assert.match(down.toasts[0], /phone’s voice/);
+  assert.equal(down.listened, 2);
+  const off = await run({voiceOk:false, fallback:false});
+  assert.deepEqual(off.devices, []);
+  assert.equal(off.listened, 0, "no listening window without a spoken question");
+});
