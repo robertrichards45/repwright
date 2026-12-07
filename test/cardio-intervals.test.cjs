@@ -114,10 +114,11 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
   },
   note(note) { ACTIVE.workoutNote = note; },
   suggestFrom(workout, exercise, prior) { SESS = prior; return feedbackProposal(workout,exercise); },
-  ai({online = true, consent = true} = {}) {
+  ai({online = true, consent = true, automaticReviews} = {}) {
     SERVER = {online, ai:online, checked:true, provider:online ? 'openai' : null};
     S.settings.aiConsent = consent;
     S.settings.aiConsentProvider = consent ? 'openai' : null;
+    if(automaticReviews!==undefined)S.settings.automaticWorkoutReviews=automaticReviews;
   },
   setup() {
     ACTIVE = {id:'workout', name:'Cardio', start:Date.now(), swaps:[], exercises:[{uid:'bike', exId:'spin-bike-intervals', name:'Spin bike — intervals', kind:'cardio',
@@ -263,6 +264,23 @@ test('an offline finish saves a pending review and sends it when the approved pr
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(requests, 1);
   assert.equal(app.session().coachReview.status, 'ready');
+});
+
+test('manual-only opt-out preserves the local workout recap and does not request AI on finish or reconnect',async()=>{
+  let requests=0;
+  const app=logger({fetch:async()=>{requests++;throw Error('unexpected provider request');}});
+  app.setup();
+  app.ai({automaticReviews:false});
+  await app.click('startIntervals');
+  app.advance(180);
+  await app.click('finishW');
+  assert.match(app.sheet(),/1:00 work \+ 2:00 recovery across 2 timed rounds/);
+  assert.equal(app.session().coachReview,undefined);
+  app.resumeWorkoutReviews();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(requests,0);
+  app.viewSession();
+  assert.match(app.view(),/Analyze workout/);
 });
 
 test('review retry uses the revised notes instead of writing the delayed answer', async () => {
