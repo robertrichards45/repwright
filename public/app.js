@@ -4627,9 +4627,52 @@ function reviewCoachRest(command,question) {
     finally { coachBusy=false; render(); }
   };
 }
+const coachTextSetLead = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set\b|\d+\s+reps?\b)/i;
+function reviewCoachSet(question) {
+  const match = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set(?:\s*:\s*|\s+))?(\d{1,3})\s+reps?\s+at\s+(\d{1,4}(?:\.\d{1,2})?)\s*(kg|kilograms?|lbs?|pounds?)(?:\s+(each|total))?[.!]?$/i.exec(question.trim());
+  if (!match) return toast("Include reps, weight and units, like “Log 8 reps at 135 lb.” Use Train for bodyweight or timed sets.");
+  const reps = String(Number(match[1])), weight = String(Number(match[2]));
+  const unit = /^(?:kg|kilograms?)/i.test(match[3]) ? "kg" : "lb", spokenBasis = match[4]?.toLowerCase();
+  if (!guidedNumber(reps,1,200) || !guidedNumber(weight,0.01,2000)) return toast("Use 1 to 200 reps and a positive weight up to 2000.");
+  if (unit !== S.settings.units) return toast(`This workout uses ${S.settings.units}. Use those units or enter the set in Train.`);
+  const workout = ACTIVE, next = nextOpenSet(), exercise = next?.e, z = exercise?.sets[next.si];
+  if (!workout) return toast("Start a workout in Train before logging a set.");
+  if (workout.interval || workout.outdoorRun || workout.phaseTimer || restEnd > Date.now())
+    return toast("Finish the current timer before logging another set.");
+  if (!exercise || exercise.kind !== "strength" || exercise.timed || exercise.assisted || exercise.sides || exercise.group || z?.t !== "n")
+    return toast("Use Train to log this set. Typed logging is for regular strength working sets.");
+  const basis = exercise.loadBasis === undefined ? loadBasisFor(exOf(exercise.exId)) : exercise.loadBasis;
+  if (basis === "each" && spokenBasis !== "each") return toast("This exercise logs weight per hand. Include “each” or use Train to enter the weight.");
+  if (basis !== "each" && spokenBasis === "each") return toast("This exercise does not log per-hand weight. Use the full load or check the set in Train.");
+  const amount = `${weight} ${unit}${basis === "each" ? " each" : basis === "total" ? " total" : ""}`;
+  const target = guidedSetKey(workout,next), workoutTarget = guidedWorkoutKey(workout), expires = Date.now()+30000;
+  const showSet = `${exercise.name}, set ${setLabelSeq(exercise)[next.si]}`;
+  const dialog = sheet(`<h3>Review set to log</h3><p><b>${esc(showSet)}</b><br><span>${esc(reps)} reps at ${esc(amount)}</span></p>
+    <p class="small mute">Only this unfinished set will change. Rest follows your workout settings.</p>
+    <div class="row"><button class="btn pri" id="confirmCoachSet">Confirm set</button><button class="btn" data-act="close">Cancel</button></div>`);
+  const confirm = $("#confirmCoachSet",dialog);
+  confirm.onclick = async () => {
+    if (confirm.disabled || coachBusy || !dialog.isConnected) return;
+    confirm.disabled = true;
+    if (route() !== "coach" || Date.now() > expires || ACTIVE !== workout || guidedWorkoutKey(workout) !== workoutTarget ||
+        guidedSetKey(workout,nextOpenSet()) !== target || document.hidden) {
+      closeSheet(); return toast("The workout changed. Ask again to review the current set.");
+    }
+    coachBusy = true;
+    try {
+      const result = await dispatchGuidedAction({type:"log_set",target,workoutTarget,values:{w:weight,r:reps,u:unit}});
+      if (dialog.isConnected) closeSheet();
+      if (!result.ok) return toast(result.reason === "storage" ? "The set couldn’t be saved. Check Train and try again." : "The workout changed. No set was logged.");
+      CHAT.push({role:"user",content:question},{role:"assistant",content:`Logged ${showSet}: ${reps} reps at ${amount}.`,local:true});
+      await RWDB.put("kv","chat",CHAT);
+    } catch (error) { warnSave(error); }
+    finally { coachBusy=false; render(); }
+  };
+}
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
+    if(coachTextSetLead.test(q.trim())){reviewCoachSet(q);return;}
     const oneTime=RWGuided.parseTodayMove?.(q);
     if(oneTime){
       const now=new Date();
