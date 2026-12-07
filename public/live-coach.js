@@ -99,6 +99,11 @@ window.RWLiveCoach = (() => {
     let call = null, playback = null, speech = null;
     let greeted = false;
     const history = [];
+    function remember(role, content) {
+      if (typeof content !== "string" || !content.trim()) return;
+      history.push({role, content:content.trim().slice(0,600)});
+      history.splice(0, Math.max(0, history.length - 10));
+    }
     function controls() {
       const target = feedback?.get();
       if (readingFeedback && (!target?.handsFree || readingFeedback.key !== target.key)) cancelFeedbackReading();
@@ -379,10 +384,10 @@ window.RWLiveCoach = (() => {
           void play(current);
         };
         peer.onconnectionstatechange = () => {
-          if (call === current && peer.connectionState === "failed") stop("The voice connection dropped. Start a new conversation.");
+          if (call === current && peer.connectionState === "failed") stop("The voice connection dropped. Tap Start to reconnect — the conversation so far is kept.");
         };
         events.onclose = () => {
-          if (call === current) stop("The voice connection closed. Start a new conversation.");
+          if (call === current) stop("The voice connection closed. Tap Start to reconnect — the conversation so far is kept.");
         };
         events.onopen = () => {
           if (call !== current) return;
@@ -411,6 +416,10 @@ window.RWLiveCoach = (() => {
             case "input_audio_buffer.speech_stopped": startIdleCountdown(current); status.textContent = "Coach is thinking…"; break;
             case "output_audio_buffer.started": greeted = true; startIdleCountdown(current); status.textContent = "Coach is speaking…"; break;
             case "output_audio_buffer.stopped": startIdleCountdown(current); status.textContent = "Connected. Ask a follow-up anytime."; break;
+            // RW-09.02: keep what the coach said (the transcript comes with the audio at no extra cost) so a
+            // reconnect can pick up the conversation.
+            case "response.output_audio_transcript.done": case "response.audio_transcript.done":
+              remember("assistant", data.transcript); break;
             case "error": stop("The voice service ended the conversation. Try again."); break;
           }
         };
@@ -423,7 +432,8 @@ window.RWLiveCoach = (() => {
           method:"POST",
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
           signal:current.abort.signal,
-          body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof context === "function" ? context() : context, greet:current.greet, ...selected}),
+          body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof context === "function" ? context() : context, greet:current.greet && !history.length,
+            ...(history.length ? {recent:history.slice(-10)} : {}), ...selected}),
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));

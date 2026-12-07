@@ -535,7 +535,9 @@ window.RWGuidedSession = (() => {
       }
       else if (!prompt && event.detail.text && target === targetKey(currentSet())) void submit(event.detail.text);
       else {
-        status(event.detail.notice || "The next set changed. Check in again.");
+        // RW-09.03: silence (no words) is not a set change; say so plainly and send nothing anywhere.
+        status(event.detail.notice || (!event.detail.text ? "I didn’t hear anything. Mic off — check in again or type it."
+          : "The next set changed. Check in again."));
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
       }
     });
@@ -652,6 +654,7 @@ window.RWGuidedSession = (() => {
       const {ACTIVE,S} = state();
       const reply = message => say(message,true);
       const command = RWGuided.parse(text);
+      if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
       if(command.type==="workout_scope_review")return reply(RWGuided.workoutScopeNotice(command.scope));
       // "I don't have that machine" goes straight to the existing ranked substitution (RW-P49.01/02).
       if (command.type === "equipment_missing") command.type = "suggest_exercise_substitution";
