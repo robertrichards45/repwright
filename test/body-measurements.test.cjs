@@ -12,3 +12,17 @@ test('restore merges missing dates and independent fields without replacing loca
 test('backup roundtrip keeps metadata and is idempotent',()=>{const a=B.mergeDay([],today,{weight:e(94,'kg','scale'),bodyFatPct:e(23,'%','bia')},today);assert.deepEqual(B.mergeBackup([],a).records,a);const twice=B.mergeBackup(a,a);assert.deepEqual(twice.records,a);assert.equal(twice.added,0);assert.equal(twice.conflicts,0);});
 test('invalid and duplicate backup records fail without changing local',()=>{const local=[{date:today,weight:207}];for(const rows of [[{date:'invalid',weight:1}],[{date:today,weight:'oops'}],[{date:today,weight:210},{date:today,waist:42}],[{date:today,weight:210,measurementMeta:{weight:{original:1,unit:'kg',method:'scale',source:'manual'}}}]])assert.throws(()=>B.mergeBackup(local,rows));assert.deepEqual(local,[{date:today,weight:207}]);});
 test('a background rerender restores unsaved fields and optional section state',()=>{const old={bodyDate:{value:today},b_weight:{value:'207'},b_leftThigh:{value:'24'},bodyOptional:{open:true}};const draft=B.captureDraft({getElementById:id=>old[id]});const fresh={bodyDate:{value:''},b_weight:{value:''},b_leftThigh:{value:''},bodyOptional:{open:false}};B.restoreDraft({getElementById:id=>fresh[id]},draft);assert.equal(fresh.b_weight.value,'207');assert.equal(fresh.b_leftThigh.value,'24');assert.equal(fresh.bodyOptional.open,true);});
+
+test('optional local check-in cadence accrues calendar days, not browser clock elapsed hours',()=>{
+  const B=require('../public/body-measurements');
+  assert.equal(B.reminderState(null,'2026-12-07',[]),null);
+  const start=B.reminderChange(null,'2026-12-07',[],{days:7});
+  assert.deepEqual(B.reminderState(start,'2026-12-13',[]),{days:7,due:false,daysUntil:1,when:'2026-12-14'});
+  assert.equal(B.reminderState(start,'2026-12-14',[]).due,true);
+  const skipped=B.reminderChange(start,'2026-12-14',[],{skip:true});
+  assert.equal(B.reminderState(skipped,'2026-12-14',[]).when,'2026-12-21');
+  const fresh=[{date:'2026-12-18',waist:40},{date:'2026-12-19',weight:-1},{date:'2026-12-23',weight:220}];
+  assert.equal(B.reminderState(skipped,'2026-12-20',fresh).when,'2026-12-25');
+  assert.equal(B.reminderChange(skipped,'2026-12-20',fresh,{days:0}),null);
+  assert.throws(()=>B.reminderChange(start,'2026-12-08',[],{skip:true}),/no measurement check-in/);
+});

@@ -86,6 +86,44 @@
     const history=records.map((r,i)=>`<div class="li"><span class="grow"><b>${escape(r.date)}</b><span class="small mute">${Object.keys(fields).filter(k=>number(r[k])).map(k=>{const m=r.measurementMeta?.[k];return `${escape(fields[k][0])}: ${m&&number(m.original)?fmt(m.original):fmt(r[k])} ${escape(m?.unit||fields[k][1])}`;}).join(' · ')}</span></span><button class="btn sm ghost" data-act="delBody" data-i="${i}" aria-label="Delete measurements for ${escape(r.date)}">Delete day</button></div>`).join('');
     return `<div class="stack"><h1>Body measurements</h1><p class="small mute">Optional private tracking. Enter only what you want to record. No weight or body-fat estimate is inferred.</p><div class="card stack"><label class="f">Measurement date<input type="date" id="bodyDate" value="${escape(today)}" max="${escape(today)}"></label><div class="grid2"><label class="f">Weight unit${selector('bodyWeightUnit',[['lb','Pounds (lb)'],['kg','Kilograms (kg)']],displayUnit('weight',settings))}</label><label class="f">Circumference unit${selector('bodyLengthUnit',[['in','Inches'],['cm','Centimeters']],displayUnit('waist',settings))}</label>${field('weight')}${field('bodyFatPct')}<label class="f">Weight method${selector('bodyWeightMethod',weightMethods,'unspecified')}</label><label class="f">Body fat method${selector('bodyFatMethod',fatMethods,'unspecified')}</label>${field('waist')}${field('chest')}${field('neck')}${field('arm')}</div><details id="bodyOptional"><summary>Optional measurements</summary><div class="grid2">${['hips','leftArm','rightArm','leftThigh','rightThigh','leftCalf','rightCalf'].map(field).join('')}</div></details><label class="f">Circumference method${selector('bodyLengthMethod',[['unspecified','Not specified'],['tape','Tape measure'],['clinical','Clinical measurement'],['estimate','Personal estimate']],'unspecified')}</label><p class="small mute">Saving updates only the entered fields for the selected date. Leave other fields blank to keep them unchanged. Use consistent methods and conditions.</p><button class="btn pri" data-act="logBody">Save measurements</button></div>${['weight','bodyFatPct','waist'].map(trendCard).join('')}<p class="small mute">Readings vary with measurement conditions; a change does not establish fat loss or muscle gain.</p><div class="card list"><h3>History</h3>${history||'<div class="empty">No measurements yet.</div>'}</div><a class="btn" href="#photos">Compare private progress photos</a></div>`;
   }
+  const cadenceDays=[7,14,30];
+  function reminderState(value,today,records){
+    if(!value||value.version!==1||!cadenceDays.includes(value.days)||!validDate(value.from)||!validDate(today)||value.from>today)return null;
+    const last=(Array.isArray(records)?records:[]).reduce((recent,row)=>{
+      if(!validDate(row?.date)||row.date>today||row.date<=recent)return recent;
+      const known=Object.keys(fields).some(key=>number(row[key])&&row[key]>=fields[key][3]&&row[key]<=fields[key][4]);
+      return known?row.date:recent;
+    },value.from);
+    const base=validDate(value.skippedOn)&&value.skippedOn<=today&&value.skippedOn>last?value.skippedOn:last;
+    const daysUntil=value.days-Math.round((Date.parse(today)-Date.parse(base))/86400000);
+    const when=new Date(Date.parse(base)+value.days*86400000).toISOString().slice(0,10);
+    return {days:value.days,due:daysUntil<=0,daysUntil,when};
+  }
+  function reminderChange(value,today,records,{days,skip=false}){
+    if(!validDate(today))throw Error('Choose a valid local date.');
+    if(skip){
+      if(!reminderState(value,today,records)?.due)throw Error('There is no measurement check-in due.');
+      return {...value,skippedOn:today};
+    }
+    if(days===0)return null;
+    if(!cadenceDays.includes(days))throw Error('Choose a supported measurement interval.');
+    const current=reminderState(value,today,records);
+    return current?.days===days?value:{version:1,days,from:today};
+  }
+  function renderReminderSettings(value,today,records){
+    const current=reminderState(value,today,records);
+    return `<section class="card stack" aria-label="Measurement check-in settings"><h2>Optional measurement check-ins</h2>
+      <p class="small mute">A private card on Today when a check-in is due. No push notifications and nothing is logged automatically.</p>
+      <label class="f">Show a check-in<select id="bodyReminderCadence">${[[0,'Off'],[7,'Every 7 days'],[14,'Every 14 days'],[30,'Every 30 days']].map(([n,label])=>`<option value="${n}" ${(current?.days??0)===n?'selected':''}>${label}</option>`).join('')}</select></label>
+      <button class="btn sm" data-act="saveBodyReminder">Save check-in settings</button>
+      ${current?`<p class="small mute">${current.due?'A check-in is due.':`Next check-in: ${escape(current.when)}.`}</p>`:''}</section>`;
+  }
+  function renderReminderCard(value,today,records){
+    if(!reminderState(value,today,records)?.due)return '';
+    return `<section class="fp-card stack" aria-label="Measurement check-in due"><h3>Time for a measurement check-in?</h3>
+      <p class="small mute">Use whichever measurements help you track your own progress, or skip this one.</p>
+      <div class="row wrap"><a class="btn sm" href="#body">Open measurements</a><button class="btn sm" data-act="skipBodyReminder">Skip this check-in</button></div></section>`;
+  }
   function readForm(doc) {
     const get=id=>doc.getElementById(id).value;
     const weight=get('bodyWeightUnit'),length=get('bodyLengthUnit'),entries={};
@@ -102,6 +140,6 @@
     for(const [id,value] of Object.entries(draft.values)) {const el=doc.getElementById(id); if(el) el.value=value;}
     const optional=doc.getElementById('bodyOptional'); if(optional)optional.open=draft.expanded;
   }
-  const api={fields,normalize,mergeDay,trend,mergeBackup,render,readForm,displayUnit,captureDraft,restoreDraft};
+  const api={fields,normalize,mergeDay,trend,mergeBackup,render,readForm,displayUnit,captureDraft,restoreDraft,reminderChange,reminderState,renderReminderSettings,renderReminderCard};
   if(typeof module==='object'&&module.exports) module.exports=api; else root.RWBody=api;
 })(typeof window==='undefined'?globalThis:window);
