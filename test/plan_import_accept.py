@@ -89,7 +89,7 @@ async def main():
         }""")
         await q.reload()
         await q.get_by_role("link",name="Import a training plan").click()
-        raw=q.get_by_label("Plan CSV or spreadsheet rows")
+        raw=q.get_by_label("Plan text or spreadsheet rows")
         await q.get_by_role("button",name="Load example").click()
         example=await raw.input_value()
         async with q.expect_download() as downloaded:
@@ -129,7 +129,7 @@ async def main():
         tab=await ctx.new_page()
         await tab.goto(BASE+"/#planimport")
         await tab.get_by_label("Plan name").fill("Imported prescription")
-        await tab.get_by_label("Plan CSV or spreadsheet rows").fill(example.replace("Easy pace","<b>literal note</b>"))
+        await tab.get_by_label("Plan text or spreadsheet rows").fill(example.replace("Easy pace","<b>literal note</b>"))
         await tab.get_by_role("button",name="Review pasted plan").click()
         await asyncio.gather(q.get_by_role("button",name="Save as a new plan").click(),
                              tab.get_by_role("button",name="Save as a new plan").click())
@@ -264,6 +264,19 @@ async def main():
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("Warm-up target: 6 min")
         await q.get_by_role("button",name="Save as a new plan").click()
         await expect(q.get_by_role("button",name="Activate Written prescription")).to_be_visible()
+        saved_after_text=await q.evaluate("()=>RWDB.all('programs')")
+        await q.get_by_role("link",name="Import a training plan").click()
+        await q.get_by_label("Plan name").fill("Dictated example")
+        dictated=written.replace("Weeks 1-2","Weeks 1 to 2").replace(
+            "- Barbell bench press | 3 sets | 8-10 reps | rest 90 s | 75 lb | Keep two reps in reserve",
+            "Barbell bench press: 3 sets of 8 to 10 reps, rest 90 seconds, load 75 lb, note Keep two reps in reserve")
+        await raw.fill(dictated)
+        await q.get_by_role("button",name="Review pasted plan").click()
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("75 lb")
+        await q.get_by_role("button",name="Save as a new plan").click()
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("An identical plan is already saved")
+        assert await q.evaluate("()=>RWDB.all('programs')")==saved_after_text
+
         assert await inactive()==before
         assert not any("/api/ai" in r for r in requests)
         assert not errors,errors
