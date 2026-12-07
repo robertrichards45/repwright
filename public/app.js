@@ -5283,15 +5283,23 @@ function coachLocalSchedule(question) {
     const time=setting.start+" to "+setting.end+" local time"+(setting.start>setting.end?", with the cutoff the next morning":"");
     return "Workout reminders are on for "+schedule+", "+time+". "+delivery;
   }
-  if (/^(?:(?:what|which) workouts (?:have i logged|did i log) today|show my logged workouts today)$/.test(q)) {
-    const now=new Date(),today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
-    const logged=SESS.filter(s=>Number.isFinite(s.start)&&s.start>=+today&&s.start<=+now).sort((a,b)=>b.start-a.start);
-    if(!logged.length) return "You haven’t logged a workout today on this device.";
-    const shown=logged.slice(0,4).map(s=>{
-      const label=String(s.name||"").trim().slice(0,100)||"Unnamed workout";
-      return label+(s.completionOnly?" (marked done)":"");
-    });
-    return "Logged today on this device: "+shown.join("; ")+(logged.length>shown.length?". See History for the rest.":".");
+  const dayLog=/^(?:(?:what|which) workouts (?:have i logged|did i log)|show my logged workouts) (today|yesterday)$/.exec(q);
+  const lastLog=/^(?:what was my last logged workout|show my last logged workout)$/.test(q);
+  if(dayLog||lastLog){
+    const now=new Date(),day=dayLog?.[1]||null;
+    const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+    const start=day==="today"?+today:day==="yesterday"?+addDays(today,-1):0;
+    const logged=SESS.filter(s=>Number.isFinite(s.start)&&s.start>=start&&s.start<=+now&&
+      (day!=="yesterday"||s.start<+today)).sort((a,b)=>b.start-a.start);
+    if(!logged.length) return day?`You haven’t logged a workout ${day} on this device.`:"There are no logged workouts on this device.";
+    const label=s=>((typeof s.name==="string"&&s.name.trim().slice(0,100))||"Unnamed workout")+
+      (s.completionOnly?" (marked done)":"");
+    if(lastLog){
+      const recent=logged[0],stamp=new Date(recent.start).toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric",year:"numeric"});
+      return `Last logged workout on this device: ${label(recent)} on ${stamp}.`;
+    }
+    const shown=logged.slice(0,4).map(label);
+    return `Logged ${day} on this device: ${shown.join("; ")}`+(logged.length>shown.length?". See History for the rest.":".");
   }
   if (/^how many workouts (?:have i logged|did i log) (?:today|this week)$/.test(q)) {
     const today = new Date();
