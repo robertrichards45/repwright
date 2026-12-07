@@ -1,5 +1,5 @@
 """Pasted future plans are reviewed locally and saved only once, never activated or logged."""
-import asyncio, os, io, zipfile
+import asyncio, os, io, zipfile, base64, re
 from xml.sax.saxutils import escape
 from playwright.async_api import async_playwright, expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
@@ -276,12 +276,64 @@ async def main():
         await q.get_by_role("button",name="Save as a new plan").click()
         await expect(q.locator("#pastedPlanStatus")).to_contain_text("An identical plan is already saved")
         assert await q.evaluate("()=>RWDB.all('programs')")==saved_after_text
+        assert not any("/vendor/plan-ocr-7.0.0/" in r for r in requests)
+        image=q.locator("#pastedPlanImageHost")
+        assert await image.get_by_role("button",name="Prepare picture reader").is_hidden()
+        await q.get_by_text("Read a training plan screenshot",exact=True).click()
+        await image.locator("#planImageFile").set_input_files({"name":"broken.png","mimeType":"image/png","buffer":b"not a picture"})
+        await expect(image.locator("#planImageStatus")).to_contain_text("standard PNG or JPEG")
+        await ctx.set_offline(False)
+        await image.get_by_role("button",name="Prepare picture reader").click()
+        await expect(image.locator("#planImageStatus")).to_contain_text("ready for offline use",timeout=20000)
+        await ctx.set_offline(True)
+        await q.reload()
+        await q.get_by_text("Read a training plan screenshot",exact=True).click()
+        src=await q.evaluate("""()=>{
+          const c=document.createElement('canvas');c.width=1350;c.height=390;
+          const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,c.width,c.height);
+          g.fillStyle='#111';g.font='34px sans-serif';
+          ['BeyondRep training plan','Weeks 1 to 2','Monday: Strength',
+           'Barbell bench press: 3 sets of 8 to 10 reps, rest 90 seconds'
+          ].forEach((line,i)=>g.fillText(line,30,55+i*72));
+          return c.toDataURL('image/png').split(',')[1];
+        }""")
+        await image.locator("#planImageFile").set_input_files({"name":"plan-screenshot.png","mimeType":"image/png","buffer":base64.b64decode(src)})
+        await expect(image.locator("#planImageStatus")).to_contain_text("Check the extracted text",timeout=22000)
+        frame=image.locator("#planImageFrame")
+        await image.get_by_role("button",name="Zoom screenshot").click()
+        await expect(image.get_by_role("button",name="Fit screenshot")).to_have_attribute("aria-pressed","true")
+        assert await frame.evaluate("e=>e.scrollWidth>e.clientWidth")
+        await image.get_by_role("button",name="Fit screenshot").click()
+        await expect(image.get_by_role("button",name="Zoom screenshot")).to_have_attribute("aria-pressed","false")
+
+        await expect(image.get_by_label("Text read from the picture")).to_have_value(re.compile("Barbell bench press: 3 sets of 8 to 10 reps, rest 90 seconds"))
+        use=image.get_by_role("button",name="Use checked text")
+        check=image.get_by_label("I checked the exercises, sets, reps, rest and units against the picture")
+        await expect(use).to_be_disabled()
+        await check.check()
+        await image.get_by_label("Text read from the picture").press("End")
+        await image.get_by_label("Text read from the picture").press("Space")
+        await expect(use).to_be_disabled()
+        await check.check()
+        await raw.fill("Keep my draft")
+        await use.click()
+        await expect(image.locator("#planImageStatus")).to_contain_text("Clear the current plan text")
+        await expect(raw).to_have_value("Keep my draft")
+        assert await q.evaluate("()=>RWDB.all('programs')")==saved_after_text
+        await raw.fill("")
+        await use.click()
+        await expect(image.locator("#planImageStatus")).to_contain_text("Text copied to the unsaved plan")
+        await q.get_by_label("Plan name").fill("Screenshot plan review")
+        await q.get_by_role("button",name="Review pasted plan").click()
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("3 × 8-10 · rest 90s")
+        assert await q.evaluate("()=>RWDB.all('programs')")==saved_after_text
+
 
         assert await inactive()==before
         assert not any("/api/ai" in r for r in requests)
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: offline CSV, TSV, XLSX, selectable PDF and written prescriptions and timer-target import, escaped preview, explicit save, duplicate protection and no activation/history write")
+    print("PASS Chromium: offline CSV, TSV, XLSX, selectable PDF, written prescriptions, reviewed screenshots and timer-target import, escaped preview, explicit save, duplicate protection and no activation/history write")
 
 if __name__=="__main__":
     asyncio.run(main())
