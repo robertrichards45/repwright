@@ -153,7 +153,10 @@ window.RWGuidedSession = (() => {
         if (session !== scope || !scope.spoken || scope.quiet || document.hidden || !audioReady()) return;
         const key = clipKey(line, scope);
         if (clipCache.has(key)) continue;
-        try { rememberClip(key, await fetchVoice(line, scope, AbortSignal.timeout(15000))); } catch { return; }
+        try {
+          const blob=await fetchVoice(line,scope,AbortSignal.timeout(15000),true);
+          if(blob)rememberClip(key,blob);
+        } catch { return; }
       }
     }
     async function voiceBlob(text, scope, signal) {
@@ -164,14 +167,15 @@ window.RWGuidedSession = (() => {
       rememberClip(key, blob);
       return blob;
     }
-    async function fetchVoice(text, scope, signal) {
+    async function fetchVoice(text, scope, signal, cacheOnly=false) {
       if(!audioReady() || signal.aborted || document.hidden)throw new Error("Cloud voice is off.");
       const {S} = state();
       const response = await fetch("/api/guided-voice", {
         method:"POST", signal,
         headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
-        body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice, intensity:coachPrefs().intensity, adult:coachPrefs().adult}),
+        body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice, intensity:coachPrefs().intensity, adult:coachPrefs().adult, ...(cacheOnly?{cacheOnly:true}:{})}),
       });
+      if (cacheOnly && response.status===404) return null;
       if (!response.ok || !audioReady() || signal.aborted || document.hidden) throw new Error("Voice request failed.");
       const blob = await response.blob();
       if (blob.size > (blob.type === "audio/wav" ? 2200000 : 1000000)) throw new Error("Voice cue is too large.");
@@ -423,7 +427,7 @@ window.RWGuidedSession = (() => {
       if (!state().restEnd && !workout.interval) void nextCue();
       const scope = session;
       const nav = typeof navigator !== "undefined" ? navigator : {};
-      if (scope.spoken && audioReady() && nav.onLine !== false && !nav.connection?.saveData && typeof setTimeout === "function")
+      if (scope.spoken && audioReady() && state().SERVER.guidedCueLookup===true && nav.onLine !== false && !nav.connection?.saveData && typeof setTimeout === "function")
         setTimeout(() => { if (session === scope) void preloadRecurring(scope); }, 4000);
     }
     function autoStart() {

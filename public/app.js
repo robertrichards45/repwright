@@ -52,7 +52,7 @@ const guideOf = x => RW.GUIDES[x.n] || null;
 const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.p === "core" && /plank|hold|carry/i.test(x.n)) ? "time" : "strength";
 
 /* ================= state ================= */
-const SETTINGS0 = {intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
 const RELEASE_NOTES=Object.freeze({
   id:"workout-tools-2026-12-07",
@@ -165,7 +165,7 @@ async function checkServer() {
     if (!r.ok) throw new Error("BeyondRep is unavailable");
     const j = await r.json();
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, checked:true, online:true};
+    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, liveVoicePaused:j.liveVoicePaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
       S.settings.aiConsent = false;
       S.settings.aiConsentProvider = null;
@@ -2630,7 +2630,8 @@ async function finishWorkout(expected) {
     if (e.kind !== "strength") { sets += e.sets.filter(countsAsSet).length; continue; }
     const prev = bestOf(e.exId, A.start); let now = {e1:0};
     for (const z of e.sets) if (z.t !== "w") { if (countsAsSet(z)) sets++; if (!loadCounts(e, z)) continue; const lb = toLb(+z.w || 0, z.u); vol += lb * (+z.r || 0) * handsFor(e); const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
-    if (now.e1 && prev.e1 && now.e1 > prev.e1 * 1.005) prs.push({exId:e.exId, name:e.name, text:`${fmtW(now.w, now.u)} ${S.settings.units} × ${now.r} — est. 1RM ${Math.round(S.settings.units === "kg" ? now.e1 * KG : now.e1)} (estimate)`});
+    // RW-P52.02: load, reps-at-load and estimated-1RM records against comparable history only.
+    for (const record of window.RWRecords?.find(SESS, e, A.start) || []) prs.push({exId:e.exId, name:e.name, type:record.type, text:RWRecords.describe(record, S.settings.units)});
   }
   const unloggedExercises = A.exercises.filter(e => !e.skipped && !e.sets.some(z => recordedSet(e,z))).map(e => e.name);
   const sess = {...A, end, exercises:kept, volumeLb:Math.round(vol), setCount:sets, prs, source:"repwright",
@@ -2646,6 +2647,12 @@ async function finishWorkout(expected) {
     return false;
   }
   if (ACTIVE !== A) return false;
+  // RW-P52.03: optional spoken recognition, only after the session is saved and only when the person asked for it.
+  if (S.settings.announceRecords && prs.length && !document.hidden) try {
+    const line = `New record on ${prs[0].name}${prs.length > 1 ? ` and ${prs.length - 1} more` : ""}.`;
+    const cue = window.speechSynthesis && RWPersonalities.deviceCue(line, S.voiceStyle || "motivational", S.settings.coachIntensity, window);
+    if (cue) speechSynthesis.speak(cue);
+  } catch {}
   SESS.unshift(sess);
   void syncHeartRate();
   ACTIVE = null; restEnd = 0; guide.stop(); if (expected === undefined) await RWDB.del("kv", "active"); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
@@ -2699,6 +2706,23 @@ function pickExercise(title, {pattern = null, exclude = [], profile = trainingPr
 
 /* ================= PROGRESS / HISTORY / CHECK-IN / VERDICT ================= */
 let progEx = null, calMonth = null;
+// RW-P52.01/.03/.04/.05: recovery-friendly milestones with opt-in sharing of a single record.
+function milestonesCard() {
+  if (!window.RWRecords || !SESS.some(s => !s.completionOnly)) return "";
+  const m = RWRecords.milestones(SESS);
+  const diff = (a, b, unit) => b ? `${a > b ? "up" : a < b ? "down" : "level"} from ${b}${unit}` : "";
+  const vol = lb => Math.round(S.settings.units === "kg" ? lb * KG : lb).toLocaleString();
+  const weekLine = m.thisWeek.workouts
+    ? `This week: ${m.thisWeek.workouts} workout${m.thisWeek.workouts === 1 ? "" : "s"}, ${m.thisWeek.sets} sets, ${vol(m.thisWeek.volumeLb)} ${S.settings.units} lifted${m.lastWeek.workouts ? ` (${diff(m.thisWeek.sets, m.lastWeek.sets, " sets")} last week)` : ""}.`
+    : m.lastWeek.workouts ? `Nothing logged yet this week. Last week: ${m.lastWeek.workouts} workout${m.lastWeek.workouts === 1 ? "" : "s"}, ${m.lastWeek.sets} sets.` : "A fresh week. Rest weeks are part of training.";
+  return `<section class="card stack" aria-labelledby="msHd" style="gap:10px"><h3 id="msHd" style="margin:0">Milestones</h3>
+    <div class="row between" style="flex-wrap:nowrap"><span><b>Active in ${m.activeWeeks} of the last ${m.weeks} weeks</b><span class="small mute" style="display:block">Counts weeks with any workout. Rest days never count against you.</span></span>
+      <span class="row" style="gap:3px;flex-wrap:nowrap" aria-hidden="true">${m.active.map(on => `<i style="width:8px;height:22px;border-radius:3px;background:${on ? "var(--acc)" : "var(--line)"}"></i>`).join("")}</span></div>
+    <p class="small" style="margin:0">${esc(weekLine)}</p>
+    ${m.recent.length ? `<div class="list">${m.recent.map((r, i) => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(r.name)}</b><span class="small mute" style="display:block">${esc(r.text)} · ${esc(fmtDate(r.date))}</span></span><button class="btn sm ghost" data-act="shareRecord" data-i="${i}" aria-label="Share ${esc(r.name)} record">Share</button></div>`).join("")}</div>
+      <p class="small mute" style="margin:0">${m.recordsThisMonth} record${m.recordsThisMonth === 1 ? "" : "s"} this month. Sharing includes only the exercise and the numbers.</p>` : `<p class="small mute" style="margin:0">Records appear here when you beat a comparable earlier set.</p>`}
+  </section>`;
+}
 VIEWS.progress = () => {
   const now = new Date(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
@@ -2709,6 +2733,7 @@ VIEWS.progress = () => {
   const monthN = SESS.filter(x => x.start >= mStart && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
   return `<div class="stack"><div class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></div>
   <div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Personal records</span></div></div>
+  ${milestonesCard()}
   <div class="row"><a class="btn sm" href="#photos">Progress photos</a><a class="btn sm" href="#review">Program review</a>${S.settings.bodyOn ? '<a class="btn sm" href="#body">Body measurements</a>' : ""}</div>
   <div class="grid2"><a class="card qa2" href="#verdict">${ic("spark",26)}<b>Am I making progress?</b><span class="small mute">A direct verdict with the evidence</span></a><a class="card qa2" href="#checkin">${ic("progress",26)}<b>Weekly check-in</b><span class="small mute">Planned vs done, next steps</span></a></div>
   <div class="card"><div class="row between"><button class="btn sm" data-act="calNav" data-d="-1" aria-label="Previous month">‹</button><h3>${m.toLocaleDateString(undefined, {month:"long", year:"numeric"})}</h3><button class="btn sm" data-act="calNav" data-d="1" aria-label="Next month">›</button></div>
@@ -3440,7 +3465,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
@@ -3455,6 +3480,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
   <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">Coach always tries your chosen AI voice first. Turn this off to see check-in questions as text instead of hearing a different voice.</p>
+  <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
   <label class="switch"><input id="readinessCheckIn" type="checkbox" ${st.readinessCheckIn !== false ? "checked" : ""}> Quick check-in before planned workouts</label>
   <label class="switch"><input id="coachAdultLanguage" type="checkbox" ${st.coachAdultLanguage === true ? "checked" : ""}> I’m 18 or older — allow occasional casual profanity</label><p class="small mute" style="margin:0">Off by default. Never insults, slurs or pressure, and never used about pain or injury.</p><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
   <div class="card stack"><h3>Apple Health</h3>
@@ -3495,6 +3521,7 @@ VIEWS.settings.after = () => {
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
   $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
   $("#deviceVoiceFallback").onchange = e => { S.settings.deviceVoiceFallback = e.target.checked; void saveState(); };
+  $("#deviceRoutineReadback").onchange = e => { S.settings.deviceRoutineReadback = e.target.checked; void saveState(); };
   $("#readinessCheckIn").onchange = e => { S.settings.readinessCheckIn = e.target.checked; void saveState(); };
   $("#coachAdultLanguage").onchange = e => { S.settings.coachAdultLanguage = e.target.checked; void saveState(); };
   $("#coachFrequencySetting").onchange = e => { S.settings.coachFrequency = RWPersonalities.frequencyKey(e.target.value); void saveState(); };
@@ -4400,6 +4427,7 @@ function liveCoach(previewOnly = false) {
   if (S.settings.coachMicMuted) unavailable = "Coach’s microphone is muted. Unmute it in Settings to start a conversation.";
   else if (!SERVER.online) unavailable = "Live Coach needs an internet connection. Reopen it when you’re online.";
   else if (!SERVER.checked) unavailable = "BeyondRep is checking the AI connection. Close this and try again in a moment.";
+  else if (SERVER.liveVoicePaused) unavailable = "Live Coach is paused. Use Guided Coach or text.";
   else if (!SERVER.ai || SERVER.provider !== "openai") unavailable = "Live Coach requires an OpenAI connection.";
   else if (SERVER.passcode && !S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
   else if (!hasAiConsent("openai")) unavailable = "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
@@ -4420,9 +4448,10 @@ function liveCoach(previewOnly = false) {
     coachName: cnameOf(),
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
-    unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly), speechTurn,
+    unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
+    deviceRoutineReadback:S.settings.deviceRoutineReadback===true, speechTurn,
     autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true,
-    mayStart:()=>hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
+    mayStart:()=>hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&!SERVER.liveVoicePaused&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
     onVoiceConsent:()=>{ if(hasAiConsent("openai")&&S.settings.liveVoiceConsent!==true){S.settings.liveVoiceConsent=true;void saveState();} },
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
     commandTurn:commandEnabled ? releaseGuidance.command : undefined,
@@ -5499,6 +5528,7 @@ document.addEventListener("click", async e => {
     case "wipeYes": await RWDB.wipe(); location.hash = "#today"; location.reload(); break;
     case "sharePlan": { const p = PROGS[b.dataset.id]; if (p) shareTextSheet(p.name, planText(p)); break; }
     case "shareDay": shareTextSheet("Daily workout recap", "", ymd()); break;
+    case "shareRecord": { const r = RWRecords.milestones(SESS).recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
     case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); go("history"); toast("Session deleted", async () => { SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
     case "reloadBuild": {

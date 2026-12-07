@@ -54,6 +54,7 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
       store:false
     };
     if (json) body.text = {format:{type:"json_object"}};
+    if (provider.model==="gpt-5-mini"&&provider.reasoningEffort==="low")body.reasoning={effort:"low"};
   } else {
     headers["x-api-key"] = provider.key;
     headers["anthropic-version"] = "2023-06-01";

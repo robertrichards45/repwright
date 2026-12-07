@@ -24,6 +24,12 @@ async def main():
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
         await page.goto(BASE+"/#settings")
+        routine=page.get_by_label("Use my phone’s voice for routine commands")
+        await expect(routine).not_to_be_checked()
+        await routine.check()
+        await page.reload()
+        await expect(routine).to_be_checked()
+        await routine.uncheck()
         enable=page.get_by_label("Allow AI features to send the needed data to OpenAI")
         await expect(enable).to_be_visible()
         await page.goto(BASE+"/#today")
