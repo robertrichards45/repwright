@@ -113,6 +113,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-12.01 (routing policy by task) | yes | yes | — | n/a | yes | [72] |
 | RW-12.02 (advanced model escalation via configuration) | yes | yes | — | n/a | yes | [72] |
 | RW-12.03 (minimal context per task) | yes | yes | — | n/a | yes | [72] |
+| RW-14.04 (multi-worker cache and privacy tested; experiments disabled) | yes | yes | — | n/a | yes | [73] |
+| RW-14.01 (reusable cues, context, anti-repetition, device cache, private dynamic audio) | yes | yes | — | n/a | yes | [73] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
