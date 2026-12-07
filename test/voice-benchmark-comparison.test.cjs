@@ -30,3 +30,36 @@ test('invalid observations or repeats are not silently averaged and unneeded inp
   assert.throws(()=>compareVoicePilot({...fixture,trials:[{...good,review:{...judgments,clarity:6}}]}),/Invalid/);
   assert.doesNotMatch(JSON.stringify(compareVoicePilot({...fixture,trials:[good]})),/synthetic-private|fake-private/);
 });
+
+test('declared cohort keeps missing cases in coverage and never treats an omitted hard case as success',()=>{
+  const equal=sample('case-one','candidate',{review:{...judgments}});
+  const report=compareVoicePilot({...fixture,expectedCaseIds:['case-one','missing-case'],
+    trials:[sample('case-one','reference'),equal]});
+  assert.equal(report.coverage.cases,2);
+  assert.equal(report.coverage.reviewPairs,1);
+  assert.equal(report.pairedEstimateComparison,null);
+  assert.equal(report.pairedPilotQualityScreen.status,'incomplete');
+  assert.throws(()=>compareVoicePilot({...fixture,expectedCaseIds:['missing-case'],trials:[equal]}),/Unexpected/);
+  assert.throws(()=>compareVoicePilot({...fixture,expectedCaseIds:['case-one','case-one'],trials:[equal]}),/Invalid expected/);
+});
+
+test('absolute candidate quality failures do not hide behind an equally flawed reference',()=>{
+  const bad={...judgments,accuracy:false};
+  const trials=[sample('case-one','reference',{review:bad}),sample('case-one','candidate',{review:bad})];
+  const bundle={...fixture,expectedCaseIds:['case-one'],trials};
+  const report=compareVoicePilot(bundle);
+  assert.equal(report.qualityRegressions.accuracy,0);
+  assert.equal(report.pairedPilotQualityScreen.candidateBelowMinimum.accuracy,1);
+  assert.equal(report.pairedPilotQualityScreen.status,'failed');
+  assert.equal(compareVoicePilot({...bundle,trials:trials.map(row=>({...row,review:{...judgments}}))}).pairedPilotQualityScreen.status,'screen-cleared');
+  assert.equal(compareVoicePilot({...fixture,trials}).pairedPilotQualityScreen.status,'no-declared-case-roster');
+  assert.equal(report.pairedPilotQualityScreen.releaseApproval,false);
+});
+
+test('known regressions fail the screen even before the full roster is reviewed',()=>{
+  const report=compareVoicePilot({...fixture,expectedCaseIds:['case-one','case-two'],
+    trials:[sample('case-one','reference'),sample('case-one','candidate')]});
+  assert.equal(report.pairedPilotQualityScreen.status,'failed');
+  assert.equal(report.pairedPilotQualityScreen.candidateBelowMinimum.expression,1);
+  assert.equal(report.qualityRegressions.expression,1);
+});
