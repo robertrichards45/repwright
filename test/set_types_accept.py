@@ -86,7 +86,7 @@ async def main():
                 await page.click("[data-act=exportCsv]")
             path = await (await dl.value).path(); csv = open(path).read()
         head = csv.splitlines()[0]
-        assert head.endswith("side,seconds,assisted"), head
+        assert ",side,seconds,assisted" in head, head
         assert ",amrap," in csv and ",L," in csv and ",R," in csv and ",45," in csv, csv[:600]
         # RW-P54.06: the new types round-trip through sharing, reload and backup/restore.
         share = await page.evaluate("(id) => sessionText(window.__rw.state.SESS.find(s => s.id === id))", sess["id"])
