@@ -400,3 +400,15 @@ test("warm-up and cool-down commands are specific and require actual durations f
   assert.equal(RWGuided.parse("could you start warming up with me").type,"question");
   assert.equal(RWGuided.parse("I already told her to skip the cool-down").type,"question");
 });
+
+test("guided gym changes require explicit inventory and do not guess unknown machines",()=>{
+  assert.deepEqual(RWGuided.parse("Today I have dumbbells and a bench"),{type:"workout_equipment",available:["bn","db"]});
+  assert.deepEqual(RWGuided.parse("For this workout I only have bodyweight only"),{type:"workout_equipment",available:[]});
+  assert.equal(RWGuided.parse("I'm at a hotel gym today").type,"workout_equipment_location");
+  assert.equal(RWGuided.parse("Today I have plates").type,"workout_equipment_unrecognized");
+  assert.deepEqual(RWGuided.parse("Today I have a pull-up bar"),{type:"workout_equipment",available:["pb"]});
+  assert.equal(RWGuided.parse("Today I have dumbbells and an unknown machine").type,"workout_equipment_unrecognized");
+  assert.equal(RWGuided.parse("He said today I have dumbbells").type,"question");
+  assert.equal(RWGuided.parse("Today I only have twenty minutes").type,"time_budget");
+  assert.notEqual(RWGuided.parse("Today I have a headache").type,"workout_equipment_unrecognized");
+});

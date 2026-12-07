@@ -126,3 +126,7 @@ Run the candidate with `PORT=3187 npm start` from an isolated workspace without 
 ## Phase 2: Different gym today
 
 A separately confirmed inventory can be previewed and applied to one active workout, without assuming a commercial gym has any particular machine or editing the saved program and home equipment. Compatible same-pattern alternatives get blank loads and respect existing movement restrictions; logged sets and exercises with no equivalent are kept. The active workout stores the exact available equipment for subsequent substitute suggestions. Applying or immediately undoing refuses a stale workout write. This does not add GPS tracking, automatic equipment recognition, or permanent profile changes.
+
+## Phase 2: Guided Coach one-workout equipment
+
+Explicit check-ins such as “Today I have dumbbells and a bench” preview grounded changes to the active workout. A place name never implies equipment, and one unrecognized item prevents partial application. Confirmation is required, and previews with several substitutions or an unmatched exercise are redirected to the full manual review. This uses the existing opt-in guided interface; speech recognition on an actual iPhone is still unverified.
