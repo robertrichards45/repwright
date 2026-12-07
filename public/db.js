@@ -29,6 +29,23 @@ window.RWDB = (() => {
   return {
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
+    compareAndPutBody: (expected, next, options, fallback) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+      const read = store.get("state");
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => {
+        try {
+          const latest = read.result || fallback;
+          if (JSON.stringify(latest.body || []) !== expected) return resolve({saved:false});
+          const updated = {...latest,body:next};
+          if (options.settings) updated.settings = {...latest.settings,...options.settings};
+          const weightChanged = Object.hasOwn(options,"weight") && (!Object.hasOwn(options,"expectedWeight") || latest.profile?.weightLb === options.expectedWeight);
+          if (weightChanged) updated.profile = {...latest.profile,weightLb:options.weight};
+          const write = store.put(updated,"state");
+          write.onerror = () => reject(write.error);
+          write.onsuccess = () => resolve({saved:true,weightChanged,weight:updated.profile?.weightLb});
+        } catch (error) { reject(error); store.transaction.abort(); }
+      };
+    })),
     compareAndPutActive: (expected, next) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       const read = store.get("active");
       read.onerror = () => reject(read.error);
