@@ -4,18 +4,20 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
     const options = (keys, label) => keys.map(key=>`<option value="${key}">${label(key)}</option>`).join("");
+    const savedStyle = Object.hasOwn(styles,style) ? style : "motivational";
+    const savedVoice = voiceSetting === "auto" ? "auto" : voices.includes(voice) ? voice : "auto";
     const safeName = String(coachName || "Coach").replace(/[<>&"]/g, "");
     const dialog = sheet(`${previewOnly ? "" : `<div class="fp-voice" data-state="idle" aria-hidden="true"><span class="fp-orb"><i></i><i></i><i></i><i></i><i></i></span><b class="fp-voice-state">Ready</b></div>`}<h3>${previewOnly ? "Coach voice" : `Talk to ${safeName}`}</h3>
-      <div class="grid2"><label class="f">Delivery<select id="liveCoachStyle">${options(Object.keys(styles),key=>styles[key])}</select></label>
+      ${previewOnly ? `<div class="grid2"><label class="f">Delivery<select id="liveCoachStyle">${options(Object.keys(styles),key=>styles[key])}</select></label>
         <label class="f">Voice<select id="liveCoachVoice"><option value="auto">Match the delivery style</option>${options(voices,key=>key[0].toUpperCase()+key.slice(1))}</select></label></div>
-      ${previewOnly ? `<label class="f">Sample<select id="liveCoachSample"><option value="neutral">Same line for every style</option><option value="rally">Encouragement in this style</option><option value="set">Set confirmation</option><option value="rest">Rest cue</option><option value="pain">Pain response (calm in every style)</option></select></label>` : ""}
-      <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button>${previewOnly ? '<button class="btn ghost" id="liveCoachPreviewStop">Stop</button>' : ""}</div>
-      ${previewOnly ? '<p class="small mute">Each style reads the same line so you can compare its delivery.</p>' : ''}
+        <label class="f">Sample<select id="liveCoachSample"><option value="neutral">Same line for every style</option><option value="rally">Encouragement in this style</option><option value="set">Set confirmation</option><option value="rest">Rest cue</option><option value="pain">Pain response (calm in every style)</option></select></label>
+        <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button><button class="btn ghost" id="liveCoachPreviewStop">Stop</button></div>
+        <p class="small mute">Each style reads the same line so you can compare its delivery.</p>` : `<p class="small mute" id="liveCoachDelivery" data-style="${savedStyle}">Delivery: ${styles[savedStyle]}</p>`}
       ${previewOnly ? "" : `<p>${commandTurn ? "Log a set, change your rest, or ask a workout question." : "Start a two-way conversation about your workout."}</p>
       <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
@@ -43,6 +45,7 @@ window.RWLiveCoach = (() => {
         <button class="btn" id="liveCoachSound" hidden>Enable speaker</button>
         <button class="btn" id="liveCoachMute" aria-pressed="false" hidden>Mute mic</button>
         <button class="btn" id="liveCoachEnd" hidden>End conversation</button>
+        ${!previewOnly && useText ? '<button class="btn ghost" id="liveCoachUseText">Use text</button>' : ""}
         <button class="btn ghost" id="liveCoachClose">Close</button></div>`);
     const audio = dialog.querySelector("#liveCoachAudio");
     audio?.addEventListener?.("playing", () => orbSet?.("speaking"));
@@ -78,10 +81,12 @@ window.RWLiveCoach = (() => {
     const feedbackSkip = feedbackCard && dialog.querySelector("#liveCoachFeedbackSkip");
     let shownFeedback = null, readingFeedback = null, attemptedFeedback;
     let locallyMuted = false;
-    styleSelect.value = Object.hasOwn(styles,style) ? style : "motivational";
-    voiceSelect.value = voiceSetting === "auto" ? "auto" : voices.includes(voice) ? voice : "auto";
-    const selection = () => ({style:styleSelect.value, intensity, adult:adult === true, voice:voiceSelect.value === "auto" ? window.RWPersonalities?.get(styleSelect.value)?.autoVoice || catalog?.styleVoices[styleSelect.value] || "marin" : voiceSelect.value});
-    styleSelect.onchange = voiceSelect.onchange = () => {
+    if(previewOnly){styleSelect.value=savedStyle;voiceSelect.value=savedVoice;}
+    const selection = () => {
+      const style=previewOnly?styleSelect.value:savedStyle, voice=previewOnly?voiceSelect.value:savedVoice;
+      return {style,intensity,adult:adult===true,voice:voice==="auto"?window.RWPersonalities?.get(style)?.autoVoice||catalog?.styleVoices[style]||"marin":voice};
+    };
+    if(previewOnly)styleSelect.onchange = voiceSelect.onchange = () => {
       if (call || speech) return;
       stopPlayback();
       if (previewAvailable) status.textContent = "";
@@ -129,8 +134,7 @@ window.RWLiveCoach = (() => {
           void Promise.resolve().then(() => promptForFeedback(target.key));
         }
       }
-      preview.disabled = busy || !previewAvailable;
-      voiceSelect.disabled = styleSelect.disabled = busy;
+      if(previewOnly){preview.disabled=busy||!previewAvailable;voiceSelect.disabled=styleSelect.disabled=busy;}
     }
     function cancelFeedbackReading() {
       const previous = readingFeedback;
@@ -341,7 +345,7 @@ window.RWLiveCoach = (() => {
     }
 
     async function connect() {
-      if (call || speech || blocked || locallyMuted || previewOnly) return;
+      if (call || speech || blocked || locallyMuted || previewOnly || !mayStart() || document.hidden || !dialog.isConnected) return;
       stopPlayback();
       const selected = selection();
       const current = {abort:new AbortController(), greet:!greeted};
@@ -356,7 +360,7 @@ window.RWLiveCoach = (() => {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true},
         });
-        if (call !== current || !dialog.isConnected || document.hidden) {
+        if (call !== current || !dialog.isConnected || document.hidden || !mayStart()) {
           stream.getTracks().forEach(track => track.stop());
           if (call === current) stop("Conversation ended.");
           return;
@@ -408,6 +412,7 @@ window.RWLiveCoach = (() => {
         const offer = await peer.createOffer();
         await peer.setLocalDescription(offer);
         if (call !== current) return;
+        if (!mayStart() || !dialog.isConnected || document.hidden) { stop("Live voice is no longer allowed."); return; }
         const response = await fetch("/api/live-coach", {
           method:"POST",
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
@@ -432,7 +437,7 @@ window.RWLiveCoach = (() => {
     start.disabled = !!blocked;
     status.textContent = (!previewOnly && blocked) || (!previewAvailable && previewOnly ? "An OpenAI connection and app passcode are needed for voice samples." : "");
     controls();
-    start.onclick = connect;
+    start.onclick = () => { if(!blocked && mayStart() && !document.hidden && dialog.isConnected) onVoiceConsent?.(); return connect(); };
     turn.onclick = () => listenOnce();
     // RW-VOICE.22: context samples use the exact style, voice and intensity selected.
     const sampleText = (kind, style) => kind === "rally" ? window.RWPersonalities?.get(style).prompts[0]
@@ -441,7 +446,7 @@ window.RWLiveCoach = (() => {
       : kind === "pain" ? "Stop that movement. Don’t push through pain. We can pick something that feels okay, or end here for today." : null;
     const previewStop = dialog.querySelector("#liveCoachPreviewStop");
     if (previewStop) previewStop.onclick = () => { stopPlayback(); window.speechSynthesis?.cancel(); status.textContent = "Stopped."; };
-    preview.onclick = async () => {
+    if(previewOnly)preview.onclick = async () => {
       if (call || speech || !previewAvailable) return;
       const settings = selection();
       const text = sampleText(dialog.querySelector("#liveCoachSample")?.value, settings.style);
@@ -465,6 +470,7 @@ window.RWLiveCoach = (() => {
     };
     end.onclick = () => stop("Conversation ended.");
     dialog.querySelector("#liveCoachClose").onclick = closeSheet;
+    if(useText && !previewOnly)dialog.querySelector("#liveCoachUseText").onclick = useText;
     const background = () => {
       if (document.hidden && (call || speech || playback || readingFeedback)) stop("Voice stopped when BeyondRep left the foreground.");
       else if (feedbackCard) controls();
@@ -492,6 +498,7 @@ window.RWLiveCoach = (() => {
     window.addEventListener("pagehide", leave);
     window.addEventListener("rw-guided-result", receiveSpeech);
     document.addEventListener("visibilitychange", background);
+    if(autoStart) void connect();
   }
   return {open};
 })();
