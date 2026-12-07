@@ -98,6 +98,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-19.04 (visual similarity / perceptual matching validated) | yes | yes | — | n/a | yes | [66] |
 | RW-19.05 (complementary crops merged safely) | yes | yes | — | n/a | yes | [66] |
 | RW-19.06 (legitimate repeat sessions kept; clear import summary) | yes | yes | — | n/a | yes | [66] |
+| RW-10.01 (Smart, on-demand, high-energy, quiet, mic-muted modes as coherent settings) | yes | yes | — | n/a | yes | [67] |
+| RW-10.02 (preferences persist) | yes | yes | — | n/a | yes | [67] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

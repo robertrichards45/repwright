@@ -3471,7 +3471,11 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
-  <div class="card stack"><h3 id="coachSettingsHeading" tabindex="-1">Coach settings</h3><div class="grid2">
+  <div class="card stack"><h3 id="coachSettingsHeading" tabindex="-1">Coach settings</h3>
+  <fieldset class="stack" style="border:0;padding:0;margin:0;gap:6px"><legend class="small" style="font-weight:600;margin-bottom:6px">Coach mode</legend>
+    <div class="seg" role="radiogroup" aria-label="Coach mode">${Object.entries(COACH_MODES).map(([k, m]) => `<button type="button" role="radio" aria-checked="${coachMode() === k}" class="${coachMode() === k ? "on" : ""}" data-act="coachMode" data-mode="${k}">${esc(m.label)}</button>`).join("")}</div>
+    <p class="small mute" style="margin:0" id="coachModeHelp">${esc(coachMode() === "custom" ? "Custom: you’ve set the controls below yourself. Pick a mode to reset them together." : COACH_MODES[coachMode()].help)}</p></fieldset>
+  <div class="grid2">
     <label class="f">Your coach's name<input type="text" id="coachNameSetting" maxlength="24" autocomplete="off" placeholder="Coach" value="${esc(S.settings.coachName || "")}"><span class="small mute" style="font-weight:400">Shown on Today and in coaching. The wake phrase stays “Hey Coach”.</span></label>
     <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries(RWGuided.styleLabels).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Workout voice<select id="coachVoiceSetting"><option value="auto" ${!legacyCoachVoice() || legacyCoachVoice() === "auto" ? "selected" : ""}>Match the delivery style</option>${RWGuided.voices.map(value => `<option value="${value}" ${legacyCoachVoice() === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
@@ -4424,6 +4428,26 @@ function aiLimitsText() {
   const l = SERVER.limits || {};
   const parts = [l.perMinute > 0 && `up to ${l.perMinute} AI requests a minute from this device`, l.daily > 0 && `${Number(l.daily).toLocaleString()} AI requests a day across this server`].filter(Boolean);
   return `${parts.length ? `Usage limits: ${parts.join("; ")}. ` : ""}If a limit is reached, AI pauses for a while; logging, timers, history and backups keep working.`;
+}
+// RW-10.01/.02: one tap sets the related Coach controls together, so they never contradict each other.
+// Timers, logging and safety messages work the same in every mode.
+const COACH_MODES = {
+  smart:{label:"Smart", help:"Cues at the usual moments, normal energy. Coach listens briefly after a question or check-in.", set:{guideQuiet:false, coachMicMuted:false, coachFrequency:"normal", coachIntensity:"normal"}},
+  ondemand:{label:"On demand", help:"No automatic spoken cues. Coach answers when you tap Voice check-in or ask.", set:{guideQuiet:true, coachMicMuted:false, coachFrequency:"minimal", coachIntensity:"normal"}},
+  energy:{label:"High energy", help:"More frequent encouragement with higher intensity. Safety and pain guidance stay calm.", set:{guideQuiet:false, coachMicMuted:false, coachFrequency:"frequent", coachIntensity:"high"}},
+  quiet:{label:"Quiet", help:"No spoken cues and Coach’s microphone off. Timers, logging and on-screen guidance still work.", set:{guideQuiet:true, coachMicMuted:true, coachFrequency:"minimal", coachIntensity:"low"}},
+};
+function coachMode() {
+  const st = S.settings, val = k => k === "coachFrequency" ? RWPersonalities.frequencyKey(st[k]) : k === "coachIntensity" ? RWPersonalities.intensityKey(st[k]) : !!st[k];
+  return Object.entries(COACH_MODES).find(([, m]) => Object.entries(m.set).every(([k, v]) => val(k) === v))?.[0] || "custom";
+}
+async function applyCoachMode(key) {
+  const mode = COACH_MODES[key]; if (!mode) return;
+  const {coachMicMuted, guideQuiet, ...rest} = mode.set;
+  Object.assign(S.settings, rest);
+  guide.setQuiet?.(guideQuiet); S.settings.guideQuiet = guideQuiet;
+  guide.setMicMuted(coachMicMuted);
+  await saveState(); render(); toast(`Coach mode: ${mode.label}`);
 }
 function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
@@ -5484,6 +5508,7 @@ document.addEventListener("click", async e => {
     case "pain": { const e2 = A.exercises[ei]; e2.skipped = "pain"; await saveActive(); closeSheet(); render(); sheet(`<h3>Stopped ${esc(e2.name)}</h3><p>Good call. Don't push through pain. If it doesn't settle, or you notice numbness, tingling, weakness, or pain running down a leg, contact your doctor or physical therapist. Loss of bladder or bowel control or numbness in the groin needs emergency care.</p><p class="small mute">BeyondRep won't suggest a "safe" replacement for an injury. You can continue with the rest of your session if you feel fine.</p><button class="btn pri" data-act="close">OK</button>`); break; }
     case "unskip": delete A.exercises[ei].skipped; await saveActive(); render(); break;
     case "exSetup": exSetupSheet(b.dataset.ex); break;
+    case "coachMode": void applyCoachMode(b.dataset.mode); break;
     case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
