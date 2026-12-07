@@ -4641,7 +4641,7 @@ function samePastWorkout(other, session) {
 }
 function pastWorkoutSheet(offset) {
   const date = offset < 0 ? ymd(weekData(offset).ws) : ymd();
-  let drafts = [pastDraft({date})], busy = false, reading = false, screenshot = false, notice = "";
+  let drafts = [pastDraft({date})], busy = false, reading = false, screenshot = false, localPicture = false, notice = "";
   let dialog;
   function setInput(e, z, si) {
     const input = (key, label, value, options = "") => `<label class="f">${label}<input ${options} value="${esc(value)}" data-field="${key}"></label>`;
@@ -4667,8 +4667,8 @@ function pastWorkoutSheet(offset) {
       <label class="f">Start time (optional)<input type="time" data-field="time" value="${esc(draft.time)}"></label>
       <label class="f">Total minutes (optional)<input type="number" min="0" max="1440" step="any" data-field="duration" value="${draft.durationSeconds === "" ? "" : Number((draft.durationSeconds / 60).toFixed(3))}"></label></div>
       ${prog() ? `<label class="f">Credit a plan day (optional)<select data-field="dow">${planOptions(draft)}</select></label>` : ""}
-      ${draft.exercises.length ? `<details ${screenshot ? "open" : ""}><summary>Review ${draft.exercises.length} exercise${draft.exercises.length === 1 ? "" : "s"}</summary><div class="stack">
-      ${draft.exercises.map((e, ei) => `<details class="card stack" data-ex-index="${ei}"><summary>${esc(e.name)} · ${e.sets.length ? e.sets.length + " sets" : "completion only"}</summary>
+      ${draft.exercises.length ? `<details ${screenshot||localPicture ? "open" : ""}><summary>Review ${draft.exercises.length} exercise${draft.exercises.length === 1 ? "" : "s"}</summary><div class="stack">
+      ${draft.exercises.map((e, ei) => `<details class="card stack" data-ex-index="${ei}" ${localPicture?"open":""}><summary>${esc(e.name)} · ${e.sets.length ? e.sets.length + " sets" : "completion only"}</summary>
       <label class="f">Exercise name<input data-field="exercise" value="${esc(e.name)}"></label>
       ${e.kind === "cardio" && e.sets.some(set => set.dist) ? cardioDistanceFields(e,ei,"",true) : ""}
       ${e.sets.map((z, si) => setInput(e,z,si)).join("")}</details>`).join("")}</div></details>` : ""}
@@ -4680,7 +4680,13 @@ function pastWorkoutSheet(offset) {
       <p class="small mute" style="margin:0">Enter a workout name, paste a workout, or choose a file. Review each workout and its date before saving.</p>
       <div class="row"><label class="btn" style="cursor:pointer">Upload screenshot<input type="file" id="pastImage" accept="image/*" multiple hidden></label>
       <label class="btn" style="cursor:pointer">Choose CSV, JSON or text<input type="file" id="pastFile" accept=".csv,.json,.txt,text/csv,text/plain,application/json" hidden></label></div>
-      <p class="small mute" style="margin:0">Screenshots go to ${esc(providerLabel())} for extraction. The workout entries are saved on this device.</p>
+      <p class="small mute" style="margin:0">The Upload screenshot option sends pictures to ${esc(providerLabel())} for extraction. The workout entries are saved on this device.</p>
+      <details><summary>Read a workout screenshot on this device</summary>
+      <p class="small mute">Compare and correct the text first. Use these labels, an actual date, and explicit weight units:</p>
+      <pre class="small mute" style="white-space:pre-wrap">Workout: Evening lift
+Date: 2026-12-01 17:30
+Exercise: Bench press
+Set 1: 135 lb × 8</pre><div id="historyImageHost"></div></details>
       <details><summary>Paste workout text</summary><textarea id="pastText" rows="4" placeholder="Evening ride&#10;Bike — 20 minutes"></textarea>
       <button type="button" class="btn sm" id="pastParse">Review pasted workout</button></details>
       <p class="small mute" role="status" id="pastStatus" ${notice ? "" : "hidden"}>${esc(notice)}</p>
@@ -4688,16 +4694,26 @@ function pastWorkoutSheet(offset) {
       <div class="row"><button class="btn pri" type="submit" id="pastSave">Save selected workouts</button><button class="btn ghost" type="button" data-act="close">Cancel</button><button class="btn sm ghost" type="button" data-act="reportProblem" data-screen="import" data-cat="import">Report a wrong import</button></div></form>`);
     const el = id => dialog.querySelector("#" + id);
     function status(message) { el("pastStatus").hidden = !message; el("pastStatus").textContent = message; }
-    function loadRows(rows, scan = null) {
+    function loadRows(rows, scan = null, fromLocalPicture = false) {
       if (!rows.length) throw new Error("No workouts found. Try a clearer screenshot, a shared workout, or a CSV with Date and Exercise columns.");
       drafts = rows;
       screenshot = !!scan;
+      localPicture = fromLocalPicture;
       const exercises = rows.reduce((count, workout) => count + workout.exercises.length,0);
       notice = scan
         ? `Found ${rows.length} workout${rows.length === 1 ? "" : "s"} and ${exercises} exercise${exercises === 1 ? "" : "s"} across ${scan.total} screenshot section${scan.total === 1 ? "" : "s"}. ${scan.unreadable.length ? "Could not read sections " + scan.unreadable.join(", ") + ". " : ""}${!exercises ? "Only workout headings were visible. Upload the workout detail screen for exercises and sets. " : ""}${scan.alreadySaved ? scan.alreadySaved + " already saved. " : ""}${scan.repeated ? scan.repeated + " repeated screenshots skipped. " : ""}${scan.overlaps ? scan.overlaps + " possible overlaps to review. " : ""}${scan.failures?.length ? "Could not read screenshots " + scan.failures.join(", ") + ". " : ""}Review the dates and details before saving.`
+        : localPicture ? "Read on this device. Review the actual dates, sets, weights and units before saving."
         : `${rows.length} workout${rows.length === 1 ? "" : "s"} found. Confirm the dates and review the details below.`;
       draw();
     }
+    window.RWPlanImage?.mount(el("historyImageHost"),text=>{
+      if(reading||busy)return "Finish the current operation first.";
+      try {
+        const workouts=window.RWWorkoutScreenshot.parseCheckedLocalText(text);
+        loadRows(workouts.map(workout=>pastDraft(workout,true)),null,true);
+        return "";
+      } catch(error){return error.message||"The checked workout text was not recognized.";}
+    },{purpose:"history"});
     el("pastParse").onclick = () => {
       if (reading || busy) return;
       try { loadRows(readPastWorkouts(el("pastText").value)); } catch (error) { status(error.message); }

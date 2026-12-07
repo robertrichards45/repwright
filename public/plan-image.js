@@ -3,7 +3,7 @@
   'use strict';
   const maxBytes=2*1024*1024, maxHead=256*1024, maxSide=4000, maxPixels=6000000;
   const pngSignature=[137,80,78,71,13,10,26,10];
-  const formatError='Choose a standard PNG or JPEG screenshot of your training plan.';
+  const formatError='Choose a standard PNG or JPEG screenshot.';
   const sizeError='Choose a PNG or JPEG up to 2 MB and 6 megapixels (up to 4,000 pixels per side).';
   const invalid=()=>{throw Error(formatError);};
   function bounds(width,height,format){
@@ -98,7 +98,7 @@
         if(finished||signal?.aborted)throw Error("Image reading cancelled.");
         const {data}=await worker.recognize(file);
         const text=String(data?.text||"").trim();
-        if(!text||new TextEncoder().encode(text).length>64000)throw Error("No usable plan text was found. Try a clear screenshot or paste the text.");
+        if(!text||new TextEncoder().encode(text).length>64000)throw Error("No usable text was found. Try a clear screenshot or paste the text.");
         return text;
       })();
       return await Promise.race([run,deadline]);
@@ -107,21 +107,26 @@
       void close(worker);
     }
   }
-  function mount(host,acceptText){
+  function mount(host,acceptText,{purpose="plan"}={}){
     if(!host||typeof acceptText!=="function")return;
-    host.innerHTML=`<p class="small mute">Use a clear English PNG or JPEG screenshot of the written plan template, up to 2 MB. The picture stays on this device. The first use downloads a reader (about 5 MB). This cannot read scans inside PDF files.</p>
+    const history=purpose==="history";
+    host.innerHTML=`<p class="small mute">${history?"Use a clear English PNG or JPEG of your workout, up to 2 MB. The picture stays on this device. The first use downloads a reader (about 5 MB). Not all layouts can be read.":"Use a clear English PNG or JPEG screenshot of the written plan template, up to 2 MB. The picture stays on this device. The first use downloads a reader (about 5 MB). This cannot read scans inside PDF files."}</p>
       <div class="row wrap"><button type="button" class="btn sm" id="planImagePrepare">Prepare picture reader</button>
-      <button type="button" class="btn sm" id="planImageChoose">Choose a plan screenshot</button>
+      <button type="button" class="btn sm" id="planImageChoose">${history?"Choose a workout screenshot":"Choose a plan screenshot"}</button>
       <input type="file" id="planImageFile" accept=".png,.jpg,.jpeg,image/png,image/jpeg" hidden></div>
       <p class="small mute" id="planImageStatus" role="status"></p>
       <button type="button" class="btn sm" id="planImageZoom" aria-pressed="false" aria-controls="planImageFrame" hidden>Zoom screenshot</button>
       <div id="planImageFrame" role="region" aria-label="Screenshot preview. Scroll to inspect when zoomed." tabindex="0" style="max-height:62vh;overflow:auto" hidden>
-      <img id="planImagePreview" alt="Training plan screenshot you chose" style="max-width:100%;max-height:340px;object-fit:contain"></div>
+      <img id="planImagePreview" alt="${history?"Workout screenshot you chose":"Training plan screenshot you chose"}" style="max-width:100%;max-height:340px;object-fit:contain"></div>
       <div id="planImageReview" class="stack" hidden><p class="small mute">Picture reading can misread even valid-looking numbers. Compare the full screenshot with the text below and fix any errors before continuing.</p>
       <label class="f">Text read from the picture<textarea id="planImageText" rows="7" maxlength="64000" spellcheck="false"></textarea></label>
-      <label class="switch"><input type="checkbox" id="planImageChecked"> I checked the exercises, sets, reps, rest and units against the picture</label>
+      <label class="switch"><input type="checkbox" id="planImageChecked"> ${history?"I checked the workout date, exercises, sets, weights and units against the picture":"I checked the exercises, sets, reps, rest and units against the picture"}</label>
       <button type="button" class="btn sm" id="planImageUse" disabled>Use checked text</button></div>`;
-    const byId=id=>host.querySelector("#"+id), prep=byId("planImagePrepare"), choose=byId("planImageChoose"), file=byId("planImageFile"), status=byId("planImageStatus"),
+    if(history){
+      for(const el of host.querySelectorAll('[id^="planImage"]'))el.id=el.id.replace("planImage","historyImage");
+      host.querySelector("#historyImageZoom").setAttribute("aria-controls","historyImageFrame");
+    }
+    const byId=id=>host.querySelector("#"+(history?id.replace("planImage","historyImage"):id)), prep=byId("planImagePrepare"), choose=byId("planImageChoose"), file=byId("planImageFile"), status=byId("planImageStatus"),
       pic=byId("planImagePreview"), frame=byId("planImageFrame"), zoom=byId("planImageZoom"), review=byId("planImageReview"), text=byId("planImageText"), checked=byId("planImageChecked"), use=byId("planImageUse");
     let reading=null,preparing=null,previewUrl=null;
     function zoomPicture(active){
@@ -166,8 +171,8 @@
         previewUrl=root.URL.createObjectURL(selected);pic.src=previewUrl;frame.hidden=zoom.hidden=false;
         const result=await recognize(selected,c.signal);
         if(!host.isConnected||reading!==c)return;
-        text.value=result;review.hidden=false;status.textContent="Check the extracted text before reviewing the plan.";
-      }catch(error){if(host.isConnected&&reading===c)status.textContent=error.message||"Couldn’t read the plan screenshot.";}
+        text.value=result;review.hidden=false;status.textContent=history?"Check the extracted text before reviewing workout history.":"Check the extracted text before reviewing the plan.";
+      }catch(error){if(host.isConnected&&reading===c)status.textContent=error.message||(history?"Couldn’t read the workout screenshot.":"Couldn’t read the plan screenshot.");}
       finally{if(reading===c)reading=null;}
     };
     const sync=()=>{use.disabled=!checked.checked||!text.value.trim();};
@@ -175,7 +180,7 @@
     use.onclick=()=>{
       if(use.disabled)return;
       const result=acceptText(text.value.trim());
-      status.textContent=result||"Text copied to the unsaved plan. Review it before saving.";
+      status.textContent=result||(history?"Review the unsaved workout before saving.":"Text copied to the unsaved plan. Review it before saving.");
     };
   }
   const api=Object.freeze({dimensions,inspect,prepare,ready,recognize,mount,maxBytes,maxHead,maxPixels,maxSide});

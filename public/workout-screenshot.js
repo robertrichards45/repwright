@@ -229,7 +229,46 @@
     return {workouts:combineSections(complete), unreadable, total:tiles.length};
   }
 
-  const api = {regions,crops,fingerprint,visualFingerprint,looksSimilar,sharesWorkoutDetails,combineSections,extract};
+  // Import only a small, explicitly labeled subset of user-checked OCR text.
+  // A recognizable number or heading alone is never enough to create a workout.
+  function parseCheckedLocalText(text) {
+    if (typeof text !== "string" || !text.trim() || text.length > 12000) throw Error("Use up to 12,000 characters of checked workout text.");
+    const lines=text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+    const workouts=[];
+    let workout=null,exercise=null,lastByType=null;
+    const required=()=>{if (!workout?.date || !exercise?.sets.length) throw Error("Each workout needs its actual date and at least one exercise with a checked set.");};
+    for (const [i,line] of lines.entries()) {
+      const title=/^Workout:\s*(.{1,120})$/i.exec(line);
+      const date=/^Date:\s*(\d{4}-\d{2}-\d{2})(?:\s+((?:[01]\d|2[0-3]):[0-5]\d))?$/i.exec(line);
+      const movement=/^Exercise:\s*(.{1,120})$/i.exec(line);
+      const set=/^(Set|Warm[ -]up)\s+(\d{1,2}):\s*(\d{1,4}(?:\.\d{1,2})?)\s*(lb|lbs|pounds?|kg|kilograms?)\s*[x×]\s*(\d{1,2})\s*(?:reps?)?$/i.exec(line);
+      if (title && title[1].trim()) {
+        if(workout)required();
+        if(workouts.length>=4)throw Error("Review at most four workouts at a time.");
+        workout={name:title[1].trim(),date:"",exercises:[]};workouts.push(workout);exercise=null;lastByType=null;
+      } else if (workout && !exercise && !workout.date && date) {
+        const iso=new Date(date[1]+"T00:00:00Z");
+        if(!Number.isFinite(+iso)||iso.toISOString().slice(0,10)!==date[1]||!/^20\d\d-/.test(date[1]))throw Error("Check the date on line "+(i+1)+". Use YYYY-MM-DD.");
+        workout.date=date[1];if(date[2])workout.time=date[2];
+      } else if (workout?.date && movement && /[a-z]/i.test(movement[1])) {
+        if(exercise&&!exercise.sets.length)throw Error("Check the exercise before line "+(i+1)+": no complete sets were found.");
+        if(workout.exercises.length>=24)throw Error("Review at most 24 exercises per workout.");
+        exercise={name:movement[1].trim(),kind:"strength",sets:[]};workout.exercises.push(exercise);lastByType={n:0,w:0};
+      } else if (exercise && set) {
+        const t=/^warm/i.test(set[1])?"w":"n",n=+set[2],w=+set[3],r=+set[5];
+        if(n<=lastByType[t]||w>2000||r<1||exercise.sets.length>=32)
+          throw Error("Check the set numbers, weight and reps on line "+(i+1)+".");
+        exercise.sets.push({t,w,u:/^k/i.test(set[4])?"kg":"lb",r});
+        lastByType[t]=n;
+      } else {
+        throw Error("Line "+(i+1)+" is unclear. Check the picture and use Workout:, Date:, Exercise: and explicit Set lines with weight units.");
+      }
+    }
+    required();
+    return workouts;
+  }
+
+  const api = {regions,crops,fingerprint,visualFingerprint,looksSimilar,sharesWorkoutDetails,combineSections,extract,parseCheckedLocalText};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.RWWorkoutScreenshot = api;
 })();
