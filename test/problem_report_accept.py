@@ -15,8 +15,8 @@ async def run(p, base, collecting):
     sent = []
     page.on("request", lambda r: sent.append(r.post_data) if r.url.endswith("/api/feedback") else None)
     await page.goto(base + "/#help")
-    await expect(page.locator("text=Repwright server")).to_be_visible()
-    await expect(page.locator(".li", has_text="Repwright server")).to_contain_text("Reachable")
+    await expect(page.locator("text=BeyondRep server")).to_be_visible()
+    await expect(page.locator(".li", has_text="BeyondRep server")).to_contain_text("Reachable")
     await expect(page.locator(".li", has_text="Problem reports").first).to_contain_text("privately" if collecting else "isn’t collecting")
 
     # Report from the Coach page; the layer opens over the page and previews exactly what is sent.

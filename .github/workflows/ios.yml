@@ -1,4 +1,4 @@
-name: Repwright iPhone IPA
+name: BeyondRep iPhone IPA
 on:
   workflow_dispatch:
   push:
@@ -86,12 +86,12 @@ jobs:
               offset += size
           sys.exit("Missing embedded HealthKit entitlement")
           PYTHON
-          zip -qry Repwright.ipa Payload
-          unzip -tq Repwright.ipa
+          zip -qry BeyondRep.ipa Payload
+          unzip -tq BeyondRep.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Repwright-iPhone-IPA
           path: |
-            mobile/Repwright.ipa
+            mobile/BeyondRep.ipa
             mobile/Repwright-HealthKit.entitlements
           if-no-files-found: error

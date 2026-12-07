@@ -1,4 +1,4 @@
-// Repwright server: serves the installable web app and proxies AI requests so the API key never reaches the phone.
+// BeyondRep server: serves the installable web app and proxies AI requests so the API key never reaches the phone.
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -175,7 +175,7 @@ http.createServer(async (req, res) => {
         return send(res, 401, {error:"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
       if (req.headers["x-rw-provider"] !== PROVIDER.name) {
-        return send(res, 409, {error:"The AI provider has changed. Close and reopen Repwright to review the updated AI settings."});
+        return send(res, 409, {error:"The AI provider has changed. Close and reopen BeyondRep to review the updated AI settings."});
       }
       const body = await readBody(req, p === "/api/live-coach" ? 160000 : undefined);
       if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid AI request."});
@@ -232,7 +232,7 @@ http.createServer(async (req, res) => {
   } catch (e) {
     if (e instanceof URIError) return send(res, 400, {error:"Invalid request URL."});
     if (e instanceof ProviderError) return send(res, e.status, {error:e.message});
-    console.error("Repwright request failed.");
-    return send(res, 500, {error:"Repwright couldn’t complete that request."});
+    console.error("BeyondRep request failed.");
+    return send(res, 500, {error:"BeyondRep couldn’t complete that request."});
   }
-}).listen(PORT, () => console.log("Repwright on :" + PORT, PROVIDER && PASS ? `(AI: ${PROVIDER.name})` : "(AI off)"));
+}).listen(PORT, () => console.log("BeyondRep on :" + PORT, PROVIDER && PASS ? `(AI: ${PROVIDER.name})` : "(AI off)"));

@@ -1,4 +1,4 @@
-// Repwright for iPhone: a native shell around the Repwright web app.
+// BeyondRep for iPhone: a native shell around the BeyondRep web app.
 // Native extras the web can't do reliably: rest-timer notifications when the phone is locked,
 // haptics, keeping the screen awake during a workout, and real file export via the share sheet.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -138,7 +138,7 @@ export default function App() {
           }
           send({ bpm: Math.round(watchSamples.reduce((sum, bpm) => sum + bpm, 0) / watchSamples.length) });
         } catch {
-          send({ error: 'Repwright could not read Apple Health. Check its Health permissions and app signing.' });
+          send({ error: 'BeyondRep could not read Apple Health. Check its Health permissions and app signing.' });
         }
         return;
       }
@@ -171,7 +171,7 @@ export default function App() {
         case 'restCancel': await cancelRest(); break;
         case 'shareText':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.message === 'string' && m.message.length <= 100000) {
-            await Share.share({message:m.message}, {subject:String(m.title || 'Repwright').slice(0,160)});
+            await Share.share({message:m.message}, {subject:String(m.title || 'BeyondRep').slice(0,160)});
           }
           break;
         case 'share': {
@@ -188,11 +188,11 @@ export default function App() {
 
   useEffect(() => () => { deactivateKeepAwake('workout'); }, []);
 
-  if (!APP_URL) return <Centered text="Repwright isn't configured with a server address yet." />;
+  if (!APP_URL) return <Centered text="BeyondRep isn't configured with a server address yet." />;
   if (failed) return (
     <View style={{ flex: 1, backgroundColor: '#0b0d11', alignItems: 'center', justifyContent: 'center', padding: 28 }}>
       <StatusBar style="light" />
-      <Text style={{ color: '#fff', fontSize: 22, fontWeight: '700', marginBottom: 10 }}>Can't reach Repwright</Text>
+      <Text style={{ color: '#fff', fontSize: 22, fontWeight: '700', marginBottom: 10 }}>Can't reach BeyondRep</Text>
       <Text style={{ color: '#9199a5', fontSize: 16, textAlign: 'center', marginBottom: 22 }}>The first launch needs an internet connection. After that, workouts open and log offline.{'\n\n'}{failed}</Text>
       <Pressable onPress={() => { setFailed(null); setLoading(true); }} style={{ backgroundColor: '#e0392b', paddingHorizontal: 26, paddingVertical: 14, borderRadius: 12 }}>
         <Text style={{ color: '#fff', fontSize: 17, fontWeight: '700' }}>Try again</Text>

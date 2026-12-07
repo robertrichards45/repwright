@@ -67,7 +67,7 @@ window.RWPremium = (() => {
     };
     VIEWS.photos.after = () => {
       if (!photos) loadPhotos().then(() => { if (route() === "photos") render(); }).catch(() => {
-        if ($("#ppLoading")) $("#ppLoading").textContent = "Repwright couldn’t read the journal on this device.";
+        if ($("#ppLoading")) $("#ppLoading").textContent = "BeyondRep couldn’t read the journal on this device.";
       });
       for (const id of ["#ppFile", "#ppCamera"]) $(id).onchange = async e => {
         const file = e.target.files?.[0];
@@ -154,7 +154,7 @@ window.RWPremium = (() => {
       if (!a || !b || a.id === b.id || a.angle !== b.angle) return;
       const pair = [a, b].sort((x, y) => x.date.localeCompare(y.date) || x.created - y.created);
       const key = pair.map(p => p.id).join("/");
-      const dialog = sheet(`<h3>Send these two photos?</h3><p>Repwright will send only the selected images to ${providerLabel()} to compare visible changes. Your workouts, notes and measurements stay on this device.</p><div class="row"><button id="ppSend" class="btn pri">Send selected photos</button><button class="btn" data-act="close">Cancel</button></div>`);
+      const dialog = sheet(`<h3>Send these two photos?</h3><p>BeyondRep will send only the selected images to ${providerLabel()} to compare visible changes. Your workouts, notes and measurements stay on this device.</p><div class="row"><button id="ppSend" class="btn pri">Send selected photos</button><button class="btn" data-act="close">Cancel</button></div>`);
       $("#ppSend", dialog).onclick = async () => {
         closeSheet();
         toast("Comparing selected photos…");
@@ -186,7 +186,7 @@ window.RWPremium = (() => {
       return crypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", salt, iterations:archiveRounds}, seed, {name:"AES-GCM", length:256}, false, [mode]);
     }
     function archiveDialog(file = null) {
-      const dialog = sheet(`<h3>${file ? "Restore encrypted photos" : "Encrypt photo backup"}</h3><p class="small mute">Use a password of at least 12 characters. Repwright can’t recover this backup without it.</p><label class="f">Password<input id="ppArchivePassword" type="password" autocomplete="${file ? "current-password" : "new-password"}"></label><div class="row"><button class="btn pri" id="ppArchiveGo">${file ? "Decrypt and restore" : "Encrypt and export"}</button><button class="btn" data-act="close">Cancel</button></div>`);
+      const dialog = sheet(`<h3>${file ? "Restore encrypted photos" : "Encrypt photo backup"}</h3><p class="small mute">Use a password of at least 12 characters. BeyondRep can’t recover this backup without it.</p><label class="f">Password<input id="ppArchivePassword" type="password" autocomplete="${file ? "current-password" : "new-password"}"></label><div class="row"><button class="btn pri" id="ppArchiveGo">${file ? "Decrypt and restore" : "Encrypt and export"}</button><button class="btn" data-act="close">Cancel</button></div>`);
       $("#ppArchiveGo", dialog).onclick = async e => {
         const password = $("#ppArchivePassword", dialog).value;
         if (password.length < 12) return toast("Enter at least 12 characters.");
@@ -198,7 +198,7 @@ window.RWPremium = (() => {
             const data = JSON.parse(await file.text());
             if (data.type !== "Repwright encrypted photos" || data.version !== 1 ||
                 typeof data.salt !== "string" || data.salt.length !== 24 || typeof data.iv !== "string" || data.iv.length !== 16 ||
-                typeof data.cipher !== "string") throw new Error("This isn’t a Repwright photo archive.");
+                typeof data.cipher !== "string") throw new Error("This isn’t a BeyondRep photo archive.");
             const salt = from64(data.salt), iv = from64(data.iv);
             const key = await archiveKey(password, salt, "decrypt");
             let decoded;
@@ -1032,7 +1032,7 @@ window.RWPremium = (() => {
             headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":"openai"},
             body:JSON.stringify({style, voice:selectedVoice, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, text:message})});
           if (!response.ok) {
-            if (response.status === 401) { status.textContent = "Enter your Repwright passcode in More → Settings → AI features."; return; }
+            if (response.status === 401) { status.textContent = "Enter your BeyondRep passcode in More → Settings → AI features."; return; }
             throw new Error("Voice unavailable");
           }
           const blob = await response.blob();
@@ -1203,7 +1203,7 @@ window.RWPremium = (() => {
         if (action === "deletePhoto") {
           const photo = photoById(button.dataset.id);
           if (!photo) return;
-          sheet(`<h3>Delete this progress photo?</h3><p>${esc(photo.angle)} · ${esc(photo.date)}. This removes the copy in Repwright.</p><div class="row">${btn("confirmPhotoDelete","Delete photo",`data-id="${esc(photo.id)}"`)}<button class="btn" data-act="close">Cancel</button></div>`);
+          sheet(`<h3>Delete this progress photo?</h3><p>${esc(photo.angle)} · ${esc(photo.date)}. This removes the copy in BeyondRep.</p><div class="row">${btn("confirmPhotoDelete","Delete photo",`data-id="${esc(photo.id)}"`)}<button class="btn" data-act="close">Cancel</button></div>`);
           return;
         }
         if (action === "confirmPhotoDelete") {
@@ -1259,7 +1259,7 @@ window.RWPremium = (() => {
         if (action === "barcode") return barcodeDialog();
         if (action === "savedMeals") return savedMealsDialog();
         if (["saveMeal","deleteSavedMeal","logSavedMeal"].includes(action)) await savedMealAction(action, button);
-      } catch (error) { toast(error.message || "Repwright couldn’t finish that change."); }
+      } catch (error) { toast(error.message || "BeyondRep couldn’t finish that change."); }
     });
   }
   return {install};
