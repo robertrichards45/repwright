@@ -1,0 +1,85 @@
+"""Confirmed equipment is scoped to one workout and safe to undo before any new edits."""
+import asyncio
+import os
+
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        page = await ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        await page.goto(BASE)
+        await page.evaluate("()=>navigator.serviceWorker.ready")
+        await page.reload()
+        await ctx.set_offline(True)
+        await page.reload()
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        await page.get_by_role("button", name="Add exercise", exact=True).click()
+        await page.locator("#pickSafe").uncheck()
+        await page.locator("#pickQ").fill("Barbell bench press")
+        await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.locator('input[data-ei="0"][data-si="0"][data-in="w"]').fill("185")
+        state = lambda: page.evaluate("()=>RWDB.get('kv','active')")
+        prefs = await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)")
+        dialog = page.locator("#sheet")
+        async def proposal():
+            await page.get_by_role("button", name="Adjust today").click()
+            await dialog.get_by_role("button", name="Choose today's equipment").click()
+            await expect(dialog.locator("[data-confirmed-equip]:checked")).to_have_count(0)
+            await dialog.locator('[data-confirmed-equip="db"]').check()
+            await dialog.locator('[data-confirmed-equip="bn"]').check()
+            await dialog.get_by_role("button", name="Preview for this workout").click()
+            await expect(dialog).to_contain_text("Equipment for this workout")
+            await expect(dialog).to_contain_text("Barbell bench press →")
+
+        await proposal()
+        assert (await state())["exercises"][0]["exId"] == "barbell-bench-press"
+        await dialog.get_by_role("button", name="Decline").click()
+        assert not (await state()).get("equipmentToday")
+
+        await proposal()
+        await page.evaluate("()=>{window.originalEquipWrite=RWDB.compareAndPutActive;RWDB.compareAndPutActive=async()=>false}")
+        await dialog.get_by_role("button", name="Accept", exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("changed in another tab")
+        assert not (await state()).get("equipmentToday")
+        await page.evaluate("()=>RWDB.compareAndPutActive=window.originalEquipWrite")
+
+        await proposal()
+        await dialog.get_by_role("button", name="Accept", exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Equipment applied to this workout only")
+        applied = await state()
+        assert applied["equipmentToday"]["available"] == ["bn", "db"] and applied["exercises"][0]["exId"] != "barbell-bench-press"
+        assert applied["exercises"][0]["sets"][0]["w"] == ""
+        assert await page.evaluate("()=>workoutEquipment()") == ["bn", "db"]
+        assert await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)") == prefs
+        await page.locator(".toast").get_by_role("button", name="Undo").click()
+        await expect(page.locator(".toast")).to_contain_text("Equipment adjustment undone")
+        previous = await state()
+        assert previous["exercises"][0]["exId"] == "barbell-bench-press" and not previous.get("equipmentToday")
+        assert previous["exercises"][0]["sets"][0]["w"] == "185"
+
+        await proposal()
+        await dialog.get_by_role("button", name="Accept", exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Equipment applied to this workout only")
+        await page.reload()
+        await expect(page.get_by_role("button", name="Adjust today")).to_be_visible()
+        assert await page.evaluate("()=>workoutEquipment()") == ["bn", "db"]
+        await page.get_by_role("button", name="Discard", exact=True).click()
+        await dialog.get_by_role("button", name="Discard", exact=True).click()
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        await expect(page.get_by_role("button", name="Adjust today")).to_be_visible()
+        assert not (await state()).get("equipmentToday")
+        assert await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)") == prefs
+        assert not errors, errors
+        await browser.close()
+    print("PASS Chromium: confirmed session-only equipment, preview, stale write protection, undo and reload")
+
+
+asyncio.run(main())
