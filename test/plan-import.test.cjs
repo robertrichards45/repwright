@@ -130,3 +130,29 @@ test('explicit dictated-style exercise sentences normalize to the same reviewed 
   assert.throws(()=>parse(declared.replace('8 to 10 reps','8 to 10')),/Line 5:.*explicitly/);
   assert.throws(()=>parse(declared.replace('Barbell bench press','Pronunciation error')),/Line 5:.*catalog/);
 });
+
+
+test('a shareable imported plan preserves fixed scheduling but omits weights, notes and history',()=>{
+  const draft=parse(P.textExample);
+  const program={...draft,source:"Imported from pasted plan",trainLog:[{actualWeight:"7777"}],original:[{targetLoad:"999 kg"}]};
+  const shared=P.privateShareCsv(program,resolve);
+  assert.ok(shared);
+  assert.doesNotMatch(shared,/75 lb|Keep two reps in reserve|7777|999 kg/);
+  const rebuilt=parse(shared);
+  assert.equal(rebuilt.blocks[0].days[0].phaseTargets.warmup,6);
+  const first=rebuilt.blocks[0].days[0].items[0];
+  assert.deepEqual([first.ex,first.sets,first.reps,first.rest,first.load,first.note],["Barbell bench press",3,"8-10",90,"",""]);
+  for(const edit of [
+    q=>q.source="Coach generated plan",
+    q=>q.blocks[0].days[0].items[0].group="A",
+    q=>q.blocks[0].days[0].name="=unsafe trial",
+    q=>q.blocks[0].days[0].items[0].kind="cardio",
+    q=>q.blocks[0].weeks=[1,3],
+    q=>q.blocks[0].days[1].dow=q.blocks[0].days[0].dow,
+    q=>{delete q.blocks[0].days[0].items[0].exId;q.blocks[0].days[0].items[0].ex='Unknown';}
+  ]){
+    const state=structuredClone(program);
+    edit(state);
+    assert.equal(P.privateShareCsv(state,resolve),null);
+  }
+});

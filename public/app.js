@@ -3320,10 +3320,11 @@ function sessionText(s) {
   }).filter(Boolean);
   return [headings.join("\n"), ...exercises, ...(window.RWWorkoutPhases?.historySummary(s)||[])].join("\n\n");
 }
-function shareTextSheet(title, text, date = null) {
+function shareTextSheet(title, text, date = null, shareCsv = null) {
   const dialog = sheet(`<h3>${esc(title)}</h3>
     ${date ? `<label class="f">Workout date<input type="date" id="shareDayDate" value="${esc(date)}" max="${ymd()}"></label>` : ""}
     <label class="f">Preview<textarea id="shareText" rows="10">${esc(text)}</textarea></label>
+    ${shareCsv?'<div class="row wrap"><button type="button" class="btn sm" id="sharePlanCsv">Download importable plan CSV</button><span class="small mute">Shares the schedule and exercise targets, not weights, notes or workout history.</span></div>':""}
     <div class="row"><button class="btn pri" id="shareNow">Share</button><button class="btn" data-act="copy" data-from="shareText">Copy text</button><button class="btn" id="shareFile">Share text file</button><button class="btn ghost" data-act="close">Close</button></div>`);
   const preview = dialog.querySelector("#shareText");
   const day = dialog.querySelector("#shareDayDate");
@@ -3338,6 +3339,8 @@ function shareTextSheet(title, text, date = null) {
   if (day) { day.onchange = refresh; refresh(); }
   preview.oninput = () => { share.disabled = file.disabled = !preview.value.trim(); };
   file.onclick = () => { if (preview.value.trim()) download(filename(), preview.value); };
+  const csv = dialog.querySelector("#sharePlanCsv");
+  if(csv)csv.onclick=()=>download("beyondrep-shared-plan.csv",shareCsv,"text/csv;charset=utf-8");
   share.onclick = async () => {
     const message = preview.value.trim();
     if (!message) return;
@@ -6510,7 +6513,11 @@ document.addEventListener("click", async e => {
     }
     case "wipe": sheet(`<h3>Delete all BeyondRep data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
     case "wipeYes": await RWDB.wipe(); location.hash = "#today"; location.reload(); break;
-    case "sharePlan": { const p = PROGS[b.dataset.id]; if (p) shareTextSheet(p.name, planText(p)); break; }
+    case "sharePlan": {
+      const p=PROGS[b.dataset.id];
+      if(p)shareTextSheet(p.name,planText(p),null,window.RWPlanImport?.privateShareCsv?.(p,pastedPlanExercise)??null);
+      break;
+    }
     case "shareDay": shareTextSheet("Daily workout recap", "", ymd()); break;
     case "shareRecord": { const r = RWRecords.milestones(SESS).recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
