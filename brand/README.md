@@ -7,4 +7,8 @@
 - Slogan: BEYOND THE WORKOUT.
 - Default trainer name: Coach. Wake phrase: Hey Coach.
 
-Do not replace this reference. Master artwork, icons and logo variants are added to this folder as they are produced.
+Also authoritative: `BeyondRep_Dashboard_Reference.png` (Today screen), `BeyondRep_Wordmark_Reference.png` (wordmark and slogan), `BeyondRep_Emblem_Reference.png` (app emblem).
+
+**Owner rule (Dec 6, 2026):** the primary emblem and wordmark are never redrawn, simplified or replaced with generic vector art. Production artwork comes from the owner's designer (made with ChatGPT) as optimized PNG/WebP and is integrated as supplied. Vector art is allowed only for supporting interface icons. The dashboard is built from working app components, not a screenshot.
+
+Do not replace these references. Master artwork, icons and logo variants are added to this folder as they are produced.
