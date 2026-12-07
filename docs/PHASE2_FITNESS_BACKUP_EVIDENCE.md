@@ -1,0 +1,3 @@
+# Fitness test backup continuity (partial BR2-09.07)
+
+Full BeyondRep backup now includes validated custom fitness test rules and results. Restore pre-validates digests, merges by immutable version/result identity, preserves conflicting local records, and checks the raw local snapshot inside the same transaction as other restored records. Older backups without fitness history leave it untouched. Separate export/import remains available. Browser and unit acceptance expanded for full round-trip and cross-tab rejection. Pending CI; native Files sharing, account sync and full old-version matrix remain unverified. No paid provider usage or new credentials.

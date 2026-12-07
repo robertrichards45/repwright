@@ -187,7 +187,7 @@ window.RWDB = (() => {
       });
     }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
-    putBackup: async (changes,mergeBody) => {
+    putBackup: async (changes,mergeBody,fitnessMerge=null) => {
       const db = await open();
       return new Promise((resolve, reject) => {
         const tx = db.transaction(Object.keys(changes), "readwrite");
@@ -195,16 +195,27 @@ window.RWDB = (() => {
         tx.oncomplete = ()=>resolve(bodyResult);
         tx.onerror = tx.onabort = () => reject(tx.error);
         const writeAll=()=>{
+          if(fitnessMerge)tx.objectStore("kv").put(fitnessMerge.next,"fitnessTests");
           for (const [store, entries] of Object.entries(changes)) {
             for (const [key, value] of entries) tx.objectStore(store).put(store==="kv"&&key==="state"&&bodyResult?{...value,body:bodyResult.records}:value, key);
           }
         };
-        try {
+        const mergeAndWrite=()=>{
           if(typeof mergeBody==="function"){
             const read=tx.objectStore("kv").get("state");
             read.onerror=()=>reject(read.error);
             read.onsuccess=()=>{try{bodyResult=mergeBody(read.result?.body);writeAll();}catch(error){tx.abort();reject(error);}};
           } else writeAll();
+        };
+        try {
+          if(fitnessMerge){
+            const read=tx.objectStore("kv").get("fitnessTests");
+            read.onerror=()=>reject(read.error);
+            read.onsuccess=()=>{try{
+              if(JSON.stringify(read.result)!==fitnessMerge.expected)throw Error("Fitness tests changed during backup restore");
+              mergeAndWrite();
+            }catch(error){tx.abort();reject(error);}};
+          }else mergeAndWrite();
         } catch (error) { tx.abort(); reject(error); }
       });
     },

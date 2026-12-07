@@ -2982,7 +2982,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
-  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans and workouts. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
+  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => {
   if (routeArg() === "coach") $("#coachSettingsHeading").focus();
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
@@ -3008,7 +3008,10 @@ VIEWS.settings.after = () => {
           backup.sessions.some(s => typeof s?.id !== "string" || !Number.isFinite(s.start) || !Array.isArray(s.exercises))) {
         throw new Error("This file isn’t a supported BeyondRep backup.");
       }
-      const dialog = sheet(`<h3>Restore backup</h3><p>${backup.programs.length} plans and ${backup.sessions.length} workouts in this backup. Existing records with the same ID stay on this device. Body measurements are merged by date and field; existing conflicting measurements stay on this device.</p>
+      if(Object.hasOwn(backup,"fitnessTests")){
+        await RWFitnessTests.prepareBackupMerge(undefined,backup.fitnessTests);
+      }
+      const dialog = sheet(`<h3>Restore backup</h3><p>${backup.programs.length} plans and ${backup.sessions.length} workouts in this backup. Existing records with the same ID stay on this device. Body measurements are merged by date and field; existing conflicting measurements stay on this device. Custom fitness tests and results in newer backups are also merged without replacing conflicting local versions.</p>
         <label class="switch"><input type="checkbox" id="restorePreferences"> Restore preferences and choose the backup’s active plan</label>
         <div class="row"><button class="btn pri" id="restoreConfirm">Restore</button><button class="btn" data-act="close">Cancel</button></div>`);
       const confirm = dialog.querySelector("#restoreConfirm");
@@ -3016,13 +3019,14 @@ VIEWS.settings.after = () => {
         confirm.disabled = true;
         try {
           const bodyResult = await restoreBackup(backup, dialog.querySelector("#restorePreferences").checked);
-          closeSheet(); render(); toast("Backup restored." + (bodyResult.conflicts ? " Kept "+bodyResult.conflicts+" conflicting measurement fields from this device." : ""));
-        } catch (error) { warnSave(error); if (confirm.isConnected) confirm.disabled = false; }
+          closeSheet(); render(); toast("Backup restored." + (bodyResult.conflicts ? " Kept "+bodyResult.conflicts+" conflicting measurement fields from this device." : "") + (bodyResult.fitnessConflicts ? " Kept "+bodyResult.fitnessConflicts+" conflicting fitness test records from this device." : ""));
+        } catch (error) { if(error?.message==="Fitness tests changed during backup restore")toast("Fitness tests changed in another tab. Try restoring again.");else warnSave(error); if (confirm.isConnected) confirm.disabled = false; }
       };
     } catch (error) { toast(error.message); }
   };
 };
 async function restoreBackup(d, preferences) {
+  const fitnessMerge=Object.hasOwn(d,"fitnessTests")?await RWFitnessTests.prepareBackupMerge(await RWDB.get("kv","fitnessTests"),d.fitnessTests):null;
   const programs = new Map(d.programs.filter(p => !Object.hasOwn(PROGS, p.id)).map(p => [p.id,p]));
   const existingSessions = new Set(SESS.map(session => session.id));
   const sessions = new Map(d.sessions.filter(s => !existingSessions.has(s.id)).map(s => {
@@ -3047,7 +3051,7 @@ async function restoreBackup(d, preferences) {
     next.startDate = S.startDate;
     next.pause = S.pause;
   }
-  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next]]}, body=>RWBody.mergeBackup(body??S.body,d.state?.body));
+  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next]]}, body=>RWBody.mergeBackup(body??S.body,d.state?.body),fitnessMerge);
   next.body = bodyResult.records;
   Object.assign(S,next);
   for (const [id,program] of programs) PROGS[id] = program;
@@ -3056,7 +3060,7 @@ async function restoreBackup(d, preferences) {
   SESS.sort((a,b) => b.start - a.start);
   for (const [date,items] of meals) FOOD[date] = items;
   planWeek = null;
-  return bodyResult;
+  return {...bodyResult,fitnessConflicts:fitnessMerge?.conflicts||0};
 }
 VIEWS.about = () => `<div class="stack"><h1>This release</h1>
   <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV/JSON/Strong export</li><li>Strong CSV & share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
@@ -4435,6 +4439,10 @@ document.addEventListener("click", async e => {
       delete settings.aiConsent;
       delete settings.aiConsentProvider;
       const backup = {app:"Repwright", version:1, exported:new Date().toISOString(), state:{...S, settings}, programs:Object.values(PROGS), sessions:SESS, meals:FOOD};
+      try {
+        const raw=await RWDB.get("kv","fitnessTests");
+        if(raw!=null)backup.fitnessTests=(await RWFitnessTests.prepareBackupMerge(undefined,raw)).next;
+      } catch(error) { toast("Could not include fitness test history. No backup was created; review storage and try again."); break; }
       download(`beyondrep-backup-${ymd()}.json`, JSON.stringify(backup, null, 1), "application/json");
       // RW-P56.02: the app can only confirm it created the file, not where the athlete saved it.
       S.lastBackup = {at:Date.now(), sessions:SESS.length, programs:Object.keys(PROGS).length};
