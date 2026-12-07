@@ -45,6 +45,7 @@ async def main():
         await ask("What's today's workout?", "There isn’t an active program on this device")
         await ask("How many workouts did I log today?", "0 workouts logged today")
         await ask("What workouts did I log today?", "You haven’t logged a workout today on this device.")
+        await ask("What was my last logged workout?", "There are no logged workouts on this device.")
         await ask("Are my workout reminders on?", "Workout reminders are off on this device")
         await page.evaluate("""async()=>{
           const settings=RWWorkoutReminders.normalize({...RWWorkoutReminders.defaults,enabled:true,
@@ -90,6 +91,9 @@ async def main():
         await ask("How many workouts have I logged this week?", "1 workout logged this week")
         await ask("Which workouts have I logged today?", "Logged today on this device: Logged today (marked done).")
         await expect(page.locator("#chat .msg.a").last).not_to_contain_text("previous-week")
+        await ask("What workouts did I log yesterday?", "Logged yesterday on this device: Logged previous-week (marked done).")
+        await ask("What was my last logged workout?", "Last logged workout on this device: Logged today (marked done) on Monday, Dec 7, 2026.")
+
 
         assert await snapshot()==original and sent==[]
         await offline(False)
@@ -176,6 +180,8 @@ async def main():
         await offline(True)
         await ask("Show my logged workouts today", "Coaching test workout 4; Coaching test workout 3; Coaching test workout 2; Coaching test workout 1. See History for the rest.")
         await expect(page.locator("#chat .msg.a").last).not_to_contain_text("Future dummy workout")
+        await ask("Show my last logged workout", "Last logged workout on this device: Coaching test workout 4 on Monday, Dec 7, 2026.")
+
         assert await page.evaluate("()=>RWDB.all('sessions')")==before
         assert len(sent)==2 and all(req["task"]=="coach" for req in sent) and not errors
         await browser.close()
