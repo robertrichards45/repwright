@@ -106,7 +106,11 @@ async def main():
                 if(!msg||!String(msg.id).startsWith("voice-"))throw Error("No panel listening window");
                 dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:msg.id,text}}));
             }""",words)
-        await panel_voice("I did eight at 135 pounds")
+        await panel_voice("I did eight at one hundred and pounds")
+        await expect(panel_status).to_contain_text("Nothing was added.")
+        assert not (await persisted())["exercises"][0]["sets"][0]["done"]
+        await panel_voice("I did eight at one hundred thirty-five pounds")
+        await expect(panel_status).to_contain_text("135")
         await expect(panel_status).to_contain_text("Confirm or cancel")
         await panel_voice("confirm")
         await expect(panel_status).to_contain_text("Take")

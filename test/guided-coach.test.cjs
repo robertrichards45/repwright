@@ -13,6 +13,23 @@ test("named phase completion is distinct from a working set or logged result", (
   assert.notEqual(RWGuided.parse("Did I finish my warm-up?").type,"workout_phase_finished");
 });
 
+test("explicit set commands accept weight and reps transcribed as number words", () => {
+  assert.deepEqual(RWGuided.parse("I did eight at one hundred thirty-five pounds"),
+    {type:"set",reps:8,load:135,unit:"lb",bodyweight:false});
+  assert.deepEqual(RWGuided.parse("did twenty-five reps at forty-six kilograms each"),
+    {type:"set",reps:25,load:46,unit:"kg",bodyweight:false,basis:"each"});
+  assert.deepEqual(RWGuided.parse("make that a hundred and five pounds total"),
+    {type:"update_set_load",value:"105",unit:"lb",basis:"total"});
+  for (const text of ["I did eight at one hundred and pounds","I did eight at one thirty five pounds",
+    "I did one hundred five at thirty pounds","did eight at 2001 pounds"]) {
+    assert.deepEqual(RWGuided.parse(text),{type:"invalid_workout_number"});
+  }
+  for (const text of ["I thought about lifting one hundred forty pounds","I did eight at one hundred",
+    "did I do eight at one hundred pounds?"]) {
+    assert.equal(RWGuided.parse(text).type,"question");
+  }
+});
+
 test("literal check-ins recognize a finished set without treating gym chatter as a log", () => {
   assert.deepEqual(RWGuided.parse("OK Coach, I finished my set. I did six"), {
     type:"set", reps:6, load:null, unit:null, bodyweight:false,
