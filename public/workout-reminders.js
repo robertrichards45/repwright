@@ -1,0 +1,46 @@
+/* Local, foreground workout reminders. No permissions or external delivery. */
+(function(root){
+  'use strict';
+  const validTime=v=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+  const minutes=v=>Number(v.slice(0,2))*60+Number(v.slice(3));
+  const localMinutes=d=>d.getHours()*60+d.getMinutes();
+  const pad=n=>String(n).padStart(2,'0');
+  const key=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-');
+  const defaults=Object.freeze({enabled:false,mode:'program',days:Object.freeze([1,3,5]),start:'18:00',end:'22:00',quietFrom:'',quietUntil:'',snoozeMinutes:30,maxSnoozes:2});
+  const within=(now,start,end)=>start<end?(start<=now&&now<end):(now>=start||now<end);
+  function normalize(value){
+    if(!value||typeof value!=='object')throw Error('Choose reminder settings first.');
+    const {enabled,mode,days,start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes}=value;
+    if(typeof enabled!=='boolean'||!['program','custom'].includes(mode))throw Error('Choose a reminder schedule.');
+    if(!Array.isArray(days)||days.length>7||days.some(d=>!Number.isInteger(d)||d<0||d>6)||(enabled&&mode==='custom'&&!days.length))throw Error('Choose at least one valid reminder day.');
+    if(!validTime(start)||!validTime(end)||start===end)throw Error('Start and cutoff must be different valid times.');
+    if(Boolean(quietFrom)!==Boolean(quietUntil)||(quietFrom&&(!validTime(quietFrom)||!validTime(quietUntil)||quietFrom===quietUntil)))throw Error('Set both quiet hours to different times, or leave both blank.');
+    if(![15,30,60].includes(snoozeMinutes)||!Number.isInteger(maxSnoozes)||maxSnoozes<0||maxSnoozes>4)throw Error('Choose a supported snooze interval and limit.');
+    return {enabled,mode,days:[...new Set(days)].sort(),start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes};
+  }
+  function decide(state,now,{active=false,paused=false,isPlanned=()=>false,isRest=()=>false,starts=[]}={}){
+    if(!(now instanceof Date)||!Number.isFinite(now.getTime())||active||paused||!state?.settings?.enabled)return null;
+    let c;try{c=normalize(state.settings);}catch{return null;}
+    const m=localMinutes(now),start=minutes(c.start),end=minutes(c.end),overnight=start>end;
+    if(!within(m,start,end)||c.quietFrom&&within(m,minutes(c.quietFrom),minutes(c.quietUntil)))return null;
+    const d=new Date(now);
+    if(overnight&&m<end)d.setDate(d.getDate()-1);
+    const scheduled=key(d),today=key(now),action=state.action?.date===scheduled?state.action:null;
+    if(isRest(scheduled)||(c.mode==='program'?!isPlanned(d):!c.days.includes(d.getDay())))return null;
+    if(action?.skipped===true||Number.isFinite(action?.until)&&action.until>now.getTime())return null;
+    if(starts.some(t=>{
+      if(!Number.isFinite(t)||t>now.getTime())return false;
+      const placed=new Date(t), day=key(placed);
+      return day===scheduled||overnight&&today!==scheduled&&day===today&&localMinutes(placed)<end;
+    }))return null;
+    const used=Number.isInteger(action?.used)&&action.used>=0?action.used:0;
+    return {scheduled,canSnooze:used<c.maxSnoozes,snoozeMinutes:c.snoozeMinutes,used};
+  }
+  function act(state,due,now,skip){
+    if(!due)throw Error('No workout reminder is due.');
+    if(!skip&&!due.canSnooze)throw Error('The snooze limit has been reached for this window.');
+    return {settings:state.settings,action:{date:due.scheduled,used:due.used+(skip?0:1),skipped:skip===true,until:skip?null:now.getTime()+due.snoozeMinutes*60000}};
+  }
+  const api={defaults,normalize,decide,act};
+  if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutReminders=api;
+})(typeof window==='undefined'?globalThis:window);

@@ -54,7 +54,7 @@ const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x
 /* ================= state ================= */
 const SETTINGS0 = {units:"lb", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
-let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null;
+let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null, workoutReminders = null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 const saveState = (strict = false) => {
   const write = RWDB.putStatePreservingBody(S);
@@ -88,6 +88,7 @@ async function load() {
   for (const [k, v] of await RWDB.all("meals")) FOOD[k] = v;
   CHAT = (await RWDB.get("kv", "chat")) || [];
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
+  workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
   // One-time recalculation of stored volume so past and new dumbbell work both count two hands.
   // Logged weights, reps and records are not changed.
   // A fresh install has nothing to recalculate; mark it without writing so no other save is overwritten.
@@ -474,6 +475,80 @@ function render() {
 }
 window.addEventListener("hashchange", render);
 
+let workoutReminderSaving=false;
+function plannedReminderDate(d){
+  const p=prog();if(!p||ymd(d)<S.startDate)return false;
+  const override=S.dayOverrides?.[ymd(d)];
+  if(override?.type==="rest")return false;
+  if(override?.type==="moved"&&dayFor(p,override.wk,override.dow))return true;
+  const wk=programWeekAt(d);
+  return wk>0&&wk<=p.weeksTotal&&!!dayFor(p,wk,d.getDay());
+}
+function workoutReminderDue(now=new Date()){
+  if(!workoutReminders?.settings?.enabled||typeof RWWorkoutReminders==="undefined")return null;
+  return RWWorkoutReminders.decide(workoutReminders,now,{active:!!ACTIVE,paused:!!S.pause,
+    isRest:d=>S.dayOverrides?.[d]?.type==="rest",isPlanned:plannedReminderDate,
+    starts:SESS.filter(s=>!s.completionOnly).map(s=>s.start)});
+}
+function workoutReminderCard(due){
+  if(!due)return "";
+  return `<section class="fp-card stack" aria-label="Workout reminder"><h3>Your workout reminder</h3><p class="small mute">Train when it fits. Taking a rest day is okay.</p>
+    <div class="row wrap"><a class="btn sm" href="#train">Open Train</a>
+    ${due.canSnooze?`<button class="btn sm" data-act="snoozeWorkoutReminder">Snooze ${due.snoozeMinutes} min</button>`:""}
+    <button class="btn sm" data-act="skipWorkoutReminder">Skip this window</button></div></section>`;
+}
+function refreshWorkoutReminder(){
+  const host=$("#workoutReminderHost");
+  if(!host||document.hidden)return;
+  const due=workoutReminderDue(),tag=due?JSON.stringify(due):"";
+  if(host.dataset&&host.dataset.rendered!==tag){host.dataset.rendered=tag;host.innerHTML=workoutReminderCard(due);}
+}
+function workoutReminderSettings(){
+  if(typeof RWWorkoutReminders==="undefined")return "";
+  let c=RWWorkoutReminders.defaults;
+  try{if(workoutReminders?.settings)c=RWWorkoutReminders.normalize(workoutReminders.settings);}catch{}
+  const opt=(v,n,sel)=>`<option value="${esc(v)}"${v===sel?" selected":""}>${esc(n)}</option>`;
+  return `<section class="card stack" aria-label="Workout reminder settings"><h3>Workout reminders</h3>
+    <p class="small mute">Optional card on Today only. It never sends background alerts or makes up missed workouts. Use local time; a cutoff earlier than the start runs into the next morning.</p>
+    <label class="switch"><input type="checkbox" id="workoutReminderEnabled"${c.enabled?" checked":""}> Show workout reminders on this device</label>
+    <label class="f">Schedule<select id="workoutReminderMode">${opt("program","Planned workout days",c.mode)}${opt("custom","Selected weekdays",c.mode)}</select></label>
+    <fieldset><legend>Selected weekdays (custom schedule)</legend><div class="checks">${DOWL.map((d,i)=>`<label><input type="checkbox" data-workout-reminder-day="${i}"${c.days.includes(i)?" checked":""}> ${esc(d)}</label>`).join("")}</div></fieldset>
+    <div class="grid2"><label class="f">Start time<input type="time" id="workoutReminderStart" value="${esc(c.start)}"></label>
+    <label class="f">Cutoff time<input type="time" id="workoutReminderEnd" value="${esc(c.end)}"></label>
+    <label class="f">Quiet hours start (optional)<input type="time" id="workoutReminderQuietFrom" value="${esc(c.quietFrom)}"></label>
+    <label class="f">Quiet hours end (optional)<input type="time" id="workoutReminderQuietUntil" value="${esc(c.quietUntil)}"></label>
+    <label class="f">Snooze length<select id="workoutReminderSnooze">${[15,30,60].map(n=>opt(n,n+" minutes",c.snoozeMinutes)).join("")}</select></label>
+    <label class="f">Maximum snoozes per window<select id="workoutReminderMax">${[0,1,2,3,4].map(n=>opt(n,n,c.maxSnoozes)).join("")}</select></label></div>
+    <button class="btn sm" data-act="saveWorkoutReminders">Save workout reminders</button></section>`;
+}
+async function changeWorkoutReminder(action){
+  if(workoutReminderSaving||typeof RWWorkoutReminders==="undefined")return;
+  workoutReminderSaving=true;
+  try{
+    const before=workoutReminders,now=new Date();
+    let next;
+    if(action==="save"){
+      if(route()!=="settings")return;
+      const value=id=>$(id)?.value;
+      const settings=RWWorkoutReminders.normalize({enabled:!!$("#workoutReminderEnabled")?.checked,mode:value("#workoutReminderMode"),
+        days:$$("[data-workout-reminder-day]:checked").map(el=>Number(el.dataset.workoutReminderDay)),
+        start:value("#workoutReminderStart"),end:value("#workoutReminderEnd"),quietFrom:value("#workoutReminderQuietFrom"),
+        quietUntil:value("#workoutReminderQuietUntil"),snoozeMinutes:Number(value("#workoutReminderSnooze")),maxSnoozes:Number(value("#workoutReminderMax"))});
+      next={settings,action:null};
+    }else{
+      if(route()!=="today")return;
+      next=RWWorkoutReminders.act(before,workoutReminderDue(now),now,action==="skip");
+    }
+    if(!await RWDB.compareAndPutWorkoutReminders(JSON.stringify(before),next)){
+      workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
+      render();return toast("Workout reminders changed in another tab. Review and try again.");
+    }
+    workoutReminders=next;
+    if(route()==="today")refreshWorkoutReminder();
+    toast(action==="save"?"Workout reminder settings saved.":action==="skip"?"Skipped this workout reminder window.":"Workout reminder snoozed.");
+  }catch(e){toast(e.message||"Could not update the workout reminder.");}
+  finally{workoutReminderSaving=false;}
+}
 /* ================= TODAY ================= */
 VIEWS.today = () => {
   const p = prog(); const nx = nextPlanned(p);
@@ -539,6 +614,7 @@ VIEWS.today = () => {
   </section>`;
   return `${dash}
   ${imp}
+  <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
   ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
   ${work}
   ${progress}
@@ -1443,8 +1519,11 @@ function tickIntervals(now, stop = false) {
 }
 function timerHtml() { const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
 let lastPhaseCue=null;
+let reminderMinute=-1;
 function tickFn() {
   if(workoutPhaseWrite)return;
+  const minute=Math.floor(Date.now()/60000);
+  if(minute!==reminderMinute&&!document.hidden){reminderMinute=minute;refreshWorkoutReminder();}
   const phaseClock=window.RWWorkoutPhases&&ACTIVE?.phaseTimer?$("#phaseClock"):null;
   if(phaseClock){
     const view=RWWorkoutPhases.timerView(ACTIVE), clockText=RWWorkoutPhases.timerText(view);
@@ -3051,6 +3130,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
   <div class="card stack"><h3 id="coachSettingsHeading" tabindex="-1">Coach settings</h3><div class="grid2">
@@ -4877,6 +4957,9 @@ document.addEventListener("click", async e => {
     case "listenQuickBody": listenQuickBody();break;
     case "saveQuickBody": await saveQuickBody();break;
     case "cancelQuickBody": quickBodyReview=null;render();break;
+    case "saveWorkoutReminders": await changeWorkoutReminder("save");break;
+    case "snoozeWorkoutReminder": await changeWorkoutReminder("snooze");break;
+    case "skipWorkoutReminder": await changeWorkoutReminder("skip");break;
     case "saveBodyReminder": await changeBodyReminder(false); break;
     case "skipBodyReminder": await changeBodyReminder(true); break;
     case "logBody": await saveBodyForm(); break;
