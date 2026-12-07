@@ -21,6 +21,10 @@ async def main():
             target:{sets:2, reps:'30 s hard', rest:60}, sets:[{id:'first', t:'n'}, {id:'second', t:'n'}]}]}); }""")
         await page.reload(); await page.clock.run_for(800)
         await page.goto(BASE + "/#train"); await page.clock.run_for(400)
+        await page.get_by_label("Starting machine reading (optional)").fill("0 km")
+        await page.get_by_role("button",name="Save starting reading").click()
+        await expect(page.get_by_text("Starting reading saved.",exact=True)).to_be_visible()
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["odometerStart"]=="0 km"
         await page.locator('[data-act=startIntervals]').first.click()
         timer = await page.evaluate("() => window.__rw.state.ACTIVE.interval")
         assert timer and not timer.get("steady"), timer
@@ -52,10 +56,37 @@ async def main():
         assert "Final logged cumulative distance: 0.9 mi" in share and "1.8" not in share, share
         await page.goto(BASE + "/#session/c1"); await page.clock.run_for(400)
         assert "1.8" not in await page.locator("main").inner_text()
+        # An optional starting reading is a local, explicitly saved correction.
+        await expect(page.get_by_text("Final logged cumulative distance: 0.9 mi (starting reading unknown)",exact=True)).to_be_visible()
+        await page.get_by_text("Cardio distance settings",exact=True).click()
+        reading=page.get_by_label("Starting machine reading (optional)")
+        save=page.get_by_role("button",name="Save starting reading")
+        await reading.fill("0.3")
+        await save.click()
+        await expect(page.get_by_role("status").filter(has_text="Enter a starting reading")).to_be_visible()
+        await reading.fill("0.3 mi")
+        await save.click()
+        await expect(page.get_by_text("Distance covered from starting reading: 0.6 mi",exact=True)).to_be_visible()
+        await expect(reading).to_have_value("0.3 mi")
+        before=await page.evaluate("()=>RWDB.get('sessions','c1')")
+        assert [x["dist"] for x in before["exercises"][0]["sets"]]==["0.3 mi","0.6 mi","0.9 mi"]
+        assert (await page.evaluate("()=>exportSetsCsv()")).count("0.3 mi")>=4
+        # A later record change must not be replaced by an older form.
+        await page.evaluate("""async()=>{const row=await RWDB.get('sessions','c1');row.workoutNote='newer workout note';await RWDB.put('sessions','c1',row);}""")
+        await reading.fill("0 mi")
+        await save.click()
+        await expect(page.get_by_text("This workout changed. Reopen it before editing the starting reading.",exact=True)).to_be_visible()
+        assert (await page.evaluate("()=>RWDB.get('sessions','c1')"))["workoutNote"]=="newer workout note"
+        await page.reload(); await page.clock.run_for(600)
+        await page.get_by_text("Cardio distance settings",exact=True).click()
+        await reading.fill("")
+        await save.click()
+        await expect(page.get_by_text("Final logged cumulative distance: 0.9 mi (starting reading unknown)",exact=True)).to_be_visible()
+        assert "odometerStart" not in (await page.evaluate("()=>RWDB.get('sessions','c1')"))["exercises"][0]
         coach = await page.evaluate("() => coachSystem('bike')")
         assert "Never add it across rounds" in coach and "1.8 mi" not in coach
         assert not errors, errors
         await browser.close()
-    print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings show the final reading, never a sum, in share text, session view and Coach context")
+    print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values and calculate distance only from a confirmed start")
 
 asyncio.run(main())
