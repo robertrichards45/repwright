@@ -17,25 +17,32 @@ window.RWDB = (() => {
     });
     return dbp;
   }
+  // RW-16.03/RW-42.03: tell this app's other open windows that stored data changed, so a stale window
+  // reloads before it can overwrite newer work. BroadcastChannel never delivers to the sender.
+  let channel = null;
+  try { channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("beyondrep-data") : null; } catch {}
+  function announce(store) { try { channel?.postMessage({store, at:Date.now()}); } catch {} }
   async function tx(store, mode, fn) {
     const d = await open();
     return new Promise((res, rej) => {
       const t = d.transaction(store, mode); const s = t.objectStore(store); let out;
       try { Promise.resolve(fn(s)).then(v => { out = v; }, rej); } catch (e) { rej(e); }
-      t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+      t.oncomplete = () => { res(out); if (mode === "readwrite") announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
   }
   const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const scheduleStamp=state=>JSON.stringify({program:state?.activeProgramId??null,start:state?.startDate??null,
     pause:!!state?.pause,overrides:state?.dayOverrides||{},dismissed:state?.missedDismissed||{}});
   return {
+    // Messages from other windows only: a BroadcastChannel never delivers to the instance that posted.
+    onOtherWindowWrite: fn => { if (channel) channel.onmessage = event => fn(event.data); },
     scheduleStamp,
     compareAndPutSchedule: async (expected,next,programGuard=null) => {
       const db=await open();
       return new Promise((resolve,reject)=>{
         const tx=db.transaction(programGuard?["kv","programs"]:["kv"],"readwrite"),store=tx.objectStore("kv");
         let saved=false;
-        tx.oncomplete=()=>resolve(saved);
+        tx.oncomplete=()=>{resolve(saved);if(saved)announce("kv");};
         tx.onerror=tx.onabort=()=>reject(tx.error);
         const checkState=()=>{
           const read=store.get("state");
@@ -166,7 +173,7 @@ window.RWDB = (() => {
             } catch (error) { reject(error); transaction.abort(); }
           };
         };
-        transaction.oncomplete = () => resolve(result);
+        transaction.oncomplete = () => { resolve(result); announce("kv"); };
         transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Workout target could not be saved."));
       });
     },
@@ -187,7 +194,7 @@ window.RWDB = (() => {
             result = {changes,sessions,state:state.result,program:program.result};
           } catch (error) { reject(error); transaction.abort(); }
         };
-        transaction.oncomplete = () => resolve(result);
+        transaction.oncomplete = () => { resolve(result); announce("kv"); };
         transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Weekly review could not be saved."));
       });
     },
@@ -219,7 +226,7 @@ window.RWDB = (() => {
             written = true;
           } catch { transaction.abort(); }
         };
-        transaction.oncomplete = () => resolve(written);
+        transaction.oncomplete = () => { resolve(written); announce("sessions"); };
         transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Workout could not be saved."));
       });
     },
@@ -253,7 +260,7 @@ window.RWDB = (() => {
       return new Promise((resolve, reject) => {
         const tx = db.transaction(Object.keys(changes), "readwrite");
         let bodyResult, conflict;
-        tx.oncomplete = ()=>resolve(bodyResult);
+        tx.oncomplete = ()=>{ resolve(bodyResult); announce("kv"); };
         tx.onerror = tx.onabort = () => reject(conflict||tx.error);
         const writeAll=()=>{
           if(fitnessMerge)tx.objectStore("kv").put(fitnessMerge.next,"fitnessTests");

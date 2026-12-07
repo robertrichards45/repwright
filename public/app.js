@@ -78,7 +78,49 @@ const saveProgram = (p, strict = false) => {
   return strict ? write : write.catch(warnSave);
 };
 const saveSession = s => RWDB.put("sessions", s.id, s).catch(warnSave);
-const saveActive = () => RWDB.put("kv", "active", ACTIVE && JSON.parse(JSON.stringify(ACTIVE))).catch(warnSave);
+// RW-16.03/RW-42.03: if another window saved while this one held unsaved edits, merge this window's
+// changes onto the newer stored workout instead of overwriting it.
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function mergeEdits(base, mine, theirs) {
+  if (sameJson(mine, base)) return theirs;
+  if (sameJson(theirs, base)) return mine;
+  const keyOf = x => x && typeof x === "object" ? x.id ?? x.uid : undefined;
+  if (Array.isArray(mine) && Array.isArray(theirs) && [...mine, ...theirs].every(x => keyOf(x) != null)) {
+    const baseBy = new Map((Array.isArray(base) ? base : []).map(x => [keyOf(x), x]));
+    const mineBy = new Map(mine.map(x => [keyOf(x), x]));
+    const out = theirs.filter(x => !(baseBy.has(keyOf(x)) && !mineBy.has(keyOf(x)) && sameJson(baseBy.get(keyOf(x)), x)))
+      .map(x => mineBy.has(keyOf(x)) ? mergeEdits(baseBy.get(keyOf(x)), mineBy.get(keyOf(x)), x) : x);
+    for (const x of mine) if (!baseBy.has(keyOf(x)) && !out.some(y => keyOf(y) === keyOf(x))) out.push(x);
+    return out;
+  }
+  if (mine && theirs && typeof mine === "object" && typeof theirs === "object" && !Array.isArray(mine) && !Array.isArray(theirs)) {
+    const out = {};
+    for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+      const v = mergeEdits(base?.[k], mine[k], theirs[k]);
+      if (v !== undefined) out[k] = v;
+    }
+    return out;
+  }
+  return mine;
+}
+let activeSyncBase = null, localActiveWrites = 0;
+const saveActive = async () => {
+  localActiveWrites++;
+  try {
+    if (activeSyncBase !== null) {
+      const base = JSON.parse(activeSyncBase), disk = (await RWDB.get("kv", "active")) || null;
+      activeSyncBase = null;
+      if (base && !disk) { ACTIVE = null; restEnd = 0; restFor = ""; render(); toast("This workout was finished or discarded in another window."); return; }
+      if (!sameJson(disk, base)) {
+        ACTIVE = mergeEdits(base, JSON.parse(JSON.stringify(ACTIVE)), disk);
+        otherWindowChanged = false;
+        queueMicrotask(render);
+      }
+    }
+    await RWDB.put("kv", "active", ACTIVE && JSON.parse(JSON.stringify(ACTIVE)));
+  } catch (error) { warnSave(error); }
+  finally { localActiveWrites--; }
+};
 const saveFood = d => RWDB.put("meals", d, FOOD[d] || []).catch(warnSave);
 function applyAppearance() {
   const a = S.settings.appearance, root = document.documentElement;
@@ -488,7 +530,39 @@ function toast(t, undoFn) {
   document.body.appendChild(d); toastT = setTimeout(() => d.remove(), undoFn ? 5000 : 2600);
 }
 function sheet(html) { closeSheet(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; bg.addEventListener("click", e => { if (e.target === bg) closeSheet(); }); document.body.appendChild(bg); const title = bg.querySelector(".sheet h1,.sheet h2,.sheet h3"); if (title) { title.id ||= "sheetTitle"; bg.firstElementChild.setAttribute("aria-labelledby", title.id); } const f = bg.querySelector("button,input,select,textarea"); if (f && f.tagName !== "BUTTON") f.focus(); return bg; }
-function closeSheet() { const s = $("#sheet"); if (s) s.remove(); }
+function closeSheet() { const s = $("#sheet"); if (s) s.remove(); if (otherWindowChanged) queueOtherWindowRefresh(); }
+// RW-16.03/RW-42.03: another window of this app saved data. Reload from storage so this window never writes
+// stale data over newer work. Wait while the person is typing, a sheet is open or a save is in flight here.
+let otherWindowChanged = false, otherWindowTimer = null;
+function queueOtherWindowRefresh(message) {
+  if (message?.store && !["kv","sessions","programs"].includes(message.store)) return;
+  clearTimeout(otherWindowTimer); otherWindowTimer = setTimeout(refreshFromOtherWindow, 120);
+}
+async function refreshFromOtherWindow() {
+  otherWindowChanged = true;
+  const focused = document.activeElement;
+  const typing = focused && focused !== document.body && focused.matches?.("input,textarea,select") && !focused.closest("#sheet");
+  if (typing || $("#sheet") || guidedWrite || workoutPhaseWrite || equipmentTodayWrite || finishingWorkout) {
+    activeSyncBase ??= JSON.stringify(ACTIVE);
+    return;
+  }
+  otherWindowChanged = false; activeSyncBase = null;
+  const before = JSON.stringify(ACTIVE);
+  // Only workout data is reloaded here; settings have their own merge-on-save paths and are left alone.
+  const [active, sessions, programs] = await Promise.all([RWDB.get("kv", "active"), RWDB.all("sessions"), RWDB.all("programs")]);
+  if (localActiveWrites || guidedWrite || finishingWorkout) { otherWindowChanged = true; return queueOtherWindowRefresh(); }
+  const nextSess = sessions.map(x => x[1]).sort((a, b) => b.start - a.start), nextProgs = Object.fromEntries(programs);
+  if (sameJson(active || null, ACTIVE) && sameJson(nextSess, SESS) && sameJson(nextProgs, PROGS)) return;
+  ACTIVE = active || null;
+  SESS = nextSess;
+  PROGS = nextProgs;
+  restEnd = ACTIVE && ACTIVE.restEnd > Date.now() ? ACTIVE.restEnd : 0;
+  restFor = restEnd ? ACTIVE.restFor || "" : "";
+  render();
+  if (JSON.stringify(ACTIVE) !== before) toast(ACTIVE ? "Workout updated from another window." : "This workout was finished or discarded in another window.");
+}
+if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(queueOtherWindowRefresh);
+document.addEventListener("focusout", () => { if (otherWindowChanged) queueOtherWindowRefresh(); });
 // RW-P55.06: keyboard users can dismiss a sheet the same way a tap outside it does.
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#sheet")) closeSheet(); });
 function riskFor(x, prof = trainingProfile()) {
@@ -5567,7 +5641,7 @@ const premiumBridge=RWPremium.install({
     const sw = navigator.serviceWorker;
     let controller = sw.controller;
     sw.addEventListener("controllerchange", () => {
-      if (controller && sw.controller !== controller) toast("RepWright update ready. Reload from Settings when you’re done training.");
+      if (controller && sw.controller !== controller) toast("BeyondRep update ready. Reload from Settings when you’re done training.");
       controller = sw.controller;
     });
     sw.register("./sw.js", {updateViaCache:"none"}).then(registration => {
