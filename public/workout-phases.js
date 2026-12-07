@@ -22,15 +22,19 @@
     const warning=safety(workout),restricted=Array.isArray(limits)&&limits.length>0;
     if(warning)return {phase,category,warning,steps:[],minutes:null};
     const lower=workout.readiness?.level&&workout.readiness.level!=='keep';
-    const lift=['upper','lower','full'].includes(category);
+    const usable=Array.isArray(workout?.exercises)?workout.exercises.filter(e=>e&&!e.skipped):[];
+    const hasCardio=usable.some(e=>e.kind==='cardio');
+    const hasStrength=usable.some(e=>['strength','main','superset','power'].includes(e.kind));
+    const lift=hasStrength||['upper','lower','full'].includes(category);
+    const cardio=hasCardio||category==='cardio';
     let steps;
     if(phase==='warmup'){
       steps=['Begin with an easy activity you can do comfortably; gradually increase effort while staying able to talk.'];
-      if(category==='cardio')steps.push('Rehearse the planned cardio movement at an easy pace before increasing intensity. Do not start with a hard interval.');
-      else if(lift)steps.push('Rehearse the planned movement unloaded or with a comfortably light load. Use the existing warm-up set controls for a non-fatiguing ramp-up based on your confirmed working weight.');
-      else steps.push('Rehearse the planned movements in a comfortable range without adding fatigue.');
+      if(lift)steps.push('Rehearse the planned movement unloaded or with a comfortably light load. Use the existing warm-up set controls for a non-fatiguing ramp-up based on your confirmed working weight.');
+      if(cardio)steps.push('Rehearse the planned cardio movement at an easy pace before increasing intensity. Do not start with a hard interval.');
+      if(!lift&&!cardio)steps.push('Rehearse the planned movements in a comfortable range without adding fatigue.');
     }else{
-      steps=[category==='cardio'?'Gradually ease the pace of your cardio rather than stopping abruptly if it is safe to continue gently.':'Ease out of the session with comfortable, light movement if appropriate.'];
+      steps=[cardio?'Gradually ease the pace of your cardio rather than stopping abruptly if it is safe to continue gently.':'Ease out of the session with comfortable, light movement if appropriate.'];
       steps.push('Optional gentle mobility or stretching within a comfortable range; breathe normally. Stop if uncomfortable.');
     }
     if(restricted||lower)steps.push('Respect your reported limitations and readiness; omit any unsuitable movements and keep the effort easy.');
@@ -148,6 +152,16 @@
     return phases.filter(p=>r[p]).map(p=>labels[p]+': '+(r[p].status==='skipped'?'skipped':r[p].minutes+' min (reported performed)'));
   }
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function renderPlannedDay(day,limits=[],category='general'){
+    if(!Array.isArray(day?.items))return '';
+    const exercises=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest').map(({kind})=>({kind}));
+    if(!exercises.length)return '';
+    const state={exercises};
+    return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
+      <p class="small mute">For ${esc(day.name||'your next workout')}. These are optional suggestions, not logged activity or part of the workout estimate.</p>
+      ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
+      <p class="small mute">In Train you can use the timers, log what you actually did, or skip either phase.</p></details>`;
+  }
   function render(workout,category,limits=[]){
     const r=records(workout),warning=safety(workout),active=workout.interval||workout.outdoorRun,t=timerView(workout);
     return `<section class="card stack" aria-label="Workout preparation and recovery"><h3>Warm-up &amp; cool-down</h3><p class="small mute">Optional, separate from working sets and progression. Log only what you actually do.</p>${warning?`<p role="alert">${esc(warning)}</p>`:''}${phases.map(p=>{
@@ -161,6 +175,6 @@
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,barbellRamp,changeFields,coachStatus,records,canChange,change,summary,render,hasWork,timer,timerView,timerChange,timerText,timerReached};
+  const api={plan,barbellRamp,changeFields,coachStatus,records,canChange,change,summary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);
