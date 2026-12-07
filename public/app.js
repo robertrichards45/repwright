@@ -2691,9 +2691,9 @@ function workoutLogRecap(session) {
     const more = session.unloggedExercises.length - 3;
     add(2,`No work logged for ${names}${more > 0 ? " and " + more + " more" : ""}.`);
   }
-  // RW-P48.05: say plainly that unfinished work is not piled onto later sessions.
-  if (points.some(p => p.priority <= 2 && /skipped|No work logged|planned .* logged|short\)|stopping early/.test(p.text)))
-    add(2,"Your next sessions stay as planned; missed work isn’t added on top of them.");
+  // RW-P48.05: say plainly that unfinished work is not piled onto later sessions (in the opening line,
+  // so it never displaces a recap bullet).
+  const unfinished = points.some(p => p.priority <= 2 && /skipped|No work logged|planned .* logged|short\)|stopping early/.test(p.text));
   const start = Number(session.start);
   const firstDay = new Date(start);
   firstDay.setHours(0,0,0,0);
@@ -2704,7 +2704,7 @@ function workoutLogRecap(session) {
     add(4,`You logged ${prior.length + 1} workouts across ${distinctDays} training day${distinctDays === 1 ? "" : "s"} in the seven days through this workout.`);
   }
   const bullets = points.sort((a,b) => a.priority - b.priority).slice(0,5);
-  return `<p>${esc(summary)}</p>${bullets.length ? `<ul>${bullets.map(point => `<li>${esc(point.text)}</li>`).join("")}</ul>` : ""}`;
+  return `<p>${esc(summary)}${unfinished ? " Your next sessions stay as planned; missed work isn’t added on top of them." : ""}</p>${bullets.length ? `<ul>${bullets.map(point => `<li>${esc(point.text)}</li>`).join("")}</ul>` : ""}`;
 }
 function workoutReviewData(session) {
   const facts = (value, keys) => Object.fromEntries(keys.filter(key => value?.[key] != null && value[key] !== "")
