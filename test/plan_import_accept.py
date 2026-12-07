@@ -371,9 +371,53 @@ async def main():
         assert await q.evaluate("()=>RWDB.all('programs')")==saved_after_text
         assert await inactive()==before
         assert not any("/api/ai" in r for r in requests)
+
+        # Same cached picture reader, but explicit local workout history and no provider.
+        await dialog.get_by_role('button',name='Close',exact=True).click()
+        await q.goto(BASE+"/#connect")
+        await q.get_by_role("button",name="Add past workout").click()
+        history=q.get_by_role("dialog",name="Add past workout")
+        await history.get_by_text("Read a workout screenshot on this device",exact=True).click()
+        local=history.locator("#historyImageHost")
+        image_bytes=await q.evaluate("""()=>{
+          const c=document.createElement('canvas');c.width=1050;c.height=370;
+          const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,c.width,c.height);
+          g.fillStyle='#111';g.font='36px sans-serif';
+          ['Workout: Evening Bench','Date: 2025-12-01 17:30',
+           'Exercise: Barbell bench press','Set 1: 135 lb x 8','Set 2: 145 lb x 6'
+          ].forEach((line,i)=>g.fillText(line,35,52+i*61));
+          return c.toDataURL('image/png').split(',')[1];
+        }""")
+        await local.locator("#historyImageFile").set_input_files({"name":"history-fixture.png","mimeType":"image/png","buffer":base64.b64decode(image_bytes)})
+        await expect(local.locator("#historyImageStatus")).to_contain_text("Check the extracted text",timeout=22000)
+        text=local.get_by_label("Text read from the picture")
+        await expect(text).to_have_value(re.compile("Workout: Evening Bench",re.I))
+        await expect(text).to_have_value(re.compile("135 lb x 8",re.I))
+        before_history=await q.evaluate("()=>RWDB.all('sessions')")
+        accept=local.get_by_role("button",name="Use checked text")
+        checked=local.get_by_label("I checked the workout date, exercises, sets, weights and units against the picture")
+        await expect(accept).to_be_disabled()
+        await text.fill("Workout: Evening Bench\nDate: 2025-12-01 17:30\nExercise: Barbell bench press\nSet 1: 135 x 8")
+        await checked.check()
+        await accept.click()
+        await expect(local.locator("#historyImageStatus")).to_contain_text("Line 4 is unclear")
+        assert await q.evaluate("()=>RWDB.all('sessions')")==before_history
+        await text.fill("Workout: Evening Bench\nDate: 2025-12-01 17:30\nExercise: Barbell bench press\nSet 1: 135 lb x 8\nSet 2: 145 lb x 6")
+        await expect(accept).to_be_disabled()
+        await checked.check()
+        await accept.click()
+        await expect(history.get_by_label("Actual workout date")).to_have_value("2025-12-01")
+        await expect(history.get_by_text("Barbell bench press · 2 sets")).to_be_visible()
+        assert await q.evaluate("()=>RWDB.all('sessions')")==before_history
+        await history.get_by_role("button",name="Save selected workouts").click()
+        await expect(q.locator(".toast")).to_contain_text("Saved 1 workout")
+        sessions=await q.evaluate("()=>RWDB.all('sessions')")
+        saved=next(value for _,value in sessions if value["name"]=="Evening Bench")
+        assert saved["setCount"]==2 and saved["volumeLb"]==1950, saved
+        assert not any("/api/ai" in r for r in requests)
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: offline CSV, TSV, XLSX, selectable PDF, written prescriptions, reviewed screenshots and timer-target import, escaped preview, explicit save, duplicate protection and no activation/history write")
+    print("PASS Chromium: offline CSV, TSV, XLSX, selectable PDF, written prescriptions, reviewed screenshots and timer-target import, escaped preview, explicit save, duplicate protection and checked offline screenshot history")
 
 if __name__=="__main__":
     asyncio.run(main())

@@ -55,3 +55,18 @@ test('versioned OCR engine assets match checked hashes and are not in startup ca
   assert.doesNotMatch(sw,/tesseract|traineddata|plan-ocr-7/);
   assert.match(sw,/"plan-image\.js"/);
 });
+
+
+test("local history OCR imports only explicit, complete user-checked workout rows",()=>{
+  const {parseCheckedLocalText:parse}=require("../public/workout-screenshot");
+  const lines=["Workout: Evening bench","Date: 2026-12-01 17:30","Exercise: Bench press","Warm-up 1: 20 kg × 10","Set 1: 60 kg x 8","Set 2: 65 kg x 6"];
+  assert.deepEqual(parse(lines.join("\n")),[{name:"Evening bench",date:"2026-12-01",time:"17:30",exercises:[{
+    name:"Bench press",kind:"strength",sets:[{t:"w",w:20,u:"kg",r:10},{t:"n",w:60,u:"kg",r:8},{t:"n",w:65,u:"kg",r:6}]
+  }]}]);
+  for(const bad of [
+    lines.join("\n").replace("2026-12-01","2026-02-30"),
+    lines.join("\n").replace("60 kg","60"), lines.join("\n").replace("65 kg","2065 kg"),
+    lines.join("\n").replace("Set 2","Set 1"),lines.slice(0,3).join("\n"),
+    lines.slice(1).join("\n"),lines.join("\n")+"\nMaybe another set, not sure"
+  ])assert.throws(()=>parse(bad));
+});
