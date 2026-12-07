@@ -3516,7 +3516,8 @@ VIEWS.settings.after = () => {
       if (backup.app !== "Repwright" || backup.version !== 1 ||
           !Array.isArray(backup.programs) || !Array.isArray(backup.sessions) ||
           backup.programs.some(p => typeof p?.id !== "string" || p.id === "__proto__" || !Array.isArray(p.blocks) || !p.blocks.length) ||
-          backup.sessions.some(s => typeof s?.id !== "string" || !Number.isFinite(s.start) || !Array.isArray(s.exercises))) {
+          backup.sessions.some(s => typeof s?.id !== "string" || !Number.isFinite(s.start) || !Array.isArray(s.exercises)) ||
+          (backup.active != null && (typeof backup.active?.id !== "string" || !Number.isFinite(backup.active.start) || !Array.isArray(backup.active.exercises)))) {
         throw new Error("This file isn’t a supported BeyondRep backup.");
       }
       const integrity=await RWBackupIntegrity.verify(backup);
@@ -3554,6 +3555,8 @@ async function backupRestorePreview(backup){
   const rows=[["Plans",compare(backup.programs.map(p=>p.id),[...current[0],...Object.keys(PROGS)])],
     ["Workouts",compare(backup.sessions.map(s=>s.id),current[1])],
     ["Meal log days",compare(eligibleMeals,current[2])]];
+  // RW-03.02: a workout that was in progress when the backup was made comes back only if none is open here.
+  if(backup.active){const open=await RWDB.get("kv","active");rows.push(["Workout in progress",{added:open||current[1].includes(backup.active.id)?0:1,kept:open||current[1].includes(backup.active.id)?1:0}]);}
   if(Object.hasOwn(backup,"gymProfiles")){
     const merged=RWNamedGyms.mergeBackup(await RWDB.get("kv","gymProfiles"),backup.gymProfiles,Object.keys(RW.EQUIP));
     rows.push(["Gym presets",merged]);
@@ -3593,7 +3596,9 @@ async function restoreBackup(d, preferences) {
     next.startDate = local.startDate;
     next.pause = local.pause;
   }
-  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next]]}, body=>RWBody.mergeBackup(body??local.body,d.state?.body),fitnessMerge,{expected:JSON.stringify(persisted)},gymMerge);
+  const openHere = await RWDB.get("kv","active");
+  const active = d.active && !openHere && !existingSessions.has(d.active.id) && !sessions.has(d.active.id) ? d.active : null;
+  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next], ...(active ? [["active",active]] : [])]}, body=>RWBody.mergeBackup(body??local.body,d.state?.body),fitnessMerge,{expected:JSON.stringify(persisted)},gymMerge);
   next.body = bodyResult.records;
   Object.assign(S,next);
   for (const [id,program] of programs) PROGS[id] = program;
@@ -3601,6 +3606,7 @@ async function restoreBackup(d, preferences) {
   SESS.push(...sessions.values());
   SESS.sort((a,b) => b.start - a.start);
   for (const [date,items] of meals) FOOD[date] = items;
+  if (active) { ACTIVE = active; restEnd = 0; restFor = ""; }
   planWeek = null;
   return {...bodyResult,fitnessConflicts:fitnessMerge?.conflicts||0,gymFull:gymMerge?.full||0};
 }
@@ -5480,7 +5486,7 @@ document.addEventListener("click", async e => {
       delete settings.aiConsent;
       delete settings.aiConsentProvider;
       delete settings.liveVoiceConsent;
-      const backup = {app:"Repwright", version:1, exported:new Date().toISOString(), state:{...S, settings}, programs:Object.values(PROGS), sessions:SESS, meals:FOOD};
+      const backup = {app:"Repwright", version:1, exported:new Date().toISOString(), state:{...S, settings}, programs:Object.values(PROGS), sessions:SESS, meals:FOOD, ...(ACTIVE ? {active:JSON.parse(JSON.stringify(ACTIVE))} : {})};
       try {
         const raw=await RWDB.get("kv","fitnessTests");
         if(raw!=null)backup.fitnessTests=(await RWFitnessTests.prepareBackupMerge(undefined,raw)).next;

@@ -1,0 +1,64 @@
+"""Chromium acceptance: a backup made mid-workout brings the workout back on a new device, and never replaces
+a workout already open there (RW-03.02, RW-03.04). Synthetic data."""
+import asyncio, os
+from playwright.async_api import async_playwright, expect
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+
+async def phone(browser, errors):
+    ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, accept_downloads=True)
+    await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+    page = await ctx.new_page(); page.set_default_timeout(8000); page.on("pageerror", lambda e: errors.append(str(e)))
+    await page.goto(BASE + "/#today"); await page.wait_for_timeout(500)
+    return page
+
+async def start(page, name, slug):
+    await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
+    await page.get_by_role("button", name="Start blank workout", exact=True).click()
+    await page.get_by_role("button", name="Add exercise", exact=True).click()
+    await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill(name)
+    await page.locator(f'#pickList [data-pick="{slug}"]').first.click(); await page.wait_for_timeout(200)
+
+async def restore(page, path):
+    await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+    await page.locator("#restore").set_input_files(path)
+    await expect(page.locator("#restoreConfirm")).to_be_visible()
+    preview = await page.locator("[aria-label='Backup restore counts']").inner_text()
+    await page.locator("#restoreConfirm").click(); await page.wait_for_timeout(700)
+    return preview
+
+async def main():
+    errors = []
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        a = await phone(browser, errors)
+        await start(a, "Barbell bench press", "barbell-bench-press")
+        await a.locator('input[data-ei="0"][data-si="0"][data-in="w"]').fill("135")
+        await a.locator('input[data-ei="0"][data-si="0"][data-in="r"]').fill("8")
+        await a.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click(); await a.wait_for_timeout(300)
+        await a.goto(BASE + "/#settings"); await a.wait_for_timeout(300)
+        async with a.expect_download() as dl:
+            await a.locator("[data-act=backup]").first.click()
+        path = await (await dl.value).path()
+
+        # New phone: the in-progress workout comes back with its logged set, and the checksum still verifies.
+        b = await phone(browser, errors)
+        preview = await restore(b, path)
+        assert "Workout in progress: 1 to add" in preview, preview
+        active = await b.evaluate("async () => await RWDB.get('kv','active')")
+        assert active and active["exercises"][0]["name"] == "Barbell bench press", active
+        assert [s["w"], s["r"], s["done"]] == ["135", "8", True] if (s := active["exercises"][0]["sets"][0]) else False
+        await b.goto(BASE + "/#train"); await b.wait_for_timeout(300)
+        assert await b.locator("[data-act=finishW]").count() >= 1
+
+        # A phone with its own open workout keeps it.
+        c = await phone(browser, errors)
+        await start(c, "Barbell curl", "barbell-curl")
+        preview = await restore(c, path)
+        assert "Workout in progress: 0 to add · 1 already here" in preview, preview
+        assert (await c.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].name")) == "Barbell curl"
+        assert not errors, errors
+        await browser.close()
+    print("PASS Chromium: mid-workout backup restores the open workout (with logged set) on a new phone, verified by checksum; a phone with its own open workout keeps it and the preview says so")
+
+asyncio.run(main())
