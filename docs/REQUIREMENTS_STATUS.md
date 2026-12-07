@@ -2,7 +2,7 @@
 
 The authoritative requirement text is the owner's private Master Checklist V2.1 (Rev 4). This public file records only stable IDs and status so the repository stays free of private content. Details and evidence are in `DEVELOPMENT_EVIDENCE.md` (item numbers in brackets).
 
-Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = automated Node/Chromium tests with synthetic data; **Device** = verified on a physical iPhone/headphones; **Live** = verified against a live provider; **Released** = on `main`/production. "—" means not done. Items [17]–[24] were released to production on Dec 6, 2026 (merge df4402f, Railway deployment 8b49b7f7). Later items are on `codex/repwright-v2-2`.
+Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = automated Node/Chromium tests with synthetic data; **Device** = verified on a physical iPhone/headphones; **Live** = verified against a live provider; **Released** = on `main`/production. "—" means not done. Items [17]–[24] were released to production on Dec 6, 2026 (merge df4402f, Railway deployment 8b49b7f7). [25] released as 13ccb53. From [26] on, work is pushed directly to `main` once all tests pass (owner instruction, Dec 6, 2026).
 
 | ID | Impl | Fixture | Device | Live | Released | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -21,8 +21,9 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-P53.01/.02/.04/.06 (problem reports, status) | yes | yes | — | n/a | — | [22] collection off until owner enables |
 | RW-P56.02 (backup status) | yes | yes | — | n/a | — | [23] |
 | RW-P58.01 (move/rest/pause) | yes | yes | — | n/a | — | [24] |
-| RW-VOICE.15/16 (one voice identity, disclosed fallback) | yes | yes | — | — | — | [25] |
-| RW-VOICE.21/22 (customization panel, exact previews) | yes | yes | — | — | — | [25] |
+| RW-VOICE.15/16 (one voice identity, disclosed fallback) | yes | yes | — | — | yes | [25] |
+| RW-VOICE.21/22 (customization panel, exact previews) | yes | yes | — | — | yes | [25] |
+| RW-P54.03 (dumbbell per-hand vs total) | partial | yes | — | n/a | yes | [26] labels and toggle; volume unchanged |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

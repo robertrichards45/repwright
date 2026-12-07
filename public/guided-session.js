@@ -729,7 +729,7 @@ window.RWGuidedSession = (() => {
         const previous = previousLoad(n.e, n.si, unit);
         const load = command.bodyweight ? "" : command.load ?? (z.w !== "" ? Number(z.w) : previous);
         if (load === null || (load !== "" && !Number.isFinite(load))) return reply("What weight did you use? Say the reps and weight together, or say bodyweight.");
-        const amount = load === "" ? " at bodyweight" : ` at ${load} ${unit === "kg" ? "kilograms" : "pounds"}`;
+        const amount = load === "" ? " at bodyweight" : ` at ${load} ${unit === "kg" ? "kilograms" : "pounds"}${n.e.loadBasis === "each" ? " each" : n.e.loadBasis === "total" ? " total" : ""}`;
         const usingHistory = command.load === null && !command.bodyweight && z.w === "";
         return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE), values:{w:String(load), r:String(command.reps), u:unit}},
           `${n.e.name}, ${command.reps} reps${amount}${usingHistory ? ", using the last logged load" : ""}. Confirm or cancel.`);

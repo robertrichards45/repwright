@@ -459,10 +459,18 @@ function bestOf(exId, before = Infinity) {
   for (const s of SESS) if (s.start < before) for (const e of s.exercises) if (e.exId === exId) for (const z of e.sets) if (z.done && z.t !== "w" && z.w && z.r) { const v = e1rm(toLb(+z.w, z.u), +z.r); if (v > best.e1) best = {e1:v, w:+z.w, u:z.u, r:+z.r, date:s.start, sid:s.id}; }
   return best;
 }
+// RW-P54.03: dumbbell weights are logged per dumbbell ("each") unless the athlete switches the
+// exercise to total weight. Single-dumbbell movements have no basis. Volume math is unchanged.
+function defaultLoadBasis(x) {
+  // One-dumbbell movements (goblet, pullover, Kroc row, concentration curl, single carries) have no per-hand basis.
+  if (!(x.e || "").split("|")[0].split("+").includes("db") || /\b(?:one|single) dumbbell\b|goblet|dead bug|pullover|kroc|concentration|overhead carry/i.test(x.n)) return null;
+  return "each";
+}
+function loadBasisFor(x) { return S.loadBasis?.[x.id] || defaultLoadBasis(x); }
 function makeExercise(item) {
   const x = exOf(item.exId || item.ex); const k = item.kind === "cardio" ? "cardio" : kindOf(x);
   const n = typeof item.sets === "number" ? item.sets : 3;
-  return {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || ""}, planned:item.exId || x.id,
+  return {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || ""}, planned:item.exId || x.id, loadBasis:k === "strength" ? loadBasisFor(x) || undefined : undefined,
     sets:Array.from({length:Math.max(1, n)}, () => ({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}))};
 }
 function feedbackProposal(workout, exercise, sessions = SESS) {
@@ -836,7 +844,7 @@ function exCard(e, ei) {
     ${["outdoor-run","brisk-walk-outdoors"].includes(e.exId) && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="trackRun" data-ei="${ei}">Track outdoor distance</button>` : ""}
     ${interval ? `<div class="row">${!ACTIVE.interval && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="startIntervals" data-ei="${ei}">${interval.steady ? "Start cardio" : "Start intervals"}</button>` : ""}${interval.steady ? "" : `<span class="small mute">${runClock(interval.work)} ${/\bbrisk\b/i.test(e.target?.reps) ? "brisk" : "hard"} + ${runClock(interval.recovery)} recovery = ${runClock(interval.work + interval.recovery)} per round</span>`}</div>` : ""}
     ${e.kind === "cardio" && !["outdoor-run","brisk-walk-outdoors"].includes(e.exId) ? cardioDistanceFields(e,ei) : ""}
-    <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
+    <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${e.loadBasis ? `<button class="chip" style="padding:2px 6px;font-size:11px" data-act="loadBasis" data-ei="${ei}" aria-label="Weight is ${e.loadBasis === "each" ? "per dumbbell" : "total"}. Tap to change.">${cols[0]} ${e.loadBasis === "each" ? "EACH" : "TOTAL"}</button>` : cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
     ${e.sets.map((z, si) => { const lab = labs[si]; const p0 = z.t !== "w" && pv ? pv.sets[(++n) - 1] : null;
       const pvTxt = p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? fmtW(p0.w, p0.u) + "×" : ""}${p0.r}`) : "—";
       const fill = planned && !z.done && si < Number(e.target?.sets);
@@ -2244,7 +2252,7 @@ function sharedSetLines(exercise) {
   const lines = exercise.sets.filter(set => recordedSet(exercise, set)).map(set => {
     const label = set.t === "w" ? `W${++warmup}` : set.t === "d" ? `D${++drop}` : `Set ${++working}`;
     const heading = exercise.kind === "cardio" && set.interval ? label.replace(/^Set /, "Round ") : label;
-    const weight = set.w != null && set.w !== "" ? `${set.w} ${["lb","kg"].includes(set.u) ? set.u : "(unit unrecorded)"}` : "";
+    const weight = set.w != null && set.w !== "" ? `${set.w} ${["lb","kg"].includes(set.u) ? set.u : "(unit unrecorded)"}${exercise.loadBasis === "each" ? " each" : exercise.loadBasis === "total" ? " total" : ""}` : "";
     const movement = exercise.kind === "strength"
       ? [weight, set.r != null && set.r !== "" ? set.r + " reps" : ""].filter(Boolean).join(" × ")
       : [set.r, weight].filter(Boolean).join(" · ");
@@ -3778,6 +3786,7 @@ document.addEventListener("click", async e => {
     case "pauseEnd": { const wk = +$("#retWk").value; const mon = mondayOf(new Date()); mon.setDate(mon.getDate() - (wk - 1) * 7); S.startDate = ymd(mon); S.pause = null; await saveState(); toast(`Resumed at week ${wk}`); go("today"); break; }
     case "shareMake": { const o = {prog:$("#shProg").checked, logs:$("#shLogs").checked, from:$("#shFrom").value, to:$("#shTo").value, notes:$("#shNotes").checked, limits:$("#shLimits").checked}; download(`training-share-${ymd()}.html`, shareHtml(o), "text/html"); break; }
     case "copy": { const t = $("#" + b.dataset.from); try { await navigator.clipboard.writeText(t.value); toast("Copied"); } catch { t.select(); toast("Selected — copy it"); } break; }
+    case "loadBasis": { const e2 = A?.exercises[ei]; if (!e2?.loadBasis) break; e2.loadBasis = e2.loadBasis === "each" ? "total" : "each"; S.loadBasis ||= {}; S.loadBasis[e2.exId] = e2.loadBasis; await saveActive(); await saveState(); render(); toast(e2.loadBasis === "each" ? "Weight is per dumbbell" : "Weight is the total of both dumbbells"); break; }
     case "notToday": sheet(`<h3>Not today?</h3><p class="small mute">Your program and completed workouts don’t change.</p><div class="list">
       <button class="li" data-act="moveTomorrow"><span class="grow"><b>Move to tomorrow</b><span class="small mute">Do this session tomorrow instead</span></span></button>
       <button class="li" data-act="restToday"><span class="grow"><b>Rest day today</b><span class="small mute">Skip it without it counting as missed</span></span></button>
