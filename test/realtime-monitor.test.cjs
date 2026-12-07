@@ -102,3 +102,38 @@ test('missing or invalid provider usage is not classified as a verified zero-cos
   await tick();
   assert.equal(h.trace.at(-1)[1].status,'unconfirmed');
 });
+test('provider-side idle expiry ignores telemetry, renews on real conversation events and never moves the hard deadline',async()=>{
+  const h=harness({idleMs:90,absoluteMs:4000}),start=h.monitor.start({});await tick();
+  const socket=h.sockets[0];
+  socket.emit('open',{});await start;
+  const lookup=ms=>[...h.timers.entries()].find(([,t])=>t.ms===ms);
+  const firstIdle=lookup(90)[0], hard=lookup(4000)[0];
+  const event=(type,extra={})=>socket.emit('message',{data:JSON.stringify({type,...extra})});
+  event('rate_limits.updated',{rate_limits:[1]});
+  event('response.output_audio.delta',{delta:'not a receipt'});
+  event('input_audio_buffer.speech_started');
+  assert.equal(lookup(90)[0],firstIdle);
+  event('input_audio_buffer.speech_started',{item_id:'provider-voice-1'});
+  const speechClock=lookup(90)[0];
+  assert.notEqual(speechClock,firstIdle);
+  event('input_audio_buffer.speech_started',{item_id:'provider-voice-1'});
+  assert.equal(lookup(90)[0],speechClock);
+  const response={response:{id:'r-idle',status:'completed',usage}};
+  event('response.done',response);
+  const renewed=lookup(90)[0];
+  event('response.done',response);
+  assert.equal(lookup(90)[0],renewed);
+  assert.equal(lookup(4000)[0],hard);
+  lookup(90)[1].fn();
+  await tick();
+  assert.equal(h.monitor.active(),0);
+  assert.equal(h.timers.size,0);
+  assert.deepEqual(h.trace.filter(([type])=>type==='hangup'),[['hangup','rtc_serveronly']]);
+});
+test('a timed-out idle call without provider end confirmation does not report an ended session',async()=>{
+  const h=harness({idleMs:90,end:async()=>({status:'unknown'})}),start=h.monitor.start({});await tick();
+  h.sockets[0].emit('open',{});await start;
+  [...h.timers.values()].find(t=>t.ms===90).fn();
+  await tick();
+  assert.equal(h.trace.at(-1)[1].status,'unconfirmed');
+});

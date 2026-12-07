@@ -1,15 +1,16 @@
 'use strict';
 const {observedUsage,estimate}=require('./realtime-cost');
+const conversationEvents=new Set(['input_audio_buffer.speech_started','input_audio_buffer.speech_stopped']);
 const supportedStatus=new Set(['completed','incomplete','failed','cancelled']);
 const identifier=/^[A-Za-z0-9_-]{1,160}$/;
 const boundedCount=n=>Number.isSafeInteger(n)&&n>=1&&n<=4096;
 
 // Bind only to a provider-authenticated sideband. Browsers must not submit authoritative receipts.
 // This creates metadata for a budget controller; it does not authorize responses or promise a cap.
-function createRealtimeObserver({session,model,onReceipt,maxResponses=2048}={}){
+function createRealtimeObserver({session,model,onReceipt,onActivity=()=>{},maxResponses=2048}={}){
   if(typeof session!=='string'||!identifier.test(session)||typeof model!=='string'||!/^[A-Za-z0-9_.:-]{1,160}$/.test(model)||
-      typeof onReceipt!=='function'||!boundedCount(maxResponses))throw TypeError('Trusted voice observer config required.');
-  const seen=new Map();
+      typeof onReceipt!=='function'||typeof onActivity!=='function'||!boundedCount(maxResponses))throw TypeError('Trusted voice observer config required.');
+  const seen=new Map(),lastActivityByType=new Map();
   let count=0,unk=0,costNanos=0,closed=false,exhausted=false,tainted=false,queue=Promise.resolve();
   const summary=()=>({session,model,responses:count,unknownReceipts:unk,recordedNanos:costNanos,
     usageComplete:closed&&!exhausted&&!tainted&&unk===0});
@@ -21,6 +22,13 @@ function createRealtimeObserver({session,model,onReceipt,maxResponses=2048}={}){
       if(typeof raw!=='string'||raw.length>5000000)return Promise.resolve({status:'ignored'});
       event=JSON.parse(raw);
     }catch{return Promise.resolve({status:'ignored'});}
+    if(conversationEvents.has(event?.type)){
+      if(typeof event.item_id==='string'&&identifier.test(event.item_id)&&lastActivityByType.get(event.type)!==event.item_id){
+        lastActivityByType.set(event.type,event.item_id);
+        onActivity();
+      }
+      return Promise.resolve({status:'ignored'});
+    }
     if(event?.type!=='response.done')return Promise.resolve({status:'ignored'});
     const r=event.response;
     if(!r||typeof r.id!=='string'||!identifier.test(r.id)){tainted=true;return Promise.resolve({status:'invalid'});}
@@ -32,7 +40,7 @@ function createRealtimeObserver({session,model,onReceipt,maxResponses=2048}={}){
       return Promise.resolve({status:'duplicate'});
     }
     if(count>=maxResponses){exhausted=true;return Promise.resolve({status:'capacity'});}
-    seen.set(r.id,fingerprint);count++;
+    seen.set(r.id,fingerprint);count++;onActivity();
     const cost=totals?estimate(model,totals):null;
     const usable=!!cost&&status!=='unknown'&&Number.isSafeInteger(costNanos+cost.nanos);
     if(!usable)unk++;

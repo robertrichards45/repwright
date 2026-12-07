@@ -49,3 +49,7 @@ Optional operator-only `RW_REALTIME_HISTORY_LIMIT` (2,000–16,000) uses OpenAI 
 ## Workouts: optional manual-only AI review
 
 The automatic end-of-workout review setting defaults to on. Turning it off preserves the local recap and manual analysis, and suppresses automatic requests when workouts finish, are edited, or connectivity returns. When Web Locks are available, only one same-origin tab can request a review for the same workout at a time; this is not multi-device or provider-side deduplication. The Chromium test exercises the saved opt-out and overlapping manual attempts with a stubbed provider.
+
+## Server-side idle backstop, staged only
+
+The opt-in observer starts a 90-second inactivity timer on authenticated sideband attachment. A new speech start/stop or a new valid response completion refreshes it; telemetry and repeat receipts do not. The existing independent 12-minute observer deadline remains in force. On expiry the server requests hangup even if browser timers are frozen. An unconfirmed hangup or missing usage is not evidence of an ended call or zero billing. The normal production connection does not use this observer unless it is explicitly activated. No provider calls were made to test this behavior.

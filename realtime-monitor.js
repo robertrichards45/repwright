@@ -12,13 +12,14 @@ function connectProvider(url, options){return new WebSocket(url,options);}
 function createRealtimeMonitor({
   store,provider,connect=connectProvider,create=startCoachCall,end=hangupCoachCall,
   now=Date.now,id=randomUUID,timer=setTimeout,cancel=clearTimeout,
-  connectMs=4000,absoluteMs=12*60000,maxSessions=12,warn=()=>{},
+  connectMs=4000,absoluteMs=12*60000,idleMs=90000,maxSessions=12,warn=()=>{},
 }={}){
   if(!store||typeof store.begin!=='function'||typeof store.finish!=='function'||typeof store.record!=='function'||
       provider?.name!=='openai'||typeof provider.key!=='string'||!provider.key||
       !Number.isInteger(maxSessions)||maxSessions<1||maxSessions>100||
       !Number.isInteger(connectMs)||connectMs<1||connectMs>30000||
-      !Number.isInteger(absoluteMs)||absoluteMs<connectMs||absoluteMs>15*60000)
+      !Number.isInteger(absoluteMs)||absoluteMs<connectMs||absoluteMs>15*60000||
+      !Number.isInteger(idleMs)||idleMs<1||idleMs>absoluteMs)
     throw Error('An explicit private Realtime observer is required.');
   let active=0,closed=false;
   const sessions=new Set();
@@ -26,7 +27,7 @@ function createRealtimeMonitor({
     if(closed||signal?.aborted)throw new ProviderError('Live Coach is unavailable.',503);
     if(active>=maxSessions)throw new ProviderError('Live Coach is busy. Try again shortly.',429);
     active++;
-    let observer,socket,call,session,deadline,handshake,finished,opened=false,persisted=false;
+    let observer,socket,call,session,deadline,idleDeadline,handshake,finished,opened=false,persisted=false;
     let uncertain=false;
     const pending=new Set();
     let abortStartup=()=>{};
@@ -37,7 +38,7 @@ function createRealtimeMonitor({
     function stop(status,requestHangup=false){
       if(finished)return finished;
       finished=Promise.resolve().then(async()=>{
-        cancel(deadline);cancel(handshake);
+        cancel(deadline);cancel(idleDeadline);cancel(handshake);
         if(signal)signal.removeEventListener('abort',aborted);
         // Keep reading during the termination attempt. Any missing terminal usage remains unknown.
         let result;
@@ -55,6 +56,12 @@ function createRealtimeMonitor({
       }).finally(()=>{active--;sessions.delete(job);});
       return finished;
     }
+    function noteActivity(){
+      if(!opened||finished)return;
+      cancel(idleDeadline);
+      idleDeadline=timer(()=>{void stop('provider-ended',true);},idleMs);
+      idleDeadline?.unref?.();
+    }
     async function observe({id:callId,model}){
       call=callId;
       if(signal?.aborted||finished){
@@ -65,7 +72,7 @@ function createRealtimeMonitor({
       session=id();
       await store.begin({session,model,actor:null,at:now()}); // legacy passcode is not a customer identity
       persisted=true;
-      observer=createRealtimeObserver({session,model,onReceipt:row=>store.record(row,now())});
+      observer=createRealtimeObserver({session,model,onReceipt:row=>store.record(row,now()),onActivity:noteActivity});
       if(signal?.aborted||closed||finished){
         // stop may have started before the database write completed.
         await store.finish({session,status:'unconfirmed',at:now()});
@@ -106,6 +113,7 @@ function createRealtimeMonitor({
       });
       if(finished||signal?.aborted)throw new ProviderError('Live Coach setup was cancelled.',503);
       deadline=timer(()=>{void stop('provider-ended',true);},absoluteMs);deadline?.unref?.();
+      noteActivity();
     }
     try{
       const answer=await create(provider,body,undefined,{onProviderCall:observe});
