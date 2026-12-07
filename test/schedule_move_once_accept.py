@@ -1,0 +1,73 @@
+"""A one-time move stays with its own program and refuses already planned dates."""
+import asyncio, os
+from datetime import datetime, timezone
+from playwright.async_api import async_playwright, expect
+
+BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+async def main():
+    async with async_playwright() as p:
+        browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="UTC")
+        await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        page=await ctx.new_page();errors=[]
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        await page.clock.set_fixed_time(datetime(2026,12,7,12,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#today")
+        await page.evaluate("""async()=>{
+            const b=RW.makeStarterProgram(), day=b.blocks[0].days.find(d=>d.items.length);
+            for(const id of ['schedule-a','schedule-b']){
+              const p={...b,id,name:id,weeksTotal:2,revisions:[],
+                blocks:[{...b.blocks[0],weeks:[1,2],days:[{...day,dow:1,name:id+' Monday'},{...day,dow:3,name:id+' Wednesday'}]}]};
+              await RWDB.put('programs',id,p);
+            }
+            const s=(await RWDB.get('kv','state'))||window.__rw.state.S;
+            await RWDB.put('kv','state',{...s,activeProgramId:'schedule-a',startDate:'2026-12-07'});
+        }""")
+        await page.reload()
+        await page.get_by_role("button",name="Not today?").click()
+        await page.get_by_role("button",name="Move to another day").click()
+        d=page.get_by_role("dialog",name="Move today’s workout?")
+        values=await d.locator("option").evaluate_all("(options)=>options.map(x=>x.value)")
+        assert "2026-12-08" in values and "2026-12-09" not in values,values
+        state=lambda:page.evaluate("()=>RWDB.get('kv','state')")
+        assert not (await state()).get("dayOverrides")
+        await d.get_by_label("Move to").select_option("2026-12-08")
+        await page.evaluate("""async()=>{const p=await RWDB.get('programs','schedule-a');
+          await RWDB.put('programs',p.id,{...p,name:'Edited in another tab'});}""")
+        await d.get_by_role("button",name="Move this workout").click()
+        await expect(page.locator(".toast")).to_contain_text("changed in another tab")
+        assert not (await state()).get("dayOverrides")
+        await page.reload()
+        await page.get_by_role("button",name="Not today?").click()
+        await page.get_by_role("button",name="Move to another day").click()
+        await d.get_by_label("Move to").select_option("2026-12-08")
+        await d.get_by_role("button",name="Move this workout").click()
+        await expect(page.locator(".toast")).to_contain_text("moved to")
+        prior=(await state())["dayOverrides"]
+        assert prior["2026-12-08"]["from"]=="2026-12-07"
+        assert (await page.evaluate("()=>RWDB.get('programs','schedule-a')"))["blocks"][0]["days"][0]["dow"]==1
+        await page.goto(BASE+"/#plan")
+        await page.locator('[data-act="switchPlan"][data-id="schedule-b"]').click()
+        await expect(page.locator(".toast")).to_contain_text("schedule-b is active")
+        assert not (await state())["dayOverrides"]
+        await page.locator('[data-act="switchPlan"][data-id="schedule-a"]').click()
+        await expect(page.locator(".toast")).to_contain_text("Edited in another tab is active")
+        assert (await state())["dayOverrides"]==prior
+        await page.goto(BASE+"/#today")
+        await page.get_by_role("button",name="Undo",exact=True).filter(visible=True).first.click()
+        await page.wait_for_function("""async()=> !Object.keys((await RWDB.get('kv','state')).dayOverrides||{}).length""")
+        await page.goto(BASE+"/#coach")
+        await page.get_by_role("textbox",name="Message").fill("Move today's workout to Friday just once")
+        await page.get_by_role("button",name="Send",exact=True).click()
+        await expect(d.get_by_label("Move to")).to_have_value("2026-12-11")
+        assert not (await state())["dayOverrides"]
+        await d.get_by_role("button",name="Move this workout").click()
+        await expect(page.locator(".toast")).to_contain_text("moved to")
+        assert (await state())["dayOverrides"]["2026-12-11"]["from"]=="2026-12-07"
+        assert (await page.evaluate("()=>RWDB.get('programs','schedule-a')"))["blocks"][0]["days"][0]["dow"]==1
+        assert not errors,errors
+        await browser.close()
+    print("PASS Chromium: one-time move uses an open date, stays with its program, and can be undone")
+
+if __name__=="__main__":
+    asyncio.run(main())

@@ -26,7 +26,32 @@ window.RWDB = (() => {
     });
   }
   const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const scheduleStamp=state=>JSON.stringify({program:state?.activeProgramId??null,start:state?.startDate??null,
+    pause:!!state?.pause,overrides:state?.dayOverrides||{},dismissed:state?.missedDismissed||{}});
   return {
+    scheduleStamp,
+    compareAndPutSchedule: async (expected,next,programGuard=null) => {
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        const tx=db.transaction(programGuard?["kv","programs"]:["kv"],"readwrite"),store=tx.objectStore("kv");
+        let saved=false;
+        tx.oncomplete=()=>resolve(saved);
+        tx.onerror=tx.onabort=()=>reject(tx.error);
+        const checkState=()=>{
+          const read=store.get("state");
+          read.onerror=()=>reject(read.error);
+          read.onsuccess=()=>{
+            if(!read.result||scheduleStamp(read.result)!==expected)return;
+            store.put({...read.result,dayOverrides:next.dayOverrides,missedDismissed:next.missedDismissed},"state");
+            saved=true;
+          };
+        };
+        if(!programGuard){checkState();return;}
+        const read=tx.objectStore("programs").get(programGuard.id);
+        read.onerror=()=>reject(read.error);
+        read.onsuccess=()=>{if(JSON.stringify(read.result)===programGuard.value)checkState();};
+      });
+    },
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
     putStatePreservingBody: (next, {profileWeightEdited=false}={}) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
