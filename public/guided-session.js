@@ -738,6 +738,8 @@ window.RWGuidedSession = (() => {
           return reply(`How many minutes did you actually complete? Say “log ${label} for three minutes,” using your actual time. Nothing has been logged yet.`);
         }
       }
+      if (command.type === "invalid_workout_number")
+        return reply("I couldn’t read the reps or weight. Say the numbers again, with pounds or kilograms. Nothing was added.");
       if (command.type === "workout_phase_invalid") return reply(command.mode === "start"
         ? "Choose a phase timer between one and fifteen whole minutes." : "Say how many minutes you actually completed, up to sixty.");
       if (command.type === "workout_phase_read") {

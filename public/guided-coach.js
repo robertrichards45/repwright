@@ -1,6 +1,35 @@
 (function(root) {
   const smallNumbers = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
   const readNumber = value => /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : smallNumbers.indexOf(value);
+  const tensWords = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+  const workoutNumberWord = "(?:" + [...new Set([...smallNumbers,...tensWords.filter(Boolean),"a","hundred","and"])].join("|") + ")";
+  const workoutNumber = "(?:\\d+(?:\\.\\d+)?|" + workoutNumberWord + "(?:[ -]" + workoutNumberWord + "){0,5})";
+  function readWorkoutNumber(raw) {
+    if (/^\d+(?:\.\d+)?$/.test(raw)) return Number(raw);
+    const parts = raw.replaceAll("-", " ").split(/\s+/);
+    let hundreds = 0;
+    const leading = parts[0] === "a" ? 1 : smallNumbers.indexOf(parts[0]);
+    if (leading >= 1 && leading <= 9 && parts[1] === "hundred") {
+      hundreds = leading * 100;
+      parts.splice(0, 2);
+      if (parts[0] === "and") {
+        parts.shift();
+        if (!parts.length) return NaN;
+      }
+    }
+    if (!parts.length) return hundreds;
+    if (parts.length === 1) {
+      const short = smallNumbers.indexOf(parts[0]);
+      if (short >= 0 && (!hundreds || short !== 0)) return hundreds + short;
+      const tens = tensWords.indexOf(parts[0]);
+      return tens >= 2 ? hundreds + tens * 10 : NaN;
+    }
+    const tens = tensWords.indexOf(parts[0]), ones = smallNumbers.indexOf(parts[1]);
+    return parts.length === 2 && tens >= 2 && ones >= 1 && ones <= 9 ? hundreds + tens * 10 + ones : NaN;
+  }
+  const spokenSetWithUnits = new RegExp("^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\\s*)?(?:i did |i got |did |got |log )|set complete[,.]?\\s*)(" + workoutNumber + ")(?: reps?)? (?:at|with) (" + workoutNumber + ")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$");
+  const spokenLoadWithUnits = new RegExp("^(?:(?:correct|change|update) (?:my |the )?(?:last set|last weight|weight)(?: weight)? to|make (?:that|it)|that was|it was) (" + workoutNumber + ")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$");
+
 
   // Detect only explicit time language on a workout change, never infer a durable edit.
   function workoutChangeScope(input) {
@@ -185,6 +214,23 @@
         const basis = set[4] ? (/total|combined|altogether|both/.test(set[4]) ? "total" : "each") : null;
         return {type:"set", reps, load, unit:set[3] ? (/^k/.test(set[3]) ? "kg" : "lb") : null, bodyweight:!!set[5], ...(basis ? {basis} : {})};
       }
+    }
+    // Recognize words from on-device dictation only inside the explicit set/load
+    // grammar. No inference from loose numbers or missing units.
+    const wordSet = spokenSetWithUnits.exec(text);
+    if (wordSet) {
+      const reps = readWorkoutNumber(wordSet[1]), load = readWorkoutNumber(wordSet[2]);
+      if (!Number.isInteger(reps) || reps < 1 || reps > 100 || !Number.isFinite(load) || load < 0 || load > 2000)
+        return {type:"invalid_workout_number"};
+      const basis = wordSet[4] ? (/total|combined|altogether|both/.test(wordSet[4]) ? "total" : "each") : null;
+      return {type:"set", reps, load, unit:/^k/.test(wordSet[3]) ? "kg" : "lb", bodyweight:false, ...(basis ? {basis} : {})};
+    }
+    const wordCorrection = spokenLoadWithUnits.exec(text);
+    if (wordCorrection) {
+      const load = readWorkoutNumber(wordCorrection[1]);
+      if (!Number.isFinite(load) || load < 0 || load > 2000) return {type:"invalid_workout_number"};
+      const basis = wordCorrection[3] ? (/total|combined|altogether|both/.test(wordCorrection[3]) ? "total" : "each") : null;
+      return {type:"update_set_load", value:String(load), unit:/^k/.test(wordCorrection[2]) ? "kg" : "lb", ...(basis ? {basis} : {})};
     }
     // Time budget and equipment requests (RW-P48.01, P49.01) share session-adjust's parser.
     const adjust = adjustApi()?.parseEquipment(text.replace(/^today\s+/, ""));
