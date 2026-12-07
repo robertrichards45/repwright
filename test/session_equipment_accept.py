@@ -29,6 +29,16 @@ async def main():
         state = lambda: page.evaluate("()=>RWDB.get('kv','active')")
         prefs = await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)")
         dialog = page.locator("#sheet")
+        await page.get_by_role("button", name="Adjust today").click()
+        await dialog.get_by_role("button", name="Choose today's equipment").click()
+        await dialog.get_by_role("button", name="Start from travel equipment").click()
+        await expect(dialog.locator("#gymPresetStatus")).to_contain_text("Nothing has been applied.")
+        assert await dialog.locator("[data-confirmed-equip]:checked").count()>0
+        assert not (await state()).get("equipmentToday")
+        await dialog.get_by_role("button", name="Clear selection").click()
+        await expect(dialog.locator("[data-confirmed-equip]:checked")).to_have_count(0)
+        await dialog.get_by_role("button", name="Cancel",exact=True).click()
+
         async def proposal():
             await page.get_by_role("button", name="Adjust today").click()
             await dialog.get_by_role("button", name="Choose today's equipment").click()

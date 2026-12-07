@@ -228,3 +228,11 @@ The restore dialog reads local IndexedDB keys without reading record contents fo
 ## Phase 2: separate default distance units for machine cardio (BR2-10.04 partial)
 
 Settings can preselect miles, kilometers, meters or yards when a new machine-cardio exercise is added, independently of lifting units. The default is to choose each time. Existing workout records, imports and outdoor distance are not relabeled or converted. A user can still change the distance unit on an individual exercise to match the actual machine display.
+
+## Phase 2: independently enter profile height and body weight (BR2-10.04 partial)
+
+Fitness profile height and weight can use their own units without changing lifting units or Body-screen units. Existing settings default to following the prior lifting-unit behavior. The saved profile stays in canonical inches and pounds; switching display units never writes a measurement and re-saving unchanged rounded fields preserves their stored precision. The offline app and unit fixtures cover mixed input units and canonical storage.
+
+## Phase 2: reuse existing equipment presets for one workout (BR2-07.02/.05 partial)
+
+The Different gym today sheet can copy existing usual or travel equipment into its unsaved checklist, or clear the selection. These are starting points only: the user reviews actual availability, previews changes and explicitly accepts before anything applies. Copying a preset never updates saved equipment or changes a workout on its own. New named gym profiles and per-equipment capacities remain separate requirements.

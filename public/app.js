@@ -52,7 +52,7 @@ const guideOf = x => RW.GUIDES[x.n] || null;
 const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.p === "core" && /plank|hold|carry/i.test(x.n)) ? "time" : "strength";
 
 /* ================= state ================= */
-const SETTINGS0 = {units:"lb", cardioDistanceDefault:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
 const RELEASE_NOTES=Object.freeze({
   id:"workout-tools-2026-12-07",
@@ -2879,14 +2879,18 @@ function fitnessProfileContext(profile = S.profile) {
   if (profile.activity) result.dailyActivity = profile.activity;
   return result;
 }
-function profileFields(profile, metric) {
+function profileEntryUnits(settings,metric){
+  return {height:["in","cm"].includes(settings?.profileHeightUnit)?settings.profileHeightUnit:metric?"cm":"in",
+    weight:["lb","kg"].includes(settings?.profileWeightUnit)?settings.profileWeightUnit:metric?"kg":"lb"};
+}
+function profileFields(profile, metric, display=profileEntryUnits(null,metric)) {
   const numeric = (key,label,min,max,step,value=profile[key]) =>
     `<label class="f">${label}<input name="${key}" type="number" inputmode="decimal" min="${min}" max="${max}" step="${step}" value="${esc(value ?? "")}"></label>`;
   const options = (entries,value) => Object.entries(entries).map(([key,label]) => `<option value="${esc(key)}" ${String(value ?? "") === key ? "selected" : ""}>${esc(label)}</option>`).join("");
   const checkboxList = (name,entries,selected) => `<div class="checks">${Object.entries(entries).map(([key,label]) =>
     `<label><input type="checkbox" name="${name}" value="${esc(key)}" ${selected?.includes(key) ? "checked" : ""}> ${esc(label)}</label>`).join("")}</div>`;
   const converted = (value, factor) => Number(value) > 0 ? Number((Number(value) * factor).toFixed(2)) : "";
-  const heightUnit = metric ? "cm" : "in", weightUnit = metric ? "kg" : "lb";
+  const heightUnit=display.height,weightUnit=display.weight,metricHeight=heightUnit==="cm",metricWeight=weightUnit==="kg";
   const food = profile.foodPreferences || {};
   return `<form id="fitnessProfile" class="stack">
     <section class="card stack"><h3>Goals and training</h3><div class="grid2">
@@ -2907,9 +2911,9 @@ function profileFields(profile, metric) {
     <section class="card stack"><h3>Body measurements</h3><div class="grid2">
       ${numeric("age","Age",18,120,1)}
       <label class="f">Sex for training context (optional)<select name="trainingSex">${options(RW.TRAINING_SEX,profile.trainingSex)}</select></label>
-      ${numeric("heightIn",`Height (${heightUnit})`,metric ? 90 : 35,metric ? 250 : 100,0.01,converted(profile.heightIn,metric ? 2.54 : 1))}
-      ${numeric("weightLb",`Current weight (${weightUnit})`,metric ? 25 : 55,metric ? 450 : 1000,0.01,converted(profile.weightLb,metric ? KG : 1))}
-      ${numeric("goalWeightLb",`Goal weight (${weightUnit})`,metric ? 25 : 55,metric ? 450 : 1000,0.01,converted(profile.goalWeightLb,metric ? KG : 1))}
+      ${numeric("heightIn",`Height (${heightUnit})`,metricHeight ? 90 : 35,metricHeight ? 250 : 100,0.01,converted(profile.heightIn,metricHeight ? 2.54 : 1))}
+      ${numeric("weightLb",`Current weight (${weightUnit})`,metricWeight ? 25 : 55,metricWeight ? 450 : 1000,0.01,converted(profile.weightLb,metricWeight ? KG : 1))}
+      ${numeric("goalWeightLb",`Goal weight (${weightUnit})`,metricWeight ? 25 : 55,metricWeight ? 450 : 1000,0.01,converted(profile.goalWeightLb,metricWeight ? KG : 1))}
       ${numeric("bodyFatPct","Estimated body fat (%)",1,80,0.1)}
     </div><p class="small mute">Enter measurements you know. You can update them anytime.</p></section>
     <section class="card stack"><h3>Movement limitations</h3>${checkboxList("limits",FITNESS_LIMITS,profile.limits)}
@@ -2929,17 +2933,23 @@ function profileFields(profile, metric) {
     <div class="row"><button class="btn pri">Save fitness profile</button></div>
   </form>`;
 }
-VIEWS.profile = () => `<div class="stack"><h1>Fitness profile</h1><p class="mute">Your profile is saved on this device. Workout and meal planners use relevant details when you request AI help and have allowed AI features.</p>${profileFields(S.profile,S.settings.units === "kg")}</div>`;
-function profileFromForm(form, metric, previous) {
+VIEWS.profile = () => `<div class="stack"><h1>Fitness profile</h1><p class="mute">Your profile is saved on this device. Workout and meal planners use relevant details when you request AI help and have allowed AI features.</p>${profileFields(S.profile,S.settings.units === "kg",profileEntryUnits(S.settings,S.settings.units === "kg"))}</div>`;
+function profileFromForm(form, metric, previous, display=profileEntryUnits(null,metric)) {
   const number = name => { const value = Number(form.get(name)); return Number.isFinite(value) && value > 0 ? value : ""; };
-  const scale = (name,factor) => number(name) ? Number((number(name) * factor).toFixed(3)) : "";
+  const scale = (name,factor) => {
+    const value=number(name);
+    if(!value)return "";
+    const prior=Number(previous[name]);
+    const displayed=Number((prior/factor).toFixed(2));
+    return prior>0&&displayed===value?prior:Number((value*factor).toFixed(3));
+  };
   const text = (name,max) => String(form.get(name) || "").trim().slice(0,max);
   const select = (name,options,fallback) => Object.hasOwn(options,form.get(name)) ? form.get(name) : fallback;
   const selected = (name,options) => [...new Set(form.getAll(name).filter(key => options.includes(key)))];
   const primary = select("goal",RW.FITNESS_GOALS,"general");
   return {...previous, profileUpdatedAt:Date.now(), goals:[primary,...selected("otherGoals",Object.keys(RW.FITNESS_GOALS)).filter(goal => goal !== primary)], age:number("age"),
-    heightIn:scale("heightIn",metric ? 1 / 2.54 : 1), weightLb:scale("weightLb",metric ? 1 / KG : 1),
-    goalWeightLb:scale("goalWeightLb",metric ? 1 / KG : 1), bodyFatPct:number("bodyFatPct"),
+    heightIn:scale("heightIn",display.height==="cm"?1/2.54:1), weightLb:scale("weightLb",display.weight==="kg"?1/KG:1),
+    goalWeightLb:scale("goalWeightLb",display.weight==="kg"?1/KG:1), bodyFatPct:number("bodyFatPct"),
     activity:select("activity",FITNESS_ACTIVITY,""), experience:select("experience",RW.TRAINING_LEVELS,"new"),
     trainingSex:select("trainingSex",RW.TRAINING_SEX,""), sexNotes:text("sexNotes",300),
     daysPerWeek:number("daysPerWeek") || 3, sessionMin:number("sessionMin") || 45,
@@ -2954,7 +2964,7 @@ VIEWS.profile.after = () => {
   const form = $("#fitnessProfile");
   form.onsubmit = async event => {
     event.preventDefault();
-    const profile = profileFromForm(new FormData(form),S.settings.units === "kg",S.profile);
+    const profile = profileFromForm(new FormData(form),S.settings.units === "kg",S.profile,profileEntryUnits(S.settings,S.settings.units === "kg"));
     try { await RWDB.putStatePreservingBody({...S,profile},{profileWeightEdited:profile.weightLb !== S.profile.weightLb}); }
     catch (error) { warnSave(error); return; }
     S.profile = profile;
@@ -3188,6 +3198,9 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute" style="margin:0">Changing units only changes how weights are shown — every set keeps the unit it was logged in.</p>
   <label class="f">Default cardio machine distance unit<select id="cardioDistanceDefault">${CARDIO_DISTANCE_UNITS.map(([value,label])=>`<option value="${value}" ${value===(st.cardioDistanceDefault||"")?"selected":""}>${label}</option>`).join("")}</select></label>
   <p class="small mute">Applies only to newly added machine cardio. Match the machine display before logging. This doesn't convert or relabel old workouts, outdoor GPS, or imports.</p>
+  <div class="grid2"><label class="f">Profile height unit<select id="profileHeightUnit"><option value="">Follow lifting units</option><option value="in" ${st.profileHeightUnit==="in"?"selected":""}>Inches</option><option value="cm" ${st.profileHeightUnit==="cm"?"selected":""}>Centimeters</option></select></label>
+  <label class="f">Profile weight unit<select id="profileWeightUnit"><option value="">Follow lifting units</option><option value="lb" ${st.profileWeightUnit==="lb"?"selected":""}>Pounds</option><option value="kg" ${st.profileWeightUnit==="kg"?"selected":""}>Kilograms</option></select></label></div>
+  <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
@@ -3222,6 +3235,14 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => {
+  for(const [key,units] of [["profileHeightUnit",["","in","cm"]],["profileWeightUnit",["","lb","kg"]]]){
+    $("#"+key).onchange=async event=>{
+      const value=event.target.value;
+      if(!units.includes(value))return;
+      S.settings[key]=value;
+      try{await saveState();}catch(error){warnSave(error);}
+    };
+  }
   $("#cardioDistanceDefault").onchange=async e=>{
     const value=e.target.value;
     if(!CARDIO_DISTANCE_UNITS.some(([unit])=>unit===value))return;
@@ -4574,9 +4595,20 @@ function equipmentTodaySheet(){
     <div id="gymClipPreview" hidden><video id="gymClipVideo" controls muted playsinline preload="auto" aria-label="Private local gym clip preview" style="max-width:100%"></video><button class="btn sm" id="gymClipFrame" disabled>Use this frame</button></div>
     <button class="btn sm" id="gymEquipSend" disabled>Send photo for suggestions</button><p id="gymEquipResult" role="status" class="small mute"></p></details>`:"";
   const dialog=sheet(`<h3>Different gym today</h3><p class="small mute">Select only the equipment you’ve confirmed is available. Leave all unchecked for bodyweight only. Nothing changes until you accept the preview.</p>
+    <div class="row wrap"><button class="btn sm" type="button" data-gym-preset="home">Start from usual equipment</button><button class="btn sm" type="button" data-gym-preset="travel">Start from travel equipment</button><button class="btn sm" type="button" data-gym-preset="clear">Clear selection</button></div><p id="gymPresetStatus" class="small mute" role="status"></p>
     ${photo}
     <div class="checks">${Object.entries(RW.EQUIP).filter(([key])=>key!=="bw").map(([key,label])=>`<label><input type="checkbox" data-confirmed-equip="${esc(key)}" ${current.includes(key)?"checked":""}> ${esc(label)} <span class="small mute" data-photo-equip="${esc(key)}"></span></label>`).join("")}</div>
     <div class="row"><button class="btn pri" data-act="previewEquipmentToday">Preview for this workout</button>${workout.equipmentToday?`<button class="btn" data-act="previewClearEquipmentToday">Return to usual equipment</button>`:""}<button class="btn" data-act="close">Cancel</button></div>`);
+  for(const button of $$("[data-gym-preset]",dialog))button.onclick=()=>{
+    if(!dialog.isConnected||ACTIVE!==workout||route()!=="train"||workout.interval||workout.outdoorRun)return;
+    const preset=button.dataset.gymPreset;
+    if(!["home","travel","clear"].includes(preset))return;
+    const chosen=new Set(preset==="clear"?[]:confirmedEquipment(equipFor(preset)));
+    for(const box of $$("[data-confirmed-equip]",dialog))box.checked=chosen.has(box.dataset.confirmedEquip);
+    $("#gymPresetStatus",dialog).textContent=preset==="clear"
+      ?"Selection cleared. Preview to review a bodyweight-only workout."
+      :"Equipment copied into this preview. Uncheck anything that isn’t available here. Nothing has been applied.";
+  };
   if(!canSuggest)return;
   const fileInput=$("#gymEquipPhoto",dialog),send=$("#gymEquipSend",dialog),out=$("#gymEquipResult",dialog);
   const clip=$("#gymEquipClip",dialog),clipPreview=$("#gymClipPreview",dialog),video=$("#gymClipVideo",dialog),frame=$("#gymClipFrame",dialog);
