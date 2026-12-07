@@ -163,6 +163,11 @@ async def main():
         await q.get_by_role("link",name="Import a training plan").click()
         await q.get_by_label("Plan name").fill("Workbook prescription")
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        await q.evaluate("()=>{File.prototype.arrayBuffer=async()=>{throw new DOMException('Local file blocked','NotReadableError')};}")
+        await q.locator("#pastedPlanFile").set_input_files({"name":"training.xlsx","mimeType":content_type,"buffer":workbook()})
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("Try pasting the rows")
+        await expect(raw).to_have_value("")
+        await q.evaluate("()=>{delete File.prototype.arrayBuffer;}")
         for variant,error in [("formula","plain values, not formulas"),("hidden row","Unhide all"),("hidden sheet","one visible"),("external","Remove external workbook links"),("oversized","format is unsupported")]:
             await q.locator("#pastedPlanFile").set_input_files({"name":"training.xlsx","mimeType":content_type,"buffer":workbook(variant)})
             await expect(q.locator("#pastedPlanStatus")).to_contain_text(error)

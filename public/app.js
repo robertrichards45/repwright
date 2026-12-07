@@ -890,7 +890,10 @@ VIEWS.planimport.after=()=>{
         return void(status.textContent="The plan rows exceed 64 KB. Shorten the sheet and try again.");
       text.value=raw;invalidate();status.textContent="File loaded on this device. Review it before saving.";
     }catch(error){
-      if(current===fileRead&&file.isConnected)status.textContent=workbook?
+      if(current!==fileRead||!file.isConnected)return;
+      if(error?.name==="NotReadableError"){
+        status.textContent="This browser couldn’t open the local file. Try pasting the rows, or reconnect and choose the file again. BeyondRep won’t upload it.";
+      }else status.textContent=workbook?
         (error instanceof TypeError||!(error instanceof Error)?"Couldn’t read the workbook. Save the training-plan sheet as CSV or TSV instead.":error.message):
         "The file could not be read as UTF-8. Export it again as CSV or TSV, or paste its rows.";
     }

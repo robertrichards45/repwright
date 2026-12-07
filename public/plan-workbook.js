@@ -61,7 +61,8 @@
       let stream;
       try{stream=new DecompressionStream('deflate-raw');}
       catch{fail('This browser can’t open compressed Excel files. Save the training-plan sheet as CSV or TSV instead.');}
-      const reader=new Blob([bytes]).stream().pipeThrough(stream).getReader();
+      const compressed=new ReadableStream({start(controller){controller.enqueue(bytes);controller.close();}});
+      const reader=compressed.pipeThrough(stream).getReader();
       const out=new Uint8Array(entry.raw);let received=0;
       try{
         for(;;){
