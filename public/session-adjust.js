@@ -162,7 +162,45 @@
     return {ok:true, workout:next};
   }
 
-  const api = Object.freeze({minutesFrom, parseCheckIn, parseEquipment, proposeReadiness, applyChanges, canUndo, undoChanges, deferExercise, URGENT_ADVICE});
+  // RW-P47.05: did easing off on a low-readiness day help? Compares low-readiness days where the suggested
+  // changes were used with days the plan was kept. Completion is measured from logged sets; effort counts only
+  // what the user reported (check-in answers, RPE typed in). Nothing here changes a plan.
+  function adjustmentOutcomes(sessions, minSample = 3) {
+    const done = [...(sessions || [])].filter(x => x && x.end && !x.completionOnly).sort((a,b) => a.start - b.start);
+    const completion = x => {
+      let planned = 0, finished = 0;
+      for (const e of x.exercises || []) for (const z of e.sets || []) {
+        if (z.t === "w") continue;
+        planned++; if (z.done && !e.skipped) finished++;
+      }
+      return planned ? finished / planned : null;
+    };
+    const reported = x => {
+      const efforts = (x.exercises || []).flatMap(e => [e.feedback?.effort, ...(e.sets || []).map(z => z.feedback?.effort)]).filter(Boolean);
+      const rpe = (x.exercises || []).flatMap(e => (e.sets || []).map(z => Number(z.rpe))).filter(n => n > 0);
+      if (!efforts.length && !rpe.length) return null;
+      return {hard:efforts.some(v => v === "hard" || v === "pain") || rpe.some(n => n >= 9.5), pain:efforts.includes("pain")};
+    };
+    const groups = {eased:[], kept:[]};
+    done.forEach((x, i) => {
+      const r = x.readiness;
+      if (!r || !r.level || r.level === "keep" || r.level === "urgent") return;
+      const next = done[i + 1];
+      groups[r.applied ? "eased" : "kept"].push({completion:completion(x), effort:reported(x), next:next ? completion(next) : null});
+    });
+    const summary = list => {
+      const avg = vals => { const v = vals.filter(n => n != null); return v.length ? v.reduce((a,b) => a + b, 0) / v.length : null; };
+      const efforts = list.map(o => o.effort).filter(Boolean);
+      return {count:list.length, completion:avg(list.map(o => o.completion)), nextCompletion:avg(list.map(o => o.next)),
+        reportedEffort:efforts.length, reportedHard:efforts.filter(e => e.hard).length, reportedPain:efforts.filter(e => e.pain).length,
+        enough:list.length >= minSample};
+    };
+    const eased = summary(groups.eased), kept = summary(groups.kept);
+    return {eased, kept, comparable:eased.enough && kept.enough,
+      sources:{completion:"measured from logged sets", effort:"only what you reported; nothing estimated"}};
+  }
+
+  const api = Object.freeze({adjustmentOutcomes, minutesFrom, parseCheckIn, parseEquipment, proposeReadiness, applyChanges, canUndo, undoChanges, deferExercise, URGENT_ADVICE});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWAdjust = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -3146,10 +3146,27 @@ VIEWS.verdict = () => {
       ${lifts.length>30?'<p class="small mute">Showing up to 30 recently logged lifts. See History for the rest.</p>':""}
       <p class="small mute">These are logged patterns, not a diagnosis of a plateau or its cause. Note equipment, technique, recovery and effort before changing the plan. No loads change automatically.</p>
     </section>
+    ${checkInOutcomesCard()}
     <div class="card"><h3>Review other evidence</h3><p class="small">Training numbers don't establish visible change. ${S.settings.bodyOn&&waistOK?`Waist: ${bodyPts[0].waist} in → ${bodyPts.at(-1).waist} in.`:""}</p>
       <div class="row wrap"><a class="btn sm" href="#review">Program review</a><a class="btn sm" href="#photos">Compare progress photos</a>${S.settings.bodyOn?'<a class="btn sm" href="#body">Body measurements</a>':""}</div>
     </div></div>`;
 };
+// RW-P47.05: what happened on low-readiness days when the lighter version was used vs the plan kept.
+function checkInOutcomesCard() {
+  const r = RWAdjust.adjustmentOutcomes(SESS);
+  if (!r.eased.count && !r.kept.count) return "";
+  const pct = v => v == null ? "—" : `${Math.round(v * 100)}%`;
+  const row = (label, g) => `<li><b>${label}</b> · ${g.count} ${g.count === 1 ? "day" : "days"}: finished ${pct(g.completion)} of working sets; next workout ${pct(g.nextCompletion)}.
+    ${g.reportedEffort ? `You reported “hard” or pain on ${g.reportedHard} of ${g.reportedEffort}.` : "No effort reported."}</li>`;
+  const verdict = !r.comparable ? `Not enough days yet to compare — at least 3 of each.`
+    : r.eased.completion - r.kept.completion >= .1 ? "So far, using the lighter version went better for you on those days."
+    : r.kept.completion - r.eased.completion >= .1 ? "So far, keeping the plan went better for you on those days."
+    : "So far there's no clear difference between the two.";
+  return `<section class="card" aria-label="Check-in adjustments"><h2>Low-readiness days</h2>
+    <ul class="small">${row("Used the lighter version", r.eased)}${row("Kept the plan", r.kept)}</ul>
+    <p class="small">${verdict}</p>
+    <p class="small mute">Finished sets are measured from your log. Effort is only what you reported; nothing is estimated. This is a pattern, not a rule, and it doesn't change your plan.</p></section>`;
+}
 function csvEsc(c) { return /[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : c; }
 function exportSetsCsv() {
   const rows = [["date","time","workout","exercise","exercise_id","set","type","weight","unit","reps","rpe","minutes","distance",
