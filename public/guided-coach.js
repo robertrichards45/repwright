@@ -124,17 +124,20 @@
   // Personality data lives in coach-personalities.js (RW-VOICE.09).
   const P = typeof module !== "undefined" && module.exports ? require("./coach-personalities") : root.RWPersonalities;
 
-  function encouragement(style, index) {
-    const lines = P.get(style).prompts;
+  function encouragement(style, index, adult = false) {
+    const lines = P.promptsFor(style, adult);
     return lines[index % lines.length];
   }
 
-  function exerciseEncouragement(style, index, exercise) {
-    if (!exercise) return encouragement(style,index);
-    const focus = exercise.kind === "cardio" ? ["keep your effort steady", "find a rhythm you can maintain", "stay with your own pace"]
-      : exercise.kind === "strength" ? ["keep each rep controlled", "set up the same way for each rep", "finish each rep with the same form"]
-      : ["keep the movement controlled", "take your time with the setup", "find a repeatable rhythm"];
-    return P.exerciseLine(style, exercise.name, focus[index % focus.length]);
+  // Rotates between the exercise template and the personality's lines so cues vary across a workout (RW-VOICE.14).
+  function exerciseEncouragement(style, index, exercise, adult = false) {
+    if (!exercise) return encouragement(style,index,adult);
+    if (index % 3 === 2) return `${exercise.name}. ${encouragement(style, Math.floor(index / 3), adult)}`;
+    const focus = exercise.kind === "cardio" ? ["keep your effort steady", "find a rhythm you can maintain", "stay with your own pace", "keep your breathing even", "relax your shoulders and keep moving", "hold the effort you planned"]
+      : exercise.kind === "strength" ? ["keep each rep controlled", "set up the same way for each rep", "finish each rep with the same form", "brace before every rep", "own the lowering part of each rep", "keep the same range on every rep"]
+      : ["keep the movement controlled", "take your time with the setup", "find a repeatable rhythm", "move with control through the full range", "keep your position steady", "breathe and stay smooth"];
+    const turn = Math.floor(index / 3) * 2 + (index % 3);
+    return P.exerciseLine(style, exercise.name, focus[turn % focus.length]);
   }
 
   const voices = ["marin", "cedar", "coral", "verse", "sage", "ash", "alloy", "ballad", "echo", "shimmer"];

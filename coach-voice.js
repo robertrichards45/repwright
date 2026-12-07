@@ -29,7 +29,7 @@ function speechModel() {
 }
 async function renderSpeech(provider, style, voice, input, request, options = {}) {
   const speed = P.speedFor(style,options.intensity);
-  const instructions = speechInstructions(P.deliveryFor(style,options.intensity));
+  const instructions = speechInstructions(P.deliveryFor(style,options.intensity,options.adult === true));
   const selected = voiceFor(style,voice);
   if ((options.model || speechModel()) === REALTIME_SPEECH_MODEL) {
     if (typeof WebSocket !== "function" && !options.connect) throw new Error("Realtime speech requires Node WebSocket support");

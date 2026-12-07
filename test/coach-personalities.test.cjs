@@ -103,3 +103,26 @@ test('encouragement frequency spaces rest and cardio cues', () => {
   assert.ok(P.cadence('frequent').cardioMs < P.cadence('normal').cardioMs && P.cadence('normal').cardioMs < P.cadence('minimal').cardioMs);
   assert.equal(P.cadence('bogus').cardioMs, 120000);
 });
+
+test('adult language is off by default and only added after opt-in', () => {
+  for (const id of expected) {
+    assert.deepEqual(P.promptsFor(id), [...P.get(id).prompts]);
+    assert.deepEqual(P.promptsFor(id,'true'), [...P.get(id).prompts]);
+    assert.equal(P.deliveryFor(id,'normal').join(' ').includes('profanity'), false);
+    assert.match(P.deliveryFor(id,'normal',true).at(-1), /none at all when discussing pain, injury/);
+  }
+  assert.ok(P.promptsFor('gymBro',true).length > P.get('gymBro').prompts.length);
+  assert.deepEqual(P.promptsFor('supportive',true), [...P.get('supportive').prompts]);
+  assert.deepEqual(P.promptsFor('beginner',true), [...P.get('beginner').prompts]);
+  const slurs = /\b(fuck|bitch|pussy|retard|maggot|faggot)\b/i;
+  for (const id of expected) for (const line of P.promptsFor(id,true)) assert.doesNotMatch(line, slurs);
+});
+
+test('exercise encouragement varies across a workout without immediate repeats', () => {
+  for (const id of expected) {
+    const lines = Array.from({length:12}, (_,i) => RWGuided.exerciseEncouragement(id,i,{name:'Leg press',kind:'strength'}));
+    assert.ok(new Set(lines).size >= 10, id);
+    for (let i = 1; i < lines.length; i++) assert.notEqual(lines[i], lines[i-1]);
+    assert.ok(lines.every(l => l.includes('Leg press')));
+  }
+});

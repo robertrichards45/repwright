@@ -144,7 +144,7 @@ window.RWGuidedSession = (() => {
       const response = await fetch("/api/guided-voice", {
         method:"POST", signal,
         headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
-        body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice, intensity:coachPrefs().intensity}),
+        body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice, intensity:coachPrefs().intensity, adult:coachPrefs().adult}),
       });
       if (!response.ok) throw new Error("Voice request failed.");
       const blob = await response.blob();
@@ -199,7 +199,7 @@ window.RWGuidedSession = (() => {
     // Intensity and frequency come from Coach settings (RW-13.02); defaults keep prior behavior.
     function coachPrefs() {
       const st = state().S?.settings || {};
-      return {intensity:RWGuided.personalities.intensityKey(st.coachIntensity), frequency:RWGuided.personalities.frequencyKey(st.coachFrequency)};
+      return {intensity:RWGuided.personalities.intensityKey(st.coachIntensity), frequency:RWGuided.personalities.frequencyKey(st.coachFrequency), adult:st.coachAdultLanguage === true};
     }
     function cardioGap() { return RWGuided.personalities.cadence(coachPrefs().frequency).cardioMs; }
     function speakOnDevice(text, signal, style) {
@@ -350,7 +350,7 @@ window.RWGuidedSession = (() => {
       if (currentPrompt()) return;
       const n = currentSet();
       if (n?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
-      const opening = rest && n && RWGuided.personalities.encourageAtRest(coachPrefs().frequency, session.rests++) ? RWGuided.exerciseEncouragement(session.style,session.line++,n.e) + " " : "";
+      const opening = rest && n && RWGuided.personalities.encourageAtRest(coachPrefs().frequency, session.rests++) ? RWGuided.exerciseEncouragement(session.style,session.line++,n.e,coachPrefs().adult) + " " : "";
       return say(opening + describe(n));
     }
     function afterSet(set, exercise) {
@@ -375,7 +375,7 @@ window.RWGuidedSession = (() => {
       if (!session.cardioAt) session.cardioAt = now + cardioGap();
       if (now < session.cardioAt) return;
       session.cardioAt = now + cardioGap();
-      void say(RWGuided.exerciseEncouragement(session.style, session.line++, exercise));
+      void say(RWGuided.exerciseEncouragement(session.style, session.line++, exercise, coachPrefs().adult));
     }
     function cardioStarted(exercise, duration) {
       if (!enabled() || !session.cardio) return;

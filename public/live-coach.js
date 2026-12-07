@@ -3,7 +3,7 @@ window.RWLiveCoach = (() => {
   const LIVE_LIMIT_MINUTES = 12;
   const FEEDBACK_LISTEN_MS = 10000;
 
-  function open({sheet, closeSheet, context, style, voice, intensity, voiceSetting, passcode, unavailable, previewOnly = false,
+  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
     previewAvailable = true, replyAudioAvailable = previewAvailable, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
@@ -71,7 +71,7 @@ window.RWLiveCoach = (() => {
     let locallyMuted = false;
     styleSelect.value = Object.hasOwn(styles,style) ? style : "motivational";
     voiceSelect.value = voiceSetting === "auto" ? "auto" : voices.includes(voice) ? voice : "auto";
-    const selection = () => ({style:styleSelect.value, intensity, voice:voiceSelect.value === "auto" ? catalog?.styleVoices[styleSelect.value] || "marin" : voiceSelect.value});
+    const selection = () => ({style:styleSelect.value, intensity, adult:adult === true, voice:voiceSelect.value === "auto" ? catalog?.styleVoices[styleSelect.value] || "marin" : voiceSelect.value});
     styleSelect.onchange = voiceSelect.onchange = () => {
       if (call || speech) return;
       stopPlayback();

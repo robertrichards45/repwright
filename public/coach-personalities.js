@@ -102,11 +102,25 @@
     normal:{label:"Normal", restEvery:1, cardioMs:120000},
     frequent:{label:"Frequent", restEvery:1, cardioMs:60000},
   };
+  // Optional adult language (RW-VOICE.12): off by default, requires an adult opt-in, and is
+  // never used in pain, injury, dizziness, recovery or other safety talk.
+  const ADULT_NOTE = "The adult lifter opted in to casual profanity. You may occasionally use mild profanity for emphasis about the effort or the weight (for example 'hell yes' or 'damn, that moved'), at most once in a few replies. Never aim it at the person, never insult, shame, threaten or use slurs, and use none at all when discussing pain, injury, dizziness, recovery or safety.";
+  const ADULT_PROMPTS = {
+    intense:["Hell yes! That bar moved!", "Damn right. Lock in for the next one!"],
+    gymBro:["Hell yeah, that was a clean set.", "Damn, that moved nice. Same again."],
+    drill:["Hell of a set. Reset and execute.", "Damn good standard. Hold it."],
+    competitive:["Hell yes, that's on pace.", "Damn, that's progress. Next set."],
+  };
   const pick = (table, key) => Object.prototype.hasOwnProperty.call(table, key) ? key : "normal";
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const speedFor = (id, intensity) => Math.round(clamp(get(id).speed * INTENSITY[pick(INTENSITY,intensity)].speedFactor, .85, 1.12) * 100) / 100;
   const deviceRateFor = (id, intensity) => Math.round(clamp(get(id).deviceRate * INTENSITY[pick(INTENSITY,intensity)].rateFactor, .8, 1.15) * 100) / 100;
-  const deliveryFor = (id, intensity) => { const note = INTENSITY[pick(INTENSITY,intensity)].note; return note ? [...get(id).delivery, note] : [...get(id).delivery]; };
+  const deliveryFor = (id, intensity, adult = false) => {
+    const note = INTENSITY[pick(INTENSITY,intensity)].note;
+    return [...get(id).delivery, ...(note ? [note] : []), ...(adult === true ? [ADULT_NOTE] : [])];
+  };
+  // Lines for local encouragement; adult lines join only when opted in.
+  const promptsFor = (id, adult = false) => adult === true && ADULT_PROMPTS[get(id).id] ? [...get(id).prompts, ...ADULT_PROMPTS[get(id).id]] : [...get(id).prompts];
   const cadence = frequency => FREQUENCY[pick(FREQUENCY,frequency)];
   // Whether the n-th rest transition (0-based) should open with encouragement.
   const encourageAtRest = (frequency, n) => n % cadence(frequency).restEvery === 0;
@@ -125,7 +139,7 @@
   const frequencyLabels = Object.fromEntries(Object.entries(FREQUENCY).map(([k,v]) => [k,v.label]));
   const api = Object.freeze({SAFETY_RULE, DEFAULT_ID, ids, labels, autoVoices, has, get, exerciseLine,
     intensityLabels, frequencyLabels, intensityKey:k => pick(INTENSITY,k), frequencyKey:k => pick(FREQUENCY,k),
-    speedFor, deviceRateFor, deliveryFor, cadence, encourageAtRest});
+    speedFor, deviceRateFor, deliveryFor, promptsFor, cadence, encourageAtRest});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWPersonalities = api;
 })(typeof window !== "undefined" ? window : globalThis);
