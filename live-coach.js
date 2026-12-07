@@ -3,6 +3,31 @@ const { ProviderError } = require("./ai-provider");
 const { voiceFor, coachingRule } = require("./coach-voice");
 const P = require("./public/coach-personalities");
 
+const REALTIME_BILLING = new Map([
+  ["credit_balance_exhausted","OpenAI API credits are exhausted. Check OpenAI API billing, or use text coaching."],
+  ["organization_usage_limit_exceeded","OpenAI’s approved API usage limit was reached. Check API limits, or use text coaching."],
+  ["organization_spend_limit_exceeded","The OpenAI organization spending limit was reached. Check API limits, or use text coaching."],
+  ["project_spend_limit_exceeded","The OpenAI project spending limit was reached. Check the project settings, or use text coaching."],
+  ["api_key_spend_limit_exceeded","The OpenAI API key’s spending limit was reached. Check the key settings, or use text coaching."],
+  ["insufficient_quota","OpenAI reports insufficient API quota. Check API billing and limits, or use text coaching."],
+]);
+async function realtimeLimit(reply) {
+  let metadata;
+  try { metadata=(await reply.json())?.error; } catch {}
+  const billing=REALTIME_BILLING.get(metadata?.code)||REALTIME_BILLING.get(metadata?.type);
+  const throttled=metadata?.type==="rate_limit_error"||["rate_limit_exceeded","slow_down"].includes(metadata?.code);
+  const rawWait=reply.headers?.get("retry-after");
+  const seconds=typeof rawWait==="string"&&/^\d{1,4}$/.test(rawWait)?Number(rawWait):null;
+  const wait=seconds>0&&seconds<=3600?seconds:null;
+  const reason=billing?"openai_realtime_quota":throttled?"openai_realtime_rate":"openai_realtime_limit";
+  const error=new ProviderError(billing||(throttled
+    ? (wait?`OpenAI is limiting Live Coach requests. Wait at least ${wait} seconds before trying again, or use text coaching.`
+      :"OpenAI is temporarily limiting Live Coach requests. Try again later, or use text coaching.")
+    : "OpenAI blocked Live Coach. Check your API rate limits and billing, or use text coaching."),429);
+  error.reason=reason;
+  if(reason==="openai_realtime_rate"&&wait)error.retryAfter=wait;
+  return error;
+}
 async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult}, request = fetch) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
@@ -53,7 +78,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
   } catch {
     throw new ProviderError("Could not reach Live Coach. Try again.");
   }
-  if (reply.status === 429) throw new ProviderError("Live Coach is rate-limited or out of quota.", 429);
+  if (reply.status === 429) throw await realtimeLimit(reply);
   if (!reply.ok) throw new ProviderError("OpenAI could not start Live Coach. Check Realtime model access and API billing.");
   const answer = await reply.text();
   if (!/^v=0\r?\n/.test(answer)) throw new ProviderError("The voice service returned an invalid connection answer.");

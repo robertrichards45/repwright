@@ -78,6 +78,23 @@ async def main():
         assert "gym.webm" not in json.dumps(requests[1])
         await expect(dialog.locator("[data-confirmed-equip]:checked")).to_have_count(0)
 
+        photos=[{"name":f"private-angle-{i}.png","mimeType":"image/png","buffer":PIXEL} for i in range(4)]
+        await picker.set_input_files(photos)
+        await expect(dialog.locator("#gymEquipResult")).to_contain_text("Choose up to three")
+        await expect(dialog.locator("#gymEquipSend")).to_be_disabled()
+        assert len(requests)==2
+        await picker.set_input_files(photos[:2])
+        combined=dialog.get_by_role("img",name="Combined photo preview to review before sending")
+        await expect(combined).to_be_visible()
+        await expect(dialog.locator("#gymEquipResult")).to_contain_text("2 photos in one preview")
+        assert len(requests)==2
+        await dialog.get_by_role("button",name="Send combined preview for suggestions").click()
+        await expect(dialog.locator("#gymEquipResult")).to_contain_text("No equipment has been selected for you.")
+        assert len(requests)==3 and len(requests[2]["images"])==1
+        assert base64.b64decode(requests[2]["images"][0]).startswith(b"\xff\xd8")
+        assert "private-angle" not in json.dumps(requests[2])
+        await expect(combined).to_have_count(0)
+        await expect(dialog.locator("[data-confirmed-equip]:checked")).to_have_count(0)
         await dialog.locator('[data-confirmed-equip="db"]').check()
         await dialog.get_by_role("button",name="Preview for this workout").click()
         await dialog.get_by_role("button",name="Accept",exact=True).click()
@@ -85,7 +102,7 @@ async def main():
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["equipmentToday"]["available"]==["db"]
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: explicit photo or video-frame send, only a JPEG image shared, no automatic selections")
+    print("PASS Chromium: explicit photo or video-frame send, bounded multi-photo preview still shares only one JPEG, no automatic selections")
 
 
 asyncio.run(main())

@@ -200,3 +200,19 @@ Guided questions and recurring preloads obey provider consent, including after r
 ## Phase 2: dated fitness-test preparation review (BR2-09.06 partial)
 
 The adult-only training setup now shows read-only review stages that fit the dates selected, with different treatment for no date, test day, a short window, and a longer preparation period. It distinguishes measured event minimums, shortfalls, non-comparable results, and an overall target points gap. It does not generate exercise prescriptions, maximize last-minute workload, infer readiness or modify a routine. The date breakpoints organize the interface, not claimed physiological training thresholds. The app links to HHS general gradual-progression guidance; event-specific exercise dosages and qualified review remain open. The existing explicitly accepted builder handoff is unchanged.
+
+## Phase 2: disk-backed account sync verification (BR2-13.03 partial)
+
+A test-only local SQLite fixture verifies the existing contract against real transactions and disposable disk files. Account-scoped operation receipts, isolation and deletion tombstones survive closing and reopening the database; a failed receipt write rolls back the corresponding record; the second of two serialized edits sees a conflict. These cases use invented accounts only. This does not add a runtime database dependency, configure a cloud service, enable real account sync, or verify production cross-process, authentication, encryption, recovery or backup retention.
+
+## Phase 2: review multiple gym angles before sharing (BR2-07.03/.06 partial)
+
+Up to three explicitly selected photos are combined on-device into one 1024-pixel JPEG with a review before send. The raw files, names and video/audio are not sent. Sending is still optional, uses the existing provider consent and one existing vision request, and never confirms the equipment or changes workouts automatically. The existing one-photo and selected local video-still flows remain. Cropping, automated bystander redaction, full video recognition, real provider accuracy and physical device verification are not complete.
+
+## Phase 2: prevent concurrent backup restores from overwriting local records (BR2-13.03 partial)
+
+A backup restore only inserts unfamiliar plan, workout and meal keys; an IndexedDB collision rolls back the entire restore, including preference and measurement changes. An exact persisted settings baseline is checked inside the same transaction rather than using stale in-memory settings. If another tab changed the data, restore asks for a refresh and retry. The browser regression simulates a workout arriving after preview and verifies it survives without partially importing anything; the subsequent retry imports only the new record. Real account sync and user records are not involved.
+
+## Phase 2: distinguish upstream Live Coach throttles from spending or credit errors
+
+The app now reports known OpenAI Realtime quota and limits separately from a temporary request-rate limit, following the official API error codes. An unrecognized response keeps the distinction uncertain. The app never shows raw provider error details, never automatically retries these errors, and does not alter any app limit or account billing setting. The change is tested against synthetic HTTP 429 outcomes, not the owner's API project or a paid request.
