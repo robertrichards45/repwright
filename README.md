@@ -1,11 +1,11 @@
-# Repwright
+# BeyondRep
 
 Personal strength-training app: offline workout logger, your imported program, progress reviews, exercise library, plate/warm-up calculator, and an on-device camera coach for bodyweight squats.
 
 ## Install on your iPhone (same way as Alice)
-1. Every push to `main` builds an unsigned `Repwright.ipa` on GitHub's Mac runners (Actions → "Repwright iPhone IPA").
-2. Open the successful run, download the `Repwright-iPhone-IPA` artifact, and unzip it. On Robert's PC the versioned IPA goes in `C:\Users\rober\OneDrive\Desktop\App Builds`.
-3. On your PC, open **Sideloadly**, plug in your iPhone, drag in `Repwright.ipa`, sign in with your Apple ID, **Start**.
+1. Every push to `main` builds an unsigned `BeyondRep.ipa` on GitHub's Mac runners (Actions → "BeyondRep iPhone IPA").
+2. Open the successful run, download the `BeyondRep-iPhone-IPA` artifact, and unzip it. On Robert's PC the IPA goes in `C:\Users\rober\OneDrive\Desktop\App Builds\Installers`.
+3. On your PC, open **Sideloadly**, plug in your iPhone, drag in `BeyondRep.ipa`, sign in with your Apple ID, **Start**.
 4. On the iPhone: Settings → General → VPN & Device Management → trust your Apple ID. Free Apple IDs need a re-sign every 7 days.
 
 The iPhone app wraps the web app and adds rest notifications on the lock screen, haptics, keep-screen-awake during workouts, and the share sheet for exports. You can also use the web app directly: open the Railway link in Safari → Share → Add to Home Screen.
@@ -65,3 +65,5 @@ Use the microphone on a headset in a noisy gym. Repwright requires on-device dic
 After a lift, say “that felt too easy” or “that felt too hard” for a possible small load change. Repwright reads the completed set, program target, and available high-confidence camera timing before making a suggestion. Visible slowing prompts a check-in and can block an increase. The camera does not measure effort or identify the correct weight on its own. Confirmed suggestions prefill blank working sets for that exercise in future workouts of the same program. Use the exercise menu to forget a saved guided load.
 
 The current web update adds the Today shortcut for AI Coach, a manual audio player for AI previews, a 10-second progress-photo camera timer, beta side-view push-up tracking, and load suggestions after two comparable sessions at manageable recorded effort.
+
+(The internal bundle ID stays `com.robert.repwright` so the installed app updates in place and keeps its data.)

@@ -55,8 +55,8 @@ jobs:
           entitlements=$(find ios -maxdepth 2 -name '*.entitlements' -print -quit)
           test -n "$entitlements"
           /usr/libexec/PlistBuddy -c 'Print com.apple.developer.healthkit' "$entitlements" | grep -Fx true
-          /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.healthkit bool true' Repwright-HealthKit.entitlements
-          codesign --force --sign - --entitlements Repwright-HealthKit.entitlements "$app/$exe"
+          /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.healthkit bool true' BeyondRep-HealthKit.entitlements
+          codesign --force --sign - --entitlements BeyondRep-HealthKit.entitlements "$app/$exe"
           python3 - "$app/$exe" <<'PYTHON'
           import pathlib
           import plistlib
@@ -90,8 +90,8 @@ jobs:
           unzip -tq BeyondRep.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Repwright-iPhone-IPA
+          name: BeyondRep-iPhone-IPA
           path: |
             mobile/BeyondRep.ipa
-            mobile/Repwright-HealthKit.entitlements
+            mobile/BeyondRep-HealthKit.entitlements
           if-no-files-found: error
