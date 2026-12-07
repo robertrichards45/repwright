@@ -63,20 +63,54 @@
     if(!row)throw Error('Enter the actual minutes completed, between 0 and 60.');
     return {version:1,...old,[phase]:row};
   }
+  function timer(workout){
+    const t=workout?.phaseTimer;
+    if(!t||t.version!==1||!validPhase(t.phase)||!Number.isInteger(t.target)||t.target<60||t.target>900||!Number.isInteger(t.elapsed)||t.elapsed<0||t.elapsed>t.target||!['running','paused','review'].includes(t.status))return null;
+    if(t.status==='running'&&(!Number.isFinite(t.startedAt)||t.startedAt<0))return null;
+    return {version:1,phase:t.phase,target:t.target,elapsed:t.elapsed,status:t.status,startedAt:t.status==='running'?t.startedAt:null};
+  }
+  function timerView(workout,now=Date.now()){
+    const t=timer(workout);if(!t)return null;
+    const elapsed=Math.min(t.target,t.elapsed+(t.status==='running'?Math.max(0,Math.floor((now-t.startedAt)/1000)):0));
+    return {...t,elapsed,left:t.target-elapsed};
+  }
+  function timerChange(workout,{phase,action,minutes},now=Date.now()){
+    if(!Number.isFinite(now)||now<0)throw Error('Invalid clock');
+    const t=timerView(workout,now);
+    if(action==='discard'){if(!t||t.phase!==phase)throw Error('No matching timer');return null;}
+    if(!canChange(workout,phase)||records(workout)[phase]||safety(workout))throw Error('This phase is no longer available. Discard its timer if needed.');
+    if(action==='start'){
+      if(t)throw Error('Finish or discard the existing phase timer first.');
+      const n=typeof minutes==='string'&&/^\d+$/.test(minutes)?Number(minutes):minutes;
+      if(!Number.isInteger(n)||n<1||n>15)throw Error('Choose 1–15 minutes.');
+      return {version:1,phase,target:n*60,elapsed:0,status:'running',startedAt:now};
+    }
+    if(!t||t.phase!==phase)throw Error('No matching timer');
+    const {left,...base}=t;
+    if(action==='pause'&&t.status==='running')return {...base,status:'paused',startedAt:null};
+    if(action==='resume'&&t.status==='paused'&&t.left>0)return {...base,status:'running',startedAt:now};
+    if(action==='review'&&['running','paused'].includes(t.status))return {...base,status:'review',startedAt:null};
+    throw Error('Invalid timer action');
+  }
+  function timerText(t){if(!t)return '';return Math.floor(t.left/60)+':'+String(t.left%60).padStart(2,'0')+(t.left===0?' · Time reached; review when ready.':t.status==='paused'?' · Paused':t.status==='review'?' · Review':'');}
   function summary(workout){
     const r=records(workout);
     return phases.filter(p=>r[p]).map(p=>labels[p]+': '+(r[p].status==='skipped'?'skipped':r[p].minutes+' min (reported performed)'));
   }
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function render(workout,category,limits=[]){
-    const r=records(workout),warning=safety(workout),active=workout.interval||workout.outdoorRun;
+    const r=records(workout),warning=safety(workout),active=workout.interval||workout.outdoorRun,t=timerView(workout);
     return `<section class="card stack" aria-label="Workout preparation and recovery"><h3>Warm-up &amp; cool-down</h3><p class="small mute">Optional, separate from working sets and progression. Log only what you actually do.</p>${warning?`<p role="alert">${esc(warning)}</p>`:''}${phases.map(p=>{
       const row=r[p],suggestion=plan(p,category,workout,limits),allowed=canChange(workout,p);
+      if(t?.phase===p&&(!allowed||warning||row))return `<div class="stack"><b>${labels[p]}</b><p class="small mute">This phase timer is no longer eligible. Discard it; no activity was automatically logged.</p><button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="discard">Discard timer</button></div>`;
       if(row)return `<div class="stack"><b>${labels[p]}</b><span>${esc(summary({prePost:{version:1,[p]:row}})[0])}</span>${allowed?`<button class="btn sm" data-act="phaseUndo" data-phase="${p}">Undo ${labels[p].toLowerCase()} record</button>`:''}</div>`;
       if(!allowed)return `<div><b>${labels[p]}</b><p class="small mute">${active?'Finish the active cardio timer first.':p==='warmup'?'Working sets have started; no warm-up recorded.':'Available after working sets.'}</p></div>`;
-      return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5"></label>`}<div class="row wrap">${suggestion.warning?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
+      const timerButton=(mode,label)=>`<button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="${mode}">${label}</button>`;
+      const timing=t?.phase===p?`<div class="card stack"><b>Optional timer</b><span id="phaseClock" class="num" aria-label="Phase timer">${esc(timerText(t))}</span><p class="small mute">Time is an estimate, not proof of activity. No automatic workout credit.</p><div class="row wrap">${t.status==='running'?timerButton('pause','Pause timer'):t.status==='paused'&&t.left>0?timerButton('resume','Resume timer'):''}${t.status!=='review'?timerButton('review','Review elapsed time'):''}${timerButton('discard','Discard timer')}</div></div>`:!t?`<div class="row"><label class="f grow">${labels[p]} timer minutes<input id="phaseTarget_${p}" type="number" min="1" max="15" step="1" value="5"></label>${timerButton('start','Start '+labels[p].toLowerCase()+' timer')}</div>`:'';
+      const suggested=t?.phase===p&&t.status==='review'&&t.elapsed>0?String(Math.round(t.elapsed/60*100)/100):'';
+      return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,records,canChange,change,summary,render,hasWork};
+  const api={plan,records,canChange,change,summary,render,hasWork,timer,timerView,timerChange,timerText};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);
