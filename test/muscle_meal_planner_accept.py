@@ -47,9 +47,25 @@ async def main():
         await expect(preview.get_by_role("status")).to_contain_text("saved meal")
         assert "lentils" not in (await preview.inner_text()).lower()
         assert await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutline") == saved
+
+        await panel.locator("#mpDiet").select_option("any")
+        await panel.locator("#mpAvoid").fill("")
+        for count in (4,5,6):
+            await panel.get_by_label("Meals per day").select_option(str(count))
+            await panel.get_by_role("button", name="Build offline").click()
+            await expect(preview.get_by_role("list",name="Meals for day 1").get_by_role("listitem")).to_have_count(count)
+        assert await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutline") == saved
+        await panel.locator('[data-mp-exclude][value="sesame"]').check()
+        await expect(preview).to_contain_text("Your choices changed")
+        await expect(panel.get_by_role("button",name="Save this meal outline")).to_have_count(0)
+        await panel.locator("#mpAvoid").fill("a,e,i,o,u")
+        await panel.get_by_role("button",name="Build offline").click()
+        await expect(preview).to_contain_text("Your exclusions haven’t changed.")
+        await expect(panel.locator('[data-mp-exclude][value="sesame"]')).to_be_checked()
+        assert await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutline") == saved
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: varied offline muscle-gain outline with vegan and allergen exclusions, save and recheck")
+    print("PASS Chromium: varied offline muscle-gain outline with vegan and allergen exclusions, save, 4–6 meal schedules, and no stale draft after exclusions")
 
 
 asyncio.run(main())

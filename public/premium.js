@@ -838,13 +838,14 @@ window.RWPremium = (() => {
       return "balanced";
     }
     const mealById = new Map(meals.map(m=>[m[0],m]));
+    const mealCounts=[2,3,4,5,6], mealDays=[1,2,3,5,7];
     function mealOutline(schedule) {
-      return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}</h4>${day.map(id=>{
+      return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}</h4><ol class="stack" aria-label="Meals for day ${i+1}" style="margin:0;padding-left:1.3em">${day.map(id=>{
         const entry = mealById.get(id);
         if (!entry) return "";
         const [,name,ingredients]=entry;
-        return `<div><b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p></div>`;
-      }).join("")}</div>`).join("");
+        return `<li><b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p></li>`;
+      }).join("")}</ol></div>`).join("");
     }
     function mealCandidates(diet,checked,avoid){
       const exclusions=new Set([...checked,...avoid.filter(x=>mealAllergens.includes(x))]);
@@ -862,14 +863,25 @@ window.RWPremium = (() => {
       const dialog = sheet(`<h3>Meal planner</h3><p class="small mute">Build a meal outline around your goal, eating style and foods to exclude. Choose portions based on your needs.</p>
         <div class="grid2"><label class="f">Goal<select id="mpGoal">${Object.entries(mealGoals).map(([k,v])=>option(k,v,mealGoal(profile.goals))).join("")}</select></label>
         <label class="f">Eating style<select id="mpDiet">${Object.entries(mealDiets).map(([k,v])=>option(k,v,prefs.diet || "any")).join("")}</select></label>
-        <label class="f">Days<select id="mpDays">${[1,2,3,5,7].map(n=>option(String(n),String(n),"1")).join("")}</select></label>
-        <label class="f">Meals per day<select id="mpCount">${[2,3].map(n=>option(String(n),String(n),"3")).join("")}</select></label></div>
+        <label class="f">Days<select id="mpDays">${mealDays.map(n=>option(String(n),String(n),"1")).join("")}</select></label>
+        <label class="f">Meals per day<select id="mpCount">${mealCounts.map(n=>option(String(n),String(n),"3")).join("")}</select></label></div>
         <fieldset class="fs"><legend>Exclude allergens or grains</legend><div class="checks">${mealAllergens.map(a=>`<label><input type="checkbox" data-mp-exclude value="${a}" ${prefs.exclusions?.includes(a) ? "checked" : ""}> ${a}</label>`).join("")}</div></fieldset>
         <label class="f">Other foods to exclude (separate with commas)<input id="mpAvoid" maxlength="180" value="${esc(prefs.avoid)}"></label>
         <label class="f">Food preferences or prep needs (optional)<input id="mpNeeds" maxlength="180" placeholder="Quick lunches, inexpensive staples" value="${esc(prefs.needs)}"></label>
         <p class="small mute">Check <a href="https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies" rel="noreferrer">ingredient labels and cross-contact for allergies</a>. Use a clinician’s targets if you follow a prescribed diet.</p>
         <div class="row"><button class="btn" id="mpOffline">Build offline</button><a class="btn" href="#profile" data-act="close">Fitness profile</a>${aiReady() ? '<button class="btn pri" id="mpAI">Build with AI</button>' : ""}${Array.isArray(state().S.mealOutline) ? '<button class="btn" id="mpSaved">View saved outline</button>' : ""}</div><div id="mpPreview" class="stack" aria-live="polite"></div>`);
       const preview = $("#mpPreview", dialog);
+      let choicesVersion=0;
+      const invalidateChoices=()=>{
+        choicesVersion++;
+        if(preview.querySelector("#mpSaveOutline"))preview.textContent="Your choices changed. Build a fresh outline before saving.";
+      };
+      dialog.addEventListener("change",event=>{
+        if(event.target.matches?.("input,select"))invalidateChoices();
+      });
+      dialog.addEventListener("input",event=>{
+        if(event.target.matches?.("#mpAvoid,#mpNeeds"))invalidateChoices();
+      });
       const currentCandidates=()=>mealCandidates($("#mpDiet",dialog).value,
         $$("[data-mp-exclude]:checked",dialog).map(x=>x.value),
         $("#mpAvoid",dialog).value.toLowerCase().split(",").map(x=>x.trim()).filter(Boolean));
@@ -885,10 +897,15 @@ window.RWPremium = (() => {
       };
       const build = async useAI => {
         const goal=$("#mpGoal",dialog).value,diet=$("#mpDiet",dialog).value;
-        const days=+$("#mpDays",dialog).value,count=+$("#mpCount",dialog).value;
+        const days=+$("#mpDays",dialog).value,count=+$("#mpCount",dialog).value,version=choicesVersion;
+        if(!mealDays.includes(days)||!mealCounts.includes(count))throw new Error("Choose a supported number of days and meals.");
         const preferences=$("#mpNeeds",dialog).value.trim();
         const suitable=currentCandidates();
-        if (suitable.length < count) { preview.textContent = "There aren’t enough matching meals for these exclusions. Try the manual food log or use a meal list approved for your needs."; return; }
+        if(suitable.length<count){
+          const next=suitable.length>=mealCounts[0]?"Choose fewer meals or use your own meal list.":"Use your own meal list for this outline.";
+          preview.textContent=`${suitable.length} meal idea${suitable.length===1?" matches":"s match"} these food choices. ${next} Your exclusions haven’t changed.`;
+          return;
+        }
         const allowedMeals = new Map(suitable.map(m=>[m[0],m]));
         const ranked = suitable.slice();
         const protein=/chicken|turkey|beef|fish|salmon|tuna|tofu|eggs|yogurt|cottage cheese|lentils|beans|chickpeas/;
@@ -910,11 +927,22 @@ window.RWPremium = (() => {
             throw new Error("The AI returned a meal outside your filtered list. Try the offline plan.");
           }
         }
+        if(dialog.isConnected&&version!==choicesVersion){
+          preview.textContent="Your choices changed. Build a fresh outline before saving.";
+          return;
+        }
         const goalNote=goal==="musclegain"?'<p class="small mute">Varied meals built around protein foods and starches. These ideas don’t set portions or calorie targets.</p>':"";
         const html = goalNote + mealOutline(schedule) + '<button class="btn pri" id="mpSaveOutline">Save this meal outline</button>';
         const container = dialog.isConnected ? preview : sheet(`<h3>Meal plan</h3>${html}<button class="btn" data-premium="mealPlanner">Build another plan</button>`);
         if (dialog.isConnected) preview.innerHTML = html;
         $("#mpSaveOutline",container).onclick = async event => {
+          if(dialog.isConnected){
+            const stillAllowed=new Set(currentCandidates().map(row=>row[0]));
+            if(version!==choicesVersion||!schedule.every(day=>day.every(id=>stillAllowed.has(id)))){
+              preview.textContent="Your choices changed. Build a fresh outline before saving.";
+              return;
+            }
+          }
           const S=state().S, previous=S.mealOutline;
           S.mealOutline=schedule;
           try{await saveState(true);}catch(error){if(S.mealOutline===schedule)S.mealOutline=previous;toast(error.message||"Could not save this meal outline.");return;}
