@@ -4970,6 +4970,23 @@ function coachLocalSchedule(question) {
   const date = next.date.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"});
   return `Your next scheduled workout is ${next.day.name} on ${date}.`;
 }
+function coachLocalMachineDistance(question) {
+  if(question.length>100)return null;
+  const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
+  if (!/^(?:machine distance so far|how far (?:have i gone|did i go) on (?:the|this|my) machine(?: so far)?|what(?:'s| is) (?:my |the )?(?:cardio )?machine distance so far)$/.test(q)) return null;
+  if (!ACTIVE) return "There isn’t an active workout. Open History to see distance from completed workouts.";
+  const machines=ACTIVE.exercises.filter(e=>e.kind==="cardio"&&!e.skipped&&
+    !["outdoor-run","brisk-walk-outdoors"].includes(e.exId));
+  if (!machines.length) return "There’s no cardio machine in this workout.";
+  if (machines.length>1) return "There’s more than one cardio exercise in this workout. Open Train to check the reading for the machine you mean.";
+  const e=machines[0], done={...e,sets:e.sets.map(z=>z.done===true||Number(z.min)>0||Number(z.hr)>0?z:{...z,dist:""})};
+  if (cardioDistanceMode(e)!=="cumulative") return "That exercise isn’t set to use a running machine total. Open Train to see the recorded efforts.";
+  const m=cardioDistanceLog(done);
+  if (m.total) return `${e.name}: ${m.total} covered from the recorded starting reading.`;
+  if (!m.final) return "There isn’t a covered distance recorded yet. Log your machine reading in Train.";
+  if (!m.start) return `${e.name}: last machine reading ${m.final}. The distance covered is unknown without a starting reading.`;
+  return `${e.name}: last machine reading ${m.final}. The readings don’t support a reliable distance covered.`;
+}
 async function askCloudCoach(q) {
   const initial = CHAT, expected = JSON.stringify(initial);
   let pending = null, restoreDraft = false;
@@ -5017,7 +5034,7 @@ async function askCloudCoach(q) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
-    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q);
+    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q);
     if(onDevice!==null){
       coachBusy=true;
       try {
