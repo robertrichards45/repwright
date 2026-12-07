@@ -62,3 +62,16 @@ test('Coach phase operations share timer ordering and still require actual compl
  assert.equal(done.prePost.warmup.minutes,2);assert.equal(done.phaseTimer,null);
  assert.equal(P.records(w).warmup,undefined);
 });
+
+test('phase completion cue is keyed to an eligible timer and never creates a record',()=>{
+ const w={...workout(),id:'plan-a'};
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'start',minutes:1},1000);
+ assert.equal(P.timerReached(w,P.timerView(w,60500)),null);
+ const completed=P.timerReached(w,P.timerView(w,61000));
+ assert.match(completed.message,/Warm-up time reached/);
+ assert.deepEqual(P.timerReached(w,P.timerView(w,180000)),completed);
+ assert.equal(P.timerReached({...w,readiness:{level:'urgent'}},P.timerView(w,61000)),null);
+ assert.equal(P.records(w).warmup,undefined);
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'review'},61500);
+ assert.equal(P.timerReached(w,P.timerView(w,62000)),null);
+});
