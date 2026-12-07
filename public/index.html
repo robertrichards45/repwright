@@ -3,17 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Repwright</title>
-<meta name="theme-color" content="#0b0d11">
+<title>BeyondRep</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<meta name="theme-color" content="#0b0b0c">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Repwright">
+<meta name="apple-mobile-web-app-title" content="BeyondRep">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Exo+2:ital,wght@0,600;0,700;1,700&family=Inter:wght@400;500;600;700&display=swap">
 <style>
 /* VOICE: a serious coach in your pocket — calm, exact, confident.
    IDEA: a plate-loaded iron gym at night: graphite steel, chalk, one red plate.
@@ -21,11 +22,12 @@
    COLOUR+TYPE: graphite + chalk + iron red; Barlow Condensed numerals, Inter text.
    LAYOUT: phone-first app shell, bottom tabs; side rail on wide screens. */
 :root{color-scheme:light dark;
---bg:light-dark(#f2f1ed,#0b0d11);--card:light-dark(#ffffff,#14181f);--card2:light-dark(#e9e7e1,#1b2029);
---ink:light-dark(#13161b,#eef0f2);--mute:light-dark(#5b616b,#9199a5);--line:light-dark(#dcd9d2,#252b35);
---acc:#e0392b;--acc-ink:#fff;--ok:light-dark(#178a5c,#2fbf86);--gold:light-dark(#a8741a,#e2b04a);--warn:light-dark(#b45a12,#f0954a);
+--bg:light-dark(#f1f1ef,#0b0b0c);--card:light-dark(#ffffff,#141518);--card2:light-dark(#e7e8ea,#1f2226);
+--ink:light-dark(#121315,#eef0f2);--mute:light-dark(#585d64,#9aa0a8);--line:light-dark(#d6d8dc,#2a2e33);
+--steel:#c9cdd3;--gunmetal:#2a2e33;--forged:#0b0b0c;
+--acc:#d20f2a;--acc-ink:#fff;--ok:light-dark(#178a5c,#2fbf86);--gold:light-dark(#a8741a,#e2b04a);--warn:light-dark(#b45a12,#f0954a);
 --r:16px;--shadow:light-dark(0 1px 2px #0000000f,0 1px 0 #ffffff08 inset);
---fd:"Barlow Condensed",system-ui,sans-serif;--ft:Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+--fd:"Exo 2","Barlow Condensed",system-ui,sans-serif;--ft:Inter,system-ui,-apple-system,Segoe UI,sans-serif}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--ft);overflow-x:clip;-webkit-tap-highlight-color:transparent}
@@ -60,9 +62,9 @@ nav.tabs a.on{color:var(--acc)}
 </style>
 <div class="app">
 <header class="top">
-  <div class="brand" aria-label="Repwright">
-    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="#e0392b"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/><circle cx="16" cy="16" r="3.6" fill="#fff"/><path d="M7.5 22.5 L13 9.5 L16 16 L19 9.5 L24.5 22.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" opacity=".0"/></svg>
-    <span>REPWRIGHT</span>
+  <div class="brand" aria-label="BeyondRep">
+    <img class="br-emblem" src="brand/emblem-96.webp" alt="" width="34" height="34"><img class="br-word" src="brand/wordmark.webp" alt="BeyondRep" width="120" height="20">
+    <svg hidden viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="#e0392b"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/><circle cx="16" cy="16" r="3.6" fill="#fff"/><path d="M7.5 22.5 L13 9.5 L16 16 L19 9.5 L24.5 22.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" opacity=".0"/></svg>
   </div>
   <span class="sp"></span>
   <span id="netDot" class="tag warn" hidden>Offline</span>
@@ -70,7 +72,7 @@ nav.tabs a.on{color:var(--acc)}
   <button class="iconbtn" onclick="location.hash='more'" aria-label="More" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 </header>
 <nav class="tabs" id="tabs"></nav>
-<main id="view"><p style="color:var(--mute)">Loading Repwright…</p></main>
+<main id="view"><p style="color:var(--mute)">Loading BeyondRep…</p></main>
 </div>
 
 <style>
@@ -129,7 +131,26 @@ label.f{display:grid;gap:6px;font-size:14px;font-weight:600}
 
 <style>
 /* Today hero */
-.hero{position:relative;overflow:hidden;border-radius:22px;padding:22px;background:#12161d;color:#f1f2f4;border:1px solid #232a35}
+.hero{position:relative;overflow:hidden;border-radius:20px;padding:22px;color:#f1f2f4;border:1px solid rgba(210,15,42,.45);
+background:radial-gradient(90% 120% at 100% 100%,rgba(210,15,42,.38),rgba(210,15,42,0) 55%),linear-gradient(160deg,#1c1f23,#0b0b0c 65%);
+box-shadow:0 0 0 1px rgba(201,205,211,.06) inset,0 10px 30px rgba(210,15,42,.18)}
+.hero .plate{display:none}.hero .wk{color:#ff4a5f;letter-spacing:.08em}.hero h1{font-family:var(--fd);font-weight:700}
+/* BeyondRep header and Today dashboard (Forged Performance) */
+header.top{background:#0b0b0c;color:#eef0f2;border-bottom:1px solid #2a2e33}
+header.top .chip,header.top .iconbtn{background:#1f2226;color:#eef0f2;border-color:#2a2e33}
+.brand .br-emblem{width:34px;height:34px;border-radius:8px;filter:drop-shadow(0 0 6px rgba(210,15,42,.45))}
+.brand .br-word{height:20px;width:auto;border-radius:2px}
+.br-hero{display:flex;flex-direction:column;align-items:center;gap:4px;margin:-6px -14px 6px;padding:14px 12px 4px;border-radius:0 0 22px 22px;
+background:radial-gradient(120% 80% at 50% 0%,rgba(210,15,42,.28),rgba(11,11,12,0) 60%),#0b0b0c}
+.br-hero img.e,.brand .br-emblem{mix-blend-mode:lighten}.br-hero img.e{width:76px;height:76px;filter:drop-shadow(0 0 14px rgba(210,15,42,.5))}.br-hero img.w{width:min(300px,78vw);height:auto}
+.greet{margin:10px 2px 12px}.greet h2{font:600 22px/1.2 var(--ft);margin:0}.greet p{margin:2px 0 0;color:var(--mute)}
+.br-prog{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:center}
+.br-ring{--p:0;width:72px;height:72px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--acc) calc(var(--p)*1%),var(--card2) 0);position:relative}
+.br-ring::before{content:"";position:absolute;inset:7px;border-radius:50%;background:var(--card)}.br-ring b{position:relative;font:700 16px var(--ft)}
+.br-bar{height:6px;border-radius:6px;background:var(--card2);overflow:hidden}.br-bar i{display:block;height:100%;background:var(--acc);border-radius:6px}
+.br-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+.br-tile{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 8px;text-align:center}
+.br-tile svg{width:22px;height:22px;color:var(--acc)}.br-tile b{display:block;font:700 20px/1.2 var(--ft);margin-top:4px}.br-tile span{font-size:12px;color:var(--mute)}
 .hero .plate{position:absolute;right:-90px;top:-90px;width:230px;height:230px;opacity:.9;z-index:0}
 .hero>*:not(.plate){position:relative;z-index:1}
 @media(min-width:600px){.hero .plate{right:-40px;top:-50px;width:280px;height:280px}}

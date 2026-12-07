@@ -1,4 +1,4 @@
-// Repwright problem reports (RW-P53.01/02). Shared by the app (building and previewing a
+// BeyondRep problem reports (RW-P53.01/02). Shared by the app (building and previewing a
 // report) and the server (validating one). Diagnostics are opt-in, allowlisted and contain
 // no credentials, audio, photos, health values, notes, workout contents or location.
 (function (root) {

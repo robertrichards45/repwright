@@ -80,7 +80,7 @@ window.RWLiveCoach = (() => {
       onSelection?.(styleSelect.value,voiceSelect.value);
     };
     const blocked = unavailable || (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia
-      ? "Live voice needs microphone and WebRTC support. Open Repwright on your iPhone or in Safari." : "");
+      ? "Live voice needs microphone and WebRTC support. Open BeyondRep on your iPhone or in Safari." : "");
     let call = null, playback = null, speech = null;
     let greeted = false;
     const history = [];
@@ -171,7 +171,7 @@ window.RWLiveCoach = (() => {
             signal:AbortSignal.any([current.controller.signal,AbortSignal.timeout(15000)]),
             body:JSON.stringify({...settings,text:message}),
           });
-          if (!response.ok) throw new Error(response.status === 401 ? "Enter your Repwright passcode in Settings → AI features." : "The AI voice could not play.");
+          if (!response.ok) throw new Error(response.status === 401 ? "Enter your BeyondRep passcode in Settings → AI features." : "The AI voice could not play.");
           const blob = await response.blob();
           if (playback !== current || !dialog.isConnected || document.hidden) return;
           current.url = URL.createObjectURL(blob);
@@ -417,7 +417,7 @@ window.RWLiveCoach = (() => {
       } catch (error) {
         if (call !== current) return;
         stop(error.name === "NotAllowedError" || error.name === "SecurityError"
-          ? "Microphone access was blocked. Allow it for Repwright and try again."
+          ? "Microphone access was blocked. Allow it for BeyondRep and try again."
           : "Could not connect to Live Coach. Check your connection and microphone, then retry.");
       }
     }
@@ -459,7 +459,7 @@ window.RWLiveCoach = (() => {
     end.onclick = () => stop("Conversation ended.");
     dialog.querySelector("#liveCoachClose").onclick = closeSheet;
     const background = () => {
-      if (document.hidden && (call || speech || playback || readingFeedback)) stop("Voice stopped when Repwright left the foreground.");
+      if (document.hidden && (call || speech || playback || readingFeedback)) stop("Voice stopped when BeyondRep left the foreground.");
       else if (feedbackCard) controls();
     };
     const observer = new MutationObserver(() => { if (!dialog.isConnected) dispose(); });

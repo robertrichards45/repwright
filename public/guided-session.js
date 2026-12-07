@@ -407,7 +407,7 @@ window.RWGuidedSession = (() => {
     function open() {
       if (!state().ACTIVE) return toast("Start a workout to use Guided Coach.");
       const {S} = state();
-      const settings = sheet(`<h3>Guided Coach</h3><p>Hear the next set and rest cues. Check in from the workout or ask Siri to run a shortcut named “Workout Coach Check-in” that opens <code>repwright://coach/check-in</code>. Repwright opens its mic briefly for each check-in.</p>
+      const settings = sheet(`<h3>Guided Coach</h3><p>Hear the next set and rest cues. Check in from the workout or ask Siri to run a shortcut named “Workout Coach Check-in” that opens <code>repwright://coach/check-in</code>. BeyondRep opens its mic briefly for each check-in.</p>
         <p class="small mute">For a noisy gym, use headphones with a microphone close to your mouth. Check-ins use on-device dictation on the updated iPhone app. Spoken coaching sends the cue text to OpenAI.</p>
         <label class="switch"><input type="checkbox" id="guideSpoken" ${(S.settings.guideSpoken ?? audioReady()) ? "checked" : ""}> Speak workout cues</label>
         ${canListen() ? '<p class="small mute">In the Coach panel, spoken feedback questions open a brief on-device listening window after the question finishes.</p>' : ""}
