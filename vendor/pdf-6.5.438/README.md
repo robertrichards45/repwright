@@ -1,6 +1,6 @@
 # PDF.js browser assets
 
-Unmodified browser assets and Apache-2.0 license from Mozilla's pinned
+Unmodified legacy browser assets (which include the upstream compatibility polyfills) and Apache-2.0 license from Mozilla's pinned
 [pdfjs-dist 6.5.438 release](https://github.com/mozilla/pdf.js/releases/tag/v6.5.438).
 SHA256SUMS records the exact shipped assets. Only the reader and text worker are
 served. No viewer, renderer, sandbox, OCR service or Node canvas dependency is
