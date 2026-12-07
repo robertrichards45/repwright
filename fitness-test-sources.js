@@ -1,15 +1,7 @@
 'use strict';
 // BR2-09.03/.04: discovery anchors, not verified scoring tables.
 const {createHash} = require('node:crypto');
-const anchors = Object.freeze({
-  usmc: 'https://www.fitness.marines.mil/Training/PFT-CFT/Fitness-Test-Standards/',
-  army: 'https://www.army.mil/aft/',
-  navy: 'https://www.mynavyhr.navy.mil/Support-Services/Culture-Resilience/Physical-Readiness/Guides/',
-  airforce: 'https://www.af.mil/Fitness/',
-  spaceforce: 'https://www.spaceforce.mil/News/Tag/299831/standards/',
-  coastguard: 'https://www.gocoastguard.com/get-started/eligibility-requirements',
-  lapd: 'https://www.joinlapd.com/pat'
-});
+const {anchors} = require('./public/fitness-source-directory');
 const own = (o,k) => Object.prototype.hasOwnProperty.call(o,k);
 const MAX_BYTES = 2 * 1024 * 1024;
 function createStandardsDiscovery({fetcher=fetch, now=Date.now, ttlMs=6*60*60*1000}={}) {

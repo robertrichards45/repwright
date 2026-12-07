@@ -36,3 +36,20 @@ test('wrong type, oversized, empty, HTTP errors fail closed',async()=>{
     const result=await createStandardsDiscovery({fetcher:async()=>response})('lapd'); assert.equal(result.status,'unavailable'); assert.equal(result.document,null);
   }
 });
+
+test('browser directory and Node discovery use one fixed source list',()=>{
+  const {checkedOn,entries,anchors:directory}=require('../public/fitness-source-directory');
+  assert.equal(anchors,directory);
+  assert.match(checkedOn,/^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(new Set(entries.map(x=>x.id)).size,entries.length);
+  assert.equal(entries.filter(x=>x.group==='Military').length,6);
+  for(const e of entries){
+    const u=new URL(e.url);
+    assert.equal(u.protocol,'https:');assert.equal(u.username,'');assert.equal(u.password,'');
+    assert.equal(directory[e.id],e.url);
+    assert.ok(e.title&&e.note);
+    if(e.update)assert.equal(new URL(e.update.url).protocol,'https:');
+  }
+  assert.equal(entries.find(e=>e.id==='lapd').group,'Law enforcement example');
+  assert.match(entries.find(e=>e.id==='coastguard').note,/recruiting/);
+});
