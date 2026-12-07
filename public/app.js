@@ -4251,12 +4251,24 @@ function parseCSV(t) {
   if (f || row.length) { row.push(f); rows.push(row); } return rows.filter(r => r.some(x => x.trim()));
 }
 function sessionKey(s) { return `${new Date(s.start).toISOString().slice(0, 16)}|${s.name}`; }
+function strongDurationSeconds(raw){
+  const text=String(raw??"").trim().toLowerCase();
+  let seconds=0;
+  if(/^\d{1,5}$/.test(text))seconds=+text;
+  else{
+    const clock=/^(\d{1,2}):([0-5]\d):([0-5]\d)$/.exec(text);
+    const units=/^(?:(\d{1,2})\s*h(?:ours?)?\s*)?(?:(\d{1,4})\s*m(?:in(?:utes?)?)?\s*)?(?:(\d{1,5})\s*s(?:ec(?:onds?)?)?)?$/.exec(text);
+    if(clock)seconds=+clock[1]*3600+ +clock[2]*60+ +clock[3];
+    else if(units)seconds=Number(units[1]||0)*3600+Number(units[2]||0)*60+Number(units[3]||0);
+  }
+  return seconds>0&&seconds<=86400?seconds:0;
+}
 function parseStrongCsv(text) {
   const rows = parseCSV(text); const hd = (rows.shift() || []).map(h => h.toLowerCase().trim());
   const col = (...ks) => hd.findIndex(h => ks.some(k => h === k || h.startsWith(k)));
   const weightColumns=hd.map((label,index)=>({label:label.replaceAll("_"," "),index}))
     .filter(({label})=>/^weight$|^weight[ (\[]+ ?(?:kg|kilograms?|lb|lbs|pounds?)\b/.test(label));
-  const cD = col("date"), cN = col("workout name"), cE = col("exercise name"), cO = col("set order"), cW = weightColumns[0]?.index??-1, cR = col("reps"), cS = col("seconds"), cDi = col("distance"), cDur = col("duration"), cRpe = col("rpe");
+  const cD = col("date"), cN = col("workout name"), cE = col("exercise name"), cO = col("set order"), cW = weightColumns[0]?.index??-1, cR = col("reps"), cS = col("seconds"), cDi = col("distance"), cDur = col("duration"), cRpe = col("rpe"), cNote=hd.findIndex(label=>/^workout notes?$/.test(label));
   if (cD < 0 || cE < 0) throw new Error("This doesn't look like a Strong export (no Date / Exercise Name columns).");
   if(cW<0&&hd.some(label=>/^weight/.test(label)))throw Error("The Strong weight column could not be identified. Use a Weight column with one unit and try again.");
   const weightLabel=weightColumns[0]?.label||"";
@@ -4268,8 +4280,13 @@ function parseStrongCsv(text) {
     if (!r[cE]?.trim() || /rest/i.test(r[cO] || "")) continue;
     const d = new Date(String(r[cD]).replace(" ", "T")); if (isNaN(d)) continue;
     const key = r[cD] + "|" + (r[cN] || "");
-    if (!map.has(key)) { const dur = String(r[cDur] || ""); const h = dur.match(/(\d+)h/), m = dur.match(/(\d+)m/), sec = /^\d+$/.test(dur) ? +dur : 0; map.set(key, {id:"strong-" + d.getTime() + "-" + slug(r[cN] || "w").slice(0, 12), name:r[cN] || "Strong workout", start:d.getTime(), end:d.getTime() + (sec ? sec * 1000 : ((h ? +h[1] * 60 : 0) + (m ? +m[1] : 60)) * 60000), source:"strong", exercises:[]}); }
-    const w = map.get(key); const nm = r[cE]; const x = byName(nm) || byName((RW.ALIASES[nm.toLowerCase()] || "")); const id = x ? x.id : "strong-" + slug(nm);
+    if(!map.has(key))map.set(key,{id:"strong-"+d.getTime()+"-"+slug(r[cN]||"w").slice(0,12),name:r[cN]||"Strong workout",start:d.getTime(),source:"strong",exercises:[]});
+    const w=map.get(key);
+    const duration=strongDurationSeconds(r[cDur]);
+    if(duration&&!w.end)w.end=w.start+duration*1000;
+    const note=String(r[cNote]||"").trim().slice(0,4000);
+    if(note&&!w.workoutNote)w.workoutNote=note;
+    const nm = r[cE]; const x = byName(nm) || byName((RW.ALIASES[nm.toLowerCase()] || "")); const id = x ? x.id : "strong-" + slug(nm);
     let e = w.exercises.find(z => z.name === nm); if (!e) { e = {uid:uid(), exId:id, name:x ? x.n : nm, origName:nm, matched:!!x, kind:x ? kindOf(x) : (+r[cS] || +r[cDi] ? "cardio" : "strength"), sets:[]}; w.exercises.push(e); }
     e.sets.push({id:uid(), t:/^w/i.test(r[cO] || "") ? "w" : /^d/i.test(r[cO] || "") ? "d" : "n", w:+r[cW] ? +r[cW] : "", u:unit, r:+r[cR] ? +r[cR] : (+r[cS] ? +r[cS] + "s" : ""), rpe:cRpe >= 0 ? r[cRpe] || "" : "", min:+r[cS] && !+r[cR] ? Math.round(+r[cS] / 6) / 10 : "", dist:+r[cDi] || "", done:true});
   }
