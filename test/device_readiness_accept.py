@@ -13,11 +13,30 @@ async def main():
         normal = await browser.new_context(viewport={"width": 390, "height": 844})
         await normal.route("**/*", lambda r:r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         web = await normal.new_page()
+        web_requests=[]
+        web.on("request",lambda request:web_requests.append(request.url))
         await web.goto(BASE + "/#help")
         await expect(web.get_by_role("region",name="Device voice check")).to_contain_text("This browser can type check-ins")
         assert not await web.get_by_role("button",name="Test microphone").count()
         await web.get_by_role("button",name="Play a short audio test").click()
         await expect(web.locator("#deviceToneStatus")).to_contain_text("Test tone finished")
+        await web.clock.install()
+        expected=await web.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+        await normal.set_offline(True)
+        timer=web.get_by_role("button",name="Start 10-second timer check")
+        await timer.click()
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("Timer check running")
+        await web.clock.fast_forward(6000)
+        await expect(web.locator("#deviceTimerCount")).to_have_text("0:04")
+        await web.clock.fast_forward(4500)
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("Timer check finished. No workout was started.")
+        await expect(timer).to_be_enabled()
+        await timer.click()
+        await web.get_by_role("button",name="Cancel timer check").click()
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("Timer check cancelled")
+        assert expected==await web.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+        assert not any(path in url for url in web_requests for path in ("/api/ai","/api/voice","/api/guided-voice","/api/live-coach"))
+        await normal.set_offline(False)
         await web.goto(BASE + "/#connect")
         await expect(web.locator("main")).to_contain_text("Needs the native iPhone app")
 
@@ -57,7 +76,7 @@ async def main():
         assert await page.evaluate("()=>window.bridge.filter(x=>x.type==='guidedStop').length")>=2
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: native microphone fixture isolated from workout/AI, browser capability labels and cancellation")
+    print("PASS Chromium: native microphone fixture isolated from workout/AI, browser capability labels, local timer and cancellation")
 
 
 asyncio.run(main())
