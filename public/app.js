@@ -1440,10 +1440,21 @@ function tickIntervals(now, stop = false) {
   }
 }
 function timerHtml() { const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
+let lastPhaseCue=null;
 function tickFn() {
   if(workoutPhaseWrite)return;
   const phaseClock=window.RWWorkoutPhases&&ACTIVE?.phaseTimer?$("#phaseClock"):null;
-  if(phaseClock)phaseClock.textContent=RWWorkoutPhases.timerText(RWWorkoutPhases.timerView(ACTIVE));
+  if(phaseClock){
+    const view=RWWorkoutPhases.timerView(ACTIVE), clockText=RWWorkoutPhases.timerText(view);
+    if(phaseClock.textContent!==clockText)phaseClock.textContent=clockText;
+    const cue=RWWorkoutPhases.timerReached(ACTIVE,view), status=$("#phaseReached");
+    if(status&&status.textContent!==(cue?.message||""))status.textContent=cue?.message||"";
+    if(cue&&cue.key!==lastPhaseCue&&!document.hidden){
+      lastPhaseCue=cue.key;
+      timerSignal(660);
+      if(S.settings.vibrate&&NATIVE()&&!navigator.vibrate)haptic("success");
+    }
+  }
   const el = $("#elapsed"); if (el && ACTIVE) el.textContent = workoutDuration(Date.now() - ACTIVE.start);
   if (ACTIVE?.interval) { tickIntervals(Date.now()); return; }
   guide.cardioTick(Date.now());
@@ -4718,6 +4729,7 @@ RWPremium.install({
 (async () => {
   try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; return; }
   if (ACTIVE && ACTIVE.restEnd > Date.now()) { restEnd = ACTIVE.restEnd; restFor = ACTIVE.restFor || ""; }
+  if(ACTIVE?.phaseTimer&&window.RWWorkoutPhases)lastPhaseCue=RWWorkoutPhases.timerReached(ACTIVE,RWWorkoutPhases.timerView(ACTIVE))?.key??null;
   guide.autoStart?.();
   tickIntervals(Date.now());
   render(); tick = setInterval(tickFn, 250);

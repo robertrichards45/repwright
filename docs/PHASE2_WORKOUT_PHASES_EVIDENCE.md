@@ -14,3 +14,7 @@ The workout screen previews the ramp and requires explicit confirmation of today
 ## Guided Coach phase commands (partial BR2-08.10)
 
 Typed Coach check-ins and the existing iPhone dictation bridge recognize phase guidance/status, start/pause/resume/review/discard, skip, and explicit actual-duration logging. Changing commands require confirmation and share the same guarded offline writes as the Train controls. A workout cannot finish over voice with an unresolved phase timer. Duration is never inferred or auto-logged. When spoken playback is enabled, this reuses the existing Coach voice settings. No new speech provider, always-on microphone, unsolicited phase prompts, or new live AI tests. Physical iPhone recognition, shortcut behavior, and headphone playback are still unverified.
+
+## Accessible phase timer completion cue
+
+The phase clock now exposes a separate completion announcement instead of announcing the countdown every second. While Train is in the foreground, one cue per eligible timer uses the device's existing sound and vibration options; reopening a finished timer shows the completion message without replaying sound. No automatic log, new speech-provider request, or lock-screen delivery. Actual headphone/haptic behavior remains a physical device check.
