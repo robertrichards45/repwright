@@ -77,3 +77,21 @@ test('FBI applicant practice draft preserves signed points, category and indepen
  assert.throws(()=>template('male','2027-03-08'),/Recheck/);
  assert.throws(()=>template('unknown',day),/scoring category/);
 });
+
+test('Today only shows explicitly opted-in upcoming test dates bound to the current rules version',async()=>{
+ const asOf='2026-12-07';
+ let state=await M.addVersion(null,spec(),digest);const first=state.tests[0];
+ const opted={goal:{kind:'pass'},testDate:'2026-12-28',savedOn:asOf,showOnToday:true};
+ state=M.saveGoal(state,first,{...opted,showOnToday:false});assert.equal(M.upcomingTodayGoal(state,asOf),null);
+ assert.throws(()=>M.saveGoal(state,first,{...opted,testDate:null}),/Choose a test date/);
+ state=M.saveGoal(state,first,opted);
+ const normalized=await M.validateState(state,digest);
+ assert.deepEqual(M.upcomingTodayGoal(normalized,asOf),{fingerprint:first.fingerprint,days:21,date:'2026-12-28',label:'Synthetic test'});
+ assert.equal(M.upcomingTodayGoal(state,'2026-12-29'),null);
+ assert.equal(M.upcomingTodayGoal(state,'2026-11-20'),null);
+ assert.equal(M.upcomingTodayGoal(state,'2026-12-28').days,0);
+ const newer=spec();newer.version='v2';state=await M.addVersion(state,newer,digest);
+ assert.equal(M.upcomingTodayGoal(state,asOf),null);
+ state=M.saveGoal(state,state.tests[1],opted);
+ assert.equal(M.upcomingTodayGoal(state,asOf).fingerprint,state.tests[1].fingerprint);
+});
