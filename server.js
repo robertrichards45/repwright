@@ -11,7 +11,7 @@ const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
-const { coachAudio, guidedSpeech, speechModel, previewCue } = require("./coach-voice");
+const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 const { createResearchLookup, publicResearch } = require("./training-research");
 const trainingResearch = createResearchLookup();
@@ -20,7 +20,6 @@ const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
 const PUB = path.join(__dirname, "public");
-const RWGuidedLines = require("./public/guided-coach");
 // RW-VOICE.17: the generic audio cache folder is created privately at startup (Railway containers start empty).
 const AUDIO_CACHE_DIR = process.env.RW_GENERIC_AUDIO_CACHE_DIR?.trim() || "";
 let audioCacheReady = false;
@@ -95,11 +94,6 @@ function readBody(req, max = 12e6) {
     req.on("end", () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString() || "{}")); } catch (e) { reject(e); } });
     req.on("error", reject);
   });
-}
-function recurringVoiceDescriptor(body,model){
-  if(typeof body?.text!=="string"||!RWGuidedLines.isRecurringCue(body.text))return null;
-  return {kind:"recurring-cue",text:body.text.trim(),style:String(body.style||""),voice:String(body.voice||"auto"),
-    intensity:String(body.intensity||""),adult:body.adult===true,model};
 }
 function extractJson(t) {
   const s = t.indexOf("{"), e = t.lastIndexOf("}");
@@ -200,7 +194,7 @@ http.createServer(async (req, res) => {
       if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid AI request."});
       if(p==="/api/guided-voice"&&body.cacheOnly===true){
         if(PROVIDER.name!=="openai")return send(res,404,{error:"No cached cue."});
-        const spec=recurringVoiceDescriptor(body,speechModel());
+        const spec=recurringCueSpec(body,speechModel());
         const {audio}=spec?await previewCache(spec,null,{cacheOnly:true}):{audio:null};
         if(!audio)return send(res,404,{error:"No cached cue."},undefined,{"Cache-Control":"no-store"});
         const mime=audio.subarray(0,4).toString()==="RIFF"?"audio/wav":"audio/mpeg";
@@ -239,7 +233,7 @@ http.createServer(async (req, res) => {
               const generate = () => voiceAttempt("guided-speech",model,
                 onUsage => guidedSpeech(PROVIDER,body.style,body.voice,body.text,fetch,{model,onUsage,intensity:body.intensity,adult:body.adult === true}));
               // RW-VOICE.17: only the fixed, non-personal recurring lines are cached; everything else is generated per request.
-              const spec=recurringVoiceDescriptor(body,model);
+              const spec=recurringCueSpec(body,model);
               if (spec) {
                 const result = await previewCache(spec,generate);
                 audio = result.audio;
