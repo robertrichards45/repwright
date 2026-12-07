@@ -23,7 +23,7 @@ function app({aiCall} = {}) {
       if (!elements.has(selector)) elements.set(selector, {});
       return elements.get(selector);
     },
-    sheet(html) { markup = html; return {}; },
+    sheet(html) { markup = html; return {addEventListener() {}}; },
     toast(message) { throw new Error(message); },
   });
   async function action(type) {
