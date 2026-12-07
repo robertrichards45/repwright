@@ -5,6 +5,14 @@ const {runInNewContext} = require("node:vm");
 const RWGuided = require("../public/guided-coach");
 const {guidedSpeech} = require("../coach-voice");
 
+test("named phase completion is distinct from a working set or logged result", () => {
+  assert.deepEqual(RWGuided.parse("OK Coach, I finished my warm-up"),{type:"workout_phase_finished",phase:"warmup"});
+  assert.deepEqual(RWGuided.parse("I’m done with my cooldown"),{type:"workout_phase_finished",phase:"cooldown"});
+  assert.deepEqual(RWGuided.parse("cool-down is done"),{type:"workout_phase_finished",phase:"cooldown"});
+  assert.notEqual(RWGuided.parse("I finished my last set").type,"workout_phase_finished");
+  assert.notEqual(RWGuided.parse("Did I finish my warm-up?").type,"workout_phase_finished");
+});
+
 test("literal check-ins recognize a finished set without treating gym chatter as a log", () => {
   assert.deepEqual(RWGuided.parse("OK Coach, I finished my set. I did six"), {
     type:"set", reps:6, load:null, unit:null, bodyweight:false,
