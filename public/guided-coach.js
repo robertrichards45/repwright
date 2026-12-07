@@ -175,7 +175,18 @@
     return P.get(settings.voiceStyle).autoVoice;
   }
 
-  const api = {parse, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  // RW-VOICE.17: fixed lines Coach repeats every workout. They contain nothing personal, so their audio can be
+  // preloaded on the phone and cached on the server per voice/style/intensity.
+  const recurringCues = Object.freeze([
+    "How did that set feel? Too easy, about right, too hard, or say skip.",
+    "How did that exercise feel overall? Tell me what went well or why you stopped, or say skip.",
+    "All planned sets are logged.",
+    "Canceled.",
+    "There’s nothing current to confirm. Check in again.",
+    "The next set or rest timer changed. Check in again."
+  ]);
+  const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
+  const api = {recurringCues, isRecurringCue, parse, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

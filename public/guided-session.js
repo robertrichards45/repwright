@@ -139,7 +139,31 @@ window.RWGuidedSession = (() => {
       const intervalOutput = document.querySelector("#intervalHeartStatus");
       if (intervalOutput && prompted?.type === "heartRate") intervalOutput.textContent = text;
     }
+    // RW-VOICE.17: audio for lines already heard this session (and the preloaded recurring lines) replays from memory.
+    const clipCache = new Map(), CLIP_LIMIT = 40;
+    const clipKey = (text, scope) => [scope.style, scope.voice, coachPrefs().intensity, coachPrefs().adult === true, text.slice(0,500)].join("|");
+    function rememberClip(key, blob) {
+      clipCache.delete(key); clipCache.set(key, blob);
+      while (clipCache.size > CLIP_LIMIT) clipCache.delete(clipCache.keys().next().value);
+    }
+    async function preloadRecurring(scope) {
+      const lines = window.RWGuided?.recurringCues || [];
+      for (const line of lines) {
+        if (session !== scope || !scope.spoken) return;
+        const key = clipKey(line, scope);
+        if (clipCache.has(key)) continue;
+        try { rememberClip(key, await fetchVoice(line, scope, AbortSignal.timeout(15000))); } catch { return; }
+      }
+    }
     async function voiceBlob(text, scope, signal) {
+      const key = clipKey(text, scope);
+      const cached = clipCache.get(key);
+      if (cached) { rememberClip(key, cached); return cached; }
+      const blob = await fetchVoice(text, scope, signal);
+      rememberClip(key, blob);
+      return blob;
+    }
+    async function fetchVoice(text, scope, signal) {
       const {S} = state();
       const response = await fetch("/api/guided-voice", {
         method:"POST", signal,
@@ -396,6 +420,10 @@ window.RWGuidedSession = (() => {
         ...options, quiet:!!S.settings.guideQuiet, line:Math.floor(Math.random() * 6), rests:0,
         status:micMuted() ? "Coach’s microphone is muted." : "Guided Coach is ready.", history:[]};
       if (!state().restEnd && !workout.interval) void nextCue();
+      const scope = session;
+      const nav = typeof navigator !== "undefined" ? navigator : {};
+      if (scope.spoken && S.settings.aiPass && nav.onLine !== false && !nav.connection?.saveData && typeof setTimeout === "function")
+        setTimeout(() => { if (session === scope) void preloadRecurring(scope); }, 4000);
     }
     function autoStart() {
       const {ACTIVE,S} = state();

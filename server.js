@@ -16,6 +16,7 @@ const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
 const PUB = path.join(__dirname, "public");
+const RWGuidedLines = require("./public/guided-coach");
 const previewCache = createGenericSpeechCache(process.env.RW_GENERIC_AUDIO_CACHE_DIR,{publicDir:PUB});
 const { createFeedbackStore } = require("./feedback");
 const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PUB, warn:console.warn});
@@ -203,8 +204,18 @@ http.createServer(async (req, res) => {
               cacheStatus:result.cacheStatus, latencyMs:Date.now() - started
             });
           } else {
-            audio = await voiceAttempt("guided-speech",model,
+            const generate = () => voiceAttempt("guided-speech",model,
               onUsage => guidedSpeech(PROVIDER,body.style,body.voice,body.text,fetch,{model,onUsage,intensity:body.intensity,adult:body.adult === true}));
+            // RW-VOICE.17: only the fixed, non-personal recurring lines are cached; everything else is generated per request.
+            if (typeof body.text === "string" && RWGuidedLines.isRecurringCue(body.text)) {
+              const spec = {kind:"recurring-cue", text:body.text.trim(), style:String(body.style || ""), voice:String(body.voice || "auto"),
+                intensity:String(body.intensity || ""), adult:body.adult === true, model};
+              const result = await previewCache(spec,generate);
+              audio = result.audio;
+              if (result.cacheStatus === "hit" || result.cacheStatus === "coalesced") await recordUsage({
+                feature:"guided-speech", model, provider:PROVIDER.name, status:audio ? "completed" : "failed", cacheStatus:result.cacheStatus, latencyMs:0
+              });
+            } else audio = await generate();
           }
           const mime = audio?.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
           return audio ? send(res, 200, audio, mime, {"Cache-Control":"no-store"}) : send(res, 400, {error:"Invalid voice selection."});

@@ -30,13 +30,14 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-P56.01/.06 (migration, backup round trip) | yes | yes | — | n/a | yes | [32] |
 | RW-P58.06 (time zone / DST) | yes | yes | — | n/a | yes | [31] |
 | RW-P54.03 (dumbbell per-hand vs total, voice corrections) | yes | yes | — | n/a | yes | [26][27][37] |
+| RW-VOICE.17 (preloaded recurring audio) | yes | yes | — | — | yes | [38] device listening check pending |
 | RW-VOICE.23 (voice setting persistence) | yes | yes | — | n/a | yes | [36] |
 | BeyondRep Forged Performance design | yes | yes | — | yes | yes | [29] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
 
-RW-VOICE.17 (preloaded recurring audio).
+None — remaining items need the owner (below) or a physical iPhone.
 
 ## Blocked on the owner
 

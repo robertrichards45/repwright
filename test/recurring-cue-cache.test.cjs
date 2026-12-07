@@ -1,0 +1,41 @@
+// RW-VOICE.17: the server caches audio only for the fixed recurring Coach lines, never for personal text.
+const test = require("node:test"), assert = require("node:assert/strict"), http = require("node:http");
+const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+
+test("recurring lines are generated once per voice; other text is generated every time", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-cue-"));
+  fs.chmodSync(dir, 0o700);
+  Object.assign(process.env, {PORT:"0", OPENAI_API_KEY:"fixture", APP_PASSCODE:"pw", RW_GENERIC_AUDIO_CACHE_DIR:dir});
+  const calls = [];
+  const realFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    if (String(url).includes("api.openai.com/v1/audio/speech")) {
+      calls.push(JSON.parse(init.body).input);
+      return new Response(Buffer.from("ID3" + "x".repeat(64)), {status:200, headers:{"content-type":"audio/mpeg"}});
+    }
+    return realFetch(url, init);
+  };
+  const origListen = http.Server.prototype.listen;
+  let server;
+  http.Server.prototype.listen = function(...args) { server = this; return origListen.call(this, 0, "127.0.0.1", ...args.filter(a => typeof a === "function")); };
+  t.after(() => { global.fetch = realFetch; http.Server.prototype.listen = origListen; server?.close(); fs.rmSync(dir, {recursive:true, force:true}); });
+  delete require.cache[require.resolve("../server.js")];
+  require("../server.js");
+  await new Promise(r => setTimeout(r, 200));
+  const port = server.address().port;
+  const say = text => new Promise((resolve, reject) => {
+    const body = JSON.stringify({text, style:"motivational", voice:"auto", intensity:"normal", adult:false});
+    const req = http.request({host:"127.0.0.1", port, path:"/api/guided-voice", method:"POST",
+      headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":"pw", "content-length":Buffer.byteLength(body)}},
+      res => { res.resume(); res.on("end", () => resolve(res.statusCode)); });
+    req.on("error", reject); req.end(body);
+  });
+  const recurring = require("../public/guided-coach").recurringCues[0];
+  assert.equal(await say(recurring), 200);
+  assert.equal(await say(recurring), 200);
+  assert.equal(await say("Next up, Barbell bench press, set 2. Load 135 pounds."), 200);
+  assert.equal(await say("Next up, Barbell bench press, set 2. Load 135 pounds."), 200);
+  assert.equal(calls.filter(c => c === recurring).length, 1, "recurring line cached after the first request");
+  assert.equal(calls.filter(c => c.startsWith("Next up")).length, 2, "personal lines are never cached");
+  assert.equal(fs.readdirSync(dir).filter(f => f.endsWith(".audio")).length, 1, "only the recurring clip is stored");
+});
