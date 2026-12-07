@@ -905,6 +905,7 @@ VIEWS.planimport=()=>`<section class="card stack" aria-label="Import training pl
   <details><summary>PDF import requirements</summary><p class="small mute">PDFs must have selectable text in a table using the template headings on each page. Up to 2 MB and four pages. Scanned pages, wrapped rows and other layouts aren’t supported. On first use, connect once to download the reader; the PDF itself stays on your device.</p>
   <button type="button" class="btn sm" id="pastedPlanPreparePdf">Prepare PDF reader for offline use</button><span class="small mute" id="pastedPlanPdfStatus" role="status"></span></details>
   <details><summary>Read a training plan screenshot</summary><div class="stack" id="pastedPlanImageHost"></div></details>
+  <details><summary>Import a Liftosaur text export</summary><div class="stack" id="pastedLiftosaurHost"></div></details>
   <details><summary>Optional warm-up and cool-down targets</summary><p class="small mute">Use the timer-target template to add planned warm-up and cool-down minutes for each workout day. Enter a whole number from 1 to 15, or leave it blank. You can fill a target on any row for the day; if you repeat it, use the same value. This won’t mark either phase complete.</p><button type="button" class="btn" id="pastedPlanTargetTemplate">Download CSV with timer targets</button></details>
   <p class="small" id="pastedPlanStatus" role="status"></p><div class="stack" id="pastedPlanPreview"></div><a class="btn" href="#plan">Back to saved plans</a></section>`;
 function pastedPlanExercise(input){
@@ -920,6 +921,11 @@ VIEWS.planimport.after=()=>{
   function invalidate(){pastedPlanInput={name:name.value,text:text.value};out.replaceChildren();status.textContent="";}
   const file=$("#pastedPlanFile");
   let fileRead=0;
+  window.RWLiftosaurPlan?.mount($("#pastedLiftosaurHost"),(raw,title)=>{
+    if(text.value.trim())return "Clear the current plan text first, or keep editing it.";
+    fileRead++;pastedPlanPdfRun?.abort();text.value=raw;name.value=name.value||title;invalidate();text.focus();
+    return "";
+  });
   window.RWPlanImage?.mount($("#pastedPlanImageHost"),raw=>{
     if(text.value.trim())return "Clear the current plan text first, or keep editing it.";
     fileRead++;pastedPlanPdfRun?.abort();text.value=raw;invalidate();text.focus();

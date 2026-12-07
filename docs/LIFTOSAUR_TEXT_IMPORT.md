@@ -1,0 +1,5 @@
+# Liftosaur program text import
+Supports a fixed subset of Liftosaur's documented [program text export](https://www.liftosaur.com/features/sharing-programs) and [Liftoscript notation](https://www.liftosaur.com/doc/liftoscript). No Liftosaur credentials, API call, external request, or execution of imported text.
+- Use a text program export (not completed workout CSV or account backup) up to 64 KB. Pick one named program with consecutive numbered weeks, named workout days and fixed strength prescriptions. Choose actual weekdays for these days instead of assuming the calendar from their labels.
+- The supported subset uses fixed sets, counted reps or a rep range, optional absolute lb/kg value and explicit rest seconds. Progression, references, percentages, set/circuit timers, comments, special sets and other advanced entries are rejected rather than silently discarded or executed.
+- The text is only converted into a local draft. Catalog validation, duplicate detection, explicit confirmation and no changes to the active plan/history are handled by the existing BeyondRep plan importer.
