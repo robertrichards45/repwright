@@ -1003,7 +1003,8 @@ const TOUR = [
   ["today","Today","Your next workout, weekly progress and one-tap Start. The ring and tiles use only what you actually log."],
   ["train","Train","Log sets by tapping the check mark. Rest timers start on their own. Tap a set number for warm-up, drop or AMRAP."],
   ["coach","Coach (optional AI)","Talk or type to an AI trainer that knows your plan. It suggests; you confirm. Turn it off anytime — logging never needs it."],
-  ["progress","Progress","Charts, records and history from your real workouts. Export or back up your data whenever you like."]
+  ["progress","Progress","Charts, records and history from your real workouts. Export or back up your data whenever you like."],
+  ["mic","Microphone, camera and headphones","BeyondRep asks for the microphone or camera only when you use a voice or camera feature, and you can mute Coach’s microphone in Settings at any time. Headphones keep Coach’s voice to yourself; nothing you log needs either."]
 ];
 function showTour(i) {
   const [icon, title, text] = TOUR[i];
@@ -3418,15 +3419,15 @@ async function coachMemoryAction(act, b) {
   }
 }
 // RW-26.02/.03: More is grouped by what people come to do, and every screen has an entry point.
-const MORE_GROUPS = [
-  ["Training", [["plan","Program & routines"],["build","Build a program"],["review","Program review"],["import","Starter plan"],["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
+const moreGroups = () => [
+  ["Training", [["plan","Program & routines"],["build","Build a program"],["review","Program review"],...(PROGS["robert-12wk"] ? [["import","Original 12-week plan"]] : []),["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
   ["Coach", [["coach","Coach chat"],["coachmemory","What Coach knows about me"]]],
   ["Body & nutrition", [["fuel","Nutrition"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["share","Share with a trainer"]]],
   ["Help", [["help","Help, status & report a problem"],["about","What's in this release"]]],
 ];
-VIEWS.more = () => `<div class="stack"><h1>More</h1>${MORE_GROUPS.map(([title, items]) => `<section class="stack" style="gap:6px" aria-labelledby="more-${slug(title)}"><h2 class="small mute" id="more-${slug(title)}" style="margin:0;text-transform:uppercase;letter-spacing:.06em;font-size:12px">${esc(title)}</h2><div class="card list">${items.map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(l)}</b></span>›</a>`).join("")}</div></section>`).join("")}
+VIEWS.more = () => `<div class="stack"><h1>More</h1>${moreGroups().map(([title, items]) => `<section class="stack" style="gap:6px" aria-labelledby="more-${slug(title)}"><h2 class="small mute" id="more-${slug(title)}" style="margin:0;text-transform:uppercase;letter-spacing:.06em;font-size:12px">${esc(title)}</h2><div class="card list">${items.map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(l)}</b></span>›</a>`).join("")}</div></section>`).join("")}
   <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
