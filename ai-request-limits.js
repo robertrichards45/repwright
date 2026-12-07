@@ -1,0 +1,45 @@
+'use strict';
+
+const DAY_MS = 86400000;
+const SETTINGS = Object.freeze({
+  RW_AI_MAX_CONCURRENT: [0, 1000],
+  RW_AI_DAILY_REQUEST_LIMIT: [0, 1000000],
+});
+
+function configFrom(env) {
+  const invalid = [];
+  const setting = name => {
+    const raw = String(env[name] ?? '').trim();
+    if (!raw) return 0;
+    const n = Number(raw), [min, max] = SETTINGS[name];
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < min || n > max) {
+      invalid.push(name); return 0;
+    }
+    return n;
+  };
+  const maxConcurrent = setting('RW_AI_MAX_CONCURRENT'), dailyLimit = setting('RW_AI_DAILY_REQUEST_LIMIT');
+  const switchSetting = String(env.RW_AI_PAUSED ?? '').trim().toLowerCase();
+  if (switchSetting && !/^(?:true|false|0|1)$/.test(switchSetting)) invalid.push('RW_AI_PAUSED');
+  return {maxConcurrent, dailyLimit, paused:invalid.length > 0 || switchSetting === 'true' || switchSetting === '1', invalid};
+}
+
+function createRequestGate(env = {}, {clock = Date.now} = {}) {
+  const {maxConcurrent, dailyLimit, paused, invalid} = configFrom(env);
+  let inflight = 0, accepted = 0, day = Number.NEGATIVE_INFINITY;
+  const acquire = () => {
+    if (paused) return {ok:false, code:'paused'};
+    const now = clock();
+    if (!Number.isFinite(now) || now < 0) return {ok:false, code:'paused'};
+    const currentDay = Math.floor(now / DAY_MS);
+    if (currentDay > day) { day = currentDay; accepted = 0; }
+    if (dailyLimit && accepted >= dailyLimit)
+      return {ok:false, code:'daily', retryAfter:Math.max(1, Math.min(86400, Math.ceil(((day+1)*DAY_MS-now)/1000)))};
+    if (maxConcurrent && inflight >= maxConcurrent) return {ok:false, code:'busy', retryAfter:5};
+    inflight++;
+    if (dailyLimit) accepted++;
+    let released = false;
+    return {ok:true, release(){ if (!released) { released = true; inflight--; } }};
+  };
+  return Object.freeze({acquire, paused, invalid:Object.freeze([...invalid])});
+}
+module.exports = {createRequestGate};
