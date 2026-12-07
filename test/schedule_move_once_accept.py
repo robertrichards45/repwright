@@ -24,6 +24,13 @@ async def main():
             await RWDB.put('kv','state',{...s,activeProgramId:'schedule-a',startDate:'2026-12-07'});
         }""")
         await page.reload()
+        preview=page.locator('details[aria-label="Optional warm-up and cool-down preview"]')
+        before=await page.evaluate("()=>Promise.all([RWDB.get('programs','schedule-a'),RWDB.all('sessions'),RWDB.get('kv','active')])")
+        await preview.locator("summary").click()
+        await expect(preview).to_contain_text("For schedule-a Monday")
+        await expect(preview).to_contain_text("not logged activity")
+        after=await page.evaluate("()=>Promise.all([RWDB.get('programs','schedule-a'),RWDB.all('sessions'),RWDB.get('kv','active')])")
+        assert before==after
         await page.get_by_role("button",name="Not today?").click()
         await page.get_by_role("button",name="Move to another day").click()
         d=page.get_by_role("dialog",name="Move today’s workout?")
@@ -45,6 +52,8 @@ async def main():
         await expect(page.locator(".toast")).to_contain_text("moved to")
         prior=(await state())["dayOverrides"]
         assert prior["2026-12-08"]["from"]=="2026-12-07"
+        await preview.locator("summary").click()
+        await expect(preview).to_contain_text("For schedule-a Monday")
         assert (await page.evaluate("()=>RWDB.get('programs','schedule-a')"))["blocks"][0]["days"][0]["dow"]==1
         await page.goto(BASE+"/#plan")
         await page.locator('[data-act="switchPlan"][data-id="schedule-b"]').click()

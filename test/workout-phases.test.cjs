@@ -75,3 +75,18 @@ test('phase completion cue is keyed to an eligible timer and never creates a rec
  w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'review'},61500);
  assert.equal(P.timerReached(w,P.timerView(w,62000)),null);
 });
+
+test('planned-day preview is optional, sanitized and shares mixed-workout cues without recording activity',()=>{
+ const day={name:'<script>unsafe</script>',items:[{kind:'main',sets:3},{kind:'cardio',sets:1}]},before=JSON.stringify(day);
+ const preview=P.renderPlannedDay(day,['reported limitation']);
+ assert.match(preview,/confirmed working weight/);
+ assert.match(preview,/Do not start with a hard interval/);
+ assert.match(preview,/ease the pace/);
+ assert.match(preview,/reported limitations/);
+ assert.match(preview,/not logged activity or part of the workout estimate/);
+ assert.doesNotMatch(preview,/<script>|reported limitation<\/li>/);
+ assert.equal(JSON.stringify(day),before);
+ assert.equal(P.renderPlannedDay({items:[{kind:'warmup'}]}),'');
+ assert.doesNotMatch(P.plan('warmup','general',{exercises:[{kind:'strength'},{kind:'cardio',skipped:'busy'}]}).steps.join(' '),/hard interval/);
+ assert.equal(P.plan('cooldown','general',{exercises:[{kind:'cardio'}],readiness:{level:'urgent'}}).steps.length,0);
+});

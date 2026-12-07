@@ -18,3 +18,7 @@ Typed Coach check-ins and the existing iPhone dictation bridge recognize phase g
 ## Accessible phase timer completion cue
 
 The phase clock now exposes a separate completion announcement instead of announcing the countdown every second. While Train is in the foreground, one cue per eligible timer uses the device's existing sound and vibration options; reopening a finished timer shows the completion message without replaying sound. No automatic log, new speech-provider request, or lock-screen delivery. Actual headphone/haptic behavior remains a physical device check.
+
+## Read-only preview on Today (BR2-08.07–08.09 partial)
+
+Today can show both optional phases before an unstarted scheduled workout. It reads the actual next workout (including an explicitly moved time), combines cardio and strength guidance for mixed sessions, and leaves all records, the estimate and the plan unchanged. Train still owns execution and separate recorded/skipped outcomes. No additional time, sets, loads, notifications or provider calls are created. This is not builder phase authoring, native evidence, or a comprehensive validation matrix.

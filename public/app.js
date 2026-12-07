@@ -791,6 +791,7 @@ VIEWS.today = () => {
   <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
   ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
   ${work}
+  ${!ACTIVE&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general') : ""}
   ${progress}
   ${coach}
   ${releaseNoticeCard()}
