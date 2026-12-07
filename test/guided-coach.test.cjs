@@ -396,6 +396,7 @@ test("spoken corrections of the last set's weight and reps (RW-P54.03)", () => {
 
 test("warm-up and cool-down commands are specific and require actual durations for logs", () => {
   assert.deepEqual(RWGuided.parse("Hey Coach, start warm-up for five minutes."),{type:"workout_phase",phase:"warmup",mode:"start",minutes:5});
+  assert.deepEqual(RWGuided.parse("start warm-up"),{type:"workout_phase",phase:"warmup",mode:"start"});
   assert.deepEqual(RWGuided.parse("pause cooldown timer"),{type:"workout_phase",phase:"cooldown",mode:"pause"});
   assert.deepEqual(RWGuided.parse("log cool-down as 3.5 minutes"),{type:"workout_phase",phase:"cooldown",mode:"performed",minutes:3.5});
   assert.deepEqual(RWGuided.parse("guide me through warm up"),{type:"workout_phase_read",phase:"warmup",mode:"guide"});

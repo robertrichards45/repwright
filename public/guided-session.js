@@ -693,11 +693,11 @@ window.RWGuidedSession = (() => {
         const result=await dispatchAction({...command,type:"preview_workout_phase"});
         if(!available()||session!==scope||target!==workoutTarget(state().ACTIVE))return;
         if(!result.ok)return reply(result.message||"That phase is unavailable.");
-        const name=command.phase==="warmup"?"warm-up":"cool-down", m=command.minutes;
+        const name=command.phase==="warmup"?"warm-up":"cool-down", m=result.minutes??command.minutes;
         const prompt=({start:`Start a ${m}-minute ${name} timer?`,pause:`Pause the ${name} timer?`,resume:`Resume the ${name} timer?`,
           review:`Review elapsed ${name} time? Nothing will be logged yet.`,discard:`Discard the ${name} timer without logging time?`,
           skipped:`Mark the ${name} skipped?`,performed:`Log ${m} minutes of ${name} as completed?`})[command.mode];
-        return propose({kind:"action",command:{...command,target}},prompt+" Confirm or cancel.");
+        return propose({kind:"action",command:{...command,minutes:m,target}},prompt+" Confirm or cancel.");
       }
       if (command.type === "get_current_workout" || command.type === "get_exercise_history") {
         const result = await dispatchAction(command);
