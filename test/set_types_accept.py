@@ -88,8 +88,38 @@ async def main():
         head = csv.splitlines()[0]
         assert head.endswith("side,seconds,assisted"), head
         assert ",amrap," in csv and ",L," in csv and ",R," in csv and ",45," in csv, csv[:600]
+        # RW-P54.06: the new types round-trip through sharing, reload and backup/restore.
+        share = await page.evaluate("(id) => sessionText(window.__rw.state.SESS.find(s => s.id === id))", sess["id"])
+        assert "Set 1 left" in share and "Set 1 right" in share and "AMRAP" in share and "45 s" in share and "assisted by 40 lb" in share, share
+        await page.reload(); await page.wait_for_timeout(600)
+        again = await page.evaluate("async (id) => await RWDB.get('sessions', id)", sess["id"])
+        assert again == sess, "session changed after reload"
+        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        async with page.expect_download() as dl2:
+            await page.locator("[data-act=backup]").first.click()
+        bpath = await (await dl2.value).path()
+        fresh = await browser.new_context(viewport={"width": 390, "height": 844})
+        await fresh.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        p2 = await fresh.new_page(); p2.set_default_timeout(8000)
+        p2.on("pageerror", lambda e: errors.append(str(e)))
+        await p2.goto(BASE + "/#settings"); await p2.wait_for_timeout(500)
+        await p2.locator("#restore").set_input_files(bpath)
+        await p2.locator("#restorePreferences").check()
+        await p2.locator("#restoreConfirm").click(); await p2.wait_for_timeout(700)
+        restored = await p2.evaluate("async (id) => await RWDB.get('sessions', id)", sess["id"])
+        def _nn(v):
+            if isinstance(v, dict): return {k:_nn(x) for k,x in v.items() if x is not None}
+            if isinstance(v, list): return [_nn(x) for x in v]
+            return v
+        if _nn(restored) != _nn(sess):
+            import json as _j
+            a=_j.dumps(_nn(sess),sort_keys=True); b=_j.dumps(_nn(restored),sort_keys=True)
+            i=next((k for k in range(min(len(a),len(b))) if a[k]!=b[k]),0)
+            raise AssertionError(f"backup/restore changed at: ORIG {a[max(0,i-150):i+150]} || RESTORED {b[max(0,i-150):i+150]}")
+        modes = (await p2.evaluate("async () => (await RWDB.get('kv','state')).setModes")) or {}
+        assert modes.get(ids["Wall sit"], {}).get("timed") is True, modes
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium 390px: set types — per-side L/R pairs (volume both sides, pair = 1 set), AMRAP label/export, timed seconds, assisted excluded from volume and records; choice remembered")
+    print("PASS Chromium 390px: set types — per-side L/R pairs (volume both sides, pair = 1 set), AMRAP label/export, timed seconds, assisted excluded from volume and records; choice remembered; share text, reload and backup/restore round-trip")
 
 asyncio.run(main())

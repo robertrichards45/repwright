@@ -2469,16 +2469,18 @@ function sharedSetLines(exercise) {
   let working = 0, warmup = 0, drop = 0;
   const machine = exercise.kind === "cardio" ? cardioDistanceLog(exercise) : null;
   const lines = exercise.sets.filter(set => recordedSet(exercise, set)).map(set => {
-    const label = set.t === "w" ? `W${++warmup}` : set.t === "d" ? `D${++drop}` : `Set ${++working}`;
+    const label = set.t === "w" ? `W${++warmup}` : set.t === "d" ? `D${++drop}` : `Set ${set.side === "R" ? working : ++working}${set.side ? (set.side === "L" ? " left" : " right") : ""}`;
     const heading = exercise.kind === "cardio" && set.interval ? label.replace(/^Set /, "Round ") : label;
-    const weight = set.w != null && set.w !== "" ? `${set.w} ${["lb","kg"].includes(set.u) ? set.u : "(unit unrecorded)"}${exercise.loadBasis === "each" ? " each" : exercise.loadBasis === "total" ? " total" : ""}` : "";
+    const weight = set.w != null && set.w !== "" ? `${exercise.assisted ? "assisted by " : ""}${set.w} ${["lb","kg"].includes(set.u) ? set.u : "(unit unrecorded)"}${exercise.loadBasis === "each" ? " each" : exercise.loadBasis === "total" ? " total" : ""}` : "";
+    const effort = exercise.timed ? (set.sec != null && set.sec !== "" ? `${set.sec} s` : "") : set.r != null && set.r !== "" ? set.r + " reps" : "";
     const movement = exercise.kind === "strength"
-      ? [weight, set.r != null && set.r !== "" ? set.r + " reps" : ""].filter(Boolean).join(" × ")
+      ? [weight, effort].filter(Boolean).join(" × ")
       : [set.r, weight].filter(Boolean).join(" · ");
     const details = exercise.kind === "cardio" ? cardioShareDetails(exercise,set,machine.changes.get(set)) : [movement];
     if (set.rpe) details.push(`RPE ${set.rpe}`);
     if (set.t === "w") details.push("Warm-up");
     if (set.t === "d") details.push("Drop set");
+    if (set.t === "a") details.push("AMRAP");
     return `${heading}: ${details.filter(Boolean).join(" · ") || "Completed"}`;
   });
   if (machine?.final) {
