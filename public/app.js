@@ -53,6 +53,19 @@ const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x
 
 /* ================= state ================= */
 const SETTINGS0 = {units:"lb", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+// Public release notes list only behavior available in this build. Change the id for a new edition.
+const RELEASE_NOTES=Object.freeze({
+  id:"workout-tools-2026-12-07",
+  title:"Workout tools you can use today",
+  items:Object.freeze([
+    ["Warm-up and cool-down","#train","During a workout, log warm-ups and cool-downs without adding them to working-set totals."],
+    ["Fitness-test practice","#fitnesstests","Explore practice templates or build your own test. Practice results are not official scores."],
+    ["Device audio check","#help","Try a local test tone or an optional microphone check before starting a guided workout."],
+    ["Optional workout reminders","#settings","Choose when a reminder appears on Today. No background or lock-screen alerts."]
+  ])
+});
+const RELEASE_SEEN_KEY="whatsNewSeen:"+RELEASE_NOTES.id;
+let releaseNoticeSeen=false, releaseNoticeSaving=false;
 let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
 let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null, workoutReminders = null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
@@ -89,6 +102,7 @@ async function load() {
   CHAT = (await RWDB.get("kv", "chat")) || [];
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
   workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
+  releaseNoticeSeen=await RWDB.get("kv",RELEASE_SEEN_KEY)===true;
   // One-time recalculation of stored volume so past and new dumbbell work both count two hands.
   // Logged weights, reps and records are not changed.
   // A fresh install has nothing to recalculate; mark it without writing so no other save is overwritten.
@@ -549,6 +563,24 @@ async function changeWorkoutReminder(action){
   }catch(e){toast(e.message||"Could not update the workout reminder.");}
   finally{workoutReminderSaving=false;}
 }
+function releaseNoticeCard(){
+  if(releaseNoticeSeen||ACTIVE)return "";
+  return `<section id="releaseNotice" class="fp-card stack" aria-label="What's new in BeyondRep">
+    <h3>What's new</h3><p class="fp-sub">${esc(RELEASE_NOTES.title)}</p>
+    <div class="row wrap"><a class="btn sm" href="#about">Read release notes</a>
+    <button class="btn sm" data-act="dismissReleaseNotice">Dismiss update</button></div></section>`;
+}
+async function dismissReleaseNotice(){
+  if(releaseNoticeSaving||releaseNoticeSeen||route()!=="today")return;
+  releaseNoticeSaving=true;
+  try{
+    await RWDB.put("kv",RELEASE_SEEN_KEY,true);
+    releaseNoticeSeen=true;
+    $("#releaseNotice")?.remove();
+    if(route()==="today")$('section[aria-label="Next session"] a, section[aria-label="Next session"] button:not([tabindex="-1"])')?.focus({preventScroll:true});
+  }catch(e){warnSave(e);}
+  finally{releaseNoticeSaving=false;}
+}
 /* ================= TODAY ================= */
 VIEWS.today = () => {
   const p = prog(); const nx = nextPlanned(p);
@@ -619,6 +651,7 @@ VIEWS.today = () => {
   ${work}
   ${progress}
   ${coach}
+  ${releaseNoticeCard()}
   ${missedHtml}
 
   <div class="fp-section-hd"><h3>Tools</h3><button class="fp-link" data-premium="music">${ic("music",14)} Workout music</button></div>
@@ -3239,7 +3272,8 @@ async function restoreBackup(d, preferences) {
   planWeek = null;
   return {...bodyResult,fitnessConflicts:fitnessMerge?.conflicts||0};
 }
-VIEWS.about = () => `<div class="stack"><h1>This release</h1>
+VIEWS.about = () => `<div class="stack"><h1>What's in this release</h1>
+  <section class="card list" aria-label="Latest release notes"><h2>${esc(RELEASE_NOTES.title)}</h2>${RELEASE_NOTES.items.map(([label,href,body])=>`<div class="li stack"><a href="${esc(href)}"><b>${esc(label)}</b></a><span class="small mute">${esc(body)}</span></div>`).join("")}</section>
   <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV/JSON/Strong export</li><li>Strong CSV & share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
   <div class="card"><h3>Planning and nutrition</h3><ul class="small"><li>Offline program designer, weekly balance preview, program reviews and reusable workout blocks</li><li>Private progress photo journal with encrypted backup and optional visual review</li><li>Barcode photo scanning and lookup, saved meals, manual logging and Lose It! CSV import</li><li>Notebook, return week after a pause, trainer export and session-adjustment previews</li></ul></div>
   <div class="card"><h3>AI features</h3><ul class="small"><li>Optional coaching, plan generation, session adjustments, meal estimates and visual progress comparisons</li></ul></div>
@@ -4957,6 +4991,7 @@ document.addEventListener("click", async e => {
     case "listenQuickBody": listenQuickBody();break;
     case "saveQuickBody": await saveQuickBody();break;
     case "cancelQuickBody": quickBodyReview=null;render();break;
+    case "dismissReleaseNotice": await dismissReleaseNotice();break;
     case "saveWorkoutReminders": await changeWorkoutReminder("save");break;
     case "snoozeWorkoutReminder": await changeWorkoutReminder("snooze");break;
     case "skipWorkoutReminder": await changeWorkoutReminder("skip");break;
