@@ -4591,6 +4591,38 @@ function coachLocalRead(command,result) {
   ].filter(Boolean).join(", ");
   return `On ${result.date}, a logged set for ${result.name} was ${details}.`;
 }
+const coachTextRest = new Set(["start_rest_timer","extend_rest_timer","invalid_rest"]);
+function reviewCoachRest(command,question) {
+  const workout = ACTIVE, target = guidedWorkoutKey(workout);
+  if (!workout) return toast("Start a workout in Train before setting a rest timer.");
+  if (workout.interval || workout.outdoorRun || workout.phaseTimer)
+    return toast("Finish or review the current timer in Train first.");
+  if (command.type === "invalid_rest") return toast("Choose a rest change from 5 seconds to 5 minutes.");
+  const extend = command.type === "extend_rest_timer";
+  if (extend !== (restEnd > Date.now()))
+    return toast(extend ? "No rest timer is running. Ask to start rest first." : "Rest is already running. Ask to extend it.");
+  const label = extend ? `Add ${command.seconds} seconds to rest?` : `Start a ${command.seconds}-second rest timer?`;
+  const dialog = sheet(`<h3>${esc(label)}</h3><p class="small mute">This changes only the current workout’s rest timer. It works on this device without AI.</p>
+    <div class="row"><button class="btn pri" id="confirmCoachRest">Confirm rest</button><button class="btn" data-act="close">Cancel</button></div>`);
+  const confirm = $("#confirmCoachRest",dialog), expires = Date.now()+30000;
+  confirm.onclick = async () => {
+    if (confirm.disabled || coachBusy || !dialog.isConnected) return;
+    confirm.disabled = true;
+    if (route() !== "coach" || Date.now() > expires || ACTIVE !== workout || guidedWorkoutKey(workout) !== target) {
+      closeSheet(); return toast("Your workout or timer changed. Ask again to review it.");
+    }
+    coachBusy = true;
+    try {
+      const result = await dispatchGuidedAction({...command,target});
+      if (dialog.isConnected) closeSheet();
+      if (!result.ok) return toast("Your workout or timer changed. Nothing was applied.");
+      const text = result.seconds > 0 ? `Rest is running with ${result.seconds} seconds left.` : "The rest timer has ended.";
+      CHAT.push({role:"user",content:question},{role:"assistant",content:text,local:true});
+      await RWDB.put("kv","chat",CHAT);
+    } catch (error) { warnSave(error); }
+    finally { coachBusy=false; render(); }
+  };
+}
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
@@ -4605,6 +4637,7 @@ async function ask(q) {
     const draft=RWGuided.parseNewPlanIntent?.(q);
     if(draft){reviewCoachBuilder(draft);return;}
     const command=RWGuided.parse(q);
+    if(coachTextRest.has(command.type) && /\brest\b/i.test(q)){reviewCoachRest(command,q);return;}
     if(ACTIVE && (command.type==="get_current_workout" || command.type==="get_exercise_history")){
       coachBusy=true;
       try {

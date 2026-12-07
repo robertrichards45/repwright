@@ -47,6 +47,28 @@ async def main():
         assert await page.get_by_text("On-device answer",exact=True).count()==2
         assert paid==[]
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==prior
+        confirm=page.get_by_role("button",name="Confirm rest")
+        await ask("Start rest for 2 seconds", "Choose a rest change from 5 seconds to 5 minutes.")
+        await ask("Start rest for 30 seconds", "Start a 30-second rest timer?")
+        assert await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd||0")==0
+        await page.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(confirm).not_to_be_visible()
+        await ask("Start rest for 30 seconds", "Start a 30-second rest timer?")
+        await confirm.click()
+        await expect(page.get_by_text("Rest is running",exact=False)).to_be_visible()
+        ends=await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd")
+        assert ends>await page.evaluate("Date.now()")
+        await ask("Extend rest by 15 seconds", "Add 15 seconds to rest?")
+        await confirm.click()
+        assert await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd")==ends+15000
+        await ask("Extend rest by 15 seconds", "Add 15 seconds to rest?")
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+          await RWDB.put('kv','active',{...w,workoutNote:'Saved by another view'});}""")
+        await confirm.click()
+        await expect(page.get_by_text("Nothing was applied.",exact=False)).to_be_visible()
+        saved=await page.evaluate("async()=>RWDB.get('kv','active')")
+        assert saved["restEnd"]==ends+15000 and saved["workoutNote"]=="Saved by another view"
+        assert paid==[]
         await ctx.set_offline(False)
         await page.goto(BASE+"/#settings")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
@@ -54,7 +76,7 @@ async def main():
         await ask("How can I improve my bench technique without a spotter?", "Fixture general answer.")
         assert len(paid)==1 and paid[0]["task"]=="coach"
         await browser.close()
-    print("PASS Chromium: two typed Coach reads work offline, preserve history, and leave general chat on its existing route.")
+    print("PASS Chromium: two typed Coach reads work offline, preserve history; confirmed rest commands stay local, and general chat stays on its existing route.")
 
 if __name__=="__main__":
     asyncio.run(main())
