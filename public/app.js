@@ -54,7 +54,7 @@ const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x
 /* ================= state ================= */
 const SETTINGS0 = {announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
-const RELEASE_NOTES=Object.freeze({
+const PREVIOUS_RELEASE=Object.freeze({
   id:"workout-tools-2026-12-07",
   title:"Workout tools you can use today",
   items:Object.freeze([
@@ -62,6 +62,16 @@ const RELEASE_NOTES=Object.freeze({
     ["Fitness-test practice","#fitnesstests","Explore practice templates or build your own test. Practice results are not official scores."],
     ["Device audio check","#help","Try a local test tone or an optional microphone check before starting a guided workout."],
     ["Optional workout reminders","#settings","Choose when a reminder appears on Today. No background or lock-screen alerts."]
+  ])
+});
+const RELEASE_NOTES=Object.freeze({
+  id:"training-plans-and-cardio-2026-12-07",
+  title:"Bring your training plan. Track cardio distance accurately.",
+  items:Object.freeze([
+    ["Import your training plan","#planimport","Review a one-sheet Excel workbook, CSV or TSV with the template headings. Files stay on this device; saving doesn’t activate the plan."],
+    ["Plan your warm-up and cool-down","#plan","Set optional timer targets on workout days or include them in the import template. A target isn’t time performed."],
+    ["Track distance on a cardio machine","#train","Enter the starting counter with its unit. BeyondRep calculates distance only when the readings support it."],
+    ["Ask Coach for machine distance","#coach","Ask “How far have I gone on this machine?” during a workout. Coach checks the recorded readings on this device."]
   ])
 });
 const RELEASE_SEEN_KEY="whatsNewSeen:"+RELEASE_NOTES.id;
@@ -3809,8 +3819,10 @@ async function restoreBackup(d, preferences) {
   planWeek = null;
   return {...bodyResult,fitnessConflicts:fitnessMerge?.conflicts||0,gymFull:gymMerge?.full||0};
 }
+const releaseItems=edition=>edition.items.map(([label,href,body])=>`<div class="li stack"><a href="${esc(href)}"><b>${esc(label)}</b></a><span class="small mute">${esc(body)}</span></div>`).join("");
 VIEWS.about = () => `<div class="stack"><h1>What's in this release</h1>
-  <section class="card list" aria-label="Latest release notes"><h2>${esc(RELEASE_NOTES.title)}</h2>${RELEASE_NOTES.items.map(([label,href,body])=>`<div class="li stack"><a href="${esc(href)}"><b>${esc(label)}</b></a><span class="small mute">${esc(body)}</span></div>`).join("")}</section>
+  <section class="card list" aria-label="Latest release notes"><h2>${esc(RELEASE_NOTES.title)}</h2>${releaseItems(RELEASE_NOTES)}</section>
+  <details class="card"><summary>Earlier updates</summary><h3>${esc(PREVIOUS_RELEASE.title)}</h3><div class="list">${releaseItems(PREVIOUS_RELEASE)}</div></details>
   <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV/JSON/Strong export</li><li>Strong CSV & share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
   <div class="card"><h3>Planning and nutrition</h3><ul class="small"><li>Offline program designer, weekly balance preview, program reviews and reusable workout blocks</li><li>Private progress photo journal with encrypted backup and optional visual review</li><li>Barcode photo scanning and lookup, saved meals, manual logging and Lose It! CSV import</li><li>Notebook, return week after a pause, trainer export and session-adjustment previews</li></ul></div>
   <div class="card"><h3>AI features</h3><ul class="small"><li>Optional coaching, plan generation, session adjustments, meal estimates and visual progress comparisons</li></ul></div>
