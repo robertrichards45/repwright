@@ -51,6 +51,7 @@ jobs:
           python test/guided_workout_phases_accept.py
           python test/workout_adjust_atomic_accept.py
           python test/plan_edit_atomic_accept.py
+          python test/planned_phase_targets_accept.py
           python test/coach_builder_entry_accept.py
           python test/schedule_move_once_accept.py
           python test/cardio_variety_accept.py

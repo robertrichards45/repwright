@@ -90,3 +90,20 @@ test('planned-day preview is optional, sanitized and shares mixed-workout cues w
  assert.doesNotMatch(P.plan('warmup','general',{exercises:[{kind:'strength'},{kind:'cardio',skipped:'busy'}]}).steps.join(' '),/hard interval/);
  assert.equal(P.plan('cooldown','general',{exercises:[{kind:'cardio'}],readiness:{level:'urgent'}}).steps.length,0);
 });
+
+test('optional authored targets are bounded and never become performed phase data',()=>{
+ const targets=P.readTargets({warmup:' 7 ',cooldown:'4'});
+ assert.deepEqual(targets,{version:1,warmup:7,cooldown:4});
+ assert.equal(P.readTargets({warmup:'',cooldown:' '}),null);
+ for(const bad of ['0','16','4.5','1e1','+3','-1','8min','abc'])assert.throws(()=>P.readTargets({warmup:bad}),/whole number/);
+ const w={...workout(),phaseTargets:targets};
+ assert.deepEqual(P.summary(w),[]);
+ assert.deepEqual(P.targetSummary(w),['Warm-up target: 7 min (optional)','Cool-down target: 4 min (optional)']);
+ assert.deepEqual(P.historySummary(w),['Warm-up: Planned 7 min · not logged','Cool-down: Planned 4 min · not logged']);
+ w.prePost=P.change(w,{phase:'warmup',action:'performed',minutes:2.5,category:'upper'},1);
+ assert.deepEqual(P.summary(w),['Warm-up: 2.5 min (reported performed)']);
+ assert.deepEqual(P.historySummary(w),['Warm-up: Planned 7 min · 2.5 min (reported performed)','Cool-down: Planned 4 min · not logged']);
+ assert.equal(P.scheduledTargets({phaseTargets:{version:1,warmup:'7',cooldown:-4}}),null);
+ assert.equal(P.scheduledTargets({phaseTargets:{version:2,warmup:7}}),null);
+ assert.doesNotMatch(P.render({...w,prePost:null,readiness:{level:'urgent'}},'full'),/Start warm-up timer/);
+});

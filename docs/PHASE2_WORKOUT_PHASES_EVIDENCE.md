@@ -22,3 +22,7 @@ The phase clock now exposes a separate completion announcement instead of announ
 ## Read-only preview on Today (BR2-08.07–08.09 partial)
 
 Today can show both optional phases before an unstarted scheduled workout. It reads the actual next workout (including an explicitly moved time), combines cardio and strength guidance for mixed sessions, and leaves all records, the estimate and the plan unchanged. Train still owns execution and separate recorded/skipped outcomes. No additional time, sets, loads, notifications or provider calls are created. This is not builder phase authoring, native evidence, or a comprehensive validation matrix.
+
+## Authored optional timer targets (BR2-08.07–08.09 partial)
+
+The saved-plan editor can set or clear an optional whole-minute target for either phase on a workout day; the builder’s review can set defaults across its draft. Targets are separate plan metadata, copied into the workout when it starts, and displayed beside the separately recorded outcome. A timer target never starts a timer, creates a completed phase or working set, awards volume, or overrides safety cues. Editing a plan does not retroactively change an active or completed workout. Targets are not included in the working-session estimate. Still outstanding: step authoring, real iPhone/voice validation and complete readiness/modality evidence.

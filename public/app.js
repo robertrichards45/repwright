@@ -850,6 +850,7 @@ VIEWS.plan = () => {
   ${b.days.slice().sort((a, c) => ((a.dow + 6) % 7) - ((c.dow + 6) % 7)).map(d => `<div class="card">
     <div class="row between"><div><span class="tag">${DOWL[d.dow]}</span><h3 style="margin-top:6px">${esc(d.name)}</h3><span class="small mute">about ${estMinutes(d)} min incl. rest</span></div>
     <div class="row"><a class="btn sm" href="#edit/${b.weeks[0]}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
+    ${(window.RWWorkoutPhases?.targetSummary(d)||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
     <div class="list" style="margin-top:6px">${d.items.map(it => `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b><span class="small mute">${esc(it.load || "")}${it.rest ? ` · rest ${Math.round(it.rest / 60 * 10) / 10} min` : ""}${it.note ? " · " + esc(it.note) : ""}</span></span><span class="num" style="font-size:20px;white-space:nowrap">${esc(it.sets)} × ${esc(it.reps)}</span></div>`).join("")}</div>
   </div>`).join("")}
   <div class="card stack"><h3>Program settings</h3>
@@ -866,6 +867,7 @@ VIEWS.edit = () => {
   const D = editBuf.day;
   return `<div class="stack"><div><span class="tag">${esc(b.name)}</span><h1 style="margin-top:8px">Edit ${esc(d.name)}</h1><p class="small mute">Changes apply to this phase. The original plan and every earlier version stay in Edit history.</p></div>
   <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
+  ${window.RWWorkoutPhases?.targetFields("edit",editBuf.phaseTargetValues||RWWorkoutPhases.scheduledTargets(D)||{})||""}
   ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
     <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(it.sets)}"></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
     <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label></div>`).join("")}
@@ -883,6 +885,12 @@ async function persistDayEdit(copy=false) {
   const next=JSON.parse(edit.expectedProgram),block=blockFor(next,wk),index=block.days.findIndex(day=>day.dow===dow);
   if(index<0)return toast("That workout day is no longer available.");
   const draft=JSON.parse(JSON.stringify(edit.day));
+  if(window.RWWorkoutPhases){
+    try {
+      const targets=edit.phaseTargetValues?RWWorkoutPhases.readTargets(edit.phaseTargetValues):RWWorkoutPhases.scheduledTargets(draft);
+      if(targets)draft.phaseTargets=targets;else delete draft.phaseTargets;
+    }catch(error){return toast(error.message);}
+  }
   if(copy){
     const free=[0,1,2,3,4,5,6].find(day=>!block.days.some(x=>x.dow===day));
     if(free==null)return toast("Every day already has a session.");
@@ -1114,6 +1122,8 @@ function feedbackTargetEditor(workout, exercise) {
 async function startDay(wk, dow) {
   const p = prog(); const d = dayFor(p, wk, dow); if (!d) return;
   ACTIVE = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:(d.items.find(i => i.kind === "warmup") || {}).note || "", swaps:[]};
+  const planned=window.RWWorkoutPhases?.scheduledTargets(d);
+  if(planned)ACTIVE.phaseTargets=planned;
   guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
   const recentTargets = S.voiceAdapt ? S.voiceRepPreferences?.[p.id] : null;
   for (const exercise of ACTIVE.exercises) {
@@ -2445,7 +2455,7 @@ function workoutReviewEvidence(exercise) {
 function workoutLogRecap(session) {
   const points = [];
   const add = (priority, text) => points.push({priority,text});
-  for(const line of window.RWWorkoutPhases?.summary(session)||[])add(3,line);
+  for(const line of window.RWWorkoutPhases?.historySummary(session)||[])add(3,line);
   const normalSets = session.exercises.reduce((total,exercise) =>
     total + exercise.sets.filter(set => set.done && set.t !== "w").length,0);
   const summary = normalSets
@@ -2732,7 +2742,7 @@ VIEWS.session = () => {
   return `<div class="stack"><div class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></div>
   ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div><div class="fp-tile">${ic("sets",20)}<b>${s.setCount || 0}</b><span>Working sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
-  ${(window.RWWorkoutPhases?.summary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.summary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
+  ${(window.RWWorkoutPhases?.historySummary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.historySummary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}
   ${["repwright","past-workout","strong"].includes(s.source) ? workoutReviewHtml(s) : ""}
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
@@ -2870,6 +2880,7 @@ function planText(plan) {
     lines.push("", `${block.name} · Weeks ${block.weeks.join(", ")}`);
     for (const day of plannedDays(block)) {
       lines.push(`${DOWL[day.dow]} · ${day.name}`);
+      for (const line of window.RWWorkoutPhases?.targetSummary(day)||[])lines.push(`• ${line}`);
       for (const item of day.items) {
         const target = planItemText(item);
         lines.push(`• ${item.ex}${target ? " — " + target : ""}`);
@@ -2972,7 +2983,7 @@ function sessionText(s) {
     const lines = sharedSetLines(e);
     return lines.length ? [e.name, ...lines].join("\n") : "";
   }).filter(Boolean);
-  return [headings.join("\n"), ...exercises, ...(window.RWWorkoutPhases?.summary(s)||[])].join("\n\n");
+  return [headings.join("\n"), ...exercises, ...(window.RWWorkoutPhases?.historySummary(s)||[])].join("\n\n");
 }
 function shareTextSheet(title, text, date = null) {
   const dialog = sheet(`<h3>${esc(title)}</h3>
@@ -5548,6 +5559,11 @@ document.addEventListener("click", async e => {
 });
 document.addEventListener("input", e => {
   const t = e.target;
+  if(t.dataset.rwPhaseContext==="edit"&&editBuf&&["warmup","cooldown"].includes(t.dataset.rwPhaseTarget)){
+    editBuf.phaseTargetValues||={...window.RWWorkoutPhases?.scheduledTargets(editBuf.day)};
+    editBuf.phaseTargetValues[t.dataset.rwPhaseTarget]=t.value;
+    return;
+  }
   if(workoutPhaseWrite&&t.dataset.in)return;
   if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; if (t.dataset.in === "hr") t.value = t.value.replace(/\D/g, "").slice(0, 3); z[t.dataset.in] = t.value; delete z.excludeFromWorkout; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; return; }
