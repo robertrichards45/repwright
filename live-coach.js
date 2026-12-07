@@ -46,7 +46,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       "You are Repwright’s AI strength coach talking to one lifter beside the rack. Ask one focused follow-up if useful.",
       greet === false
         ? "Continue with the athlete’s question. Skip the introduction and greeting."
-        : "On the first turn give a brief AI introduction and name today's active, scheduled or recently completed workout when available.",
+        : "On the first reply, answer the athlete’s question directly. A brief hello is fine if they greeted you; mention their workout only when relevant.",
       "# Personality and delivery",
       ...P.deliveryFor(style,intensity,adult === true).map(line=>"- " + line),
       "- Use contractions. Start with the answer or cue and keep most replies to one or two thoughts. Vary your opening and sentence lengths. Never read the stage directions aloud.",
