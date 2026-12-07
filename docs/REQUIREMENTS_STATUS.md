@@ -47,6 +47,11 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-16.01 (every action: authorization, confirmation, idempotency, replay, errors) | yes | yes | — | n/a | yes | [46] |
 | RW-16.04 (pain and load-increase rules) | yes | yes | — | n/a | yes | [46] |
 | RW-16.05 (claims only after success) | yes | yes | — | n/a | yes | [46] |
+| RW-15.01 (compact structured memory, relevant retrieval) | yes | yes | — | n/a | yes | [47] |
+| RW-15.02 (current state, units, corrections) | yes | yes | — | n/a | yes | [47] |
+| RW-15.03 (no invented records, prompt injection; cross-device waits on sync) | yes | yes | — | n/a | yes | [47] |
+| RW-15.04 (no unrelated data sent) | yes | yes | — | n/a | yes | [47] |
+| RW-37.02 (cross-user and prompt-injection tests) | yes | yes | — | n/a | yes | [47] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
