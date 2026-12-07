@@ -10,14 +10,18 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
-        texts = []
+        texts = []; lookups = []
         async def route(r):
             url = r.request.url
             if not url.startswith(BASE + "/"): return await r.abort()
             if url.endswith("/api/health"):
-                return await r.fulfill(json={"ok":True,"ai":True,"passcode":True,"model":"fixture","provider":"openai","reports":False})
+                return await r.fulfill(json={"ok":True,"ai":True,"passcode":True,"model":"fixture","provider":"openai","reports":False,"guidedCueLookup":True})
             if url.endswith("/api/guided-voice"):
-                texts.append(json.loads(r.request.post_data)["text"])
+                body=json.loads(r.request.post_data)
+                if body.get("cacheOnly"):
+                    lookups.append(body["text"])
+                    if body["text"]!=SET_Q: return await r.fulfill(status=404,json={"error":"No cached cue."})
+                else: texts.append(body["text"])
                 return await r.fulfill(status=200, body=b"ID3fixture", headers={"content-type":"audio/mpeg"})
             await r.continue_()
         await ctx.route("**/*", route)
@@ -40,7 +44,7 @@ async def main():
             if await page.locator("#guideStart").count(): await page.locator("#guideStart").click()
         await page.wait_for_timeout(6000)   # preload starts a few seconds after the first cue
         lines = await page.evaluate("() => RWGuided.recurringCues")
-        counts = Counter(texts)
+        counts = Counter(lookups + texts)
         missing = [l for l in lines if counts[l] != 1]
         assert not missing, (missing, texts)
 
@@ -55,12 +59,12 @@ async def main():
             skip = page.get_by_role("button", name="Skip", exact=True)
             if await skip.count(): await skip.first.click()
         status = await page.evaluate("() => document.querySelector('#guidedStatus')?.textContent || ''")
-        assert Counter(texts)[SET_Q] == 1, (Counter(texts)[SET_Q], status)
+        assert Counter(texts)[SET_Q] == 0, (Counter(texts)[SET_Q], status)
         assert asked == [SET_Q, SET_Q], asked   # the question was really asked after each set
         # Personal lines (exercise names, loads) are never part of the preload list.
         assert not any("Barbell" in l or "135" in l for l in lines)
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium 390px: recurring Coach lines preload once per session and replay from memory; personal lines are not preloaded")
+    print("PASS Chromium 390px: generic Coach prefetch uses cache-only requests; cold clips add no generation and warm cues replay locally")
 
 asyncio.run(main())

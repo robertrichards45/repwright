@@ -11,7 +11,7 @@ const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
-const { coachAudio, guidedSpeech, speechModel, previewCue } = require("./coach-voice");
+const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 const { createResearchLookup, publicResearch } = require("./training-research");
 const trainingResearch = createResearchLookup();
@@ -20,7 +20,6 @@ const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
 const PUB = path.join(__dirname, "public");
-const RWGuidedLines = require("./public/guided-coach");
 // RW-VOICE.17: the generic audio cache folder is created privately at startup (Railway containers start empty).
 const AUDIO_CACHE_DIR = process.env.RW_GENERIC_AUDIO_CACHE_DIR?.trim() || "";
 let audioCacheReady = false;
@@ -71,10 +70,10 @@ async function ensurePoseModel() {
 ensurePoseModel();
 
 // Simple per-IP rate limit for AI calls.
-const hits = new Map();
+const hits = new Map(), PER_MINUTE = 20;
 function limited(ip) {
   const now = Date.now(), w = (hits.get(ip) || []).filter(t => now - t < 60000);
-  w.push(now); hits.set(ip, w); return w.length > 20;
+  w.push(now); hits.set(ip, w); return w.length > PER_MINUTE;
 }
 
 function send(res, code, body, type = "application/json", extra = {}) {
@@ -154,7 +153,8 @@ http.createServer(async (req, res) => {
     }
     if (p === "/api/health") return send(res, 200, {
       ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused), aiPaused:requestGate.paused, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
-      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady
+      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
+      limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null}
     }, undefined, {"Cache-Control":"no-store"});
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -192,6 +192,14 @@ http.createServer(async (req, res) => {
       }
       const body = await readBody(req, p === "/api/live-coach" ? 160000 : undefined);
       if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid AI request."});
+      if(p==="/api/guided-voice"&&body.cacheOnly===true){
+        if(PROVIDER.name!=="openai")return send(res,404,{error:"No cached cue."});
+        const spec=recurringCueSpec(body,speechModel());
+        const {audio}=spec?await previewCache(spec,null,{cacheOnly:true}):{audio:null};
+        if(!audio)return send(res,404,{error:"No cached cue."},undefined,{"Cache-Control":"no-store"});
+        const mime=audio.subarray(0,4).toString()==="RIFF"?"audio/wav":"audio/mpeg";
+        return send(res,200,audio,mime,{"Cache-Control":"no-store"});
+      }
       const lease = requestGate.acquire();
       if (!lease.ok) {
         if (lease.code === "paused") return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
@@ -225,9 +233,8 @@ http.createServer(async (req, res) => {
               const generate = () => voiceAttempt("guided-speech",model,
                 onUsage => guidedSpeech(PROVIDER,body.style,body.voice,body.text,fetch,{model,onUsage,intensity:body.intensity,adult:body.adult === true}));
               // RW-VOICE.17: only the fixed, non-personal recurring lines are cached; everything else is generated per request.
-              if (typeof body.text === "string" && RWGuidedLines.isRecurringCue(body.text)) {
-                const spec = {kind:"recurring-cue", text:body.text.trim(), style:String(body.style || ""), voice:String(body.voice || "auto"),
-                  intensity:String(body.intensity || ""), adult:body.adult === true, model};
+              const spec=recurringCueSpec(body,model);
+              if (spec) {
                 const result = await previewCache(spec,generate);
                 audio = result.audio;
                 if (result.cacheStatus === "hit" || result.cacheStatus === "coalesced") await recordUsage({

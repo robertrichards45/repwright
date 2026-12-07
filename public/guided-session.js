@@ -153,7 +153,10 @@ window.RWGuidedSession = (() => {
         if (session !== scope || !scope.spoken || scope.quiet || document.hidden || !audioReady()) return;
         const key = clipKey(line, scope);
         if (clipCache.has(key)) continue;
-        try { rememberClip(key, await fetchVoice(line, scope, AbortSignal.timeout(15000))); } catch { return; }
+        try {
+          const blob=await fetchVoice(line,scope,AbortSignal.timeout(15000),true);
+          if(blob)rememberClip(key,blob);
+        } catch { return; }
       }
     }
     async function voiceBlob(text, scope, signal) {
@@ -164,14 +167,15 @@ window.RWGuidedSession = (() => {
       rememberClip(key, blob);
       return blob;
     }
-    async function fetchVoice(text, scope, signal) {
+    async function fetchVoice(text, scope, signal, cacheOnly=false) {
       if(!audioReady() || signal.aborted || document.hidden)throw new Error("Cloud voice is off.");
       const {S} = state();
       const response = await fetch("/api/guided-voice", {
         method:"POST", signal,
         headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
-        body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice, intensity:coachPrefs().intensity, adult:coachPrefs().adult}),
+        body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice, intensity:coachPrefs().intensity, adult:coachPrefs().adult, ...(cacheOnly?{cacheOnly:true}:{})}),
       });
+      if (cacheOnly && response.status===404) return null;
       if (!response.ok || !audioReady() || signal.aborted || document.hidden) throw new Error("Voice request failed.");
       const blob = await response.blob();
       if (blob.size > (blob.type === "audio/wav" ? 2200000 : 1000000)) throw new Error("Voice cue is too large.");
@@ -423,7 +427,7 @@ window.RWGuidedSession = (() => {
       if (!state().restEnd && !workout.interval) void nextCue();
       const scope = session;
       const nav = typeof navigator !== "undefined" ? navigator : {};
-      if (scope.spoken && audioReady() && nav.onLine !== false && !nav.connection?.saveData && typeof setTimeout === "function")
+      if (scope.spoken && audioReady() && state().SERVER.guidedCueLookup===true && nav.onLine !== false && !nav.connection?.saveData && typeof setTimeout === "function")
         setTimeout(() => { if (session === scope) void preloadRecurring(scope); }, 4000);
     }
     function autoStart() {
@@ -816,7 +820,7 @@ window.RWGuidedSession = (() => {
         const targetReps = Number(String(last?.e.target?.reps || "").match(/^(\d+)/)?.[1]);
         const hitTarget = targetReps > 0 && Number(last?.z.r) >= targetReps;
         const result = last && (!command.easy || (hitTarget && supportsIncrease?.(last.e,last.z,ACTIVE))) &&
-          RWGuided.loadProposal(last.z, command.easy, camera);
+          RWGuided.loadProposal(last.z, command.easy, camera, api.stepFor?.(last.e.exId, last.z.u));
         if (!result) return reply("Keep the current weight for now. I don’t have enough clear evidence to suggest a change.");
         const units = result.unit === "kg" ? "kilograms" : "pounds";
         return propose({kind:"load", exercise:last.e.uid, set:last.z.id, target:workoutTarget?.(ACTIVE), ...result},
@@ -870,7 +874,9 @@ window.RWGuidedSession = (() => {
       if (session?.deferredPrompt?.type === "heartRate") delete session.deferredPrompt;
       session?.conversation?.refreshFeedback?.();
     }
-    return {open, stop, setMicMuted, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
+    // RW-10.01: a Coach mode change applies to a running session at once.
+    function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
+    return {open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
   }
   return {install};
 })();

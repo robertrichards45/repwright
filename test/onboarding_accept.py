@@ -28,12 +28,13 @@ async def main():
             text = await page.inner_text("main")
             assert not any(w in text for w in OWNER_WORDS), (route, text[:500])
 
-        # Quick tour: four steps, back/next/skip, and it writes no workouts or plans.
+        # Quick tour: five steps (the last covers microphone, camera and headphones), back/next/skip, and it writes no workouts or plans.
         await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
         await page.get_by_role("button", name="Take the 30-second tour").click()
-        for step in range(1, 5):
-            await expect(page.locator(".fp-tour")).to_contain_text(f"STEP {step} OF 4")
+        for step in range(1, 6):
+            await expect(page.locator(".fp-tour")).to_contain_text(f"STEP {step} OF 5")
             if step == 3: await expect(page.locator(".fp-tour")).to_contain_text("optional AI")
+            if step == 5: await expect(page.locator(".fp-tour")).to_contain_text("only when you use a voice or camera feature")
             await page.locator("#tourNext").click()
         await expect(page.locator(".fp-tour")).to_have_count(0)
         assert await counts(page) == {"s": 0, "p": 0}
@@ -58,8 +59,14 @@ async def main():
         text = await page.inner_text("main")
         assert "Starter plan" in text and "our conversation" not in text and "My Program" not in text, text[:300]
         assert await counts(page) == {"s": 0, "p": 0}, "viewing the starter plan imports nothing"
+        # RW-23.04: More never offers the owner's personal plan on a fresh install; an install that has it keeps it.
+        await page.goto(BASE + "/#more"); await page.wait_for_timeout(300)
+        assert "12-week" not in await page.inner_text("main")
+        await page.evaluate("async () => { await RWDB.put('programs','robert-12wk',{id:'robert-12wk',name:'Spine-Friendly Strength',weeksTotal:12,blocks:[{name:'B',weeks:[1],days:[]}]}); }")
+        await page.reload(); await page.wait_for_timeout(500); await page.goto(BASE + "/#more"); await page.wait_for_timeout(300)
+        assert "Original 12-week plan" in await page.inner_text("main")
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium 390px: fresh install shows generic welcome (4 paths, AI disclosure), no owner plan/wording, tour writes nothing, Not now persists, starter plan neutral and import-only-on-confirm")
+    print("PASS Chromium 390px: fresh install shows generic welcome (4 paths, AI disclosure), no owner plan/wording, 5-step tour incl. permissions/headphones writes nothing, owner plan hidden from new installs, Not now persists, starter plan neutral and import-only-on-confirm")
 
 asyncio.run(main())

@@ -4,7 +4,8 @@ const path = require("node:path");
 
 const FILE = /^[a-f0-9]{64}\.audio$/;
 function createGenericSpeechCache(directory, {publicDir, ttlMs = 7 * 86400000, maxBytes = 16 * 1024 * 1024} = {}) {
-  if (!directory) return async (descriptor, generate) => ({audio:await generate(), cacheStatus:"disabled"});
+  if (!directory) return async (descriptor, generate, {cacheOnly=false}={}) =>
+    cacheOnly ? {audio:null, cacheStatus:"miss"} : {audio:await generate(), cacheStatus:"disabled"};
   if (!path.isAbsolute(directory)) throw new Error("The generic audio cache needs an absolute private directory.");
   const inflight = new Map();
   async function root() {
@@ -29,15 +30,16 @@ function createGenericSpeechCache(directory, {publicDir, ttlMs = 7 * 86400000, m
     }
   }
   let writes = Promise.resolve();
-  async function load(key, generate) {
+  async function load(key, generate, cacheOnly=false) {
     const cachePath = await root().catch(() => null);
-    if (!cachePath) return {audio:await generate(), cacheStatus:"unavailable"};
+    if (!cachePath) return cacheOnly ? {audio:null,cacheStatus:"miss"} : {audio:await generate(), cacheStatus:"unavailable"};
     const file = path.join(cachePath,key + ".audio");
     const stat = await fs.lstat(file).catch(() => null);
     if (stat?.isFile() && stat.nlink === 1 && stat.size > 0 && stat.size <= maxBytes && Date.now() - stat.mtimeMs <= ttlMs) {
       const audio = await fs.readFile(file).catch(() => null);
       if (audio) return {audio, cacheStatus:"hit"};
     }
+    if(cacheOnly)return {audio:null,cacheStatus:"miss"};
     const audio = await generate();
     if (Buffer.isBuffer(audio) && audio.length > 0 && audio.length <= maxBytes) {
       const temporary = file + "." + randomUUID() + ".tmp";
@@ -51,9 +53,10 @@ function createGenericSpeechCache(directory, {publicDir, ttlMs = 7 * 86400000, m
     }
     return {audio,cacheStatus:"miss"};
   }
-  return async (descriptor,generate) => {
-    if (!descriptor) return {audio:await generate(),cacheStatus:"disabled"};
+  return async (descriptor,generate,{cacheOnly=false}={}) => {
+    if (!descriptor) return cacheOnly ? {audio:null,cacheStatus:"miss"} : {audio:await generate(),cacheStatus:"disabled"};
     const key = createHash("sha256").update(JSON.stringify(descriptor)).digest("hex");
+    if(cacheOnly)return load(key,null,true); // never join or create paid provider work
     const pending = inflight.get(key);
     if (pending) {
       const result = await pending;

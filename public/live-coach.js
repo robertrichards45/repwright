@@ -4,7 +4,7 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, deviceRoutineReadback = false, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -240,7 +240,7 @@ window.RWLiveCoach = (() => {
         if (current.feedbackKey || local) {
           status.textContent = local?.text || "Check for a new feedback prompt.";
           locallyMuted ||= !!local?.muted;
-          if (spoken && !local?.muted) await speak(status.textContent,selection(),!!current.feedbackKey);
+          if (spoken && !local?.muted) await speak(status.textContent,selection(),!!current.feedbackKey || deviceRoutineReadback);
           return;
         }
         if (!speechTurn) {
@@ -391,10 +391,7 @@ window.RWLiveCoach = (() => {
           mute.textContent = "Mute mic";
           mute.setAttribute("aria-pressed", "false");
           status.textContent = "Connected. Ask your coach a question.";
-          if (current.greet) {
-            events.send(JSON.stringify({type:"response.create"}));
-            greeted = true;
-          }
+          // Opening the mic must not create a paid greeting. Respond to the first real utterance.
         };
         events.onmessage = event => {
           if (call !== current) return;
@@ -403,7 +400,7 @@ window.RWLiveCoach = (() => {
           switch (data.type) {
             case "input_audio_buffer.speech_started": startIdleCountdown(current); status.textContent = "Listening…"; break;
             case "input_audio_buffer.speech_stopped": startIdleCountdown(current); status.textContent = "Coach is thinking…"; break;
-            case "output_audio_buffer.started": startIdleCountdown(current); status.textContent = "Coach is speaking…"; break;
+            case "output_audio_buffer.started": greeted = true; startIdleCountdown(current); status.textContent = "Coach is speaking…"; break;
             case "output_audio_buffer.stopped": startIdleCountdown(current); status.textContent = "Connected. Ask a follow-up anytime."; break;
             case "error": stop("The voice service ended the conversation. Try again."); break;
           }

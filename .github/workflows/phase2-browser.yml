@@ -57,6 +57,15 @@ jobs:
           python test/cardio_variety_accept.py
           python test/device_readiness_accept.py
           python test/one_tap_coach_accept.py
+          python test/voice_routine_device_accept.py
+          python test/coach_local_read_accept.py
+          python test/coach_local_set_accept.py
+          python test/coach_local_math_accept.py
+          python test/coach_local_reference_accept.py
+          python test/coach_local_schedule_accept.py
+          python test/coach_chat_dedupe_accept.py
+          python test/workout_review_cost_accept.py
+          python test/voice_preload_accept.py
           python test/coach_preview_accept.py
           python test/voice_persistence_accept.py
           python test/session_equipment_accept.py

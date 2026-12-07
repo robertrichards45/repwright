@@ -1,4 +1,4 @@
-const { voices } = require('./public/guided-coach');
+const { voices, isRecurringCue } = require('./public/guided-coach');
 const { realtimeSpeech, REALTIME_SPEECH_MODEL } = require('./realtime-speech');
 const sample = "That's a good set. Take a breath. When you're ready, give me one clean rep.";
 const P = require('./public/coach-personalities');
@@ -14,13 +14,30 @@ function previewCue(style,voice,model = speechModel(),intensity) {
     voice:voiceFor(style,voice), style, profileVersion:styles[style].version, language:"en", text:sample, intensity:P.intensityKey(intensity), speed:P.speedFor(style,intensity), instructions:speechInstructions(P.deliveryFor(style,intensity))};
 }
 const speechInstructions = delivery => ["Perform the supplied words as natural speech addressed to one lifter. Do not read the direction or add words.", ...delivery, coachingRule].join(" ");
+function speechPerformance(style,voice,intensity,adult) {
+  return {
+    voice:voiceFor(style,voice),
+    speed:P.speedFor(style,intensity),
+    instructions:speechInstructions(P.deliveryFor(style,intensity,adult === true)),
+  };
+}
+function validGuidedSpeech(text,voice) {
+  return typeof text === "string" && !!text.trim() && text.length <= 500 && (!voice || voice === "auto" || voices.includes(voice));
+}
+function recurringCueSpec({text,style,voice,intensity,adult}={},model=speechModel()) {
+  if(!validGuidedSpeech(text,voice)||!isRecurringCue(text))return null;
+  // Use the rendered settings, not strings from the request. For example, "auto" and its
+  // resolved voice share an entry without ever mixing distinct delivery, adult policy, or models.
+  return {kind:"recurring-cue",version:2,model,format:model===REALTIME_SPEECH_MODEL?"wav":"mp3",
+    text:text.trim(),profileVersion:styleFor(style).version,adult:adult===true,...speechPerformance(style,voice,intensity,adult)};
+}
 async function coachAudio(provider, style, voice, request = fetch, options) {
   if (!previewCue(style,voice,options?.model,options?.intensity)) return null;
   return renderSpeech(provider, style, voice, sample, request, options);
 }
 
 async function guidedSpeech(provider, style, voice, text, request = fetch, options) {
-  if (typeof text !== "string" || !text.trim() || text.length > 500 || (voice && voice !== "auto" && !voices.includes(voice))) return null;
+  if (!validGuidedSpeech(text,voice)) return null;
   return renderSpeech(provider, style, voice, text.trim(), request, options);
 }
 
@@ -35,9 +52,7 @@ function speechModel() {
   return process.env.RW_STAGING_REALTIME_SPEECH === "1" ? REALTIME_SPEECH_MODEL : "gpt-4o-mini-tts";
 }
 async function renderSpeech(provider, style, voice, input, request, options = {}) {
-  const speed = P.speedFor(style,options.intensity);
-  const instructions = speechInstructions(P.deliveryFor(style,options.intensity,options.adult === true));
-  const selected = voiceFor(style,voice);
+  const {speed,instructions,voice:selected} = speechPerformance(style,voice,options.intensity,options.adult);
   if ((options.model || speechModel()) === REALTIME_SPEECH_MODEL) {
     if (typeof WebSocket !== "function" && !options.connect) throw new Error("Realtime speech requires Node WebSocket support");
     return realtimeSpeech(provider,{input,delivery:instructions,voice:selected,speed,onUsage:options.onUsage},options.connect);
@@ -55,4 +70,4 @@ async function renderSpeech(provider, style, voice, input, request, options = {}
   return audio;
 }
 
-module.exports = {isAudio, coachAudio, guidedSpeech, styleFor, voiceFor, coachingRule, speechModel, previewCue};
+module.exports = {isAudio, coachAudio, guidedSpeech, styleFor, voiceFor, coachingRule, speechModel, previewCue, recurringCueSpec};

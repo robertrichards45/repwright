@@ -23,19 +23,39 @@ test("recurring lines are generated once per voice; other text is generated ever
   require("../server.js");
   await new Promise(r => setTimeout(r, 200));
   const port = server.address().port;
-  const say = text => new Promise((resolve, reject) => {
-    const body = JSON.stringify({text, style:"motivational", voice:"auto", intensity:"normal", adult:false});
+  const say = (text,cacheOnly=false,settings={}) => new Promise((resolve, reject) => {
+    const body = JSON.stringify({text, style:"motivational", voice:"auto", intensity:"normal", adult:false,cacheOnly,...settings});
     const req = http.request({host:"127.0.0.1", port, path:"/api/guided-voice", method:"POST",
       headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":"pw", "content-length":Buffer.byteLength(body)}},
       res => { res.resume(); res.on("end", () => resolve(res.statusCode)); });
     req.on("error", reject); req.end(body);
   });
   const recurring = require("../public/guided-coach").recurringCues[0];
+  assert.equal(await say(recurring,true),404);
+  assert.equal(await say("Next up, Barbell bench press, set 2. Load 135 pounds.",true),404);
+  assert.equal(calls.length,0,"cold and personalized lookups never generate");
   assert.equal(await say(recurring), 200);
+  assert.equal(await say(recurring,true),200);
+  const resolved=require("../coach-voice").voiceFor("motivational","auto");
+  const other=require("../public/guided-coach").voices.find(v=>v!==resolved);
+  assert.equal(await say(recurring,true,{voice:resolved,intensity:""}),200);
+  assert.equal(await say(recurring,false,{voice:resolved,intensity:"unknown-intensity"}),200);
+  assert.equal(await say(recurring,false,{voice:"invalid-voice"}),400);
+  assert.equal(await say(recurring,true,{voice:"invalid-voice"}),404);
+  assert.equal(await say(" ".repeat(500)+recurring,true),404);
   assert.equal(await say(recurring), 200);
+  assert.equal(calls.filter(c => c === recurring).length,1,"auto, explicit voice and equivalent intensity are the same render");
+  assert.equal(await say(recurring,true,{voice:other}),404);
+  assert.equal(await say(recurring,false,{voice:other}),200);
+  assert.equal(await say(recurring,true,{intensity:"high"}),404);
+  assert.equal(await say(recurring,false,{intensity:"high"}),200);
+  assert.equal(await say(recurring,true,{adult:true}),404);
+  assert.equal(await say(recurring,false,{adult:true}),200);
+  assert.equal(await say(recurring,true,{style:"calm",voice:resolved}),404);
+  assert.equal(await say(recurring,false,{style:"calm",voice:resolved}),200);
   assert.equal(await say("Next up, Barbell bench press, set 2. Load 135 pounds."), 200);
   assert.equal(await say("Next up, Barbell bench press, set 2. Load 135 pounds."), 200);
-  assert.equal(calls.filter(c => c === recurring).length, 1, "recurring line cached after the first request");
+  assert.equal(calls.filter(c => c === recurring).length, 5, "distinct voice, intensity, adult policy and delivery get their own clips");
   assert.equal(calls.filter(c => c.startsWith("Next up")).length, 2, "personal lines are never cached");
-  assert.equal(fs.readdirSync(dir).filter(f => f.endsWith(".audio")).length, 1, "only the recurring clip is stored");
+  assert.equal(fs.readdirSync(dir).filter(f => f.endsWith(".audio")).length, 5, "only the recurring clips are stored");
 });

@@ -82,7 +82,7 @@ async def main():
         groups = await page.locator("main h2").all_inner_texts()
         if len(groups) < 4: problems.append(f"More not grouped: {groups}")
         links = set(await page.evaluate("() => [...document.querySelectorAll('nav.tabs a[href], main a[href^=\"#\"]')].map(a => a.getAttribute('href').slice(1))"))
-        for feature in "today train progress library plan build review import pause fitnesstests coach coachmemory fuel body photos tools camera profile settings connect share help about".split():
+        for feature in "today train progress library plan build review pause fitnesstests coach coachmemory fuel body photos tools camera profile settings connect share help about".split():
             if feature not in links: problems.append(f"no entry point for #{feature} from tabs or More")
         await page.screenshot(path="/tmp/more.png", full_page=True)
         await ctx.close()

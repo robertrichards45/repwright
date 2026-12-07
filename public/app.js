@@ -52,7 +52,7 @@ const guideOf = x => RW.GUIDES[x.n] || null;
 const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.p === "core" && /plank|hold|carry/i.test(x.n)) ? "time" : "strength";
 
 /* ================= state ================= */
-const SETTINGS0 = {intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
 const RELEASE_NOTES=Object.freeze({
   id:"workout-tools-2026-12-07",
@@ -165,7 +165,7 @@ async function checkServer() {
     if (!r.ok) throw new Error("BeyondRep is unavailable");
     const j = await r.json();
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, checked:true, online:true};
+    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
       S.settings.aiConsent = false;
       S.settings.aiConsentProvider = null;
@@ -1011,7 +1011,8 @@ const TOUR = [
   ["today","Today","Your next workout, weekly progress and one-tap Start. The ring and tiles use only what you actually log."],
   ["train","Train","Log sets by tapping the check mark. Rest timers start on their own. Tap a set number for warm-up, drop or AMRAP."],
   ["coach","Coach (optional AI)","Talk or type to an AI trainer that knows your plan. It suggests; you confirm. Turn it off anytime — logging never needs it."],
-  ["progress","Progress","Charts, records and history from your real workouts. Export or back up your data whenever you like."]
+  ["progress","Progress","Charts, records and history from your real workouts. Export or back up your data whenever you like."],
+  ["mic","Microphone, camera and headphones","BeyondRep asks for the microphone or camera only when you use a voice or camera feature, and you can mute Coach’s microphone in Settings at any time. Headphones keep Coach’s voice to yourself; nothing you log needs either."]
 ];
 function showTour(i) {
   const [icon, title, text] = TOUR[i];
@@ -1088,7 +1089,7 @@ function feedbackProposal(workout, exercise, sessions = SESS) {
   const increase = !hard && easy && earlier && ymd(new Date(latest.date)) !== ymd(new Date(earlier.date)) &&
     metTarget(last) && metTarget(earlier.exercise);
   if (!hard && !increase) return null;
-  const change = RWGuided.loadProposal(load,!!increase);
+  const change = RWGuided.loadProposal(load,!!increase,null,stepFor(exercise.exId,load.u));
   if (!change) return null;
   return {type:"load", value:String(change.weight), label:`${change.weight} ${units}`,
     reason:increase ? `You reached ${ceiling} reps at ${load.w} ${units} in two recent workouts. You reported that the last workout felt easy.` :
@@ -1300,7 +1301,7 @@ function weeklyProposals(program, sessions = SESS, state = S) {
     if (unit !== state.settings?.units) return [];
     const saved = state.guidedLoads?.[program.id]?.[exercise.id];
     if (saved && saved.unit === unit && saved.weight !== weight) return [];
-    const suggestion = RWGuided.loadProposal({w:weight, r:ceiling, u:unit}, true, null);
+    const suggestion = RWGuided.loadProposal({w:weight, r:ceiling, u:unit}, true, null, stepFor(exercise.id, unit));
     if (!suggestion) return [];
     const key = JSON.stringify(evidence.map(x => [x.date, x.weight, x.unit, x.ceiling, x.sets]));
     if (state.weeklyDecisions?.[program.id]?.[exercise.id]?.key === key) return [];
@@ -1451,6 +1452,7 @@ function exCard(e, ei) {
     ${adjustment ? `<div class="row"><span class="small mute">Coach suggests ${esc(adjustment.label)} today.</span><button class="btn sm" data-act="reviewFeedbackTarget" data-ei="${ei}">Review target</button></div>` : ""}
     ${e.feedbackDecision?.previous && canChangeFeedbackTarget(ACTIVE,e) ? `<button class="btn sm ghost" data-act="undoFeedbackTarget" data-ei="${ei}">Undo target change</button>` : ""}
     ${recentEnjoyment(e.exId) === "different" && e.sets.some(set=>!recordedSet(e,set)) ? `<div class="row"><span class="small mute">You wanted a different exercise last time.</span><button class="btn sm" data-act="swapEx" data-ei="${ei}">See alternatives</button></div>` : ""}
+    ${setupLine(e.exId) ? `<p class="small mute" style="margin:6px 0 0" data-setup="${esc(e.exId)}">${ic("tools",14)} ${esc(setupLine(e.exId))}</p>` : ""}
     ${!e.sets.some(z => z.done) && notesFor(e.exId).some(n => n.pinned) ? `<div class="pins">${notesFor(e.exId).filter(n => n.pinned).map(n => `<div class="pin">📌 ${esc(n.text)}</div>`).join("")}</div>` : ""}
     ${x.r != null && riskFor(x) !== "ok" ? `<p class="small" style="color:var(--warn);margin:6px 0 0">This exercise conflicts with your avoidance rules (${esc((S.profile.limits || []).join(", "))}). Consider swapping it.</p>` : ""}
     ${["outdoor-run","brisk-walk-outdoors"].includes(e.exId) && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="trackRun" data-ei="${ei}">Track outdoor distance</button>` : ""}
@@ -1469,7 +1471,7 @@ function exCard(e, ei) {
       ${rpe ? `<td><input inputmode="decimal" type="text" value="${esc(z.rpe)}" placeholder="8" data-in="rpe" data-ei="${ei}" data-si="${si}" aria-label="RPE set ${lab}" class="rpe"></td>` : ""}
       <td><button class="ck" data-act="doneSet" data-ei="${ei}" data-si="${si}" aria-label="${z.done ? "Undo" : "Complete"} set ${lab}" aria-pressed="${z.done}">${ic("check",20)}</button></td></tr>`; }).join("")}
     </tbody></table>
-    ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
+    ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
     <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Pair" : "Set"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
 }
@@ -2013,7 +2015,7 @@ function applyGuidedSetEdit(action, exercise, set) {
   }
   if (exercise.kind !== "cardio") return false;
   if (action.type === "record_heart_rate" && guidedNumber(value,1,300) && Number.isInteger(+value)) {
-    set.hr = value;
+    set.hr = value; delete set.hrSource;
     return true;
   }
   if (action.type === "record_duration" && guidedNumber(value,.001,1440) && !set.interval) {
@@ -2272,6 +2274,7 @@ async function importHeartRate(session, set, automatic = false) {
     if (!Number.isInteger(result.bpm) || result.bpm <= 0 || result.bpm > 300 || !SESS.includes(session) || set.hr ||
         (automatic && (!S.settings.autoHeartRateSince || set.at < S.settings.autoHeartRateSince))) return {};
     set.hr = String(result.bpm);
+    set.hrSource = "health";                                   // RW-35.03: measured, not typed
     await saveSession(session);
     return {saved:true};
   } finally { heartRateImports.delete(set); }
@@ -2352,7 +2355,7 @@ async function saveGuidedPromptAnswer(target,value) {
     if (!updatedSet || updatedSet.hr || !/^\d{1,3}$/.test(value) || Number(value) < 1 || Number(value) > 300) {
       return {ok:false,reason:"changed"};
     }
-    updatedSet.hr = value;
+    updatedSet.hr = value; delete updatedSet.hrSource;
   } else if (type !== "effort" || !applyExerciseFeedback(updated,updatedSet,value,{at:Date.now()})) {
     return {ok:false,reason:"invalid"};
   }
@@ -2416,13 +2419,14 @@ function workoutNotesEditor(workout) {
   };
 }
 const reviewsInFlight = new Set();
+const automaticWorkoutReviewsEnabled=()=>S.settings.automaticWorkoutReviews!==false;
 async function saveReviewableWorkoutEdit(session) {
   const provider = SERVER.provider || S.settings.aiConsentProvider;
-  if (hasAiConsent(provider)) session.coachReview = {status:"pending",provider};
+  if (automaticWorkoutReviewsEnabled()&&hasAiConsent(provider)) session.coachReview = {status:"pending",provider};
   else delete session.coachReview;
   try { await RWDB.put("sessions",session.id,session); }
   catch (error) { warnSave(error); return; }
-  if (session.coachReview?.status === "pending") void reviewWorkout(session);
+  if (session.coachReview?.status === "pending") void reviewWorkout(session,true,true);
 }
 function workoutReviewEvidence(exercise) {
   const sets = exercise.sets.filter(set => set.done && ["n","a"].includes(set.t || "n") && set.side !== "R");
@@ -2557,7 +2561,7 @@ function workoutReviewContent(session) {
   if (!S.settings.aiConsent || (SERVER.provider && !hasAiConsent(SERVER.provider)) || (SERVER.passcode && !S.settings.aiPass)) {
     return recap + `<p class="mute">Enable AI features in <a href="#settings" data-act="close">Settings</a> for a deeper review.</p>`;
   }
-  if (review?.status === "pending" && !canReviewWorkout() && (!SERVER.provider || review.provider === SERVER.provider)) return recap + `<p class="mute" role="status">The deeper review will run when AI is available.</p>`;
+  if (automaticWorkoutReviewsEnabled()&&review?.status === "pending" && !canReviewWorkout() && (!SERVER.provider || review.provider === SERVER.provider)) return recap + `<p class="mute" role="status">The deeper review will run when AI is available.</p>`;
   if (!canReviewWorkout()) return recap + `<p class="mute">AI review is unavailable right now.</p>`;
   return recap + `<p class="mute">${review?.status === "failed" ? "The coach couldn’t finish this review." : "Get feedback based on this workout’s log."}</p>
     <button class="btn sm" data-act="reviewWorkout" data-id="${esc(session.id)}">${review?.status === "failed" ? "Retry review" : "Analyze workout"}</button>`;
@@ -2570,7 +2574,24 @@ function refreshWorkoutReview(session, deleted = false) {
     if (node.dataset.workoutReview === session.id) node.innerHTML = deleted ? "<p>This workout was deleted.</p>" : workoutReviewContent(session);
   }
 }
-async function reviewWorkout(session, retryChangedLog = true) {
+async function reviewWorkout(session,retryChangedLog=true,automatic=false){
+  if(automatic&&!automaticWorkoutReviewsEnabled())return;
+  let revised;
+  const execute=lock=>{
+    if(!lock||(automatic&&!automaticWorkoutReviewsEnabled()))return;
+    return performWorkoutReview(session,automatic,retryChangedLog?current=>{revised=current;}:null);
+  };
+  // Match both Ctrl+reload and mobile standalone/regular tabs when the browser supports Web Locks.
+  // IndexedDB still checks the exact log before publishing a review. Unsupported browsers keep
+  // the existing per-tab guard; this is not a general provider-side deduplication guarantee.
+  if(typeof navigator.locks?.request==="function"){
+    try{
+      await navigator.locks.request("beyondrep-workout-review:"+session.id,{ifAvailable:true,mode:"exclusive"},execute);
+    }catch{warnSave(new Error("Coach review lock unavailable."));return;}
+  }else await execute(true);
+  if(revised&&SESS.includes(revised))await reviewWorkout(revised,false,automatic);
+}
+async function performWorkoutReview(session, automatic, onRevised) {
   if (!canReviewWorkout() || reviewsInFlight.has(session.id) || session.coachReview?.status === "ready" || !SESS.includes(session)) return;
   reviewsInFlight.add(session.id);
   refreshWorkoutReview(session);
@@ -2586,7 +2607,9 @@ async function reviewWorkout(session, retryChangedLog = true) {
   try {
     const stored = await RWDB.get("sessions",session.id);
     if (JSON.stringify(stored) !== expected) { reconcile(stored); return; }
-    if (!matchesView() || !hasAiConsent(provider) || SERVER.provider !== provider) return;
+    const savedSettings=automatic?(await RWDB.get("kv","state"))?.settings:null;
+    if (!matchesView() || !hasAiConsent(provider) || SERVER.provider !== provider ||
+      (automatic&&(!automaticWorkoutReviewsEnabled()||savedSettings?.automaticWorkoutReviews===false))) return;
     let next;
     try {
       const {json} = await aiCall({task:"json", maxTokens:650,
@@ -2615,15 +2638,15 @@ async function reviewWorkout(session, retryChangedLog = true) {
     }
     const removed = !current || !SESS.includes(current);
     refreshWorkoutReview(current || session,removed);
-    if (retryChangedLog && !removed && JSON.stringify(current) !== expected &&
+    if (onRevised && !removed && JSON.stringify(current) !== expected &&
       current.coachReview?.status === "pending" && current.coachReview.provider === provider && !current.coachReview.retryOnline) {
-      void reviewWorkout(current,false);
+      onRevised(current);
     }
   }
 }
 function resumeWorkoutReviews() {
-  if (!canReviewWorkout()) return;
-  for (const session of SESS) if (session.coachReview?.status === "pending" && session.coachReview.provider === SERVER.provider) void reviewWorkout(session);
+  if (!automaticWorkoutReviewsEnabled()||!canReviewWorkout()) return;
+  for (const session of SESS) if (session.coachReview?.status === "pending" && session.coachReview.provider === SERVER.provider) void reviewWorkout(session,true,true);
 }
 function recordedSet(exercise, set) {
   return set.done || (exercise.kind === "cardio" && !set.excludeFromWorkout &&
@@ -2639,13 +2662,14 @@ async function finishWorkout(expected) {
     if (e.kind !== "strength") { sets += e.sets.filter(countsAsSet).length; continue; }
     const prev = bestOf(e.exId, A.start); let now = {e1:0};
     for (const z of e.sets) if (z.t !== "w") { if (countsAsSet(z)) sets++; if (!loadCounts(e, z)) continue; const lb = toLb(+z.w || 0, z.u); vol += lb * (+z.r || 0) * handsFor(e); const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
-    if (now.e1 && prev.e1 && now.e1 > prev.e1 * 1.005) prs.push({exId:e.exId, name:e.name, text:`${fmtW(now.w, now.u)} ${S.settings.units} × ${now.r} — est. 1RM ${Math.round(S.settings.units === "kg" ? now.e1 * KG : now.e1)} (estimate)`});
+    // RW-P52.02: load, reps-at-load and estimated-1RM records against comparable history only.
+    for (const record of window.RWRecords?.find(SESS, e, A.start) || []) prs.push({exId:e.exId, name:e.name, type:record.type, text:RWRecords.describe(record, S.settings.units)});
   }
   const unloggedExercises = A.exercises.filter(e => !e.skipped && !e.sets.some(z => recordedSet(e,z))).map(e => e.name);
   const sess = {...A, end, exercises:kept, volumeLb:Math.round(vol), setCount:sets, prs, source:"repwright",
     ...(unloggedExercises.length ? {unloggedExercises} : {})}; delete sess.restEnd; delete sess.restFor; delete sess.phaseTimer;
   const reviewProvider = SERVER.provider || S.settings.aiConsentProvider;
-  if (hasAiConsent(reviewProvider)) sess.coachReview = {status:"pending", provider:reviewProvider};
+  if (automaticWorkoutReviewsEnabled()&&hasAiConsent(reviewProvider)) sess.coachReview = {status:"pending", provider:reviewProvider};
   try {
     if (expected === undefined) await RWDB.put("sessions", sess.id, sess);
     else if (!await RWDB.commitFinishedWorkout(expected,sess)) return false;
@@ -2655,6 +2679,12 @@ async function finishWorkout(expected) {
     return false;
   }
   if (ACTIVE !== A) return false;
+  // RW-P52.03: optional spoken recognition, only after the session is saved and only when the person asked for it.
+  if (S.settings.announceRecords && prs.length && !document.hidden) try {
+    const line = `New record on ${prs[0].name}${prs.length > 1 ? ` and ${prs.length - 1} more` : ""}.`;
+    const cue = window.speechSynthesis && RWPersonalities.deviceCue(line, S.voiceStyle || "motivational", S.settings.coachIntensity, window);
+    if (cue) speechSynthesis.speak(cue);
+  } catch {}
   SESS.unshift(sess);
   void syncHeartRate();
   ACTIVE = null; restEnd = 0; guide.stop(); if (expected === undefined) await RWDB.del("kv", "active"); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
@@ -2670,7 +2700,7 @@ async function finishWorkout(expected) {
   <div class="row" style="margin-top:12px"><button class="btn pri" data-act="close">Done</button><button class="btn" data-act="copyText" data-id="${esc(sess.id)}">Share workout</button><a class="btn" href="#session/${sess.id}" data-act="close">View session</a></div>`);
   const ap = $("#applySwaps"); if (ap) ap.onclick = () => { const p = PROGS[A.programId]; const sel = $$("[data-swap]:checked").map(i => swaps[+i.dataset.swap]); if (!sel.length) return closeSheet(); snapshot(p, `swap ${sel.map(s => exOf(s.from).n + " → " + exOf(s.to).n).join(", ")}`); for (const s of sel) for (const b of p.blocks) for (const d of b.days) if (d.dow === A.dow) for (const it of d.items) if ((it.exId || exOf(it.ex).id) === s.from) { it.ex = exOf(s.to).n; it.exId = s.to; } saveProgram(p); toast("Routine updated (undo in Edit history)"); closeSheet(); };
   render();
-  if (sess.coachReview?.status === "pending") void reviewWorkout(sess);
+  if (sess.coachReview?.status === "pending") void reviewWorkout(sess,true,true);
   return true;
 }
 function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null} = {}, cb) {
@@ -2708,6 +2738,23 @@ function pickExercise(title, {pattern = null, exclude = [], profile = trainingPr
 
 /* ================= PROGRESS / HISTORY / CHECK-IN / VERDICT ================= */
 let progEx = null, calMonth = null;
+// RW-P52.01/.03/.04/.05: recovery-friendly milestones with opt-in sharing of a single record.
+function milestonesCard() {
+  if (!window.RWRecords || !SESS.some(s => !s.completionOnly)) return "";
+  const m = RWRecords.milestones(SESS);
+  const diff = (a, b, unit) => b ? `${a > b ? "up" : a < b ? "down" : "level"} from ${b}${unit}` : "";
+  const vol = lb => Math.round(S.settings.units === "kg" ? lb * KG : lb).toLocaleString();
+  const weekLine = m.thisWeek.workouts
+    ? `This week: ${m.thisWeek.workouts} workout${m.thisWeek.workouts === 1 ? "" : "s"}, ${m.thisWeek.sets} sets, ${vol(m.thisWeek.volumeLb)} ${S.settings.units} lifted${m.lastWeek.workouts ? ` (${diff(m.thisWeek.sets, m.lastWeek.sets, " sets")} last week)` : ""}.`
+    : m.lastWeek.workouts ? `Nothing logged yet this week. Last week: ${m.lastWeek.workouts} workout${m.lastWeek.workouts === 1 ? "" : "s"}, ${m.lastWeek.sets} sets.` : "A fresh week. Rest weeks are part of training.";
+  return `<section class="card stack" aria-labelledby="msHd" style="gap:10px"><h3 id="msHd" style="margin:0">Milestones</h3>
+    <div class="row between" style="flex-wrap:nowrap"><span><b>Active in ${m.activeWeeks} of the last ${m.weeks} weeks</b><span class="small mute" style="display:block">Counts weeks with any workout. Rest days never count against you.</span></span>
+      <span class="row" style="gap:3px;flex-wrap:nowrap" aria-hidden="true">${m.active.map(on => `<i style="width:8px;height:22px;border-radius:3px;background:${on ? "var(--acc)" : "var(--line)"}"></i>`).join("")}</span></div>
+    <p class="small" style="margin:0">${esc(weekLine)}</p>
+    ${m.recent.length ? `<div class="list">${m.recent.map((r, i) => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(r.name)}</b><span class="small mute" style="display:block">${esc(r.text)} · ${esc(fmtDate(r.date))}</span></span><button class="btn sm ghost" data-act="shareRecord" data-i="${i}" aria-label="Share ${esc(r.name)} record">Share</button></div>`).join("")}</div>
+      <p class="small mute" style="margin:0">${m.recordsThisMonth} record${m.recordsThisMonth === 1 ? "" : "s"} this month. Sharing includes only the exercise and the numbers.</p>` : `<p class="small mute" style="margin:0">Records appear here when you beat a comparable earlier set.</p>`}
+  </section>`;
+}
 VIEWS.progress = () => {
   const now = new Date(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
@@ -2718,6 +2765,7 @@ VIEWS.progress = () => {
   const monthN = SESS.filter(x => x.start >= mStart && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
   return `<div class="stack"><div class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></div>
   <div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Personal records</span></div></div>
+  ${milestonesCard()}
   <div class="row"><a class="btn sm" href="#photos">Progress photos</a><a class="btn sm" href="#review">Program review</a>${S.settings.bodyOn ? '<a class="btn sm" href="#body">Body measurements</a>' : ""}</div>
   <div class="grid2"><a class="card qa2" href="#verdict">${ic("spark",26)}<b>Am I making progress?</b><span class="small mute">A direct verdict with the evidence</span></a><a class="card qa2" href="#checkin">${ic("progress",26)}<b>Weekly check-in</b><span class="small mute">Planned vs done, next steps</span></a></div>
   <div class="card"><div class="row between"><button class="btn sm" data-act="calNav" data-d="-1" aria-label="Previous month">‹</button><h3>${m.toLocaleDateString(undefined, {month:"long", year:"numeric"})}</h3><button class="btn sm" data-act="calNav" data-d="1" aria-label="Next month">›</button></div>
@@ -2948,7 +2996,7 @@ function cardioShareDetails(exercise, set, delta) {
   const distance = cardioDistance(exercise,set);
   const scope = distance?.mode === "cumulative" ? "Cumulative distance at this round"
     : distance?.mode === "round" ? "Distance for this effort" : "Distance reading (scope unrecorded)";
-  return [phases, time, distance ? `${scope} ${distance.value}` : "", delta ? `Since previous round (work + recovery) ${delta}` : "", Number(set.hr) > 0 ? `Avg. heart rate ${set.hr} bpm` : ""].filter(Boolean);
+  return [phases, time, distance ? `${scope} ${distance.value}` : "", delta ? `Since previous round (work + recovery) ${delta}` : "", Number(set.hr) > 0 ? `Avg. heart rate ${set.hr} bpm${set.hrSource === "health" ? " (Apple Health)" : " (entered)"}` : ""].filter(Boolean);
 }
 function sharedSetLines(exercise) {
   let working = 0, warmup = 0, drop = 0;
@@ -3429,15 +3477,15 @@ async function coachMemoryAction(act, b) {
   }
 }
 // RW-26.02/.03: More is grouped by what people come to do, and every screen has an entry point.
-const MORE_GROUPS = [
-  ["Training", [["plan","Program & routines"],["build","Build a program"],["review","Program review"],["import","Starter plan"],["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
+const moreGroups = () => [
+  ["Training", [["plan","Program & routines"],["build","Build a program"],["review","Program review"],...(PROGS["robert-12wk"] ? [["import","Original 12-week plan"]] : []),["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
   ["Coach", [["coach","Coach chat"],["coachmemory","What Coach knows about me"]]],
   ["Body & nutrition", [["fuel","Nutrition"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["share","Share with a trainer"]]],
   ["Help", [["help","Help, status & report a problem"],["about","What's in this release"]]],
 ];
-VIEWS.more = () => `<div class="stack"><h1>More</h1>${MORE_GROUPS.map(([title, items]) => `<section class="stack" style="gap:6px" aria-labelledby="more-${slug(title)}"><h2 class="small mute" id="more-${slug(title)}" style="margin:0;text-transform:uppercase;letter-spacing:.06em;font-size:12px">${esc(title)}</h2><div class="card list">${items.map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(l)}</b></span>›</a>`).join("")}</div></section>`).join("")}
+VIEWS.more = () => `<div class="stack"><h1>More</h1>${moreGroups().map(([title, items]) => `<section class="stack" style="gap:6px" aria-labelledby="more-${slug(title)}"><h2 class="small mute" id="more-${slug(title)}" style="margin:0;text-transform:uppercase;letter-spacing:.06em;font-size:12px">${esc(title)}</h2><div class="card list">${items.map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(l)}</b></span>›</a>`).join("")}</div></section>`).join("")}
   <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
@@ -3450,11 +3498,15 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
-  <div class="card stack"><h3 id="coachSettingsHeading" tabindex="-1">Coach settings</h3><div class="grid2">
+  <div class="card stack"><h3 id="coachSettingsHeading" tabindex="-1">Coach settings</h3>
+  <fieldset class="stack" style="border:0;padding:0;margin:0;gap:6px"><legend class="small" style="font-weight:600;margin-bottom:6px">Coach mode</legend>
+    <div class="seg seg-grid" role="radiogroup" aria-label="Coach mode">${Object.entries(COACH_MODES).map(([k, m]) => `<button type="button" role="radio" aria-checked="${coachMode() === k}" class="${coachMode() === k ? "on" : ""}" data-act="coachMode" data-mode="${k}">${esc(m.label)}</button>`).join("")}</div>
+    <p class="small mute" style="margin:0" id="coachModeHelp">${esc(coachMode() === "custom" ? "Custom: you’ve set the controls below yourself. Pick a mode to reset them together." : COACH_MODES[coachMode()].help)}</p></fieldset>
+  <div class="grid2">
     <label class="f">Your coach's name<input type="text" id="coachNameSetting" maxlength="24" autocomplete="off" placeholder="Coach" value="${esc(S.settings.coachName || "")}"><span class="small mute" style="font-weight:400">Shown on Today and in coaching. The wake phrase stays “Hey Coach”.</span></label>
     <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries(RWGuided.styleLabels).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Workout voice<select id="coachVoiceSetting"><option value="auto" ${!legacyCoachVoice() || legacyCoachVoice() === "auto" ? "selected" : ""}>Match the delivery style</option>${RWGuided.voices.map(value => `<option value="${value}" ${legacyCoachVoice() === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
@@ -3464,7 +3516,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
-  <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">Coach always tries your chosen AI voice first. Turn this off to see check-in questions as text instead of hearing a different voice.</p>
+  <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
+  <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
   <label class="switch"><input id="readinessCheckIn" type="checkbox" ${st.readinessCheckIn !== false ? "checked" : ""}> Quick check-in before planned workouts</label>
   <label class="switch"><input id="coachAdultLanguage" type="checkbox" ${st.coachAdultLanguage === true ? "checked" : ""}> I’m 18 or older — allow occasional casual profanity</label><p class="small mute" style="margin:0">Off by default. Never insults, slurs or pressure, and never used about pain or injury.</p><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
   <div class="card stack"><h3>Apple Health</h3>
@@ -3475,8 +3528,9 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
   </div>
-  <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
-  <p class="small mute">When AI is allowed, finishing a workout sends its logged sets, including recorded cardio metrics, past sets, exercise feedback, goals, and limitations for an automatic review.</p>
+  <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
+  <label class="switch"><input type="checkbox" id="automaticWorkoutReviews" ${automaticWorkoutReviewsEnabled()?"checked":""}> Automatically request AI workout reviews</label>
+  <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI review sends logged sets, including recorded cardio metrics, past sets, exercise feedback, goals, and limitations when AI access is available.</p>
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
@@ -3504,7 +3558,9 @@ VIEWS.settings.after = () => {
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
   $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
+  $("#automaticWorkoutReviews").onchange = e => { S.settings.automaticWorkoutReviews = e.target.checked; void saveState(); };
   $("#deviceVoiceFallback").onchange = e => { S.settings.deviceVoiceFallback = e.target.checked; void saveState(); };
+  $("#deviceRoutineReadback").onchange = e => { S.settings.deviceRoutineReadback = e.target.checked; void saveState(); };
   $("#readinessCheckIn").onchange = e => { S.settings.readinessCheckIn = e.target.checked; void saveState(); };
   $("#coachAdultLanguage").onchange = e => { S.settings.coachAdultLanguage = e.target.checked; void saveState(); };
   $("#coachFrequencySetting").onchange = e => { S.settings.coachFrequency = RWPersonalities.frequencyKey(e.target.value); void saveState(); };
@@ -4373,9 +4429,10 @@ function coachWorkoutContext(p) {
   const exercises = day.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets} × ${i.reps}`).join(", ");
   return `${inDays === 0 ? "Scheduled for today" : "No workout scheduled today. Next session is " + ymd(date)}: ${day.name}. ${exercises}`;
 }
+const COACH_RECENT_SESSION_LIMIT = 5;
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
-  const recent = SESS.slice(0, 8).map(s => ({
+  const recent = SESS.slice(0, COACH_RECENT_SESSION_LIMIT).map(s => ({
     date:ymd(new Date(s.start)), name:s.name, plannedDay:s.programId && s.dow != null ? DOWL[s.dow] : undefined,
     minutes:s.end > s.start ? (s.end - s.start) / 60000 : undefined, completionOnly:s.completionOnly,
     note:s.workoutNote?.slice(0,300),
@@ -4402,6 +4459,32 @@ This calendar week (null means no linked session, not proof the person skipped t
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance]. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval:\n${sessionData.join("\n") || "none"}
 ${RWMemory.promptBlock(S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
+// RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
+function aiLimitsText() {
+  const l = SERVER.limits || {};
+  const parts = [l.perMinute > 0 && `up to ${l.perMinute} AI requests a minute from this device`, l.daily > 0 && `${Number(l.daily).toLocaleString()} AI requests a day across this server`].filter(Boolean);
+  return `${parts.length ? `Usage limits: ${parts.join("; ")}. ` : ""}If a limit is reached, AI pauses for a while; logging, timers, history and backups keep working.`;
+}
+// RW-10.01/.02: one tap sets the related Coach controls together, so they never contradict each other.
+// Timers, logging and safety messages work the same in every mode.
+const COACH_MODES = {
+  smart:{label:"Smart", help:"Cues at the usual moments, normal energy. Coach listens briefly after a question or check-in.", set:{guideQuiet:false, coachMicMuted:false, coachFrequency:"normal", coachIntensity:"normal"}},
+  ondemand:{label:"On demand", help:"No automatic spoken cues. Coach answers when you tap Voice check-in or ask.", set:{guideQuiet:true, coachMicMuted:false, coachFrequency:"minimal", coachIntensity:"normal"}},
+  energy:{label:"High energy", help:"More frequent encouragement with higher intensity. Safety and pain guidance stay calm.", set:{guideQuiet:false, coachMicMuted:false, coachFrequency:"frequent", coachIntensity:"high"}},
+  quiet:{label:"Quiet", help:"No spoken cues and Coach’s microphone off. Timers, logging and on-screen guidance still work.", set:{guideQuiet:true, coachMicMuted:true, coachFrequency:"minimal", coachIntensity:"low"}},
+};
+function coachMode() {
+  const st = S.settings, val = k => k === "coachFrequency" ? RWPersonalities.frequencyKey(st[k]) : k === "coachIntensity" ? RWPersonalities.intensityKey(st[k]) : !!st[k];
+  return Object.entries(COACH_MODES).find(([, m]) => Object.entries(m.set).every(([k, v]) => val(k) === v))?.[0] || "custom";
+}
+async function applyCoachMode(key) {
+  const mode = COACH_MODES[key]; if (!mode) return;
+  const {coachMicMuted, guideQuiet, ...rest} = mode.set;
+  Object.assign(S.settings, rest);
+  guide.setQuiet?.(guideQuiet); S.settings.guideQuiet = guideQuiet;
+  guide.setMicMuted(coachMicMuted);
+  await saveState(); render(); toast(`Coach mode: ${mode.label}`);
+}
 function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
 }
@@ -4430,7 +4513,8 @@ function liveCoach(previewOnly = false) {
     coachName: cnameOf(),
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
-    unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly), speechTurn,
+    unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
+    deviceRoutineReadback:S.settings.deviceRoutineReadback===true, speechTurn,
     autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true,
     mayStart:()=>hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
     onVoiceConsent:()=>{ if(hasAiConsent("openai")&&S.settings.liveVoiceConsent!==true){S.settings.liveVoiceConsent=true;void saveState();} },
@@ -4461,8 +4545,8 @@ VIEWS.coach = () => {
   ${CHAT.length ? "" : `<div class="fp-section-hd"><h3>Quick coaching</h3></div><div class="fp-quick">${quick.map(([i, t, q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b><span>${esc(q)}</span></button>`).join("")}</div>`}
   <div class="fp-section-hd"><h3>Plan with ${cname}</h3></div>
   <div class="fp-chips"><a href="#build">Build a program with Coach</a><a href="#build/manual">Build my own</a><a href="#review">Weekly review</a></div>
-  <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("")}</div>
-  <p class="fp-foot">${cname} is an AI trainer (opt-in). Each message sends your plan, avoidance rules and last 5 sessions — no food, photos or body measurements. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
+  <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}</div>`).join("")}</div>
+  <p class="fp-foot">${cname} is an AI trainer (opt-in). AI replies use your messages, plan, avoidance rules, relevant saved Coach notes and up to ${COACH_RECENT_SESSION_LIMIT} recent workouts. They don’t attach separate food or body-measurement logs or photos. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form></div>`;
 };
 VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => { e.preventDefault(); const v = $("#coachIn").value.trim(); if (v) ask(v); }; };
@@ -4561,9 +4645,233 @@ function reviewCoachSetReduction(request){
     closeSheet();go("edit/"+key);
   };
 }
+function coachLocalRead(command,result) {
+  if (command.type === "get_current_workout") {
+    if (!result.ok) return "That workout is no longer active. Open Train to check your workout.";
+    const rest = result.restSeconds > 0 ? ` ${result.restSeconds} seconds remain on your rest timer.` : "";
+    if (ACTIVE?.interval || ACTIVE?.outdoorRun) return `You’re doing ${result.name}. Open Train for the live timer and interval status.${rest}`;
+    if (!result.exercise) return `You’re doing ${result.name}. There’s no unfinished set in this workout.${rest}`;
+    const set = result.set === "W" ? "warm-up set" : result.set === "D" ? "drop set" : `set ${result.set}`;
+    return `You’re doing ${result.name}. Next: ${result.exercise}, ${set}.${rest}`;
+  }
+  if (!result.ok) return "I couldn’t find a previous logged set for the next exercise.";
+  const details = [
+    result.r && `${result.r} reps`, result.w !== "" && result.w != null && result.u && `${result.w} ${result.u === "kg" ? "kg" : "lb"}`,
+    result.min && `${result.min} minutes`, result.hr && `average heart rate ${result.hr} BPM`
+  ].filter(Boolean).join(", ");
+  return `On ${result.date}, a logged set for ${result.name} was ${details}.`;
+}
+const coachTextRest = new Set(["start_rest_timer","extend_rest_timer","invalid_rest"]);
+function reviewCoachRest(command,question) {
+  const workout = ACTIVE, target = guidedWorkoutKey(workout);
+  if (!workout) return toast("Start a workout in Train before setting a rest timer.");
+  if (workout.interval || workout.outdoorRun || workout.phaseTimer)
+    return toast("Finish or review the current timer in Train first.");
+  if (command.type === "invalid_rest") return toast("Choose a rest change from 5 seconds to 5 minutes.");
+  const extend = command.type === "extend_rest_timer";
+  if (extend !== (restEnd > Date.now()))
+    return toast(extend ? "No rest timer is running. Ask to start rest first." : "Rest is already running. Ask to extend it.");
+  const label = extend ? `Add ${command.seconds} seconds to rest?` : `Start a ${command.seconds}-second rest timer?`;
+  const dialog = sheet(`<h3>${esc(label)}</h3><p class="small mute">This changes only the current workout’s rest timer. It works on this device without AI.</p>
+    <div class="row"><button class="btn pri" id="confirmCoachRest">Confirm rest</button><button class="btn" data-act="close">Cancel</button></div>`);
+  const confirm = $("#confirmCoachRest",dialog), expires = Date.now()+30000;
+  confirm.onclick = async () => {
+    if (confirm.disabled || coachBusy || !dialog.isConnected) return;
+    confirm.disabled = true;
+    if (route() !== "coach" || Date.now() > expires || ACTIVE !== workout || guidedWorkoutKey(workout) !== target) {
+      closeSheet(); return toast("Your workout or timer changed. Ask again to review it.");
+    }
+    coachBusy = true;
+    try {
+      const result = await dispatchGuidedAction({...command,target});
+      if (dialog.isConnected) closeSheet();
+      if (!result.ok) return toast("Your workout or timer changed. Nothing was applied.");
+      const text = result.seconds > 0 ? `Rest is running with ${result.seconds} seconds left.` : "The rest timer has ended.";
+      CHAT.push({role:"user",content:question},{role:"assistant",content:text,local:true});
+      await RWDB.put("kv","chat",CHAT);
+    } catch (error) { warnSave(error); }
+    finally { coachBusy=false; render(); }
+  };
+}
+const coachTextSetLead = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set\b|\d+\s+reps?\b)/i;
+function reviewCoachSet(question) {
+  const match = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set(?:\s*:\s*|\s+))?(\d{1,3})\s+reps?\s+at\s+(\d{1,4}(?:\.\d{1,2})?)\s*(kg|kilograms?|lbs?|pounds?)(?:\s+(each|total))?[.!]?$/i.exec(question.trim());
+  if (!match) return toast("Include reps, weight and units, like “Log 8 reps at 135 lb.” Use Train for bodyweight or timed sets.");
+  const reps = String(Number(match[1])), weight = String(Number(match[2]));
+  const unit = /^(?:kg|kilograms?)/i.test(match[3]) ? "kg" : "lb", spokenBasis = match[4]?.toLowerCase();
+  if (!guidedNumber(reps,1,200) || !guidedNumber(weight,0.01,2000)) return toast("Use 1 to 200 reps and a positive weight up to 2000.");
+  if (unit !== S.settings.units) return toast(`This workout uses ${S.settings.units}. Use those units or enter the set in Train.`);
+  const workout = ACTIVE, next = nextOpenSet(), exercise = next?.e, z = exercise?.sets[next.si];
+  if (!workout) return toast("Start a workout in Train before logging a set.");
+  if (workout.interval || workout.outdoorRun || workout.phaseTimer || restEnd > Date.now())
+    return toast("Finish the current timer before logging another set.");
+  if (!exercise || exercise.kind !== "strength" || exercise.timed || exercise.assisted || exercise.sides || exercise.group || z?.t !== "n")
+    return toast("Use Train to log this set. Typed logging is for regular strength working sets.");
+  const basis = exercise.loadBasis === undefined ? loadBasisFor(exOf(exercise.exId)) : exercise.loadBasis;
+  if (basis === "each" && spokenBasis !== "each") return toast("This exercise logs weight per hand. Include “each” or use Train to enter the weight.");
+  if (basis !== "each" && spokenBasis === "each") return toast("This exercise does not log per-hand weight. Use the full load or check the set in Train.");
+  const amount = `${weight} ${unit}${basis === "each" ? " each" : basis === "total" ? " total" : ""}`;
+  const target = guidedSetKey(workout,next), workoutTarget = guidedWorkoutKey(workout), expires = Date.now()+30000;
+  const showSet = `${exercise.name}, set ${setLabelSeq(exercise)[next.si]}`;
+  const dialog = sheet(`<h3>Review set to log</h3><p><b>${esc(showSet)}</b><br><span>${esc(reps)} reps at ${esc(amount)}</span></p>
+    <p class="small mute">Only this unfinished set will change. Rest follows your workout settings.</p>
+    <div class="row"><button class="btn pri" id="confirmCoachSet">Confirm set</button><button class="btn" data-act="close">Cancel</button></div>`);
+  const confirm = $("#confirmCoachSet",dialog);
+  confirm.onclick = async () => {
+    if (confirm.disabled || coachBusy || !dialog.isConnected) return;
+    confirm.disabled = true;
+    if (route() !== "coach" || Date.now() > expires || ACTIVE !== workout || guidedWorkoutKey(workout) !== workoutTarget ||
+        guidedSetKey(workout,nextOpenSet()) !== target || document.hidden) {
+      closeSheet(); return toast("The workout changed. Ask again to review the current set.");
+    }
+    coachBusy = true;
+    try {
+      const result = await dispatchGuidedAction({type:"log_set",target,workoutTarget,values:{w:weight,r:reps,u:unit}});
+      if (dialog.isConnected) closeSheet();
+      if (!result.ok) return toast(result.reason === "storage" ? "The set couldn’t be saved. Check Train and try again." : "The workout changed. No set was logged.");
+      CHAT.push({role:"user",content:question},{role:"assistant",content:`Logged ${showSet}: ${reps} reps at ${amount}.`,local:true});
+      await RWDB.put("kv","chat",CHAT);
+    } catch (error) { warnSave(error); }
+    finally { coachBusy=false; render(); }
+  };
+}
+const coachWeightUnits = "(?:lbs?|pounds?|kgs?|kilograms?)";
+const coachWeightTo = new RegExp(`^convert\\s+(\\d{1,6}(?:\\.\\d{1,4})?)\\s*(${coachWeightUnits})\\s+(?:to|into)\\s+(${coachWeightUnits})[.!?]?$`, "i");
+const coachWeightHowMany = new RegExp(`^how many\\s+(${coachWeightUnits})\\s+(?:is|are in|in)\\s+(\\d{1,6}(?:\\.\\d{1,4})?)\\s*(${coachWeightUnits})[.!?]?$`, "i");
+function coachLocalMath(question) {
+  const q = question.trim();
+  if (q.length > 100) return null;
+  const direct = coachWeightTo.exec(q), questionMatch = direct ? null : coachWeightHowMany.exec(q);
+  const fmt = n => Number(n).toLocaleString(undefined,{maximumFractionDigits:4});
+  const label = token => /^(?:lb|pound)/i.test(token) ? "lb" : "kg";
+  if (direct || questionMatch) {
+    const [raw,input,output] = direct ? direct.slice(1) : [questionMatch[2],questionMatch[3],questionMatch[1]];
+    const n = Number(raw), from = label(input), to = label(output);
+    if (from === to) return `${fmt(n)} ${from} is already in the requested unit.`;
+    const converted = from === "lb" ? n * KG : n / KG;
+    return `${fmt(n)} ${from} is about ${fmt(converted)} ${to}.`;
+  }
+  if (!/^(?:(?:what(?:'s|’s| is) )?(?:my |the )?(?:current|active) workout volume|how much (?:strength )?volume have i logged (?:this workout|so far))[?.!]?$/i.test(q)) return null;
+  if (!ACTIVE) return "There isn’t an active workout. Open Train to start one, or History to see completed workouts.";
+  const lb = strengthVolumeLb(ACTIVE.exercises.map(e=>({...e,sets:e.sets.filter(z=>z.done === true)})));
+  if (!lb) return "No weighted strength volume has been logged in this workout yet. Warm-up, timed and assisted sets aren’t included.";
+  const unit = S.settings.units === "kg" ? "kg" : "lb";
+  const total = Math.round(unit === "kg" ? lb * KG : lb).toLocaleString();
+  return `You’ve logged about ${total} ${unit} of weighted strength volume in this workout (weight × reps). Warm-up, timed and assisted sets aren’t included.`;
+}
+const coachGlossary = Object.freeze({
+  rpe:"RPE means rate of perceived exertion: how hard the effort felt. In strength training it’s often rated on a 1–10 scale.",
+  rir:"RIR means reps in reserve: how many more good-form reps you think you could have done when you ended the set.",
+  amrap:"AMRAP means as many reps or rounds as possible, depending on the workout. Keep the movement controlled and follow any time or rep limit.",
+  emom:"EMOM means every minute on the minute. Start the assigned work as the minute begins, then use any time left in that minute to rest.",
+  deload:"A deload is a planned period of easier training. It usually reduces load, volume, or both so you can recover before building back up.",
+  "working set":"A working set is one of the main sets that count toward the session’s training target, separate from warm-up sets.",
+  "warm-up set":"A warm-up set is a lighter practice set that prepares you for the working sets. BeyondRep excludes warm-up sets from strength volume and records.",
+  "progressive overload":"Progressive overload means gradually increasing the training challenge as you adapt. Weight is one option; reps or other planned variables can change too."
+});
+function coachLocalReference(question) {
+  if(question.length>100)return null;
+  const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
+  const definition=/^(?:(?:what is|what's|define|explain) (?:a |an )?(.+)|what does (.+) (?:mean|stand for))$/.exec(q);
+  if(definition){
+    const term=(definition[1]||definition[2]).replace(/^warm up set$/,"warm-up set");
+    if(Object.hasOwn(coachGlossary,term))return coachGlossary[term];
+  }
+  if(/^(?:rest timer status|how much rest is left|how much time is left (?:on|in) (?:my|the) rest timer|how long (?:is left|do i have) on (?:my|the) rest timer|what's left on (?:my|the) rest timer)$/.test(q)){
+    if(!ACTIVE)return "There isn’t an active workout. Start one in Train before using a rest timer.";
+    const left=Math.max(0,Math.ceil((restEnd-Date.now())/1000));
+    return left>0?`Rest timer: ${left} second${left===1?"":"s"} remaining.`:"No rest timer is running.";
+  }
+  if(/^(?:how long (?:has my|has the) workout been running|how long (?:since i started|have i been in) (?:my|this|the) workout|elapsed workout time)$/.test(q)){
+    if(!ACTIVE||!Number.isFinite(ACTIVE.start))return "There isn’t an active workout with an elapsed time to show.";
+    return `It’s been ${workoutDuration(Date.now()-ACTIVE.start)} since this workout started, including rest.`;
+  }
+  return null;
+}
+// Use the same calendar and one-time overrides as Today. Interpret only exact read-only questions.
+function coachLocalSchedule(question) {
+  if (question.length > 100) return null;
+  const q = question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
+  if (/^how many workouts (?:have i logged|did i log) (?:today|this week)$/.test(q)) {
+    const today = new Date();
+    const from = q.endsWith("today") ? new Date(today.getFullYear(),today.getMonth(),today.getDate()) : mondayOf(today);
+    const count = SESS.filter(s => s.start >= +from && s.start <= +today).length;
+    const period = q.endsWith("today") ? "today" : "this week";
+    return `You have ${count} workout${count === 1 ? "" : "s"} logged ${period} on this device.`;
+  }
+  const forToday = /^(?:what(?:'s| is) (?:today's (?:scheduled )?workout|my (?:scheduled )?workout today)|what workout (?:is scheduled|do i have) today|do i have a workout scheduled today)$/.test(q);
+  const forNext = /^(?:what(?:'s| is) my next scheduled workout|when is my next scheduled workout|next scheduled workout)$/.test(q);
+  if (!forToday && !forNext) return null;
+  if (ACTIVE) return forToday ? `You already have a workout in progress: ${ACTIVE.name}. Open Train to continue.`
+    : "You have a workout in progress. Open Today after you finish to see what’s next on your schedule.";
+  const p = prog();
+  if (!p) return "There isn’t an active program on this device. You can still start a blank workout in Train.";
+  if (S.pause) return "Your program is paused. Open Today when you’re ready to resume.";
+  const next = nextPlanned(p);
+  if (next?.inDays === 0) return `Your next scheduled workout is today: ${next.day.name}.`;
+  if (forToday) return "There isn’t an uncompleted workout scheduled for today in your active program.";
+  if (!next) return "No uncompleted workout is scheduled in the next two weeks of your active program.";
+  const date = next.date.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"});
+  return `Your next scheduled workout is ${next.day.name} on ${date}.`;
+}
+async function askCloudCoach(q) {
+  const initial = CHAT, expected = JSON.stringify(initial);
+  let pending = null, restoreDraft = false;
+  coachBusy = true;
+  const run = async () => {
+    const saved = await RWDB.get("kv","chat"), current = Array.isArray(saved) ? saved : [];
+    if (CHAT !== initial) return;
+    if (JSON.stringify(current) !== expected) {
+      CHAT = current;
+      const alreadyAnswered = current.length === initial.length + 2 &&
+        JSON.stringify(current.slice(0,-2)) === expected &&
+        current.at(-2)?.role === "user" && current.at(-2).content === q && current.at(-1)?.role === "assistant";
+      if (alreadyAnswered) return toast("This question was already answered in another tab.");
+      restoreDraft = true;
+      return toast("Your Coach chat changed in another tab. Review it, then send again.");
+    }
+    pending = [...current,{role:"user",content:q}];
+    CHAT = pending; render();
+    const box = document.createElement("div"); box.className = "msg a"; box.innerHTML = '<span class="spin"></span>';
+    $("#chat")?.appendChild(box);
+    const r = await aiCall({task:"coach",system:coachSystem(q),messages:pending.slice(-12)},"the AI coach");
+    if (CHAT !== pending) return; // This tab started a new chat while the request was in flight.
+    const next = [...pending,{role:"assistant",content:r.text}];
+    const result = await RWDB.compareAndPutCoachChat(expected,next);
+    if (CHAT !== pending) return;
+    CHAT = result.saved ? next : result.current;
+    if (!result.saved) toast("Your newer Coach chat was kept. The earlier reply wasn’t saved.");
+  };
+  try {
+    if (typeof navigator.locks?.request === "function") {
+      await navigator.locks.request("beyondrep-coach-cloud-chat",{mode:"exclusive",ifAvailable:true},async lock=>{
+        if (lock) return run();
+        restoreDraft = true;
+        toast("Coach is answering in another tab. Try again when it finishes.");
+      });
+    } else await run();
+  } catch (error) {
+    if (CHAT === pending) CHAT = initial;
+    toast(error.message);
+  } finally {
+    coachBusy = false; render();
+    if (restoreDraft && route()==="coach" && $("#coachIn")) $("#coachIn").value = q;
+  }
+}
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
+    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q);
+    if(onDevice!==null){
+      coachBusy=true;
+      try {
+        CHAT.push({role:"user",content:q},{role:"assistant",content:onDevice,local:true});
+        await RWDB.put("kv","chat",CHAT);
+      } catch(error) { warnSave(error); }
+      finally {coachBusy=false;render();}
+      return;
+    }
+    if(coachTextSetLead.test(q.trim())){reviewCoachSet(q);return;}
     const oneTime=RWGuided.parseTodayMove?.(q);
     if(oneTime){
       const now=new Date();
@@ -4578,12 +4886,20 @@ async function ask(q) {
     if(move){reviewCoachPlanMove(move);return;}
     const draft=RWGuided.parseNewPlanIntent?.(q);
     if(draft){reviewCoachBuilder(draft);return;}
+    const command=RWGuided.parse(q);
+    if(coachTextRest.has(command.type) && /\brest\b/i.test(q)){reviewCoachRest(command,q);return;}
+    if(ACTIVE && (command.type==="get_current_workout" || command.type==="get_exercise_history")){
+      coachBusy=true;
+      try {
+        const result = await dispatchGuidedAction(command);
+        CHAT.push({role:"user",content:q},{role:"assistant",content:coachLocalRead(command,result),local:true});
+        await RWDB.put("kv","chat",CHAT);
+      } catch(error) { warnSave(error); }
+      finally { coachBusy=false; render(); }
+      return;
+    }
   }
-  coachBusy = true; CHAT.push({role:"user", content:q}); render();
-  const box = document.createElement("div"); box.className = "msg a"; box.innerHTML = `<span class="spin"></span>`; $("#chat").appendChild(box);
-  try { const r = await aiCall({task:"coach", system:coachSystem(CHAT.filter(m => m.role === "user").at(-1)?.content || ""), messages:CHAT.slice(-12)}, "the AI coach"); CHAT.push({role:"assistant", content:r.text}); RWDB.put("kv", "chat", CHAT); }
-  catch (e) { CHAT.pop(); toast(e.message); }
-  coachBusy = false; render();
+  await askCloudCoach(q);
 }
 
 /* ================= CAMERA COACH (on-device; module loaded on demand) ================= */
@@ -5214,6 +5530,41 @@ function missedThisWeek() {
   return W.rows.filter(r => !r.s && isLift(r.d) && ((r.d.dow + 6) % 7) < todayIdx && !dismissed.includes(r.d.dow)).map(r => ({...r, wk:W.wkNum, key}));
 }
 /* ---- notebook ---- */
+// RW-P54.04: per-exercise setup (seat/position, grip, attachment, note) and the smallest weight jump the
+// person's equipment allows. Shown above the exercise during workouts; used to size suggested increases.
+const setupOf = id => (S.exSetup || {})[id] || null;
+function setupLine(id) {
+  const x = setupOf(id); if (!x) return "";
+  return [x.seat && `Seat/position ${x.seat}`, x.grip && `Grip ${x.grip}`, x.attachment && `Attachment ${x.attachment}`, x.note,
+    x.step > 0 && `Jumps of ${x.step} ${x.stepUnit}`].filter(Boolean).join(" · ");
+}
+function exSetupSheet(id) {
+  const x = setupOf(id) || {}, unit = S.settings.units;
+  const dialog = sheet(`<h3>${esc(exOf(id).n)} setup</h3><p class="small mute">Saved on this phone for this exercise and shown above it in workouts.</p>
+    <form class="stack" id="exSetupForm">
+      <label class="f">Seat or position<input name="seat" maxlength="40" value="${esc(x.seat || "")}" placeholder="e.g. seat 4, pin 6, bench at 30°"></label>
+      <label class="f">Grip or handle<input name="grip" maxlength="40" value="${esc(x.grip || "")}" placeholder="e.g. neutral, shoulder width"></label>
+      <label class="f">Attachment<input name="attachment" maxlength="40" value="${esc(x.attachment || "")}" placeholder="e.g. rope, D-handle, straight bar"></label>
+      <label class="f">Note<input name="note" maxlength="80" value="${esc(x.note || "")}" placeholder="e.g. back pad one notch in"></label>
+      <label class="f">Smallest weight jump on this equipment (${unit})<input name="step" type="number" inputmode="decimal" step="any" min="0" max="${unit === "kg" ? 25 : 50}" value="${x.step && x.stepUnit === unit ? esc(x.step) : x.step ? esc(Math.round((x.stepUnit === "kg" ? x.step / KG : x.step * KG) * 4) / 4) : ""}" placeholder="${unit === "kg" ? "2.5" : "5"}"></label>
+      <div class="row"><button class="btn pri">Save setup</button>${setupOf(id) ? '<button class="btn ghost" type="button" id="exSetupClear">Clear</button>' : ""}<button class="btn" type="button" data-act="close">Cancel</button></div></form>`);
+  const form = dialog.querySelector("#exSetupForm");
+  const save = async next => {
+    const all = {...(S.exSetup || {})};
+    if (next) all[id] = next; else delete all[id];
+    S.exSetup = all; await saveState(); closeSheet(); render(); toast(next ? "Setup saved" : "Setup cleared");
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    const f = new FormData(form), text = k => String(f.get(k) || "").replace(/[\u0000-\u001f<>]/g, " ").trim().slice(0, k === "note" ? 80 : 40);
+    const step = Number(f.get("step"));
+    const next = {seat:text("seat"), grip:text("grip"), attachment:text("attachment"), note:text("note"),
+      ...(step > 0 && step <= (unit === "kg" ? 25 : 50) ? {step:Math.round(step * 100) / 100, stepUnit:unit} : {})};
+    void save(Object.values(next).some(Boolean) ? next : null);
+  };
+  dialog.querySelector("#exSetupClear")?.addEventListener("click", () => void save(null));
+}
+const stepFor = (id, unit) => { const x = setupOf(id); if (!(x?.step > 0)) return null; return x.stepUnit === unit ? x.step : Math.round((x.stepUnit === "kg" ? x.step / KG : x.step * KG) * 100) / 100; };
 const notesFor = id => ((S.notes || {})[id] || []);
 function notesSheet(id) {
   const x = exOf(id); const ns = notesFor(id);
@@ -5485,7 +5836,9 @@ document.addEventListener("click", async e => {
     case "busySwap": case "swapEx": if (A) swapForToday(A,A.exercises[ei]); break;
     case "pain": { const e2 = A.exercises[ei]; e2.skipped = "pain"; await saveActive(); closeSheet(); render(); sheet(`<h3>Stopped ${esc(e2.name)}</h3><p>Good call. Don't push through pain. If it doesn't settle, or you notice numbness, tingling, weakness, or pain running down a leg, contact your doctor or physical therapist. Loss of bladder or bowel control or numbness in the groin needs emergency care.</p><p class="small mute">BeyondRep won't suggest a "safe" replacement for an injury. You can continue with the rest of your session if you feel fine.</p><button class="btn pri" data-act="close">OK</button>`); break; }
     case "unskip": delete A.exercises[ei].skipped; await saveActive(); render(); break;
-    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
+    case "exSetup": exSetupSheet(b.dataset.ex); break;
+    case "coachMode": void applyCoachMode(b.dataset.mode); break;
+    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
@@ -5569,6 +5922,7 @@ document.addEventListener("click", async e => {
     case "wipeYes": await RWDB.wipe(); location.hash = "#today"; location.reload(); break;
     case "sharePlan": { const p = PROGS[b.dataset.id]; if (p) shareTextSheet(p.name, planText(p)); break; }
     case "shareDay": shareTextSheet("Daily workout recap", "", ymd()); break;
+    case "shareRecord": { const r = RWRecords.milestones(SESS).recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
     case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); go("history"); toast("Session deleted", async () => { SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
     case "reloadBuild": {
@@ -5633,7 +5987,7 @@ document.addEventListener("input", e => {
     return;
   }
   if(workoutPhaseWrite&&t.dataset.in)return;
-  if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; if (t.dataset.in === "hr") t.value = t.value.replace(/\D/g, "").slice(0, 3); z[t.dataset.in] = t.value; delete z.excludeFromWorkout; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
+  if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; if (t.dataset.in === "hr") { t.value = t.value.replace(/\D/g, "").slice(0, 3); delete z.hrSource; } z[t.dataset.in] = t.value; delete z.excludeFromWorkout; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; return; }
 });
 document.addEventListener("change", async e => {
@@ -5713,7 +6067,7 @@ const guide = RWGuidedSession.install({
       || prevSetsFor(e.exId)?.sets.filter(z => z.t === "n")[e.sets.slice(0,si).filter(z => z.t === "n").length];
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
-  dispatchAction:dispatchGuidedAction, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
+  dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
   savePromptAnswer:saveGuidedPromptAnswer,
 });
 
@@ -5751,5 +6105,5 @@ const premiumBridge=RWPremium.install({
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
-window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd};
+window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor};
 }
