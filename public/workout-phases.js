@@ -190,8 +190,11 @@
       return [labels[p]+': '+goal+outcome];
     });
   }
-  function warmupNote(text){
-    return typeof text==="string"&&text.trim()? `<details class="stack" aria-label="Plan warm-up note"><summary>Plan warm-up note</summary><p class="small">${esc(text)}</p><p class="small mute">This note is for reference. It does not set a timer or record activity.</p></details>` : '';
+  function warmupNote(text,collapsed=true){
+    if(typeof text!=="string"||!text.trim())return "";
+    const body=`<p class="small">${esc(text)}</p><p class="small mute">This note is for reference. It does not set a timer or record activity.</p>`;
+    return collapsed?`<details class="stack" aria-label="Plan warm-up note"><summary>Plan warm-up note</summary>${body}</details>`
+      :`<section class="stack" aria-label="Plan warm-up note"><b>Plan warm-up note</b>${body}</section>`;
   }
   function renderPlannedDay(day,limits=[],category='general'){
     if(!Array.isArray(day?.items))return '';
@@ -200,7 +203,7 @@
     const state={exercises};
     return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
       <p class="small mute">For ${esc(day.name||'your next workout')}. These are optional suggestions, not logged activity or part of the workout estimate.</p>
-      ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${phase==="warmup"&&!info.warning?warmupNote(day.items.find(item=>item?.kind==="warmup")?.note):""}${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
+      ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${phase==="warmup"&&!info.warning?warmupNote(day.items.find(item=>item?.kind==="warmup")?.note,false):""}${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
       <p class="small mute">In Train you can use the timers, log what you actually did, or skip either phase.</p></details>`;
   }
   function render(workout,category,limits=[]){
