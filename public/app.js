@@ -3242,7 +3242,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
-  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc)">Delete all data</button></div></div></div>`; };
+  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => {
   for(const [key,units] of [["profileHeightUnit",["","in","cm"]],["profileWeightUnit",["","lb","kg"]]]){
     $("#"+key).onchange=async event=>{
@@ -3289,7 +3289,7 @@ VIEWS.settings.after = () => {
       const preview=await backupRestorePreview(backup);
       if(route()!=="settings")return;
       const dialog = sheet(`<h3>Restore backup</h3><p>Review what this file can add on this device. Local records with the same key stay as they are.</p>
-        <ul class="small" aria-label="Backup restore counts">${preview.map(([label,stats])=>`<li><b>${label}:</b> ${stats.added} to add · ${stats.kept} already here</li>`).join("")}</ul>
+        <ul class="small" aria-label="Backup restore counts">${preview.map(([label,stats])=>`<li><b>${label}:</b> ${stats.added} to add · ${stats.kept} already here${stats.full?` · ${stats.full} won’t fit`:""}</li>`).join("")}</ul>
         <p class="small mute">Body measurements merge by date and field; conflicting local measurements and fitness test records stay. Changes in another tab can stop the restore, so no partial import is saved.</p>
         <p class="small mute">${integrity==="checked"?"Backup checksum matches. This checks for file damage, not who created it.":"Older backup without a checksum. Restore only from a file you trust."}</p>
         <label class="switch"><input type="checkbox" id="restorePreferences"> Restore preferences and choose the backup’s active plan</label>
@@ -3299,7 +3299,7 @@ VIEWS.settings.after = () => {
         confirm.disabled = true;
         try {
           const bodyResult = await restoreBackup(backup, dialog.querySelector("#restorePreferences").checked);
-          closeSheet(); render(); toast("Backup restored." + (bodyResult.conflicts ? " Kept "+bodyResult.conflicts+" conflicting measurement fields from this device." : "") + (bodyResult.fitnessConflicts ? " Kept "+bodyResult.fitnessConflicts+" conflicting fitness test records from this device." : ""));
+          closeSheet(); render(); toast("Backup restored." + (bodyResult.conflicts ? " Kept "+bodyResult.conflicts+" conflicting measurement fields from this device." : "") + (bodyResult.fitnessConflicts ? " Kept "+bodyResult.fitnessConflicts+" conflicting fitness test records from this device." : "") + (bodyResult.gymFull ? " The local gym preset list is full; some presets didn’t fit." : ""));
         } catch (error) { if(error?.message==="Fitness tests changed during backup restore")toast("Fitness tests changed in another tab. Nothing from the backup was saved. Refresh and try again.");else if(error?.message==="Backup records changed during restore")toast("Local records changed. Nothing from the backup was saved. Refresh and try again.");else warnSave(error); if (confirm.isConnected) confirm.disabled = false; }
       };
     } catch (error) { toast(error.message); }
@@ -3314,14 +3314,24 @@ async function backupRestorePreview(backup){
     return {added,kept};
   };
   const eligibleMeals=Object.entries(backup.meals||{}).filter(([day,value])=>/^\d{4}-\d{2}-\d{2}$/.test(day)&&Array.isArray(value)).map(([day])=>day);
-  return [["Plans",compare(backup.programs.map(p=>p.id),[...current[0],...Object.keys(PROGS)])],
+  const rows=[["Plans",compare(backup.programs.map(p=>p.id),[...current[0],...Object.keys(PROGS)])],
     ["Workouts",compare(backup.sessions.map(s=>s.id),current[1])],
     ["Meal log days",compare(eligibleMeals,current[2])]];
+  if(Object.hasOwn(backup,"gymProfiles")){
+    const merged=RWNamedGyms.mergeBackup(await RWDB.get("kv","gymProfiles"),backup.gymProfiles,Object.keys(RW.EQUIP));
+    rows.push(["Gym presets",merged]);
+  }
+  return rows;
 }
 async function restoreBackup(d, preferences) {
   const persisted=await RWDB.get("kv","state");
   const local={...S,...persisted,settings:{...S.settings,...persisted?.settings},profile:{...S.profile,...persisted?.profile}};
   const fitnessMerge=Object.hasOwn(d,"fitnessTests")?await RWFitnessTests.prepareBackupMerge(await RWDB.get("kv","fitnessTests"),d.fitnessTests):null;
+  let gymMerge=null;
+  if(Object.hasOwn(d,"gymProfiles")){
+    const localGyms=(await RWDB.get("kv","gymProfiles"))??null;
+    gymMerge={...RWNamedGyms.mergeBackup(localGyms,d.gymProfiles,Object.keys(RW.EQUIP)),expected:JSON.stringify(localGyms)};
+  }
   const programs = new Map(d.programs.filter(p => !Object.hasOwn(PROGS, p.id)).map(p => [p.id,p]));
   const existingSessions = new Set(SESS.map(session => session.id));
   const sessions = new Map(d.sessions.filter(s => !existingSessions.has(s.id)).map(s => {
@@ -3346,7 +3356,7 @@ async function restoreBackup(d, preferences) {
     next.startDate = local.startDate;
     next.pause = local.pause;
   }
-  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next]]}, body=>RWBody.mergeBackup(body??local.body,d.state?.body),fitnessMerge,{expected:JSON.stringify(persisted)});
+  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next]]}, body=>RWBody.mergeBackup(body??local.body,d.state?.body),fitnessMerge,{expected:JSON.stringify(persisted)},gymMerge);
   next.body = bodyResult.records;
   Object.assign(S,next);
   for (const [id,program] of programs) PROGS[id] = program;
@@ -3355,7 +3365,7 @@ async function restoreBackup(d, preferences) {
   SESS.sort((a,b) => b.start - a.start);
   for (const [date,items] of meals) FOOD[date] = items;
   planWeek = null;
-  return {...bodyResult,fitnessConflicts:fitnessMerge?.conflicts||0};
+  return {...bodyResult,fitnessConflicts:fitnessMerge?.conflicts||0,gymFull:gymMerge?.full||0};
 }
 VIEWS.about = () => `<div class="stack"><h1>What's in this release</h1>
   <section class="card list" aria-label="Latest release notes"><h2>${esc(RELEASE_NOTES.title)}</h2>${RELEASE_NOTES.items.map(([label,href,body])=>`<div class="li stack"><a href="${esc(href)}"><b>${esc(label)}</b></a><span class="small mute">${esc(body)}</span></div>`).join("")}</section>
@@ -5145,7 +5155,9 @@ document.addEventListener("click", async e => {
       try {
         const raw=await RWDB.get("kv","fitnessTests");
         if(raw!=null)backup.fitnessTests=(await RWFitnessTests.prepareBackupMerge(undefined,raw)).next;
-      } catch(error) { toast("Could not include fitness test history. No backup was created; review storage and try again."); break; }
+        const gyms=await RWDB.get("kv","gymProfiles");
+        if(gyms!=null)backup.gymProfiles=RWNamedGyms.normalize(gyms,Object.keys(RW.EQUIP));
+      } catch(error) { toast("Could not include saved tests or gym presets. No backup was created; review storage and try again."); break; }
       let verified;
       try{
         verified=window.crypto?.subtle?.digest?await RWBackupIntegrity.add(backup):backup;

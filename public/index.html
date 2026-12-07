@@ -476,6 +476,12 @@ header.top{gap:6px;padding-inline:8px}header.top .chip{min-width:0;flex-shrink:1
 }
 #weekChip,.pv,.typ,.fp-link,.nm{position:relative}
 #weekChip::after,.pv::after,.typ::after,.fp-link::after,.nm::after{content:"";position:absolute;left:50%;top:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}
+/* Separate text colors from the darker red used for fills and rails. */
+:root{--acc-text:light-dark(#a30e26,#ff6074)}
+.fp-coach-top .fp-kicker,.exc .nm{color:var(--acc-text)}
+.tag.ok{color:light-dark(#075b3c,#2fbf86)}
+.tag.warn{color:light-dark(#783906,#f0954a)}
+.tag.gold{color:light-dark(#704b08,#e2b04a)}
 </style>
 <script src="db.js"></script>
 <script src="data.js"></script>

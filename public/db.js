@@ -214,7 +214,7 @@ window.RWDB = (() => {
       });
     }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
-    putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null) => {
+    putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null,gymMerge=null) => {
       const db = await open();
       return new Promise((resolve, reject) => {
         const tx = db.transaction(Object.keys(changes), "readwrite");
@@ -223,6 +223,7 @@ window.RWDB = (() => {
         tx.onerror = tx.onabort = () => reject(conflict||tx.error);
         const writeAll=()=>{
           if(fitnessMerge)tx.objectStore("kv").put(fitnessMerge.next,"fitnessTests");
+          if(gymMerge)tx.objectStore("kv").put(gymMerge.next,"gymProfiles");
           for (const [store, entries] of Object.entries(changes)) {
             for (const [key, value] of entries) {
               const target=tx.objectStore(store);
@@ -244,16 +245,20 @@ window.RWDB = (() => {
             }catch(error){tx.abort();reject(error);}};
           } else writeAll();
         };
-        try {
-          if(fitnessMerge){
-            const read=tx.objectStore("kv").get("fitnessTests");
-            read.onerror=()=>reject(read.error);
-            read.onsuccess=()=>{try{
-              if(JSON.stringify(read.result)!==fitnessMerge.expected)throw Error("Fitness tests changed during backup restore");
-              mergeAndWrite();
-            }catch(error){tx.abort();reject(error);}};
-          }else mergeAndWrite();
-        } catch (error) { tx.abort(); reject(error); }
+        const check=(key,guard,message,onMatch)=>{
+          if(!guard)return onMatch();
+          const read=tx.objectStore("kv").get(key);
+          read.onerror=()=>reject(read.error);
+          read.onsuccess=()=>{try{
+            const value=key==="gymProfiles"?read.result??null:read.result;
+            if(JSON.stringify(value)!==guard.expected)throw Error(message);
+            onMatch();
+          }catch(error){tx.abort();reject(error);}};
+        };
+        try{
+          check("fitnessTests",fitnessMerge,"Fitness tests changed during backup restore",()=>
+            check("gymProfiles",gymMerge,"Backup records changed during restore",mergeAndWrite));
+        }catch(error){tx.abort();reject(error);}
       });
     },
     del: (store, key) => tx(store, "readwrite", s => { s.delete(key); }),
