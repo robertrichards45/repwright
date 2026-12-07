@@ -122,3 +122,30 @@ test('legacy warm-up notes appear inside preparations as escaped reference, not 
   }
   assert.doesNotMatch(P.render({...workout(),warmupNote:note,readiness:{level:'urgent'}},'upper'),/Plan warm-up note/);
 });
+
+test('Guided Coach orders optional planned phases, preserves note privacy, and never logs them',()=>{
+  const w=workout(), next={e:w.exercises[0]};
+  assert.equal(P.nextGuidedCue(w,next),null);
+  w.warmupNote='Private movements <custom note>';
+  const note=P.nextGuidedCue(w,next);
+  assert.equal(note.phase,'warmup');
+  assert.equal(note.showNote,true);
+  assert.doesNotMatch(note.message,/Private|custom note/);
+  assert.match(P.render(w,'general',[],true),/Private movements &lt;custom note&gt;/);
+  w.phaseTargets={version:1,warmup:7,cooldown:4};
+  assert.match(P.nextGuidedCue(w,next).message,/optional target is 7 minutes/);
+  w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'start',minutes:7},1000);
+  assert.match(P.nextGuidedCue(w,next,2000).message,/timer is running/);
+  assert.match(P.nextGuidedCue(w,next,421000).message,/only what you actually did/);
+  assert.equal(w.prePost,undefined);
+  delete w.phaseTimer;
+  w.prePost=P.change(w,{phase:'warmup',action:'skipped',category:'general'},2000);
+  assert.equal(P.nextGuidedCue(w,next),null);
+  w.exercises[0].sets[0].done=true;
+  assert.match(P.nextGuidedCue(w,null).message,/cool-down.*4 minutes/);
+  assert.deepEqual(Object.keys(P.records(w)),['warmup']);
+  w.readiness={level:'urgent'};
+  assert.match(P.nextGuidedCue(w,null).message,/Stop exercising/);
+  w.interval={};
+  assert.equal(P.nextGuidedCue(w,null),null);
+});

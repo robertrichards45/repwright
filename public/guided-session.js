@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer} = api;
+    const {state, currentSet, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
@@ -383,6 +383,8 @@ window.RWGuidedSession = (() => {
       if (e.kind === "cardio") return `Next up, ${e.name}.${e.target?.reps ? " Target: " + e.target.reps + "." : ""}`;
       return `Next up, ${e.name}, set ${setNumber(e, si)}.${z.r || e.target?.reps ? " Aim for " + (z.r || e.target.reps) + " reps." : ""}${z.w !== "" ? " Load " + z.w + " " + (z.u === "kg" ? "kilograms" : "pounds") + "." : ""}`;
     }
+    const phaseCue = next => window.RWWorkoutPhases?.nextGuidedCue(state().ACTIVE,next);
+    const describeStep = next => phaseCue(next)?.message || describe(next);
     function nextCue(rest = false) {
       if (!enabled() || session.quiet) return;
       if (session.conversation) {
@@ -398,6 +400,8 @@ window.RWGuidedSession = (() => {
       if (rest && prompted?.type === "effort") clearPrompt();
       if (currentPrompt()) return;
       const n = currentSet();
+      const phase = phaseCue(n);
+      if (phase) return say(phase.message);
       if (n?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
       const opening = rest && n && RWGuided.personalities.encourageAtRest(coachPrefs().frequency, session.rests++) ? RWGuided.exerciseEncouragement(session.style,session.line++,n.e,coachPrefs().adult) + " " : "";
       return say(opening + describe(n));
@@ -466,13 +470,21 @@ window.RWGuidedSession = (() => {
         <p class="small mute">${canListen() ? "After a hard interval or a completed cardio set, the coach asks for your BPM and briefly listens for your answer. Say skip if you don’t have a reading." : "Voice heart-rate entry is available in the iPhone app with on-device dictation."}</p>
         <p class="small mute">${audioReady() ? "Music can keep playing during spoken cues in the updated iPhone app." : "You can use text now. Cloud cues need an OpenAI connection and your permission in AI settings."}</p>
         <div class="row"><button class="btn pri" id="guideStart">Start guided workout</button><button class="btn" data-act="close">Cancel</button></div>`);
-      settings.querySelector("#guideStart").onclick = () => {
+      const startButton = settings.querySelector("#guideStart");
+      startButton.onclick = async () => {
         const A = state().ACTIVE;
         if (!A) { closeSheet(); return; }
         const options = {spoken:settings.querySelector("#guideSpoken").checked, cardio:settings.querySelector("#guideCardio").checked,
           askEffort:settings.querySelector("#guideEffort")?.checked ?? false,
           askHeartRate:canListen() && settings.querySelector("#guideHeartRate").checked,
           followUp:canListen() && !!settings.querySelector("#guideConfirmationMic")?.checked};
+        startButton.disabled = true;
+        if (Object.hasOwn(A,"guidanceOff") && !await enableGuidanceForWorkout(A)) {
+          startButton.disabled = false;
+          if (settings.isConnected) toast("Couldn’t resume guidance. Reopen the workout and try again.");
+          return;
+        }
+        if (settings.isConnected === false || state().ACTIVE !== A) return;
         if (canListen()) {
           S.settings.guideHeartRate = options.askHeartRate;
           S.settings.guideConfirmationMic = options.followUp;
@@ -480,7 +492,6 @@ window.RWGuidedSession = (() => {
         S.settings.guideEffort = options.askEffort;
         S.settings.guideSpoken = options.spoken;
         S.settings.guideCardio = options.cardio;
-        delete A.guidanceOff;
         void saveState();
         closeSheet();
         beginGuidance(A, options);
@@ -594,7 +605,11 @@ window.RWGuidedSession = (() => {
         const failure = result.reason === "storage" ? "I couldn’t save that. Try the command again."
           : "The workout or timer changed, or that action is unavailable.";
         if (!result.ok) return say(result.message || failure,true);
-        if (["workout_phase","workout_equipment"].includes(old.command.type)) return say(result.message,true);
+        if (old.command.type === "workout_phase") {
+          const advanced = old.command.phase === "warmup" && ["performed","skipped"].includes(old.command.mode) && !session.quiet;
+          return say(advanced ? result.message + " " + describeStep(currentSet()) : result.message,true);
+        }
+        if (old.command.type === "workout_equipment") return say(result.message,true);
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
         if (old.command.type === "defer_exercise") return say(`Moved ${result.exercise} to the end.${result.next ? ` Next up: ${result.next}.` : ""}`,true);
         if (old.command.type === "undo_last_set") return say(`Unmarked your last set of ${result.exercise}.`,true);
@@ -658,7 +673,7 @@ window.RWGuidedSession = (() => {
       }
       if (!enabled() || currentPrompt()) return;
       const rest = state().restEnd;
-      const text = rest ? `Got it. Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : "Logged. " + describe(currentSet());
+      const text = rest ? `Got it. Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : "Logged. " + describeStep(currentSet());
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
       return say(text);
     }
@@ -690,7 +705,7 @@ window.RWGuidedSession = (() => {
       if (currentPrompt()) return answerPrompt(text);
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
-      if (command.type === "next") return reply(state().restEnd ? "You’re still resting. " + describe(n) : describe(n),true);
+      if (command.type === "next") return reply(state().restEnd ? "You’re still resting. " + describeStep(n) : describeStep(n),true);
       if(command.type==="workout_equipment_location")return reply("I won’t assume what this gym has. Say, for this workout I have dumbbells and a bench, or choose the equipment in Adjust today.");
       if(command.type==="workout_equipment_unrecognized")return reply("I didn’t recognize every item. Name the available items again or choose them in Adjust today.");
       if(command.type==="workout_equipment"){
@@ -894,7 +909,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
   }
   return {install};
 })();

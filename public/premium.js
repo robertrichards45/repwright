@@ -946,11 +946,48 @@ window.RWPremium = (() => {
       }).catch(err => { barcodeReader = null; throw err; });
       return barcodeReader;
     }
+    async function readBarcodePhoto(ZX,file,accepts,stillCurrent) {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      try {
+        await new Promise((resolve,reject) => {
+          img.onload=resolve;img.onerror=reject;img.src=url;
+        });
+        if(!stillCurrent())return null;
+        const width=img.naturalWidth,height=img.naturalHeight;
+        if(!width||!height||width*height>64000000)throw Error("Image dimensions unavailable");
+        const reader=new ZX.BrowserMultiFormatReader();
+        const canvas=document.createElement("canvas"), ctx=canvas.getContext("2d");
+        if(!ctx)throw Error("Image reader unavailable");
+        try {
+          // Preserve detail near the center and handle labels turned sideways.
+          // Each bounded attempt is local and avoids lossy JPEG re-encoding.
+          const regions=Math.max(width,height)>1800?[1,.50]:[1];
+          const passes=[false,true].flatMap(rotated=>regions.map(region=>({region,rotated})));
+          for(const {region,rotated} of passes){
+            if(!stillCurrent())return null;
+            const w=Math.floor(width*region),h=Math.floor(height*region);
+            if(w<1||h<1)continue;
+            const scale=Math.min(1,1800/Math.max(w,h));
+            const dw=Math.max(1,Math.round(w*scale)),dh=Math.max(1,Math.round(h*scale));
+            canvas.width=rotated?dh:dw;canvas.height=rotated?dw:dh;
+            ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+            if(rotated){ctx.translate(dh,0);ctx.rotate(Math.PI/2);}
+            ctx.drawImage(img,Math.floor((width-w)/2),Math.floor((height-h)/2),w,h,0,0,dw,dh);
+            let code;
+            try { code=reader.decodeFromCanvas(canvas).getText(); }catch{}
+            if(accepts.test(code||""))return code;
+            await new Promise(resolve=>setTimeout(resolve,0));
+          }
+          throw Error("No product barcode found");
+        } finally { canvas.width=canvas.height=1; }
+      } finally { URL.revokeObjectURL(url); }
+    }
     function barcodeDialog() {
       const {fuelDate:day}=state(), openedToday=day===ymd();
       const sizeLimit=25*1024*1024;
       const accepted=/^(?:\d{8}|\d{12,14})$/;
-      const dialog = sheet(`<h3>Scan a food barcode</h3><p class="small mute">Photograph a clear, complete barcode or type the number. Only the barcode number is sent to Open Food Facts for lookup. Check the result against the label. Your entry will be saved to ${esc(day)} only after you review it.</p>
+      const dialog = sheet(`<h3>Scan a food barcode</h3><p class="small mute">Center the entire barcode in the photo, avoid glare, or type the number. Only the barcode number is sent to Open Food Facts for lookup. Check the result against the label. Your entry will be saved to ${esc(day)} only after you review it.</p>
         <div class="row"><label class="btn">Take barcode photo<input id="rwBarcodeCamera" type="file" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label></div>
         <label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" maxlength="20"></label><div class="row"><button class="btn pri" id="rwBarcodeLookup">Look up product</button><button class="btn" data-act="manualFood">Manual entry</button><button class="btn ghost" data-act="close">Cancel</button></div><div id="rwBarcodeResult" aria-live="polite"></div>`);
       const input = $("#rwBarcodeCode", dialog);
@@ -977,27 +1014,18 @@ window.RWPremium = (() => {
           panel.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
           return;
         }
-        let objectURL;
         try {
           reading=true;lookup.disabled=true;
           panel.textContent = "Reading barcode on this device…";
           const ZX = await loadBarcodeReader();
           if(stamp!==version||!currentDay())return;
-          const blob = await shrink(file,1500);
-          if(stamp!==version||!currentDay())return;
-          if(!blob)throw Error("Photo unavailable");
-          objectURL = URL.createObjectURL(blob);
-          const decoder = new ZX.BrowserMultiFormatReader();
-          const result = await decoder.decodeFromImageUrl(objectURL);
-          if(stamp!==version||!currentDay())return;
-          const code = result.getText();
-          if (!accepted.test(code)) throw new Error("Invalid code");
+          const code=await readBarcodePhoto(ZX,file,accepted,()=>stamp===version&&currentDay());
+          if(stamp!==version||!currentDay()||!code)return;
           input.value = code;
           panel.textContent = "Barcode found. Tap Look up product.";
         } catch {
           if(stamp===version&&refresh())panel.textContent = "Couldn’t read the barcode. Flatten the label, avoid glare, and try another photo, or type the number.";
         } finally {
-          if (objectURL) URL.revokeObjectURL(objectURL);
           if(stamp===version){reading=false;lookup.disabled=false;}
         }
       };

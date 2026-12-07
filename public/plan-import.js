@@ -204,6 +204,38 @@
     return [headings,...rows].map(row=>row.map(safe).join(separator)).join('\n')+'\n';
   }
   const example=template('tsv',true);
-  const api={header,parse,identity,template,example,textExample,maxBytes};
+  // Export only the supported imported plan shape. Never consult records or carry loads/notes.
+  function privateShareCsv(program,resolve){
+    if(typeof resolve!=="function"||program?.source!=="Imported from pasted plan"||!Array.isArray(program.blocks)||!program.blocks.length)return null;
+    const readable=(value,max)=>typeof value==="string"&&value.length>0&&value.length<=max&&
+      !/^[=+@-]/.test(value.normalize("NFKC").trim())&&!/[\u0000-\u001f]/.test(value);
+    const keysOnly=(obj,keys)=>!!obj&&typeof obj==="object"&&!Array.isArray(obj)&&Object.keys(obj).every(k=>keys.includes(k));
+    const q=value=>'"'+String(value??"").replaceAll('"','""')+'"';
+    const rows=[[...header,...phaseHeader].join(",")];
+    for(const b of program.blocks){
+      if(!keysOnly(b,["name","weeks","days"])||!Array.isArray(b.weeks)||!b.weeks.length||!Array.isArray(b.days)||!b.days.length)return null;
+      if(!b.weeks.every((w,i)=>Number.isInteger(w)&&w===b.weeks[0]+i))return null;
+      const range=b.weeks[0]===b.weeks.at(-1)?b.weeks[0]:b.weeks[0]+"-"+b.weeks.at(-1);
+      const seenDays=new Set();
+      for(const d of b.days){
+        if(!keysOnly(d,["dow","name","items","phaseTargets"])||!days[d.dow]||!Number.isInteger(d.dow)||!readable(d.name,80)||!Array.isArray(d.items)||!d.items.length)return null;
+        if(seenDays.has(d.dow))return null;seenDays.add(d.dow);
+        const phase=d.phaseTargets;
+        if(phase&&(!keysOnly(phase,["version","warmup","cooldown"])||phase.version!==1))return null;
+        for(const item of d.items){
+          if(rows.length>maxRows||!keysOnly(item,["ex","exId","kind","sets","reps","rest","load","note","uid"])||
+            !readable(item.ex,120)||!readable(item.reps,80)||!Number.isInteger(item.sets)||!Number.isInteger(item.rest))return null;
+          const resolved=resolve(item.ex);
+          if(!resolved||resolved.id!==item.exId||resolved.kind!==item.kind)return null;
+          const weekday=days[d.dow].charAt(0).toUpperCase()+days[d.dow].slice(1);
+          rows.push([range,weekday,d.name,item.ex,item.sets,item.reps,item.rest,"","",phase?.warmup??"",phase?.cooldown??""].map(q).join(","));
+        }
+      }
+    }
+    const csv=rows.join("\n")+"\n";
+    try{if(parse(csv,resolve).weeksTotal!==program.weeksTotal)return null;}catch{return null;}
+    return csv;
+  }
+  const api={header,parse,identity,template,example,textExample,privateShareCsv,maxBytes};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWPlanImport=api;
 })(typeof window==='undefined'?globalThis:window);

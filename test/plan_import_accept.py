@@ -357,6 +357,19 @@ async def main():
 
 
         assert await inactive()==before
+        await q.get_by_role("link",name="Back to saved plans").click()
+        await q.get_by_role("button",name="Share Offline PDF prescription").click()
+        dialog=q.locator("#sheet")
+        await expect(dialog).to_contain_text("not weights, notes or workout history")
+        async with q.expect_download() as shared:
+            await dialog.get_by_role("button",name="Download importable plan CSV").click()
+        file=await shared.value
+        copy=(await file.path()).read_text()
+        assert file.suggested_filename=="beyondrep-shared-plan.csv"
+        assert "PDF Strength" in copy and "Thursday" in copy and "Incline treadmill walk" in copy
+        assert "90 lb" not in copy and "literal PDF note" not in copy
+        assert await q.evaluate("()=>RWDB.all('programs')")==saved_after_text
+        assert await inactive()==before
         assert not any("/api/ai" in r for r in requests)
         assert not errors,errors
         await b.close()

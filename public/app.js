@@ -1423,10 +1423,23 @@ async function saveWorkoutPhase(phase,action,mode,minutes,target){
     return {ok:true,message};
   }catch(error){warnSave(error);return {ok:false,reason:"storage",message:"I couldn’t save that phase. Try again."};}finally{workoutPhaseWrite=false;}
 }
+async function enableGuidanceForWorkout(workout){
+  if(ACTIVE!==workout||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)return false;
+  if(!Object.hasOwn(workout,"guidanceOff"))return true;
+  const expected=JSON.stringify(workout),next=JSON.parse(expected);
+  delete next.guidanceOff;
+  workoutPhaseWrite=true;
+  try{
+    if(!await RWDB.compareAndPutActive(expected,next)||ACTIVE!==workout||JSON.stringify(workout)!==expected)return false;
+    delete workout.guidanceOff;
+    return true;
+  }catch(error){warnSave(error);return false;}finally{workoutPhaseWrite=false;}
+}
 async function changeWorkoutPhase(phase,action,mode){
   const minutes=$(action==="timer"?"#phaseTarget_"+phase:"#phaseMinutes_"+phase)?.value;
   const result=await saveWorkoutPhase(phase,action,mode,minutes);
   toast(result.message);
+  if(result.ok&&phase==="warmup"&&["performed","skipped","undo"].includes(action)&&guide.enabled())void guide.nextCue();
 }
 VIEWS.train = () => {
   const A = ACTIVE;
@@ -1448,7 +1461,7 @@ VIEWS.train = () => {
   ${A.equipmentToday?.version===1 ? `<p class="small mute">Equipment confirmed for this workout: ${esc(confirmedEquipment(A.equipmentToday.available).map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only")}.</p>` : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
   ${guide.controls()}
-  ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[]) : ""}
+  ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote()) : ""}
   <details class="card"><summary>Workout audio</summary><div class="row">
     ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
     <button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div></details>
@@ -3340,10 +3353,11 @@ function sessionText(s) {
   }).filter(Boolean);
   return [headings.join("\n"), ...exercises, ...(window.RWWorkoutPhases?.historySummary(s)||[])].join("\n\n");
 }
-function shareTextSheet(title, text, date = null) {
+function shareTextSheet(title, text, date = null, shareCsv = null) {
   const dialog = sheet(`<h3>${esc(title)}</h3>
     ${date ? `<label class="f">Workout date<input type="date" id="shareDayDate" value="${esc(date)}" max="${ymd()}"></label>` : ""}
     <label class="f">Preview<textarea id="shareText" rows="10">${esc(text)}</textarea></label>
+    ${shareCsv?'<div class="row wrap"><button type="button" class="btn sm" id="sharePlanCsv">Download importable plan CSV</button><span class="small mute">Shares the schedule and exercise targets, not weights, notes or workout history.</span></div>':""}
     <div class="row"><button class="btn pri" id="shareNow">Share</button><button class="btn" data-act="copy" data-from="shareText">Copy text</button><button class="btn" id="shareFile">Share text file</button><button class="btn ghost" data-act="close">Close</button></div>`);
   const preview = dialog.querySelector("#shareText");
   const day = dialog.querySelector("#shareDayDate");
@@ -3358,6 +3372,8 @@ function shareTextSheet(title, text, date = null) {
   if (day) { day.onchange = refresh; refresh(); }
   preview.oninput = () => { share.disabled = file.disabled = !preview.value.trim(); };
   file.onclick = () => { if (preview.value.trim()) download(filename(), preview.value); };
+  const csv = dialog.querySelector("#sharePlanCsv");
+  if(csv)csv.onclick=()=>download("beyondrep-shared-plan.csv",shareCsv,"text/csv;charset=utf-8");
   share.onclick = async () => {
     const message = preview.value.trim();
     if (!message) return;
@@ -4799,6 +4815,7 @@ function renderFoodDraft(){
     if(draft.url)body+=`<img src="${esc(draft.url)}" alt="Selected meal photo preview" style="display:block;max-height:220px;max-width:100%;object-fit:contain;border-radius:10px">
       <p class="small mute">${draft.attempted?"Retrying sends the photo again to":"No photo has been sent. Continue to send this photo to"} ${providerLabel()} for an estimate.</p>`;
     if(draft.error)body+=`<p role="status">${esc(draft.error)}</p>`;
+    if(draft.source==="photo")body+='<p class="small mute">For a clearer estimate, include the whole plate in good light. You can retake it before sending.</p><button type="button" class="btn" data-act="retakeFoodPhoto">Retake meal photo</button>';
     if(draft.photo||draft.text)body+=`<button type="button" class="btn pri" data-act="estimateFoodDraft">${draft.photo?"Estimate this photo":"Retry estimate"}</button>`;
     if(draft.stage==="error")body+='<button type="button" class="btn" data-act="manualFood">Enter it manually</button>';
   }
@@ -4818,7 +4835,7 @@ function renderFoodDraft(){
 async function prepareFoodPhoto(file){
   if(foodDraft?.saving)return;
   clearFoodDraft();
-  const day=fuelDate, draft={day,today:fuelFollowsToday,stage:"preparing"};
+  const day=fuelDate, draft={day,today:fuelFollowsToday,stage:"preparing",source:"photo"};
   foodDraft=draft;renderFoodDraft();
   try{
     if(!file.size||file.size>25*1024*1024)throw Error("Choose a nonempty meal photo up to 25 MB.");
@@ -6530,7 +6547,11 @@ document.addEventListener("click", async e => {
     }
     case "wipe": sheet(`<h3>Delete all BeyondRep data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
     case "wipeYes": await RWDB.wipe(); location.hash = "#today"; location.reload(); break;
-    case "sharePlan": { const p = PROGS[b.dataset.id]; if (p) shareTextSheet(p.name, planText(p)); break; }
+    case "sharePlan": {
+      const p=PROGS[b.dataset.id];
+      if(p)shareTextSheet(p.name,planText(p),null,window.RWPlanImport?.privateShareCsv?.(p,pastedPlanExercise)??null);
+      break;
+    }
     case "shareDay": shareTextSheet("Daily workout recap", "", ymd()); break;
     case "shareRecord": { const r = RWRecords.milestones(SESS).recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
@@ -6561,6 +6582,7 @@ document.addEventListener("click", async e => {
       if (!f.cal && macroCalories(f)) { f.cal = macroCalories(f); f.calFromMacros = true; }
       if (f.cal > 5000 && !confirm(`Save ${f.cal.toLocaleString()} calories for one entry?`)) break;
       (FOOD[fuelDate] = FOOD[fuelDate] || []).push(f); await saveFood(fuelDate); closeSheet(); render(); toast(f.calFromMacros ? `Saved — ${f.cal} calories worked out from the macros` : "Saved"); break; }
+    case "retakeFoodPhoto": if(currentFoodDraft(foodDraft)&&!foodDraft.saving)$("#mealPhotoCamera")?.click(); break;
     case "estimateFoodDraft": void estimateFoodDraft(foodDraft); break;
     case "addPending": void saveFoodDraft(); break;
     case "clearPending": if(!foodDraft?.saving){clearFoodDraft();renderFoodDraft();} break;
@@ -6717,7 +6739,7 @@ const guide = RWGuidedSession.install({
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
   dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
-  savePromptAnswer:saveGuidedPromptAnswer,
+  savePromptAnswer:saveGuidedPromptAnswer, enableGuidanceForWorkout,
 });
 
 const premiumBridge=RWPremium.install({
