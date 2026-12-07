@@ -4291,8 +4291,54 @@ VIEWS.coach = () => {
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form></div>`;
 };
 VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => { e.preventDefault(); const v = $("#coachIn").value.trim(); if (v) ask(v); }; };
+function reviewCoachBuilder(intent){
+  const profile=S.profile, allowedMinutes=Array.from({length:22},(_,i)=>15+i*5), allowedDays=[1,2,3,4,5,6];
+  const initialDays=intent.days??Number(profile.daysPerWeek),initialMinutes=intent.minutes??Number(profile.sessionMin);
+  const activeGoal=Object.hasOwn(RW.FITNESS_GOALS,intent.goal)?intent.goal:profile.goals?.[0];
+  const options=(list,value)=>list.map(v=>`<option value="${v}" ${v===value?"selected":""}>${v}</option>`).join("");
+  const prompt=`<h3>Draft a new workout plan</h3><p class="small mute">Review the goal and time you have. Your current program stays active. Nothing goes to AI or gets saved on this screen.</p>
+    <label class="f">Primary goal<select id="coachDraftGoal"><option value="">Choose a goal</option>${Object.entries(RW.FITNESS_GOALS).map(([id,label])=>`<option value="${esc(id)}" ${id===activeGoal?"selected":""}>${esc(label)}</option>`).join("")}</select></label>
+    <div class="grid2"><label class="f">Sessions per week<select id="coachDraftDays"><option value="">Choose days</option>${options(allowedDays,initialDays)}</select></label>
+    <label class="f">Minutes per session<select id="coachDraftMinutes"><option value="">Choose minutes</option>${options(allowedMinutes,initialMinutes)}</select></label></div>
+    <p class="small mute">The builder supports 1–6 sessions per week and 15–120 minutes in 5-minute steps. You’ll be able to review your equipment and draft before saving.</p>
+    <div class="row"><button type="button" class="btn pri" id="coachDraftNext">Open plan builder</button><button class="btn" data-act="close">Cancel</button></div>`;
+  const dialog=sheet(prompt);
+  $("#coachDraftNext",dialog).onclick=()=>{
+    if(!dialog.isConnected||route()!=="coach")return;
+    const goal=$("#coachDraftGoal",dialog).value,days=Number($("#coachDraftDays",dialog).value),minutes=Number($("#coachDraftMinutes",dialog).value);
+    if(!Object.hasOwn(RW.FITNESS_GOALS,goal)||!allowedDays.includes(days)||!allowedMinutes.includes(minutes))
+      return toast("Choose a goal, number of sessions and session length.");
+    closeSheet();premiumBridge.openCoachBuilder({goal,days,minutes});
+  };
+}
+function reviewCoachPlanMove(move){
+  const p=prog();
+  if(!p)return toast("There isn’t a saved program active. Build or select a program first.");
+  if(move.from===move.to)return toast("Choose a different destination weekday.");
+  const wk=curWeek(p),block=blockFor(p,wk),day=dayFor(p,wk,move.from);
+  if(!day)return toast("There isn’t a workout on that weekday in the current phase.");
+  if(block.days.some(x=>x.dow===move.to))return toast("That weekday already has a workout. Open the Plan editor to review both days.");
+  const expected=JSON.stringify(p);
+  const dialog=sheet(`<h3>Review a saved plan change</h3><p>Move <b>${esc(day.name)}</b> from ${esc(DOWL[move.from])} to ${esc(DOWL[move.to])} in <b>${esc(p.name)}</b>, phase ${esc(block.name)}.</p>
+    <p class="small mute">This prepares an edit for the current program phase only. Active workouts, completed sessions and other phases won’t change. The plan remains unchanged unless you save the edit.</p>
+    <div class="row"><button type="button" class="btn pri" id="openCoachPlanEdit">Review in Plan editor</button><button class="btn" data-act="close">Cancel</button></div>`);
+  $("#openCoachPlanEdit",dialog).onclick=()=>{
+    if(!dialog.isConnected||route()!=="coach"||prog()!==p||JSON.stringify(p)!==expected)
+      return toast("Your saved plan changed. Ask again before opening an edit.");
+    const key=`${wk}:${move.from}`;
+    editBuf={key,programId:p.id,expectedProgram:expected,day:{...JSON.parse(JSON.stringify(day)),dow:move.to}};
+    closeSheet();go("edit/"+key);
+  };
+}
 async function ask(q) {
-  if (coachBusy) return; coachBusy = true; CHAT.push({role:"user", content:q}); render();
+  if (coachBusy) return;
+  if(route()==="coach"){
+    const move=RWGuided.parseSavedPlanMove?.(q);
+    if(move){reviewCoachPlanMove(move);return;}
+    const draft=RWGuided.parseNewPlanIntent?.(q);
+    if(draft){reviewCoachBuilder(draft);return;}
+  }
+  coachBusy = true; CHAT.push({role:"user", content:q}); render();
   const box = document.createElement("div"); box.className = "msg a"; box.innerHTML = `<span class="spin"></span>`; $("#chat").appendChild(box);
   try { const r = await aiCall({task:"coach", system:coachSystem(CHAT.filter(m => m.role === "user").at(-1)?.content || ""), messages:CHAT.slice(-12)}, "the AI coach"); CHAT.push({role:"assistant", content:r.text}); RWDB.put("kv", "chat", CHAT); }
   catch (e) { CHAT.pop(); toast(e.message); }

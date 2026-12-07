@@ -262,3 +262,9 @@ Workout-only changes now explicitly reject later or lasting requests before any 
 The plan-day editor stores an exact saved-program baseline, refuses edits into another occupied weekday, and refuses to overwrite changes saved by another tab. Confirmed changes preserve the previous phase in edit history. Copying a day uses an unused weekday and the same concurrency check. This is the user's visible Plan editor, not a new automatic AI mutation path.
 
 Restoring earlier or original plan phases now shows a confirmation first and uses the same version check. It preserves the previous program in history, leaves active and completed workout records alone, and cannot overwrite a plan version saved while the preview was open.
+
+## Phase 2: explicit Coach chat handoff to the existing plan builder (BR2-06.04 partial)
+
+A recognized typed request to build a new workout plan opens an on-device goal and availability review. Only supported choices populate the existing editable builder after a second explicit acceptance. Missing or unsupported values prompt for a selection; no unrestricted chat text, AI call, plan save, or change to the active program occurs during handoff. Later builder generation and activation retain their existing review controls. This increment is typed Coach only, not unrestricted conversational editing or nutrition-plan work.
+
+An explicit typed saved-plan weekday move can also prefill the protected Plan editor for the current phase. The app refuses occupied weekdays, previews the affected day and phase, and makes no change until the user separately saves the edit. Generic or temporary date requests do not become a permanent edit. This is a limited supported command, not arbitrary plan rewriting.

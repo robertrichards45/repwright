@@ -411,7 +411,7 @@ window.RWPremium = (() => {
       }
     }
 
-    let planDraft = null, builder = null, manualDays = null, builderProfile = null, pendingFitnessSetup=null;
+    let planDraft = null, builder = null, manualDays = null, builderProfile = null, pendingFitnessSetup=null, pendingCoachSetup=null;
     const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6]};
     const splitLabels = {auto:"Let Coach choose", full:"Full body", upperLower:"Upper / lower", ppl:"Push / pull / legs"};
     const recoveryLabels = {unknown:"Not sure", good:"Recovering well", mixed:"Varies week to week", limited:"Limited by sleep, stress or fatigue"};
@@ -432,8 +432,24 @@ window.RWPremium = (() => {
       };
     }
     function openFitnessBuilder(fields){
+      pendingCoachSetup=null;
       pendingFitnessSetup=Object.freeze({...fields,gear:Object.freeze([...fields.gear])});
       go("build");
+    }
+    function openCoachBuilder(fields){
+      if(!fields||!Object.hasOwn(metricLabels,fields.goal)||!Number.isInteger(fields.days)||fields.days<1||fields.days>6||
+        !Number.isInteger(fields.minutes)||fields.minutes<15||fields.minutes>120||fields.minutes%5!==0)return;
+      pendingFitnessSetup=null;
+      pendingCoachSetup={goal:fields.goal,days:fields.days,minutes:fields.minutes};
+      go("build");
+    }
+    function coachSetupBanner(){
+      const p=pendingCoachSetup;
+      if(!p)return "";
+      return `<section class="card stack" aria-label="Coach plan setup"><h2>Use these draft settings?</h2>
+        <p>${esc(metricLabels[p.goal])} · ${p.days} sessions per week · ${p.minutes} minutes per session.</p>
+        <p class="small mute">Only the goal and availability are copied. Your profile and workouts stay unchanged. Applying this clears any unsaved generated draft so you can review a new one.</p>
+        <div class="row wrap">${btn("applyCoachSetup","Use draft settings")}${btn("discardCoachSetup","Keep current draft")}</div></section>`;
     }
     function fitnessSetupBanner(){
       const p=pendingFitnessSetup;
@@ -457,7 +473,7 @@ window.RWPremium = (() => {
       if (planDraft && (planDraft.source === "Manually built") !== manual) planDraft = null;
       const days = cfg.weekdays || plansByDay[Number(cfg.days)];
       return `<div class="stack"><div><h1>${manual ? "Build my own program" : "Build a program with Coach"}</h1><p class="mute">Review every session before adding it. Your other programs stay available.</p></div>
-        ${manual?"":fitnessSetupBanner()}
+        ${manual?"":fitnessSetupBanner()+coachSetupBanner()}
         <div class="row"><a class="btn" href="#build">Coach builder</a><a class="btn" href="#build/manual">Manual builder</a>${goLink("profile", "Fitness profile")}</div>
         <div class="card stack"><div class="grid2">
           <label class="f">Primary goal<select id="rwBuildGoal">${Object.entries(metricLabels).map(([k,v]) => option(k,v,cfg.goal)).join("")}</select></label>
@@ -1266,6 +1282,14 @@ window.RWPremium = (() => {
           const days = blockFor(p, week).days.map(d => d.dow === day ? draft.day : d);
           return sheet(`<h2>Balance with your unsaved edits</h2>${balanceCard(days)}<button class="btn" data-act="close">Back to editing</button>`);
         }
+        if(action==="discardCoachSetup"){pendingCoachSetup=null;render();return;}
+        if(action==="applyCoachSetup"){
+          const p=pendingCoachSetup;
+          if(!p||route()!=="build"||routeArg()==="manual")return;
+          const cfg=readBuilder();
+          builder={...cfg,goal:p.goal,days:String(p.days),minutes:String(p.minutes),weekdays:[...plansByDay[p.days]]};
+          pendingCoachSetup=null;planDraft=manualDays=null;render();return;
+        }
         if (action === "discardFitnessSetup") {pendingFitnessSetup=null;render();return;}
         if (action === "applyFitnessSetup") {
           const p=pendingFitnessSetup;
@@ -1314,7 +1338,7 @@ window.RWPremium = (() => {
         if (["saveMeal","deleteSavedMeal","logSavedMeal"].includes(action)) await savedMealAction(action, button);
       } catch (error) { toast(error.message || "BeyondRep couldn’t finish that change."); }
     });
-    return {openFitnessBuilder};
+    return {openFitnessBuilder,openCoachBuilder};
   }
   return {install};
 })();
