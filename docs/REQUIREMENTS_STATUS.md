@@ -37,6 +37,7 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-40.01/.02 (generic onboarding, tour, skip/start paths) | yes | yes | — | n/a | yes | [39] |
 | RW-P48.02 (remaining-duration calculation) | yes | yes | — | n/a | yes | [40] |
 | RW-P48.06 (time-budget examples) | yes | yes | — | n/a | yes | [40] |
+| RW-P49.02 (ranked, explained substitutions) | yes | yes | — | n/a | yes | [41] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

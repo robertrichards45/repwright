@@ -2189,9 +2189,11 @@ function pickExercise(title, {pattern = null, exclude = [], profile = trainingPr
   const draw = () => {
     const q = $("#pickQ").value.toLowerCase().trim(), alias = RW.ALIASES[q];
     const list = EX.filter(x => matches(x) && (!q || x.n.toLowerCase().includes(q) || x.m.includes(q) || x.n === alias));
-    list.sort((a,b) => (activityPriority(b,profile,replacement) - activityPriority(a,profile,replacement)) ||
+    const why = new Map();
+    if (replacement) { const orig = exOf(replacement.exId); for (const x of list) why.set(x.id, swapRank(x, orig, profile, replacement)); }
+    list.sort((a,b) => (replacement ? why.get(b.id).score - why.get(a.id).score : 0) || (activityPriority(b,profile,replacement) - activityPriority(a,profile,replacement)) ||
       (Number(S.favorites.includes(b.id)) - Number(S.favorites.includes(a.id))) || (Number(S.recent.includes(b.id)) - Number(S.recent.includes(a.id))));
-    $("#pickList").innerHTML = list.slice(0,80).map(x=>`<button class="li" data-pick="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(x.n)}</b></span>${riskTag(x)}</button>`).join("") ||
+    $("#pickList").innerHTML = list.slice(0,80).map(x=>`<button class="li" data-pick="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(x.n)}</b>${why.has(x.id) ? `<span class="small mute">${esc(why.get(x.id).reasons.slice(0,3).join(" · "))}</span>` : ""}</span>${riskTag(x)}</button>`).join("") ||
       `<div class="empty">${replacement ? "No equivalent matches your equipment and preferences. You can move this exercise later or skip it." : "No matches."}${q && !replacement && !hardRules.length ? `<br><br><button class="btn sm" data-newcustom="${esc($("#pickQ").value)}">Create “${esc($("#pickQ").value)}”</button>` : ""}</div>`;
   };
   $("#pickQ").addEventListener("input",draw);
@@ -3811,12 +3813,39 @@ function validateSwap(toId, eq, exs, fromUid, profile = trainingProfile(), repla
   if (exs.some(e => e.exId === toId && e.uid !== fromUid && !e.skipped)) return "is already in today's session";
   return null;
 }
+// RW-P49.02: rank substitutes by objective (same movement pattern is required), target muscles, unilateral
+// match, load convention, skill, equipment family and the athlete's activity preferences, and say why.
+// Weights are never converted between movements; a swap always starts with an empty load.
+const UNILATERAL = /\b(single|one)[- ](arm|leg)\b|\bunilateral\b|\bsplit squat\b|\blunge\b|\bstep[- ]?up\b|\bbulgarian\b/i;
+function swapRank(candidate, original, profile, replacement) {
+  const reasons = [];
+  let score = 2 * activityPriority(candidate, profile, replacement);
+  if (activityPriority(candidate, profile, replacement) >= 4) reasons.push("an activity you prefer");
+  if (muscleGroup(candidate.m) === muscleGroup(original.m)) { score += 6; reasons.push(`same target (${muscleGroup(original.m)})`); }
+  const sec = new Set(String(original.s || "").split(",").map(m => muscleGroup(m.trim())).filter(Boolean));
+  const shared = String(candidate.s || "").split(",").map(m => muscleGroup(m.trim())).filter(m => sec.has(m));
+  score += Math.min(2, shared.length);
+  if (UNILATERAL.test(candidate.n) === UNILATERAL.test(original.n)) { score += 2; if (UNILATERAL.test(original.n)) reasons.push("still one side at a time"); }
+  else reasons.push(UNILATERAL.test(candidate.n) ? "one side at a time" : "both sides together");
+  const lb = x => x.reference ? null : loadBasisFor(x) || "bar";
+  if (lb(candidate) === lb(original)) score += 1;
+  const skill = Math.abs((candidate.r ?? 1) - (original.r ?? 1));
+  score -= 2 * skill;
+  reasons.push(skill === 0 ? "similar difficulty" : (candidate.r ?? 1) < (original.r ?? 1) ? "a little easier" : "a little harder");
+  const fam = x => String(x.e || "").split(/[+|]/)[0];
+  if (fam(candidate) && fam(candidate) === fam(original)) score += 1;
+  if (candidate.reference) score -= 3; // prefer curated library entries with setup notes and difficulty
+  return {score, reasons:[`same ${String(PATTERNS[original.p] || "movement").toLowerCase()} pattern`, ...reasons].slice(0, 4)};
+}
+function rankSwaps(e, eq, exs, profile = {...trainingProfile(), equipment:eq}) {
+  const x = exOf(e.exId);
+  return EX.filter(y => y.p === x.p && y.id !== x.id && !validateSwap(y.id,eq,exs,e.uid,profile,e))
+    .map(y => ({x:y, ...swapRank(y, x, profile, e)}))
+    .sort((a,b) => b.score - a.score || (a.x.r ?? 9) - (b.x.r ?? 9) || a.x.n.localeCompare(b.x.n));
+}
 function bestSwap(e, eq, exs) {
-  const x = exOf(e.exId), profile = {...trainingProfile(),equipment:eq};
-  const cands = EX.filter(y => y.p === x.p && y.id !== x.id && !validateSwap(y.id,eq,exs,e.uid,profile,e));
-  cands.sort((a,b) => (activityPriority(b,profile,e) - activityPriority(a,profile,e)) ||
-    (Number(muscleGroup(b.m) === muscleGroup(x.m)) - Number(muscleGroup(a.m) === muscleGroup(x.m))) || (a.r - b.r));
-  return cands[0] || null;
+  const top = rankSwaps(e, eq, exs)[0];
+  return top ? {...top.x, why:top.reasons} : null;
 }
 function applySwap(e, x) {
   e.exId = x.id;
@@ -3885,11 +3914,11 @@ function proposeEquip(missing, label) {
     const x = exOf(e.exId);
     if (hasEquip(x.e,eq) && allowed(x,{...trainingProfile(),equipment:eq})) continue;
     const y = bestSwap(e,eq,exs);
-    if (y) { diff.push(`${e.name} → ${y.n}`); applySwap(e,y); }
+    if (y) { diff.push(`${e.name} → ${y.n}${y.why?.length ? ` (${y.why.slice(0,3).join(", ")})` : ""}`); applySwap(e,y); }
     else { e.skipped = "busy"; diff.push(`Skip ${e.name} — no equivalent fits your equipment and activity choices`); }
   }
   return {title:label === "travel" ? "Hotel / travel version" : `Without: ${missing.map(k => RW.EQUIP[k]).join(", ")}`,
-    after:exs,diff,explain:"Alternatives match the movement and honor your activity choices. Each keeps the session’s existing target."};
+    after:exs,diff,explain:"Alternatives keep the same movement pattern, favor the same target muscles and a similar difficulty, and honor your equipment and activity choices. Each keeps the session’s sets and reps; enter a fresh weight — loads are not converted between exercises."};
 }
 function replaceWorkoutExercise(workout,exercise,x) {
   const index = workout.exercises.indexOf(exercise);
