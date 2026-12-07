@@ -154,7 +154,7 @@ async def main():
         await p2.goto(BASE+"/#connect")
         strong_header="Date,Workout Name,Duration,Exercise Name,Set Order,Weight (kg),Reps,Distance,Seconds,Notes,Workout Notes,RPE\n"
         first_strong="2026-12-01 17:30:00,Race Lift,40m,Barbell Bench Press,1,60,8,0,0,,,8\n"
-        second_strong="2026-12-02 17:30:00,Other Lift,35m,Barbell Bench Press,1,65,6,0,0,,,7\n"
+        second_strong='2026-12-02 17:30:00,Other Lift,1h,Barbell Bench Press,1,65,6,0,0,,"Felt steady, kept form",7\n'
         def strong_file(text):
             return {"name":"synthetic-strong.csv","mimeType":"text/csv","buffer":text.encode()}
         await p2.locator("#strongCsv").set_input_files(strong_file(strong_header+first_strong+second_strong))
@@ -188,13 +188,15 @@ async def main():
         new=[s for s in current.values() if s["name"]=="Other Lift"]
         assert len(new)==1 and new[0]["setCount"]==1
         assert new[0]["exercises"][0]["sets"][0]["w"]==65
+        assert new[0]["end"]-new[0]["start"]==3600000
+        assert new[0]["workoutNote"]=="Felt steady, kept form"
         await p2.locator("#strongCsv").set_input_files(strong_file(strong_header+first_strong+second_strong))
         await expect(p2.get_by_role("button",name="Import 0 workouts")).to_be_disabled()
         await p2.locator("#strongCsv").set_input_files(strong_file(strong_header))
         await expect(p2.locator(".toast")).to_contain_text("No valid dated workouts were found")
         await expect(p2.locator("[data-act=strongImport]")).to_have_count(0)
         unlabelled=strong_header.replace("Weight (kg)","Weight")
-        third="2026-12-03 17:30:00,Unit check,35m,Barbell Bench Press,1,70,5,0,0,,,7\n"
+        third="2026-12-03 17:30:00,Unit check,,Barbell Bench Press,1,70,5,0,0,,,7\n"
         await p2.locator("#strongCsv").set_input_files(strong_file(unlabelled+third))
         picker=p2.get_by_label("Weight unit for this CSV")
         await expect(picker).to_have_value("")
@@ -210,6 +212,7 @@ async def main():
         await expect(p2.locator(".toast")).to_contain_text("Imported 1 workout")
         check=next(s for s in (await snapshot(p2))["sessions"].values() if s["name"]=="Unit check")
         assert check["exercises"][0]["sets"][0]["u"]=="kg" and check["volumeLb"]==772
+        assert "end" not in check, "an unknown duration must stay unknown"
         unweighted="2026-12-04 17:30:00,Unweighted check,20m,Barbell Bench Press,1,0,8,0,0,,,7\n"
         await p2.locator("#strongCsv").set_input_files(strong_file(unlabelled+unweighted))
         await expect(p2.get_by_role("button",name="Import 1 workout",exact=True)).to_be_enabled()
