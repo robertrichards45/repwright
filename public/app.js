@@ -52,7 +52,7 @@ const guideOf = x => RW.GUIDES[x.n] || null;
 const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.p === "core" && /plank|hold|carry/i.test(x.n)) ? "time" : "strength";
 
 /* ================= state ================= */
-const SETTINGS0 = {units:"lb", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {units:"lb", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
 const RELEASE_NOTES=Object.freeze({
   id:"workout-tools-2026-12-07",
@@ -127,6 +127,7 @@ async function checkServer() {
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
       S.settings.aiConsent = false;
       S.settings.aiConsentProvider = null;
+      S.settings.liveVoiceConsent = false;
       await saveState();
     }
   }
@@ -599,7 +600,7 @@ VIEWS.today = () => {
   const wkStart = mondayOf(new Date()).getTime();
   const done = SESS.filter(s => s.start >= wkStart).length;
   const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
-  if (S.pause && !ACTIVE) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><a class="btn" href="#coach">Talk to Coach</a></div></section>`;
+  if (S.pause && !ACTIVE) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><button class="btn" data-act="liveCoach">Talk to Coach</button></div></section>`;
   const missed = missedThisWeek() || [];
   const missedHtml = missed.length ? `<section class="fp-card fp-missed" aria-label="Missed workouts"><div class="fp-card-hd"><h3>${ic("cal",18)} ${missed.length} missed this week</h3></div>
     <ul class="fp-missed-list">${missed.map(r => `<li><b>${esc(r.d.name)}</b><span>${DOW[r.d.dow]}</span></li>`).join("")}</ul>
@@ -641,7 +642,7 @@ VIEWS.today = () => {
   const coach = `<section class="fp-card fp-coach" aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${esc(RWGuided.styleLabels[S.voiceStyle] || "Motivational")} · ${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <p class="fp-coach-msg">“${coachLine}”</p>
-    ${guide.enabled() ? '<button class="fp-btn pri block" data-act="liveCoach">' + ic("mic",20) + ' Talk to Coach</button>' : '<a class="fp-btn pri block" href="#coach">' + ic("mic",20) + ' Talk to Coach</a>'}
+    <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${esc(cname)}</button>
     <div class="fp-chips"><a href="#review">Weekly review</a><a href="#build">Build a program</a><a href="#build/manual">Build my own</a><a href="#plan">Saved plans</a></div>
   </section>`;
   return `${dash}
@@ -3236,7 +3237,7 @@ async function restoreBackup(d, preferences) {
   const meals = Object.entries(d.meals || {}).filter(([key,value]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && !Object.hasOwn(FOOD,key) && Array.isArray(value));
   const localSettings = S.settings;
   const settings = preferences ? {...localSettings, ...d.state?.settings,
-    aiPass:localSettings.aiPass, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider,
+    aiPass:localSettings.aiPass, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
     autoHeartRateSince:localSettings.autoHeartRateSince, guideEffort:localSettings.guideEffort, guideHeartRate:localSettings.guideHeartRate} : localSettings;
   const importedState = preferences ? Object.fromEntries(Object.entries(d.state || {}).filter(([key]) => key !== "__proto__")) : {};
   const next = {...S, ...importedState, settings,
@@ -4060,7 +4061,8 @@ function liveCoach(previewOnly = false) {
   else if (!SERVER.online) unavailable = "Live Coach needs an internet connection. Reopen it when you’re online.";
   else if (!SERVER.checked) unavailable = "BeyondRep is checking the AI connection. Close this and try again in a moment.";
   else if (!SERVER.ai || SERVER.provider !== "openai") unavailable = "Live Coach requires an OpenAI connection.";
-  else if (!S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
+  else if (SERVER.passcode && !S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
+  else if (!hasAiConsent("openai")) unavailable = "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
   const voiceSetting = legacyCoachVoice();
   const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
   const commandEnabled = !previewOnly && guide.enabled();
@@ -4079,6 +4081,10 @@ function liveCoach(previewOnly = false) {
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
     unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly), speechTurn,
+    autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true,
+    mayStart:()=>hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
+    onVoiceConsent:()=>{ if(hasAiConsent("openai")&&S.settings.liveVoiceConsent!==true){S.settings.liveVoiceConsent=true;void saveState();} },
+    useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
     commandTurn:commandEnabled ? releaseGuidance.command : undefined,
     pendingCommand:commandEnabled ? releaseGuidance.pending : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
@@ -4099,7 +4105,7 @@ VIEWS.coach = () => {
       ${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
     <div class="fp-pills"><span class="fp-pill ${muted ? "" : "ok"}">${ic("mic",14)} ${muted ? "Microphone muted" : "Mic on only while you talk"}</span><span class="fp-pill">${ic("spark",14)} Learns your plan and history</span></div>
     <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
-    <div class="fp-row"><button class="fp-btn sm" data-act="previewCoachVoice">Compare voices</button><a class="fp-btn sm" href="#settings/coach">Coach settings</a></div>
+    <div class="fp-row"><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
   </section>
   ${CHAT.length ? "" : `<div class="fp-section-hd"><h3>Quick coaching</h3></div><div class="fp-quick">${quick.map(([i, t, q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b><span>${esc(q)}</span></button>`).join("")}</div>`}
   <div class="fp-section-hd"><h3>Plan with ${cname}</h3></div>
@@ -4918,6 +4924,7 @@ document.addEventListener("click", async e => {
       delete settings.aiPass;
       delete settings.aiConsent;
       delete settings.aiConsentProvider;
+      delete settings.liveVoiceConsent;
       const backup = {app:"Repwright", version:1, exported:new Date().toISOString(), state:{...S, settings}, programs:Object.values(PROGS), sessions:SESS, meals:FOOD};
       try {
         const raw=await RWDB.get("kv","fitnessTests");
@@ -4960,7 +4967,7 @@ document.addEventListener("click", async e => {
     case "delFood": { const day = fuelDate, i = +b.dataset.i, [gone] = FOOD[day].splice(i, 1); await saveFood(day); render();
       if (gone) toast(`Removed ${gone.name}`, async () => { (FOOD[day] = FOOD[day] || []).splice(i, 0, gone); await saveFood(day); render(); }); break; }
     case "liveCoach": liveCoach(); break;
-    case "previewCoachVoice": liveCoach(true); break;
+    case "previewCoachVoice": if(route()==="settings"&&routeArg()==="coach")liveCoach(true); break;
     case "guideStart": guide.open(); break;
     case "guideListen": guide.listen(); break;
     case "guideMicToggle": guide.setMicMuted(!S.settings.coachMicMuted); break;
@@ -5026,7 +5033,7 @@ document.addEventListener("change", async e => {
     await saveState();
     return;
   }
-  if (t.dataset.set) { S.settings[t.dataset.set] = t.checked; if (t.dataset.set === "aiConsent") S.settings.aiConsentProvider = t.checked ? SERVER.provider : null; if (t.dataset.set === "notify" && t.checked && "Notification" in window) { const p = await Notification.requestPermission(); if (p !== "granted") { S.settings.notify = false; t.checked = false; toast("Notifications not allowed"); } } await saveState(); render(); if (t.dataset.set === "aiConsent" && t.checked) resumeWorkoutReviews(); }
+  if (t.dataset.set) { S.settings[t.dataset.set] = t.checked; if (t.dataset.set === "aiConsent") { S.settings.aiConsentProvider = t.checked ? SERVER.provider : null; if(!t.checked)S.settings.liveVoiceConsent=false; } if (t.dataset.set === "notify" && t.checked && "Notification" in window) { const p = await Notification.requestPermission(); if (p !== "granted") { S.settings.notify = false; t.checked = false; toast("Notifications not allowed"); } } await saveState(); render(); if (t.dataset.set === "aiConsent" && t.checked) resumeWorkoutReviews(); }
   if (t.dataset.setv) { const k = t.dataset.setv; S.settings[k] = ["bar","restDefault"].includes(k) ? +t.value || 0 : t.value; await saveState(); render(); if (k === "aiPass") resumeWorkoutReviews(); }
   if (t.dataset.travel) { S.equipProfiles = S.equipProfiles || {}; const cur = equipFor("travel"); S.equipProfiles.travel = t.checked ? [...new Set([...cur, t.dataset.travel])] : cur.filter(k => k !== t.dataset.travel); await saveState(); }
   if (t.dataset.plate) { const p = +t.dataset.plate; S.settings.plates = t.checked ? [...new Set([...S.settings.plates, p])].sort((a, b) => b - a) : S.settings.plates.filter(x => x !== p); await saveState(); }

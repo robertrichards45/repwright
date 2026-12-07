@@ -59,15 +59,17 @@ async def main():
         await expect(page.get_by_role("button", name="Talk to Marcus")).to_be_visible()
         await page.get_by_role("button", name="Talk to Marcus").click(); await page.wait_for_timeout(400)
         await expect(page.locator("#sheet h3")).to_contain_text("Talk to Marcus")
-        assert await page.locator("#liveCoachStyle").input_value() == chosen["coachStyleSetting"]
+        assert await page.locator("#liveCoachDelivery").get_attribute("data-style") == chosen["coachStyleSetting"]
+        await expect(page.locator("#liveCoachStyle")).to_have_count(0)
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
 
         # 3. Backup and restore with preferences into a fresh install keeps the voice settings.
         await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        await page.evaluate("()=>{window.__rw.state.S.settings.liveVoiceConsent=true;}")
         async with page.expect_download() as dl:
             await page.locator("[data-act=backup]").first.click()
         path = await (await dl.value).path()
-        assert "aiPass" not in json.load(open(path))["state"]["settings"]
+        assert {"aiPass","liveVoiceConsent"}.isdisjoint(json.load(open(path))["state"]["settings"])
         fresh = await browser.new_context(viewport={"width": 390, "height": 844})
         await fresh.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         p2 = await fresh.new_page(); p2.set_default_timeout(8000)
