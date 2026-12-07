@@ -89,14 +89,19 @@ test('owner-only isolated HTTP benchmark blocks legacy live voice and persists t
     RW_GOVERNED_VOICE_TEST_RATE_DATE:'2026-12-07'};
   const url=await start(t,vars,socketFixture);
   t.after(()=>fs.rmSync(d,{recursive:true,force:true}));
-  const call=(route,key,body={lane:'candidate',text:'Fixture: what is next?'})=>fetch(url+'/api/owner/voice-cost/'+route,{
+  const attemptId='00000000-0000-4000-8000-000000000001';
+  const call=(route,key,body={lane:'candidate',text:'Fixture: what is next?',attemptId})=>fetch(url+'/api/owner/voice-cost/'+route,{
     method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(body)});
   assert.equal((await call('test-turn',token)).status,403);
   assert.equal((await call('test-turn','legacy')).status,403);
-  assert.equal((await call('test-turn',spendToken,{lane:'not-allowlisted',text:'hi'})).status,400);
+  assert.equal((await call('test-turn',spendToken,{lane:'not-allowlisted',text:'hi',attemptId})).status,400);
+  assert.equal((await call('test-turn',spendToken,{lane:'candidate',text:'hi'})).status,400);
   const ok=await call('test-turn',spendToken);
   assert.equal(ok.status,200);assert.equal(ok.headers.get('x-rw-estimated-micros'),'126');
   assert.equal(Buffer.from(await ok.arrayBuffer()).toString('ascii',0,4),'RIFF');
+  const repeat=await call('test-turn',spendToken,{lane:'reference',text:'Different text with a reused ID',attemptId});
+  assert.equal(repeat.status,409);
+  assert.equal((await repeat.json()).reason,'duplicate');
   const report=await fetch(url+'/api/owner/voice-cost',{method:'POST',
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     body:'{"from":"2026-12-07","through":"2026-12-07"}'});
@@ -112,8 +117,9 @@ test('owner-only isolated HTTP benchmark blocks legacy live voice and persists t
   assert.equal(totals.benchmarkBudget.campaign.observedMicros,126);
   assert.equal(totals.benchmarkBudget.campaign.capMicros,2000000);
   assert.equal(totals.budgetEnforced,false);
+  assert.ok(!JSON.stringify(totals).includes(attemptId));
   assert.equal((await call('test-pause',spendToken)).status,200);
-  assert.equal((await call('test-turn',spendToken)).status,429);
+  assert.equal((await call('test-turn',spendToken,{lane:'candidate',text:'A new attempt',attemptId:'00000000-0000-4000-8000-000000000002'})).status,429);
   const health=await(await fetch(url+'/api/health')).json();
   assert.equal(health.liveVoicePaused,true);
 });

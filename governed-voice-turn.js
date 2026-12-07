@@ -51,14 +51,15 @@ function createGovernedVoiceTurn({
     typeof store?.transact!=='function'||!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>30000)
     throw Error('A verified server-owned voice setup is required.');
   const holdMicros=turnHold(model);
-  async function run({verifiedActor,text,context='',style,voice,intensity,adult=false,signal}={}){
+  async function run({verifiedActor,trustedOperationId,text,context='',style,voice,intensity,adult=false,signal}={}){
     if(!account(verifiedActor))return {ok:false,reason:'account-required'};
     const request=boundedText(text,1600);
     const trustedContext=context===''?'':boundedText(context,6000);
     if(!request||trustedContext===null)return {ok:false,reason:'invalid-input'};
     if(signal?.aborted)return {ok:false,reason:'cancelled'};
     const nowAt=now();
-    const operation=operationId();
+    const operation=trustedOperationId??operationId();
+    if(!account(operation))return {ok:false,reason:'invalid-input'};
     const expiry=nowAt+timeoutMs;
     let accepted;
     try{accepted=await reserveVoice(store,{actor:verifiedActor,operation,now:nowAt,endsBy:expiry,holdMicros,policy});}

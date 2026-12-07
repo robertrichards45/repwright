@@ -72,14 +72,17 @@ async def main():
         assert not errors, errors
         # A separate synthetic session proves one tap reaches the conversation handshake.
         allowed=await b.new_context(viewport={"width":390,"height":844})
-        handshake=[]
+        handshake=[]; typed_context=[]
         async def mock(r):
             if not r.request.url.startswith(BASE+"/"): return await r.abort()
             if r.request.url.endswith("/api/health"):
                 return await r.fulfill(json={"ok":True,"ai":True,"passcode":False,"provider":"openai"})
             if r.request.url.endswith("/api/live-coach"):
-                handshake.append(r.request.method)
+                handshake.append(r.request.post_data_json.get("context",""))
                 return await r.fulfill(status=200,body="fixture-answer")
+            if r.request.url.endswith("/api/ai"):
+                typed_context.append(r.request.post_data_json.get("system",""))
+                return await r.fulfill(json={"text":"Fixture comparison."})
             return await r.continue_()
         await allowed.route("**/*",mock)
         await allowed.add_init_script("""window.trackStopped=false;
@@ -102,18 +105,35 @@ async def main():
         await expect(caller_enable).to_be_visible()
         await caller.evaluate("""async()=>{const s=window.__rw.state.S;
           Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:true});
-          await RWDB.put('kv','state',s);}""")
+          await RWDB.put('kv','state',s);
+          for(let i=1;i<=8;i++){
+            const id='context-fixture-'+i,t=Date.now()-(i+2)*86400000;
+            await RWDB.put('sessions',id,{id,name:'Synthetic context workout '+i,start:t,end:t+60000,
+              source:'repwright',volumeLb:45,setCount:1,prs:[],exercises:[{uid:'e',exId:'barbell-bench-press',
+                name:'Barbell bench press',kind:'strength', sets:[{id:'s',t:'n',w:'45',r:'1',u:'lb',done:true}]}]});
+          }
+        }""")
         await caller.reload()
         await expect(caller_enable).to_be_checked()
+        await caller.goto(BASE+"/#coach")
+        await expect(caller.get_by_text("up to 5 recent workouts.",exact=False)).to_be_visible()
+        await caller.locator("#coachIn").fill("How did those sessions compare?")
+        await caller.get_by_role("button",name="Send",exact=True).click()
+        await expect(caller.get_by_text("Fixture comparison.",exact=True)).to_be_visible()
+        assert len(typed_context)==1
         await caller.goto(BASE+"/#today")
         await caller.get_by_role("button",name="Talk to Coach",exact=True).click()
         await expect(caller.locator("#liveCoachStatus")).to_have_text("Connected. Ask your coach a question.")
-        assert handshake==["POST"], handshake
+        assert len(handshake)==1
+        for payload in [typed_context[0],handshake[0]]:
+            for i in range(1,9):
+                assert (f'"name":"Synthetic context workout {i}"' in payload)==(i<=5), (i,payload[-2800:])
+        assert await caller.evaluate("async()=> (await RWDB.all('sessions')).length")==8
         await caller.get_by_role("button",name="End conversation").click()
         assert await caller.evaluate("trackStopped") is True
         assert not errors, errors
         await b.close()
-    print("PASS Chromium: first-use voice disclosure, one-tap return, opt-out, permission denial and text fallback")
+    print("PASS Chromium: first-use voice disclosure, one-tap return, opt-out, permission denial and text fallback; text and Live voice send at most five recent workouts without deleting history")
 
 if __name__=="__main__":
     asyncio.run(main())

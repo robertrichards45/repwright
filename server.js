@@ -190,7 +190,7 @@ http.createServer(async (req, res) => {
       finally{res.removeListener("close",closed);}
       if(abort.signal.aborted)return;
       if(!sample.ok){
-        const status=sample.reason==="invalid-input"?400:["limit","paused","busy"].includes(sample.reason)?429:503;
+        const status=sample.reason==="invalid-input"?400:sample.reason==="duplicate"?409:["limit","paused","busy"].includes(sample.reason)?429:503;
         return send(res,status,{error:"Voice test did not complete.",reason:sample.reason,usageHeld:sample.usageHeld===true},undefined,privateHeaders);
       }
       return send(res,200,sample.audio,sample.mime,{...privateHeaders,

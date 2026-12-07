@@ -5,6 +5,7 @@ const {createGovernedVoiceTurn}=require('./governed-voice-turn');
 const {keysAt,budgetView,readStagingUsage}=require('./ai-spend-guard');
 const choices=Object.freeze({reference:'gpt-realtime-1.5',candidate:'gpt-realtime-2.1-mini'});
 const token=/^[A-Za-z0-9_-]{32,128}$/;
+const attempt=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const hash=x=>createHash('sha256').update(x).digest();
 function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGovernedVoiceTurn,now=Date.now}={}){
   // A no-default, single-owner benchmark lane. It is not a customer authentication system.
@@ -29,7 +30,8 @@ function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGo
     return token.test(value)&&timingSafeEqual(hash(value),expected);
   }
   async function sample(body,{signal}={}){
-    if(!body||!Object.hasOwn(scoped,body.lane)||typeof body.text!=='string')return {ok:false,reason:'invalid-input'};
+    if(!body||!Object.hasOwn(scoped,body.lane)||typeof body.text!=='string'||
+       typeof body.attemptId!=='string'||!attempt.test(body.attemptId))return {ok:false,reason:'invalid-input'};
     if(pauseRequested)return {ok:false,reason:'paused'};
     const reviewed=Date.parse(RATE_DATE+'T00:00:00.000Z'),time=now();
     if(!Number.isFinite(time)||time<reviewed||time>=reviewed+7*86400000)return {ok:false,reason:'rate-card-expired'};
@@ -41,7 +43,7 @@ function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGo
     else if(signal)signal.addEventListener('abort',forward,{once:true});
     try{
       return await scoped[body.lane].run({
-        verifiedActor:'owner-voice-benchmark',text:body.text,context:'This is a short synthetic workout-coaching evaluation, not a live athlete session.',
+        verifiedActor:'owner-voice-benchmark',trustedOperationId:hash('beyondrep-benchmark-v1:'+body.attemptId.toLowerCase()).toString('hex'),text:body.text,context:'This is a short synthetic workout-coaching evaluation, not a live athlete session.',
         style:typeof body.style==='string'?body.style.slice(0,35):'motivational',
         voice:typeof body.voice==='string'?body.voice.slice(0,35):'auto',
         signal:controller.signal
