@@ -224,3 +224,7 @@ New JSON exports include a SHA-256 checksum when browser verification is availab
 ## Phase 2: backup restore preview counts (BR2-13.03 partial)
 
 The restore dialog reads local IndexedDB keys without reading record contents for the preview. It shows how many distinct plans, workouts and meal-log days can be added and how many already exist on this device. It retains the explicit confirmation and all-or-nothing collision check. Counts are local to the moment of preview; concurrent records remain protected. No upload, cloud sync or automated overwrite is enabled.
+
+## Phase 2: separate default distance units for machine cardio (BR2-10.04 partial)
+
+Settings can preselect miles, kilometers, meters or yards when a new machine-cardio exercise is added, independently of lifting units. The default is to choose each time. Existing workout records, imports and outdoor distance are not relabeled or converted. A user can still change the distance unit on an individual exercise to match the actual machine display.

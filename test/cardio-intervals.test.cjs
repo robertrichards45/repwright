@@ -89,7 +89,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
     RWPremium:{install() {}},
   });
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${app}\nwindow.test = {sessionMinutes, estMinutes, proposeShort, setRestEnd(ms) { restEnd = ms; }, setActive(a) { ACTIVE = a; }, load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, exportSetsCsv, workoutReviewData, workoutLogRecap, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
+  vm.runInContext(`${app}\nwindow.test = {sessionMinutes, newMachineDistanceUnit, estMinutes, proposeShort, setRestEnd(ms) { restEnd = ms; }, setActive(a) { ACTIVE = a; }, load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, exportSetsCsv, workoutReviewData, workoutLogRecap, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
   actionTarget() { return guidedSetKey(ACTIVE,nextOpenSet()); },
   addLibraryExercise(exercise) { registerEx(exercise); },
   workoutTarget() { return guidedWorkoutKey(ACTIVE); },
@@ -1013,4 +1013,15 @@ test("time budget proposals keep main lifts and completed work and fit the limit
   assert.equal(squat.sets.filter(z => z.done).length, 1, "completed set preserved");
   assert.equal(app.active().exercises[1].skipped, undefined, "nothing changes before the athlete accepts");
   app.setActive(null);
+});
+
+
+test("manual cardio distance default applies to known machines only and validates the unit",()=>{
+  const {newMachineDistanceUnit}=logger();
+  assert.equal(newMachineDistanceUnit({e:"tm"},"km"),"km");
+  assert.equal(newMachineDistanceUnit({e:"rw"},"m"),"m");
+  assert.equal(newMachineDistanceUnit({e:"elliptical"},"mi"),"");
+  assert.equal(newMachineDistanceUnit({e:"bw"},"km"),"");
+  assert.equal(newMachineDistanceUnit({e:"el"},"kg"),"");
+  assert.equal(newMachineDistanceUnit({e:"el"},""),"");
 });
