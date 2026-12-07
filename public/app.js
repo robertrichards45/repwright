@@ -4367,9 +4367,46 @@ document.addEventListener("click", async e => {
     case "addSet": { const e2 = A.exercises[ei], ss = e2.sets; const l = ss[ss.length - 1] || {}; if (e2.sides) { ss.push(blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"L"}), blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"R"})); } else ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
     case "setOptions": { const e2 = A.exercises[ei]; if (e2) setOptionsSheet(e2); break; }
     case "rest": if (b.dataset.d === "skip") { restEnd = 0; A && (A.restEnd = 0); const t = $("#timer"); if (t) t.remove(); native({type:"restCancel"}); if (guide.enabled()) void guide.nextCue(); } else { restEnd += +b.dataset.d * 1000; A && (A.restEnd = restEnd); native({type:"restStart", seconds:Math.max(0, (restEnd - Date.now()) / 1000), title:restFor}); } if (A) saveActive(); tickFn(); break;
-    case "warmups": { const e2 = A.exercises[ei]; const first = e2.sets.find(z => z.t !== "w" && z.w !== "") ; const pv = prevSetsFor(e2.exId); const work = first ? toLb(+first.w, first.u) : pv && pv.sets[0] ? toLb(+pv.sets[0].w, pv.sets[0].u) : 0;
-      if (!work) { toast("Enter your working weight first"); break; } const ws = warmupSets(work, "lb"); if (!ws.length) { toast("Working weight is at or below the bar"); break; }
-      e2.sets = e2.sets.filter(z => !(z.t === "w" && !z.done)); e2.sets.unshift(...ws.map(w => ({id:uid(), t:"w", w:S.settings.units === "kg" ? rnd(w.w * KG, .5) : w.w, u:S.settings.units, r:w.r, rpe:"", done:false}))); await saveActive(); render(); toast(`Added ${ws.length} warm-up sets (not counted in records)`); break; }
+    case "warmups": {
+      const workout=A, exercise=workout?.exercises[ei], phases=window.RWWorkoutPhases;
+      if(!exercise||!phases)break;
+      const unsafe=()=>exerciseReportedPain(exercise)||phases.plan("warmup",sessionCategory(workout)||"general",workout).warning;
+      const busy=()=>workoutPhaseWrite||guidedWrite||finishingWorkout;
+      if(busy()){toast("Finish the current save first.");break;}
+      if(unsafe()){toast("Stop and review the reported symptoms before adding warm-up sets.");break;}
+      const setup=()=>JSON.stringify([S.settings.bar,S.settings.plates]);
+      const ramp=phases.barbellRamp(exercise,exOf(exercise.exId).e,S.settings.bar,S.settings.plates);
+      if(!ramp.sets.length){
+        const messages={manual:"For this equipment, add a set and mark it W; enter a comfortable light load manually.",started:"Working sets have started. Add any additional preparation manually.",target:"Enter the next working-set weight and unit first.",equipment:"Check your bar and plate settings.",light:"Working load is at or below the bar. Rehearse unloaded if appropriate."};
+        toast(messages[ramp.reason]||"No suitable automatic warm-up sets.");break;
+      }
+      const expected=JSON.stringify(workout), expectedSetup=setup();
+      const working=exercise.sets.find(z=>!z.done&&z.t==="n");
+      const dialog=sheet(`<h3>Confirm today’s working weight</h3><p>Use <b>${esc(working.w)} ${esc(working.u)}</b> for ${esc(exercise.name)}? This may be a saved weight. Confirm it only if it is your planned load for this workout.</p>
+        <ul>${ramp.sets.map(z=>`<li>${z.w} ${z.u} × ${z.r}</li>`).join("")}</ul><p class="small mute">Optional warm-up sets. Check that you have enough plates, and skip any load that does not feel appropriate.</p>
+        <div class="row"><button class="btn pri" id="confirmWarmupRamp">Confirm and add warm-up sets</button><button class="btn" data-act="close">Cancel</button></div>`);
+      dialog.querySelector("#confirmWarmupRamp").onclick=async()=>{
+        if(busy())return toast("Finish the current save first.");
+        if(ACTIVE!==workout||JSON.stringify(workout)!==expected||setup()!==expectedSetup||unsafe()){
+          closeSheet();return toast("Workout or equipment changed. Review the working weight and try again.");
+        }
+        const next=JSON.parse(expected), sets=next.exercises[ei].sets;
+        const completed=sets.filter(z=>z.t==="w"&&z.done);
+        const workingSets=sets.filter(z=>z.t!=="w");
+        const newSets=ramp.sets.filter(w=>!completed.some(z=>Number(z.w)===w.w&&z.u===w.u))
+          .map(w=>({id:uid(),t:"w",w:w.w,u:w.u,r:w.r,rpe:"",done:false}));
+        if(!newSets.length){closeSheet();return toast("These warm-up loads are already recorded.");}
+        next.exercises[ei].sets=[...completed,...newSets,...workingSets];
+        workoutPhaseWrite=true;
+        try{
+          if(!await RWDB.compareAndPutActive(expected,next))return toast("Workout changed in another tab. Reopen it before adding warm-ups.");
+          if(ACTIVE!==workout||JSON.stringify(workout)!==expected)return toast("Workout changed. Reopen it to review the saved warm-ups.");
+          exercise.sets=next.exercises[ei].sets;
+          closeSheet();render();toast(`Added ${newSets.length} optional warm-up sets (not counted in records)`);
+        }catch(error){warnSave(error);}finally{workoutPhaseWrite=false;}
+      };
+      break;
+    }
     case "platesFor": { const e2 = A.exercises[ei]; const z = e2.sets.find(s => !s.done && s.w !== "") || e2.sets.find(s => s.w !== ""); const w = z ? toLb(+z.w, z.u) : 0; if (!w) { toast("Enter a weight first"); break; } const {out, left} = platesFor(w, S.settings.bar, S.settings.plates); sheet(`<h3>${esc(e2.name)} · ${rnd(w, .5)} lb</h3><div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side on a ${S.settings.bar} lb bar</span></div>${platesSvg(out)}${left > 0 ? `<p class="small" style="color:var(--warn)">Not exact with your plates — ${left} lb short per side.</p>` : ""}<button class="btn" data-act="close">Close</button>`); break; }
     case "busy": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}: equipment busy</h3><p class="small mute">Your saved routine won't change.</p><div class="list"><button class="li" data-act="busyLater" data-ei="${ei}"><span class="grow"><b>Do it later</b><span class="small mute">Move to the end of today's session</span></span></button><button class="li" data-act="busySwap" data-ei="${ei}"><span class="grow"><b>Swap for an equivalent</b><span class="small mute">Same movement pattern, fits your equipment & rules. Keeps the target sets/reps/effort; weight starts blank.</span></span></button><button class="li" data-act="busySkip" data-ei="${ei}"><span class="grow"><b>Skip it today</b></span></button></div>`); break; }
     case "busyLater": { const e2 = A.exercises[ei], moved = RWAdjust.deferExercise(A, e2.uid, {allowStarted:true, limit:Infinity}); if (moved.ok) { A.exercises = moved.workout.exercises; await saveActive(); } closeSheet(); render(); toast(`${e2.name} moved to the end`); break; }

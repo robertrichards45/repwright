@@ -36,6 +36,34 @@
     if(restricted||lower)steps.push('Respect your reported limitations and readiness; omit any unsuitable movements and keep the effort easy.');
     return {phase,category,warning:null,steps,minutes:5,restricted:!!(restricted||lower),note:'About 5–10 minutes of gradual activity is a general starting point, not a required duration. Adjust to the session and your needs.'};
   }
+  // Only use the confirmed next working set, never historical or placeholder loads.
+  // Plate denominations follow the existing calculator's per-side convention.
+  function barbellRamp(exercise,equipment,bar,plates){
+    if(!exercise||exercise.kind!=='strength'||exercise.timed||exercise.assisted||exercise.sides||
+       typeof equipment!=='string'||equipment.includes('|')||!equipment.split('+').includes('bb'))
+      return {reason:'manual',sets:[]};
+    if(exercise.skipped||(exercise.sets||[]).some(s=>s.done&&s.t!=='w'))return {reason:'started',sets:[]};
+    const z=(exercise.sets||[]).find(s=>!s.done&&s.t==='n');
+    const numeric=v=>typeof v==='number'?Number.isFinite(v):typeof v==='string'&&/^\d+(?:\.\d+)?$/.test(v.trim());
+    if(!z||!numeric(z.w)||!['lb','kg'].includes(z.u)||Number(z.w)<=0)return {reason:'target',sets:[]};
+    if(!numeric(bar)||Number(bar)<=0||Number(bar)>200||!Array.isArray(plates))return {reason:'equipment',sets:[]};
+    const denominations=[...new Set(plates.filter(n=>numeric(n)&&Number(n)>0&&Number(n)<=100).map(Number))].sort((a,b)=>b-a);
+    const kg=0.45359237, work=Number(z.w)/(z.u==='kg'?kg:1), base=Number(bar);
+    if(!Number.isFinite(work)||work>2000)return {reason:'target',sets:[]};
+    if(work<=base)return {reason:'light',sets:[]};
+    const sets=[];
+    for(const [fraction,reps] of [[0,8],[.45,5],[.65,3],[.8,2]]){
+      let remaining=Math.max(0,(work*fraction-base)/2),loaded=base;
+      for(const plate of denominations){
+        const count=Math.floor((remaining+1e-9)/plate);
+        loaded+=2*count*plate;remaining-=count*plate;
+      }
+      const weight=z.u==='kg'?Math.round(loaded*kg*100)/100:Math.round(loaded*100)/100;
+      if(weight>=Number(z.w)||sets.some(s=>s.w===weight))continue;
+      sets.push({w:weight,u:z.u,r:reps});
+    }
+    return {reason:sets.length?'ok':'light',sets};
+  }
   function cleanRecord(r){
     if(!r||!validCategory(r.category)||!Number.isFinite(r.at)||r.at<0)return null;
     if(r.status==='skipped')return {status:'skipped',category:r.category,at:r.at};
@@ -111,6 +139,6 @@
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,records,canChange,change,summary,render,hasWork,timer,timerView,timerChange,timerText};
+  const api={plan,barbellRamp,records,canChange,change,summary,render,hasWork,timer,timerView,timerChange,timerText};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

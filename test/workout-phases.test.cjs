@@ -31,3 +31,19 @@ test('clock rollback never creates negative time; timer control does not mutate 
  const w=workout();w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'start',minutes:1},10000);const before=JSON.stringify(w);
  assert.equal(P.timerView(w,5000).elapsed,0);assert.equal(P.timerView(w,900000).left,0);assert.equal(JSON.stringify(w),before);
 });
+
+const rampEx=(w,u='lb',extra={})=>({kind:'strength',sets:[{t:'n',w,u,done:false}],...extra});
+test('barbell ramp uses confirmed working unit and achievable non-fatiguing loads, never historical targets',()=>{
+ const p=P.barbellRamp(rampEx('225'),'bb+rk',45,[45,25,10,5,2.5]);
+ assert.equal(p.reason,'ok');assert.deepEqual(p.sets.map(z=>z.w),[45,100,145,180]);assert.ok(p.sets.every(z=>z.u==='lb'&&z.w<225));
+ const k=P.barbellRamp(rampEx('100','kg'),'bb+rk',45,[45,25,10,5,2.5]);assert.ok(k.sets.length>1&&k.sets.every(z=>z.u==='kg'&&z.w<100));
+ assert.deepEqual(P.barbellRamp(rampEx(''),'bb',45,[45]).sets,[]);assert.equal(P.barbellRamp(rampEx('225','?'),'bb',45,[45]).reason,'target');
+});
+test('ramp does not invent dumbbell machine or ambiguous equipment loads or replace completed work',()=>{
+ for(const equipment of ['db','mc','bb|db','sm',''])assert.equal(P.barbellRamp(rampEx(225),equipment,45,[45]).reason,'manual');
+ for(const extra of [{sides:true},{timed:true},{assisted:true}])assert.equal(P.barbellRamp(rampEx(225,'lb',extra),'bb',45,[45]).reason,'manual');
+ assert.equal(P.barbellRamp(rampEx(225,'lb',{sets:[{t:'n',w:225,u:'lb',done:true}]}),'bb',45,[45]).reason,'started');
+ assert.equal(P.barbellRamp(rampEx(35),'bb',45,[45]).reason,'light');
+ assert.equal(P.barbellRamp(rampEx(225),'bb',0,[45]).reason,'equipment');
+ assert.deepEqual(P.barbellRamp(rampEx(225),'bb',45,[]).sets,[{w:45,u:'lb',r:8}]);
+});
