@@ -64,7 +64,12 @@ The owner-provided Master Development Directive V2.1 is authoritative. Its full 
 
 ## Legacy browser suite comparison
 
-The original `accept.py`, `premium.py` and `stage2.py` were rerun against both the candidate and exact production baseline using the same Chromium binary. Both versions stopped at the same points. The old acceptance fixture found no compatible substitution in its equipment profile, the premium fixture waited for a retired plan-save label, and the stage 2 fixture expected a cable-equipment toggle absent from the selected profile. Downstream checks in those scripts are still unverified. The new browser acceptance applies to the workflows it exercises.
+The original `accept.py`, `premium.py` and `stage2.py` were first rerun against both the candidate and exact production baseline using the same Chromium binary. Both versions stopped at the same points. On Dec 6 (Claude session) the fixtures were repaired (RW-41.01/02) and now run end to end against the candidate on port 3123. `accept.py`: 28 checks passed, `stage2.py`: 13 passed, `premium.py`: 3 sections passed, with no failures or page errors.
+- `accept.py` and `stage2.py` tap Skip on the new optional readiness check-in after starting a planned day.
+- `accept.py` uses the first exercise that has an equipment-compatible swap instead of assuming the second one does. The app correctly offers none for single-leg leg press with that profile.
+- `premium.py` waits for the plan-save button by its data attribute (the label is now "Save & start plan"). It then opens Plan before Check balance, because saving now opens Today.
+- `stage2.py` exposed a real product gap, now fixed. Adjust today → Equipment taken listed only profile equipment and treated today's planned cable exercises as unavailable whenever the profile omitted the cable tower. `workoutEquipment()` now adds equipment required by today's planned exercises for both the checklist and the swap proposal.
+- The manual Do it later button and Coach's deferral now share `RWAdjust.deferExercise`. The button keeps its unlimited, started-allowed behavior.
 
 ## Release and rollback
 

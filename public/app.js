@@ -3568,8 +3568,19 @@ function proposeShort(mins) {
   const time = Math.ceil(sessionMinutes(exs));
   return {title:`Fit today into ${mins} minutes`,after:exs,diff,overLimit:time>mins,explain:`About ${time} min left, including cardio and recovery. ${time > mins ? "The remaining work exceeds your time limit." : "Favorite activities and main lifts take priority."}`};
 }
+// Equipment available today: the profile plus anything today's planned exercises need. A planned
+// exercise implies the athlete has its equipment, even if the profile list is incomplete (RW-P49).
+function workoutEquipment(exercises = ACTIVE?.exercises || []) {
+  const base = equipFor("home"), extra = new Set();
+  for (const e of exercises) {
+    const expr = e.skipped ? "" : exOf(e.exId).e;
+    if (!expr || hasEquip(expr, base)) continue;
+    for (const k of expr.split("|")[0].split("+")) if (k !== "bw") extra.add(k);
+  }
+  return [...new Set([...base, ...extra])];
+}
 function proposeEquip(missing, label) {
-  const exs = cloneEx(ACTIVE.exercises), eq = label === "travel" ? equipFor("travel") : equipFor("home").filter(k => !missing.includes(k));
+  const exs = cloneEx(ACTIVE.exercises), eq = label === "travel" ? equipFor("travel") : workoutEquipment(ACTIVE.exercises).filter(k => !missing.includes(k));
   const diff = [];
   for (const e of exs) {
     if (e.skipped || started(e)) continue;
@@ -3657,7 +3668,7 @@ function adjustSheet() {
   const m = Math.ceil(sessionMinutes(ACTIVE.exercises));
   sheet(`<h3>Adjust today</h3><p class="small mute">Changes apply to today only and you'll see exactly what changes before anything happens. Currently about ${m} min left including rest.</p>
   <div class="card stack" style="gap:8px"><b>Short on time</b><div class="row" style="flex-wrap:nowrap"><select id="adjMin">${[15,20,25,30,40,45,60].map(x => `<option ${x === 25 ? "selected" : ""}>${x}</option>`).join("")}</select><span>minutes</span><button class="btn pri" data-act="adjShort">Fit it</button></div></div>
-  <div class="card stack" style="gap:8px"><b>Equipment taken or missing</b><div class="checks">${equipFor("home").filter(k => k !== "bw").map(k => `<label><input type="checkbox" data-miss="${k}"> ${esc(RW.EQUIP[k])}</label>`).join("")}</div><button class="btn" data-act="adjEquip">Swap around it</button></div>
+  <div class="card stack" style="gap:8px"><b>Equipment taken or missing</b><div class="checks">${workoutEquipment().filter(k => k !== "bw" && RW.EQUIP[k]).map(k => `<label><input type="checkbox" data-miss="${k}"> ${esc(RW.EQUIP[k])}</label>`).join("")}</div><button class="btn" data-act="adjEquip">Swap around it</button></div>
   <div class="card stack" style="gap:8px"><b>Hotel / travel version</b><p class="small mute" style="margin:0">Uses your travel equipment: ${equipFor("travel").map(k => esc(RW.EQUIP[k])).join(", ")}.</p><button class="btn" data-act="adjTravel">Build travel version</button></div>
   ${aiReady() ? `<div class="card ai stack" style="gap:8px"><b>Ask the coach</b><input type="text" id="adjAsk" placeholder="e.g. my lower back is tight, keep it light"><button class="btn" data-act="adjAI">Suggest changes</button><p class="small mute" style="margin:0">AI suggestions are checked against the library, your equipment, your avoidance rules and the time limit before they're shown.</p></div>` : ""}`);
 }
@@ -3869,7 +3880,7 @@ document.addEventListener("click", async e => {
       e2.sets = e2.sets.filter(z => !(z.t === "w" && !z.done)); e2.sets.unshift(...ws.map(w => ({id:uid(), t:"w", w:S.settings.units === "kg" ? rnd(w.w * KG, .5) : w.w, u:S.settings.units, r:w.r, rpe:"", done:false}))); await saveActive(); render(); toast(`Added ${ws.length} warm-up sets (not counted in records)`); break; }
     case "platesFor": { const e2 = A.exercises[ei]; const z = e2.sets.find(s => !s.done && s.w !== "") || e2.sets.find(s => s.w !== ""); const w = z ? toLb(+z.w, z.u) : 0; if (!w) { toast("Enter a weight first"); break; } const {out, left} = platesFor(w, S.settings.bar, S.settings.plates); sheet(`<h3>${esc(e2.name)} · ${rnd(w, .5)} lb</h3><div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side on a ${S.settings.bar} lb bar</span></div>${platesSvg(out)}${left > 0 ? `<p class="small" style="color:var(--warn)">Not exact with your plates — ${left} lb short per side.</p>` : ""}<button class="btn" data-act="close">Close</button>`); break; }
     case "busy": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}: equipment busy</h3><p class="small mute">Your saved routine won't change.</p><div class="list"><button class="li" data-act="busyLater" data-ei="${ei}"><span class="grow"><b>Do it later</b><span class="small mute">Move to the end of today's session</span></span></button><button class="li" data-act="busySwap" data-ei="${ei}"><span class="grow"><b>Swap for an equivalent</b><span class="small mute">Same movement pattern, fits your equipment & rules. Keeps the target sets/reps/effort; weight starts blank.</span></span></button><button class="li" data-act="busySkip" data-ei="${ei}"><span class="grow"><b>Skip it today</b></span></button></div>`); break; }
-    case "busyLater": { const [e2] = A.exercises.splice(ei, 1); A.exercises.push(e2); await saveActive(); closeSheet(); render(); toast(`${e2.name} moved to the end`); break; }
+    case "busyLater": { const e2 = A.exercises[ei], moved = RWAdjust.deferExercise(A, e2.uid, {allowStarted:true, limit:Infinity}); if (moved.ok) { A.exercises = moved.workout.exercises; await saveActive(); } closeSheet(); render(); toast(`${e2.name} moved to the end`); break; }
     case "busySkip": case "skip": A.exercises[ei].skipped = "busy"; await saveActive(); closeSheet(); render(); break;
     case "busySwap": case "swapEx": if (A) swapForToday(A,A.exercises[ei]); break;
     case "pain": { const e2 = A.exercises[ei]; e2.skipped = "pain"; await saveActive(); closeSheet(); render(); sheet(`<h3>Stopped ${esc(e2.name)}</h3><p>Good call. Don't push through pain. If it doesn't settle, or you notice numbness, tingling, weakness, or pain running down a leg, contact your doctor or physical therapist. Loss of bladder or bowel control or numbness in the groin needs emergency care.</p><p class="small mute">Repwright won't suggest a "safe" replacement for an injury. You can continue with the rest of your session if you feel fine.</p><button class="btn pri" data-act="close">OK</button>`); break; }

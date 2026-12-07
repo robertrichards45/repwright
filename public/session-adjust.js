@@ -147,12 +147,15 @@
     return null;
   }
 
-  // Moves an unstarted exercise behind the remaining work, once (RW-P49.03).
-  function deferExercise(workout, uid) {
+  // Moves an exercise behind the remaining work (RW-P49.03). Coach uses the defaults: unstarted
+  // exercises only, once each. The manual "Do it later" button allows started ones and repeats.
+  function deferExercise(workout, uid, {allowStarted = false, limit = 1} = {}) {
     const next = clone(workout);
     const i = next.exercises.findIndex(e => e.uid === uid);
     const e = next.exercises[i];
-    if (!e || e.sets.some(s => s.done) || e.deferCount >= 1) return {ok:false, reason:e ? "started" : "missing", workout};
+    if (!e) return {ok:false, reason:"missing", workout};
+    if (!allowStarted && e.sets.some(s => s.done)) return {ok:false, reason:"started", workout};
+    if ((e.deferCount || 0) >= limit) return {ok:false, reason:"limit", workout};
     next.exercises.splice(i, 1);
     e.deferCount = (e.deferCount || 0) + 1;
     next.exercises.push(e);

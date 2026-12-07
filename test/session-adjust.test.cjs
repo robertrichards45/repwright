@@ -77,9 +77,11 @@ test('deferring moves an unstarted exercise to the end once', () => {
   const w = workout(); const uid = w.exercises[2].uid;
   const first = A.deferExercise(w, uid);
   assert.equal(first.ok, true); assert.equal(first.workout.exercises.at(-1).uid, uid);
-  assert.equal(A.deferExercise(first.workout, uid).ok, false);
+  assert.equal(A.deferExercise(first.workout, uid).reason, 'limit');
+  assert.equal(A.deferExercise(first.workout, uid, {limit:Infinity}).ok, true);
   const started = workout(); started.exercises[1].sets[0].done = true;
   assert.equal(A.deferExercise(started, started.exercises[1].uid).reason, 'started');
+  assert.equal(A.deferExercise(started, started.exercises[1].uid, {allowStarted:true}).ok, true);
 });
 
 test('short time is passed on for the existing short-on-time proposal, not trimmed twice', () => {

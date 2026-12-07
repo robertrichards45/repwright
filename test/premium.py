@@ -16,8 +16,10 @@ async def main():
 
         await p.goto(base + "#build")
         await p.locator("[data-premium=buildRules]").click()
-        await p.get_by_text("Save and activate this program").wait_for()
+        await p.locator("[data-premium=applyPlan]").wait_for()  # label is now "Save & start plan"
         await p.locator("[data-premium=applyPlan]").click()
+        await p.get_by_text("New plan is active").wait_for()  # saving now opens Today
+        await p.goto(base + "#plan")
         await p.get_by_text("Check balance", exact=True).click()
         await p.get_by_text("Primary muscles").wait_for()
         await p.goto(base + "#review")
