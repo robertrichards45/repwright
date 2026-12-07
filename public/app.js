@@ -550,6 +550,8 @@ function closeSheet() { const s = $("#sheet"); if (s) s.remove(); if (otherWindo
 // RW-16.03/RW-42.03: another window of this app saved data. Reload from storage so this window never writes
 // stale data over newer work. Wait while the person is typing, a sheet is open or a save is in flight here.
 let otherWindowChanged = false, otherWindowTimer = null;
+// A refresh deferred while typing runs once the field loses focus.
+document.addEventListener("focusout", () => { if (otherWindowChanged) queueOtherWindowRefresh(); });
 function queueOtherWindowRefresh(message) {
   if (message?.store && !["kv","sessions","programs"].includes(message.store)) return;
   clearTimeout(otherWindowTimer); otherWindowTimer = setTimeout(refreshFromOtherWindow, 120);
@@ -557,7 +559,9 @@ function queueOtherWindowRefresh(message) {
 async function refreshFromOtherWindow() {
   otherWindowChanged = true;
   const focused = document.activeElement;
-  const typing = focused && focused !== document.body && focused.matches?.("input,textarea,select") && !focused.closest("#sheet");
+  // Only text entry defers the refresh; a dropdown or checkbox change is already saved.
+  const typing = focused && focused !== document.body && !focused.closest("#sheet") &&
+    focused.matches?.('textarea,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit])');
   if (typing || $("#sheet") || guidedWrite || workoutPhaseWrite || equipmentTodayWrite || finishingWorkout) {
     activeSyncBase ??= JSON.stringify(ACTIVE);
     return;
@@ -2809,12 +2813,16 @@ async function performWorkoutReview(session, automatic, onRevised) {
   refreshWorkoutReview(session);
   const provider = SERVER.provider, expected = JSON.stringify(session);
   let current = session;
-  const matchesView = () => SESS.includes(session) && JSON.stringify(session) === expected;
+  // Match by id, not object identity: another window's save reloads SESS with new objects mid-review.
+  const view = () => SESS.find(entry => entry.id === session.id) || null;
+  const matchesView = () => { const v = view(); return !!v && JSON.stringify(v) === expected; };
   function reconcile(latest) {
-    if (!matchesView()) return;
+    const i = SESS.findIndex(entry => entry.id === session.id);
+    if (i < 0) { current = null; return; }
+    if (JSON.stringify(SESS[i]) !== expected) { current = SESS[i]; return; }   // the view is already newer
     current = latest;
-    if (latest) SESS[SESS.indexOf(session)] = latest;
-    else SESS = SESS.filter(entry => entry !== session);
+    if (latest) SESS[i] = latest;
+    else SESS = SESS.filter((_, k) => k !== i);
   }
   try {
     const stored = await RWDB.get("sessions",session.id);
@@ -2839,11 +2847,12 @@ async function performWorkoutReview(session, automatic, onRevised) {
     if (!matchesView() || !hasAiConsent(provider) || (SERVER.provider && SERVER.provider !== provider)) return;
     const saved = await RWDB.saveWorkoutReview(session.id,expected,next);
     if (!saved.saved) reconcile(saved.latest);
-    else if (matchesView()) session.coachReview = next;
+    else if (matchesView()) { const v = view(); v.coachReview = next; if (v !== session) session.coachReview = next; current = v; }
   } catch (error) {
     warnSave(error);
   } finally {
     reviewsInFlight.delete(session.id);
+    if (current === session && view() !== session) current = view();
     if (current !== session && route() === "session" && routeArg() === session.id) {
       if (current) render();
       else go("history");

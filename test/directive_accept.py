@@ -230,12 +230,13 @@ async def main():
         async def mock_review(route):
             prompt = route.request.post_data_json["prompt"]
             requests.append(prompt)
+            # One review per log across tabs (cross-tab lock): the tab holding the lock re-reviews the
+            # corrected log, so the summary follows the log content, not the tab that asked.
+            stale = route.request.frame.page == page and '"lastReading":"0.6 mi"' in prompt
             if route.request.frame.page == page:
                 delayed_started.set()
                 await release_delayed.wait()
-                summary = "Delayed review for the old workout log."
-            else:
-                summary = "Review of the corrected workout log."
+            summary = "Delayed review for the old workout log." if stale else "Review of the corrected workout log."
             await route.fulfill(json={"json":{"summary":summary}})
 
         async def open_review(tab, title):
@@ -250,9 +251,12 @@ async def main():
         await asyncio.wait_for(delayed_started.wait(),timeout=8)
         await second.get_by_text("Cardio distance settings",exact=True).click()
         await second.locator('[data-distance-field="distanceUnit"]').select_option("km")
-        await expect(second.locator("[data-workout-review]")).to_contain_text("Review of the corrected workout log.")
+        await second.wait_for_timeout(500)
+        assert len(requests) == 1, "the second tab started a duplicate review while one was in flight"
         release_delayed.set()
         await expect(page.locator("[data-workout-review]")).to_contain_text("Review of the corrected workout log.")
+        await expect(page.locator("[data-workout-review]")).not_to_contain_text("Delayed review")
+        await expect(second.locator("[data-workout-review]")).to_contain_text("Review of the corrected workout log.")
         assert len(requests) == 2
         assert '"lastReading":"0.6 mi"' in requests[0]
         assert '"lastReading":"0.6 km"' in requests[1]

@@ -94,7 +94,7 @@ h3{font-size:21px;font-weight:600}
 .btn:disabled{opacity:.5;cursor:default}
 .btn svg{width:18px;height:18px}
 :focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 70%,transparent);outline-offset:2px}
-input[type=text],input[type=number],input[type=search],input[type=date],input[type=time],select,textarea{width:100%;min-height:46px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:16px}
+input:not([type]),input[type=text],input[type=number],input[type=search],input[type=date],input[type=time],select,textarea{width:100%;min-height:46px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:16px}
 textarea{min-height:90px;resize:vertical}
 label.f{display:grid;gap:6px;font-size:14px;font-weight:600}
 .tag{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--card2);color:var(--mute);white-space:nowrap}
@@ -285,7 +285,7 @@ h3{font:600 17px/1.25 var(--ft)}
 .fp-btn svg{width:20px;height:20px}
 .tag{background:var(--card2);border:1px solid var(--line)}
 .seg button{background:var(--surf);border-color:var(--line)}.seg button.on{background:var(--acc);border-color:var(--acc);color:#fff}
-input[type=text],input[type=number],input[type=search],input[type=date],input[type=time],select,textarea{background:var(--bg2);border-color:var(--line)}
+input:not([type]),input[type=text],input[type=number],input[type=search],input[type=date],input[type=time],select,textarea{background:var(--bg2);border-color:var(--line)}
 /* header: forged bar, compact; expands into the cinematic hero at the top of Today */
 header.top{background:linear-gradient(180deg,#0d0d0f,#0b0b0c);border-bottom:1px solid rgba(201,205,211,.08);transition:background .25s,border-color .25s}
 header.top .brand{transition:opacity .2s}

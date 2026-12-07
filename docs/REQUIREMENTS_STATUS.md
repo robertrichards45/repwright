@@ -133,6 +133,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-P48.04 (short, travel and different-gym versions) | yes | yes | — | n/a | yes | [81] |
 | RW-VOICE.01 (fixture; real listening is a device check) | yes | yes | — | n/a | yes | [81] |
 | RW-VOICE.02 (fixture; real listening is a device check) | yes | yes | — | n/a | yes | [81] |
+| RW-41.02 (stale fixtures repaired: directive_accept, schedule_accept) | yes | yes | — | n/a | yes | [82] |
+| RW-42.03 (cross-tab review after a correction) | yes | yes | — | n/a | yes | [82] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

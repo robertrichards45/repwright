@@ -1,4 +1,4 @@
-"""Chromium acceptance for Not today: move to tomorrow, rest day and undo (RW-P58.01). Synthetic plan, external hosts blocked."""
+"""Chromium acceptance for Not today: reviewed move to an open day (tomorrow is already planned, so it is not offered), rest day and undo (RW-P58.01, PR #55 reviewed moves). Synthetic plan, external hosts blocked."""
 import asyncio, datetime, os
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
@@ -26,14 +26,21 @@ async def main():
         await expect(hero.locator("h1")).to_have_text("Day A")
         await page.locator("[data-act=notToday]").click()
         await page.locator("[data-act=moveTomorrow]").click()
-        await expect(hero.locator("h1")).to_have_text("Day A")
+        sheet = page.locator("#sheet")
+        await expect(sheet).to_contain_text("Move today’s workout?")
+        tomorrow_iso = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+        options = await sheet.locator("select option").evaluate_all("o => o.map(x => x.value)")
+        assert options and tomorrow_iso not in options, f"an already planned day was offered: {options}"
+        await sheet.get_by_role("button", name="Move this workout", exact=True).click()
+        moved_to = datetime.date.fromisoformat(options[0])
+        await expect(page.locator(".toast")).to_contain_text(f"Day A moved to {moved_to.strftime('%a, %b')} {moved_to.day}")
+        await expect(hero.locator("h1")).to_have_text("Day B")
         await expect(hero).to_contain_text("TOMORROW")
-        await expect(hero).to_contain_text("Moved from")
         await expect(hero).to_contain_text("Today’s session was moved.")
         assert await page.evaluate("async () => (await window.RWDB.all('sessions')).length") == 0
         await hero.locator("[data-act=undoToday]").click()
         await expect(hero.locator("h1")).to_have_text("Day A")
-        await expect(hero).not_to_contain_text("Moved from")
+        await expect(hero).not_to_contain_text("was moved")
         await page.locator("[data-act=notToday]").click()
         await page.locator("[data-act=restToday]").click()
         await expect(hero.locator("h1")).to_have_text("Day B")
@@ -44,5 +51,5 @@ async def main():
         await expect(hero.locator("h1")).to_have_text("Day B")
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium 390px: Not today -> move to tomorrow, undo, rest day; plan and history unchanged; persists on reload")
+    print("PASS Chromium 390px: Not today -> reviewed move to the first open day (planned tomorrow not offered), undo, rest day; plan and history unchanged; persists on reload")
 asyncio.run(main())

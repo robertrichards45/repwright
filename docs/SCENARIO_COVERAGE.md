@@ -139,8 +139,7 @@ Run at commit 0007078 on 2026-12-07; 369 unit tests pass and 76 of 78 browser su
 
 ## Known failures
 
-- `directive_accept` — stale fixture: still expects the automatic workout review that Codex made optional (commit "Make automatic Coach workout reviews optional")
-- `schedule_accept` — stale fixture: predates the reviewed schedule moves from PR #55
+- none (directive_accept and schedule_accept repaired Dec 7; see evidence [82])
 
 ## Not covered by automation (device or live checks)
 
