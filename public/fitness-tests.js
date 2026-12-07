@@ -84,7 +84,7 @@
   const resultValue=r=>r.value===null?'Unknown':r.unit==='bool'?(r.value===1?'Completed':'Not completed'):r.value+' '+r.unit;
   async function browserDigest(value){const b=await root.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(b)].map(v=>v.toString(16).padStart(2,'0')).join('');}
   function mount(host,{load,commit,today,makeId,download,digest=browserDigest}){
-    let state=blank(),raw=null,draft=null,active=null,readings={},resultDate=today(),confirmed=false,confirmRules=false,notice='',error='',busy=false,ready=false,preview=null;
+    let state=blank(),raw=null,draft=null,active=null,readings=Object.create(null),resultDate=today(),confirmed=false,confirmRules=false,notice='',error='',busy=false,ready=false,preview=null;
     const newEvent=()=>({id:makeId(),label:'',protocol:'',unit:'rep',direction:'at-least',minimum:''});
     function draw(){
       if(!host.isConnected)return;
@@ -114,7 +114,7 @@
       state=next;raw=next;
     }
     function preparePreview(){
-      const values={};
+      const values=Object.create(null);
       for(const e of active.spec.events){const v=readings[e.id];if(v===''||v===undefined)continue;values[e.id]={unit:e.unit,value:e.unit==='bool'?v==='1':numeric(v)};}
       const next=addResult(state,active,{id:makeId(),date:resultDate,today:today(),confirmed,readings:values});
       return {next,score:S.scoreCustomTest(active.spec,next.results.at(-1).readings)};
@@ -131,11 +131,11 @@
           if(!confirmRules)throw Error('Confirm the custom rules first');
           const spec={id:draft.id||makeId(),version:makeId(),label:draft.label,origin:'custom',confirmed:true,mode:'pass-fail',events:draft.events.map(e=>({...e,minimum:numeric(e.minimum)}))};
           const next=await addVersion(state,spec,digest);await write(next);draft=null;active=null;notice='Confirmed custom rules saved.';
-        }else if(action.startsWith('open_')){active=state.tests[Number(action.slice(5))];readings={};confirmed=false;resultDate=today();preview=null;}
+        }else if(action.startsWith('open_')){active=state.tests[Number(action.slice(5))];readings=Object.create(null);confirmed=false;resultDate=today();preview=null;}
         else if(action==='back'){active=null;preview=null;}
         else if(action==='revise'){if(active.spec.mode!=='pass-fail')throw Error('This editor supports pass/fail rules only');draft={id:active.spec.id,label:active.spec.label,events:active.spec.events.map(e=>({...e}))};confirmRules=false;}
         else if(action==='preview')preview=preparePreview();
-        else if(action==='saveResult'){if(!preview)throw Error('Review the current result first');await write(preview.next);readings={};confirmed=false;preview=null;notice='Result saved to its original rules version.';}
+        else if(action==='saveResult'){if(!preview)throw Error('Review the current result first');await write(preview.next);readings=Object.create(null);confirmed=false;preview=null;notice='Result saved to its original rules version.';}
         else if(action.startsWith('deleteResult_')){const id=action.slice(13);await write({...state,results:state.results.filter(r=>r.id!==id)});preview=null;notice='Result deleted.';}
         else if(action==='export'){download('beyondrep-fitness-tests.json',JSON.stringify(state,null,2),'application/json');notice='Fitness test export created.';}
       }catch(e){error=e.message||'Could not complete action';}
