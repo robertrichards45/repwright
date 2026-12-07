@@ -23,11 +23,70 @@
     if(state==='quoted')fail(index,'a quoted cell is not closed.');
     cells.push(value.trim());return cells;
   }
+  const textHeading='BeyondRep training plan';
+  const textExample=[
+    textHeading,'Weeks 1-2','Monday: Upper','Timers: warm-up 6, cool-down 4',
+    '- Barbell bench press | 3 sets | 8-10 reps | rest 90 s | 75 lb | Keep two reps in reserve',
+    'Wednesday: Easy cardio','- Incline treadmill walk | 1 set | 20 min | rest 0 s'
+  ].join('\n');
+  function textTable(lines,first){
+    const csv=[...header,...phaseHeader].join(','),quote=value=>'"'+value.replaceAll('"','""')+'"';
+    const rows=[csv],lineNumbers=[first+1],seenDays=new Set();let weeks=null,weekday=null,workout='',dayItems=0,phaseItems=0,timers=null;
+    const error=(at,why)=>{throw Error('Line '+at+': '+why);};
+    for(let i=first+1;i<lines.length;i++){
+      const value=lines[i].trim(), at=i+1;
+      if(!value)continue;
+      const range=/^Weeks?\s+(\d{1,2}(?:\s*[-–]\s*\d{1,2})?)$/i.exec(value);
+      if(range){
+        if((weeks&&!phaseItems)||(weekday&&!dayItems))error(at,'add at least one exercise before starting a new week block.');
+        weeks=range[1];weekday=null;workout='';dayItems=0;phaseItems=0;timers=null;
+        continue;
+      }
+      const day=/^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday):\s*(.+)$/i.exec(value);
+      if(day){
+        if(!weeks)error(at,'start with a week range, such as Weeks 1-2.');
+        if(weekday&&!dayItems)error(at,'add exercises to the workout above before starting another day.');
+        const when=day[1].toLowerCase();
+        const key=weeks.replace(/\s+/g,'').replace('–','-')+'/'+when;
+        if(seenDays.has(key))error(at,'list each weekday once per week block.');
+        seenDays.add(key);weekday=when;workout=day[2].trim();dayItems=0;timers=null;
+        continue;
+      }
+      const phase=/^Timers:\s*warm[- ]up\s+(\d{1,2}|-),\s*cool[- ]down\s+(\d{1,2}|-)$/i.exec(value);
+      if(phase){
+        if(!weekday||dayItems||timers)error(at,'put one optional timer line after the weekday, before exercise rows.');
+        timers=[phase[1]==='-'?'':phase[1],phase[2]==='-'?'':phase[2]];
+        continue;
+      }
+      if(!/^[-•]\s/.test(value))error(at,'use a weekday heading like Monday: Strength, or start an exercise with a dash.');
+      if(!weekday)error(at,'add a weekday and workout name above this exercise.');
+      const chunks=value.slice(1).split('|').map(s=>s.trim());
+      if(chunks.length<4||chunks.length>6)error(at,'include exercise | sets | reps or time | rest, then optional load and notes.');
+      const [exercise,sets,effort,rest,load='',note='']=chunks;
+      const amount=/^(\d{1,2})\s+sets?$/i.exec(sets), seconds=/^rest\s+(\d{1,3})\s+(s|secs?|seconds?|mins?|minutes?)$/i.exec(rest);
+      if(!amount||!seconds||!/^\d{1,4}(?:\s*[-–]\s*\d{1,3})?\s+(?:reps?|s|secs?|seconds?|mins?|minutes?)$/i.test(effort))
+        error(at,'include explicit sets, reps or time, and rest, e.g. 3 sets | 8-10 reps | rest 90 s.');
+      if(rows.length>maxRows)error(at,'the plan can have at most '+maxRows+' exercise rows.');
+      rows.push([weeks,weekday,workout,exercise,amount[1],effort.replace(/\s+reps?$/i,''),String(Number(seconds[1])*(/^m/i.test(seconds[2])?60:1)),load,note,...(timers||['',''])].map(quote).join(','));
+      lineNumbers.push(at);dayItems++;phaseItems++;
+    }
+    if(!rows[1]||!dayItems)error(lines.length,'add at least one exercise to the final workout day.');
+    return {csv:rows.join('\n'),lineNumbers};
+  }
   function parse(raw,resolve){
     if(typeof raw!=='string'||new TextEncoder().encode(raw).length>maxBytes)fail(0,'Paste up to 64 KB of plan text.');
     if(typeof resolve!=='function')fail(0,'The exercise list is unavailable.');
     const lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/),first=lines.findIndex(line=>line.trim());
     if(first<0)fail(0,'Paste a plan with the template headings and at least one exercise.');
+    if(lines[first].trim().toLowerCase()===textHeading.toLowerCase()){
+      const text=textTable(lines,first);
+      try{return parse(text.csv,resolve);}
+      catch(error){
+        const m=/^Row (\d+): (.*)$/.exec(error?.message||'');
+        if(m&&text.lineNumbers[+m[1]-1])throw Error('Line '+text.lineNumbers[+m[1]-1]+': '+m[2]);
+        throw error;
+      }
+    }
     const sep=lines[first].includes('\t')?'\t':',';
     const keys=columns(lines[first],sep,first+1);
     const headings=keys.map(key=>key.toLowerCase());
@@ -123,6 +182,6 @@
     return [headings,...rows].map(row=>row.map(safe).join(separator)).join('\n')+'\n';
   }
   const example=template('tsv',true);
-  const api={header,parse,identity,template,example,maxBytes};
+  const api={header,parse,identity,template,example,textExample,maxBytes};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWPlanImport=api;
 })(typeof window==='undefined'?globalThis:window);
