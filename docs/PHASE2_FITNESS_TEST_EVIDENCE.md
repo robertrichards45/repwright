@@ -25,3 +25,7 @@ The agency recruiting page lists push-ups, forearm plank and a 1.5-mile run, wit
 ## Review a training setup (partial BR2-09.05/.06/.08)
 
 The app reuses the offline, deterministic intake rules for the currently selected custom test version. A user can review their calendar availability, training experience, explicitly confirmed equipment, and one comparable saved attempt. Missing events stay unknown. Urgent symptoms, reported restrictions, and under-18 inputs are not converted into an adult workout plan. The form is temporary and never saved, transmitted to Coach, or used to claim eligibility. It does not yet create a plan or pass context to the program builder.
+
+## Reviewed in-app handoff to the program builder
+
+After completing an eligible local setup review, the user can preview and accept supported schedule, experience and equipment fields into an editable builder draft. Availability rounds down, unsupported facilities are identified instead of guessed, and the transfer never includes test scores, age or restriction answers. The current plan and saved programs are untouched; no AI request or program generation occurs until the user separately chooses an existing builder action. A tailored event-specific plan and independent evidence review remain open.

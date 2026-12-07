@@ -574,7 +574,7 @@ VIEWS.import = () => {
 let planWeek = null;
 VIEWS.fitnesstests = () => '<div id="fitnessTestHost"></div>';
 VIEWS.fitnesstests.after = () => {
-  const host=$("#fitnessTestHost");if(host&&window.RWFitnessTests)RWFitnessTests.mount(host,{load:()=>RWDB.get("kv","fitnessTests"),commit:(expected,next)=>RWDB.compareAndPutFitnessTests(expected,next),today:ymd,makeId:uid,download});
+  const host=$("#fitnessTestHost");if(host&&window.RWFitnessTests)RWFitnessTests.mount(host,{load:()=>RWDB.get("kv","fitnessTests"),commit:(expected,next)=>RWDB.compareAndPutFitnessTests(expected,next),today:ymd,makeId:uid,download,availableGear:Object.keys(RW.EQUIP),openBuilder:premiumBridge.openFitnessBuilder});
 };
 VIEWS.plan = () => {
   const p = prog();
@@ -4783,7 +4783,7 @@ const guide = RWGuidedSession.install({
   savePromptAnswer:saveGuidedPromptAnswer,
 });
 
-RWPremium.install({
+const premiumBridge=RWPremium.install({
   VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
   prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,

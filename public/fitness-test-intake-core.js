@@ -45,6 +45,21 @@ function prepareIntake(snapshot,input={}) {
   const draft={testId:spec.id,version:spec.version,fingerprint,official:false,asOf:input.asOf,testDate:input.testDate,age:input.age,experience:input.experience,daysPerWeek:input.daysPerWeek,minutesPerSession:input.minutesPerSession,equipmentIds:[...new Set(input.equipmentIds)],observations:context,analysis,events:spec.events.map(e=>({id:e.id,label:e.label,protocol:e.protocol,unit:e.unit,direction:e.direction,minimum:e.minimum})),requiresEvidenceReview:true,requiresPlanApproval:true};
   return {status:'review',draft};
 }
-  const api={prepareIntake};
+  const gearLabels={run:'outdoor running route',pool:'pool',gym:'other gym access'};
+  function builderFields(review,label,available,today){
+    if(review?.status!=='review'||!review.draft||!date(today)||typeof label!=='string'||!label.trim()||!Array.isArray(available))
+      throw Error('Review the fitness training setup first.');
+    const d=review.draft;
+    if(!integer(d.daysPerWeek,1,7)||!integer(d.minutesPerSession,15,180)||!['beginner','intermediate','advanced'].includes(d.experience))
+      throw Error('The program builder needs at least 15 minutes per session.');
+    if(d.asOf!==today||d.testDate&&(!date(d.testDate)||d.testDate<today))throw Error('Review the setup again for today.');
+    const gear=(d.equipmentIds||[]).filter(k=>k!=='bw'&&available.includes(k));
+    const unsupported=(d.equipmentIds||[]).filter(k=>k!=='bw'&&!available.includes(k)).map(k=>gearLabels[k]||'other equipment');
+    return {days:Math.min(6,d.daysPerWeek),minutes:Math.min(120,Math.floor(d.minutesPerSession/5)*5),
+      experience:d.experience==='beginner'?'new':d.experience,gear:[...new Set(gear)],unsupported:[...new Set(unsupported)],
+      eventDate:d.testDate||'',outcome:'Prepare for '+label.trim().slice(0,160),
+      adjusted:d.daysPerWeek>6||d.minutesPerSession>120||d.minutesPerSession%5!==0};
+  }
+  const api={prepareIntake,builderFields};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWFitnessIntake=api;
 })(typeof window==='undefined'?globalThis:window);

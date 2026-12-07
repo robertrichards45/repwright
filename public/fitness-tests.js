@@ -170,7 +170,7 @@
     }
     return S.analyzeVerifiedPreparation(test,{baseline,goal,testDate,asOf});
   }
-  function mount(host,{load,commit,today,makeId,download,digest=browserDigest}){
+  function mount(host,{load,commit,today,makeId,download,digest=browserDigest,openBuilder,availableGear=[]}){
     let state=blank(),raw=null,draft=null,active=null,readings=Object.create(null),resultDate=today(),confirmed=false,confirmRules=false,notice='',error='',busy=false,ready=false,preview=null;
     let comparison=null,compareId='',goalKind='pass',goalPoints='',goalTier='',targetDate='';
     let intakeOpen=false,intakeForm={},intakeResult=null;
@@ -224,7 +224,8 @@
         review=`<p role="alert">${escape(result.prompt)}</p>`;
       }else if(result?.status==='review'){
         const {draft}=result;
-        review=`<div id="ftIntakeReview" class="stack"><h4>Training setup for review</h4><p>${draft.daysPerWeek} training days per week, ${draft.minutesPerSession} minutes available per session.</p><p>${draft.analysis.missingEvents.length} test event${draft.analysis.missingEvents.length===1?'':'s'} without a comparable recorded result. Unknowns remain unknown.</p><p class="small mute">No training plan, pass prediction, medical clearance, or official result is generated here.</p></div>`;
+        review=`<div id="ftIntakeReview" class="stack"><h4>Training setup for review</h4><p>${draft.daysPerWeek} training days per week, ${draft.minutesPerSession} minutes available per session.</p><p>${draft.analysis.missingEvents.length} test event${draft.analysis.missingEvents.length===1?'':'s'} without a comparable recorded result. Unknowns remain unknown.</p><p class="small mute">No training plan, pass prediction, medical clearance, or official result is generated here.</p>
+          ${openBuilder&&draft.minutesPerSession>=15?button('handoffIntake','Take setup to program builder'):'<p class="small mute">The program builder needs at least 15 minutes per session.</p>'}</div>`;
       }
       return `<section class="card stack" aria-label="Fitness training setup"><h3>Review a training setup</h3>
         <p class="small mute">Only for preparation. These answers stay on this screen and are not saved or sent to Coach. Pick your goal and optional comparable baseline above.</p>
@@ -314,6 +315,7 @@
         else if(action==='openIntake'){intakeOpen=true;intakeForm={};intakeResult=null;}
         else if(action==='closeIntake'){intakeOpen=false;intakeForm={};intakeResult=null;}
         else if(action==='reviewIntake'){intakeResult=null;reviewIntake();}
+        else if(action==='handoffIntake'&&openBuilder){openBuilder(root.RWFitnessIntake.builderFields(intakeResult,active.spec.label,availableGear,today()));}
         else if(action==='revise'){draft=editDraft(active.spec);confirmRules=false;}
         else if(action==='compare'){const selected=attempts().find(r=>r.id===compareId);if(compareId&&!selected)throw Error('Select a current recorded baseline');comparison=compareAttempt(active,selected,{asOf:today(),testDate:targetDate||null,goal:currentGoal()});}
         else if(action==='saveGoal'){await write(saveGoal(state,active,{goal:currentGoal(),testDate:targetDate||null,savedOn:today()}));notice='Goal saved on this device.';}
