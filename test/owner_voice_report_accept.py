@@ -16,11 +16,13 @@ async def main():
             bound.bind(("127.0.0.1",0))
             port=bound.getsockname()[1]
         base=f"http://127.0.0.1:{port}"
-        env={"PATH":os.environ["PATH"],"PORT":str(port),"RW_REALTIME_OBSERVATION":"observe",
+        env={"PATH":os.environ["PATH"],"PORT":str(port),"RW_REALTIME_OBSERVATION":"staging",
             "RW_REALTIME_METER_DIRECTORY":private,"OPENAI_API_KEY":"test-not-a-real-key",
-            "APP_PASSCODE":"test-app","RW_REALTIME_OWNER_REPORT_TOKEN":TOKEN}
+            "APP_PASSCODE":"test-app","RW_REALTIME_OWNER_REPORT_TOKEN":TOKEN,
+            "RW_GOVERNED_VOICE_STAGING":"on","RW_GOVERNED_VOICE_TEST_TOKEN":"b"*40,
+            "RW_GOVERNED_VOICE_TEST_CAP_MICROS":"1150000","RW_GOVERNED_VOICE_TEST_RATE_DATE":"2026-12-07"}
         # Same production server code, no external fetch can succeed.
-        server=subprocess.Popen(["node","-e","global.fetch=async()=>{throw Error('fixture blocks outbound requests')};require('./server')"],
+        server=subprocess.Popen(["node","-e","Date.now=()=>Date.parse('2026-12-07T12:00:00Z');global.fetch=async()=>{throw Error('fixture blocks outbound requests')};require('./server')"],
                                 env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             for _ in range(60):
@@ -48,6 +50,8 @@ async def main():
                 assert response.status==200 and response.headers["cache-control"]=="no-store"
                 await expect(page.get_by_role("heading",name="BeyondRep private voice cost")).to_be_visible()
                 assert TOKEN not in await page.content()
+                await page.get_by_label("From UTC").fill("2026-12-07")
+                await page.get_by_label("Through UTC").fill("2026-12-07")
                 await page.get_by_label("Owner report credential").fill("test-app")
                 await page.get_by_role("button",name="Load report").click()
                 await expect(page.get_by_role("status")).to_have_text("Owner credential rejected.")
@@ -57,6 +61,9 @@ async def main():
                 await expect(page.get_by_role("heading",name="Observed voice usage")).to_be_visible()
                 await expect(page.get_by_text("Not invoice-verified.",exact=False)).to_be_visible()
                 await expect(page.get_by_role("heading",name="By customer")).to_be_visible()
+                await expect(page.get_by_text("$1.15 remains for a new test",exact=False)).to_be_visible()
+                await expect(page.get_by_text("reference (gpt-realtime-1.5): room at last check",exact=False)).to_be_visible()
+                await expect(page.get_by_text("candidate (gpt-realtime-2.1-mini): not enough room for a new hold",exact=False)).to_be_visible()
                 await expect(page.get_by_label("Owner report credential")).to_have_value("")
                 assert TOKEN not in page.url
                 assert await page.evaluate("() => localStorage.length === 0 && sessionStorage.length === 0")

@@ -1,7 +1,7 @@
 'use strict';
 const {createHash,timingSafeEqual}=require('node:crypto');
 const {RATE_DATE}=require('./realtime-cost');
-const {createGovernedVoiceTurn}=require('./governed-voice-turn');
+const {createGovernedVoiceTurn,turnHold,DEFAULT_TURN_TIMEOUT_MS}=require('./governed-voice-turn');
 const {keysAt,budgetView,readStagingUsage}=require('./ai-spend-guard');
 const {pilotFixture}=require('./voice-pilot-fixtures');
 const choices=Object.freeze({reference:'gpt-realtime-1.5',candidate:'gpt-realtime-2.1-mini'});
@@ -9,6 +9,9 @@ const token=/^[A-Za-z0-9_-]{32,128}$/;
 const caseFields=new Set(['lane','text','audioFixture','attemptId','style','voice']);
 const attempt=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const hash=x=>createHash('sha256').update(x).digest();
+const reviewed=Date.parse(RATE_DATE+'T00:00:00.000Z');
+const rateCardValid=time=>Number.isSafeInteger(time)&&time>=reviewed&&time<reviewed+7*86400000;
+const free=w=>Math.max(0,w.capMicros-w.observedMicros-w.heldMicros);
 function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGovernedVoiceTurn,now=Date.now}={}){
   // A no-default, single-owner benchmark lane. It is not a customer authentication system.
   if(env.RW_GOVERNED_VOICE_STAGING!=='on')return null;
@@ -38,8 +41,7 @@ function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGo
     if(hasText===hasAudio||(hasAudio&&Object.hasOwn(body,'text'))||(hasText&&Object.hasOwn(body,'audioFixture')))
       return {ok:false,reason:'invalid-input'};
     if(pauseRequested)return {ok:false,reason:'paused'};
-    const reviewed=Date.parse(RATE_DATE+'T00:00:00.000Z'),time=now();
-    if(!Number.isFinite(time)||time<reviewed||time>=reviewed+7*86400000)return {ok:false,reason:'rate-card-expired'};
+    if(!rateCardValid(now()))return {ok:false,reason:'rate-card-expired'};
     if(active)return {ok:false,reason:'busy'};
     let fixtureAudio;
     if(hasAudio){
@@ -71,14 +73,29 @@ function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGo
     return {ok:true,paused:true,scope:'isolated-voice-benchmark'};
   }
   async function budget(){
-    const at=now(),keys=keysAt('owner-voice-benchmark',at).filter(b=>b.cap==='globalDaily'||b.cap==='globalMonthly');
+    const actor='owner-voice-benchmark',at=now(),keys=keysAt(actor,at);
     return store.transact(async tx=>{
-      const limits={};
-      for(const b of keys){
-        limits[b.cap==='globalDaily'?'daily':'monthly']=budgetView(await tx.getBucket(b.key),cap);
+      const views=new Map();
+      // Same UTC boundary windows as admission. An active hold can lower capacity even while displayed spend is low.
+      for(const b of [...keys,...keysAt(actor,at+DEFAULT_TURN_TIMEOUT_MS)]){
+        if(!views.has(b.key))views.set(b.key,budgetView(await tx.getBucket(b.key),policy[b.cap]));
       }
-      return {scope:'isolated-voice-benchmark',paused:pauseRequested||await tx.isPaused('owner-voice-benchmark'),
-        active:!!active,limits,campaign:await readStagingUsage(tx,policy)};
+      const byCap=cap=>views.get(keys.find(b=>b.cap===cap).key);
+      const limits={daily:byCap('globalDaily'),monthly:byCap('globalMonthly')};
+      const campaign=await readStagingUsage(tx,policy);
+      const paused=pauseRequested||await tx.isPaused(actor),busy=!!active;
+      const headroomMicros=Math.min(free(campaign),...[...views.values()].map(free));
+      const funding=Object.fromEntries(Object.entries(choices).map(([lane,model])=>{
+        const holdMicros=turnHold(model);
+        let status='fundable-at-check';
+        if(paused)status='paused';
+        else if(!rateCardValid(at))status='rate-card-expired';
+        else if(busy)status='active-at-check';
+        else if(campaign.admissions.used>=campaign.admissions.limit)status='attempt-limit';
+        else if(holdMicros>headroomMicros)status='insufficient-room';
+        return [lane,{model,holdMicros,status}];
+      }));
+      return {scope:'isolated-voice-benchmark',paused,active:busy,limits,campaign,headroomMicros,funding};
     });
   }
   return {authorized,sample,pause,budget};

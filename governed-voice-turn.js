@@ -13,6 +13,7 @@ const specs=Object.freeze({
   'gpt-realtime-2.1-mini':Object.freeze({contextTokens:128000}),
 });
 const MAX_OUTPUT=500;
+const DEFAULT_TURN_TIMEOUT_MS=15000;
 const RATE=24000;
 const MAX_PCM_BYTES=RATE*2*15;
 const MODELS=Object.keys(specs);
@@ -45,7 +46,7 @@ function boundedText(text,max){
 function createGovernedVoiceTurn({
   store,provider,policy,model='gpt-realtime-2.1-mini',usageFeature='realtime-response',rateCardAccepted=false,
   connect=(url,opts)=>new WebSocket(url,opts),now=Date.now,operationId=randomUUID,
-  timeoutMs=15000,timer=setTimeout,cancel=clearTimeout,
+  timeoutMs=DEFAULT_TURN_TIMEOUT_MS,timer=setTimeout,cancel=clearTimeout,
 }={}){
   // Explicit opt-in to the checked rate-card revision. This factory remains unmounted pending quality review.
   if(!rateCardAccepted||!MODELS.includes(model)||!['realtime-response','isolated-benchmark-voice'].includes(usageFeature)||provider?.name!=='openai'||!provider.key||
@@ -182,4 +183,4 @@ function createGovernedVoiceTurn({
   }
   return {run,holdMicros,model};
 }
-module.exports={turnHold,createGovernedVoiceTurn};
+module.exports={turnHold,createGovernedVoiceTurn,DEFAULT_TURN_TIMEOUT_MS};

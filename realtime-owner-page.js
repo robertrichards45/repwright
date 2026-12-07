@@ -46,6 +46,14 @@ const script=String.raw
           for(const [period,w] of periods){
             add(result,'p',period+' cap '+currency.format(w.capMicros/1e6)+' · '+currency.format(w.heldMicros/1e6)+' held · '+currency.format(w.observedMicros/1e6)+' observed'+(w.atLimit?' · limit reached':w.approaching?' · nearing limit':'')+'.');
           }
+          if(b.funding){
+            add(result,'p',currency.format(b.headroomMicros/1e6)+' remains for a new test after active holds, across all applicable periods.');
+            const meanings={'fundable-at-check':'room at last check','paused':'paused','rate-card-expired':'rate review needed',
+              'active-at-check':'another test active at last check','attempt-limit':'attempt limit reached','insufficient-room':'not enough room for a new hold'};
+            for(const [lane,f] of Object.entries(b.funding)){
+              add(result,'p',lane+' ('+f.model+'): '+(meanings[f.status]||'status unavailable')+'. Conservative hold: '+currency.format(f.holdMicros/1e6)+'; not an expected charge.');
+            }
+          }
         }
       }
       const h=p.httpUsage;
