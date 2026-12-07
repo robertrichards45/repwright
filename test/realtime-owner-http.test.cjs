@@ -98,28 +98,38 @@ test('owner-only isolated HTTP benchmark blocks legacy live voice and persists t
   assert.equal((await call('test-turn',spendToken,{lane:'candidate',text:'hi'})).status,400);
   const ok=await call('test-turn',spendToken);
   assert.equal(ok.status,200);assert.equal(ok.headers.get('x-rw-estimated-micros'),'126');
+  assert.equal(ok.headers.get('x-rw-input-mode'),'text');
   assert.equal(Buffer.from(await ok.arrayBuffer()).toString('ascii',0,4),'RIFF');
   const repeat=await call('test-turn',spendToken,{lane:'reference',text:'Different text with a reused ID',attemptId});
   assert.equal(repeat.status,409);
   assert.equal((await repeat.json()).reason,'duplicate');
+  const audioId='00000000-0000-4000-8000-000000000002';
+  assert.equal((await call('test-turn',spendToken,{lane:'candidate',audioFixture:'rest-question',audioBase64:'AAAA',attemptId:audioId})).status,400);
+  assert.equal((await call('test-turn',spendToken,{lane:'candidate',audioFixture:'../unlisted',attemptId:audioId})).status,400);
+  assert.equal((await call('test-turn',spendToken,{lane:'candidate',audioFixture:'rest-question',text:'mixed inputs',attemptId:audioId})).status,400);
+  const audio=await call('test-turn',spendToken,{lane:'candidate',audioFixture:'rest-question',attemptId:audioId});
+  assert.equal(audio.status,200);
+  assert.equal(audio.headers.get('x-rw-input-mode'),'synthetic-audio');
+  assert.equal(Buffer.from(await audio.arrayBuffer()).toString('ascii',0,4),'RIFF');
+
   const report=await fetch(url+'/api/owner/voice-cost',{method:'POST',
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     body:'{"from":"2026-12-07","through":"2026-12-07"}'});
   assert.equal(report.status,200);
   const totals=await report.json();
-  assert.equal(totals.total.responses,1);
-  assert.equal(totals.total.estimatedUsd,.000126);
+  assert.equal(totals.total.responses,2);
+  assert.equal(totals.total.estimatedUsd,.000252);
   assert.equal(totals.dimensions.customer[0].id,'benchmark-operator');
   assert.equal(totals.dimensions.feature[0].id,'isolated-benchmark-voice');
-  assert.equal(totals.benchmarkBudget.limits.daily.observedMicros,126);
+  assert.equal(totals.benchmarkBudget.limits.daily.observedMicros,252);
   assert.equal(totals.benchmarkBudget.limits.monthly.capMicros,2000000);
-  assert.deepEqual(totals.benchmarkBudget.campaign.admissions,{used:1,limit:12});
-  assert.equal(totals.benchmarkBudget.campaign.observedMicros,126);
+  assert.deepEqual(totals.benchmarkBudget.campaign.admissions,{used:2,limit:12});
+  assert.equal(totals.benchmarkBudget.campaign.observedMicros,252);
   assert.equal(totals.benchmarkBudget.campaign.capMicros,2000000);
   assert.equal(totals.budgetEnforced,false);
   assert.ok(!JSON.stringify(totals).includes(attemptId));
   assert.equal((await call('test-pause',spendToken)).status,200);
-  assert.equal((await call('test-turn',spendToken,{lane:'candidate',text:'A new attempt',attemptId:'00000000-0000-4000-8000-000000000002'})).status,429);
+  assert.equal((await call('test-turn',spendToken,{lane:'candidate',text:'A new attempt',attemptId:'00000000-0000-4000-8000-000000000003'})).status,429);
   const health=await(await fetch(url+'/api/health')).json();
   assert.equal(health.liveVoicePaused,true);
   assert.equal(health.ai,false);

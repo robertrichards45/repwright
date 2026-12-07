@@ -3,8 +3,10 @@ const {createHash,timingSafeEqual}=require('node:crypto');
 const {RATE_DATE}=require('./realtime-cost');
 const {createGovernedVoiceTurn}=require('./governed-voice-turn');
 const {keysAt,budgetView,readStagingUsage}=require('./ai-spend-guard');
+const {pilotFixture}=require('./voice-pilot-fixtures');
 const choices=Object.freeze({reference:'gpt-realtime-1.5',candidate:'gpt-realtime-2.1-mini'});
 const token=/^[A-Za-z0-9_-]{32,128}$/;
+const caseFields=new Set(['lane','text','audioFixture','attemptId','style','voice']);
 const attempt=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const hash=x=>createHash('sha256').update(x).digest();
 function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGovernedVoiceTurn,now=Date.now}={}){
@@ -30,12 +32,21 @@ function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGo
     return token.test(value)&&timingSafeEqual(hash(value),expected);
   }
   async function sample(body,{signal}={}){
-    if(!body||!Object.hasOwn(scoped,body.lane)||typeof body.text!=='string'||
-       typeof body.attemptId!=='string'||!attempt.test(body.attemptId))return {ok:false,reason:'invalid-input'};
+    if(!body||!Object.hasOwn(scoped,body.lane)||Object.keys(body).some(k=>!caseFields.has(k))||
+      typeof body.attemptId!=='string'||!attempt.test(body.attemptId))return {ok:false,reason:'invalid-input'};
+    const hasText=typeof body.text==='string', hasAudio=typeof body.audioFixture==='string';
+    if(hasText===hasAudio||(hasAudio&&Object.hasOwn(body,'text'))||(hasText&&Object.hasOwn(body,'audioFixture')))
+      return {ok:false,reason:'invalid-input'};
     if(pauseRequested)return {ok:false,reason:'paused'};
     const reviewed=Date.parse(RATE_DATE+'T00:00:00.000Z'),time=now();
     if(!Number.isFinite(time)||time<reviewed||time>=reviewed+7*86400000)return {ok:false,reason:'rate-card-expired'};
     if(active)return {ok:false,reason:'busy'};
+    let fixtureAudio;
+    if(hasAudio){
+      try{fixtureAudio=pilotFixture(body.audioFixture);}
+      catch{return {ok:false,reason:'fixture-unavailable'};}
+      if(!fixtureAudio)return {ok:false,reason:'invalid-input'};
+    }
     const controller=new AbortController();
     active=controller;
     const forward=()=>controller.abort();
@@ -43,7 +54,7 @@ function createGovernedVoiceStaging(env,{store,provider,passcode,create=createGo
     else if(signal)signal.addEventListener('abort',forward,{once:true});
     try{
       return await scoped[body.lane].run({
-        verifiedActor:'owner-voice-benchmark',trustedOperationId:hash('beyondrep-benchmark-v1:'+body.attemptId.toLowerCase()).toString('hex'),text:body.text,context:'This is a short synthetic workout-coaching evaluation, not a live athlete session.',
+        verifiedActor:'owner-voice-benchmark',trustedOperationId:hash('beyondrep-benchmark-v1:'+body.attemptId.toLowerCase()).toString('hex'),text:body.text,fixtureAudio,context:'This is a short synthetic workout-coaching evaluation, not a live athlete session.',
         style:typeof body.style==='string'?body.style.slice(0,35):'motivational',
         voice:typeof body.voice==='string'?body.voice.slice(0,35):'auto',
         signal:controller.signal

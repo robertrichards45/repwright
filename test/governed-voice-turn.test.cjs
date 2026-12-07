@@ -93,3 +93,38 @@ test('only one approved server turn and no elapsed deadline can trigger a respon
   assert.equal((await work).reason,'timeout');
   assert.equal(h.sockets[0].sent.length,1);
 });
+test('only the benchmark lane can send a validated audio item, and neither configuration nor receipt is assumed',fixtures,async t=>{
+  const {pilotFixture,MAX_FIXTURE_PCM_BYTES}=require('../voice-pilot-fixtures');
+  assert.equal(pilotFixture('../../public/app'),null);
+  const fixtureAudio=pilotFixture('sharp-pain');
+  assert.ok(fixtureAudio.length<=MAX_FIXTURE_PCM_BYTES);
+  const regular=setup(t);
+  assert.equal((await regular.run({verifiedActor:session,fixtureAudio})).reason,'invalid-input');
+  assert.equal(regular.sockets.length,0);
+  const h=setup(t,{usageFeature:'isolated-benchmark-voice'});
+  assert.equal((await h.run({verifiedActor:session,text:'mixed',fixtureAudio})).reason,'invalid-input');
+  const cfg={audio:{input:{format:{type:'audio/pcm',rate:24000},turn_detection:null,transcription:null}}};
+  let pending=h.run({verifiedActor:session,fixtureAudio});
+  await tick();
+  h.sockets[0].ready();
+  assert.equal((await pending).reason,'unverified-provider-configuration');
+  assert.equal(h.sockets[0].sent.length,1);
+  pending=h.run({verifiedActor:session,fixtureAudio});
+  await tick();
+  const s=h.sockets[1];s.ready(cfg);
+  assert.equal(s.sent.length,2);
+  assert.equal(s.sent[1].response.input[0].content[0].type,'input_audio');
+  assert.deepEqual(Buffer.from(s.sent[1].response.input[0].content[0].audio,'base64'),fixtureAudio);
+  assert.equal(s.sent[1].response.conversation,'none');
+  s.server({type:'response.created',response:{id:'audio-case'}});
+  s.server({type:'response.output_audio.delta',response_id:'audio-case',delta:'AAABAA=='});
+  s.server({type:'response.done',response:{id:'audio-case',status:'completed',usage:{
+    input_tokens:8,output_tokens:6,total_tokens:14,input_token_details:{audio_tokens:8,cached_tokens:0},output_token_details:{audio_tokens:6}
+  }}});
+  const out=await pending;
+  assert.equal(out.ok,true);
+  assert.equal(out.estimatedMicros,200);
+  assert.equal(out.inputMode,'synthetic-audio');
+  const snapshot=await h.store.snapshot({from:defaultTime,through:defaultTime});
+  assert.ok(!JSON.stringify(snapshot).includes(fixtureAudio.toString('base64').slice(0,100)));
+});

@@ -194,7 +194,7 @@ http.createServer(async (req, res) => {
         return send(res,status,{error:"Voice test did not complete.",reason:sample.reason,usageHeld:sample.usageHeld===true},undefined,privateHeaders);
       }
       return send(res,200,sample.audio,sample.mime,{...privateHeaders,
-        "X-RW-Estimated-Micros":String(sample.estimatedMicros),
+        "X-RW-Estimated-Micros":String(sample.estimatedMicros),"X-RW-Input-Mode":sample.inputMode,
         ...(Number.isSafeInteger(sample.firstAudioMs)?{"X-RW-First-Audio-Ms":String(sample.firstAudioMs)}:{}),
         ...(sample.approaching?.length?{"X-RW-Budget-Notice":"approaching-test-limit"}:{})});
     }
