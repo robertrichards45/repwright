@@ -39,8 +39,17 @@
     if (timed) return {type:"record_duration", value:String(readNumber(timed[1]) / (timed[2].startsWith("second") ? 60 : 1))};
     const effort = /^(?:record|log) (?:my )?effort (?:as )?(easy|about right|hard|pain)$/.exec(text);
     if (effort) return {type:"record_effort", value:effort[1] === "about right" ? "right" : effort[1]};
-    const correct = /^(?:correct|change) (?:my |the )?last set to (\d+|[a-z]+) reps?$/.exec(text);
+    const correct = /^(?:(?:correct|change) (?:my |the )?last set to|make (?:that|it)|that was|it was) (\d+|[a-z]+) reps?$/.exec(text);
     if (correct) return {type:"update_set", value:String(readNumber(correct[1]))};
+    // RW-P54.03: spoken weight corrections for the last logged set ("make that 65 pounds", "that was 120 total", "that was 60 each").
+    const loadFix = /^(?:(?:correct|change|update) (?:my |the )?(?:last set|last weight|weight)(?: weight)? to|make (?:that|it)|that was|it was) (\d+(?:\.\d+)?|[a-z]+)(?:\s*(pounds?|lbs?|kg|kilograms?))?(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$/.exec(text);
+    if (loadFix && (loadFix[2] || loadFix[3])) {
+      const load = readNumber(loadFix[1]);
+      if (Number.isFinite(load) && load >= 0 && load <= 2000) {
+        const basis = loadFix[3] ? (/total|combined|altogether|both/.test(loadFix[3]) ? "total" : "each") : null;
+        return {type:"update_set_load", value:String(load), unit:loadFix[2] ? (/^k/.test(loadFix[2]) ? "kg" : "lb") : null, ...(basis ? {basis} : {})};
+      }
+    }
     const duration = /^(?:i did |log |finished )?(\d+(?:\.\d+)?|[a-z]+) minutes?(?: of cardio)?$/.exec(text);
     if (duration && readNumber(duration[1]) > 0 && readNumber(duration[1]) <= 300) return {type:"cardio", minutes:readNumber(duration[1])};
     const set = /^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\s*)?(?:i did |i got |log )|set complete[,.]?\s*)(\d+|[a-z]+)(?: reps?)?(?: (?:at |with )?(\d+(?:\.\d+)?|[a-z]+)\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?| (body ?weight))?$/.exec(text);

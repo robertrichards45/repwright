@@ -549,7 +549,7 @@ window.RWGuidedSession = (() => {
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
         if (old.command.type === "defer_exercise") return say(`Moved ${result.exercise} to the end.${result.next ? ` Next up: ${result.next}.` : ""}`,true);
         if (old.command.type === "undo_last_set") return say(`Unmarked your last set of ${result.exercise}.`,true);
-        if (old.command.type === "update_set" || old.command.type.startsWith("record_")) {
+        if (old.command.type === "update_set" || old.command.type === "update_set_load" || old.command.type.startsWith("record_")) {
           return say(old.command.type === "record_effort" && old.command.value === "pain"
             ? "I saved that. Stop the movement if it hurts." : `Updated the last set of ${result.exercise}.`,true);
         }
@@ -652,7 +652,8 @@ window.RWGuidedSession = (() => {
         ].filter(Boolean).join(", ");
         return reply(`Last time you logged ${result.name}, on ${result.date}, your first recorded working set was ${details}.`,true);
       }
-      if (["undo_last_set","update_set","record_heart_rate","record_duration","record_distance","record_effort"].includes(command.type)) {
+      if (["undo_last_set","update_set","update_set_load","record_heart_rate","record_duration","record_distance","record_effort"].includes(command.type)) {
+        if (command.type === "update_set_load" && command.unit && command.unit !== S.settings.units) return reply(`Use the workout’s current unit, ${S.settings.units === "kg" ? "kilograms" : "pounds"}.`);
         if (ACTIVE.interval || ACTIVE.outdoorRun) return reply("Stop the running tracker or use its workout fields first.");
         if (command.type !== "undo_last_set" && (!command.value || Number(command.value) < 0)) return reply("Please check the number and try again.");
         const target = workoutTarget(ACTIVE);
@@ -661,6 +662,7 @@ window.RWGuidedSession = (() => {
         if (!result.ok) return reply("There’s no logged set to change.");
         const details = {
           undo_last_set:"Unmark", update_set:`Set the reps to ${command.value} for`,
+          update_set_load:`Set the weight to ${command.value} ${S.settings.units === "kg" ? "kilograms" : "pounds"}${command.basis ? " " + command.basis : ""} for`,
           record_heart_rate:`Record ${command.value} BPM for`,
           record_distance:`Record ${command.value} ${command.unit} ${command.mode === "cumulative" ? "as the machine total for" : "for"}`,
           record_duration:`Record ${Number(Number(command.value).toFixed(2))} minutes for`,

@@ -1490,11 +1490,18 @@ function supportsGuidedIncrease(exercise, set, workout) {
     ![exercise.feedback?.effort,set.feedback?.effort].includes("pain") &&
     !exercise.feedback?.stoppedEarly && !set.feedback?.stoppedEarly;
 }
-const lastGuidedEdits = new Set(["undo_last_set","update_set","record_heart_rate","record_distance","record_duration","record_effort"]);
+const lastGuidedEdits = new Set(["undo_last_set","update_set","update_set_load","record_heart_rate","record_distance","record_duration","record_effort"]);
 function applyGuidedSetEdit(action, exercise, set) {
   const value = action.value;
   if (action.type === "update_set" && exercise.kind === "strength" && guidedNumber(value,1,200) && Number.isInteger(+value)) {
     set.r = value;
+    return true;
+  }
+  if (action.type === "update_set_load" && exercise.kind === "strength" && guidedNumber(value,0,2000)) {
+    let load = Number(value);
+    // "120 total" on a per-hand dumbbell exercise is stored as 60 each, and the reverse (owner decision, RW-P54.03).
+    if (action.basis && exercise.loadBasis && action.basis !== exercise.loadBasis) load = exercise.loadBasis === "each" ? Math.round(load / 2 * 100) / 100 : load * 2;
+    set.w = String(load); set.u = action.unit || S.settings.units;
     return true;
   }
   if (action.type === "record_effort" && ["easy","right","hard","pain"].includes(value)) {

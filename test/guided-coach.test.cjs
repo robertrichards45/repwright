@@ -375,3 +375,16 @@ test("set check-ins keep per-hand or total wording only when said", () => {
   assert.equal(RWGuided.parse("I did ten at 60 pounds").basis, undefined);
   assert.equal(RWGuided.parse("I did six bodyweight").bodyweight, true);
 });
+
+test("spoken corrections of the last set's weight and reps (RW-P54.03)", () => {
+  assert.deepEqual(RWGuided.parse("Make that 65 pounds"), {type:"update_set_load", value:"65", unit:"lb"});
+  assert.deepEqual(RWGuided.parse("That was 120 pounds total"), {type:"update_set_load", value:"120", unit:"lb", basis:"total"});
+  assert.deepEqual(RWGuided.parse("That was 60 each"), {type:"update_set_load", value:"60", unit:null, basis:"each"});
+  assert.deepEqual(RWGuided.parse("Change the last set to 27.5 kg per hand"), {type:"update_set_load", value:"27.5", unit:"kg", basis:"each"});
+  assert.deepEqual(RWGuided.parse("Make that eight reps"), {type:"update_set", value:"8"});
+  assert.deepEqual(RWGuided.parse("It was 10 reps"), {type:"update_set", value:"10"});
+  // A bare number is ambiguous (reps or weight?) and is not treated as a correction; effort phrases stay effort.
+  assert.notEqual(RWGuided.parse("That was 8").type, "update_set_load");
+  assert.equal(RWGuided.parse("That was easy").type, "effort");
+  assert.equal(RWGuided.parse("That was hard").type, "effort");
+});
