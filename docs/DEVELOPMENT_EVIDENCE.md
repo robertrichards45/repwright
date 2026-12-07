@@ -170,3 +170,15 @@ The server-only policy evaluates authenticated active identity, approved expirin
 ## Phase 2: versioned release notes (BR2-03.03 partial)
 
 The Today page has a small non-modal notice for a meaningful release. It does not interrupt an active workout. Dismissal is keyed by the release ID, stored on this device only, and does not hide the notes in More. Entries link directly to existing web features and disclose limits; there is no tracking request or claim about physical device verification. This is a reviewed code-published edition, not an owner-facing release CMS.
+
+## Phase 2: provider-neutral budget reservations (BR2-15.03 partial)
+
+A server-only contract reserves integer cost units against explicit account and global caps as one transaction. A repeated operation cannot authorize another provider call, and an unknown outcome retains its hold rather than silently freeing money. Reconciled overages pause new admission for the affected period. Synthetic, transaction-serialized fixtures verify contention, caps, retry and reconciliation. There is no live provider call, actual charge, rate card, storage adapter, admin action, production configuration or claim of a hard production dollar limit. Integration must pin operation and UTC period server-side across retries and reconcile delayed/cross-period charges.
+
+## Phase 2: comparable strength trend and check-in (BR2-08.04 partial)
+
+Progress now compares four recent separate-day exposures, spanning at least three weeks, at a common rep count and matching saved context, weight basis, logged equipment inventory, unit, target and completed set count. Warm-ups, unilateral, assisted and timed work are not paired with ordinary bilateral working sets. Logged effort is separate from changes in load. A single outlier cannot produce a rising or falling result; interrupted, painful, eased or unlike sessions withhold judgment. The app cannot infer unrecorded equipment or diagnose fatigue, adherence, injury or a plateau. This read-only review never changes a workout. The weekly check-in now also requires the existing repeat-session evidence before suggesting review of a load increase.
+
+## Phase 2: separate routine web deploys from iPhone packaging (BR2-16.02 partial)
+
+The iPhone wrapper loads the Railway-hosted web app. The IPA workflow now auto-triggers on main only when files under mobile/ change; manual dispatch remains available for an intentional rebuild or testing workflow-only changes. Web CI, Railway's deploy configuration, signing, and existing packaging checks are unchanged. This trigger change was checked against GitHub's documented branch/path semantics and verified against the actual native dependency boundary. A physical install or additional runner build was not requested or started for this workflow-only change.

@@ -42,7 +42,56 @@
     const evidence = suggest(recent, exerciseId, target, programId, now);
     return evidence && evidence[0].date >= now - 7 * DAY ? evidence : null;
   }
-  const api = {suggest, weeklyEvidence};
+  // A local review heuristic, not a diagnosis. Match recent sets at exactly the same rep count,
+  // without estimating max strength or comparing different load bases or recorded equipment.
+  function strengthTrend(sessions, exerciseId, now = Date.now()) {
+    const output = status => ({status});
+    const dates = new Set(), rows = [];
+    const found = sessions.filter(s => !s.completionOnly && Number.isFinite(s.start) && s.start <= now && s.start >= now - 84 * DAY)
+      .sort((a,b) => b.start - a.start);
+    for (const s of found) {
+      const matches = (s.exercises || []).filter(e => e.exId === exerciseId);
+      if (!matches.length) continue;
+      const dateKey = new Date(s.start).toDateString();
+      if (dates.has(dateKey)) continue;
+      dates.add(dateKey);
+      const e = matches[0];
+      if (matches.length !== 1 || e.kind !== "strength" || e.assisted || e.timed) return output("setup");
+      if (e.skipped || e.feedback?.stoppedEarly || e.feedback?.effort === "pain" ||
+          s.readiness?.applied && s.readiness.level !== "keep") return output("modified");
+      const all = (e.sets || []).filter(z => z.t === "n");
+      if (!all.length || all.some(z => !z.done || z.feedback?.stoppedEarly || z.feedback?.effort === "pain")) return output("modified");
+      if (all.some(z => z.side || !["lb","kg"].includes(z.u) || z.u !== all[0].u)) return output("setup");
+      if (all.some(z => !Number.isFinite(+z.w) || +z.w <= 0 || !Number.isInteger(+z.r) || +z.r <= 0 || +z.r > 30)) return output("insufficient");
+      const equipment = Array.isArray(s.equipmentToday?.available) ? [...new Set(s.equipmentToday.available.filter(x=>typeof x==="string"))].sort() : null;
+      const load = new Map();
+      for (const z of all) {
+        const weight = +z.w, rpe = +z.rpe >= 1 && +z.rpe <= 10 ? +z.rpe : null;
+        const prior = load.get(+z.r);
+        if (!prior || weight > prior.weight) load.set(+z.r,{weight,rpe});
+        else if (weight === prior.weight && rpe !== prior.rpe) load.set(+z.r,{weight,rpe:null});
+      }
+      rows.push({date:s.start,unit:all[0].u,load,key:JSON.stringify([s.programId||null,e.loadBasis||null,e.target?.reps||null,e.target?.sets||null,all.length,equipment])});
+      if (rows.length===4) break;
+    }
+    if (rows.length<4 || now-rows[0].date>21*DAY || rows[0].date-rows[3].date<21*DAY) return output("insufficient");
+    if (rows.some((r,i)=>r.key!==rows[0].key||r.unit!==rows[0].unit|| i>0&&rows[i-1].date-r.date>21*DAY)) return output("setup");
+    const reps=[...rows[0].load.keys()].filter(n=>rows.every(r=>r.load.has(n))).sort((a,b)=>b-a)[0];
+    if(!reps)return output("setup");
+    const logs=rows.slice().reverse().map(r=>({date:r.date,...r.load.get(reps)}));
+    const [first,second,third,fourth]=logs;
+    // Both recent sessions must shift in the same direction; a single outlier never sets a trend.
+    const high=Math.max(first.weight,second.weight),low=Math.min(first.weight,second.weight);
+    const bothUp=Math.min(third.weight,fourth.weight)>high,bothDown=Math.max(third.weight,fourth.weight)<low;
+    const identical=logs.every(r=>r.weight===first.weight);
+    const hasEffort=logs.every(r=>r.rpe!==null);
+    const recentEasier=hasEffort&&Math.max(third.rpe,fourth.rpe)<Math.min(first.rpe,second.rpe);
+    const recentHarder=hasEffort&&Math.min(third.rpe,fourth.rpe)>Math.max(first.rpe,second.rpe);
+    const status=bothUp?"higher":bothDown?"lower":!identical?"mixed":!hasEffort?"effort_unknown":
+      recentEasier?"easier":recentHarder?"harder":"steady";
+    return {status,unit:rows[0].unit,reps,logs};
+  }
+  const api = {suggest, weeklyEvidence, strengthTrend};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWProgression = api;
 })(typeof window !== "undefined" ? window : globalThis);

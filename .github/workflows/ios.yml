@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    # The native shell loads the deployed site; web-only releases do not need a new IPA.
+    paths: ['mobile/**']
 permissions:
   contents: read
 jobs:

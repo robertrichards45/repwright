@@ -1,0 +1,50 @@
+"""Progress verdict shows comparable logged lifts without making program changes."""
+import asyncio, os
+from datetime import datetime, timezone
+from playwright.async_api import async_playwright, expect
+
+BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+
+async def main():
+    async with async_playwright() as p:
+        b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx=await b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="UTC")
+        await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        page=await ctx.new_page()
+        errors, writes=[], []
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        page.on("request",lambda r:writes.append(r.url) if r.method not in ("GET","HEAD") else None)
+        await page.clock.set_fixed_time(datetime(2026,12,7,12,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#progress")
+        await page.get_by_role("link",name="Am I making progress?").click()
+        trend=page.get_by_role("region",name="Comparable strength sessions")
+        await expect(trend).to_contain_text("Not enough comparable evidence.")
+        await page.evaluate("""async()=>{
+          const dates=['2026-11-10T12:00Z','2026-11-17T12:00Z','2026-11-24T12:00Z','2026-12-02T12:00Z'];
+          for(let i=0;i<dates.length;i++){
+            const id='trend-'+i,start=Date.parse(dates[i]);
+            await RWDB.put('sessions',id,{id,start,end:start+60000,name:'Test strength session',
+              exercises:[{exId:'Barbell bench press',kind:'strength',sets:[{done:true,t:'n',w:i<2?40:45,u:'lb',r:12,rpe:7}]}]});
+          }
+        }""")
+        await page.evaluate("()=>navigator.serviceWorker.ready")
+        await ctx.set_offline(True)
+        await page.reload()
+        await expect(trend).to_contain_text("Matched reps at a higher load")
+        await expect(trend).to_contain_text("12 reps each")
+        await expect(trend).to_contain_text("No loads change automatically.")
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('sessions','trend-3');
+          s.equipmentToday={version:1,available:['db']};
+          await RWDB.put('sessions',s.id,s);
+        }""")
+        await page.reload()
+        await expect(trend).to_contain_text("Recent sessions didn't match")
+        await expect(trend).not_to_contain_text("Matched reps at a higher load")
+        assert not errors, errors
+        assert not writes, writes
+        await b.close()
+    print("PASS Chromium: strength trends work offline and suppress unlike recorded setups")
+
+if __name__=="__main__":
+    asyncio.run(main())
