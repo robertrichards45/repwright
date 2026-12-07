@@ -162,12 +162,12 @@ async def main():
         await expect(z.locator(".toast")).to_contain_text("Backup restored")
         assert await z.evaluate("async()=>await RWDB.get('kv','fitnessTests')")==state
         # Restoring an older file without fitness data must not erase newer tests.
-        old=dict(backup);old.pop("fitnessTests")
+        old=dict(backup);old.pop("fitnessTests");old.pop("integrity",None)
         await z.locator("#restore").set_input_files({"name":"old.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         await z.locator("#restoreConfirm").click();await expect(z.locator(".toast")).to_contain_text("Backup restored")
         assert await z.evaluate("async()=>await RWDB.get('kv','fitnessTests')")==state
         # A local edit between validation and transaction causes a rejection, never a partial restore.
-        await z.evaluate("""()=>{const original=RWDB.putBackup;RWDB.putBackup=async(changes,body,fit)=>{await RWDB.put('kv','fitnessTests',{...fit.next,results:[]});return original(changes,body,fit);}}""")
+        await z.evaluate("""()=>{const original=RWDB.putBackup;RWDB.putBackup=async(changes,body,fit,guard)=>{await RWDB.put('kv','fitnessTests',{...fit.next,results:[]});return original(changes,body,fit,guard);}}""")
         await z.locator("#restore").set_input_files(fullpath);await z.locator("#restoreConfirm").click()
         await expect(z.locator(".toast")).to_contain_text("changed in another tab")
         concurrent=await z.evaluate("async()=>await RWDB.get('kv','fitnessTests')")

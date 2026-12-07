@@ -1,0 +1,41 @@
+/* A local corruption check, not an authentic signature or encryption. */
+(function(root){
+  "use strict";
+  const scheme="SHA-256", revision=1;
+  const hex=x=>/^[a-f0-9]{64}$/.test(x);
+  function wire(value){
+    return JSON.stringify(value,(_key,nested)=>
+      nested&&typeof nested==="object"&&!Array.isArray(nested)
+        ?Object.fromEntries(Object.keys(nested).sort().map(key=>[key,nested[key]]))
+        :nested);
+  }
+  async function browserDigest(data){
+    if(!root.crypto?.subtle?.digest||typeof TextEncoder!=="function")throw Error("Backup verification is not available on this device.");
+    const result=await root.crypto.subtle.digest(scheme,new TextEncoder().encode(data));
+    return Array.from(new Uint8Array(result),v=>v.toString(16).padStart(2,"0")).join("");
+  }
+  function payloadOf(record){
+    if(!record||typeof record!=="object"||Array.isArray(record))throw Error("This file is not a BeyondRep backup.");
+    const {integrity,...payload}=record;
+    return {integrity,payload};
+  }
+  async function add(record,digest=browserDigest){
+    // Use a fixed JSON snapshot: logging or navigation during hashing cannot change the exported payload.
+    const {payload}=payloadOf(JSON.parse(JSON.stringify(record)));
+    const value=await digest(wire(payload));
+    if(typeof value!=="string"||!hex(value))throw Error("Couldn’t create a backup checksum.");
+    return {...payload,integrity:{schema:revision,algorithm:scheme,value}};
+  }
+  async function verify(record,digest=browserDigest){
+    const {integrity,payload}=payloadOf(record);
+    if(!Object.hasOwn(record,"integrity"))return "legacy";
+    if(integrity?.schema!==revision||integrity.algorithm!==scheme||typeof integrity.value!=="string"||!hex(integrity.value))
+      throw Error("This backup uses an unsupported checksum.");
+    if(await digest(wire(payload))!==integrity.value)
+      throw Error("Backup checksum did not match. No records changed. Try a different copy of the file.");
+    return "checked";
+  }
+  const api={add,verify};
+  if(typeof module==="object"&&module.exports)module.exports=api;
+  else root.RWBackupIntegrity=api;
+})(typeof window==="undefined"?globalThis:window);

@@ -75,13 +75,24 @@ async def main():
         backup = json.load(open(path))
         assert backup["app"] == "Repwright" and backup["version"] == 1 and len(backup["sessions"]) == 2
         assert "aiPass" not in backup["state"]["settings"]
+        assert backup["integrity"]["algorithm"]=="SHA-256"
+        assert len(backup["integrity"]["value"])==64
 
         fresh = await browser.new_context(viewport={"width": 390, "height": 844})
         await fresh.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         p2 = await fresh.new_page(); p2.set_default_timeout(8000)
         p2.on("pageerror", lambda e: errors.append(str(e)))
         await p2.goto(BASE + "/#settings"); await p2.wait_for_timeout(500)
+        damaged=json.loads(json.dumps(backup))
+        damaged["sessions"][0]["name"]="Damaged copy"
+        await p2.locator("#restore").set_input_files({
+            "name":"damaged-backup.json","mimeType":"application/json","buffer":json.dumps(damaged).encode()
+        })
+        await expect(p2.locator(".toast")).to_contain_text("Backup checksum did not match")
+        await expect(p2.locator("#restoreConfirm")).to_have_count(0)
+        assert (await snapshot(p2))["sessions"]=={}
         await p2.locator("#restore").set_input_files(path)
+        await expect(p2.get_by_role("dialog",name="Restore backup")).to_contain_text("Backup checksum matches.")
         await p2.locator("#restorePreferences").check()
         await p2.locator("#restoreConfirm").click()
         await p2.wait_for_timeout(800)

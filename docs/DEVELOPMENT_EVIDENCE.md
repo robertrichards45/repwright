@@ -216,3 +216,7 @@ A backup restore only inserts unfamiliar plan, workout and meal keys; an Indexed
 ## Phase 2: distinguish upstream Live Coach throttles from spending or credit errors
 
 The app now reports known OpenAI Realtime quota and limits separately from a temporary request-rate limit, following the official API error codes. An unrecognized response keeps the distinction uncertain. The app never shows raw provider error details, never automatically retries these errors, and does not alter any app limit or account billing setting. The change is tested against synthetic HTTP 429 outcomes, not the owner's API project or a paid request.
+
+## Phase 2: local backup checksum verification (BR2-13.03 partial)
+
+New JSON exports include a SHA-256 checksum when browser verification is available. The check runs on-device before import preview, accepts different JSON formatting or key ordering, and rejects modified or corrupted checked payloads without changing records. Older backups without checksums still restore. This is an accidental-damage check, not encryption, proof of authorship, or a cloud service. Browser fixtures verify both a damaged copy and the unmodified round trip.
