@@ -147,14 +147,34 @@ async function aiCall(body, what, {interactive = true, signal} = {}) {
   if (!hasAiConsent(provider) && (!interactive || !(await needConsent(what, provider)))) throw new Error("AI not allowed.");
   return requestAi(body,provider,signal);
 }
+// RW-38.01/.03: a weak or failing connection never leaves an AI request hanging or shows a raw error.
+// Nothing is invented: the caller gets a plain failure it can show, with a retry flag, and the workout is untouched.
+const AI_TIMEOUT_MS = 90000;
+const AI_TROUBLE = {
+  offline:"Couldn’t reach the AI service. Check your connection and try again — your workout is saved on this phone.",
+  timeout:"The AI service took too long to answer. Try again — your workout is saved on this phone.",
+  busy:"The AI service is busy. Wait a minute and try again.",
+  down:"The AI service is having trouble right now. Try again shortly — everything else keeps working.",
+};
 async function requestAi(body,provider,signal) {
-  const r = await fetch("/api/ai", {
-    method:"POST", signal,
-    headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":provider},
-    body:JSON.stringify(body)
-  });
+  const limit = AbortSignal.timeout ? AbortSignal.timeout(window.__rwAiTimeoutMs || AI_TIMEOUT_MS) : null;
+  const both = signal && limit && AbortSignal.any ? AbortSignal.any([signal, limit]) : signal || limit || undefined;
+  let r;
+  try {
+    r = await fetch("/api/ai", {
+      method:"POST", signal:both,
+      headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":provider},
+      body:JSON.stringify(body)
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw Object.assign(new Error(limit?.aborted ? AI_TROUBLE.timeout : AI_TROUBLE.offline), {status:0, retryable:true});
+  }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || "AI request failed (" + r.status + ")"), {status:r.status});
+  if (!r.ok) {
+    const fallback = r.status === 429 ? AI_TROUBLE.busy : r.status >= 500 ? AI_TROUBLE.down : "AI request failed (" + r.status + ")";
+    throw Object.assign(new Error(typeof j.error === "string" && j.error ? j.error : fallback), {status:r.status, retryable:r.status === 429 || r.status >= 500});
+  }
   return j;
 }
 const blobToB64 = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.onerror = rej; fr.readAsDataURL(b); });
@@ -4438,5 +4458,5 @@ RWPremium.install({
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
-window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }};
+window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi};
 }

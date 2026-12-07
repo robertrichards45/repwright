@@ -1,0 +1,72 @@
+"""Chromium acceptance for offline workouts and AI outages (RW-38.01-.03). Synthetic data."""
+import asyncio, os
+from playwright.async_api import async_playwright, expect
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+FAIL = """async () => { try { await window.__rw.requestAi({task:'coach', messages:[]}, 'openai'); return {ok:true}; }
+  catch (e) { return {ok:false, message:e.message, status:e.status, retryable:e.retryable === true, name:e.name}; } }"""
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        page = await ctx.new_page(); page.set_default_timeout(8000)
+        errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE); await page.evaluate("() => navigator.serviceWorker.ready")
+        await page.reload(); await page.wait_for_timeout(600)
+
+        # RW-38.01: airplane mode from app launch through finish, with a reload mid-workout.
+        await ctx.set_offline(True)
+        await page.reload(); await page.wait_for_timeout(700)
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        await page.get_by_role("button", name="Add exercise", exact=True).click()
+        await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill("Barbell bench press")
+        await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click(); await page.wait_for_timeout(150)
+        async def log(si, w, r):
+            await page.locator(f'input[data-ei="0"][data-si="{si}"][data-in="w"]').fill(w)
+            await page.locator(f'input[data-ei="0"][data-si="{si}"][data-in="r"]').fill(r)
+            await page.locator(f'[data-act=doneSet][data-ei="0"][data-si="{si}"]').click(); await page.wait_for_timeout(200)
+        await log(0, "135", "8")
+        # Local rest timer runs offline.
+        assert await page.evaluate("() => !!window.__rw.state.ACTIVE.exercises[0].sets[0].done")
+        await expect(page.get_by_role("button", name="Skip", exact=True).first).to_be_visible()
+        await page.get_by_role("button", name="Skip", exact=True).first.click()
+        # AI says it is unavailable instead of answering.
+        offline = await page.evaluate("async () => { try { await window.__rw.aiCall({task:'coach'}, 'Coach questions', {interactive:false}); return 'answered'; } catch (e) { return e.message; } }")
+        assert "offline" in offline.lower() and "works offline" in offline, offline
+        await page.reload(); await page.wait_for_timeout(800)
+        back = await page.evaluate("() => { const a = window.__rw.state.ACTIVE; return a && a.exercises[0].sets.map(s => [s.w, s.r, !!s.done]); }")
+        assert back and back[0] == ["135", "8", True], back
+        await page.goto(BASE + "/#train"); await page.wait_for_timeout(500)
+        await log(1, "135", "7")
+        await page.locator("[data-act=finishW]").first.click(); await page.wait_for_timeout(900)
+        await page.evaluate("() => document.getElementById('sheet')?.remove()")
+        sessions = await page.evaluate("async () => (await RWDB.all('sessions')).map(x => x[1])")
+        assert len(sessions) == 1 and [s["r"] for s in sessions[0]["exercises"][0]["sets"] if s.get("done")] == ["8", "7"], sessions
+        assert await page.evaluate("() => !window.__rw.state.ACTIVE")
+        await ctx.set_offline(False)
+
+        # RW-38.03: rate limit, outage behind a proxy (HTML error page), dropped connection and timeout all give a
+        # plain, retryable message; no reply is invented; a user cancel stays a cancel.
+        async def ai(handler):
+            await page.unroute("**/api/ai"); await page.route("**/api/ai", handler)
+            return await page.evaluate(FAIL)
+        r = await ai(lambda route: route.fulfill(status=429, content_type="application/json", body='{"error":"Too many AI requests — wait a minute."}'))
+        assert not r["ok"] and r["status"] == 429 and r["retryable"] and "wait a minute" in r["message"], r
+        r = await ai(lambda route: route.fulfill(status=503, content_type="text/html", body="<html>Bad gateway</html>"))
+        assert not r["ok"] and r["retryable"] and "having trouble" in r["message"] and "<" not in r["message"], r
+        r = await ai(lambda route: route.abort("connectionreset"))
+        assert not r["ok"] and r["retryable"] and "Couldn’t reach the AI service" in r["message"] and "saved on this phone" in r["message"], r
+        async def hang(route): await asyncio.sleep(3); await route.abort()
+        await page.evaluate("() => { window.__rwAiTimeoutMs = 400; }")
+        r = await ai(hang)
+        assert not r["ok"] and r["retryable"] and "took too long" in r["message"], r
+        await page.evaluate("() => { delete window.__rwAiTimeoutMs; }")
+        cancel = await page.evaluate("""async () => { const c = new AbortController(); const p = window.__rw.requestAi({task:'coach'}, 'openai', c.signal).catch(e => e.name); setTimeout(() => c.abort(), 50); return await p; }""")
+        assert cancel == "AbortError", cancel
+        assert not errors, errors
+        await browser.close()
+    print("PASS Chromium 390px: full workout in airplane mode with rest timer and mid-workout reload; AI reports offline instead of answering; 429, HTML 503, dropped connection and timeout give plain retryable messages; user cancel stays a cancel")
+
+asyncio.run(main())
