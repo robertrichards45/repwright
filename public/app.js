@@ -2540,7 +2540,8 @@ function workoutReviewContent(session) {
   const review = session.coachReview;
   if (review?.status === "ready") return `<p>${esc(review.summary)}</p>
     ${Array.isArray(review.highlights) && review.highlights.length ? `<ul>${review.highlights.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
-    ${Array.isArray(review.nextTime) && review.nextTime.length ? `<h4>Next workout</h4><ul>${review.nextTime.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}`;
+    ${Array.isArray(review.nextTime) && review.nextTime.length ? `<h4>Next workout</h4><ul>${review.nextTime.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
+    <p class="small mute" style="margin:0">Written by AI from this workout’s log. It can be wrong and isn’t medical advice.</p>`;
   const recap = workoutLogRecap(session);
   if (reviewsInFlight.has(session.id)) return recap + `<p class="mute" role="status">Coach is preparing more feedback…</p>`;
   if (!S.settings.aiConsent || (SERVER.provider && !hasAiConsent(SERVER.provider)) || (SERVER.passcode && !S.settings.aiPass)) {
@@ -4442,6 +4443,7 @@ VIEWS.coach = () => {
       <div class="grow"><span class="fp-kicker">YOUR TRAINER <span class="tag">Beta</span></span><h1>${cname}</h1><span class="fp-sub">${style}${inten ? ` · ${inten} intensity` : ""}</span></div>
       ${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
     <div class="fp-pills"><span class="fp-pill ${muted ? "" : "ok"}">${ic("mic",14)} ${muted ? "Microphone muted" : "Mic on only while you talk"}</span><span class="fp-pill">${ic("spark",14)} Learns your plan and history</span></div>
+    <p class="small mute" style="margin:0">${cname} is an AI coach. Replies can be wrong and aren’t medical advice; workout commands run on this phone.</p>
     <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
     <div class="fp-row"><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
   </section>
