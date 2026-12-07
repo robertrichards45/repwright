@@ -326,6 +326,33 @@ async def main():
         await q.get_by_label("Plan name").fill("Screenshot plan review")
         await q.get_by_role("button",name="Review pasted plan").click()
         await expect(q.locator("#pastedPlanPreview")).to_contain_text("3 × 8-10 · rest 90s")
+        await raw.fill("")
+        lift=q.locator("#pastedLiftosaurHost")
+        await q.get_by_text("Import a Liftosaur text export",exact=True).click()
+        sample=("======= Exported strength =======\n# Week 1\n## Day One\n"
+                "Bench Press / 3x8-10 75lb / 90s\n## Day Two\n"
+                "Barbell bench press / 3x6 45kg 105s\n"
+                "======= Unsupported example =======\n# Week 1\n## Day One\n"
+                "Bench Press / 3x8 / progress: lp(5lb)")
+        await lift.locator("#liftFile").set_input_files({"name":"liftosaur_all_programs.txt","mimeType":"text/plain","buffer":sample.encode()})
+        program=lift.get_by_label("Liftosaur program")
+        await program.select_option(label="Unsupported example")
+        await expect(lift.locator("#liftStatus")).to_contain_text("Progression scripts")
+        use_plan=lift.get_by_role("button",name="Use this plan text")
+        await expect(use_plan).to_be_disabled()
+        await program.select_option(label="Exported strength")
+        await lift.get_by_label("Day One weekday").select_option("Tuesday")
+        await expect(use_plan).to_be_disabled()
+        await lift.get_by_label("Day Two weekday").select_option("Tuesday")
+        await use_plan.click()
+        await expect(lift.locator("#liftStatus")).to_contain_text("different weekday")
+        await lift.get_by_label("Day Two weekday").select_option("Friday")
+        await use_plan.click()
+        await expect(lift.locator("#liftStatus")).to_contain_text("Copied to the unsaved plan")
+        await q.get_by_role("button",name="Review pasted plan").click()
+        for label in ("Tuesday · Day One","Friday · Day Two","75 lb","45 kg"):
+            await expect(q.locator("#pastedPlanPreview")).to_contain_text(label)
+
         assert await q.evaluate("()=>RWDB.all('programs')")==saved_after_text
 
 
