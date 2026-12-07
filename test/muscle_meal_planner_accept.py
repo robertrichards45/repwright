@@ -27,6 +27,11 @@ async def main():
         await panel.locator("#mpDays").select_option("3")
         await panel.locator('[data-mp-exclude][value="sesame"]').check()
         await panel.locator('[data-mp-exclude][value="wheat"]').check()
+        await panel.get_by_text("Set meal times (optional)",exact=True).click()
+        times=["22:00","01:15","03:30"]
+        for i,time in enumerate(times,1):
+            await panel.get_by_label(f"Meal {i} time",exact=True).fill(time)
+        await expect(panel.get_by_label("Meal 4 time",exact=True)).to_be_hidden()
         await panel.get_by_role("button", name="Build offline").click()
         preview = panel.locator("#mpPreview")
         await expect(preview).to_contain_text("don’t set portions or calorie targets")
@@ -35,10 +40,14 @@ async def main():
         for ingredient in ("tahini", "pasta", "eggs", "chicken", "salmon", "greek yogurt", "oats"):
             assert ingredient not in text, (ingredient,text)
         assert "lentil and roasted potato tray" in text and "black bean, potato and avocado plate" in text, text
+        timed=preview.get_by_role("list",name="Meals for day 1").locator("time")
+        assert await timed.all_text_contents()==times
         await panel.get_by_role("button", name="Save this meal outline").click()
         await expect(panel.get_by_role("button", name="Saved on this device")).to_be_disabled()
         saved = await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutline")
         assert len(saved) == 3 and len({meal for day in saved for meal in day}) >= 6
+        timing=await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutlineTimes")
+        assert timing["slots"]==times
         await page.reload()
         await page.get_by_role("button", name="Meal planner", exact=True).click()
         await panel.locator("#mpDiet").select_option("vegan")
@@ -46,14 +55,21 @@ async def main():
         await panel.get_by_role("button", name="View saved outline").click()
         await expect(preview.get_by_role("status")).to_contain_text("saved meal")
         assert "lentils" not in (await preview.inner_text()).lower()
+        visible_times=await preview.locator("li:has(time)").evaluate_all(
+            "rows=>rows.map(row=>[Number(row.value),row.querySelector('time').dateTime])")
+        assert visible_times and all(times[slot-1]==value for slot,value in visible_times)
+        assert len(visible_times)<9
         assert await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutline") == saved
 
         await panel.locator("#mpDiet").select_option("any")
         await expect(preview).to_contain_text("Your choices changed")
         await expect(preview.get_by_role("list")).to_have_count(0)
         await panel.locator("#mpAvoid").fill("")
+        await panel.get_by_text("Set meal times (optional)",exact=True).click()
+        await expect(panel.get_by_label("Meal 2 time",exact=True)).to_have_value("01:15")
         for count in (4,5,6):
             await panel.get_by_label("Meals per day").select_option(str(count))
+            await expect(panel.get_by_label(f"Meal {count} time",exact=True)).to_be_visible()
             await panel.get_by_role("button", name="Build offline").click()
             await expect(preview.get_by_role("list",name="Meals for day 1").get_by_role("listitem")).to_have_count(count)
         assert await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutline") == saved
@@ -65,9 +81,21 @@ async def main():
         await expect(preview).to_contain_text("Your exclusions haven’t changed.")
         await expect(panel.locator('[data-mp-exclude][value="sesame"]')).to_be_checked()
         assert await page.evaluate("async()=>(await RWDB.get('kv','state')).mealOutline") == saved
+        # Old or unrelated timing metadata must not get attached to restored meals.
+        await page.evaluate("""async()=>{
+          const st=await RWDB.get('kv','state');
+          st.mealOutlineTimes={outlineKey:'["different outline"]',slots:['22:00','01:15','03:30']};
+          await RWDB.put('kv','state',st);
+        }""")
+        await page.reload()
+        await page.get_by_role("button",name="Meal planner",exact=True).click()
+        await panel.get_by_text("Set meal times (optional)",exact=True).click()
+        await expect(panel.get_by_label("Meal 1 time",exact=True)).to_have_value("")
+        await panel.get_by_role("button",name="View saved outline").click()
+        await expect(preview.locator("time")).to_have_count(0)
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: varied offline muscle-gain outline with vegan and allergen exclusions, save, 4–6 meal schedules, and no stale draft after exclusions")
+    print("PASS Chromium: varied offline muscle-gain outline with vegan and allergen exclusions, save, 4–6 meal schedules, overnight times, and no stale draft after exclusions")
 
 
 asyncio.run(main())

@@ -839,12 +839,21 @@ window.RWPremium = (() => {
     }
     const mealById = new Map(meals.map(m=>[m[0],m]));
     const mealCounts=[2,3,4,5,6], mealDays=[1,2,3,5,7];
-    function mealOutline(schedule) {
-      return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}</h4><ol class="stack" aria-label="Meals for day ${i+1}" style="margin:0;padding-left:1.3em">${day.map(id=>{
+    const validMealTime=value=>typeof value==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+    const safeMealTimes=(value,count=6)=>Array.from({length:count},(_,i)=>
+      Array.isArray(value)&&validMealTime(value[i])?value[i]:"");
+    function savedMealTimes(state){
+      const timing=state.mealOutlineTimes;
+      // Restoring an older or different outline must not carry over unrelated times.
+      return safeMealTimes(timing?.outlineKey===JSON.stringify(state.mealOutline)?timing?.slots:null);
+    }
+    function mealOutline(schedule,times=[],allowed=null) {
+      return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}</h4><ol class="stack" aria-label="Meals for day ${i+1}" style="margin:0;padding-left:1.3em">${day.map((id,slot)=>{
         const entry = mealById.get(id);
-        if (!entry) return "";
+        if (!entry || allowed&&!allowed.has(id)) return "";
         const [,name,ingredients]=entry;
-        return `<li><b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p></li>`;
+        const time=times[slot];
+        return `<li value="${slot+1}">${validMealTime(time)?`<time datetime="${esc(time)}" class="small">${esc(time)}</time> · `:""}<b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p></li>`;
       }).join("")}</ol></div>`).join("");
     }
     function mealCandidates(diet,checked,avoid){
@@ -860,11 +869,15 @@ window.RWPremium = (() => {
     }
     function mealPlanner() {
       const profile = state().S.profile, prefs = profile.foodPreferences || {};
+      const stored=state().S.mealOutline, lastCount=Array.isArray(stored?.[0])&&mealCounts.includes(stored[0].length)?stored[0].length:3;
+      const priorTimes=savedMealTimes(state().S);
       const dialog = sheet(`<h3>Meal planner</h3><p class="small mute">Build a meal outline around your goal, eating style and foods to exclude. Choose portions based on your needs.</p>
         <div class="grid2"><label class="f">Goal<select id="mpGoal">${Object.entries(mealGoals).map(([k,v])=>option(k,v,mealGoal(profile.goals))).join("")}</select></label>
         <label class="f">Eating style<select id="mpDiet">${Object.entries(mealDiets).map(([k,v])=>option(k,v,prefs.diet || "any")).join("")}</select></label>
         <label class="f">Days<select id="mpDays">${mealDays.map(n=>option(String(n),String(n),"1")).join("")}</select></label>
-        <label class="f">Meals per day<select id="mpCount">${mealCounts.map(n=>option(String(n),String(n),"3")).join("")}</select></label></div>
+        <label class="f">Meals per day<select id="mpCount">${mealCounts.map(n=>option(String(n),String(n),String(lastCount))).join("")}</select></label></div>
+        <details><summary>Set meal times (optional)</summary><p class="small mute">Use your local clock in the order you eat, including overnight. This won’t set alarms or change your meals.</p>
+        <div class="grid2">${priorTimes.map((value,i)=>`<label class="f" data-mp-time-slot="${i}" ${i>=lastCount?"hidden":""}>Meal ${i+1} time<input type="time" id="mpTime${i}" data-mp-time value="${esc(value)}" ${i>=lastCount?"disabled":""}></label>`).join("")}</div></details>
         <fieldset class="fs"><legend>Exclude allergens or grains</legend><div class="checks">${mealAllergens.map(a=>`<label><input type="checkbox" data-mp-exclude value="${a}" ${prefs.exclusions?.includes(a) ? "checked" : ""}> ${a}</label>`).join("")}</div></fieldset>
         <label class="f">Other foods to exclude (separate with commas)<input id="mpAvoid" maxlength="180" value="${esc(prefs.avoid)}"></label>
         <label class="f">Food preferences or prep needs (optional)<input id="mpNeeds" maxlength="180" placeholder="Quick lunches, inexpensive staples" value="${esc(prefs.needs)}"></label>
@@ -877,10 +890,17 @@ window.RWPremium = (() => {
         if(preview.querySelector("#mpSaveOutline, ol"))preview.textContent="Your choices changed. Refresh the saved outline or build a new one.";
       };
       dialog.addEventListener("change",event=>{
+        if(event.target.id==="mpCount"){
+          const count=+event.target.value;
+          for(const label of $$("[data-mp-time-slot]",dialog)){
+            label.hidden=+label.dataset.mpTimeSlot>=count;
+            label.querySelector("input").disabled=label.hidden;
+          }
+        }
         if(event.target.matches?.("input,select"))invalidateChoices();
       });
       dialog.addEventListener("input",event=>{
-        if(event.target.matches?.("#mpAvoid,#mpNeeds"))invalidateChoices();
+        if(event.target.matches?.("#mpAvoid,#mpNeeds,[data-mp-time]"))invalidateChoices();
       });
       const currentCandidates=()=>mealCandidates($("#mpDiet",dialog).value,
         $$("[data-mp-exclude]:checked",dialog).map(x=>x.value),
@@ -893,12 +913,15 @@ window.RWPremium = (() => {
         const compatible=outline.map(day=>day.filter(id=>allowed.has(id)));
         const removed=outline.reduce((n,day,i)=>n+day.length-compatible[i].length,0);
         const status=removed?`<p role="status">${removed} saved meal${removed===1?" was":"s were"} hidden because of your current food choices. Build a new outline to fill any gaps.</p>`:"";
-        preview.innerHTML=status+mealOutline(compatible);
+        preview.innerHTML=status+mealOutline(outline,savedMealTimes(state().S),allowed);
       };
       const build = async useAI => {
         const goal=$("#mpGoal",dialog).value,diet=$("#mpDiet",dialog).value;
         const days=+$("#mpDays",dialog).value,count=+$("#mpCount",dialog).value,version=choicesVersion;
         if(!mealDays.includes(days)||!mealCounts.includes(count))throw new Error("Choose a supported number of days and meals.");
+        const enteredTimes=Array.from({length:count},(_,i)=>$("#mpTime"+i,dialog)?.value||"");
+        if(enteredTimes.some(value=>value&&!validMealTime(value)))throw new Error("Enter a valid local time or leave the slot blank.");
+        const times=safeMealTimes(enteredTimes,count);
         const preferences=$("#mpNeeds",dialog).value.trim();
         const suitable=currentCandidates();
         if(suitable.length<count){
@@ -932,7 +955,7 @@ window.RWPremium = (() => {
           return;
         }
         const goalNote=goal==="musclegain"?'<p class="small mute">Varied meals built around protein foods and starches. These ideas don’t set portions or calorie targets.</p>':"";
-        const html = goalNote + mealOutline(schedule) + '<button class="btn pri" id="mpSaveOutline">Save this meal outline</button>';
+        const html = goalNote + mealOutline(schedule,times) + '<button class="btn pri" id="mpSaveOutline">Save this meal outline</button>';
         const container = dialog.isConnected ? preview : sheet(`<h3>Meal plan</h3>${html}<button class="btn" data-premium="mealPlanner">Build another plan</button>`);
         if (dialog.isConnected) preview.innerHTML = html;
         $("#mpSaveOutline",container).onclick = async event => {
@@ -943,9 +966,13 @@ window.RWPremium = (() => {
               return;
             }
           }
-          const S=state().S, previous=S.mealOutline;
+          const S=state().S, previous=S.mealOutline, previousTimes=S.mealOutlineTimes;
           S.mealOutline=schedule;
-          try{await saveState(true);}catch(error){if(S.mealOutline===schedule)S.mealOutline=previous;toast(error.message||"Could not save this meal outline.");return;}
+          S.mealOutlineTimes={outlineKey:JSON.stringify(schedule),slots:times};
+          try{await saveState(true);}catch(error){
+            if(S.mealOutline===schedule){S.mealOutline=previous;S.mealOutlineTimes=previousTimes;}
+            toast(error.message||"Could not save this meal outline.");return;
+          }
           event.target.textContent = "Saved on this device";
           event.target.disabled = true;
         };
