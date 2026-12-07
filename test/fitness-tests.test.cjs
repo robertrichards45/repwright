@@ -55,3 +55,25 @@ test('saved goals keep their exact rules version and are opt-in, removable, and 
  bad.goals[0].goal={kind:'tier',id:'fake'};await assert.rejects(M.validateState(bad,digest),/Unknown classification/);
  assert.deepEqual(M.removeGoal(state,t.fingerprint),{version:1,tests:state.tests,results:[]});
 });
+
+test('FBI applicant practice draft preserves signed points, category and independent pass gates',()=>{
+ const {fbiApplicantPracticeTemplate:template}=require('../public/fitness-source-directory');
+ const day='2026-12-07';
+ const score=(category,results)=>{const t=template(category,day);const spec=M.draftToSpec({...t,events:t.events.map((e,i)=>({...e,id:'event'+i}))},'test','version1');
+   const readings=Object.fromEntries(results.map((value,i)=>['event'+i,{unit:spec.events[i].unit,value}]));
+   return S.scoreCustomTest(spec,readings);
+ };
+ for(const [category,results] of [['male',[8,49.4,33,744]],['female',[3,59.9,19,814]]]){
+   const scored=score(category,results);
+   assert.equal(scored.total,10);assert.equal(scored.status,'pass');assert.equal(scored.official,false);
+ }
+ const penalties=score('male',[20,55.1,71,539]);
+ assert.deepEqual(penalties.events.map(e=>e.points),[10,-2,10,10]);
+ assert.equal(penalties.total,28);assert.equal(penalties.status,'fail');
+ assert.equal(score('male',[2,52.4,30,744]).status,'fail');
+ assert.equal(score('female',[3,59.9]).status,'incomplete');
+ assert.equal(score('male',[20,55,71,539]).events[1].points,0);
+ assert.equal(M.parseRows('5,-1\n7,0','band')[0].points,-1);
+ assert.throws(()=>template('male','2027-03-08'),/Recheck/);
+ assert.throws(()=>template('unknown',day),/scoring category/);
+});

@@ -29,3 +29,7 @@ The app reuses the offline, deterministic intake rules for the currently selecte
 ## Reviewed in-app handoff to the program builder
 
 After completing an eligible local setup review, the user can preview and accept supported schedule, experience and equipment fields into an editable builder draft. Availability rounds down, unsupported facilities are identified instead of guessed, and the transfer never includes test scores, age or restriction answers. The current plan and saved programs are untouched; no AI request or program generation occurs until the user separately chooses an existing builder action. A tailored event-specific plan and independent evidence review remain open.
+
+## FBI Special Agent practice scoring
+
+The May 2026 FBI [PFT self-evaluation form](https://www.fbijobs.gov/file-repository/pft-self-evaluation-form.pdf/download) supplies the applicant-only practice draft for either explicitly confirmed category. The four event minima and the overall 10-point target are independent; published negative tiers are retained. The draft is editable and never saved without confirmation. It is neither an official result nor an eligibility decision; the coordinator confirms the category, order, timing precision, and applicable protocol. The bundled source review window expires on March 7, 2027.

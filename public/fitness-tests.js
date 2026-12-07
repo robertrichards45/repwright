@@ -9,6 +9,11 @@
   const units={rep:'Repetitions',s:'Seconds',min:'Minutes',m:'Meters',km:'Kilometers',mi:'Miles',ft:'Feet',kg:'Kilograms',lb:'Pounds',bool:'Pass/fail'};
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const numeric=v=>{if(typeof v==='number'&&Number.isFinite(v)&&v>=0)return v;if(typeof v!=='string'||! /^\d+(?:\.\d+)?$/.test(v.trim()))throw Error('Enter a nonnegative number');const n=Number(v);if(!Number.isFinite(n))throw Error('Invalid number');return n;};
+  const signedPoints=v=>{
+    if(typeof v==='number'&&Number.isFinite(v))return v;
+    if(typeof v!=='string'||! /^-?\d+(?:\.\d+)?$/.test(v.trim())||!Number.isFinite(Number(v)))throw Error('Enter a valid point value.');
+    return Number(v);
+  };
   async function snapshot(spec,digest){
     const normalized=S.normalizeCustomSpec(spec),fingerprint=await digest(JSON.stringify(normalized));
     if(!hash(fingerprint))throw Error('Could not verify test version');
@@ -127,6 +132,8 @@
       ${[...new Set(directory.entries.map(e=>e.group))].map(group=>`<h3>${escape(group)}</h3><ul>${directory.entries.filter(e=>e.group===group).map(e=>`<li>${link({url:e.url,label:e.title})} <span class="small mute">${escape(e.note)}</span>${e.update?`<br>${link(e.update)}`:''}</li>`).join('')}</ul>`).join('')}
       <div class="card stack"><h3>Coast Guard recruiting practice</h3><p class="small mute">Choose only the category your recruiter told you to use. These are editable custom-test drafts, not official results. Swimming and other recruiting requirements are not scored here.</p>
       ${directory.templateCurrent(asOf)?`<div class="row wrap">${button('coastguard_male','Use male-category practice template')}${button('coastguard_female','Use female-category practice template')}</div>`:'<p class="small mute">Prefilled thresholds are unavailable until the source is reviewed again. You can still create a custom test.</p>'}</div>
+      <div class="card stack" aria-label="FBI Special Agent applicant practice"><h3>FBI Special Agent applicant practice</h3><p class="small mute">Use the category confirmed by your applicant coordinator. This draft uses the reviewed May 2026 self-evaluation form as a practice reference, not an official score or eligibility decision.</p>
+      ${directory.templateCurrent(asOf)?`<div class="row wrap">${button('fbi_male','Use FBI male-category practice template')}${button('fbi_female','Use FBI female-category practice template')}</div>`:'<p class="small mute">Prefilled thresholds are unavailable until the source is reviewed again.</p>'}</div>
       </details>`;
   }
   async function browserDigest(value){const b=await root.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(b)].map(v=>v.toString(16).padStart(2,'0')).join('');}
@@ -147,13 +154,13 @@
         if(!uid(cells[0]))throw Error('Class names must use letters, numbers, hyphens or underscores');
         return {id:cells[0],points:numeric(cells[1])};
       }
-      return {threshold:numeric(cells[0]),points:numeric(cells[1])};
+      return {threshold:numeric(cells[0]),points:signedPoints(cells[1])};
     });
   }
   function draftToSpec(draft,id,version){
     const spec={id,version,label:draft.label,origin:'custom',confirmed:true,mode:draft.mode||'pass-fail',events:draft.events.map(e=>{
       const v={id:e.id,label:e.label,protocol:e.protocol,unit:e.unit,direction:e.direction,minimum:numeric(e.minimum)};
-      if(draft.mode==='points')Object.assign(v,{defaultPoints:numeric(e.defaultPoints),bands:parseRows(e.bandText,'band')});
+      if(draft.mode==='points')Object.assign(v,{defaultPoints:signedPoints(e.defaultPoints),bands:parseRows(e.bandText,'band')});
       return v;
     })};
     if(spec.mode==='points')Object.assign(spec,{passPoints:numeric(draft.passPoints),tiers:parseRows(draft.tierText||'','tier')});
@@ -302,6 +309,12 @@
           draft={...template,events:template.events.map(e=>({...newEvent(),...e,minimum:String(e.minimum)}))};
           confirmRules=false;
           notice='Practice draft only. Check the current recruiting source and confirm each threshold before saving.';
+        }
+        else if(action==='fbi_male'||action==='fbi_female'){
+          const template=root.RWFitnessSources.fbiApplicantPracticeTemplate(action.slice('fbi_'.length),today());
+          draft={...template,events:template.events.map(e=>({...newEvent(),...e,minimum:String(e.minimum)}))};
+          confirmRules=false;
+          notice='Practice draft only. Verify the applicable FBI form, category, order and protocol before saving.';
         }
         else if(action==='cancel'){draft=null;confirmRules=false;}
         else if(action==='add'){draft.events.push(newEvent());confirmRules=false;}

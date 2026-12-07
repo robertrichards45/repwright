@@ -14,7 +14,7 @@ async def main():
         source_list=g.locator('details[aria-label="Official fitness test references"]')
         await source_list.locator("summary").click()
         await expect(source_list).to_contain_text("does not import their scoring tables")
-        await expect(source_list.get_by_role("link")).to_have_count(9)
+        await expect(source_list.get_by_role("link")).to_have_count(11)
         await expect(source_list.get_by_role("link",name="Army Fitness Test",exact=True)).to_have_attribute("href","https://www.army.mil/aft/")
         for item in await source_list.get_by_role("link").all():
             assert await item.get_attribute("rel")=="noopener noreferrer"
@@ -22,6 +22,17 @@ async def main():
         # Fix the wall-clock date for the reviewed-source window. Keep timers running normally.
         await page.clock.set_fixed_time(datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc))
         await page.reload()
+        await source_list.locator("summary").click()
+        fbi=source_list.get_by_label("FBI Special Agent applicant practice")
+        await fbi.get_by_role("button",name="Use FBI male-category practice template").click()
+        await expect(g.locator("#ftName")).to_have_value("FBI Special Agent PFT practice (male category)")
+        await expect(g.locator("#ftPassPoints")).to_have_value("10")
+        await expect(g.locator('[data-ft-row="1"][data-ft-key="defaultPoints"]')).to_have_value("-2")
+        await expect(g.locator('[data-ft-row="3"][data-ft-key="minimum"]')).to_have_value("744")
+        await g.get_by_role("button",name="Save confirmed rules").click()
+        await expect(g.get_by_role("alert")).to_contain_text("Confirm")
+        assert await page.evaluate("()=>RWDB.get('kv','fitnessTests')") is None
+        await g.get_by_role("button",name="Cancel",exact=True).click()
         await source_list.locator("summary").click()
         await source_list.get_by_role("button",name="Use female-category practice template").click()
         await expect(g.get_by_role("status")).to_contain_text("Practice draft only")
