@@ -38,3 +38,30 @@ test('builder handoff shares only supported local inputs without rounding past a
  assert.throws(()=>builderFields(review,'Example',['db'],'2026-12-08'),/again for today/);
  assert.throws(()=>builderFields({...review,draft:{...review.draft,minutesPerSession:10}},'Example',['db'],'2026-12-07'),/at least 15/);
 });
+
+const {preparationPreview}=require('../public/fitness-test-intake-core');
+test('calendar preview differs between undated, test day, short and longer windows',()=>{
+  for(const [testDate,kinds] of [
+    [null,['baseline']],['2026-12-07',[]],['2026-12-12',['short-window']],
+    ['2027-01-07',['baseline','practice-review']],
+    ['2027-06-07',['baseline','practice-review','final-review']]
+  ]){
+    const r=prepareIntake(s,{...full(),testDate}),p=preparationPreview(r);
+    assert.deepEqual(p.phases.map(x=>x.kind),kinds);
+    assert.equal(p.predictsPass,false);
+    if(testDate&&!kinds.length)assert.equal(p.days,0);
+    if(testDate&&kinds.length){
+      assert.equal(p.phases[0].start,r.draft.asOf);
+      assert.equal(Date.parse(testDate)-Date.parse(p.phases.at(-1).end),86400000);
+      p.phases.slice(1).forEach((phase,i)=>assert.equal(Date.parse(phase.start)-Date.parse(p.phases[i].end),86400000));
+    }
+  }
+});
+test('planning priorities never turn submaximal or missing events into failure or predictions',()=>{
+  const f=full();f.observations.push=observation('test',35,'rep');f.observations.run=observation('submaximal',13,'min');
+  const r=prepareIntake(s,f),before=JSON.stringify(r),p=preparationPreview(r);
+  assert.deepEqual(p.events.map(e=>[e.status,e.value]),[['recorded-minimum-met',35],['not-comparable',null]]);
+  assert.equal(JSON.stringify(r),before);
+  assert.equal(preparationPreview(prepareIntake(s,{...f,age:17})),null);
+  assert.equal(preparationPreview({...r,draft:{...r.draft,fingerprint:'other'}}),null);
+});

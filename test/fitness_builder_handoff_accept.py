@@ -49,6 +49,12 @@ async def main():
         await form.locator('[data-intake-equipment="db"]').check()
         await form.locator('[data-intake-equipment="pool"]').check()
         await form.get_by_role("button", name="Review setup").click()
+        timeline = form.get_by_role("region", name="Preparation timeline")
+        await expect(timeline).to_contain_text("24 days until the selected date")
+        await expect(timeline).to_contain_text("Baseline review")
+        await expect(timeline).to_contain_text("Practice review")
+        await expect(timeline).to_contain_text("Push-up: No comparable result")
+        assert await page.evaluate("()=>RWDB.all('programs')") == []
         await form.get_by_role("button", name="Take setup to program builder").click()
         banner = page.get_by_role("region", name="Fitness test setup import")
         await expect(banner).to_contain_text("6 sessions per week, 35 minutes per session")

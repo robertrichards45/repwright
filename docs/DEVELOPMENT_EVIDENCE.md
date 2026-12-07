@@ -193,3 +193,7 @@ Today and Coach voice actions open the conversation directly. The first Live Coa
 ## Phase 2: guided cue permission boundary and playback completion (BR2-05.01 partial)
 
 Guided questions and recurring preloads obey provider consent, including after revocation, quiet mode and background limits; local text or permitted device fallback remains available. Web Audio prompts now distinguish a stalled startup from a clip's own duration. Cancellation stops and disconnects the clip; a missing completion signal falls back without opening an indefinite listening window. Timing, completion and permission paths use synthetic fixtures; this is not proof that mid-sentence interruptions are fixed on physical iPhone or Bluetooth.
+
+## Phase 2: dated fitness-test preparation review (BR2-09.06 partial)
+
+The adult-only training setup now shows read-only review stages that fit the dates selected, with different treatment for no date, test day, a short window, and a longer preparation period. It distinguishes measured event minimums, shortfalls, non-comparable results, and an overall target points gap. It does not generate exercise prescriptions, maximize last-minute workload, infer readiness or modify a routine. The date breakpoints organize the interface, not claimed physiological training thresholds. The app links to HHS general gradual-progression guidance; event-specific exercise dosages and qualified review remain open. The existing explicitly accepted builder handoff is unchanged.
