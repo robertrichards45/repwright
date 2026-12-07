@@ -10,7 +10,8 @@ window.RWGuidedSession = (() => {
     const heartRateOn = () => enabled() && session.askHeartRate && canListen() && !micMuted();
     const audioReady = () => {
       const {S,SERVER} = state();
-      return SERVER.online && SERVER.ai && SERVER.provider === "openai" && !!S.settings.aiPass;
+      return SERVER.online && SERVER.ai && SERVER.provider === "openai" && S.settings.aiConsent === true &&
+        S.settings.aiConsentProvider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
     };
     function silence() {
       request?.abort();
@@ -149,7 +150,7 @@ window.RWGuidedSession = (() => {
     async function preloadRecurring(scope) {
       const lines = window.RWGuided?.recurringCues || [];
       for (const line of lines) {
-        if (session !== scope || !scope.spoken) return;
+        if (session !== scope || !scope.spoken || scope.quiet || document.hidden || !audioReady()) return;
         const key = clipKey(line, scope);
         if (clipCache.has(key)) continue;
         try { rememberClip(key, await fetchVoice(line, scope, AbortSignal.timeout(15000))); } catch { return; }
@@ -164,13 +165,14 @@ window.RWGuidedSession = (() => {
       return blob;
     }
     async function fetchVoice(text, scope, signal) {
+      if(!audioReady() || signal.aborted || document.hidden)throw new Error("Cloud voice is off.");
       const {S} = state();
       const response = await fetch("/api/guided-voice", {
         method:"POST", signal,
         headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
         body:JSON.stringify({text:text.slice(0,500), style:scope.style, voice:scope.voice, intensity:coachPrefs().intensity, adult:coachPrefs().adult}),
       });
-      if (!response.ok) throw new Error("Voice request failed.");
+      if (!response.ok || !audioReady() || signal.aborted || document.hidden) throw new Error("Voice request failed.");
       const blob = await response.blob();
       if (blob.size > (blob.type === "audio/wav" ? 2200000 : 1000000)) throw new Error("Voice cue is too large.");
       return blob;
@@ -421,7 +423,7 @@ window.RWGuidedSession = (() => {
       if (!state().restEnd && !workout.interval) void nextCue();
       const scope = session;
       const nav = typeof navigator !== "undefined" ? navigator : {};
-      if (scope.spoken && S.settings.aiPass && nav.onLine !== false && !nav.connection?.saveData && typeof setTimeout === "function")
+      if (scope.spoken && audioReady() && nav.onLine !== false && !nav.connection?.saveData && typeof setTimeout === "function")
         setTimeout(() => { if (session === scope) void preloadRecurring(scope); }, 4000);
     }
     function autoStart() {
@@ -445,7 +447,7 @@ window.RWGuidedSession = (() => {
           <p class="small mute">Opens an on-device listening window after a spoken confirmation prompt. Only confirm or cancel is accepted in that window.</p>` : ""}
         <label class="switch"><input type="checkbox" id="guideHeartRate" ${S.settings.guideHeartRate && canListen() ? "checked" : ""} ${canListen() ? "" : "disabled"}> Ask for my heart rate during cardio</label>
         <p class="small mute">${canListen() ? "After a hard interval or a completed cardio set, the coach asks for your BPM and briefly listens for your answer. Say skip if you don’t have a reading." : "Voice heart-rate entry is available in the iPhone app with on-device dictation."}</p>
-        <p class="small mute">${audioReady() ? "Music can keep playing during spoken cues in the updated iPhone app." : "You can use text now. Spoken cues require an OpenAI connection and app passcode."}</p>
+        <p class="small mute">${audioReady() ? "Music can keep playing during spoken cues in the updated iPhone app." : "You can use text now. Cloud cues need an OpenAI connection and your permission in AI settings."}</p>
         <div class="row"><button class="btn pri" id="guideStart">Start guided workout</button><button class="btn" data-act="close">Cancel</button></div>`);
       settings.querySelector("#guideStart").onclick = () => {
         const A = state().ACTIVE;

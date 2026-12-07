@@ -1581,22 +1581,50 @@ function tickFn() {
 }
 let actx = null;
 async function playWorkoutPrompt(blob, signal) {
-  if (!actx || signal.aborted) return false;
-  await actx.resume();
-  const buffer = await actx.decodeAudioData(await blob.arrayBuffer());
-  if (signal.aborted) return false;
-  const source = actx.createBufferSource();
-  source.buffer = buffer;
-  source.connect(actx.destination);
-  return new Promise(resolve => {
-    const stop = () => source.stop();
-    source.onended = () => {
-      signal.removeEventListener("abort", stop);
-      source.disconnect();
-      resolve(!signal.aborted);
+  const context=actx;
+  if(!context||signal.aborted)return false;
+  let buffer;
+  try{
+    // Safari can stall on audio resume/decode. Keep this separate from the duration of a valid clip.
+    buffer=await new Promise((resolve,reject)=>{
+      const finish=(value,error)=>{
+        clearTimeout(timer);signal.removeEventListener("abort",abort);
+        if(error)reject(error);else resolve(value);
+      };
+      const abort=()=>finish(null);
+      const timer=setTimeout(abort,3500);
+      signal.addEventListener("abort",abort,{once:true});
+      void Promise.resolve().then(async()=>{
+        await context.resume();
+        if(signal.aborted)return null;
+        return context.decodeAudioData(await blob.arrayBuffer());
+      }).then(value=>finish(value),error=>finish(null,error));
+    });
+  }catch{return false;}
+  if(signal.aborted||!Number.isFinite(buffer?.duration)||buffer.duration<=0||buffer.duration>60)return false;
+  return new Promise(resolve=>{
+    let source,timer,finished=false;
+    const finish=played=>{
+      if(finished)return;finished=true;
+      clearTimeout(timer);signal.removeEventListener("abort",abort);
+      if(source){
+        source.onended=null;
+        if(!played)try{source.stop();}catch{}
+        try{source.disconnect();}catch{}
+      }
+      resolve(played);
     };
-    source.start();
-    signal.addEventListener("abort", stop, {once:true});
+    const abort=()=>finish(false);
+    try{
+      source=context.createBufferSource();
+      source.buffer=buffer;
+      source.connect(context.destination);
+      source.onended=()=>finish(!signal.aborted);
+      signal.addEventListener("abort",abort,{once:true});
+      if(signal.aborted){abort();return;}
+      timer=setTimeout(abort,Math.ceil(buffer.duration*1000)+2500);
+      source.start();
+    }catch{finish(false);}
   });
 }
 function timerSignal(frequency) {
