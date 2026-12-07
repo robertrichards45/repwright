@@ -6,3 +6,18 @@ test('legacy zero, omitted or invalid fields cannot masquerade as complete nutri
 test('weight and fat independent, matching methods only, no causal claim',()=>{const i=input();i.body=B.mergeDay([],'2026-12-01',{weight:{value:210,unit:'lb',method:'scale'},bodyFatPct:{value:24,unit:'%',method:'bia'}},today);i.body=B.mergeDay(i.body,today,{weight:{value:207,unit:'lb',method:'scale'},bodyFatPct:{value:23,unit:'%',method:'bia'}},today);i.workoutDates=[dates[0],dates[0],today];const r=N.review(i);assert.equal(r.weight.change,-3);assert.equal(r.bodyFat.change,-1);assert.equal(r.workoutCount,2);assert.match(N.renderResult(r),/-1 percentage points/);assert.match(r.limitation,/cannot establish/);});
 test('minors, unknown ages and unsuitable circumstances are restricted',()=>{for(const patch of [{age:17},{age:null},{age:NaN},{eligible:false}]){const r=N.review({...input(),...patch});assert.equal(r.status,'restricted');assert.equal(r.comparisons,undefined);}});
 test('review is read-only and goal-specific without new calorie prescriptions',()=>{for(const goal of ['bulk','cut','maintenance','recomp','performance','general']){const i={...input(),goal},copy=JSON.stringify(i),r=N.review(i);assert.equal(r.goal,goal);assert.ok(r.note);assert.equal(r.autoChange,false);assert.equal(JSON.stringify(i),copy);}assert.throws(()=>N.review({...input(),completeDates:[today]}));});
+
+test('longer nutrition views count only the selected window and make coverage explicit',()=>{
+ const i=input(),far='2026-11-18';
+ i.food[far]=[{cal:2200,protein:150,carbs:200,fat:80}];
+ i.workoutDates=[far,today,dates[0]];
+ assert.equal(N.review(i).loggedDays,0);
+ assert.equal(N.review({...i,windowDays:14}).workoutCount,1);
+ const r=N.review({...i,windowDays:28,completeDates:[far]});
+ assert.equal(r.windowDays,28);assert.equal(r.loggedDays,1);assert.equal(r.workoutCount,2);
+ assert.equal(r.comparisons.cal.average,null);
+ assert.match(N.renderResult(r),/1\/28 days have food entries/);
+ assert.match(N.renderResult(r),/shown separately/);
+ assert.throws(()=>N.review({...i,windowDays:29}),/supported review window/);
+ assert.throws(()=>N.review({...i,windowDays:14,completeDates:[far]}),/within the review window/);
+});

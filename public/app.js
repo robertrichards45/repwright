@@ -3816,7 +3816,7 @@ VIEWS.fuel.after = () => {
   if (!S.settings.nutritionOn) return;
   const view = $("#view .stack"); if (!view) return;
   const host = document.createElement("div"); view.appendChild(host);
-  RWNutritionReview.mount(host,{today:ymd(),age:S.profile.age,food:FOOD,body:S.settings.bodyOn?S.body:[],settings:S.settings,targets:targets(),workoutDates:SESS.filter(s=>Number.isFinite(s.start)).map(s=>ymd(new Date(s.start)))});
+  RWNutritionReview.mount(host,{today:ymd(),age:S.profile.age,food:FOOD,body:S.settings.bodyOn?S.body:[],settings:S.settings,targets:targets(),workoutDates:SESS.filter(s=>!s.completionOnly&&Number.isFinite(s.start)).map(s=>ymd(new Date(s.start)))});
 };
 async function shrink(file, max = 1024) { const url = URL.createObjectURL(file); try { const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return await new Promise(r => c.toBlob(r, "image/jpeg", .82)); } finally { URL.revokeObjectURL(url); } }
 async function mealAI({photo, text}) {
