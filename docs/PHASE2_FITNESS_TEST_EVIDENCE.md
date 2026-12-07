@@ -1,3 +1,7 @@
 # Phase 2 fitness-test preparation evidence
 
 BR2-09.04/.07: partial implementation only. Standalone confirmed custom-test scoring engine; no customer-facing route, persistence, AI integration, official rules or verified military scoring yet. Synthetic test examples only. Run `node --test test/fitness-test-scoring.test.cjs`. Local isolated run: 6 passing tests on Node 22.16.0. No provider calls or production data. Main test command integration, combined regression tests, provenance validation, user interface, research and program integration remain open. Do not close either requirement on this evidence alone.
+
+## Discovery foundation
+
+BR2-09.03/.04 partial: seven official/public agency discovery entry points, bounded HTTP retrieval, fixed URL allowlist, redirects refused, six-hour default in-memory cache, explicit refresh, request coalescing, document SHA-256 and stale/unavailable handling. Raw responses are always unreviewed, never official scoring rules. Source registry links were checked against public search results on 2026-12-07, not a verification of scores, effective dates or agency applicability. The actual server's network access and linked PDF retrieval are untested. No public endpoint or AI request; no customer data. Five new synthetic tests plus six scoring tests passed locally, Node 22.16.0. Both suites are included in npm test; full combined CI pending. No BR2 requirement closed. Continue with reviewed standard snapshots, authorized official scoring tables, safe custom-test persistence and UX.
