@@ -499,7 +499,8 @@ function feedbackProposal(workout, exercise, sessions = SESS) {
   if (exercise.feedbackDecision || exercise.feedbackAdjustment || !canChangeFeedbackTarget(workout,exercise)) return null;
   const movement = exOf(exercise.exId);
   if (movement.r != null && riskFor(movement,trainingProfile(PROGS[workout.programId])) !== "ok") return null;
-  const prior = sessions.filter(session => !session.completionOnly && (session.programId ?? null) === (workout.programId ?? null) &&
+  // Workouts eased by the readiness check-in are not evidence for a heavier target (RW-P47.05/P51.01).
+  const prior = sessions.filter(session => !session.completionOnly && !(session.readiness?.applied && session.readiness.level !== "keep") && (session.programId ?? null) === (workout.programId ?? null) &&
     session.start < workout.start && session.start >= workout.start - 28 * 864e5)
     .sort((a,b) => b.start - a.start || String(a.id).localeCompare(String(b.id)));
   const comparable = prior.map(session => ({id:session.id,date:session.start,exercise:session.exercises.find(e =>
