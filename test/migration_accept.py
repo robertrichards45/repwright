@@ -193,9 +193,30 @@ async def main():
         await p2.locator("#strongCsv").set_input_files(strong_file(strong_header))
         await expect(p2.locator(".toast")).to_contain_text("No valid dated workouts were found")
         await expect(p2.locator("[data-act=strongImport]")).to_have_count(0)
+        unlabelled=strong_header.replace("Weight (kg)","Weight")
+        third="2026-12-03 17:30:00,Unit check,35m,Barbell Bench Press,1,70,5,0,0,,,7\n"
+        await p2.locator("#strongCsv").set_input_files(strong_file(unlabelled+third))
+        picker=p2.get_by_label("Weight unit for this CSV")
+        await expect(picker).to_have_value("")
+        import_button=p2.get_by_role("button",name="Import 1 workout",exact=True)
+        await expect(import_button).to_be_disabled()
+        assert all(s["name"]!="Unit check" for s in (await snapshot(p2))["sessions"].values())
+        await picker.select_option("kg")
+        await expect(import_button).to_be_enabled()
+        await picker.select_option("")
+        await expect(import_button).to_be_disabled()
+        await picker.select_option("kg")
+        await import_button.click()
+        await expect(p2.locator(".toast")).to_contain_text("Imported 1 workout")
+        check=next(s for s in (await snapshot(p2))["sessions"].values() if s["name"]=="Unit check")
+        assert check["exercises"][0]["sets"][0]["u"]=="kg" and check["volumeLb"]==772
+        unweighted="2026-12-04 17:30:00,Unweighted check,20m,Barbell Bench Press,1,0,8,0,0,,,7\n"
+        await p2.locator("#strongCsv").set_input_files(strong_file(unlabelled+unweighted))
+        await expect(p2.get_by_role("button",name="Import 1 workout",exact=True)).to_be_enabled()
+        await expect(p2.get_by_label("Weight unit for this CSV")).to_have_count(0)
         await strong_tab.close()
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: older-install data loads intact (sessions, settings, profile, custom exercises, active workout, food, chat; one documented volume recount), existing installs keep phone theme, backup round trip restores everything and is idempotent; Strong preview preserves newer local edits and retries safely")
+    print("PASS Chromium: older-install data loads intact (sessions, settings, profile, custom exercises, active workout, food, chat; one documented volume recount), existing installs keep phone theme, backup round trip restores everything and is idempotent; Strong preview preserves newer local edits, retries safely, and confirms missing weight units")
 
 asyncio.run(main())

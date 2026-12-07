@@ -4235,6 +4235,13 @@ VIEWS.connect.after = () => {
       }
     }
   };
+  const strongUnit=$("#strongImportUnit");
+  if(strongUnit)strongUnit.onchange=()=>{
+    if(!strongPreview||strongSaving)return;
+    strongPreview.unit=["kg","lb"].includes(strongUnit.value)?strongUnit.value:"";
+    const confirm=$('[data-act="strongImport"]');
+    if(confirm)confirm.disabled=!strongPreview.unit||!strongPreview.fresh.length;
+  };
   $("#foodCsv").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { toast(`Imported ${importFoodCsv(await f.text())} food entries`); } catch (er) { toast(er.message); } };
 };
 function parseCSV(t) {
@@ -4247,9 +4254,15 @@ function sessionKey(s) { return `${new Date(s.start).toISOString().slice(0, 16)}
 function parseStrongCsv(text) {
   const rows = parseCSV(text); const hd = (rows.shift() || []).map(h => h.toLowerCase().trim());
   const col = (...ks) => hd.findIndex(h => ks.some(k => h === k || h.startsWith(k)));
-  const cD = col("date"), cN = col("workout name"), cE = col("exercise name"), cO = col("set order"), cW = col("weight"), cR = col("reps"), cS = col("seconds"), cDi = col("distance"), cDur = col("duration"), cRpe = col("rpe");
+  const weightColumns=hd.map((label,index)=>({label:label.replaceAll("_"," "),index}))
+    .filter(({label})=>/^weight$|^weight[ (\[]+ ?(?:kg|kilograms?|lb|lbs|pounds?)\b/.test(label));
+  const cD = col("date"), cN = col("workout name"), cE = col("exercise name"), cO = col("set order"), cW = weightColumns[0]?.index??-1, cR = col("reps"), cS = col("seconds"), cDi = col("distance"), cDur = col("duration"), cRpe = col("rpe");
   if (cD < 0 || cE < 0) throw new Error("This doesn't look like a Strong export (no Date / Exercise Name columns).");
-  const unit = /kg/.test(hd[cW] || "") ? "kg" : "lb";
+  if(cW<0&&hd.some(label=>/^weight/.test(label)))throw Error("The Strong weight column could not be identified. Use a Weight column with one unit and try again.");
+  const weightLabel=weightColumns[0]?.label||"";
+  const kg=/\b(?:kg|kilograms?)\b/.test(weightLabel),lb=/\b(?:lb|lbs|pounds?)\b/.test(weightLabel);
+  if(weightColumns.length>1||kg&&lb)throw Error("This Strong export has more than one weight unit. Keep one weight column and try again.");
+  const unit=kg?"kg":lb?"lb":"";
   const map = new Map();
   for (const r of rows) {
     if (!r[cE]?.trim() || /rest/i.test(r[cO] || "")) continue;
@@ -4264,10 +4277,25 @@ function parseStrongCsv(text) {
   const have = new Set(SESS.map(s => s.id)), haveKey = new Set(SESS.map(sessionKey));
   const fresh = list.filter(s => !have.has(s.id) && !haveKey.has(sessionKey(s)));
   const unmatched = [...new Set(list.flatMap(s => s.exercises.filter(e => !e.matched).map(e => e.origName)))];
-  return {list, fresh, dupes:list.length - fresh.length, unmatched, unit};
+  const needsUnit=!unit&&fresh.some(s=>s.exercises.some(e=>e.sets.some(set=>Number.isFinite(set.w)&&set.w!==0)));
+  return {list, fresh, dupes:list.length - fresh.length, unmatched, unit, needsUnit};
 }
-function strongPrevHtml() { const P = strongPreview; const dates = P.list.map(s => s.start).sort((a,b) => a - b); return `<div class="card" style="background:var(--card2)"><b>Preview</b><p class="small" style="margin:6px 0">${P.list.length} workouts found (${esc(fmtDate(dates[0]))} – ${esc(fmtDate(dates[dates.length - 1]))}), weights in ${P.unit}. <b>${P.fresh.length} new</b>, ${P.dupes} already imported (will be skipped).</p>${P.unmatched.length ? `<p class="small" style="margin:6px 0"><b>${P.unmatched.length} exercise names aren't in the library</b> — they'll be kept under their Strong names: <span class="mute">${esc(P.unmatched.slice(0, 30).join(", "))}${P.unmatched.length > 30 ? "…" : ""}</span></p>` : `<p class="small mute">All exercise names matched the library.</p>`}<div class="row"><button class="btn pri" data-act="strongImport" ${P.fresh.length&&!strongSaving ? "" : "disabled"}>${strongSaving?"Saving workouts…":`Import ${P.fresh.length} workout${P.fresh.length===1?"":"s"}`}</button><button class="btn ghost" data-act="strongCancel" ${strongSaving?"disabled":""}>Cancel</button></div></div>`; }
-function strongSessionTotals(s) {
+function strongPrevHtml() {
+  const P=strongPreview, dates=P.list.map(s=>s.start).sort((a,b)=>a-b);
+  const units=P.needsUnit?`<label class="f">Weight unit for this CSV
+    <select id="strongImportUnit" ${strongSaving?"disabled":""}>
+      <option value="">Choose the unit used in Strong</option>
+      <option value="lb" ${P.unit==="lb"?"selected":""}>Pounds (lb)</option>
+      <option value="kg" ${P.unit==="kg"?"selected":""}>Kilograms (kg)</option>
+    </select></label><p class="small mute">The CSV doesn't label its weight unit. Check the original workouts before choosing.</p>`
+    :P.unit?`<p class="small mute">Weights in ${esc(P.unit)}, as labeled in the CSV.</p>`:"";
+  return `<div class="card" style="background:var(--card2)"><b>Preview</b><p class="small" style="margin:6px 0">${P.list.length} workouts found (${esc(fmtDate(dates[0]))} – ${esc(fmtDate(dates.at(-1)))}). <b>${P.fresh.length} new</b>, ${P.dupes} already imported (will be skipped).</p>
+    ${units}
+    ${P.unmatched.length ? `<p class="small" style="margin:6px 0"><b>${P.unmatched.length} exercise names aren't in the library</b> — they'll be kept under their Strong names: <span class="mute">${esc(P.unmatched.slice(0, 30).join(", "))}${P.unmatched.length > 30 ? "…" : ""}</span></p>` : `<p class="small mute">All exercise names matched the library.</p>`}
+    <div class="row"><button class="btn pri" data-act="strongImport" ${P.fresh.length&&!strongSaving&&(!P.needsUnit||P.unit)?"":"disabled"}>${strongSaving?"Saving workouts…":`Import ${P.fresh.length} workout${P.fresh.length===1?"":"s"}`}</button><button class="btn ghost" data-act="strongCancel" ${strongSaving?"disabled":""}>Cancel</button></div></div>`;
+}
+function strongSessionTotals(input,unit) {
+  const s=unit?{...input,exercises:input.exercises.map(e=>({...e,sets:e.sets.map(z=>({...z,u:unit}))}))}:input;
   let vol=0, count=0;
   for (const e of s.exercises) {
     for (const z of e.sets) {
@@ -4280,11 +4308,11 @@ function strongSessionTotals(s) {
 }
 async function saveStrongPreview(){
   const preview=strongPreview;
-  if(!preview?.fresh.length||strongSaving||strongReading)return;
+  if(!preview?.fresh.length||strongSaving||strongReading||(preview.needsUnit&&!["lb","kg"].includes(preview.unit)))return;
   strongSaving=true;render();
   let stored=false;
   try{
-    const result=await RWDB.savePastWorkouts(preview.fresh.map(strongSessionTotals),
+    const result=await RWDB.savePastWorkouts(preview.fresh.map(s=>strongSessionTotals(s,preview.unit)),
       (other,session)=>other.id===session.id||(Number.isFinite(+new Date(other.start))&&sessionKey(other)===sessionKey(session)));
     stored=true;
     const known=new Set(SESS.map(s=>s.id));
