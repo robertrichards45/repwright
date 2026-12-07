@@ -70,6 +70,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-VOICE.31 (failure and recovery) | yes | yes | — | n/a | yes | [53] |
 | RW-VOICE.37 (maintained voice/personality matrix) | yes | yes | — | n/a | yes | [53] |
 | RW-13.03 (variation, cadence, safety and pain response) | yes | yes | — | n/a | yes | [53] |
+| RW-03.02 (independent backup protects device data, including an open workout) | yes | yes | — | n/a | yes | [54] |
+| RW-03.04 (migration, active workout and backup restore tests) | yes | yes | — | n/a | yes | [54] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
