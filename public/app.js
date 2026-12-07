@@ -27,13 +27,18 @@ const firstNum = s => { const m = String(s ?? "").match(/\d+(\.\d+)?/); return m
 const EX = RW.EX_RAW.map(([n, m, s, e, p, r, f]) => ({id:slug(n), n, m, s, e, p, r, f:f || ""}));
 const knownNames = new Set(EX.map(x => slug(x.n)));
 const refMuscles = {abdominals:"core", quadriceps:"quads", lats:"lats", "middle back":"upper back", "lower back":"lower back", shoulders:"shoulders"};
+// RW-P55.01: every stored muscle name belongs to one filter group from RW.MUSCLES, so no exercise is hidden from a muscle filter.
+const MUSCLE_GROUP = {"upper back":"back", "middle back":"back", "lower back":"back", neck:"traps", legs:"quads", grip:"forearms", "hip flexors":"core"};
+const muscleGroup = m => MUSCLE_GROUP[String(m || "").trim()] || String(m || "").trim();
+const inMuscleGroup = (x, g) => muscleGroup(x.m) === g || String(x.s || "").split(",").some(m => muscleGroup(m) === g);
+const refPattern = c => ({stretching:"mobility", cardio:"cardio", plyometrics:"plyo", "olympic weightlifting":"olympic"})[c] || "";
 for (const [sourceId,n,primary,secondary,equipment,level,category,instructions] of window.RW_EXERCISE_REFERENCE || []) {
   const key = slug(n);
   if (!key || knownNames.has(key)) continue;
   knownNames.add(key);
   const muscle = name => refMuscles[name] || name;
   EX.push({id:"ref-"+slug(sourceId), n, m:muscle(primary[0] || "other"), s:secondary.map(muscle).join(", "),
-    e:"", p:category === "stretching" ? "mobility" : category === "cardio" ? "cardio" : "", r:null, f:"",
+    e:"", p:category === "stretching" ? "mobility" : category === "cardio" ? "cardio" : "", pf:refPattern(category), r:null, f:"",
     reference:true, equipment, level, instructions});
 }
 const EXI = new Map(EX.map(x => [x.id, x]));
@@ -2501,7 +2506,7 @@ VIEWS.library = () => {
 VIEWS.library.after = () => {
   const draw = () => {
     const q = libQ.toLowerCase().trim(); const ali = RW.ALIASES[q];
-    const list = EX.filter(x => (libM === "all" || x.m === libM || (x.s || "").includes(libM)) && (libP === "all" || x.p === libP) && (libD === "all" || difficulty(x) === libD) && (!libFav || S.favorites.includes(x.id)) && (!q || x.n.toLowerCase().includes(q) || x.m.includes(q) || (x.s || "").includes(q) || (ali && x.n === ali)) && (!libSafe || x.r == null || allowed(x)));
+    const list = EX.filter(x => (libM === "all" || inMuscleGroup(x, libM)) && (libP === "all" || (x.p || x.pf) === libP) && (libD === "all" || difficulty(x) === libD) && (!libFav || S.favorites.includes(x.id)) && (!q || x.n.toLowerCase().includes(q) || x.m.includes(q) || (x.s || "").includes(q) || (ali && x.n === ali)) && (!libSafe || x.r == null || allowed(x)));
     $("#libList").innerHTML = list.length ? list.slice(0, 200).map(x => `<button class="li" data-act="exDetail" data-ex="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(x.n)}</b><span class="small mute">${esc(x.m)} · ${esc(PATTERNS[x.p] || "custom")} · ${difficulty(x)}${guideOf(x) ? " · full guide" : ""}</span></span>${riskTag(x)}</button>`).join("") + (list.length > 200 ? `<div class="empty">Showing 200 of ${list.length}. Narrow your search.</div>` : "") : `<div class="empty">Nothing matches. Try turning off the equipment filter.</div>`;
   };
   $("#libQ").addEventListener("input", e => { libQ = e.target.value; draw(); });
@@ -3748,7 +3753,7 @@ function bestSwap(e, eq, exs) {
   const x = exOf(e.exId), profile = {...trainingProfile(),equipment:eq};
   const cands = EX.filter(y => y.p === x.p && y.id !== x.id && !validateSwap(y.id,eq,exs,e.uid,profile,e));
   cands.sort((a,b) => (activityPriority(b,profile,e) - activityPriority(a,profile,e)) ||
-    (Number(b.m === x.m) - Number(a.m === x.m)) || (a.r - b.r));
+    (Number(muscleGroup(b.m) === muscleGroup(x.m)) - Number(muscleGroup(a.m) === muscleGroup(x.m))) || (a.r - b.r));
   return cands[0] || null;
 }
 function applySwap(e, x) {
