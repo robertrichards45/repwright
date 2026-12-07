@@ -69,3 +69,32 @@ test('Coast Guard recruiting prefill uses the category-specific boundaries and e
   assert.throws(()=>get('male','2027-03-08'),/Recheck/);
   assert.equal(templateCurrent('2027-02-30'),false);
 });
+
+test('Marine Corps starter only defines events, with no default scores or user category',()=>{
+  const {marineGeneralPracticeDraft:get}=require('../public/fitness-source-directory');
+  for(const [variant,first] of [['pull','Pull-ups'],['push','Push-ups']]){
+    const draft=get(variant,'2026-12-07');
+    assert.deepEqual(draft.events.map(e=>e.label),[first,'Forearm plank','3-mile run']);
+    assert.deepEqual(draft.events.map(e=>e.minimum),['','','']);
+    assert.deepEqual(draft.events.map(e=>e.unit),['rep','s','s']);
+    assert.deepEqual(draft.events.map(e=>e.direction),['at-least','at-least','at-most']);
+    assert.equal(draft.sourceId,'usmc');
+    assert.equal(draft.mode,'pass-fail');
+    assert.equal(draft.passPoints,undefined);
+  }
+  assert.throws(()=>get('auto','2026-12-07'),/administrator/);
+  assert.throws(()=>get('pull','2027-03-08'),/Recheck/);
+});
+
+test('source search recognizes agency aliases, combines search terms and never fetches',()=>{
+  const {entries,searchEntries}=require('../public/fitness-source-directory');
+  const ids=query=>searchEntries(query).map(e=>e.id);
+  assert.deepEqual(ids(' UsMc PFT '),['usmc']);
+  assert.deepEqual(ids('Federal Bureau'),['fbi']);
+  assert.deepEqual(ids('usaf'),['airforce']);
+  assert.deepEqual(ids('military navy'),['navy']);
+  assert.deepEqual(ids('coast guard recruiting'),['coastguard']);
+  assert.deepEqual(ids('arbitrary URL https://localhost'),[]);
+  assert.deepEqual(ids(''),entries.map(e=>e.id));
+  assert.deepEqual(ids(null),[]);
+});

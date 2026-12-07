@@ -129,7 +129,12 @@
     return `<details class="card stack" aria-label="Official fitness test references"><summary>Official agency references</summary>
       <p class="small mute">These links open agency websites. BeyondRep does not import their scoring tables, verify your eligibility, or send your results to an agency. Check your test date, role, and event protocol before copying any rules into a custom test.</p>
       <p class="small mute">Links last reviewed ${escape(directory.checkedOn)}. An internet connection is required to open them.</p>
-      ${[...new Set(directory.entries.map(e=>e.group))].map(group=>`<h3>${escape(group)}</h3><ul>${directory.entries.filter(e=>e.group===group).map(e=>`<li>${link({url:e.url,label:e.title})} <span class="small mute">${escape(e.note)}</span>${e.update?`<br>${link(e.update)}`:''}</li>`).join('')}</ul>`).join('')}
+      <label class="f">Search agency references<input type="search" id="ftSourceQuery" maxlength="120" autocomplete="off" placeholder="Try USMC or police"></label>
+      <p class="small mute" id="ftSourceMatches" aria-live="polite">${directory.entries.length} agency references</p>
+      ${[...new Set(directory.entries.map(e=>e.group))].map(group=>`<div data-ft-source-group><h3>${escape(group)}</h3><ul>${directory.entries.filter(e=>e.group===group).map(e=>`<li data-ft-source="${escape(e.id)}">${link({url:e.url,label:e.title})} <span class="small mute">${escape(e.note)}</span>${e.update?`<br>${link(e.update)}`:''}</li>`).join('')}</ul></div>`).join('')}
+      <h3>Practice drafts</h3>
+      <section class="card stack" aria-label="Marine Corps PFT practice starter"><h3>Marine Corps PFT practice starter</h3><p class="small mute">Choose the first event your test administrator confirmed. This starter lists events only. Enter your applicable thresholds yourself; it does not calculate official points, class, or eligibility.</p>
+      ${directory.templateCurrent(asOf)?`<div class="row wrap">${button("usmc_pull","Start pull-up practice draft")}${button("usmc_push","Start push-up practice draft")}</div>`:'<p class="small mute">Review the official references or create a custom test.</p>'}</section>
       <div class="card stack"><h3>Coast Guard recruiting practice</h3><p class="small mute">Choose only the category your recruiter told you to use. These are editable custom-test drafts, not official results. Swimming and other recruiting requirements are not scored here.</p>
       ${directory.templateCurrent(asOf)?`<div class="row wrap">${button('coastguard_male','Use male-category practice template')}${button('coastguard_female','Use female-category practice template')}</div>`:'<p class="small mute">Prefilled thresholds are unavailable until the source is reviewed again. You can still create a custom test.</p>'}</div>
       <div class="card stack" aria-label="FBI Special Agent applicant practice"><h3>FBI Special Agent applicant practice</h3><p class="small mute">Use the category confirmed by your applicant coordinator. This draft uses the reviewed May 2026 self-evaluation form as a practice reference, not an official score or eligibility decision.</p>
@@ -295,6 +300,15 @@
     }
     function changed(event){
       const t=event.target;
+      if(t.id==='ftSourceQuery'){
+        const matches=new Set(root.RWFitnessSources.searchEntries(t.value).map(e=>e.id));
+        for(const row of host.querySelectorAll('[data-ft-source]'))row.hidden=!matches.has(row.dataset.ftSource);
+        for(const group of host.querySelectorAll('[data-ft-source-group]'))group.hidden=!group.querySelector('[data-ft-source]:not([hidden])');
+        const status=host.querySelector('#ftSourceMatches');
+        const message=matches.size===0?'No references match. Try an agency or branch name.':matches.size+(matches.size===1?' agency reference':' agency references');
+        if(status.textContent!==message)status.textContent=message;
+        return;
+      }
       if(intakeOpen&&(t.id.startsWith("ftIntake")||t.dataset.intakeEquipment)){
         intakeResult=null;host.querySelector("#ftIntakeReview")?.remove();
         host.querySelector('[aria-label="Fitness training setup"] [role="alert"]')?.remove();
@@ -324,6 +338,12 @@
       busy=true;error='';notice='';
       try{
         if(action==='new'){draft={label:'',mode:'pass-fail',passPoints:'',tierText:'',events:[newEvent()]};confirmRules=false;}
+        else if(action==="usmc_pull"||action==="usmc_push"){
+          const template=root.RWFitnessSources.marineGeneralPracticeDraft(action.slice("usmc_".length),today());
+          draft={...template,events:template.events.map(e=>({...newEvent(),...e}))};
+          confirmRules=false;
+          notice="Practice draft only. Verify which rules apply and enter your own thresholds. No official score or class is calculated.";
+        }
         else if(action==='coastguard_male'||action==='coastguard_female'){
           const template=root.RWFitnessSources.coastGuardRecruitingTemplate(action.slice('coastguard_'.length),today());
           draft={...template,events:template.events.map(e=>({...newEvent(),...e,minimum:String(e.minimum)}))};

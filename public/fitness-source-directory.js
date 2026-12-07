@@ -33,9 +33,42 @@
   ].map(row=>Object.freeze({...row,...(row.update?{update:Object.freeze(row.update)}:{})}));
   const entries=Object.freeze(rows);
   const anchors=Object.freeze(Object.fromEntries(rows.map(({id,url})=>[id,url])));
+  const aliases=Object.freeze({
+    usmc:'USMC Marines US Marine Corps',
+    army:'AFT ACFT US Army',
+    navy:'Navy PRT PFA USN',
+    airforce:'USAF Airforce AF PT',
+    spaceforce:'USSF Spaceforce Guardian',
+    coastguard:'USCG Coastguard',
+    fbi:'Federal Bureau of Investigation',
+    lapd:'LAPD police law enforcement'
+  });
+  function searchEntries(raw=''){
+    if(typeof raw!=='string')return [];
+    const tokens=value=>value.toLowerCase().match(/[a-z0-9]+/g)||[];
+    const find=tokens(raw.slice(0,120));
+    return entries.filter(e=>{
+      const fields=tokens([e.title,e.group,e.note,e.update?.label,aliases[e.id]].join(' '));
+      return find.every(word=>fields.some(field=>field.startsWith(word)));
+    });
+  }
   const templateExpires='2027-03-07';
   const actualDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
   const templateCurrent=date=>actualDate(date)&&date>=checkedOn&&date<=templateExpires;
+  // Format-only starter. Do not guess the applicable scoring category or minimums.
+  function marineGeneralPracticeDraft(firstEvent,date){
+    if(!templateCurrent(date))throw Error('Recheck the Marine Corps references before using the practice starter.');
+    if(!["pull","push"].includes(firstEvent))throw Error('Choose the first event your test administrator confirmed.');
+    const pull=firstEvent==="pull";
+    return {label:`Marine Corps PFT practice (${pull?"pull-ups":"push-ups"})`,mode:"pass-fail",sourceId:"usmc",checkedOn,events:[
+      {label:pull?"Pull-ups":"Push-ups",unit:"rep",direction:"at-least",minimum:"",
+        protocol:"Enter only the repetitions that meet the applicable administrator-confirmed test protocol."},
+      {label:"Forearm plank",unit:"s",direction:"at-least",minimum:"",
+        protocol:"Enter elapsed seconds under the applicable test protocol."},
+      {label:"3-mile run",unit:"s",direction:"at-most",minimum:"",
+        protocol:"Enter elapsed seconds for the three-mile course under the applicable test protocol."}
+    ]};
+  }
   function coastGuardRecruitingTemplate(category,date){
     if(!templateCurrent(date))throw Error('Recheck the Coast Guard source before using these prefilled thresholds.');
     if(!['male','female'].includes(category))throw Error('Select the scoring category your recruiter specified.');
@@ -68,6 +101,6 @@
       event('1.5-mile run','s','at-most',range.run,'Enter whole seconds (for example, 12:24 is 744 seconds). Use the course and protocol confirmed for your test.')
     ]};
   }
-  const api=Object.freeze({checkedOn,entries,anchors,templateCurrent,coastGuardRecruitingTemplate,fbiApplicantPracticeTemplate});
+  const api=Object.freeze({checkedOn,entries,anchors,searchEntries,templateCurrent,marineGeneralPracticeDraft,coastGuardRecruitingTemplate,fbiApplicantPracticeTemplate});
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWFitnessSources=api;
 })(typeof window==='undefined'?globalThis:window);
