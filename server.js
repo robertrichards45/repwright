@@ -71,10 +71,10 @@ async function ensurePoseModel() {
 ensurePoseModel();
 
 // Simple per-IP rate limit for AI calls.
-const hits = new Map();
+const hits = new Map(), PER_MINUTE = 20;
 function limited(ip) {
   const now = Date.now(), w = (hits.get(ip) || []).filter(t => now - t < 60000);
-  w.push(now); hits.set(ip, w); return w.length > 20;
+  w.push(now); hits.set(ip, w); return w.length > PER_MINUTE;
 }
 
 function send(res, code, body, type = "application/json", extra = {}) {
@@ -159,7 +159,8 @@ http.createServer(async (req, res) => {
     }
     if (p === "/api/health") return send(res, 200, {
       ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused), aiPaused:requestGate.paused, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
-      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady
+      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
+      limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null}
     }, undefined, {"Cache-Control":"no-store"});
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];

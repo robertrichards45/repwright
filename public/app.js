@@ -165,7 +165,7 @@ async function checkServer() {
     if (!r.ok) throw new Error("BeyondRep is unavailable");
     const j = await r.json();
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true};
+    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
       S.settings.aiConsent = false;
       S.settings.aiConsentProvider = null;
@@ -3491,7 +3491,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
   </div>
-  <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
+  <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   <p class="small mute">When AI is allowed, finishing a workout sends its logged sets, including recorded cardio metrics, past sets, exercise feedback, goals, and limitations for an automatic review.</p>
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
@@ -4418,6 +4418,12 @@ This calendar week (null means no linked session, not proof the person skipped t
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance]. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval:\n${sessionData.join("\n") || "none"}
 ${RWMemory.promptBlock(S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 You can't change their plan directly; suggest changes and tell them they can apply them in Plan → Edit.`; }
+// RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
+function aiLimitsText() {
+  const l = SERVER.limits || {};
+  const parts = [l.perMinute > 0 && `up to ${l.perMinute} AI requests a minute from this device`, l.daily > 0 && `${Number(l.daily).toLocaleString()} AI requests a day across this server`].filter(Boolean);
+  return `${parts.length ? `Usage limits: ${parts.join("; ")}. ` : ""}If a limit is reached, AI pauses for a while; logging, timers, history and backups keep working.`;
+}
 function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
 }

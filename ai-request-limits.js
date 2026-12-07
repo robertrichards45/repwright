@@ -40,6 +40,6 @@ function createRequestGate(env = {}, {clock = Date.now} = {}) {
     let released = false;
     return {ok:true, release(){ if (!released) { released = true; inflight--; } }};
   };
-  return Object.freeze({acquire, paused, invalid:Object.freeze([...invalid])});
+  return Object.freeze({acquire, paused, dailyLimit, invalid:Object.freeze([...invalid])});
 }
 module.exports = {createRequestGate};
