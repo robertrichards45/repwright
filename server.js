@@ -82,10 +82,10 @@ function send(res, code, body, type = "application/json", extra = {}) {
   res.writeHead(code, {"Content-Type":type, "X-Content-Type-Options":"nosniff", "Referrer-Policy":"no-referrer", ...extra});
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
-function serveFile(res, file, cache) {
+function serveFile(res, file, cache, extra = {}) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) return send(res, 404, "Not found", "text/plain");
-    res.writeHead(200, {"Content-Type":TYPES[path.extname(file)] || "application/octet-stream", "Content-Length":st.size, "Cache-Control":cache, "X-Content-Type-Options":"nosniff"});
+    res.writeHead(200, {"Content-Type":TYPES[path.extname(file)] || "application/octet-stream", "Content-Length":st.size, "Cache-Control":cache, "X-Content-Type-Options":"nosniff", ...extra});
     fs.createReadStream(file).pipe(res);
   });
 }
@@ -265,6 +265,11 @@ http.createServer(async (req, res) => {
     if (p === "/vendor/pdf-6.5.438/pdf.min.mjs" || p === "/vendor/pdf-6.5.438/pdf.worker.min.mjs") {
       const asset=p.endsWith("/pdf.worker.min.mjs")?"pdf.worker.min.mjs":"pdf.min.mjs";
       return serveFile(res,path.join(__dirname,"vendor","pdf-6.5.438",asset),"public, max-age=2592000, immutable");
+    }
+    const ocrAsset=/^\/vendor\/plan-ocr-7\.0\.0\/(tesseract\.min\.js|worker\.min\.js|tesseract-core-lstm\.(?:js|wasm)|eng\.traineddata\.gz)$/.exec(p);
+    if (req.method==="GET"&&ocrAsset) {
+      const headers=ocrAsset[1]==="worker.min.js" ? {"Content-Security-Policy":"default-src 'self'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'"} : {};
+      return serveFile(res,path.join(__dirname,"vendor","plan-ocr-7.0.0",ocrAsset[1]),"public, max-age=2592000, immutable",headers);
     }
     if (p === "/vendor/barcode-0.2.1.js") return serveFile(res, ZX, "public, max-age=2592000, immutable");
     if (p.startsWith("/vendor/mediapipe/")) {
