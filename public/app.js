@@ -882,15 +882,18 @@ VIEWS.fitnesstests = () => '<div id="fitnessTestHost"></div>';
 VIEWS.fitnesstests.after = () => {
   const host=$("#fitnessTestHost");if(host&&window.RWFitnessTests)RWFitnessTests.mount(host,{load:()=>RWDB.get("kv","fitnessTests"),commit:(expected,next)=>RWDB.compareAndPutFitnessTests(expected,next),today:ymd,makeId:uid,download,availableGear:Object.keys(RW.EQUIP),openBuilder:premiumBridge.openFitnessBuilder,initialFingerprint:routeArg()});
 };
-let pastedPlanInput={name:"",text:""};
+let pastedPlanInput={name:"",text:""},pastedPlanPdfRun=null;
+window.addEventListener("hashchange",()=>{if(route()!=="planimport")pastedPlanPdfRun?.abort();});
 VIEWS.planimport=()=>`<section class="card stack" aria-label="Import training plan"><h1>Import a training plan</h1>
-  <p class="small mute">Choose CSV, TSV or an Excel workbook (.xlsx) with one visible sheet, or paste spreadsheet rows using the template headings. This saves a future program, not workout history. Nothing is uploaded or activated.</p>
+  <p class="small mute">Choose CSV, TSV, a single-sheet Excel workbook (.xlsx), or a selectable PDF table with the template headings. You can also paste spreadsheet rows. This saves a future program, not workout history. Nothing is uploaded or activated.</p>
   <label class="f">Plan name<input id="pastedPlanName" maxlength="80" value="${esc(pastedPlanInput.name)}" autocomplete="off"></label>
   <label class="f">Plan CSV or spreadsheet rows<textarea id="pastedPlanText" rows="9" maxlength="64000" spellcheck="false">${esc(pastedPlanInput.text)}</textarea></label>
-  <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose a plan file</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,.xlsx,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><button class="btn" id="pastedPlanExample">Load example</button><button class="btn pri" id="pastedPlanReview">Review pasted plan</button></div>
+  <div class="row wrap"><button type="button" class="btn" id="pastedPlanChoose">Choose a plan file</button><input type="file" id="pastedPlanFile" accept=".csv,.tsv,.xlsx,.pdf,text/csv,text/tab-separated-values,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><button class="btn" id="pastedPlanExample">Load example</button><button class="btn pri" id="pastedPlanReview">Review pasted plan</button></div>
   <div class="row wrap"><button class="btn" id="pastedPlanTemplate">Download CSV template</button><span class="small mute">Includes only the column headings. Use Load example to see two sample rows.</span></div>
   <p class="small mute">Use exact Exercise Library names for supported strength or timed cardio moves. Loads and units stay as written, for reference only. Load and Notes can be blank.</p>
   <p class="small mute">In Excel, format Weeks and Reps or time as Text before entering ranges like 1-2 or 8-10, so Excel doesn’t turn them into dates. Use values, not formulas.</p>
+  <details><summary>PDF import requirements</summary><p class="small mute">PDFs must have selectable text in a table using the template headings on each page. Up to 2 MB and four pages. Scanned pages, wrapped rows and other layouts aren’t supported. On first use, connect once to download the reader; the PDF itself stays on your device.</p>
+  <button type="button" class="btn sm" id="pastedPlanPreparePdf">Prepare PDF reader for offline use</button><span class="small mute" id="pastedPlanPdfStatus" role="status"></span></details>
   <details><summary>Optional warm-up and cool-down targets</summary><p class="small mute">Use the timer-target template to add planned warm-up and cool-down minutes for each workout day. Enter a whole number from 1 to 15, or leave it blank. You can fill a target on any row for the day; if you repeat it, use the same value. This won’t mark either phase complete.</p><button type="button" class="btn" id="pastedPlanTargetTemplate">Download CSV with timer targets</button></details>
   <p class="small" id="pastedPlanStatus" role="status"></p><div class="stack" id="pastedPlanPreview"></div><a class="btn" href="#plan">Back to saved plans</a></section>`;
 function pastedPlanExercise(input){
@@ -909,19 +912,31 @@ VIEWS.planimport.after=()=>{
   $("#pastedPlanChoose").onclick=()=>file.click();
   $("#pastedPlanTemplate").onclick=()=>download("beyondrep-training-plan-template.csv",RWPlanImport.template("csv"),"text/csv;charset=utf-8");
   $("#pastedPlanTargetTemplate").onclick=()=>download("beyondrep-training-plan-with-timer-targets.csv",RWPlanImport.template("csv",false,true),"text/csv;charset=utf-8");
-  name.oninput=text.oninput=()=>{fileRead++;invalidate();};
+  name.oninput=text.oninput=()=>{fileRead++;pastedPlanPdfRun?.abort();invalidate();};
+  const prepare=$("#pastedPlanPreparePdf"),pdfStatus=$("#pastedPlanPdfStatus");
+  prepare.onclick=async()=>{
+    if(prepare.disabled||!window.RWPlanPdf)return;
+    prepare.disabled=true;pdfStatus.textContent="Preparing the reader…";
+    try{await RWPlanPdf.prepare();if(pdfStatus.isConnected)pdfStatus.textContent="PDF reader ready for offline use.";}
+    catch{if(pdfStatus.isConnected)pdfStatus.textContent="Couldn’t prepare offline PDF reading. Reopen BeyondRep online and try again.";}
+    finally{if(prepare.isConnected)prepare.disabled=false;}
+  };
   file.onchange=async()=>{
     const f=file.files[0];file.value="";
     if(!f)return;
     const current=++fileRead;
+    pastedPlanPdfRun?.abort();
     if(text.value.trim())return void(status.textContent="Clear the current rows before loading a file.");
-    const workbook=/\.xlsx$/i.test(f.name), tabular=/\.(csv|tsv)$/i.test(f.name);
-    if((!workbook&&!tabular)||!f.size||f.size>(workbook?(window.RWPlanWorkbook?.maxFile||0):RWPlanImport.maxBytes))
-      return void(status.textContent="Choose CSV or TSV up to 64 KB, or Excel (.xlsx) up to 1 MB.");
+    const pdf=/\.pdf$/i.test(f.name), workbook=/\.xlsx$/i.test(f.name), tabular=/\.(csv|tsv)$/i.test(f.name);
+    const limit=pdf?(window.RWPlanPdf?.maxFile||0):workbook?(window.RWPlanWorkbook?.maxFile||0):RWPlanImport.maxBytes;
+    if((!pdf&&!workbook&&!tabular)||!f.size||f.size>limit)
+      return void(status.textContent="Choose CSV or TSV up to 64 KB, Excel up to 1 MB, or PDF up to 2 MB.");
+    const controller=pdf?new AbortController():null;
+    if(controller){pastedPlanPdfRun=controller;status.textContent="Reading the PDF table on this device…";}
     try {
       const data=await f.arrayBuffer();
       if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
-      const raw=workbook?await RWPlanWorkbook.toRows(data):new TextDecoder("utf-8",{fatal:true}).decode(data);
+      const raw=pdf?await RWPlanPdf.toRows(data,controller.signal):workbook?await RWPlanWorkbook.toRows(data):new TextDecoder("utf-8",{fatal:true}).decode(data);
       if(current!==fileRead||!file.isConnected||route()!=="planimport")return;
       if(new TextEncoder().encode(raw).length>RWPlanImport.maxBytes)
         return void(status.textContent="The plan rows exceed 64 KB. Shorten the sheet and try again.");
@@ -930,13 +945,15 @@ VIEWS.planimport.after=()=>{
       if(current!==fileRead||!file.isConnected)return;
       if(error?.name==="NotReadableError"){
         status.textContent="This browser couldn’t open the local file. Try pasting the rows, or reconnect and choose the file again. BeyondRep won’t upload it.";
+      }else if(pdf){
+        status.textContent=error instanceof TypeError||!(error instanceof Error)?"Couldn’t read this PDF. Use the original CSV or Excel file if available.":error.message;
       }else status.textContent=workbook?
         (error instanceof TypeError||!(error instanceof Error)?"Couldn’t read the workbook. Save the training-plan sheet as CSV or TSV instead.":error.message):
         "The file could not be read as UTF-8. Export it again as CSV or TSV, or paste its rows.";
-    }
+    }finally{if(pastedPlanPdfRun===controller)pastedPlanPdfRun=null;}
   };
   $("#pastedPlanExample").onclick=()=>{
-    fileRead++;
+    fileRead++;pastedPlanPdfRun?.abort();
     if(text.value.trim())return void(status.textContent="Clear the current rows first, or keep editing them.");
     name.value=name.value||"Example training plan";text.value=RWPlanImport.example;invalidate();
   };

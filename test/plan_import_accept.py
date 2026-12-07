@@ -37,6 +37,35 @@ def workbook(variant="plain"):
         for path,data in files.items(): z.writestr(path,data)
     return m.getvalue()
 
+def training_pdf(variant="normal"):
+    """Generate an ordinary text-layer PDF without another Python dependency."""
+    x=[24,67,136,230,363,413,503,610,705]
+    heading=["weeks","day","workout","exercise","sets","reps or time","rest seconds","load","notes"]
+    rows=[] if variant=="no selectable text" else [
+        (heading,480),
+        (["1-2","Thursday","PDF Strength","Barbell bench press","3","6-8","90","90 lb","<b>literal PDF note</b>"],460),
+        (["1-2","Saturday","Conditioning","Incline treadmill walk","1","16 min","0","","Easy effort"],440)
+    ]
+    if variant=="wrapped": rows.append((["","","","wrapped", "","","","",""],425))
+    if variant=="bad header": heading[1]="date"
+    def escaped(v):return v.replace("\\","\\\\").replace("(","\\(").replace(")","\\)")
+    content="\n".join(f"BT /F1 9 Tf 1 0 0 1 {a} {y} Tm ({escaped(v)}) Tj ET" for row,y in rows for a,v in zip(x,row) if v).encode()
+    objects=[
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 860 515] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        f"<< /Length {len(content)} >>\nstream\n".encode()+content+b"\nendstream",
+    ]
+    data=bytearray(b"%PDF-1.4\n");offsets=[]
+    for n,obj in enumerate(objects,1):
+        offsets.append(len(data));data.extend(f"{n} 0 obj\n".encode()+obj+b"\nendobj\n")
+    start=len(data)
+    data.extend(f"xref\n0 {len(offsets)+1}\n0000000000 65535 f \n".encode())
+    for o in offsets:data.extend(f"{o:010d} 00000 n \n".encode())
+    data.extend(f"trailer\n<< /Size {len(offsets)+1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode())
+    return bytes(data)
+
 async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -184,10 +213,40 @@ async def main():
         await q.get_by_role("button",name="Save as a new plan").click()
         await expect(q.get_by_role("button",name="Activate Workbook prescription")).to_be_visible()
         assert await inactive()==before
+        await ctx.set_offline(False)
+        await q.get_by_role("link",name="Import a training plan").click()
+        await q.get_by_text("PDF import requirements",exact=True).click()
+        await q.get_by_role("button",name="Prepare PDF reader for offline use").click()
+        await expect(q.locator("#pastedPlanPdfStatus")).to_contain_text("PDF reader ready for offline use",timeout=15000)
+        await ctx.set_offline(True)
+        await q.reload()
+        await q.get_by_label("Plan name").fill("Offline PDF prescription")
+        for variant in ["no selectable text","bad header","wrapped"]:
+            await q.locator("#pastedPlanFile").set_input_files({"name":"sample.pdf","mimeType":"application/pdf","buffer":training_pdf(variant)})
+            await expect(q.locator("#pastedPlanStatus")).to_contain_text("Use a selectable PDF" if variant!="wrapped" else "missing or wrapped",timeout=17000)
+            await expect(raw).to_have_value("")
+        await q.locator("#pastedPlanFile").set_input_files({"name":"training.pdf","mimeType":"application/pdf","buffer":training_pdf()})
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device",timeout=17000)
+        await q.get_by_role("button",name="Review pasted plan").click()
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("Thursday · PDF Strength")
+        await expect(q.locator("#pastedPlanPreview")).to_contain_text("<b>literal PDF note</b>")
+        await expect(q.locator("#pastedPlanPreview b")).to_have_count(0)
+        await q.get_by_role("button",name="Save as a new plan").click()
+        await expect(q.get_by_role("button",name="Activate Offline PDF prescription")).to_be_visible()
+        pdf_saved=await q.evaluate("()=>RWDB.all('programs')")
+        await q.get_by_role("link",name="Import a training plan").click()
+        await q.get_by_label("Plan name").fill("Duplicate PDF")
+        await q.locator("#pastedPlanFile").set_input_files({"name":"training.pdf","mimeType":"application/pdf","buffer":training_pdf()})
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("File loaded on this device",timeout=17000)
+        await q.get_by_role("button",name="Review pasted plan").click()
+        await q.get_by_role("button",name="Save as a new plan").click()
+        await expect(q.locator("#pastedPlanStatus")).to_contain_text("An identical plan is already saved")
+        assert await q.evaluate("()=>RWDB.all('programs')")==pdf_saved
+        assert await inactive()==before
         assert not any("/api/ai" in r for r in requests)
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: offline CSV, TSV and XLSX prescription and timer-target import, escaped preview, explicit save, duplicate protection and no activation/history write")
+    print("PASS Chromium: offline CSV, TSV, XLSX and selectable PDF prescription and timer-target import, escaped preview, explicit save, duplicate protection and no activation/history write")
 
 if __name__=="__main__":
     asyncio.run(main())

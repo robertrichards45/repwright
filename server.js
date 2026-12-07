@@ -262,6 +262,10 @@ http.createServer(async (req, res) => {
       if (!fs.existsSync(POSE_FILE)) await ensurePoseModel();
       return serveFile(res, POSE_FILE, "public, max-age=2592000");
     }
+    if (p === "/vendor/pdf-6.5.438/pdf.min.mjs" || p === "/vendor/pdf-6.5.438/pdf.worker.min.mjs") {
+      const asset=p.endsWith("/pdf.worker.min.mjs")?"pdf.worker.min.mjs":"pdf.min.mjs";
+      return serveFile(res,path.join(__dirname,"vendor","pdf-6.5.438",asset),"public, max-age=2592000, immutable");
+    }
     if (p === "/vendor/barcode-0.2.1.js") return serveFile(res, ZX, "public, max-age=2592000, immutable");
     if (p.startsWith("/vendor/mediapipe/")) {
       const f = path.normalize(path.join(MP, p.slice("/vendor/mediapipe/".length)));

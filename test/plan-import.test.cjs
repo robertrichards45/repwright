@@ -64,3 +64,22 @@ test('optional timer targets belong to each scheduled day and never represent pe
  assert.throws(()=>parse([h,row+',6'].join('\n')),/include all 11 columns/);
  assert.doesNotThrow(()=>parse([h,row+',6,4',second+',6,4'].join('\n')));
 });
+
+test('PDF layout accepts only positioned, unwrapped rows under the exact template headings',()=>{
+  const {parsePages}=require('../public/plan-pdf');
+  const x=[20,70,140,220,360,415,500,610,710];
+  const make=(text,i,y)=>({str:text,width:text.length*4,transform:[8,0,0,8,x[i],y]});
+  const header=['weeks','day','workout','exercise','sets','reps or time','rest seconds','load','notes'];
+  const good=[
+    ...header.map((s,i)=>make(s,i,480)),
+    ...['1','Monday','Upper','Barbell bench press','3','8-10','90','55 lb','Reviewed exactly'].map((s,i)=>make(s,i,460))
+  ];
+  assert.match(parsePages([good]),/"1","Monday","Upper","Barbell bench press","3","8-10","90","55 lb","Reviewed exactly"/);
+  assert.throws(()=>parsePages([[]]),/selectable PDF/);
+  assert.throws(()=>parsePages([good,good.slice(9)]),/template headings on every page/);
+  assert.throws(()=>parsePages([[...good,{str:'wrapped',width:25,transform:[8,0,0,8,220,438]}]]),/wrapped required cell/);
+  const overlap=[...good];overlap[12]={...overlap[12],width:200};
+  assert.throws(()=>parsePages([overlap]),/other PDF layouts/);
+  const rotated=[...good];rotated[9]={...rotated[9],transform:[0,8,-8,0,20,460]};
+  assert.throws(()=>parsePages([rotated]),/other PDF layouts/);
+});
