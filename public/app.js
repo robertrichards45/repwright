@@ -4721,6 +4721,32 @@ function coachLocalReference(question) {
   }
   return null;
 }
+// Use the same calendar and one-time overrides as Today. Interpret only exact read-only questions.
+function coachLocalSchedule(question) {
+  if (question.length > 100) return null;
+  const q = question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
+  if (/^how many workouts (?:have i logged|did i log) (?:today|this week)$/.test(q)) {
+    const today = new Date();
+    const from = q.endsWith("today") ? new Date(today.getFullYear(),today.getMonth(),today.getDate()) : mondayOf(today);
+    const count = SESS.filter(s => s.start >= +from && s.start <= +today).length;
+    const period = q.endsWith("today") ? "today" : "this week";
+    return `You have ${count} workout${count === 1 ? "" : "s"} logged ${period} on this device.`;
+  }
+  const forToday = /^(?:what(?:'s| is) (?:today's (?:scheduled )?workout|my (?:scheduled )?workout today)|what workout (?:is scheduled|do i have) today|do i have a workout scheduled today)$/.test(q);
+  const forNext = /^(?:what(?:'s| is) my next scheduled workout|when is my next scheduled workout|next scheduled workout)$/.test(q);
+  if (!forToday && !forNext) return null;
+  if (ACTIVE) return forToday ? `You already have a workout in progress: ${ACTIVE.name}. Open Train to continue.`
+    : "You have a workout in progress. Open Today after you finish to see what’s next on your schedule.";
+  const p = prog();
+  if (!p) return "There isn’t an active program on this device. You can still start a blank workout in Train.";
+  if (S.pause) return "Your program is paused. Open Today when you’re ready to resume.";
+  const next = nextPlanned(p);
+  if (next?.inDays === 0) return `Your next scheduled workout is today: ${next.day.name}.`;
+  if (forToday) return "There isn’t an uncompleted workout scheduled for today in your active program.";
+  if (!next) return "No uncompleted workout is scheduled in the next two weeks of your active program.";
+  const date = next.date.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"});
+  return `Your next scheduled workout is ${next.day.name} on ${date}.`;
+}
 async function askCloudCoach(q) {
   const initial = CHAT, expected = JSON.stringify(initial);
   let pending = null, restoreDraft = false;
@@ -4768,7 +4794,7 @@ async function askCloudCoach(q) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
-    const onDevice=coachLocalMath(q)??coachLocalReference(q);
+    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q);
     if(onDevice!==null){
       coachBusy=true;
       try {
