@@ -1,0 +1,43 @@
+"""Chromium acceptance: finishing a workout shows specific, comparable records (RW-P52.02). Synthetic data."""
+import asyncio, os
+from playwright.async_api import async_playwright
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        page = await ctx.new_page(); page.set_default_timeout(8000)
+        errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE + "/#today"); await page.wait_for_timeout(400)
+        await page.evaluate("""async () => { const t = Date.now() - 3 * 86400000;
+          await RWDB.put('sessions','old',{id:'old',name:'Upper',start:t,end:t+40*60e3,setCount:2,volumeLb:2160,source:'repwright',prs:[],
+            exercises:[{uid:'u',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:2,reps:'8'},
+              sets:[{id:'a',t:'n',w:'135',u:'lb',r:'8',done:true},{id:'b',t:'n',w:'135',u:'lb',r:'8',done:true}]},
+             {uid:'c',exId:'barbell-curl',name:'Barbell curl',kind:'strength',target:{sets:1,reps:'10'},sets:[{id:'c1',t:'n',w:'60',u:'lb',r:'10',done:true}]}]}); }""")
+        await page.reload(); await page.wait_for_timeout(500)
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        for name, slug in [("Barbell bench press", "barbell-bench-press"), ("Barbell curl", "barbell-curl")]:
+            await page.get_by_role("button", name="Add exercise", exact=True).click()
+            await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill(name)
+            await page.locator(f'#pickList [data-pick="{slug}"]').first.click(); await page.wait_for_timeout(150)
+        async def log(ei, w, r):
+            await page.locator(f'input[data-ei="{ei}"][data-si="0"][data-in="w"]').fill(w)
+            await page.locator(f'input[data-ei="{ei}"][data-si="0"][data-in="r"]').fill(r)
+            await page.locator(f'[data-act=doneSet][data-ei="{ei}"][data-si="0"]').click(); await page.wait_for_timeout(200)
+            sk = page.get_by_role("button", name="Skip", exact=True)
+            if await sk.count(): await sk.first.click()
+        await log(0, "140", "5")     # heavier bench
+        await log(1, "60", "12")     # more curl reps at the same weight
+        await page.locator("[data-act=finishW]").first.click(); await page.wait_for_timeout(900)
+        sess = await page.evaluate("async () => (await RWDB.all('sessions')).map(x => x[1]).find(s => s.id !== 'old')")
+        texts = {r["exId"]: r["text"] for r in sess["prs"]}
+        assert texts.get("barbell-bench-press", "").startswith("Heaviest yet: 140 lb × 5 (previous best 135 lb)"), texts
+        assert texts.get("barbell-curl", "").startswith("Most reps at this weight: 60 lb × 12 (previously 10)"), texts
+        shown = await page.locator("#sheet").inner_text() if await page.locator("#sheet").count() else await page.locator("main").inner_text()
+        assert "Heaviest yet" in shown and "Most reps at this weight" in shown, shown[:500]
+        assert not errors, errors
+        await browser.close()
+    print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best")
+asyncio.run(main())

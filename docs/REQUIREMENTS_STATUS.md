@@ -82,6 +82,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-23.04 (owner-specific defaults removed from generic flows; owner plan kept) | yes | yes | — | n/a | yes | [59] |
 | RW-40.01 (generic onboarding, demo tour with no writes, AI disclosure, permission and headphone tips) | yes | yes | — | n/a | yes | [59] |
 | RW-40.02 (skip and start paths verified) | yes | yes | — | n/a | yes | [59] |
+| RW-P52.02 (PR types; comparable variants, equipment basis, units) | yes | yes | — | n/a | yes | [60] |
+| RW-P52.06 (duplicates, corrections, units, same-date, sparse data) | yes | yes | — | n/a | yes | [60] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

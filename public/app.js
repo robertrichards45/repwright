@@ -2630,7 +2630,8 @@ async function finishWorkout(expected) {
     if (e.kind !== "strength") { sets += e.sets.filter(countsAsSet).length; continue; }
     const prev = bestOf(e.exId, A.start); let now = {e1:0};
     for (const z of e.sets) if (z.t !== "w") { if (countsAsSet(z)) sets++; if (!loadCounts(e, z)) continue; const lb = toLb(+z.w || 0, z.u); vol += lb * (+z.r || 0) * handsFor(e); const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
-    if (now.e1 && prev.e1 && now.e1 > prev.e1 * 1.005) prs.push({exId:e.exId, name:e.name, text:`${fmtW(now.w, now.u)} ${S.settings.units} × ${now.r} — est. 1RM ${Math.round(S.settings.units === "kg" ? now.e1 * KG : now.e1)} (estimate)`});
+    // RW-P52.02: load, reps-at-load and estimated-1RM records against comparable history only.
+    for (const record of window.RWRecords?.find(SESS, e, A.start) || []) prs.push({exId:e.exId, name:e.name, type:record.type, text:RWRecords.describe(record, S.settings.units)});
   }
   const unloggedExercises = A.exercises.filter(e => !e.skipped && !e.sets.some(z => recordedSet(e,z))).map(e => e.name);
   const sess = {...A, end, exercises:kept, volumeLb:Math.round(vol), setCount:sets, prs, source:"repwright",
