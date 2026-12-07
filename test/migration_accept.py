@@ -95,6 +95,33 @@ async def main():
         await p2.locator("#restore").set_input_files(path)
         await p2.locator("#restoreConfirm").click(); await p2.wait_for_timeout(600)
         assert len((await snapshot(p2))["sessions"]) == 2
+
+        # A second tab saves a local workout after the restore preview. The transaction must
+        # preserve the local record, and it must not silently import any of the other data.
+        race_backup={"app":"Repwright","version":1,"programs":[],"sessions":[
+            {"id":"race-other","name":"Not yet imported","start":1000,"exercises":[]},
+            {"id":"race-guard","name":"Backup version","start":2000,"exercises":[]}
+        ]}
+        data={"name":"race-backup.json","mimeType":"application/json","buffer":json.dumps(race_backup).encode()}
+        await p2.locator("#restore").set_input_files(data)
+        await expect(p2.locator("#restoreConfirm")).to_be_visible()
+        tab=await fresh.new_page()
+        await tab.goto(BASE+"/#settings")
+        await tab.evaluate("""()=>RWDB.put('sessions','race-guard',{
+          id:'race-guard',name:'Newer local workout',start:3000,exercises:[]})""")
+        await p2.locator("#restoreConfirm").click()
+        await expect(p2.locator(".toast")).to_contain_text("Nothing from the backup was saved.")
+        guarded=(await snapshot(p2))["sessions"]
+        assert guarded["race-guard"]["name"]=="Newer local workout"
+        assert "race-other" not in guarded
+        await tab.close()
+        await p2.reload()
+        await p2.locator("#restore").set_input_files(data)
+        await p2.locator("#restoreConfirm").click()
+        await expect(p2.locator(".toast")).to_contain_text("Backup restored.")
+        after_retry=(await snapshot(p2))["sessions"]
+        assert after_retry["race-guard"]["name"]=="Newer local workout"
+        assert after_retry["race-other"]["name"]=="Not yet imported"
         assert not errors, errors
         await browser.close()
     print("PASS Chromium: older-install data loads intact (sessions, settings, profile, custom exercises, active workout, food, chat; one documented volume recount), existing installs keep phone theme, backup round trip restores everything and is idempotent")

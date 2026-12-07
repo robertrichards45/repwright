@@ -205,24 +205,34 @@ window.RWDB = (() => {
       });
     }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
-    putBackup: async (changes,mergeBody,fitnessMerge=null) => {
+    putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null) => {
       const db = await open();
       return new Promise((resolve, reject) => {
         const tx = db.transaction(Object.keys(changes), "readwrite");
-        let bodyResult;
+        let bodyResult, conflict;
         tx.oncomplete = ()=>resolve(bodyResult);
-        tx.onerror = tx.onabort = () => reject(tx.error);
+        tx.onerror = tx.onabort = () => reject(conflict||tx.error);
         const writeAll=()=>{
           if(fitnessMerge)tx.objectStore("kv").put(fitnessMerge.next,"fitnessTests");
           for (const [store, entries] of Object.entries(changes)) {
-            for (const [key, value] of entries) tx.objectStore(store).put(store==="kv"&&key==="state"&&bodyResult?{...value,body:bodyResult.records}:value, key);
+            for (const [key, value] of entries) {
+              const target=tx.objectStore(store);
+              if(store==="kv"){target.put(key==="state"&&bodyResult?{...value,body:bodyResult.records}:value,key);continue;}
+              // A locally created plan, workout or meal can arrive after preview. Never overwrite it.
+              const insert=target.add(value,key);
+              insert.onerror=()=>{if(insert.error?.name==="ConstraintError")conflict=Error("Backup records changed during restore");};
+            }
           }
         };
         const mergeAndWrite=()=>{
-          if(typeof mergeBody==="function"){
+          if(typeof mergeBody==="function"||stateGuard){
             const read=tx.objectStore("kv").get("state");
             read.onerror=()=>reject(read.error);
-            read.onsuccess=()=>{try{bodyResult=mergeBody(read.result?.body);writeAll();}catch(error){tx.abort();reject(error);}};
+            read.onsuccess=()=>{try{
+              if(stateGuard&&JSON.stringify(read.result)!==stateGuard.expected)throw Error("Backup records changed during restore");
+              if(typeof mergeBody==="function")bodyResult=mergeBody(read.result?.body);
+              writeAll();
+            }catch(error){tx.abort();reject(error);}};
           } else writeAll();
         };
         try {
