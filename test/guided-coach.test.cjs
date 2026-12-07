@@ -367,3 +367,11 @@ test("check-in questions keep the chosen AI voice and disclose or skip the phone
   assert.deepEqual(off.devices, []);
   assert.equal(off.listened, 0, "no listening window without a spoken question");
 });
+
+test("set check-ins keep per-hand or total wording only when said", () => {
+  assert.deepEqual(RWGuided.parse("I did 8 at 120 pounds total"), {type:"set", reps:8, load:120, unit:"lb", bodyweight:false, basis:"total"});
+  assert.deepEqual(RWGuided.parse("I did ten at 60 pounds each"), {type:"set", reps:10, load:60, unit:"lb", bodyweight:false, basis:"each"});
+  assert.equal(RWGuided.parse("I did ten at 60 pounds in each hand").basis, "each");
+  assert.equal(RWGuided.parse("I did ten at 60 pounds").basis, undefined);
+  assert.equal(RWGuided.parse("I did six bodyweight").bodyweight, true);
+});

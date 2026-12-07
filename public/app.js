@@ -71,6 +71,19 @@ async function load() {
   ACTIVE = (await RWDB.get("kv", "active")) || null;
   for (const [k, v] of await RWDB.all("meals")) FOOD[k] = v;
   CHAT = (await RWDB.get("kv", "chat")) || [];
+  // One-time recalculation of stored volume so past and new dumbbell work both count two hands.
+  // Logged weights, reps and records are not changed.
+  // A fresh install has nothing to recalculate; mark it without writing so no other save is overwritten.
+  if ((S.volumeBasisVersion || 0) < 1) {
+    let changed = false;
+    for (const s of SESS) {
+      if (!s.exercises?.some(e => e.kind === "strength" && handsFor(e) === 2)) continue;
+      const v = strengthVolumeLb(s.exercises);
+      if (v !== s.volumeLb) { s.volumeLb = v; changed = true; await RWDB.put("sessions", s.id, s); }
+    }
+    S.volumeBasisVersion = 1;
+    if (st) await RWDB.put("kv", "state", {...(await RWDB.get("kv", "state")), volumeBasisVersion:1});
+  }
 }
 async function checkServer() {
   try {
@@ -467,6 +480,15 @@ function defaultLoadBasis(x) {
   return "each";
 }
 function loadBasisFor(x) { return S.loadBasis?.[x.id] || defaultLoadBasis(x); }
+// Owner decision (Dec 6, 2026): a logged dumbbell weight is per hand, and volume counts both hands.
+const handsFor = e => (e.loadBasis || (e.loadBasis === undefined ? loadBasisFor(exOf(e.exId)) : null)) === "each" ? 2 : 1;
+function strengthVolumeLb(exercises) {
+  let vol = 0;
+  for (const e of exercises) if (e.kind === "strength" && !e.skipped) for (const z of e.sets) {
+    if (z.t !== "w" && z.done !== false && ["lb","kg",undefined,""].includes(z.u)) vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0) * handsFor(e);
+  }
+  return Math.round(vol);
+}
 function makeExercise(item) {
   const x = exOf(item.exId || item.ex); const k = item.kind === "cardio" ? "cardio" : kindOf(x);
   const n = typeof item.sets === "number" ? item.sets : 3;
@@ -1931,7 +1953,7 @@ async function finishWorkout(expected) {
   for (const e of kept) {
     if (e.kind !== "strength") { sets += e.sets.filter(z => z.t !== "w").length; continue; }
     const prev = bestOf(e.exId, A.start); let now = {e1:0};
-    for (const z of e.sets) if (z.t !== "w") { const lb = toLb(+z.w || 0, z.u); vol += lb * (+z.r || 0); sets++; const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
+    for (const z of e.sets) if (z.t !== "w") { const lb = toLb(+z.w || 0, z.u); vol += lb * (+z.r || 0) * handsFor(e); sets++; const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
     if (now.e1 && prev.e1 && now.e1 > prev.e1 * 1.005) prs.push({exId:e.exId, name:e.name, text:`${fmtW(now.w, now.u)} ${S.settings.units} × ${now.r} — est. 1RM ${Math.round(S.settings.units === "kg" ? now.e1 * KG : now.e1)} (estimate)`});
   }
   const unloggedExercises = A.exercises.filter(e => !e.skipped && !e.sets.some(z => recordedSet(e,z))).map(e => e.name);
@@ -2820,7 +2842,7 @@ function parseStrongCsv(text) {
   return {list, fresh, dupes:list.length - fresh.length, unmatched, unit};
 }
 function strongPrevHtml() { const P = strongPreview; const dates = P.list.map(s => s.start).sort((a,b) => a - b); return `<div class="card" style="background:var(--card2)"><b>Preview</b><p class="small" style="margin:6px 0">${P.list.length} workouts found (${esc(fmtDate(dates[0]))} – ${esc(fmtDate(dates[dates.length - 1]))}), weights in ${P.unit}. <b>${P.fresh.length} new</b>, ${P.dupes} already imported (will be skipped).</p>${P.unmatched.length ? `<p class="small" style="margin:6px 0"><b>${P.unmatched.length} exercise names aren't in the library</b> — they'll be kept under their Strong names: <span class="mute">${esc(P.unmatched.slice(0, 30).join(", "))}${P.unmatched.length > 30 ? "…" : ""}</span></p>` : `<p class="small mute">All exercise names matched the library.</p>`}<div class="row"><button class="btn pri" data-act="strongImport" ${P.fresh.length ? "" : "disabled"}>Import ${P.fresh.length} workouts</button><button class="btn ghost" data-act="strongCancel">Cancel</button></div></div>`; }
-function finalizeImported(s) { let vol = 0, n = 0; s.exercises.forEach(e => e.sets.forEach(z => { if (z.t !== "w" && e.kind === "strength") { vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0); n++; } })); s.volumeLb = Math.round(vol); s.setCount = n; s.prs = []; s.exercises.forEach(e => { if (!EXI.has(e.exId)) { const x = {id:e.exId, n:e.name, m:"custom", s:"", e:"", p:"", r:null, f:"", custom:true}; registerEx(x); S.customEx.push(x); } }); return s; }
+function finalizeImported(s) { let vol = 0, n = 0; s.exercises.forEach(e => e.sets.forEach(z => { if (z.t !== "w" && e.kind === "strength") { vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0) * handsFor(e); n++; } })); s.volumeLb = Math.round(vol); s.setCount = n; s.prs = []; s.exercises.forEach(e => { if (!EXI.has(e.exId)) { const x = {id:e.exId, n:e.name, m:"custom", s:"", e:"", p:"", r:null, f:"", custom:true}; registerEx(x); S.customEx.push(x); } }); return s; }
 /* ---- Past workout intake ---- */
 function historicalDate(value) {
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -3122,7 +3144,7 @@ function buildPastSession(draft) {
   const exercises = draft.exercises.length ? draft.exercises.map(exercise => pastExercise(exercise,!!draft.screenshotHash)).filter(Boolean)
     : day ? day.items.filter(i => i.kind !== "warmup").map(i => pastExercise({name:i.ex || exOf(i.exId).n, kind:i.kind})).filter(Boolean) : [];
   const sets = exercises.flatMap(e => e.sets.filter(z => z.t !== "w").map(z => ({e, z})));
-  const volume = sets.reduce((total, {e, z}) => total + (e.kind === "strength" && ["lb","kg"].includes(z.u) ? toLb(+z.w || 0,z.u) * (+z.r || 0) : 0), 0);
+  const volume = sets.reduce((total, {e, z}) => total + (e.kind === "strength" && ["lb","kg"].includes(z.u) ? toLb(+z.w || 0,z.u) * (+z.r || 0) * handsFor(e) : 0), 0);
   return {id:"past-" + uid(), name, start:+date, ...(draft.durationSeconds > 0 ? {end:+date + draft.durationSeconds * 1000} : {}),
     source:"past-workout", dateOnly:!draft.time,
     ...(draft.screenshotHash ? {screenshotHash:draft.screenshotHash,screenshotTotal:draft.screenshotTotal, ...(draft.screenshotVisualHash ? {screenshotVisualHash:draft.screenshotVisualHash} : {})} : {}), ...(draft.inputId ? {importId:draft.inputId} : {}), ...(day ? {programId:plan.p.id,wk:plan.wk,dow:day.dow} : {}),

@@ -29,7 +29,29 @@ async def main():
         await button.click()
         await expect(page.locator("[data-act=loadBasis]")).to_contain_text("TOTAL")
         assert await page.evaluate("async () => (await window.RWDB.get('kv','state')).loadBasis") == {ids["Dumbbell bench press"]: "total"}
+        await page.locator("[data-act=loadBasis]").click()   # back to EACH, the default
+        await expect(page.locator("[data-act=loadBasis]")).to_contain_text("EACH")
+        # Volume counts both hands on per-hand dumbbell work (owner decision), single for barbell.
+        db, bb = ids["Dumbbell bench press"], ids["Barbell bench press"]
+        vol = await page.evaluate("""([db, bb]) => [
+          strengthVolumeLb([{exId:db, kind:'strength', loadBasis:'each', sets:[{t:'n', w:'60', u:'lb', r:'10', done:true}]}]),
+          strengthVolumeLb([{exId:db, kind:'strength', loadBasis:'total', sets:[{t:'n', w:'120', u:'lb', r:'10', done:true}]}]),
+          strengthVolumeLb([{exId:bb, kind:'strength', sets:[{t:'n', w:'135', u:'lb', r:'5', done:true}]}]),
+          strengthVolumeLb([{exId:db, kind:'strength', sets:[{t:'n', w:'60', u:'lb', r:'10', done:true}]}])]""", [db, bb])
+        assert vol == [1200, 1200, 675, 1200], vol
+        # One-time recalculation of saved history: old dumbbell sessions double, barbell sessions stay.
+        await page.evaluate("""async ([db, bb]) => {
+          await window.RWDB.put('sessions','old-db',{id:'old-db',name:'Old DB',start:Date.now()-864e5,end:Date.now()-864e5+3e6,volumeLb:600,
+            exercises:[{exId:db,name:'Dumbbell bench press',kind:'strength',sets:[{t:'n',w:'60',u:'lb',r:'10',done:true}]}]});
+          await window.RWDB.put('sessions','old-bb',{id:'old-bb',name:'Old BB',start:Date.now()-2*864e5,end:Date.now()-2*864e5+3e6,volumeLb:675,
+            exercises:[{exId:bb,name:'Barbell bench press',kind:'strength',sets:[{t:'n',w:'135',u:'lb',r:'5',done:true}]}]});
+          const s = await window.RWDB.get('kv','state'); delete s.volumeBasisVersion; await window.RWDB.put('kv','state',s); }""", [db, bb])
+        await page.reload(); await page.wait_for_timeout(1200)
+        got = await page.evaluate("async () => [(await window.RWDB.get('sessions','old-db')).volumeLb, (await window.RWDB.get('sessions','old-bb')).volumeLb, (await window.RWDB.get('kv','state')).volumeBasisVersion, (await window.RWDB.get('sessions','old-db')).exercises[0].sets[0].w]")
+        assert got == [1200, 675, 1, '60'], got
+        await page.reload(); await page.wait_for_timeout(800)
+        assert await page.evaluate("async () => (await window.RWDB.get('sessions','old-db')).volumeLb") == 1200, "recalculation runs once"
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium 390px: dumbbell exercises show EACH, single-dumbbell and barbell do not, toggle to TOTAL is saved")
+    print("PASS Chromium 390px: dumbbell exercises show EACH, single-dumbbell and barbell do not, toggle to TOTAL is saved; volume counts both hands; history recalculated once")
 asyncio.run(main())

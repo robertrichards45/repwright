@@ -727,12 +727,19 @@ window.RWGuidedSession = (() => {
         const unit = command.unit || S.settings.units;
         if (unit !== S.settings.units) return reply(`Use the workout’s current unit, ${S.settings.units === "kg" ? "kilograms" : "pounds"}.`);
         const previous = previousLoad(n.e, n.si, unit);
-        const load = command.bodyweight ? "" : command.load ?? (z.w !== "" ? Number(z.w) : previous);
+        let load = command.bodyweight ? "" : command.load ?? (z.w !== "" ? Number(z.w) : previous);
+        // "120 pounds total" on a per-hand dumbbell exercise is logged as 60 each, and the reverse.
+        let converted = "";
+        if (command.basis && n.e.loadBasis && command.basis !== n.e.loadBasis && Number.isFinite(load) && load > 0) {
+          const said = load;
+          load = n.e.loadBasis === "each" ? Math.round(said / 2 * 100) / 100 : said * 2;
+          converted = ` (you said ${said} ${command.basis})`;
+        }
         if (load === null || (load !== "" && !Number.isFinite(load))) return reply("What weight did you use? Say the reps and weight together, or say bodyweight.");
         const amount = load === "" ? " at bodyweight" : ` at ${load} ${unit === "kg" ? "kilograms" : "pounds"}${n.e.loadBasis === "each" ? " each" : n.e.loadBasis === "total" ? " total" : ""}`;
         const usingHistory = command.load === null && !command.bodyweight && z.w === "";
         return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE), values:{w:String(load), r:String(command.reps), u:unit}},
-          `${n.e.name}, ${command.reps} reps${amount}${usingHistory ? ", using the last logged load" : ""}. Confirm or cancel.`);
+          `${n.e.name}, ${command.reps} reps${amount}${converted}${usingHistory ? ", using the last logged load" : ""}. Confirm or cancel.`);
       }
       if (command.type === "effort") {
         const filmed = cameraSet();

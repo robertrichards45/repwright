@@ -43,11 +43,13 @@
     if (correct) return {type:"update_set", value:String(readNumber(correct[1]))};
     const duration = /^(?:i did |log |finished )?(\d+(?:\.\d+)?|[a-z]+) minutes?(?: of cardio)?$/.exec(text);
     if (duration && readNumber(duration[1]) > 0 && readNumber(duration[1]) <= 300) return {type:"cardio", minutes:readNumber(duration[1])};
-    const set = /^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\s*)?(?:i did |i got |log )|set complete[,.]?\s*)(\d+|[a-z]+)(?: reps?)?(?: (?:at |with )?(\d+(?:\.\d+)?|[a-z]+)\s*(pounds?|lbs?|kg|kilograms?)| (body ?weight))?$/.exec(text);
+    const set = /^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\s*)?(?:i did |i got |log )|set complete[,.]?\s*)(\d+|[a-z]+)(?: reps?)?(?: (?:at |with )?(\d+(?:\.\d+)?|[a-z]+)\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?| (body ?weight))?$/.exec(text);
     if (set) {
       const reps = readNumber(set[1]), load = set[2] ? readNumber(set[2]) : null;
       if (Number.isInteger(reps) && reps > 0 && reps <= 100 && (load === null || (load >= 0 && load <= 2000))) {
-        return {type:"set", reps, load, unit:set[3] ? (/^k/.test(set[3]) ? "kg" : "lb") : null, bodyweight:!!set[4]};
+        // basis: "each" or "total" only when said; otherwise the exercise's own basis applies (RW-P54.03).
+        const basis = set[4] ? (/total|combined|altogether|both/.test(set[4]) ? "total" : "each") : null;
+        return {type:"set", reps, load, unit:set[3] ? (/^k/.test(set[3]) ? "kg" : "lb") : null, bodyweight:!!set[5], ...(basis ? {basis} : {})};
       }
     }
     // Time budget and equipment requests (RW-P48.01, P49.01) share session-adjust's parser.
