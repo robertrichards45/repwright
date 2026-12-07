@@ -84,7 +84,10 @@ window.RWGuidedSession = (() => {
       };
       release.notice = () => {
         const notice = scope.restNotice;
-        return ownsPanel() && !scope.quiet && notice && !state().restEnd && notice.key === targetKey(currentSet()) ? notice.text : "";
+        if (!ownsPanel() || scope.quiet || !notice || state().restEnd > Date.now()) return "";
+        const next = currentSet(), phase = phaseCue(next);
+        if (notice.set !== targetKey(next) || notice.kind !== restNoticeKind(phase) || notice.phaseMessage !== phase?.message) return "";
+        return "Rest is over. " + (phase?.message || describe(next));
       };
       release.pending = () => ownsPanel() && scope.pending?.expiry > Date.now()
         ? scope.pending.description : "";
@@ -385,14 +388,15 @@ window.RWGuidedSession = (() => {
     }
     const phaseCue = next => window.RWWorkoutPhases?.nextGuidedCue(state().ACTIVE,next);
     const describeStep = next => phaseCue(next)?.message || describe(next);
+    const restNoticeKind = phase => phase?.phase || (phase ? "warning" : "set");
     function nextCue(rest = false) {
       if (!enabled() || session.quiet) return;
       if (session.conversation) {
         if (rest) {
           session.restCueDue = true;
           // RW-05.03: the next-set cue shows in the open Coach panel instead of waiting for it to close.
-          const n = currentSet();
-          if (n) session.restNotice = {key:targetKey(n), text:"Rest is over. " + describe(n)};
+          const n = currentSet(), phase = phaseCue(n);
+          session.restNotice = n || phase ? {set:targetKey(n), kind:restNoticeKind(phase), phaseMessage:phase?.message} : null;
         }
         session.conversation.refreshFeedback?.();
         return;
@@ -618,7 +622,7 @@ window.RWGuidedSession = (() => {
             ? "I saved that. Stop the movement if it hurts." : `Updated the last set of ${result.exercise}.`,true);
         }
         if (result.seconds != null) return say(`Rest timer set. ${result.seconds} seconds remaining.`,true);
-        return say(old.command.type === "skip_exercise" ? `Skipped ${result.exercise}. ${describe(currentSet())}`
+        return say(old.command.type === "skip_exercise" ? `Skipped ${result.exercise}. ${describeStep(currentSet())}`
           : `Added a set to ${result.exercise}.`,true);
       }
       if (old.kind === "memory") {
@@ -756,7 +760,7 @@ window.RWGuidedSession = (() => {
         if (!available()) return;
         if (command.type === "get_current_workout" && result.ok) {
           const rest = result.restSeconds ? ` Rest has ${result.restSeconds} seconds left.` : "";
-          return reply(`You’re doing ${result.name}. ${describe(currentSet())}${rest}`,true);
+          return reply(`You’re doing ${result.name}. ${describeStep(currentSet())}${rest}`,true);
         }
         if (!result.ok) return reply("I couldn’t find a previous logged set for this exercise.",true);
         const details = [
