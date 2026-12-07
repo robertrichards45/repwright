@@ -166,3 +166,7 @@ The server-only transition module does not start an endpoint or move any data. I
 ## Phase 2: beta and founder entitlement policy contract (BR2-13.02 / BR2-14.01–.03 partial)
 
 The server-only policy evaluates authenticated active identity, approved expiring beta grants and time-limited or explicitly lifetime complimentary grants, verified transaction records, and a separate trusted founder binding. Founder premium does not require a purchase; administrative access requires a verified MFA session. Grants are scoped to the matching account and revoked, expired or future grants do not apply. These modules are not wired to an endpoint or persistence layer. No account, role, trial, payment, App Store transaction, production data migration, or real founder entitlement was created or activated.
+
+## Phase 2: versioned release notes (BR2-03.03 partial)
+
+The Today page has a small non-modal notice for a meaningful release. It does not interrupt an active workout. Dismissal is keyed by the release ID, stored on this device only, and does not hide the notes in More. Entries link directly to existing web features and disclose limits; there is no tracking request or claim about physical device verification. This is a reviewed code-published edition, not an owner-facing release CMS.
