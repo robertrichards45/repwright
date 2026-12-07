@@ -45,10 +45,51 @@ async def main():
         await expect(card).to_have_count(0)
         await page.reload()
         await expect(card).to_have_count(0)
+        # A rotation changes this local card only, not the plan or any workout log.
+        before=await page.evaluate("async()=>[await RWDB.all('programs'),await RWDB.get('kv','state')]")
+        await page.goto(BASE+"/#settings")
+        await config.locator("#workoutReminderMode").select_option("rotation")
+        anchor=config.get_by_label("First day of the rotation")
+        await expect(anchor).to_be_visible()
+        await anchor.fill("2026-12-08")
+        pattern=config.get_by_label("Rotation pattern")
+        await pattern.fill("train, broken")
+        await config.get_by_role("button",name="Save workout reminders").click()
+        await expect(page.locator(".toast")).to_contain_text("using both train and rest")
+        assert await page.evaluate("async()=>(await RWDB.get('kv','workoutReminders')).settings.mode")=="custom"
+        await pattern.fill("Train, Rest, Train, Rest, Rest")
+        await config.get_by_role("button",name="Save workout reminders").click()
+        await expect(page.locator(".toast")).to_contain_text("settings saved")
+        await page.reload()
+        await expect(pattern).to_have_value("train, rest, train, rest, rest")
+        await page.goto(BASE+"/#today")
+        await expect(card).to_have_count(0) # 00:06 belongs to the earlier (pre-anchor) opening date.
+        await page.clock.set_fixed_time(datetime(2026,12,8,22,15,tzinfo=timezone.utc))
+        await page.reload()
+        await expect(card).to_be_visible()
+        await page.clock.set_fixed_time(datetime(2026,12,9,1,15,tzinfo=timezone.utc))
+        await page.reload()
+        await expect(card).to_be_visible()
+        await page.clock.set_fixed_time(datetime(2026,12,9,22,15,tzinfo=timezone.utc))
+        await page.reload()
+        await expect(card).to_have_count(0)
+        await page.goto(BASE+"/#settings")
+        await config.get_by_label("Pause workout reminders through").fill("2026-12-10")
+        await config.get_by_role("button",name="Save workout reminders").click()
+        await expect(page.locator(".toast")).to_contain_text("settings saved")
+        await page.goto(BASE+"/#today")
+        for day,hour,visible in [(10,22,False),(11,1,False),(13,22,True)]:
+            await page.clock.set_fixed_time(datetime(2026,12,day,hour,15,tzinfo=timezone.utc))
+            await page.reload()
+            if visible:
+                await expect(card).to_be_visible()
+            else:
+                await expect(card).to_have_count(0)
+        assert before==await page.evaluate("async()=>[await RWDB.all('programs'),await RWDB.get('kv','state')]")
         assert await page.evaluate("()=>RWDB.all('sessions')")==[]
         assert not errors, errors
         await b.close()
-    print("PASS Chromium: optional foreground workout reminder, local overnight window, reload-safe snooze, and skip")
+    print("PASS Chromium: optional foreground workout reminder, local overnight window, reload-safe snooze, skip, repeating rotations, and a temporary pause")
 
 
 asyncio.run(main())

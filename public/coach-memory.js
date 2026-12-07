@@ -77,7 +77,20 @@
     return null;
   }
 
-  const api = Object.freeze({KINDS, SOURCES, MAX_TEXT, normalize, add, update, remove, relevant, promptBlock, parse});
+  // Answers marked on-device must not enter a future cloud request. Older chat stored
+  // the marker on the answer only, so skip its immediately preceding user question too.
+  function outboundChat(messages) {
+    if(!Array.isArray(messages))return [];
+    const recent=messages.slice(-12);
+    return recent.flatMap((item,i)=>{
+      if(!item||item.local===true||typeof item.content!=="string"||!["user","assistant"].includes(item.role))return [];
+      if(item.role==="assistant"&&(recent[i-1]?.role!=="user"||recent[i-1].local===true))return [];
+      const following=recent[i+1];
+      if(item.role==="user"&&following?.role==="assistant"&&following.local===true)return [];
+      return [{role:item.role,content:item.content}];
+    });
+  }
+  const api = Object.freeze({KINDS, SOURCES, MAX_TEXT, normalize, add, update, remove, relevant, promptBlock, parse, outboundChat});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWMemory = api;
 })(typeof window !== "undefined" ? window : globalThis);
