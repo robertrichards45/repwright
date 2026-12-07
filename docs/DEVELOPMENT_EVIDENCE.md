@@ -268,3 +268,9 @@ Restoring earlier or original plan phases now shows a confirmation first and use
 A recognized typed request to build a new workout plan opens an on-device goal and availability review. Only supported choices populate the existing editable builder after a second explicit acceptance. Missing or unsupported values prompt for a selection; no unrestricted chat text, AI call, plan save, or change to the active program occurs during handoff. Later builder generation and activation retain their existing review controls. This increment is typed Coach only, not unrestricted conversational editing or nutrition-plan work.
 
 An explicit typed saved-plan weekday move can also prefill the protected Plan editor for the current phase. The app refuses occupied weekdays, previews the affected day and phase, and makes no change until the user separately saves the edit. Generic or temporary date requests do not become a permanent edit. This is a limited supported command, not arbitrary plan rewriting.
+
+## Phase 2: one-time workout moves stay scoped to their program (BR2-06.03, BR2-08.01, BR2-12.01 partial)
+
+An unstarted workout can be moved explicitly to an open date in the next seven days of its program, rather than stacking it on an occupied date. The saved program and logs stay unchanged; switching programs preserves their separate schedule overrides. A newer schedule edit causes the confirm or Undo operation to fail rather than replace it. This does not introduce automatic rescheduling or a persistent change from an ambiguous Coach request.
+
+A narrow typed Coach command for today’s workout can preselect a named future weekday or tomorrow in the same one-time move preview. The explicit Confirm control and open-date check still apply. It never updates the saved phase, and differs from the explicit “in my saved plan” editor handoff.

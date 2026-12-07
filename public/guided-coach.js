@@ -34,6 +34,14 @@
     const days=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
     return {from:days.indexOf(match[1]),to:days.indexOf(match[2])};
   }
+  function parseTodayMove(input) {
+    if(typeof input!=="string"||input.length>220)return null;
+    const text=input.toLowerCase().trim().replaceAll("’","'").replace(/[.!?]+$/,"");
+    const match=/^(?:(?:hey|ok|okay) coach[,.:]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:move|reschedule) (?:today's (?:workout|session)|my (?:workout|session) today) to (tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)(?: only| just once| this time)?$/.exec(text);
+    if(!match)return null;
+    const days=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
+    return {weekday:days.indexOf(match[1]),tomorrow:match[1]==="tomorrow"};
+  }
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     const scope=workoutChangeScope(text);
@@ -249,7 +257,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseTodayMove, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

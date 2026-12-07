@@ -203,12 +203,16 @@ async function activateProgram(id, startDate = null) {
   const sameProgram = S.activeProgramId === id;
   const programDates = {...S.programDates};
   const programPauses = {...S.programPauses};
+  const programSchedules = {...S.programSchedules};
   if (!sameProgram && S.activeProgramId) {
     programDates[S.activeProgramId] = S.startDate;
     programPauses[S.activeProgramId] = S.pause || null;
+    programSchedules[S.activeProgramId] = {dayOverrides:S.dayOverrides||{},missedDismissed:S.missedDismissed||{}};
   }
   const changes = {
-    activeProgramId:id, programDates, programPauses,
+    activeProgramId:id, programDates, programPauses, programSchedules,
+    dayOverrides:sameProgram?S.dayOverrides||{}:programSchedules[id]?.dayOverrides||{},
+    missedDismissed:sameProgram?S.missedDismissed||{}:programSchedules[id]?.missedDismissed||{},
     startDate:startDate || (sameProgram ? S.startDate : programDates[id]) || ymd(mondayOf(new Date())),
     pause:sameProgram ? S.pause : programPauses[id] || null,
   };
@@ -253,21 +257,84 @@ function nextPlanned(p) {
   }
   return null;
 }
-async function changeToday(type) {
-  const p = prog(), nx = nextPlanned(p); if (!nx || nx.inDays !== 0) return;
-  const today = ymd(), tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
-  const before = {overrides:JSON.parse(JSON.stringify(S.dayOverrides || {})), dismissed:JSON.parse(JSON.stringify(S.missedDismissed || {}))};
-  S.dayOverrides ||= {};
-  S.dayOverrides[today] = {type:"rest", reason:type === "move" ? "moved" : "rest", wk:nx.wk, dow:nx.day.dow};
-  if (type === "move") S.dayOverrides[ymd(tomorrow)] = {type:"moved", wk:nx.wk, dow:nx.day.dow, from:today};
-  // A moved or rested day is not reported as missed later this week.
-  const key = ymd(mondayOf(new Date())); S.missedDismissed ||= {};
-  S.missedDismissed[key] = [...new Set([...(S.missedDismissed[key] || []), nx.day.dow])];
-  for (const k of Object.keys(S.dayOverrides)) if (k < ymd(addDays(new Date(), -14))) delete S.dayOverrides[k];
-  await saveState(); closeSheet(); render();
-  toast(type === "move" ? `${nx.day.name} moved to tomorrow` : "Rest day today. Your plan is unchanged.", async () => {
-    S.dayOverrides = before.overrides; S.missedDismissed = before.dismissed; await saveState(); render();
+let scheduleWrite=false;
+const scheduleFields=()=>({dayOverrides:JSON.parse(JSON.stringify(S.dayOverrides||{})),missedDismissed:JSON.parse(JSON.stringify(S.missedDismissed||{}))});
+async function applyScheduleChange(expected,next,programGuard=null) {
+  if(scheduleWrite||RWDB.scheduleStamp(S)!==expected)return false;
+  scheduleWrite=true;
+  try{
+    if(!await RWDB.compareAndPutSchedule(expected,next,programGuard))return false;
+    if(RWDB.scheduleStamp(S)!==expected)return false;
+    Object.assign(S,next);return true;
+  }finally{scheduleWrite=false;}
+}
+function openMoveToday(requestedDate=null){
+  const p=prog(),next=nextPlanned(p);
+  if(!p||!next||next.inDays!==0||ACTIVE||S.pause)return toast("There isn’t an unstarted workout to move today.");
+  if(next.moved)return toast("This workout already moved once. Review your saved schedule before deciding what to do.");
+  const dates=eligibleMoveDates(p);
+  if(!dates.length)return toast("There’s no open day in the next week of this program.");
+  if(requestedDate&&!dates.some(d=>ymd(d)===requestedDate))return toast("That date isn’t open. Choose another day from Today → Not today?");
+  const dialog=sheet(`<h3>Move today’s workout?</h3><p>${esc(next.day.name)} moves once, without changing your saved program or adding another workout that day.</p>
+    <label class="f">Move to<select id="moveWorkoutDate">${dates.map(d=>`<option value="${ymd(d)}">${esc(d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"}))}</option>`).join("")}</select></label>
+    <div class="row"><button class="btn pri" id="confirmMoveWorkout">Move this workout</button><button class="btn" data-act="close">Cancel</button></div>`);
+  if(requestedDate)$("#moveWorkoutDate",dialog).value=requestedDate;
+  const review={program:{id:p.id,value:JSON.stringify(p)},schedule:RWDB.scheduleStamp(S),source:ymd(),wk:next.wk,dow:next.day.dow};
+  $("#confirmMoveWorkout",dialog).onclick=()=>void changeToday("move",$("#moveWorkoutDate",dialog).value,review);
+}
+function eligibleMoveDates(p){
+  const now=new Date();
+  return Array.from({length:7},(_,i)=>addDays(now,i+1)).filter(d=>{
+    const wk=programWeekAt(d);
+    return wk>=1&&wk<=p.weeksTotal&&!S.dayOverrides?.[ymd(d)]&&!dayFor(p,wk,d.getDay())?.items?.length&&
+      !SESS.some(s=>!s.completionOnly&&ymd(new Date(s.start))===ymd(d));
   });
+}
+async function changeToday(type,target,review=null) {
+  const p=prog(),nx=nextPlanned(p),today=ymd();
+  if(!p||!nx||nx.inDays!==0||ACTIVE||S.pause||scheduleWrite)return toast("Your schedule changed. Review Today and try again.");
+  const expected=RWDB.scheduleStamp(S),programGuard={id:p.id,value:JSON.stringify(p)};
+  if(type==="move"){
+    if(!review||review.program.id!==p.id||review.program.value!==programGuard.value||review.schedule!==expected||
+      review.source!==today||review.wk!==nx.wk||review.dow!==nx.day.dow)
+      return toast("Your schedule changed. Reopen Today before moving it.");
+    if(nx.moved||!eligibleMoveDates(p).some(d=>ymd(d)===target))return toast("That day is no longer open. Choose another date.");
+  }
+  const before=scheduleFields(),next=scheduleFields();
+  next.dayOverrides[today]={type:"rest",reason:type==="move"?"moved":"rest",wk:nx.wk,dow:nx.day.dow,...(target?{to:target}:{})};
+  if(type==="move")next.dayOverrides[target]={type:"moved",wk:nx.wk,dow:nx.day.dow,from:today};
+  const key=ymd(mondayOf(new Date()));
+  next.missedDismissed[key]=[...new Set([...(next.missedDismissed[key]||[]),nx.day.dow])];
+  for(const k of Object.keys(next.dayOverrides))if(k<ymd(addDays(new Date(),-14)))delete next.dayOverrides[k];
+  try{
+    if(!await applyScheduleChange(expected,next,programGuard))return toast("Your schedule changed in another tab. Reload before changing it.");
+    closeSheet();render();
+    const applied=RWDB.scheduleStamp(S);
+    toast(type==="move"?`${nx.day.name} moved to ${fmtDate(parseYmd(target))}`:"Rest day today. Your plan is unchanged.",async()=>{
+      try{
+        if(type==="move"&&SESS.some(s=>matchesPlanDay(s,p,nx.wk,nx.day.dow)))return toast("That workout is already logged; its schedule won’t be moved again.");
+        if(!await applyScheduleChange(applied,before,programGuard))return toast("Your schedule changed. This move wasn’t undone.");
+        render();toast("Schedule restored.");
+      }catch(e){warnSave(e);}
+    });
+  }catch(e){warnSave(e);}
+}
+async function undoTodaySchedule() {
+  const today=ymd(),prior=S.dayOverrides?.[today];
+  if(!prior||scheduleWrite)return;
+  const expected=RWDB.scheduleStamp(S),next=scheduleFields(),target=prior.to||ymd(addDays(new Date(),1));
+  const linked=next.dayOverrides[target];
+  const p=prog();
+  if(linked?.from===today&&p&&SESS.some(s=>matchesPlanDay(s,p,prior.wk,prior.dow)))
+    return toast("That workout is already logged; its schedule won’t be moved again.");
+  delete next.dayOverrides[today];
+  if(linked?.from===today)delete next.dayOverrides[target];
+  const key=ymd(mondayOf(new Date()));
+  if(next.missedDismissed[key])next.missedDismissed[key]=next.missedDismissed[key].filter(d=>d!==prior.dow);
+  try{
+    if(!await applyScheduleChange(expected,next,p?{id:p.id,value:JSON.stringify(p)}:null))return toast("Your schedule changed. Reload before undoing it.");
+    render();
+  }catch(e){warnSave(e);}
 }
 function snapshot(p, label) { p.revisions = p.revisions || []; p.revisions.unshift({at:Date.now(), label, blocks:JSON.parse(JSON.stringify(p.blocks))}); p.revisions = p.revisions.slice(0, 40); }
 function cardioSeconds(reps) {
@@ -4333,6 +4400,12 @@ function reviewCoachPlanMove(move){
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
+    const oneTime=RWGuided.parseTodayMove?.(q);
+    if(oneTime){
+      const now=new Date();
+      const days=oneTime.tomorrow?1:(oneTime.weekday-now.getDay()+7)%7||7;
+      openMoveToday(ymd(addDays(now,days)));return;
+    }
     const move=RWGuided.parseSavedPlanMove?.(q);
     if(move){reviewCoachPlanMove(move);return;}
     const draft=RWGuided.parseNewPlanIntent?.(q);
@@ -5019,12 +5092,12 @@ document.addEventListener("click", async e => {
     case "copy": { const t = $("#" + b.dataset.from); try { await navigator.clipboard.writeText(t.value); toast("Copied"); } catch { t.select(); toast("Selected — copy it"); } break; }
     case "loadBasis": { const e2 = A?.exercises[ei]; if (!e2?.loadBasis) break; e2.loadBasis = e2.loadBasis === "each" ? "total" : "each"; S.loadBasis ||= {}; S.loadBasis[e2.exId] = e2.loadBasis; await saveActive(); await saveState(); render(); toast(e2.loadBasis === "each" ? "Weight is per dumbbell" : "Weight is the total of both dumbbells"); break; }
     case "notToday": sheet(`<h3>Not today?</h3><p class="small mute">Your program and completed workouts don’t change.</p><div class="list">
-      <button class="li" data-act="moveTomorrow"><span class="grow"><b>Move to tomorrow</b><span class="small mute">Do this session tomorrow instead</span></span></button>
+      <button class="li" data-act="moveTomorrow"><span class="grow"><b>Move to another day</b><span class="small mute">Choose an open date in the next week</span></span></button>
       <button class="li" data-act="restToday"><span class="grow"><b>Rest day today</b><span class="small mute">Skip it without it counting as missed</span></span></button>
       <a class="li" href="#pause" style="color:inherit;text-decoration:none"><span class="grow"><b>Pause for travel or time off</b><span class="small mute">Nothing counts as missed while you’re away</span></span></a></div>`); break;
-    case "moveTomorrow": await changeToday("move"); break;
+    case "moveTomorrow": openMoveToday(); break;
     case "restToday": await changeToday("rest"); break;
-    case "undoToday": { const t = S.dayOverrides?.[ymd()]; if (t) { delete S.dayOverrides[ymd()]; const tm = new Date(); tm.setDate(tm.getDate() + 1); if (S.dayOverrides[ymd(tm)]?.from === ymd()) delete S.dayOverrides[ymd(tm)]; const key = ymd(mondayOf(new Date())); if (S.missedDismissed?.[key]) S.missedDismissed[key] = S.missedDismissed[key].filter(d => d !== t.dow); await saveState(); render(); } break; }
+    case "undoToday": await undoTodaySchedule(); break;
     case "reportProblem": openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
     case "reportRetry": await sendReport(b.dataset.id, true); render(); break;
     case "reportShare": shareReport(b.dataset.id); break;

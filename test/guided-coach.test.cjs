@@ -442,3 +442,10 @@ test("saved program reschedule requires explicit lasting scope and weekdays",()=
   assert.equal(RWGuided.parseSavedPlanMove("Move my Monday workout to Friday"),null);
   assert.equal(RWGuided.parseSavedPlanMove("Move my Monday workout to Friday next week only"),null);
 });
+
+test("one-time Coach rescheduling requires the explicitly stated today's workout",()=>{
+  assert.deepEqual(RWGuided.parseTodayMove("Move today's workout to Friday just once"),{weekday:5,tomorrow:false});
+  assert.deepEqual(RWGuided.parseTodayMove("Can you reschedule my workout today to tomorrow?"),{weekday:-1,tomorrow:true});
+  assert.equal(RWGuided.parseTodayMove("Move my Monday workout to Friday in my saved plan"),null);
+  assert.equal(RWGuided.parseTodayMove("Make this my workout from now on"),null);
+});
