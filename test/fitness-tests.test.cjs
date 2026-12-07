@@ -19,3 +19,21 @@ test('whole-app backup merge validates rules before creating compare-and-put req
  await assert.rejects(M.prepareBackupMerge(local,null,digest),/Invalid/);
  const c=await M.prepareBackupMerge(local,local,digest);assert.deepEqual(c.next,local);assert.equal(c.conflicts,0);
 });
+
+test('points editor uses canonical ordered bands and classifications without inventing rules',()=>{
+ const d=M.editDraft(spec());d.mode='points';d.passPoints='80';d.tierText='advanced,120';
+ d.events[0].defaultPoints='0';d.events[0].bandText='30,40\n40,60';d.events[1].defaultPoints='0';d.events[1].bandText='720,40\n600,60';
+ const s=M.draftToSpec(d,'test1','v2');assert.equal(s.passPoints,80);assert.deepEqual(s.tiers,[{id:'advanced',points:120}]);
+ const roundtrip=M.draftToSpec(M.editDraft(s),'test1','v2');assert.deepEqual(roundtrip,s);
+ d.events[1].bandText='600,60\n720,40';assert.throws(()=>M.draftToSpec(d,'test1','v2'));
+ for(const v of ['30,','30,40,60','x,2','-1,2'])assert.throws(()=>M.parseRows(v,'band'));
+});
+test('single comparable attempt gap analysis matches shared Node preparation results',async()=>{
+ const state=await M.addVersion(null,spec(),digest),t=state.tests[0],o={id:'r1',date:'2026-12-07',today:'2026-12-07',confirmed:true,readings:{push:{value:25,unit:'rep'},run:{value:13,unit:'min'}}};
+ const r=M.addResult(state,t,o).results[0];const opts={asOf:'2026-12-07',testDate:'2026-12-21'};
+ const a=M.compareAttempt(t,r,opts);assert.equal(a.daysUntilTest,14);assert.deepEqual(a.events.map(e=>e.minimumGap),[5,60]);assert.equal(a.goalMet,false);assert.equal(a.predictsPass,false);
+ assert.equal(M.compareAttempt(t,null,opts).goalMet,null);
+ assert.throws(()=>M.compareAttempt(t,{...r,fingerprint:'old'},opts),/comparable/);
+ const baseline=Object.fromEntries(Object.entries(r.readings).map(([id,v])=>[id,{...v,date:r.date,fingerprint:t.fingerprint,kind:'test',protocolConfirmed:true}]));
+ assert.deepEqual(a,P.analyzePreparation(t,{...opts,baseline}));
+});
