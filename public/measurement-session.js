@@ -10,10 +10,47 @@
     return {date,keys:[...keys],units:Object.fromEntries(keys.map(k=>[k,B.displayUnit(k,settings)])),cursor:0,phase:'asking',pending:null,results:[],sequence:0};
   }
   const current=s=>s.keys[s.cursor]??null;
+  function parseReading(key,raw,defaultUnit,method='unspecified') {
+    if(typeof raw==='number')return B.normalize(key,raw,defaultUnit,method);
+    if(typeof raw!=='string'||raw.length>80)throw Error('Enter one measurement value and unit');
+    const m=raw.trim().toLowerCase().match(/^(\d+(?:[.,]\d+)?)\s*(inches|inch|in|centimeters|centimetres|centimeter|centimetre|cm|kilograms|kilogram|kilos|kilo|kg|pounds|pound|lbs|lb|percent|%)?$/);
+    if(!m)throw Error('Enter one number, optionally followed by its unit');
+    const units={inches:'in',inch:'in',in:'in',centimeters:'cm',centimetres:'cm',centimeter:'cm',centimetre:'cm',cm:'cm',kilograms:'kg',kilogram:'kg',kilos:'kg',kilo:'kg',kg:'kg',pounds:'lb',pound:'lb',lbs:'lb',lb:'lb',percent:'%','%':'%'};
+    return B.normalize(key,m[1],m[2]?units[m[2]]:defaultUnit,method);
+  }
+  function templateKeys(value) {
+    return Array.isArray(value)&&value.length&&value.length<=Object.keys(B.fields).length&&new Set(value).size===value.length&&value.every(k=>has(B.fields,k)&&k!=='arm')?[...value]:null;
+  }
+  function recoverCheckpoint(checkpoint,today,records) {
+    if(!checkpoint||checkpoint.version!==1||!checkpoint.state)return null;
+    const s=checkpoint.state;
+    try{
+      const restored=create(s.keys,s.date,today);
+      if(!Number.isInteger(s.cursor)||s.cursor<0||s.cursor>s.keys.length||!Array.isArray(s.results)||s.results.length!==s.cursor||!Number.isSafeInteger(s.sequence)||s.sequence<0||!['asking','paused','confirming','saving','finished'].includes(s.phase)||((s.phase!=='finished')&&s.cursor===s.keys.length))return null;
+      const row=records.find(r=>r.date===s.date);
+      for(let i=0;i<s.results.length;i++){
+        const r=s.results[i],key=s.keys[i];
+        if(r.key!==key||!['saved','skipped'].includes(r.status))return null;
+        if(r.status==='saved'){
+          const n=B.normalize(key,r.value,r.unit,r.method),m=row?.measurementMeta?.[key];
+          if(!m||row[key]!==n.value||m.original!==n.original||m.unit!==n.unit||m.method!==n.method)return null;
+        }
+      }
+      const units={};
+      for(const key of s.keys){const u=s.units?.[key];if(!B.fields[key].slice(1,3).filter(Boolean).includes(u))return null;units[key]=u;}
+      let pending=null;
+      if(['confirming','saving'].includes(s.phase)){
+        const p=s.pending,key=current(s);
+        if(!p||p.key!==key||!Number.isSafeInteger(p.token)||p.token!==s.sequence)return null;
+        const n=B.normalize(key,p.value,p.unit,p.method);pending={key,value:n.original,unit:n.unit,method:n.method,token:p.token};
+      }
+      return {...restored,units,cursor:s.cursor,phase:s.phase==='saving'?'confirming':s.phase,pending,results:s.results.map(r=>r.status==='skipped'?{key:r.key,status:r.status}:{key:r.key,status:r.status,value:r.value,unit:r.unit,method:r.method}),sequence:s.sequence};
+    }catch{return null;}
+  }
   function requirePhase(s,phase){if(s.phase!==phase)throw Error('Measurement session is not ready for this action');}
   function draft(s,value,unit,method='unspecified') {
     requirePhase(s,'asking');const key=current(s);if(!key)throw Error('No remaining measurement');
-    const n=B.normalize(key,value,unit||s.units[key],method);
+    const n=parseReading(key,value,unit||s.units[key],method);
     return {...s,phase:'confirming',sequence:s.sequence+1,pending:{key,value:n.original,unit:n.unit,method:n.method,token:s.sequence+1}};
   }
   function cancel(s){requirePhase(s,'confirming');return {...s,phase:'asking',pending:null};}
@@ -33,15 +70,20 @@
   const methods=k=>k==='weight'?['unspecified','scale','clinical','estimate']:k==='bodyFatPct'?['unspecified','bia','caliper','clinical','estimate']:['unspecified','tape','clinical','estimate'];
   const methodLabels={unspecified:'Not specified',scale:'Scale',clinical:'Clinical measurement',estimate:'Personal estimate',bia:'Body composition scale (BIA)',caliper:'Calipers',tape:'Tape measure'};
   const button=(act,name,primary=false)=>`<button type="button" class="btn ${primary?'pri':'sm'}" data-ms="${act}">${name}</button>`;
-  function createController({today,settings,records,save,undo,canEdit=()=>true}){
+  function createController({today,settings,records,save,undo,canEdit=()=>true,storage=null,presets=null}){
     let state=null,host=null,selected=['waist','chest','neck'],entry='',unit='',method='unspecified',extra='',error='',notice='',receipt=null,busy=false;
+    let selectedDate=today(),persistError=false;
+    try {const saved=templateKeys(JSON.parse(presets?.getItem('beyondrep.measurement.fields.v1')||'null'));if(saved)selected=saved;}catch{}
+    try {const cp=JSON.parse(storage?.getItem('beyondrep.measurement.checkpoint.v1')||'null');if(cp){state=recoverCheckpoint(cp,today(),records());if(state){selectedDate=state.date;notice=cp.state.phase==='saving'?'A save was interrupted. Review your history and confirm the reading again if appropriate.':'Check-in restored. Saved readings remain in your history.';resetInput();if(state.phase==='confirming'){entry=String(state.pending.value);unit=state.pending.unit;method=state.pending.method;}}else{notice='Your prior check-in could not be resumed safely. Review your saved measurements before starting again.';storage?.removeItem('beyondrep.measurement.checkpoint.v1');}}}catch{}
+    function checkpoint(){if(!storage)return;try{if(state&&state.phase!=='finished')storage.setItem('beyondrep.measurement.checkpoint.v1',JSON.stringify({version:1,state}));else storage.removeItem('beyondrep.measurement.checkpoint.v1');persistError=false;}catch{persistError=true;}}
     function resetInput(){entry='';unit=state&&current(state)?state.units[current(state)]:'';method='unspecified';extra='';}
     function draw(){
+      checkpoint();
       if(!host?.isConnected)return;
       const key=state&&current(state),phase=state?.phase;
-      const message=`<div role="status" class="small">${escape(notice)}</div>${error?`<p role="alert" class="small">${escape(error)}</p>`:''}`;
+      const message=`<div role="status" class="small">${escape(notice)}${persistError?' Check-in recovery is unavailable on this device. Saved measurements are unaffected.':''}</div>${error?`<p role="alert" class="small">${escape(error)}</p>`:''}`;
       let content='';
-      if(!state){content=`<p class="small mute">Choose today's fields. No microphone or AI needed. Weight and body fat are optional.</p><div class="grid2">${Object.keys(B.fields).filter(k=>k!=='arm').map(k=>`<label class="row"><input type="checkbox" data-ms-field="${k}" ${selected.includes(k)?'checked':''}> ${label(k)}</label>`).join('')}</div>${button('start','Start measurements',true)}`;}
+      if(!state){content=`<p class="small mute">Choose your fields. No microphone or AI needed. Weight and body fat are optional.</p><label class="f">Check-in date<input type="date" id="msDate" value="${escape(selectedDate)}" max="${escape(today())}"></label><div class="grid2">${Object.keys(B.fields).filter(k=>k!=='arm').map(k=>`<label class="row"><input type="checkbox" data-ms-field="${k}" ${selected.includes(k)?'checked':''}> ${label(k)}</label>`).join('')}</div><div class="list" aria-label="Measurement order">${selected.map((k,i)=>`<div class="li"><span class="grow">${i+1}. ${label(k)}</span>${i?button('up_'+k,'Move '+label(k)+' up'):''}${i<selected.length-1?button('down_'+k,'Move '+label(k)+' down'):''}</div>`).join('')}</div><div class="row wrap">${button('remember','Save field selection')}${button('start','Start measurements',true)}</div>`;}
       else if(phase==='finished'){content=`<p class="small">Check-in finished. Only confirmed, saved readings are in your history.</p>${button('reset','New check-in')}`;}
       else if(phase==='paused'){content=`<p class="small">Paused — take your time. Saved measurements are kept.</p><div class="row wrap">${button('resume','Resume',true)}${button('finish','Finish')}</div>`;}
       else if(phase==='confirming'||phase==='saving'){
@@ -55,12 +97,14 @@
       const undoButton=receipt&&['asking','paused','finished'].includes(phase)&&state.results.at(-1)?.status==='saved'?button('undo','Undo last saved reading'):'';
       host.innerHTML=`<section class="card stack" aria-label="Guided measurements"><h2>Guided measurements</h2>${message}${content}${history}${undoButton}</section>`;
     }
-    function changed(e){const t=e.target;if(t.dataset.msField){const k=t.dataset.msField;selected=t.checked?[...selected.filter(v=>v!==k),k]:selected.filter(v=>v!==k);}if(t.id==='msValue')entry=t.value;if(t.id==='msUnit')unit=t.value;if(t.id==='msMethod')method=t.value;if(t.id==='msExtra')extra=t.value;}
+    function changed(e){const t=e.target;if(t.dataset.msField){const k=t.dataset.msField;selected=t.checked?[...selected.filter(v=>v!==k),k]:selected.filter(v=>v!==k);if(e.type==='change')draw();}if(t.id==='msDate')selectedDate=t.value;if(t.id==='msValue')entry=t.value;if(t.id==='msUnit')unit=t.value;if(t.id==='msMethod')method=t.value;if(t.id==='msExtra')extra=t.value;}
     async function click(e){
       const action=e.target.closest('[data-ms]')?.dataset.ms;if(!action||busy||!canEdit())return;
       error='';notice='';
       try{
-        if(action==='start'){state=create(selected,today(),today(),settings());receipt=null;resetInput();}
+        if(action==='start'){state=create(selected,selectedDate,today(),settings());receipt=null;resetInput();}
+        else if(action==='remember'){if(!templateKeys(selected))throw Error('Choose at least one measurement');if(!presets)throw Error('Saving selections is unavailable');presets.setItem('beyondrep.measurement.fields.v1',JSON.stringify(selected));notice='Field selection saved on this device.';}
+        else if(action.startsWith('up_')||action.startsWith('down_')){if(state)throw Error('Order can only be changed before starting');const up=action.startsWith('up_'),k=action.slice(up?3:5),i=selected.indexOf(k),j=i+(up?-1:1);if(i>=0&&j>=0&&j<selected.length)[selected[i],selected[j]]=[selected[j],selected[i]];}
         else if(action==='review')state=draft(state,entry,unit,method);
         else if(action==='cancel')state=cancel(state);
         else if(action==='skip'){state=skip(state);receipt=null;resetInput();}
@@ -85,6 +129,6 @@
     function mount(element){if(host!==element){host=element;host.addEventListener('input',changed);host.addEventListener('change',changed);host.addEventListener('click',click);}draw();}
     return {mount,getState:()=>state};
   }
-  const api={create,current,draft,cancel,skip,pause,resume,finish,beginSave,completeSave,writeRequest,addFields,undoLast,createController};
+  const api={create,current,parseReading,templateKeys,recoverCheckpoint,draft,cancel,skip,pause,resume,finish,beginSave,completeSave,writeRequest,addFields,undoLast,createController};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWMeasurementSession=api;
 })(typeof window==='undefined'?globalThis:window);

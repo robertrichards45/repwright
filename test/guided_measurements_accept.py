@@ -53,6 +53,36 @@ async def main():
         await page.reload()
         await expect(g).to_be_visible()
         r=(await read_state())["body"][0];assert r["waist"]==42 and r["leftArm"]==16
+        # A saved field selection is a local preference, not a measurement write.
+        await g.locator("[data-ms-field=chest]").uncheck()
+        await g.locator("[data-ms-field=neck]").uncheck()
+        await g.locator("[data-ms-field=leftThigh]").check()
+        await g.get_by_role("button",name="Move Left thigh up").click()
+        await g.get_by_role("button",name="Save field selection").click()
+        await expect(g).to_contain_text("Field selection saved")
+        await page.reload();await expect(g).to_be_visible()
+        await expect(g.locator("[data-ms-field=leftThigh]")).to_be_checked()
+        await expect(g.get_by_label("Measurement order").locator(".li").first).to_contain_text("Left thigh")
+        earlier=await page.evaluate("()=>{const d=new Date();d.setDate(d.getDate()-1);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}")
+        await g.locator("#msDate").fill(earlier)
+        await g.get_by_role("button",name="Start measurements").click()
+        await expect(g).to_contain_text("left thigh measurement")
+        await review("24.5 inches")
+        await g.get_by_role("button",name="Confirm & save").click()
+        await expect(g).to_contain_text("Left thigh, 24.5 in, saved.")
+        await g.get_by_role("button",name="Pause",exact=True).click()
+        await page.reload();await expect(g).to_contain_text("Check-in restored")
+        await expect(g).to_contain_text("Paused")
+        await g.get_by_role("button",name="Resume",exact=True).click()
+        await expect(g).to_contain_text("waist measurement")
+        await review("105 cm")
+        await page.reload();await expect(g).to_contain_text("Not saved yet")
+        await g.get_by_role("button",name="Confirm & save").click()
+        await expect(g).to_contain_text("Check-in finished")
+        rows=(await read_state())["body"]
+        old=next(r for r in rows if r["date"]==earlier)
+        assert old["leftThigh"]==24.5 and old["measurementMeta"]["waist"]["unit"]=="cm",old
+        assert rows[0]["waist"]==42
         assert not errors,errors
         await browser.close()
     print("PASS real app: guided measurement selection, retry, separate sides, append field, pause/resume, undo, reload")
