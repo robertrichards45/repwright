@@ -22,6 +22,7 @@ window.RWLiveCoach = (() => {
       <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
+      ${previewOnly ? "" : `<p class="small mute" id="liveCoachLimitNotice" role="status" hidden></p>`}
       ${feedback ? `<div class="stack" id="liveCoachFeedback" hidden>
         <p id="liveCoachFeedbackQuestion" role="status"></p>
         <form id="liveCoachFeedbackForm" class="row coach-entry">
@@ -50,6 +51,7 @@ window.RWLiveCoach = (() => {
     const audio = dialog.querySelector("#liveCoachAudio");
     audio?.addEventListener?.("playing", () => orbSet?.("speaking"));
     const status = dialog.querySelector("#liveCoachStatus");
+    const limitNotice = dialog.querySelector("#liveCoachLimitNotice");
     const orbEl = dialog.querySelector?.(".fp-voice");
     const orb = orbEl && typeof orbEl.querySelector === "function" && orbEl.dataset ? orbEl : null, orbLabel = orb?.querySelector(".fp-voice-state");
     const orbSet = state => { if (!orb || !orbLabel) return; orb.dataset.state = state; orbLabel.textContent = {idle:"Ready", listening:"Listening", thinking:"Thinking", speaking:"Speaking"}[state]; };
@@ -316,11 +318,13 @@ window.RWLiveCoach = (() => {
         clearTimeout(previous.timeout);
         clearTimeout(previous.idleTimer);
         clearTimeout(previous.limitTimer);
+        clearTimeout(previous.limitWarning);
         previous.abort.abort();
         previous.stream?.getTracks().forEach(track => track.stop());
         previous.events?.close();
         previous.peer?.close();
       }
+      if (limitNotice) { limitNotice.hidden = true; limitNotice.textContent = ""; }
       stopSpeech();
       stopPlayback();
       mute.hidden = end.hidden = true;
@@ -384,6 +388,11 @@ window.RWLiveCoach = (() => {
           if (call !== current) return;
           clearTimeout(current.timeout);
           startIdleCountdown(current);
+          if (limitNotice) current.limitWarning = setTimeout(() => {
+            if (call !== current) return;
+            limitNotice.hidden = false;
+            limitNotice.textContent = "Live voice reaches its call limit in about a minute.";
+          }, (LIVE_LIMIT_MINUTES - 1) * 60000);
           current.limitTimer = setTimeout(() => {
             if (call === current) stop("Live voice reached its conversation limit. Start it again when you’re ready.");
           }, LIVE_LIMIT_MINUTES * 60000);

@@ -17,6 +17,18 @@ async def main():
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
         g=page.get_by_role("region",name="Workout preparation and recovery")
         await expect(g).to_contain_text("confirmed working weight")
+        await page.evaluate("""async()=>{
+          const before=await RWDB.get('kv','active');
+          await RWDB.put('kv','active',{...before,warmupNote:'<b>Legacy warm-up reference</b>'});
+        }""")
+        await page.reload()
+        note=g.get_by_label("Plan warm-up note",exact=True)
+        await note.locator("summary").click()
+        await expect(note).to_contain_text("<b>Legacy warm-up reference</b>")
+        await expect(note.locator("p b")).to_have_count(0)
+        await expect(page.locator("main")).not_to_contain_text("· 10 min")
+        assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("prePost")
+
         await g.locator("#phaseMinutes_warmup").fill("5")
         await page.evaluate("()=>{window.oldPhaseWrite=RWDB.compareAndPutActive;RWDB.compareAndPutActive=async()=>false}")
         await g.get_by_role("button",name="Log warm-up",exact=True).click()
