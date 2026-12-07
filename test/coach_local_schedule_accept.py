@@ -52,6 +52,18 @@ async def main():
         await ask("How many workouts did I log today?", "0 workouts logged today")
         await ask("What workouts did I log today?", "You haven’t logged a workout today on this device.")
         await ask("What was my last logged workout?", "There are no logged workouts on this device.")
+        await ask("What are my saved meal times?", "There are no meal times saved on this device.")
+        await page.evaluate("""async()=>{
+          const state=(await RWDB.get('kv','state'))||window.__rw.state.S;
+          const mealOutline=[["first","second","third"]];
+          await RWDB.put('kv','state',{...state,mealOutline,mealOutlineTimes:{
+            outlineKey:JSON.stringify(mealOutline),slots:["22:00","01:15",""]}});
+        }""")
+        await page.reload()
+        await ask("When is meal two?", "Meal 2 is set for 01:15 local time in your saved outline.")
+        await ask("What are my saved meal times?", "meal 1 at 22:00; meal 2 at 01:15")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("These aren’t reminders.")
+        assert sent==[]
         await ask("How many food entries did I log today?", "You haven’t logged any food today on this device.")
         await ask("Are my workout reminders on?", "Workout reminders are off on this device")
         await page.evaluate("""async()=>{

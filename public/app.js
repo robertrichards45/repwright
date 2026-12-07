@@ -5218,6 +5218,7 @@ VIEWS.coach = () => {
       <button type="button" class="btn sm ghost" data-act="ask" data-q="Which workouts did I log today?">Today’s workout log</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What was my last logged workout?">Last logged workout</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="Workout reminder status">Workout reminders</button>
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="What are my saved meal times?">Saved meal times</button>
     </div>
   </details>
   <div class="fp-section-hd"><h3>Plan with ${cname}</h3></div>
@@ -5614,7 +5615,7 @@ async function askCloudCoach(q) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
-    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q);
+    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??window.RWNutritionReview?.mealTimeAnswer?.(q,S);
     if(onDevice!==null){
       coachBusy=true;
       try {
