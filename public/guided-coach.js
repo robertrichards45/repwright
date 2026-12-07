@@ -69,11 +69,36 @@
   }
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
+    // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
+    if (/^(?:(?:hey|ok|okay) coach|coach|u+m+|u+h+|h+m+|e+rm|a+h+|huh)?$/.test(text)) return {type:"ignore"};
+    // RW-06.01: everyday ways of saying the same commands.
+    if (/^(?:ow|ouch)?[, ]*(?:(?:my|the) [a-z ]{1,24} (?:hurts|is hurting|aches|is in pain)|(?:that|it) (?:hurt|hurts)|i (?:felt|feel|have) (?:a )?(?:sharp |some )?pain(?: in my [a-z ]{1,24})?|pain in my [a-z ]{1,24})$/.test(text))
+      return {type:"record_effort", value:"pain"};
+    if (/^(?:undo (?:that|it)|scratch that(?: last set)?|(?:delete|remove) (?:that|the) last set)$/.test(text)) return {type:"undo_last_set"};
+    if (/^(?:that was |it was )?(?:way )?too (heavy|light)$/.test(text)) return {type:"effort", easy:text.endsWith("light")};
+    if (/^(?:be quiet|quiet|stop talking|sh+)$/.test(text)) return {type:"pause_coach"};
+    if (/^(?:mute|mute coach)$/.test(text)) return {type:"mute_coach_mic"};
+    const more = /^(?:give me )?(\d+|[a-z]+) more (seconds?|minutes?)(?: (?:of )?rest)?$/.exec(text);
+    if (more && readNumber(more[1]) > 0) {
+      const seconds = readNumber(more[1]) * (more[2].startsWith("minute") ? 60 : 1);
+      return seconds >= 5 && seconds <= 300 ? {type:"extend_rest_timer", seconds} : {type:"invalid_rest"};
+    }
+    const spoken = /^(?:i )?(?:did|got|logged) (\d+|[a-z]+)(?: reps?)? (?:at|with) (\d+(?:\.\d+)?)$/.exec(text)
+      || /^(\d+) reps? (?:at|with) (\d+(?:\.\d+)?)\s*(?:pounds?|lbs?|kg|kilograms?)?$/.exec(text);
+    const logFor = /^log (\d+(?:\.\d+)?)\s*(pounds?|lbs?|kg|kilograms?)? for (\d+)(?: reps?)?$/.exec(text);
+    if (spoken || logFor) {
+      const reps = readNumber(spoken ? spoken[1] : logFor[3]), load = Number(spoken ? spoken[2] : logFor[1]);
+      const unitWord = spoken ? (/(kg|kilograms?)$/.test(text) ? "kg" : /(pounds?|lbs?)$/.test(text) ? "lb" : null) : logFor[2] ? (/^k/.test(logFor[2]) ? "kg" : "lb") : null;
+      if (Number.isInteger(reps) && reps > 0 && reps <= 100 && load >= 0 && load <= 2000) return {type:"set", reps, load, unit:unitWord, bodyweight:false};
+    }
     const scope=workoutChangeScope(text);
     if(scope&&scope!=="current"&&/\b(?:change|replace|swap|switch|shorten|modify|adjust|remove|add|skip|schedule|move|make|use)\b/.test(text)&&
       !/^(?:what|when|why|where|how)\b/.test(text))return {type:"workout_scope_review",scope};
+    // RW-06.02: natural answers to "Confirm or cancel". With nothing pending, confirm just says so (no AI call).
     if (/^(?:confirm|confirm set|confirm weight|confirm change|save that weight|yes save it)$/.test(text)) return {type:"confirm"};
+    if (/^(?:yes|yeah|yep|yup|sure|do it|go ahead|save it|correct|that's right|yes please)$/.test(text)) return {type:"confirm", casual:true};
     if (/^(?:cancel|keep the current weight|never mind)$/.test(text)) return {type:"cancel"};
+    if (/^(?:nevermind|no|nope|nah|don't|do not|no thanks|leave it)$/.test(text)) return {type:"cancel", casual:true};
     if (/^(?:what(?:'s| is) my workout|what am i doing|where am i in my workout)$/.test(text)) return {type:"get_current_workout"};
     if (/^(?:what did i (?:lift|do) last time|show (?:my )?exercise history|last time)$/.test(text)) return {type:"get_exercise_history"};
     if (/^(?:skip (?:this|the) exercise|skip this one)$/.test(text)) return {type:"skip_exercise"};

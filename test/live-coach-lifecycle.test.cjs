@@ -9,7 +9,7 @@ const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 
 function harness({micDenied = false} = {}) {
   const nodes = new Map(), timers = new Map(), peers = [], tracks = [];
-  let nextTimer = 0, fetches = 0;
+  let nextTimer = 0, fetches = 0, lastBody = null;
   const dialog = {isConnected:true, querySelector(sel) {
     if (!nodes.has(sel)) nodes.set(sel, {value:"marin", pause() {}, async play() {}, setAttribute() {}});
     return nodes.get(sel);
@@ -33,11 +33,11 @@ function harness({micDenied = false} = {}) {
       const track = {enabled:true, stop() { this.stopped = true; }}; tracks.push(track);
       return {getAudioTracks:() => [track], getTracks:() => [track]};
     }}},
-    fetch:async () => { fetches++; return new Response(answer); },
+    fetch:async (url, req) => { fetches++; lastBody = JSON.parse(req.body); return new Response(answer); },
   });
   window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx"});
   return {nodes, timers, peers, tracks, start:() => nodes.get("#liveCoachStart").onclick(),
-    status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches};
+    status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches, lastBody:() => lastBody};
 }
 const released = h => { const p = h.peers.at(-1), t = h.tracks.at(-1); return p.closed && p.channel.closed && t.stopped && h.timers.size === 0; };
 
@@ -84,4 +84,17 @@ test("heart-rate source is shown wherever heart rate is shared", () => {
   assert.match(src, /set\.hrSource = "health"/);
   assert.match(src, /\(Apple Health\)" : " \(entered\)"/);
   assert.match(src, /dataset\.in === "hr"\) \{[^}]*delete z\.hrSource/);
+});
+
+// RW-09.02: after a drop, the next call sends what the coach already said and skips the greeting.
+test("a reconnect keeps the conversation and does not greet again", async () => {
+  const h = harness();
+  await h.start();
+  h.peers[0].channel.onmessage({data:JSON.stringify({type:"response.output_audio_transcript.done", transcript:"Rest two minutes, then go again."})});
+  h.peers[0].channel.onclose();
+  assert.match(h.status(), /reconnect/);
+  await h.start();
+  assert.strictEqual(h.peers.length, 2);
+  assert.deepStrictEqual(h.lastBody().recent, [{role:"assistant", content:"Rest two minutes, then go again."}]);
+  assert.strictEqual(h.lastBody().greet, false);
 });

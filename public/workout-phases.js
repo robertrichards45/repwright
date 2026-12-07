@@ -131,6 +131,30 @@
     if(current&&action==="performed"&&current.status!=="review")throw Error("Review elapsed time before logging it.");
     return {phaseTimer:null,prePost:change(workout,{phase,action,minutes,category},now)};
   }
+  // Guided cues are advisory and never start a timer or record completed activity.
+  // The authored note stays in the workout UI, not in cloud speech requests.
+  function nextGuidedCue(workout,next,now=Date.now()){
+    if(!workout||workout.interval||workout.outdoorRun)return null;
+    const warning=safety(workout);
+    if(warning)return {message:warning};
+    const targets=scheduledTargets(workout), recordsNow=records(workout), activeTimer=timerView(workout,now);
+    const hasNote=typeof workout.warmupNote==='string'&&!!workout.warmupNote.trim();
+    const phase=next&&canChange(workout,'warmup')?'warmup':
+      !next&&canChange(workout,'cooldown')?'cooldown':null;
+    if(!phase||recordsNow[phase]||(!targets?.[phase]&&!(phase==='warmup'&&hasNote)&&activeTimer?.phase!==phase))return null;
+    const label=labels[phase];
+    if(activeTimer?.phase===phase){
+      const cue=activeTimer.status==='review'||!activeTimer.left
+        ? 'Review the elapsed time and log only what you actually did.'
+        : activeTimer.status==='paused' ? 'Your timer is paused. Resume or review it when ready.'
+        : 'Your timer is running. Tell me when you’re ready to review it.';
+      return {phase,showNote:phase==='warmup'&&hasNote,message:label+': '+cue};
+    }
+    const intro=phase==='warmup'?'Start with your planned warm-up. Begin at an easy pace.':'Working sets are done. Ease into your planned cool-down.';
+    const duration=targets?.[phase]?' Your optional target is '+targets[phase]+' minutes.':'';
+    const details=phase==='warmup'&&hasNote?' Your plan’s movements are listed in the warm-up card.':'';
+    return {phase,showNote:phase==='warmup'&&hasNote,message:intro+duration+details+' Say “start '+label.toLowerCase()+'” for a timer or “skip '+label.toLowerCase()+'” to move on.'};
+  }
   function coachStatus(workout,phase,mode,category,limits=[],now=Date.now()){
     if(!validPhase(phase)||!["guide","status"].includes(mode))throw Error("Unknown phase request.");
     const label=labels[phase], row=records(workout)[phase], t=timerView(workout,now), suggestion=plan(phase,category,workout,limits);
@@ -206,9 +230,9 @@
       ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${phase==="warmup"&&!info.warning?warmupNote(day.items.find(item=>item?.kind==="warmup")?.note,false):""}${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
       <p class="small mute">In Train you can use the timers, log what you actually did, or skip either phase.</p></details>`;
   }
-  function render(workout,category,limits=[]){
+  function render(workout,category,limits=[],showNote=false){
     const r=records(workout),warning=safety(workout),active=workout.interval||workout.outdoorRun,t=timerView(workout),planned=scheduledTargets(workout);
-    return `<section class="card stack" aria-label="Workout preparation and recovery"><h3>Warm-up &amp; cool-down</h3><p class="small mute">Optional, separate from working sets and progression. Log only what you actually do.</p>${warning?`<p role="alert">${esc(warning)}</p>`:warmupNote(workout.warmupNote)}${phases.map(p=>{
+    return `<section class="card stack" aria-label="Workout preparation and recovery"><h3>Warm-up &amp; cool-down</h3><p class="small mute">Optional, separate from working sets and progression. Log only what you actually do.</p>${warning?`<p role="alert">${esc(warning)}</p>`:warmupNote(workout.warmupNote,!showNote)}${phases.map(p=>{
       const row=r[p],suggestion=plan(p,category,workout,limits),allowed=canChange(workout,p);
       if(t?.phase===p&&(!allowed||warning||row))return `<div class="stack"><b>${labels[p]}</b><p class="small mute">This phase timer is no longer eligible. Discard it; no activity was automatically logged.</p><button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="discard">Discard timer</button></div>`;
       if(row)return `<div class="stack"><b>${labels[p]}</b><span>${esc(summary({prePost:{version:1,[p]:row}})[0])}</span>${allowed?`<button class="btn sm" data-act="phaseUndo" data-phase="${p}">Undo ${labels[p].toLowerCase()} record</button>`:''}</div>`;
@@ -219,6 +243,6 @@
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,barbellRamp,changeFields,coachStatus,records,canChange,change,summary,historySummary,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
+  const api={plan,barbellRamp,changeFields,coachStatus,nextGuidedCue,records,canChange,change,summary,historySummary,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

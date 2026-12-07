@@ -1423,10 +1423,23 @@ async function saveWorkoutPhase(phase,action,mode,minutes,target){
     return {ok:true,message};
   }catch(error){warnSave(error);return {ok:false,reason:"storage",message:"I couldn’t save that phase. Try again."};}finally{workoutPhaseWrite=false;}
 }
+async function enableGuidanceForWorkout(workout){
+  if(ACTIVE!==workout||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)return false;
+  if(!Object.hasOwn(workout,"guidanceOff"))return true;
+  const expected=JSON.stringify(workout),next=JSON.parse(expected);
+  delete next.guidanceOff;
+  workoutPhaseWrite=true;
+  try{
+    if(!await RWDB.compareAndPutActive(expected,next)||ACTIVE!==workout||JSON.stringify(workout)!==expected)return false;
+    delete workout.guidanceOff;
+    return true;
+  }catch(error){warnSave(error);return false;}finally{workoutPhaseWrite=false;}
+}
 async function changeWorkoutPhase(phase,action,mode){
   const minutes=$(action==="timer"?"#phaseTarget_"+phase:"#phaseMinutes_"+phase)?.value;
   const result=await saveWorkoutPhase(phase,action,mode,minutes);
   toast(result.message);
+  if(result.ok&&phase==="warmup"&&["performed","skipped","undo"].includes(action)&&guide.enabled())void guide.nextCue();
 }
 VIEWS.train = () => {
   const A = ACTIVE;
@@ -1448,7 +1461,7 @@ VIEWS.train = () => {
   ${A.equipmentToday?.version===1 ? `<p class="small mute">Equipment confirmed for this workout: ${esc(confirmedEquipment(A.equipmentToday.available).map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only")}.</p>` : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
   ${guide.controls()}
-  ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[]) : ""}
+  ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote()) : ""}
   <details class="card"><summary>Workout audio</summary><div class="row">
     ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
     <button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div></details>
@@ -6704,7 +6717,7 @@ const guide = RWGuidedSession.install({
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
   dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
-  savePromptAnswer:saveGuidedPromptAnswer,
+  savePromptAnswer:saveGuidedPromptAnswer, enableGuidanceForWorkout,
 });
 
 const premiumBridge=RWPremium.install({
