@@ -1,7 +1,7 @@
 'use strict';
 // BR2-09.03/.04: discovery anchors, not verified scoring tables.
 const {createHash} = require('node:crypto');
-const {anchors} = require('./public/fitness-source-directory');
+const {anchors,referenceAnchors} = require('./public/fitness-source-directory');
 const own = (o,k) => Object.prototype.hasOwnProperty.call(o,k);
 const MAX_BYTES = 2 * 1024 * 1024;
 function createStandardsDiscovery({fetcher=fetch, now=Date.now, ttlMs=6*60*60*1000}={}) {
@@ -9,8 +9,8 @@ function createStandardsDiscovery({fetcher=fetch, now=Date.now, ttlMs=6*60*60*10
   const cache = new Map(), inflight = new Map();
   const copy = r => ({...r, document:r.document ? Buffer.from(r.document) : null});
   return async function discover(sourceId,{refresh=false}={}) {
-    if (typeof sourceId !== 'string' || !own(anchors,sourceId)) throw new TypeError('Unknown discovery source');
-    const url=anchors[sourceId], prior=cache.get(sourceId);
+    if (typeof sourceId !== 'string' || !own(referenceAnchors,sourceId)) throw new TypeError('Unknown discovery source');
+    const url=referenceAnchors[sourceId], prior=cache.get(sourceId);
     if (inflight.has(sourceId)) return copy(await inflight.get(sourceId));
     if (!refresh && prior?.status === 'retrieved-unreviewed' && now()-Date.parse(prior.fetchedAt) < ttlMs) return copy({...prior,status:'cached-unreviewed'});
     const pending = (async()=>{
@@ -53,7 +53,7 @@ function createReferenceStatus({discover=createStandardsDiscovery(),now=Date.now
   const statusCache=new Map(),inflight=new Map();
   const allowed=new Set(['retrieved-unreviewed','cached-unreviewed','stale-unreviewed','unavailable']);
   return async function referenceStatus(sourceId){
-    if(typeof sourceId!=='string'||!own(anchors,sourceId))throw TypeError('Unknown discovery source');
+    if(typeof sourceId!=='string'||!own(referenceAnchors,sourceId))throw TypeError('Unknown discovery source');
     const previous=statusCache.get(sourceId);
     if(previous&&now()<previous.expires){
       const {result,success}=previous;
@@ -76,4 +76,4 @@ function createReferenceStatus({discover=createStandardsDiscovery(),now=Date.now
     try{return {...await pending};}finally{inflight.delete(sourceId);}
   };
 }
-module.exports={anchors,createStandardsDiscovery,createReferenceStatus};
+module.exports={anchors,referenceAnchors,createStandardsDiscovery,createReferenceStatus};

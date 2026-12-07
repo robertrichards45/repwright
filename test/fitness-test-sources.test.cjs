@@ -119,3 +119,17 @@ test('public reference status keeps agency bytes private and coalesces explicit 
   await assert.rejects(lookup('__proto__'),/Unknown discovery source/);
   assert.equal(calls,3);
 });
+
+test('listed supporting documents are separate fixed references, not arbitrary URLs',async()=>{
+ const {anchors,referenceAnchors,createStandardsDiscovery}=require('../fitness-test-sources');
+ const followed=[];
+ const lookup=createStandardsDiscovery({fetcher:async url=>{followed.push(url);
+   return new Response('synthetic document',{headers:{'content-type':'application/pdf'}});
+ }});
+ assert.notEqual(referenceAnchors['army-update'],anchors.army);
+ assert.equal((await lookup('army-update')).mediaType,'application/pdf');
+ assert.deepEqual(followed,[referenceAnchors['army-update']]);
+ await assert.rejects(lookup('https://www.army.mil/'),/Unknown discovery source/);
+ await assert.rejects(lookup('army-url-override'),/Unknown discovery source/);
+ assert.equal(followed.length,1);
+});
