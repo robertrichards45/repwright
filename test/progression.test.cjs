@@ -86,3 +86,37 @@ test("drop sets after the working sets don't change the outcome", () => {
   const ss = recent.map(d => variant(d, e => { e.sets.push({done:true, t:"d", w:25, u:"lb", r:20, rpe:9}); }));
   assert.ok(suggest(ss, "row", target, "plan", NOW));
 });
+
+const {strengthTrend} = require("../public/progression");
+const TREND_NOW=Date.parse("2026-01-23T17:00:00Z");
+const sameLift=(weights,effort=[])=>weights.map((w,i)=>session(
+  ["2025-12-28T17:00:00Z","2026-01-04T17:00:00Z","2026-01-12T17:00:00Z","2026-01-20T17:00:00Z"][i],
+  effort[i]??7,w));
+test("strength trend requires four distinct recent exposures over three weeks, regardless of input order",()=>{
+  const rows=sameLift([40,40,45,45]);
+  assert.equal(strengthTrend(rows.slice().reverse(),"row",TREND_NOW).status,"higher");
+  assert.equal(strengthTrend(rows.slice(1),"row",TREND_NOW).status,"insufficient");
+  const duplicate=structuredClone(rows[1]);duplicate.start+=3600000;
+  assert.equal(strengthTrend([rows[0],rows[1],duplicate,rows[3]],"row",TREND_NOW).status,"insufficient");
+  assert.equal(strengthTrend(rows,"row",Date.parse("2026-02-15")).status,"insufficient");
+});
+test("one outlier isn't a trend; steady load is distinct from easier or harder recorded effort",()=>{
+  const cases=[
+    [[40,40,40,45],[],"mixed"],[[40,40,45,45],[],"higher"],[[40,40,35,35],[],"lower"],
+    [[40,40,40,40],[8,8,7,7],"easier"],[[40,40,40,40],[7,7,8,8],"harder"],
+    [[40,40,40,40],[],"steady"],[[40,40,40,40],[7,7,"",7],"effort_unknown"]
+  ];
+  for(const [w,e,expect] of cases)assert.equal(strengthTrend(sameLift(w,e),"row",TREND_NOW).status,expect);
+});
+test("different equipment, rep counts or adjusted workouts never masquerade as a plateau",()=>{
+  for(const [edit,expected] of [
+    [s=>{s.equipmentToday={available:["dumbbell"]};},"setup"],
+    [s=>{s.exercises[0].sets.forEach(z=>{z.r=8;});},"setup"],
+    [s=>{s.exercises[0].loadBasis="total";},"setup"],
+    [s=>{s.exercises[0].sets.at(-1).done=false;},"modified"],
+    [s=>{s.readiness={applied:true,level:"ease"};},"modified"]
+  ]){
+    const rows=sameLift([40,40,40,40]);edit(rows[3]);
+    assert.deepEqual(strengthTrend(rows,"row",TREND_NOW),{status:expected});
+  }
+});

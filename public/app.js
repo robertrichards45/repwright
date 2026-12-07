@@ -2510,8 +2510,11 @@ VIEWS.checkin = () => {
   const missed = W.rows.filter(r => !r.s && isLift(r.d) && r.d.dow !== undefined && (off < 0 || ((r.d.dow + 6) % 7) < ((new Date().getDay() + 6) % 7)));
   const sug = [];
   if (missed.length) sug.push({t:`Keep next week's schedule as planned — don't stack the missed ${missed.map(r => r.d.name).join(" and ")} on top. If one day keeps slipping, move it in the plan (Plan → Edit → Day of week).`, link:null});
-  const hit = comps.find(x => { const ex = x.s.exercises.find(e => e.exId === x.id); const tgt = ex && ex.target ? firstNum(ex.target.reps) : null; const work = ex ? ex.sets.filter(z => z.t !== "w") : []; return tgt && work.length && work.every(z => +z.r >= tgt) && (ex.kind === "strength"); });
-  if (hit) sug.push({t:`${exOf(hit.id).n}: you hit every target rep. Add the smallest step your plates allow (${smallestStep(S.settings.units)} ${S.settings.units}) next time.`, link:hit.s});
+  const hit = p && typeof RWProgression !== "undefined" && comps.find(x => {
+    const target=x.s.exercises.find(e => e.exId === x.id)?.target;
+    return RWProgression.weeklyEvidence(SESS.filter(s=>s.start<W.we),x.id,target,p.id,Math.min(W.we,Date.now()));
+  });
+  if(hit) sug.push({t:`${exOf(hit.id).n}: recent comparable sets support reviewing a possible small load increase. Check Program review before changing your routine.`, link:hit.s});
   const miss = comps.find(x => { const ex = x.s.exercises.find(e => e.exId === x.id); const tgt = ex && ex.target ? firstNum(ex.target.reps) : null; const work = ex ? ex.sets.filter(z => z.t !== "w") : []; return tgt && work.filter(z => +z.r < tgt).length >= 2; });
   if (miss && sug.length < 2) sug.push({t:`${exOf(miss.id).n}: two or more sets fell short of the target. Keep the same weight next week rather than adding more.`, link:miss.s});
   if (!sug.length) sug.push({t:W.done.length ? "Keep loads steady and repeat the plan — not enough change to adjust yet." : "No sessions logged this week. Start with the next planned session; don't try to make up missed ones.", link:null});
@@ -2528,46 +2531,31 @@ VIEWS.checkin = () => {
   <div class="card ai"><h3>For next week</h3>${sug.slice(0, 2).map((s, i) => `<p style="margin:10px 0 0"><b>${i + 1}.</b> ${esc(s.t)}${s.link ? ` <a class="small" href="#session/${s.link.id}">Based on ${esc(s.link.name)}, ${esc(fmtDate(s.link.start))}</a>` : ""}</p>`).join("")}</div></div>`;
 };
 VIEWS.verdict = () => {
-  const p = prog(); const goal = (S.profile.goals || []);
-  const since = SESS.length ? SESS[SESS.length - 1].start : Date.now();
-  const lifts = [...new Set(SESS.flatMap(s => s.exercises.filter(e => e.kind === "strength" && !e.skipped).map(e => e.exId)))];
-  const res = lifts.map(id => {
-    const ss = SESS.filter(s => s.exercises.some(e => e.exId === id && e.sets.some(z => z.t !== "w" && z.r))).sort((a, b) => a.start - b.start);
-    if (ss.length < 2 || ss[ss.length - 1].start - ss[0].start < 10 * 864e5) return {id, st:"ins", n:ss.length};
-    const best = s => { let b = 0, bz = null; s.exercises.filter(e => e.exId === id).forEach(e => e.sets.forEach(z => { if (z.t !== "w") { const v = e1rm(toLb(+z.w || 0, z.u), +z.r); if (v > b) { b = v; bz = z; } } })); return {v:b, z:bz}; };
-    const a = best(ss[0]), b = best(ss[ss.length - 1]); const pct = a.v ? (b.v - a.v) / a.v * 100 : 0;
-    return {id, st:pct > 2 ? "up" : pct < -2 ? "down" : "flat", pct, a, b, s0:ss[0], s1:ss[ss.length - 1]};
-  });
-  const judged = res.filter(r => r.st !== "ins"); const up = judged.filter(r => r.st === "up"), dn = judged.filter(r => r.st === "down"), fl = judged.filter(r => r.st === "flat");
-  let verdict, cls;
-  if (judged.length < 2) { verdict = "Insufficient evidence"; cls = "mute"; }
-  else if (up.length && !dn.length && up.length >= fl.length) { verdict = "Clear progress"; cls = "ok"; }
-  else if (up.length && dn.length) { verdict = "Mixed results"; cls = "warn"; }
-  else if (dn.length > up.length) { verdict = "Moved away from the goal"; cls = "bad"; }
-  else { verdict = "No measurable change"; cls = "warn"; }
-  // consistency over the same window
-  let plannedN = 0; if (p) { const weeks = Math.min(p.weeksTotal, Math.max(1, Math.ceil((Date.now() - parseYmd(S.startDate)) / 6048e5))); for (let w = 1; w <= weeks; w++) plannedN += blockFor(p, w).days.filter(isLift).length; }
-  const doneN = SESS.filter(s => s.start >= parseYmd(S.startDate).getTime()).length; const cons = plannedN ? Math.round(doneN / plannedN * 100) : null;
-  const bodyPts = S.body.filter(b => b.waist).sort((a, b) => a.date < b.date ? -1 : 1); const waistOK = bodyPts.length >= 2 && (parseYmd(bodyPts[bodyPts.length - 1].date) - parseYmd(bodyPts[0].date)) >= 14 * 864e5;
-  const line = r => `${esc(exOf(r.id).n)}: ${esc(fmtDate(r.s0.start))} ${fmtW(r.a.z.w, r.a.z.u)}×${r.a.z.r} → ${esc(fmtDate(r.s1.start))} ${fmtW(r.b.z.w, r.b.z.u)}×${r.b.z.r} (estimated 1RM ${r.pct >= 0 ? "+" : ""}${r.pct.toFixed(1)}%)`;
-  let step;
-  if (verdict === "Insufficient evidence") step = "Log at least two sessions of the same lifts, about two weeks apart, using the same exercise setup. Then check again.";
-  else if ((verdict === "No measurable change" || verdict === "Moved away from the goal") && cons !== null && cons < 75) step = `You completed about ${cons}% of planned sessions. Before changing the program, aim to complete every planned session for the next 3 weeks.`;
-  else if (verdict === "No measurable change") step = "You've been consistent but numbers are flat. Next step: add one rep per set before adding weight, and log RPE so the comparison is fairer.";
-  else if (verdict === "Moved away from the goal") step = "Check sleep, food and back symptoms first. Then keep loads steady for a week and see if numbers recover before changing exercises.";
-  else if (verdict === "Mixed results") step = `Keep what's working. For ${dn.map(r => exOf(r.id).n).join(", ")}, repeat the last weight until you match your earlier reps.`;
-  else step = "Keep the plan as it is and keep adding small increments.";
-  return `<div class="stack"><h1>Am I making progress?</h1><p class="mute" style="margin:0">Goal on file: ${esc(goal.join(", ") || "not set")}. Based on ${SESS.length} logged sessions since ${esc(fmtDate(since))}.</p>
-  <div class="card ${cls === "ok" ? "ai" : ""}"><span class="small mute">Performance verdict</span><h2 class="verdict ${cls}">${verdict}</h2>
-  ${up.length ? `<p style="margin:8px 0 0"><b>Improved</b></p>${up.map(r => `<div class="small">• ${line(r)}</div>`).join("")}` : ""}
-  ${fl.length ? `<p style="margin:8px 0 0"><b>About the same</b></p>${fl.map(r => `<div class="small">• ${line(r)}</div>`).join("")}` : ""}
-  ${dn.length ? `<p style="margin:8px 0 0;color:var(--warn)"><b>Moved the wrong way</b></p>${dn.map(r => `<div class="small">• ${line(r)}</div>`).join("")}` : ""}
-  ${res.some(r => r.st === "ins") ? `<p class="small mute" style="margin:8px 0 0">Not enough comparable data yet: ${res.filter(r => r.st === "ins").map(r => esc(exOf(r.id).n)).join(", ")}.</p>` : ""}
-  ${cons !== null ? `<p class="small mute" style="margin:8px 0 0">Consistency: ${doneN} of ${plannedN} planned lifting sessions (${cons}%).</p>` : ""}</div>
-  <div class="card"><span class="small mute">Visible change (photos)</span><h3 class="verdict mute">Review your selected photos</h3><p class="small" style="margin:6px 0 0">Training results do not establish visible change. Review two matching views separately in your private journal.</p><p><a class="btn sm" href="#photos">Compare progress photos</a></p>
-  ${S.settings.bodyOn ? `<p class="small" style="margin:8px 0 0">${waistOK ? `Waist: ${bodyPts[0].waist} in (${esc(fmtDate(parseYmd(bodyPts[0].date)))}) → ${bodyPts[bodyPts.length - 1].waist} in (${esc(fmtDate(parseYmd(bodyPts[bodyPts.length - 1].date)))}).` : `Waist measurements: not enough data (need 2 entries at least 2 weeks apart).`}</p>` : ""}</div>
-  <div class="card ai"><b>Next step</b><p style="margin:6px 0 0">${esc(step)}</p></div>
-  <p class="small mute">Estimated 1RM is calculated from reps and weight (Epley formula). It's for comparison only, not a tested max.</p></div>`;
+  const goals = (S.profile.goals || []);
+  const lifts = [...new Set(SESS.flatMap(s => (s.exercises||[]).filter(e => e.kind === "strength" && !e.skipped).map(e => e.exId)))];
+  const status = {
+    higher:"Matched reps at a higher load", lower:"Matched reps at a lower load", mixed:"Loads varied",
+    steady:"Same recorded load and reps", easier:"Same load, lower recorded effort", harder:"Same load, higher recorded effort",
+    effort_unknown:"Same load, not enough effort data", modified:"Recent session was interrupted or adjusted",
+    setup:"Recent sessions didn't match", insufficient:"Not enough comparable evidence"
+  };
+  const compared = lifts.slice(0,30).map(id=>({name:exOf(id).n,trend:typeof RWProgression==="undefined"?{status:"insufficient"}:RWProgression.strengthTrend(SESS,id)}));
+  const line = ({name,trend}) => {
+    const list = trend.logs ? `<p class="small mute">${trend.reps} reps each · ${trend.logs.map(r=>`${esc(fmtDate(r.date))}: ${r.weight} ${esc(trend.unit)}${r.rpe!==null?` (RPE ${r.rpe})`:""}`).join(" · ")}</p>` : "";
+    return `<div class="li stack"><b>${esc(name)} · ${status[trend.status]}</b>${list}</div>`;
+  };
+  const bodyPts = S.body.filter(b => b.waist).slice().sort((a,b)=>a.date.localeCompare(b.date));
+  const waistOK=bodyPts.length>=2&&(parseYmd(bodyPts.at(-1).date)-parseYmd(bodyPts[0].date))>=14*864e5;
+  return `<div class="stack"><h1>Am I making progress?</h1><p class="mute">Goal on file: ${esc(goals.join(", ") || "not set")}.</p>
+    <section class="card list" aria-label="Comparable strength sessions"><h2>Strength trends</h2>
+      <p class="small mute">Compares four recent sessions spread over at least three weeks at matching reps, setup and recorded units. A single good or bad day doesn't set the trend.</p>
+      ${compared.length?compared.map(line).join(""):'<p class="small mute">Not enough comparable evidence. Log working sets to start a comparison.</p>'}
+      ${lifts.length>30?'<p class="small mute">Showing up to 30 recently logged lifts. See History for the rest.</p>':""}
+      <p class="small mute">These are logged patterns, not a diagnosis of a plateau or its cause. Note equipment, technique, recovery and effort before changing the plan. No loads change automatically.</p>
+    </section>
+    <div class="card"><h3>Review other evidence</h3><p class="small">Training numbers don't establish visible change. ${S.settings.bodyOn&&waistOK?`Waist: ${bodyPts[0].waist} in → ${bodyPts.at(-1).waist} in.`:""}</p>
+      <div class="row wrap"><a class="btn sm" href="#review">Program review</a><a class="btn sm" href="#photos">Compare progress photos</a>${S.settings.bodyOn?'<a class="btn sm" href="#body">Body measurements</a>':""}</div>
+    </div></div>`;
 };
 function csvEsc(c) { return /[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : c; }
 function exportSetsCsv() {

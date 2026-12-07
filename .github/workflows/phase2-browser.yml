@@ -55,4 +55,5 @@ jobs:
           python test/migration_accept.py
           python test/onboarding_accept.py
           python test/release_notes_accept.py
+          python test/strength_trend_accept.py
           python test/outage_accept.py
