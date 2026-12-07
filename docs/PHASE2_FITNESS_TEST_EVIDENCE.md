@@ -21,3 +21,7 @@ The existing Fitness Test Preparation screen now links to six military branches 
 ## Coast Guard recruiting practice draft (partial BR2-09.04)
 
 The agency recruiting page lists push-ups, forearm plank and a 1.5-mile run, with separate male/female recruiting categories. A user chooses the category supplied by their recruiter before loading an editable custom draft. There is no default, profile-based inference, automatic save, test administration, swimming assessment, duty-specific eligibility, or official qualification result. All three published numerical thresholds were checked on December 7, 2026, and the prefills are hidden after the review window expires. Older saved practices remain unchanged. Users must still confirm protocol and thresholds directly with their recruiter before saving.
+
+## Review a training setup (partial BR2-09.05/.06/.08)
+
+The app reuses the offline, deterministic intake rules for the currently selected custom test version. A user can review their calendar availability, training experience, explicitly confirmed equipment, and one comparable saved attempt. Missing events stay unknown. Urgent symptoms, reported restrictions, and under-18 inputs are not converted into an adult workout plan. The form is temporary and never saved, transmitted to Coach, or used to claim eligibility. It does not yet create a plan or pass context to the program builder.
