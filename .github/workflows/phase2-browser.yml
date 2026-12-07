@@ -46,6 +46,7 @@ jobs:
           python test/muscle_meal_planner_accept.py
           python test/workout_phases_accept.py
           python test/guided_workout_phases_accept.py
+          python test/device_readiness_accept.py
           python test/session_equipment_accept.py
           python test/gym_equipment_photo_accept.py
           python test/fitness_tests_accept.py
