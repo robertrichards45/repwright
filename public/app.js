@@ -2691,6 +2691,9 @@ function workoutLogRecap(session) {
     const more = session.unloggedExercises.length - 3;
     add(2,`No work logged for ${names}${more > 0 ? " and " + more + " more" : ""}.`);
   }
+  // RW-P48.05: say plainly that unfinished work is not piled onto later sessions.
+  if (points.some(p => p.priority <= 2 && /skipped|No work logged|planned .* logged|short\)|stopping early/.test(p.text)))
+    add(2,"Your next sessions stay as planned; missed work isn’t added on top of them.");
   const start = Number(session.start);
   const firstDay = new Date(start);
   firstDay.setHours(0,0,0,0);
