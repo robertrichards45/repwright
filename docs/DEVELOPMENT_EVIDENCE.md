@@ -122,3 +122,7 @@ If a released candidate must be reverted, restore the previously verified deploy
 ### Local HTTP smoke check
 
 Run the candidate with `PORT=3187 npm start` from an isolated workspace without provider credentials. Check `/api/health`, `/index.html`, `/app.js`, `/sw.js`, and `/workout-screenshot.js`. A POST to `/api/ai` with no configured provider should return 503. This checks the server shell and disabled-provider behavior; automated fixture tests check request usage and private ledger behavior.
+
+## Phase 2: Different gym today
+
+A separately confirmed inventory can be previewed and applied to one active workout, without assuming a commercial gym has any particular machine or editing the saved program and home equipment. Compatible same-pattern alternatives get blank loads and respect existing movement restrictions; logged sets and exercises with no equivalent are kept. The active workout stores the exact available equipment for subsequent substitute suggestions. Applying or immediately undoing refuses a stale workout write. This does not add GPS tracking, automatic equipment recognition, or permanent profile changes.

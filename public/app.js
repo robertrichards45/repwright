@@ -870,7 +870,7 @@ function setLabelSeq(e) { let n = 0; return e.sets.map(z => { if (z.t === "w") r
 let workoutPhaseWrite = false;
 const phaseCategory=workout=>sessionCategory(workout)||"general";
 function prepareWorkoutPhase(workout,phase,action,mode,minutes){
-  if(!workout||!window.RWWorkoutPhases||workoutPhaseWrite||guidedWrite||finishingWorkout)throw Error("Finish the current save first.");
+  if(!workout||!window.RWWorkoutPhases||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)throw Error("Finish the current save first.");
   if(restEnd>Date.now()&&!(action==="timer"&&mode==="discard"))throw Error("Finish the current rest timer first.");
   return RWWorkoutPhases.changeFields(workout,{phase,action,mode,minutes,category:phaseCategory(workout)});
 }
@@ -1670,11 +1670,12 @@ async function dispatchGuidedAction(action) {
   }
   if (action.type === "suggest_exercise_substitution") {
     if (!next || workout.interval || workout.outdoorRun || exerciseReportedPain(next.e)) return {ok:false, reason:"invalid"};
-    const candidate = bestSwap(next.e,trainingProfile().equipment || [],workout.exercises);
+    const eq=workout.equipmentToday?workoutEquipment(workout.exercises):trainingProfile().equipment||[];
+    const candidate=workout.equipmentToday?rankSwaps(next.e,eq,workout.exercises).find(({x})=>equipmentModeFit(next.e,x))?.x:bestSwap(next.e,eq,workout.exercises);
     return candidate ? {ok:true, name:candidate.n, exercise:next.e.name, exerciseId:next.e.uid, replacement:candidate.id}
       : {ok:false, reason:"no_exercise"};
   }
-  if (guidedWrite || workoutPhaseWrite || workout.interval || workout.outdoorRun) return {ok:false, reason:"changed"};
+  if (guidedWrite || workoutPhaseWrite || equipmentTodayWrite || workout.interval || workout.outdoorRun) return {ok:false, reason:"changed"};
   const expected = guidedWorkoutKey(workout);
   guidedWrite = true;
   try {
@@ -1775,8 +1776,8 @@ async function dispatchGuidedAction(action) {
       draft.restFor = restEnd > now ? restFor : "";
     } else if (action.type === "apply_exercise_substitution") {
       if (!next || next.e.uid !== action.exercise || exerciseReportedPain(next.e)) return {ok:false, reason:"changed"};
-      const profile = trainingProfile(), replacement = EXI.get(action.replacement);
-      if (!replacement || replacement.p !== exOf(next.e.exId).p ||
+      const profile=workout.equipmentToday?{...trainingProfile(),equipment:workoutEquipment(workout.exercises)}:trainingProfile(),replacement=EXI.get(action.replacement);
+      if (!replacement || (workout.equipmentToday&&!equipmentModeFit(next.e,replacement)) || replacement.p !== exOf(next.e.exId).p ||
           validateSwap(replacement.id,profile.equipment || [],workout.exercises,next.e.uid,profile,next.e) ||
           !replaceWorkoutExercise(draft,draft.exercises[next.ei],replacement)) return {ok:false, reason:"invalid"};
     } else if (action.type === "defer_exercise") {
@@ -4144,7 +4145,11 @@ function proposeShort(mins) {
 }
 // Equipment available today: the profile plus anything today's planned exercises need. A planned
 // exercise implies the athlete has its equipment, even if the profile list is incomplete (RW-P49).
+function confirmedEquipment(list){
+  return [...new Set((Array.isArray(list)?list:[]).filter(key=>typeof key==="string"&&key!=="bw"&&Object.hasOwn(RW.EQUIP,key)))].sort();
+}
 function workoutEquipment(exercises = ACTIVE?.exercises || []) {
+  if(ACTIVE?.equipmentToday?.version===1&&Array.isArray(ACTIVE.equipmentToday.available))return confirmedEquipment(ACTIVE.equipmentToday.available);
   const base = equipFor("home"), extra = new Set();
   for (const e of exercises) {
     const expr = e.skipped ? "" : exOf(e.exId).e;
@@ -4153,19 +4158,31 @@ function workoutEquipment(exercises = ACTIVE?.exercises || []) {
   }
   return [...new Set([...base, ...extra])];
 }
-function proposeEquip(missing, label) {
-  const exs = cloneEx(ACTIVE.exercises), eq = label === "travel" ? equipFor("travel") : workoutEquipment(ACTIVE.exercises).filter(k => !missing.includes(k));
-  const diff = [];
+function equipmentModeFit(exercise,candidate){
+  if(exercise.kind!=="strength")return true;
+  const modes=setModesFor(candidate);
+  return ["sides","timed","assisted"].every(key=>Boolean(exercise[key])===Boolean(modes[key]));
+}
+function proposeEquip(missing,label,explicit=null) {
+  const custom=Array.isArray(explicit);
+  const exs=cloneEx(ACTIVE.exercises),eq=custom?confirmedEquipment(explicit):label==="travel"?equipFor("travel"):workoutEquipment(ACTIVE.exercises).filter(k=>!missing.includes(k));
+  const diff=custom?[`Equipment for this workout: ${eq.map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only"}`]:[],rejected=[];
   for (const e of exs) {
-    if (e.skipped || started(e)) continue;
-    const x = exOf(e.exId);
-    if (hasEquip(x.e,eq) && allowed(x,{...trainingProfile(),equipment:eq})) continue;
-    const y = bestSwap(e,eq,exs);
-    if (y) { diff.push(`${e.name} → ${y.n}${y.why?.length ? ` (${y.why.slice(0,3).join(", ")})` : ""}`); applySwap(e,y); }
+    if(e.skipped)continue;
+    const x=exOf(e.exId),fits=hasEquip(x.e,eq)&&allowed(x,{...trainingProfile(),equipment:eq});
+    if(started(e)){
+      if(custom&&!fits)rejected.push(`${e.name}: logged sets kept as-is. Review the remaining sets before continuing.`);
+      continue;
+    }
+    if(fits)continue;
+    const ranked=custom?rankSwaps(e,eq,exs).find(({x:candidate})=>equipmentModeFit(e,candidate)):null;
+    const y=custom?(ranked?{...ranked.x,why:ranked.reasons}:null):bestSwap(e,eq,exs);
+    if (y) { diff.push(`${e.name} → ${y.n}${y.why?.length ? ` (${y.why.slice(0,3).join(", ")})` : ""}`); applySwap(e,y);if(custom&&e.kind==="strength")e.loadBasis=loadBasisFor(y)||null; }
+    else if(custom)rejected.push(`${e.name}: no compatible substitute found. Left unchanged; review before attempting it.`);
     else { e.skipped = "busy"; diff.push(`Skip ${e.name} — no equivalent fits your equipment and activity choices`); }
   }
-  return {title:label === "travel" ? "Hotel / travel version" : `Without: ${missing.map(k => RW.EQUIP[k]).join(", ")}`,
-    after:exs,diff,explain:"Alternatives keep the same movement pattern, favor the same target muscles and a similar difficulty, and honor your equipment and activity choices. Each keeps the session’s sets and reps; enter a fresh weight — loads are not converted between exercises."};
+  return {title:custom?"Different gym today":label==="travel"?"Hotel / travel version":`Without: ${missing.map(k=>RW.EQUIP[k]).join(", ")}`,
+    after:exs,diff,rejected,...(custom?{equipmentToday:{version:1,available:eq}}:{}),explain:"Alternatives keep the same movement pattern, favor the same target muscles and a similar difficulty, and honor your equipment and activity choices. Each keeps the session’s sets and reps; enter a fresh weight — loads are not converted between exercises."};
 }
 function replaceWorkoutExercise(workout,exercise,x) {
   const index = workout.exercises.indexOf(exercise);
@@ -4176,30 +4193,66 @@ function replaceWorkoutExercise(workout,exercise,x) {
     const next = {...exercise,uid:uid(),target:exercise.target ? {...exercise.target,sets:open.length} : undefined,sets:open};
     exercise.sets = exercise.sets.filter(z=>recordedSet(exercise,z));
     applySwap(next,x);
+    if(workout.equipmentToday&&next.kind==="strength")next.loadBasis=loadBasisFor(x)||null;
     workout.exercises.splice(index+1,0,next);
   } else {
     (workout.swaps ||= []).push({from:exercise.planned || exercise.exId,to:x.id});
     applySwap(exercise,x);
+    if(workout.equipmentToday&&exercise.kind==="strength")exercise.loadBasis=loadBasisFor(x)||null;
   }
   return true;
 }
 function swapForToday(workout,exercise) {
   if (!exercise || exercise.skipped || workout.interval?.exercise === exercise.uid || workout.outdoorRun?.exercise === exercise.uid) return;
-  const profile = trainingProfile(), pattern = exOf(exercise.exId).p || null;
+  const currentProfile=()=>workout.equipmentToday?{...trainingProfile(),equipment:workoutEquipment(workout.exercises)}:trainingProfile();
+  const profile = currentProfile(), pattern = exOf(exercise.exId).p || null;
   pickExercise("Swap for today",{pattern,profile,replacement:exercise,exclude:workout.exercises.filter(e=>!e.skipped).map(e=>e.exId)},async id => {
-    const current = trainingProfile();
+    const current = currentProfile();
     if (ACTIVE !== workout || workout.interval?.exercise === exercise.uid || workout.outdoorRun?.exercise === exercise.uid ||
         validateSwap(id,current.equipment || [],workout.exercises,exercise.uid,current,exercise)) return;
     const x = exOf(id);
+    if(workout.equipmentToday&&!equipmentModeFit(exercise,x))return toast("Choose a substitute with the same set type for this workout.");
     if (!replaceWorkoutExercise(workout,exercise,x)) return toast("All sets are already logged. Add an exercise if you want to keep training.");
     await saveActive(); render(); toast(`Swapped to ${x.n} for today`);
   });
 }
 function showProposal(P) {
   if (!P.diff.length) { sheet(`<h3>${esc(P.title)}</h3><p>${P.overLimit ? esc(P.explain) : "No changes needed — today’s session already fits."}</p><button class="btn pri" data-act="close">OK</button>`); return; }
-  window.__rwProposal = {...P,workout:ACTIVE.id,snapshot:JSON.stringify(ACTIVE.exercises)};
+  window.__rwProposal = {...P,workout:ACTIVE.id,snapshot:JSON.stringify(ACTIVE.exercises),...(P.equipmentToday?{expectedWorkout:JSON.stringify(ACTIVE)}:{})};
   sheet(`<span class="tag">Proposed change</span><h3 style="margin-top:8px">${esc(P.title)}</h3><ul>${P.diff.map(d => `<li>${esc(d)}</li>`).join("")}</ul><p class="small mute">${esc(P.explain)}</p>${P.rejected && P.rejected.length ? `<p class="small" style="color:var(--warn)">Not offered (failed checks): ${P.rejected.map(esc).join("; ")}</p>` : ""}
-  <div class="row"><button class="btn pri" data-act="propAccept">Accept</button><button class="btn" data-act="propEdit">Accept, then edit</button><button class="btn ghost" data-act="close">Decline</button></div>`);
+  <div class="row"><button class="btn pri" data-act="propAccept">Accept</button>${P.equipmentToday?"":'<button class="btn" data-act="propEdit">Accept, then edit</button>'}<button class="btn ghost" data-act="close">Decline</button></div>`);
+}
+let equipmentTodayWrite=false;
+async function applyEquipmentToday(P){
+  const workout=ACTIVE,expected=P.expectedWorkout;
+  if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||JSON.stringify(workout)!==expected)
+    return toast("Workout changed. Open Adjust today again.");
+  const before=JSON.parse(expected), next=JSON.parse(expected);
+  next.equipmentToday=P.equipmentToday;
+  (next.adjustLog||=[]).push({at:Date.now(),title:P.title,diff:P.diff});
+  next.exercises=P.after;
+  for(const e of next.exercises){
+    const old=before.exercises.find(x=>x.uid===e.uid);
+    if(old&&e.exId!==old.exId)(next.swaps||=[]).push({from:old.planned||old.exId,to:e.exId});
+  }
+  equipmentTodayWrite=true;
+  try{
+    if(!await RWDB.compareAndPutActive(expected,next)||ACTIVE!==workout||JSON.stringify(workout)!==expected){
+      closeSheet();return toast("Workout changed in another tab. Reopen it before applying equipment changes.");
+    }
+    ACTIVE=next;closeSheet();render();
+    const applied=JSON.stringify(next);
+    toast("Equipment applied to this workout only",async()=>{
+      if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||ACTIVE!==next||JSON.stringify(next)!==applied)
+        return toast("Workout changed. Equipment adjustment can no longer be undone.");
+      equipmentTodayWrite=true;
+      try{
+        if(!await RWDB.compareAndPutActive(applied,before)||ACTIVE!==next||JSON.stringify(next)!==applied)
+          return toast("Workout changed in another tab. Equipment adjustment was not undone.");
+        ACTIVE=before;render();toast("Equipment adjustment undone.");
+      }catch(error){warnSave(error);}finally{equipmentTodayWrite=false;}
+    });
+  }catch(error){warnSave(error);}finally{equipmentTodayWrite=false;}
 }
 async function acceptProposal(thenEdit) {
   const P = window.__rwProposal; if (!P || !ACTIVE) return;
@@ -4207,6 +4260,7 @@ async function acceptProposal(thenEdit) {
     closeSheet(); return toast("Your workout changed. Open Adjust today again.");
   }
   window.__rwProposal = null;
+  if(P.equipmentToday)return applyEquipmentToday(P);
   const before = cloneEx(ACTIVE.exercises); ACTIVE.adjustLog = ACTIVE.adjustLog || []; ACTIVE.adjustLog.push({at:Date.now(), title:P.title, diff:P.diff});
   for (const e of P.after) { const orig = before.find(b => b.uid === e.uid); if (orig && orig.exId !== e.exId) { ACTIVE.swaps = ACTIVE.swaps || []; ACTIVE.swaps.push({from:orig.planned || orig.exId, to:e.exId}); } }
   ACTIVE.exercises = P.after; await saveActive(); closeSheet(); render();
@@ -4214,7 +4268,7 @@ async function acceptProposal(thenEdit) {
   if (thenEdit) toast("Applied — edit anything below; Undo is in the toast");
 }
 async function aiAdjust(request, mins) {
-  const P0 = ACTIVE, snapshot = JSON.stringify(P0.exercises); const eq = equipFor(S.activeEquip || "home");
+  const P0 = ACTIVE, snapshot = JSON.stringify(P0.exercises); const eq = P0.equipmentToday?workoutEquipment(P0.exercises):equipFor(S.activeEquip || "home");
   const allowedNames = EX.filter(x => !validateSwap(x.id, eq, [], null)).map(x => x.n);
   const cur = P0.exercises.map(e => ({name:e.name, sets:e.sets.length, done:e.sets.filter(z => z.done).length, target:e.target ? `${e.target.sets}x${e.target.reps}` : "", main:e.role === "main", skipped:!!e.skipped}));
   const body = {task:"json", system:"You adapt one training session. You never diagnose, never claim an exercise is safe for a condition, and only use the exercise names provided.", prompt:`User request: "${String(request).replace(/"/g, "'")}". ${mins ? `Time limit: ${mins} minutes including rest.` : ""}
@@ -4238,11 +4292,20 @@ Return JSON: {"explain":string (plain English, 2 sentences),"changes":[{"op":"re
   if (mins && sessionMinutes(exs) > mins * 1.1) { const fb = proposeShort(mins); fb.title += " (rules-based fallback)"; fb.rejected = rejected; return showProposal(fb); }
   showProposal({title:"Coach suggestion", after:exs, diff, rejected, explain:r.explain || ""});
 }
+function equipmentTodaySheet(){
+  const workout=ACTIVE;
+  if(!workout||workout.interval||workout.outdoorRun)return;
+  const current=workout.equipmentToday?.available||[];
+  sheet(`<h3>Different gym today</h3><p class="small mute">Select only the equipment you’ve confirmed is available. Leave all unchecked for bodyweight only. Nothing changes until you accept the preview.</p>
+    <div class="checks">${Object.entries(RW.EQUIP).filter(([key])=>key!=="bw").map(([key,label])=>`<label><input type="checkbox" data-confirmed-equip="${esc(key)}" ${current.includes(key)?"checked":""}> ${esc(label)}</label>`).join("")}</div>
+    <div class="row"><button class="btn pri" data-act="previewEquipmentToday">Preview for this workout</button><button class="btn" data-act="close">Cancel</button></div>`);
+}
 function adjustSheet() {
   const m = Math.ceil(sessionMinutes(ACTIVE.exercises));
   sheet(`<h3>Adjust today</h3><p class="small mute">Changes apply to today only and you'll see exactly what changes before anything happens. Currently about ${m} min left including rest.</p>
   <div class="card stack" style="gap:8px"><b>Short on time</b><div class="row" style="flex-wrap:nowrap"><select id="adjMin">${[15,20,25,30,40,45,60].map(x => `<option ${x === 25 ? "selected" : ""}>${x}</option>`).join("")}</select><span>minutes</span><button class="btn pri" data-act="adjShort">Fit it</button></div></div>
   <div class="card stack" style="gap:8px"><b>Equipment taken or missing</b><div class="checks">${workoutEquipment().filter(k => k !== "bw" && RW.EQUIP[k]).map(k => `<label><input type="checkbox" data-miss="${k}"> ${esc(RW.EQUIP[k])}</label>`).join("")}</div><button class="btn" data-act="adjEquip">Swap around it</button></div>
+  <div class="card stack" style="gap:8px"><b>Different gym today</b><p class="small mute">Use only equipment you confirm for this workout, without changing your home profile or program.</p><button class="btn" data-act="equipmentToday">Choose today's equipment</button></div>
   <div class="card stack" style="gap:8px"><b>Hotel / travel version</b><p class="small mute" style="margin:0">Uses your travel equipment: ${equipFor("travel").map(k => esc(RW.EQUIP[k])).join(", ")}.</p><button class="btn" data-act="adjTravel">Build travel version</button></div>
   ${aiReady() ? `<div class="card ai stack" style="gap:8px"><b>Ask the coach</b><input type="text" id="adjAsk" placeholder="e.g. my lower back is tight, keep it light"><button class="btn" data-act="adjAI">Suggest changes</button><p class="small mute" style="margin:0">AI suggestions are checked against the library, your equipment, your avoidance rules and the time limit before they're shown.</p></div>` : ""}`);
 }
@@ -4312,6 +4375,8 @@ document.addEventListener("click", async e => {
     case "adjust": if (A?.interval || A?.outdoorRun) toast("Finish the active cardio timer before adjusting today’s workout."); else if (A) adjustSheet(); break;
     case "adjShort": { const m = +$("#adjMin").value; showProposal(proposeShort(m)); break; }
     case "adjEquip": { const miss = $$("[data-miss]:checked").map(i => i.dataset.miss); if (!miss.length) { toast("Tick what's unavailable"); break; } showProposal(proposeEquip(miss, "")); break; }
+    case "equipmentToday": if(A)equipmentTodaySheet();break;
+    case "previewEquipmentToday": if(A&&!A.interval&&!A.outdoorRun)showProposal(proposeEquip([],"today",$$("[data-confirmed-equip]:checked").map(el=>el.dataset.confirmedEquip)));break;
     case "adjTravel": showProposal(proposeEquip([], "travel")); break;
     case "adjAI": { const q = $("#adjAsk").value.trim(); if (!q) break; b.disabled = true; b.innerHTML = '<span class="spin"></span>'; const mm = (q.match(/(\d+)\s*min/) || [])[1]; try { await aiAdjust(q, mm ? +mm : null); } catch (er) { toast(er.message); b.disabled = false; b.textContent = "Suggest changes"; } break; }
     case "propAccept": acceptProposal(false); break;
@@ -4469,7 +4534,7 @@ document.addEventListener("click", async e => {
       const workout=A, exercise=workout?.exercises[ei], phases=window.RWWorkoutPhases;
       if(!exercise||!phases)break;
       const unsafe=()=>exerciseReportedPain(exercise)||phases.plan("warmup",sessionCategory(workout)||"general",workout).warning;
-      const busy=()=>workoutPhaseWrite||guidedWrite||finishingWorkout;
+      const busy=()=>workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout;
       if(busy()){toast("Finish the current save first.");break;}
       if(unsafe()){toast("Stop and review the reported symptoms before adding warm-up sets.");break;}
       const setup=()=>JSON.stringify([S.settings.bar,S.settings.plates]);
@@ -4523,7 +4588,7 @@ document.addEventListener("click", async e => {
       closeSheet(); const e = makeExercise({exId:b.dataset.ex, sets:3, reps:"", rest:S.settings.restDefault}); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
     case "finishW": {
       if (!A || finishingWorkout) break;
-      if(workoutPhaseWrite||guidedWrite){toast("Finish the current save first.");break;}
+      if(workoutPhaseWrite||guidedWrite||equipmentTodayWrite){toast("Finish the current save first.");break;}
       if(window.RWWorkoutPhases?.timer(A)){toast("Review or discard the warm-up/cool-down timer before finishing.");break;}
       if (A.interval) tickIntervals(Date.now());
       if (A.interval) { toast(A.interval.steady ? "Tap Finish cardio to log your time before finishing the workout." : "Stop the interval timer or finish the rounds before finishing the workout."); break; }
@@ -4541,8 +4606,8 @@ document.addEventListener("click", async e => {
       if (session) void reviewWorkout(session);
       break;
     }
-    case "cancelW": if (A.outdoorRun) { toast("Discard the outdoor run from its tracker first."); break; } sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
-    case "discardActive": native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
+    case "cancelW": if(equipmentTodayWrite){toast("Finish the current save first.");break;} if (A.outdoorRun) { toast("Discard the outdoor run from its tracker first."); break; } sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
+    case "discardActive": if(equipmentTodayWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex); break;
     case "fav": { const id = b.dataset.ex; S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id]; await saveState(); exDetail(id); break; }
     case "customEx": pickExercise("Find or create an exercise", {}, id => exDetail(id)); break;
