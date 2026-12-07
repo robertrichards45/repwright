@@ -64,3 +64,51 @@ test('optional timer targets belong to each scheduled day and never represent pe
  assert.throws(()=>parse([h,row+',6'].join('\n')),/include all 11 columns/);
  assert.doesNotThrow(()=>parse([h,row+',6,4',second+',6,4'].join('\n')));
 });
+
+test('PDF layout accepts only positioned, unwrapped rows under the exact template headings',()=>{
+  const {parsePages}=require('../public/plan-pdf');
+  const x=[20,70,140,220,360,415,500,610,710];
+  const make=(text,i,y)=>({str:text,width:text.length*4,transform:[8,0,0,8,x[i],y]});
+  const header=['weeks','day','workout','exercise','sets','reps or time','rest seconds','load','notes'];
+  const good=[
+    ...header.map((s,i)=>make(s,i,480)),
+    ...['1','Monday','Upper','Barbell bench press','3','8-10','90','55 lb','Reviewed exactly'].map((s,i)=>make(s,i,460))
+  ];
+  assert.match(parsePages([good]),/"1","Monday","Upper","Barbell bench press","3","8-10","90","55 lb","Reviewed exactly"/);
+  assert.throws(()=>parsePages([[]]),/selectable PDF/);
+  assert.throws(()=>parsePages([good,good.slice(9)]),/template headings on every page/);
+  assert.throws(()=>parsePages([[...good,{str:'wrapped',width:25,transform:[8,0,0,8,220,438]}]]),/wrapped required cell/);
+  const overlap=[...good];overlap[12]={...overlap[12],width:200};
+  assert.throws(()=>parsePages([overlap]),/other PDF layouts/);
+  const rotated=[...good];rotated[9]={...rotated[9],transform:[0,8,-8,0,20,460]};
+  assert.throws(()=>parsePages([rotated]),/other PDF layouts/);
+});
+
+test('written-plan grammar maps declared data to the same reviewed plan as the CSV template',async()=>{
+ const draft=parse(P.textExample);
+ assert.deepEqual(draft.blocks[0].days[0].phaseTargets,{version:1,warmup:6,cooldown:4});
+ assert.equal(draft.blocks[0].days[0].items[0].load,'75 lb');
+ assert.equal(draft.blocks[0].days[1].items[0].reps,'20 min');
+ const table=P.template('csv',false,true)+[
+  '1-2,Monday,Upper,Barbell bench press,3,8-10,90,75 lb,Keep two reps in reserve,6,4',
+  '1-2,Wednesday,Easy cardio,Incline treadmill walk,1,20 min,0,,,,'
+ ].join('\n');
+ // Empty optional fields and the example cardio line do not add facts.
+ assert.deepEqual(draft,parse(table));
+ const more=P.textExample+'\nWeeks 3\nFriday: Upper again\n- Barbell bench press | 2 sets | 6 reps | rest 2 min';
+ const older=parse(more);
+ assert.equal(older.weeksTotal,3);
+ assert.equal(older.blocks[1].days[0].items[0].rest,120);
+ assert.equal(await P.identity(draft,async s=>crypto.createHash('sha256').update(s).digest('hex')),await P.identity(parse(table),async s=>crypto.createHash('sha256').update(s).digest('hex')));
+});
+test('written-plan problems identify the actual input line and never fill a missing field',()=>{
+ for(const [caseText,why] of [
+   [P.textExample.replace('rest 90 s','rest normally'),/Line 5:.*explicit/],
+   [P.textExample.replace('8-10 reps','8-10'),/Line 5:.*explicit/],
+   [P.textExample.replace('Barbell bench press','Not a catalog exercise'),/Line 5:.*catalog/],
+   [P.textExample.replace('warm-up 6','warm-up 18'),/Line 5:.*Warm-up target/],
+   [P.textExample+'\nFriday: Unknown',/final workout day/],
+   [P.textExample+'\nMonday: Upper',/list each weekday once/],
+   [P.textExample.replace('BeyondRep training plan','Workout history'),/History exports/]
+ ])assert.throws(()=>parse(caseText),why);
+});
