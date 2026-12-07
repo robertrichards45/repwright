@@ -75,6 +75,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-02.01 (customer-facing labels and AI disclosure audited) | yes | yes | — | n/a | yes | [55] |
 | RW-10.03 (mic mute cannot be bypassed) | yes | yes | — | n/a | yes | [56] |
 | RW-10.04 (timers keep working; one shared state) | yes | yes | — | n/a | yes | [56] |
+| RW-11.04 (truthful listening state) | yes | yes | — | n/a | yes | [57] |
+| RW-25.02 (truthful mic and local/cloud status) | yes | yes | — | n/a | yes | [57] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
