@@ -1,0 +1,114 @@
+"""Browser checks for Guided Coach phase commands, including the native dictation bridge fixture."""
+import asyncio
+import os
+
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        await ctx.add_init_script("""window.RW_NATIVE = {guidedCoach: true};
+            window.bridgeMessages = []; window.ReactNativeWebView = {
+              postMessage: data => window.bridgeMessages.push(JSON.parse(data))
+            };""")
+        page = await ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE)
+        await page.evaluate("()=>navigator.serviceWorker.ready")
+        await page.reload()
+        await ctx.set_offline(True)
+        await page.reload()
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideEffort").uncheck()
+        await page.locator("#guideStart").click()
+        status = page.locator("#guidedStatus")
+        phase = page.get_by_role("region", name="Workout preparation and recovery")
+        async def typed(words):
+            await page.get_by_role("button", name="Type check-in").click()
+            await page.locator("#guideInput").fill(words)
+            await page.locator("#guideForm").get_by_role("button", name="Send").click()
+        async def spoken(words):
+            await page.get_by_role("button", name="Voice check-in").click()
+            await page.evaluate("""text => {
+                const msg = window.bridgeMessages.findLast(m => m.type === "guidedListen");
+                if (!msg) throw Error('No check-in listening window opened');
+                dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:msg.id,text}}));
+            }""", words)
+        async def persisted():
+            return await page.evaluate("()=>RWDB.get('kv','active')")
+
+        await typed("guide me through cool-down")
+        await expect(status).to_contain_text("after working sets")
+        assert not (await persisted()).get("phaseTimer")
+
+        await spoken("OK Coach, start warm-up for two minutes")
+        await expect(status).to_contain_text("Start a 2-minute warm-up timer? Confirm or cancel.")
+        assert not (await persisted()).get("phaseTimer")
+        await spoken("cancel")
+        await expect(status).to_have_text("Canceled.")
+        assert not (await persisted()).get("phaseTimer")
+        await spoken("start warm-up for two minutes")
+        await spoken("confirm")
+        await expect(status).to_contain_text("timer started for 2 minutes")
+        assert (await persisted())["phaseTimer"]["target"] == 120
+
+        await typed("log warm-up for 2 minutes")
+        await expect(status).to_contain_text("Review elapsed time before logging")
+        assert not (await persisted()).get("prePost")
+
+        await spoken("review warm-up timer")
+        await spoken("confirm")
+        await expect(status).to_contain_text("Review elapsed time")
+        assert (await persisted())["phaseTimer"]["status"] == "review"
+        await spoken("log warm-up for one minute")
+        await spoken("confirm")
+        await expect(phase).to_contain_text("Warm-up: 1 min")
+        assert not (await persisted()).get("phaseTimer")
+
+        await page.get_by_role("button", name="Add exercise", exact=True).click()
+        await page.locator("#pickSafe").uncheck()
+        await page.locator("#pickQ").fill("Barbell bench press")
+        await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.locator('input[data-ei="0"][data-si="0"][data-in="w"]').fill("135")
+        await page.locator('input[data-ei="0"][data-si="0"][data-in="r"]').fill("8")
+        await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+        await expect(phase.get_by_role("button",name="Start cool-down timer")).to_be_visible()
+        await expect(status).to_be_visible()
+        rest_skip=page.get_by_role("button",name="Skip",exact=True)
+        if await rest_skip.count():
+            await rest_skip.first.click()
+        await typed("start cool-down")
+        await expect(status).to_contain_text("Start a 5-minute cool-down timer")
+        await spoken("confirm")
+        await expect(phase.locator("#phaseClock")).to_be_visible()
+        await spoken("finish workout")
+        await expect(status).to_contain_text("Finish the workout and save")
+        await spoken("confirm")
+        await expect(status).to_contain_text("Review or discard")
+        assert (await persisted())["phaseTimer"]["phase"] == "cooldown"
+        await spoken("skip cool-down")
+        await spoken("confirm")
+        await expect(phase).to_contain_text("Cool-down: skipped")
+        await spoken("finish workout")
+        await expect(status).to_contain_text("Finish the workout and save")
+        await spoken("confirm")
+        await expect(page.locator("#sheet")).to_contain_text("Workout complete")
+        rows = await page.evaluate("()=>RWDB.all('sessions')")
+        assert len(rows) == 1
+        saved = rows[0][1]
+        assert saved["setCount"] == 1 and saved["volumeLb"] == 1080
+        assert saved["prePost"]["warmup"]["minutes"] == 1 and saved["prePost"]["cooldown"]["status"] == "skipped"
+        assert "phaseTimer" not in saved and not errors, errors
+        await browser.close()
+    print("PASS Chromium: offline guided phase controls, native dictation fixture, confirmation, and saved workout totals")
+
+
+asyncio.run(main())

@@ -10,12 +10,25 @@
     if (/^(?:what did i (?:lift|do) last time|show (?:my )?exercise history|last time)$/.test(text)) return {type:"get_exercise_history"};
     if (/^(?:skip (?:this|the) exercise|skip this one)$/.test(text)) return {type:"skip_exercise"};
     if (/^(?:undo|undo my last set|undo (?:the )?last set)$/.test(text)) return {type:"undo_last_set"};
-    if (/^(?:i'm finished|i am finished|i'm done|finish (?:my|the) workout)$/.test(text)) return {type:"finish_workout"};
+    if (/^(?:i'm finished|i am finished|i'm done|finish (?:(?:my|the) )?workout)$/.test(text)) return {type:"finish_workout"};
     if (/^(?:swap (?:this|the) exercise|switch exercises|find a substitute|let's switch exercises)$/.test(text)) return {type:"suggest_exercise_substitution"};
     if (/^add (?:another|one more|a) set$/.test(text)) return {type:"add_set"};
     if (/^(?:mute (?:my |the )?(?:mic|microphone)|stop listening)$/.test(text)) return {type:"mute_coach_mic"};
     if (/^(?:go quiet|quiet mode|pause coaching)$/.test(text)) return {type:"pause_coach"};
     if (/^(?:resume coaching|coach again)$/.test(text)) return {type:"resume_coach"};
+    const phaseMatch = /^(how do i|guide me through|status of|start|pause|resume|review|discard|skip|log) (?:(?:a|the|my) )?(warm[ -]?up|cool[ -]?down)(?: timer)?(?: (?:for|as) (\d+(?:\.\d+)?|[a-z]+) minutes?)?$/.exec(text);
+    if (phaseMatch) {
+      const [,verb,phaseName,value] = phaseMatch;
+      const phase = phaseName.startsWith("warm") ? "warmup" : "cooldown";
+      const mode = {"how do i":"guide","guide me through":"guide","status of":"status",log:"performed",skip:"skipped"}[verb] || verb;
+      if (mode === "start" || mode === "performed") {
+        const minutes = value ? readNumber(value) : mode === "start" ? 5 : null;
+        if (mode === "start" ? !Number.isInteger(minutes) || minutes < 1 || minutes > 15 : !(minutes > 0 && minutes <= 60) || Math.round(minutes*100)/100 !== minutes)
+          return {type:"workout_phase_invalid",phase,mode};
+        return {type:"workout_phase",phase,mode,minutes};
+      }
+      if (!value) return {type:mode === "guide" || mode === "status" ? "workout_phase_read" : "workout_phase",phase,mode};
+    }
     const rest = /^(give me another|add|extend (?:my )?rest by|start (?:a |my )?rest(?: for)?|rest for) (\d+|[a-z -]+) (seconds?|minutes?)(?: to (?:my )?rest)?$/.exec(text);
     if (rest) {
       const value = readNumber(rest[2]) > 0 ? readNumber(rest[2]) : parseHeartRate(rest[2]);

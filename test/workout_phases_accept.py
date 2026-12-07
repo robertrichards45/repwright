@@ -59,6 +59,7 @@ async def main():
         await dialog.get_by_role("button",name="Confirm and add warm-up sets").click()
         await expect(page.locator(".toast")).to_contain_text("optional warm-up sets")
         await page.reload()
+        await expect(g).to_contain_text("Warm-up: 4 min")
         idx=await page.evaluate("()=>window.__rw.state.ACTIVE.exercises[0].sets.findIndex(z=>z.t==='n')")
         assert idx>0,idx
         await page.locator(f'[data-act=doneSet][data-ei="0"][data-si="{idx}"]').click()
