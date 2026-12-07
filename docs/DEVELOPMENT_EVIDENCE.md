@@ -278,3 +278,7 @@ A narrow typed Coach command for today’s workout can preselect a named future 
 ## Phase 2: optional cardio variety without adding work (BR2-08.02 partial)
 
 An unstarted cardio block can be reviewed for an equipment-compatible, no-higher-ranked alternate machine in the same interval or steady format. It keeps the time target and clears old machine distance settings. A separate “I don’t feel well” path recommends stopping rather than proposing a swap, without diagnosing symptoms. Nothing applies without the normal version-checked confirmation. No live AI or automatic plan change is used.
+
+## Phase 2: Marine Corps PFT practice event starter (fitness-test source workflow, partial)
+
+Fitness Test Prep offers a format-only starter with a user-selected pull-up or push-up event, forearm plank, and a three-mile run. All thresholds start blank and saving requires the user to enter and confirm the applicable rules. The official order and policy-update links remain next to the starter. No thresholds, scoring class, official score, or eligibility are inferred, and no data leaves the device.
