@@ -4416,9 +4416,10 @@ function coachWorkoutContext(p) {
   const exercises = day.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets} × ${i.reps}`).join(", ");
   return `${inDays === 0 ? "Scheduled for today" : "No workout scheduled today. Next session is " + ymd(date)}: ${day.name}. ${exercises}`;
 }
+const COACH_RECENT_SESSION_LIMIT = 5;
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
-  const recent = SESS.slice(0, 8).map(s => ({
+  const recent = SESS.slice(0, COACH_RECENT_SESSION_LIMIT).map(s => ({
     date:ymd(new Date(s.start)), name:s.name, plannedDay:s.programId && s.dow != null ? DOWL[s.dow] : undefined,
     minutes:s.end > s.start ? (s.end - s.start) / 60000 : undefined, completionOnly:s.completionOnly,
     note:s.workoutNote?.slice(0,300),
@@ -4531,7 +4532,7 @@ VIEWS.coach = () => {
   <div class="fp-section-hd"><h3>Plan with ${cname}</h3></div>
   <div class="fp-chips"><a href="#build">Build a program with Coach</a><a href="#build/manual">Build my own</a><a href="#review">Weekly review</a></div>
   <div class="chatlog" id="chat">${CHAT.map(m => `<div class="msg ${m.role === "user" ? "u" : "a"}">${esc(m.content)}</div>`).join("")}</div>
-  <p class="fp-foot">${cname} is an AI trainer (opt-in). Each message sends your plan, avoidance rules and last 5 sessions — no food, photos or body measurements. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
+  <p class="fp-foot">${cname} is an AI trainer (opt-in). AI replies use your messages, plan, avoidance rules, relevant saved Coach notes and up to ${COACH_RECENT_SESSION_LIMIT} recent workouts. They don’t attach separate food or body-measurement logs or photos. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form></div>`;
 };
 VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => { e.preventDefault(); const v = $("#coachIn").value.trim(); if (v) ask(v); }; };
