@@ -14,7 +14,7 @@ function app({aiCall} = {}) {
   });
   for (const name of ['data.js','program.js']) vm.runInContext(readFileSync(require.resolve(`../public/${name}`),'utf8'), context);
   const logger = readFileSync(require.resolve('../public/app.js'),'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${logger}\nwindow.test = {profileFromForm, fitnessProfileContext, targets, EX, exOf, allowed, estMinutes, state:() => S};\n}`, context);
+  vm.runInContext(`${logger}\nwindow.test = {profileFromForm, profileEntryUnits, fitnessProfileContext, targets, EX, exOf, allowed, estMinutes, state:() => S};\n}`, context);
   vm.runInContext(readFileSync(require.resolve('../public/premium.js'),'utf8'), context);
   const {EX,exOf,allowed,estMinutes,fitnessProfileContext} = window.test;
   window.RWPremium.install({VIEWS, EX, exOf, allowed, estMinutes, fitnessProfileContext, aiCall, uid:()=>'draft', fmtDate:()=>'Dec 6',
@@ -182,4 +182,21 @@ test('the AI receives the same preference and exclusion rules as the offline pla
   const eligible = sent.prompt.split('Allowed exercises (ID: pattern): ').at(-1).split('. Return JSON')[0];
   assert.doesNotMatch(eligible,/barbell-bench-press|:.*\/weights/);
   assert.match(page,/4 × 20 s brisk/);
+});
+
+test("mixed profile units round-trip independently and preserving displayed values does not change precision",()=>{
+  const {profileEntryUnits,profileFromForm}=app();
+  const form=new FormData();
+  form.set("heightIn","175.26");
+  form.set("weightLb","208.45");
+  form.set("goalWeightLb","200");
+  const before={heightIn:69,weightLb:208.453,goalWeightLb:205};
+  const display=profileEntryUnits({profileHeightUnit:"cm",profileWeightUnit:"lb"},true);
+  assert.equal(display.height,"cm");
+  assert.equal(display.weight,"lb");
+  const after=profileFromForm(form,true,before,display);
+  assert.equal(after.heightIn,69);
+  assert.equal(after.weightLb,208.453);
+  assert.equal(after.goalWeightLb,200);
+  assert.equal(profileEntryUnits({profileHeightUnit:"kg",profileWeightUnit:"cm"},false).height,"in");
 });

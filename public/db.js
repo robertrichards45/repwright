@@ -64,6 +64,15 @@ window.RWDB = (() => {
         } catch (error) { reject(error); store.transaction.abort(); }
       };
     })),
+    compareAndPutGymProfiles: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get("gymProfiles");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        if(JSON.stringify(read.result??null)!==expected)return resolve(false);
+        const write=store.put(next,"gymProfiles");
+        write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
+      };
+    })),
     compareAndPutWorkoutReminders: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("workoutReminders");
       read.onerror=()=>reject(read.error);

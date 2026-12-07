@@ -47,6 +47,7 @@ jobs:
           python test/muscle_meal_planner_accept.py
           python test/workout_phases_accept.py
           python test/cardio_distance_default_accept.py
+          python test/profile_unit_choices_accept.py
           python test/guided_workout_phases_accept.py
           python test/device_readiness_accept.py
           python test/one_tap_coach_accept.py
@@ -54,6 +55,7 @@ jobs:
           python test/voice_persistence_accept.py
           python test/session_equipment_accept.py
           python test/gym_equipment_photo_accept.py
+          python test/named_gym_presets_accept.py
           python test/fitness_tests_accept.py
           python test/fitness_builder_handoff_accept.py
           python test/migration_accept.py
