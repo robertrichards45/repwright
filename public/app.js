@@ -177,10 +177,30 @@ function nextPlanned(p) {
     const wk = programWeekAt(d);
     if (wk < 1 || ymd(d) < S.startDate) continue;
     if (wk > p.weeksTotal) return null;
-    const day = dayFor(p, wk, d.getDay());
-    if (day && !SESS.some(s => matchesPlanDay(s, p, wk, day.dow))) return {day, wk, date:d, inDays:i};
+    // RW-P58.01: per-date overrides move a session or take a rest day without editing the plan.
+    const override = S.dayOverrides?.[ymd(d)];
+    const options = [];
+    if (override?.type === "moved") options.push({day:dayFor(p, override.wk, override.dow), wk:override.wk, moved:override.from});
+    if (override?.type !== "rest") options.push({day:dayFor(p, wk, d.getDay()), wk});
+    for (const o of options) if (o.day && !SESS.some(s => matchesPlanDay(s, p, o.wk, o.day.dow))) return {day:o.day, wk:o.wk, date:d, inDays:i, moved:o.moved};
   }
   return null;
+}
+async function changeToday(type) {
+  const p = prog(), nx = nextPlanned(p); if (!nx || nx.inDays !== 0) return;
+  const today = ymd(), tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+  const before = {overrides:JSON.parse(JSON.stringify(S.dayOverrides || {})), dismissed:JSON.parse(JSON.stringify(S.missedDismissed || {}))};
+  S.dayOverrides ||= {};
+  S.dayOverrides[today] = {type:"rest", reason:type === "move" ? "moved" : "rest", wk:nx.wk, dow:nx.day.dow};
+  if (type === "move") S.dayOverrides[ymd(tomorrow)] = {type:"moved", wk:nx.wk, dow:nx.day.dow, from:today};
+  // A moved or rested day is not reported as missed later this week.
+  const key = ymd(mondayOf(new Date())); S.missedDismissed ||= {};
+  S.missedDismissed[key] = [...new Set([...(S.missedDismissed[key] || []), nx.day.dow])];
+  for (const k of Object.keys(S.dayOverrides)) if (k < ymd(new Date(Date.now() - 14 * 864e5))) delete S.dayOverrides[k];
+  await saveState(); closeSheet(); render();
+  toast(type === "move" ? `${nx.day.name} moved to tomorrow` : "Rest day today. Your plan is unchanged.", async () => {
+    S.dayOverrides = before.overrides; S.missedDismissed = before.dismissed; await saveState(); render();
+  });
 }
 function snapshot(p, label) { p.revisions = p.revisions || []; p.revisions.unshift({at:Date.now(), label, blocks:JSON.parse(JSON.stringify(p.blocks))}); p.revisions = p.revisions.slice(0, 40); }
 function cardioSeconds(reps) {
@@ -343,7 +363,8 @@ VIEWS.today = () => {
     <svg class="plate" viewBox="0 0 200 200" aria-hidden="true"><defs><radialGradient id="pg" cx=".35" cy=".3"><stop offset="0" stop-color="#ff6b5e"/><stop offset=".55" stop-color="#d2301f"/><stop offset="1" stop-color="#7d160c"/></radialGradient></defs><circle cx="100" cy="100" r="96" fill="url(#pg)"/><circle cx="100" cy="100" r="78" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="2"/><circle cx="100" cy="100" r="58" fill="none" stroke="#000" stroke-opacity=".18" stroke-width="10"/><circle cx="100" cy="100" r="22" fill="#1a1e26"/><circle cx="100" cy="100" r="13" fill="#0b0d11"/></svg>
     ${ACTIVE ? `<div class="wk">IN PROGRESS · ${fmtDur(Date.now() - ACTIVE.start)}</div><h1>${esc(ACTIVE.name)}</h1><div class="meta">${ACTIVE.exercises.reduce((a, e) => a + e.sets.filter(s => s.done).length, 0)} sets logged — pick up where you left off.</div><div class="row"><a class="btn pri big" href="#train">${ic("train",20)} Resume workout</a></div>`
     : ns ? `<div class="wk">${esc(when.toUpperCase())} · WEEK ${nx.wk}</div><h1>${esc(ns.name)}</h1><div class="meta">About ${estMinutes(ns)} min · ${ns.items.filter(i => i.kind !== "warmup").length} exercises · ${esc(blockFor(p, nx.wk).name)}</div>
-      <div class="row"><button class="btn pri big" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}">${ic("train",20)} Start workout</button><a class="btn" href="#plan">Preview</a></div>`
+      <div class="row"><button class="btn pri big" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}">${ic("train",20)} Start workout</button><a class="btn" href="#plan">Preview</a>${nx.inDays === 0 ? '<button class="btn ghost" data-act="notToday">Not today?</button>' : ""}</div>
+      ${nx.moved ? `<div class="meta">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</div>` : ""}${S.dayOverrides?.[ymd()]?.type === "rest" && nx.inDays > 0 ? `<div class="meta">${S.dayOverrides[ymd()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."} <button class="btn sm ghost" data-act="undoToday">Undo</button></div>` : ""}`
     : `<div class="wk">${p ? "NO SESSION SCHEDULED" : "NO PROGRAM YET"}</div><h1>${p ? "Rest day" : "Ready when you are"}</h1><div class="meta">${p ? "Walk 8,000–10,000 steps, or start a blank workout." : "Import your program or log a blank workout."}</div><div class="row"><button class="btn pri big" data-act="startEmpty">${ic("plus",20)} Start blank workout</button></div>`}
   </section>
   <section class="card stack" aria-label="AI Coach and programs" style="margin-top:14px">
@@ -3755,6 +3776,13 @@ document.addEventListener("click", async e => {
     case "pauseEnd": { const wk = +$("#retWk").value; const mon = mondayOf(new Date()); mon.setDate(mon.getDate() - (wk - 1) * 7); S.startDate = ymd(mon); S.pause = null; await saveState(); toast(`Resumed at week ${wk}`); go("today"); break; }
     case "shareMake": { const o = {prog:$("#shProg").checked, logs:$("#shLogs").checked, from:$("#shFrom").value, to:$("#shTo").value, notes:$("#shNotes").checked, limits:$("#shLimits").checked}; download(`training-share-${ymd()}.html`, shareHtml(o), "text/html"); break; }
     case "copy": { const t = $("#" + b.dataset.from); try { await navigator.clipboard.writeText(t.value); toast("Copied"); } catch { t.select(); toast("Selected — copy it"); } break; }
+    case "notToday": sheet(`<h3>Not today?</h3><p class="small mute">Your program and completed workouts don’t change.</p><div class="list">
+      <button class="li" data-act="moveTomorrow"><span class="grow"><b>Move to tomorrow</b><span class="small mute">Do this session tomorrow instead</span></span></button>
+      <button class="li" data-act="restToday"><span class="grow"><b>Rest day today</b><span class="small mute">Skip it without it counting as missed</span></span></button>
+      <a class="li" href="#pause" style="color:inherit;text-decoration:none"><span class="grow"><b>Pause for travel or time off</b><span class="small mute">Nothing counts as missed while you’re away</span></span></a></div>`); break;
+    case "moveTomorrow": await changeToday("move"); break;
+    case "restToday": await changeToday("rest"); break;
+    case "undoToday": { const t = S.dayOverrides?.[ymd()]; if (t) { delete S.dayOverrides[ymd()]; const tm = new Date(); tm.setDate(tm.getDate() + 1); if (S.dayOverrides[ymd(tm)]?.from === ymd()) delete S.dayOverrides[ymd(tm)]; const key = ymd(mondayOf(new Date())); if (S.missedDismissed?.[key]) S.missedDismissed[key] = S.missedDismissed[key].filter(d => d !== t.dow); await saveState(); render(); } break; }
     case "reportProblem": openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
     case "reportRetry": await sendReport(b.dataset.id, true); render(); break;
     case "reportShare": shareReport(b.dataset.id); break;
