@@ -4795,6 +4795,7 @@ function renderFoodDraft(){
     if(draft.url)body+=`<img src="${esc(draft.url)}" alt="Selected meal photo preview" style="display:block;max-height:220px;max-width:100%;object-fit:contain;border-radius:10px">
       <p class="small mute">${draft.attempted?"Retrying sends the photo again to":"No photo has been sent. Continue to send this photo to"} ${providerLabel()} for an estimate.</p>`;
     if(draft.error)body+=`<p role="status">${esc(draft.error)}</p>`;
+    if(draft.source==="photo")body+='<p class="small mute">For a clearer estimate, include the whole plate in good light. You can retake it before sending.</p><button type="button" class="btn" data-act="retakeFoodPhoto">Retake meal photo</button>';
     if(draft.photo||draft.text)body+=`<button type="button" class="btn pri" data-act="estimateFoodDraft">${draft.photo?"Estimate this photo":"Retry estimate"}</button>`;
     if(draft.stage==="error")body+='<button type="button" class="btn" data-act="manualFood">Enter it manually</button>';
   }
@@ -4814,7 +4815,7 @@ function renderFoodDraft(){
 async function prepareFoodPhoto(file){
   if(foodDraft?.saving)return;
   clearFoodDraft();
-  const day=fuelDate, draft={day,today:fuelFollowsToday,stage:"preparing"};
+  const day=fuelDate, draft={day,today:fuelFollowsToday,stage:"preparing",source:"photo"};
   foodDraft=draft;renderFoodDraft();
   try{
     if(!file.size||file.size>25*1024*1024)throw Error("Choose a nonempty meal photo up to 25 MB.");
@@ -5036,7 +5037,7 @@ function liveCoach(previewOnly = false) {
     commandTurn:commandEnabled ? releaseGuidance.command : undefined,
     pendingCommand:commandEnabled ? releaseGuidance.pending : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
-      observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback} : undefined,
+      observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback,notice:releaseGuidance.notice} : undefined,
     onDeviceCheckIn:canDictate,native,
     onSelection:(style,voice) => { S.voiceStyle = style; S.voiceEngine = voice; void saveState(); },
   });
@@ -6561,6 +6562,7 @@ document.addEventListener("click", async e => {
       if (!f.cal && macroCalories(f)) { f.cal = macroCalories(f); f.calFromMacros = true; }
       if (f.cal > 5000 && !confirm(`Save ${f.cal.toLocaleString()} calories for one entry?`)) break;
       (FOOD[fuelDate] = FOOD[fuelDate] || []).push(f); await saveFood(fuelDate); closeSheet(); render(); toast(f.calFromMacros ? `Saved — ${f.cal} calories worked out from the macros` : "Saved"); break; }
+    case "retakeFoodPhoto": if(currentFoodDraft(foodDraft)&&!foodDraft.saving)$("#mealPhotoCamera")?.click(); break;
     case "estimateFoodDraft": void estimateFoodDraft(foodDraft); break;
     case "addPending": void saveFoodDraft(); break;
     case "clearPending": if(!foodDraft?.saving){clearFoodDraft();renderFoodDraft();} break;

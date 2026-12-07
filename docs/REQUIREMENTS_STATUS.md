@@ -123,6 +123,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | ['RW-09.03', 'done'] | yes | yes | — | n/a | yes | [74] |
 | ['RW-06.02', 'done'] | yes | yes | — | n/a | yes | [75] |
 | ['RW-08.03', 'done (panel filler is silent)'] | yes | yes | — | n/a | yes | [75] |
+| ['RW-05.02', 'done'] | yes | yes | — | n/a | yes | [76] |
+| ['RW-05.03', 'done'] | yes | yes | — | n/a | yes | [76] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

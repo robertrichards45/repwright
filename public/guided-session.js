@@ -82,6 +82,10 @@ window.RWGuidedSession = (() => {
         else if (scope.restCueDue && state().restEnd <= Date.now()) void nextCue(true);
         scope.restCueDue = false;
       };
+      release.notice = () => {
+        const notice = scope.restNotice;
+        return ownsPanel() && !scope.quiet && notice && !state().restEnd && notice.key === targetKey(currentSet()) ? notice.text : "";
+      };
       release.pending = () => ownsPanel() && scope.pending?.expiry > Date.now()
         ? scope.pending.description : "";
       const feedback = () => ownsPanel() && !scope.quiet && !document.hidden && validPromptTarget(scope.deferredPrompt)
@@ -384,7 +388,12 @@ window.RWGuidedSession = (() => {
     function nextCue(rest = false) {
       if (!enabled() || session.quiet) return;
       if (session.conversation) {
-        if (rest) session.restCueDue = true;
+        if (rest) {
+          session.restCueDue = true;
+          // RW-05.03: the next-set cue shows in the open Coach panel instead of waiting for it to close.
+          const n = currentSet();
+          if (n) session.restNotice = {key:targetKey(n), text:"Rest is over. " + describe(n)};
+        }
         session.conversation.refreshFeedback?.();
         return;
       }

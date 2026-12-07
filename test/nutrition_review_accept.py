@@ -1,5 +1,5 @@
 """Actual app: optional nutrition review, explicit completeness, read-only results, age gate."""
-import asyncio,os,re
+import asyncio,base64,os,re
 from pathlib import Path
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
@@ -109,6 +109,29 @@ async def main():
         await expect(code).to_have_value("9876543210128")
         await expect(dialog.get_by_text("Barcode found. Tap Look up product.",exact=True)).to_be_visible()
         assert looked_up==[]
+        # Mock a phone frame: the existing barcode occupies a small part of the
+        # image. Keep the label pixels sharp when the same frame is sideways.
+        fixture=Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png"
+        image64=base64.b64encode(fixture.read_bytes()).decode()
+        async def phone_frame(rotated=False):
+            url=await page.evaluate("""async ({original,rotated})=>{
+              const img=new Image();img.src='data:image/png;base64,'+original;await img.decode();
+              const frame=document.createElement('canvas');
+              frame.width=rotated?2500:3200;frame.height=rotated?3200:2500;
+              const ctx=frame.getContext('2d');ctx.fillStyle='#e0dedc';
+              ctx.fillRect(0,0,frame.width,frame.height);
+              if(rotated){ctx.translate(frame.width,0);ctx.rotate(Math.PI/2);}
+              ctx.imageSmoothingEnabled=false;
+              ctx.drawImage(img,1475,1195,250,110);
+              return frame.toDataURL('image/png');
+            }""",{"original":image64,"rotated":rotated})
+            return {"name":"phone-frame.png","mimeType":"image/png","buffer":base64.b64decode(url.split(",")[1])}
+        for target,rotated in [(photo,False),(dialog.locator("#rwBarcodeCamera"),True)]:
+            await code.fill("")
+            await target.set_input_files(await phone_frame(rotated))
+            await expect(code).to_have_value("9876543210128")
+            await expect(dialog.get_by_text("Barcode found. Tap Look up product.",exact=True)).to_be_visible()
+        assert looked_up==[] and estimated==[]
         await code.fill("12345678")
         await lookup.click()
         await asyncio.wait_for(old_ready.wait(),timeout=5)
@@ -138,7 +161,17 @@ async def main():
         selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
         await page.locator("#mealPhoto").set_input_files(selected)
         draft=page.get_by_role("region",name="Food estimate")
-        await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
+        preview=draft.get_by_role("img",name="Selected meal photo preview")
+        await expect(preview).to_be_visible()
+        original=await preview.get_attribute("src")
+        async with page.expect_file_chooser():
+            await draft.get_by_role("button",name="Retake meal photo").click()
+        # Closing the OS picker without a replacement preserves the preview and sends nothing.
+        await expect(preview).to_have_attribute("src",original)
+        assert estimated==[]
+        await page.locator("#mealPhotoCamera").set_input_files(await phone_frame())
+        await expect(preview).not_to_have_attribute("src",original)
+        assert estimated==[]
         await draft.get_by_role("button",name="Estimate this photo").click()
         consent=page.get_by_role("dialog",name="Use AI for meal photo estimates?")
         await expect(consent).to_be_visible()
