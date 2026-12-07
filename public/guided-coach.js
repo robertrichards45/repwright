@@ -94,8 +94,11 @@
     const scope=workoutChangeScope(text);
     if(scope&&scope!=="current"&&/\b(?:change|replace|swap|switch|shorten|modify|adjust|remove|add|skip|schedule|move|make|use)\b/.test(text)&&
       !/^(?:what|when|why|where|how)\b/.test(text))return {type:"workout_scope_review",scope};
+    // RW-06.02: natural answers to "Confirm or cancel". With nothing pending, confirm just says so (no AI call).
     if (/^(?:confirm|confirm set|confirm weight|confirm change|save that weight|yes save it)$/.test(text)) return {type:"confirm"};
+    if (/^(?:yes|yeah|yep|yup|sure|do it|go ahead|save it|correct|that's right|yes please)$/.test(text)) return {type:"confirm", casual:true};
     if (/^(?:cancel|keep the current weight|never mind)$/.test(text)) return {type:"cancel"};
+    if (/^(?:nevermind|no|nope|nah|don't|do not|no thanks|leave it)$/.test(text)) return {type:"cancel", casual:true};
     if (/^(?:what(?:'s| is) my workout|what am i doing|where am i in my workout)$/.test(text)) return {type:"get_current_workout"};
     if (/^(?:what did i (?:lift|do) last time|show (?:my )?exercise history|last time)$/.test(text)) return {type:"get_exercise_history"};
     if (/^(?:skip (?:this|the) exercise|skip this one)$/.test(text)) return {type:"skip_exercise"};

@@ -20,6 +20,10 @@ const cases = {
   "be quiet": {type:"pause_coach"},
   "mute": {type:"mute_coach_mic"},
   "stop listening": {type:"mute_coach_mic"},
+  "yes": {type:"confirm"}, "yeah": {type:"confirm"}, "go ahead": {type:"confirm"},
+  "no": {type:"cancel"}, "nope": {type:"cancel"}, "leave it": {type:"cancel"},
+  "hey coach, did 8 at 135": {type:"set", reps:8, load:135},
+  "ok coach undo that": {type:"undo_last_set"},
 };
 
 test("everyday phrasings map to the same commands", () => {

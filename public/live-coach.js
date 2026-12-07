@@ -247,7 +247,7 @@ window.RWLiveCoach = (() => {
         if (current.feedbackKey || local) {
           status.textContent = local?.text || "Check for a new feedback prompt.";
           locallyMuted ||= !!local?.muted;
-          if (spoken && !local?.muted) await speak(status.textContent,selection(),!!current.feedbackKey || deviceRoutineReadback);
+          if (spoken && !local?.muted && !local?.quiet) await speak(status.textContent,selection(),!!current.feedbackKey || deviceRoutineReadback);
           return;
         }
         if (!speechTurn) {

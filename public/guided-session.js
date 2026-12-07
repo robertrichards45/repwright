@@ -120,7 +120,11 @@ window.RWGuidedSession = (() => {
         }
       };
       release.command = async (text, signal) => {
-        if (RWGuided.parse(text).type === "question") return null;
+        const parsed = RWGuided.parse(text);
+        // A bare "yes"/"no" with nothing pending is a reply to the coach: the conversation keeps it.
+        if (parsed.type === "question" || (parsed.casual && !scope.pending)) return null;
+        // RW-08.03: filler or a bare wake word: shown, never spoken (spoken replies can use paid voice).
+        if (parsed.type === "ignore") return {text:"I didn’t catch a question. Go ahead when you’re ready.", quiet:true};
         if (session !== scope || scope.conversation !== token || signal.aborted) return {text:"The workout changed."};
         if (scope.localTurn || scope.applying) return {text:"Coach is finishing your last command."};
         const turn = scope.localTurn = {signal,text:""};
@@ -653,8 +657,10 @@ window.RWGuidedSession = (() => {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       const {ACTIVE,S} = state();
       const reply = message => say(message,true);
-      const command = RWGuided.parse(text);
+      let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      // A bare "yes"/"no" answers a pending change; otherwise it is a reply to the coach's own question.
+      if (command.casual && !session.pending) command = {type:"question", text:text.trim()};
       if(command.type==="workout_scope_review")return reply(RWGuided.workoutScopeNotice(command.scope));
       // "I don't have that machine" goes straight to the existing ranked substitution (RW-P49.01/02).
       if (command.type === "equipment_missing") command.type = "suggest_exercise_substitution";

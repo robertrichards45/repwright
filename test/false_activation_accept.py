@@ -44,10 +44,13 @@ async def main():
             await page.wait_for_timeout(wait)
         active = lambda: page.evaluate("async () => JSON.stringify((await RWDB.get('kv','active')).exercises)")
 
-        before_text, before_active = await panel.inner_text(), await active()
+        voice_calls = lambda: page.evaluate("() => performance.getEntriesByType('resource').filter(e => /\\/api\\/(voice|guided-voice)/.test(e.name)).length")
+        before_text, before_active, before_voice = await panel.inner_text(), await active(), await voice_calls()
         for noise in ["um", "hey coach", "Hey coach.", "hmm", "coach"]:
             await say(noise)
         assert ai == [], f"false activation reached the AI: {ai}"
+        assert "didn’t catch a question" in await panel.inner_text()
+        assert await voice_calls() == before_voice, "filler triggered a cloud voice request"
         assert await active() == before_active, "false activation changed the workout"
         for phrase in ["Training questions", "Confirm or cancel"]:
             assert (await panel.inner_text()).count(phrase) == before_text.count(phrase), f"false activation produced a reply: {phrase}"
@@ -55,13 +58,16 @@ async def main():
         # Control: a real question does reach the AI, so the empty list above means something.
         await say("how long should I rest between bench sets", 900)
         assert len(ai) == 1, ai
+        # A bare "no" with nothing waiting for confirmation is a reply to the coach, so it reaches the AI.
+        await say("no", 900)
+        assert len(ai) == 2, ai
 
         # "did 8 at 135" proposes the set; nothing is saved until confirmed; the acknowledgment follows the save.
         await say("did 8 at 135")
         assert "Confirm or cancel" in await panel.inner_text()
         s0 = lambda: page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0]")
         assert not (await s0()).get("done"), "set saved before confirmation"
-        await say("confirm", 600)
+        await say("yeah", 600)   # natural follow-up, no button (RW-06.02)
         z = await s0()
         assert z.get("done") and z.get("w") == "135" and z.get("r") == "8", z
         # "undo that" asks first, then removes the logged set.
@@ -85,7 +91,7 @@ async def main():
         guided = lambda: page.evaluate("() => document.querySelector('#guidedStatus')?.textContent || ''")
         assert "didn’t hear anything" in await guided(), await guided()
         await heard("um")
-        assert len(ai) == 1 and await active() == after_undo
+        assert len(ai) == 2 and await active() == after_undo
 
         # Spoken "stop listening" mutes the mic, and a later wake opens nothing.
         await heard("stop listening")
@@ -93,9 +99,9 @@ async def main():
         n = await page.evaluate("() => window.__listen.filter(m => m.type === 'guidedListen').length")
         await page.evaluate("() => window.dispatchEvent(new Event('rw-guided-wake'))"); await page.wait_for_timeout(200)
         assert await page.evaluate("() => window.__listen.filter(m => m.type === 'guidedListen').length") == n, "wake reopened a muted mic"
-        assert len(ai) == 1, f"commands made AI calls: {len(ai)}"
+        assert len(ai) == 2, f"commands made AI calls: {len(ai)}"
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: 'um', 'hey coach', 'hmm' and 'coach' send no AI request and change nothing; a real question does reach the AI; 'did 8 at 135' proposes and saves only after confirm; 'undo that' removes it; 'be quiet' pauses coaching; silence says it heard nothing and sends nothing; spoken 'stop listening' mutes and a later wake opens no mic; no command made an AI call")
+    print("PASS Chromium: 'um', 'hey coach', 'hmm' and 'coach' send no AI request and change nothing; a real question and a bare 'no' with nothing pending reach the AI; 'yeah' confirms a pending set; 'did 8 at 135' proposes and saves only after confirm; 'undo that' removes it; 'be quiet' pauses coaching; silence says it heard nothing and sends nothing; spoken 'stop listening' mutes and a later wake opens no mic; no command made an AI call")
 
 asyncio.run(main())
