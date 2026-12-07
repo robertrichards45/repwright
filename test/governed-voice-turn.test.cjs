@@ -128,3 +128,15 @@ test('only the benchmark lane can send a validated audio item, and neither confi
   const snapshot=await h.store.snapshot({from:defaultTime,through:defaultTime});
   assert.ok(!JSON.stringify(snapshot).includes(fixtureAudio.toString('base64').slice(0,100)));
 });
+
+test('a trusted absolute account expiry closes the generation gate before its normal deadline',fixtures,async t=>{
+  const h=setup(t);
+  assert.equal((await h.run({...request,trustedEndsBy:defaultTime+50})).reason,'account-required');
+  assert.equal(h.sockets.length,0);
+  const work=h.run({...request,trustedEndsBy:defaultTime+3000});
+  await tick();
+  h.time=defaultTime+3100;
+  h.sockets[0].ready();
+  assert.equal((await work).reason,'timeout');
+  assert.equal(h.sockets[0].sent.length,1);
+});

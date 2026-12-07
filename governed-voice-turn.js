@@ -52,7 +52,7 @@ function createGovernedVoiceTurn({
     typeof store?.transact!=='function'||!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>30000)
     throw Error('A verified server-owned voice setup is required.');
   const holdMicros=turnHold(model);
-  async function run({verifiedActor,trustedOperationId,text,fixtureAudio,context='',style,voice,intensity,adult=false,signal}={}){
+  async function run({verifiedActor,trustedOperationId,trustedEndsBy,text,fixtureAudio,context='',style,voice,intensity,adult=false,signal}={}){
     if(!account(verifiedActor))return {ok:false,reason:'account-required'};
     const request=boundedText(text,1600);
     const trustedContext=context===''?'':boundedText(context,6000);
@@ -63,7 +63,9 @@ function createGovernedVoiceTurn({
     const nowAt=now();
     const operation=trustedOperationId??operationId();
     if(!account(operation))return {ok:false,reason:'invalid-input'};
-    const expiry=nowAt+timeoutMs;
+    if(trustedEndsBy!==undefined&&(!Number.isSafeInteger(trustedEndsBy)||trustedEndsBy-nowAt<100))
+      return {ok:false,reason:'account-required'};
+    const expiry=trustedEndsBy===undefined?nowAt+timeoutMs:Math.min(nowAt+timeoutMs,trustedEndsBy);
     let accepted;
     try{accepted=await reserveVoice(store,{actor:verifiedActor,operation,now:nowAt,endsBy:expiry,holdMicros,policy});}
     catch{return {ok:false,reason:'budget-unavailable'};}
