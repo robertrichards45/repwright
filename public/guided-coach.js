@@ -105,7 +105,9 @@
       const phase = phaseName.startsWith("warm") ? "warmup" : "cooldown";
       const mode = {"how do i":"guide","guide me through":"guide","status of":"status",log:"performed",skip:"skipped"}[verb] || verb;
       if (mode === "start" || mode === "performed") {
-        const minutes = value ? readNumber(value) : mode === "start" ? 5 : null;
+        // No stated duration: the workout dispatcher resolves the locally saved target.
+        if(mode === "start" && !value)return {type:"workout_phase",phase,mode};
+        const minutes = value ? readNumber(value) : null;
         if (mode === "start" ? !Number.isInteger(minutes) || minutes < 1 || minutes > 15 : !(minutes > 0 && minutes <= 60) || Math.round(minutes*100)/100 !== minutes)
           return {type:"workout_phase_invalid",phase,mode};
         return {type:"workout_phase",phase,mode,minutes};

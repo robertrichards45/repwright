@@ -2066,7 +2066,12 @@ async function dispatchGuidedAction(action) {
   if((action.type==="preview_workout_phase"||action.type==="workout_phase")&&window.RWWorkoutPhases){
     const mode=action.mode, changes=["performed","skipped"].includes(mode)?mode:"timer";
     if(action.type==="preview_workout_phase"){
-      try{prepareWorkoutPhase(workout,action.phase,changes,mode,action.minutes);return {ok:true};}
+      try{
+        const minutes=mode==="start"&&action.minutes==null
+          ? RWWorkoutPhases.scheduledTargets(workout)?.[action.phase]??5 : action.minutes;
+        prepareWorkoutPhase(workout,action.phase,changes,mode,minutes);
+        return {ok:true,minutes};
+      }
       catch(error){return {ok:false,message:error.message};}
     }
     if(typeof action.target!=="string")return {ok:false,reason:"changed"};
