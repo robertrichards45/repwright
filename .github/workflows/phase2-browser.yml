@@ -40,6 +40,7 @@ jobs:
           for i in {1..40}; do curl -fsS http://127.0.0.1:3187/api/health && break; sleep 1; done
           python test/body_measurements_accept.py
           python test/body_reminder_accept.py
+          python test/workout_reminders_accept.py
           python test/quick_body_entry_accept.py
           python test/guided_measurements_accept.py
           python test/nutrition_review_accept.py
