@@ -457,7 +457,7 @@ const routeArg = () => decodeURIComponent((location.hash || "").split("/").slice
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); }
 let lastRoute = null;
 function render() {
-  const r = route(); const tabMap = {body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
+  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
@@ -570,9 +570,13 @@ VIEWS.import = () => {
 
 /* ================= PLAN (view + edit + revisions) ================= */
 let planWeek = null;
+VIEWS.fitnesstests = () => '<div id="fitnessTestHost"></div>';
+VIEWS.fitnesstests.after = () => {
+  const host=$("#fitnessTestHost");if(host&&window.RWFitnessTests)RWFitnessTests.mount(host,{load:()=>RWDB.get("kv","fitnessTests"),commit:(expected,next)=>RWDB.compareAndPutFitnessTests(expected,next),today:ymd,makeId:uid,download});
+};
 VIEWS.plan = () => {
   const p = prog();
-  const savedPlans = `<div class="card stack"><div class="row between"><h3>Saved plans</h3><a class="btn sm" href="#build">Build a program</a></div>
+  const savedPlans = `<div class="card stack"><div class="row between"><h3>Saved plans</h3><a class="btn sm" href="#build">Build a program</a></div><a class="btn sm" href="#fitnesstests">Fitness test preparation</a>
     ${Object.values(PROGS).length ? `<div class="list">${Object.values(PROGS).map(saved => `<div class="li row between">
       <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span></span>
       <button class="btn sm ghost" data-act="sharePlan" data-id="${esc(saved.id)}" aria-label="Share ${esc(saved.name)}">Share</button>
@@ -2927,7 +2931,7 @@ async function coachMemoryAction(act, b) {
     view.querySelector("#memResetGo").onclick = async () => { S.coachMemory = []; S.guidedLoads = {}; S.voiceRepPreferences = {}; await saveState(); closeSheet(); render(); toast("Coach memory cleared"); };
   }
 }
-VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["profile","Fitness profile"],["plan","Program & routines"],["build","Build a program"],["review","Program review"],["photos","Private progress photos"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fuel","Nutrition"],["coach","Coach chat"],["coachmemory","What Coach knows about me"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["help","Help, status & report a problem"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
+VIEWS.more = () => `<div class="stack"><h1>More</h1><div class="card list">${[["profile","Fitness profile"],["plan","Program & routines"],["build","Build a program"],["review","Program review"],["photos","Private progress photos"],["camera","Camera coach (squat, side view)"],["tools","Plates, warm-ups & 1RM"],["fitnesstests","Fitness test preparation"],["fuel","Nutrition"],["coach","Coach chat"],["coachmemory","What Coach knows about me"],["body","Body measurements"],["pause","Pause for travel or time off"],["share","Share with a trainer"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["settings","Settings"],["help","Help, status & report a problem"],["about","What's in this release"]].map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${l}</b></span>›</a>`).join("")}</div>
   <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
