@@ -87,7 +87,7 @@ export function mountCoach(root, ctx) {
     try {
       stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:opt.facing, width:{ideal:720}, height:{ideal:1280}}, audio:false});
     } catch (e) {
-      root.innerHTML = `<h1>Camera coach</h1><div class="card stack"><b>${e && e.name === "NotAllowedError" ? "Camera access wasn't allowed." : "The camera couldn't start."}</b><p class="small" style="margin:0">That's fine — your workout log works without it. To use the coach later on iPhone: Settings → Safari (or the Repwright home-screen app) → Camera → Allow.</p><div class="row"><a class="btn pri" href="#train">Back to my workout</a><button class="btn" id="retry">Try again</button></div></div>`;
+      root.innerHTML = `<h1>Camera coach</h1><div class="card stack"><b>${e && e.name === "NotAllowedError" ? "Camera access wasn't allowed." : "The camera couldn't start."}</b><p class="small" style="margin:0">That's fine — your workout log works without it. To use the coach later on iPhone: Settings → Safari (or the BeyondRep home-screen app) → Camera → Allow.</p><div class="row"><a class="btn pri" href="#train">Back to my workout</a><button class="btn" id="retry">Try again</button></div></div>`;
       root.querySelector("#retry").onclick = intro; return;
     }
     const vid = root.querySelector("#vid"); vid.srcObject = stream; await vid.play().catch(() => {});

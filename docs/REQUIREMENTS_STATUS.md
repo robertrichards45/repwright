@@ -40,6 +40,7 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-P49.02 (ranked, explained substitutions) | yes | yes | — | n/a | yes | [41] |
 | RW-P54.06 (set types round-trip: share, reload, backup/restore) | yes | yes | — | n/a | yes | [42] |
 | RW-P50.04 (one coach identity across guided, live, cached, fallback, post-workout) | yes | yes | — | n/a | yes | [43] |
+| RW-P55.06 (instructions, accessibility, rights, offline, camera denial/model failure) | yes | yes | — | n/a | yes | [44] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

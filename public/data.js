@@ -197,7 +197,7 @@ RW.EX_RAW = [
 ["Reverse pec deck","rear delts","","mc","reardelt",0,""],
 ["Cable rear-delt fly","rear delts","","cb","reardelt",0,""],
 ["Band pull-apart","rear delts","","bd","reardelt",0,""],
-["Band seated row","back","biceps","bd","hrow",0,""],
+["Band seated row","back","biceps","bd","hpull",0,""],
 ["Band chest press","chest","triceps","bd","hpush",0,"H"],
 ["Band hip hinge","glutes","hamstrings","bd","hinge",1,""],
 ["Band squat","quads","glutes","bd","squat",1,"K"],

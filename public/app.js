@@ -382,8 +382,10 @@ function toast(t, undoFn) {
   if (undoFn) d.querySelector("button").onclick = () => { d.remove(); undoFn(); };
   document.body.appendChild(d); toastT = setTimeout(() => d.remove(), undoFn ? 5000 : 2600);
 }
-function sheet(html) { closeSheet(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; bg.addEventListener("click", e => { if (e.target === bg) closeSheet(); }); document.body.appendChild(bg); const f = bg.querySelector("button,input,select,textarea"); if (f && f.tagName !== "BUTTON") f.focus(); return bg; }
+function sheet(html) { closeSheet(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; bg.addEventListener("click", e => { if (e.target === bg) closeSheet(); }); document.body.appendChild(bg); const title = bg.querySelector(".sheet h1,.sheet h2,.sheet h3"); if (title) { title.id ||= "sheetTitle"; bg.firstElementChild.setAttribute("aria-labelledby", title.id); } const f = bg.querySelector("button,input,select,textarea"); if (f && f.tagName !== "BUTTON") f.focus(); return bg; }
 function closeSheet() { const s = $("#sheet"); if (s) s.remove(); }
+// RW-P55.06: keyboard users can dismiss a sheet the same way a tap outside it does.
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#sheet")) closeSheet(); });
 function riskFor(x, prof = trainingProfile()) {
   const L = prof.limits || []; let r = "ok";
   const bump = v => { if (v === "bad" || (v === "warn" && r === "ok")) r = v; };

@@ -38,3 +38,11 @@ test("reference library: every entry lands in a muscle filter group and has inst
     assert.ok(Array.isArray(instructions) && instructions.length, `${n}: no instructions`);
   }
 });
+
+test("RW-P55.06: every core exercise has a known movement pattern and written cues", () => {
+  const patterns = new Set([...app.match(/const PATTERNS = \{([^}]*)\}/)[1].matchAll(/(\w+):"/g)].map(m => m[1]));
+  for (const [n, , , , p] of RW.EX_RAW) {
+    assert.ok(patterns.has(p), `${n}: unknown pattern ${p}`);
+    assert.ok((RW.CUE_OVERRIDE?.[n] || RW.CUES[p] || []).length > 0, `${n}: no cues for pattern ${p}`);
+  }
+});
