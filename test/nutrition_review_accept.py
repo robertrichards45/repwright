@@ -10,9 +10,25 @@ async def main():
         old_ready=asyncio.Event()
         release_old=asyncio.Event()
         looked_up=[]
+        estimated=[]
+        later_estimate_started=asyncio.Event()
+        later_estimate_release=asyncio.Event()
         async def route(r):
             if not r.request.url.startswith(BASE+"/"):
                 return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            if r.request.url.endswith("/api/ai"):
+                estimated.append(r.request.post_data_json)
+                late=len(estimated)==2
+                if late:
+                    later_estimate_started.set()
+                    await later_estimate_release.wait()
+                try:
+                    return await r.fulfill(json={"json":{"items":[{"name":"Fixture sandwich","portion":"about a half","cal":None,"protein":None,"carbs":20,"fat":4}],
+                        "notes":"Estimate for visible contents.","ambiguous":"The filling was not visible."}})
+                except Exception:
+                    if not late: raise
             if "/api/barcode/" not in r.request.url:
                 return await r.continue_()
             code=r.request.url.rsplit("/",1)[-1]
@@ -119,7 +135,77 @@ async def main():
         logged=await page.evaluate("d=>RWDB.get('meals',d)",target_day)
         assert [(x["name"],x["cal"]) for x in logged]==[("Already logged",45),("Verified label fixture (50 g)",100)]
         assert looked_up==["12345678","98765432","98765431"]
+        selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
+        await page.locator("#mealPhoto").set_input_files(selected)
+        draft=page.get_by_role("region",name="Food estimate")
+        await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
+        await draft.get_by_role("button",name="Estimate this photo").click()
+        consent=page.get_by_role("dialog",name="Use AI for meal photo estimates?")
+        await expect(consent).to_be_visible()
+        assert estimated==[]
+        await consent.get_by_role("button",name="Not now").click()
+        await expect(draft.get_by_text("AI not allowed.",exact=True)).to_be_visible()
+        assert estimated==[]
+        await draft.get_by_role("button",name="Discard estimate").click()
+        await page.evaluate("""async()=>{
+          const st=await RWDB.get('kv','state');
+          st.profile.age=30;st.settings.aiConsent=true;st.settings.aiConsentProvider='openai';
+          await RWDB.put('kv','state',st);
+        }""")
+        await page.reload()
+        await expect(page.get_by_text("If you continue, the photo goes to OpenAI",exact=False)).to_be_visible()
+        await expect(page.get_by_role("button",name="Take meal photo")).to_be_visible()
+        await expect(page.locator("#mealPhotoCamera")).to_have_attribute("capture","environment")
+        selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
+        async with page.expect_file_chooser() as choose:
+            await page.get_by_role("button",name="Choose meal photo").click()
+        await (await choose.value).set_files(selected)
+        draft=page.get_by_role("region",name="Food estimate")
+        await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
+        assert estimated==[]
+        await draft.get_by_role("button",name="Discard estimate").click()
+        await expect(draft).to_have_count(0)
+        assert estimated==[]
+        await page.locator("#mealPhotoCamera").set_input_files(selected)
+        await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
+        await draft.get_by_role("button",name="Estimate this photo").click()
+        await expect(draft.get_by_text("The filling was not visible.",exact=True)).to_be_visible()
+        assert len(estimated)==1 and len(estimated[0]["images"])==1 and estimated[0]["task"]=="json"
+        assert (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==logged
+        calories=draft.get_by_label("Calories")
+        await expect(calories).to_have_value("")
+        await expect(draft.get_by_label("Protein (g)")).to_have_value("")
+        await draft.get_by_role("button",name="Save 1 item").click()
+        await expect(draft.get_by_text("Confirm a calorie value",exact=False)).to_be_visible()
+        await draft.get_by_label("Food & portion").fill("Edited sandwich (half)")
+        await calories.fill("215")
+        await page.evaluate("()=>window.dispatchEvent(new Event('offline'))")
+        await expect(draft.get_by_label("Food & portion")).to_have_value("Edited sandwich (half)")
+        await expect(calories).to_have_value("215")
+        await draft.get_by_role("button",name="Save 1 item").click()
+        await expect(draft).to_have_count(0)
+        saved=await page.evaluate("d=>RWDB.get('meals',d)",target_day)
+        assert saved[:-1]==logged and saved[-1]["name"]=="Edited sandwich (half)" and saved[-1]["cal"]==215
+        assert "protein" not in saved[-1] and len(estimated)==1
+        assert estimated[0]["images"][0].startswith("/9j/")
+        async with page.expect_response(lambda response: response.url.endswith("/api/health")):
+            await page.evaluate("()=>window.dispatchEvent(new Event('online'))")
+        await page.locator("#mealPhotoCamera").set_input_files(selected)
+        await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
+        await draft.get_by_role("button",name="Estimate this photo").click()
+        await asyncio.wait_for(later_estimate_started.wait(),timeout=5)
+        await page.get_by_role("button",name="Previous day").click()
+        await expect(draft).to_have_count(0)
+        later_estimate_release.set()
+        await expect(draft.get_by_text("Fixture sandwich",exact=False)).to_have_count(0)
+        assert len(estimated)==2 and (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==saved
+        await page.locator("#mealText").fill("Chicken sandwich")
+        await page.get_by_role("button",name="Estimate",exact=True).click()
+        await expect(draft.get_by_text("The filling was not visible.",exact=True)).to_be_visible()
+        assert len(estimated)==3 and "images" not in estimated[2]
+        await draft.get_by_role("button",name="Discard estimate").click()
+        assert (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==saved
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry, stale/offline lookup protection, explicit same-day save")
+    print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty and stale-day protection")
 asyncio.run(main())

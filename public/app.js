@@ -480,6 +480,7 @@ Object.assign(ICON, {
   you:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   timer:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>',
   swap:'<path d="M7 7h13l-3-3M17 17H4l3 3"/>',
+  image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m3 17 5-4 4 3 4-5 5 6"/>',
   heart:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>'
 });
 /* Workout-category photos (owner-supplied). Chosen from the workout's exercise data, never from the title alone. */
@@ -4537,7 +4538,7 @@ function icsText(ev) { const st = d => `${d.getFullYear()}${pad(d.getMonth() + 1
 function importFoodCsv(t) { const rows = parseCSV(t); const hd = rows.shift().map(h => h.toLowerCase()); const col = (...ks) => hd.findIndex(h => ks.some(k => h.includes(k))); const cD = col("date"), cN = col("name","food","description"), cC = col("calories","energy","kcal"), cP = col("protein"), cCa = col("carb"), cF = col("fat"); if (cD < 0 || cC < 0) throw new Error("Need Date and Calories columns."); let n = 0; const touched = new Set(); for (const r of rows) { const d = new Date(r[cD]); if (isNaN(d)) continue; const k = ymd(d); const item = {id:uid(), name:r[cN] || "Imported", cal:+r[cC] || 0, protein:+r[cP] || 0, carbs:+r[cCa] || 0, fat:+r[cF] || 0, src:"import"}; FOOD[k] = FOOD[k] || []; if (FOOD[k].some(f => f.name === item.name && f.cal === item.cal && f.src === "import")) continue; FOOD[k].push(item); touched.add(k); n++; } touched.forEach(saveFood); return n; }
 
 /* ---- Nutrition (beta) ---- */
-let fuelDate = ymd(), fuelFollowsToday = true, pendingFood = null;
+let fuelDate = ymd(), fuelFollowsToday = true, foodDraft = null;
 // RW-P57.01: food amounts typed as "1,200", "200 kcal" or "-5" become 1200, 200 and 0; never NaN.
 const foodNum = v => { const n = parseFloat(String(v ?? "").replace(/,/g, "").replace(/[^0-9.\-]/g, "")); return Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : 0; };
 const cleanFood = f => ({...f, name:String(f.name || "").trim().slice(0, 120) || "Food", cal:foodNum(f.cal), protein:foodNum(f.protein), carbs:foodNum(f.carbs), fat:foodNum(f.fat)});
@@ -4552,30 +4553,152 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   return `<div class="stack"><div class="row between"><h1>Nutrition <span class="tag">Beta</span></h1><div class="row"><button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button><span class="num" style="font-size:20px">${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</span><button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button></div></div>
   <div class="fp-card fp-macros" style="margin-top:0">${[["Calories",tot.cal,t.cal,""],["Protein",tot.protein,t.protein," g"]].map(([label,logged,target,unit]) => { const pc = target ? Math.min(100, Math.round(logged / target * 1000) / 10) : 0; return `<div class="fp-macro">${target ? `<div class="fp-ring sm" role="img" aria-label="${esc(label)}: ${Math.round(logged)} of ${target}${unit}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pc} 100${pc ? "" : ";opacity:0"}"/></svg><b>${Math.round(pc)}%</b></div>` : ""}<div class="kpi"><span class="v">${Math.round(logged)}${unit}</span><span class="l">${label}${target ? ` · goal ${target}${unit}` : " · no goal set"}</span></div></div>`; }).join("")}<p class="small mute" style="grid-column:1/-1;margin:0">${Math.round(tot.carbs)} g carbs · ${Math.round(tot.fat)} g fat${items.length ? ` · ${items.length} item${items.length === 1 ? "" : "s"}` : ""}</p></div>
   <div class="card stack"><b>Add food</b><div class="row" style="flex-wrap:nowrap"><input type="text" id="mealText" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
-  <div class="fp-tools"><label class="fp-tool" style="cursor:pointer">${ic("camera",20)}<b>Meal photo</b><input type="file" accept="image/*" id="mealPhoto" hidden></label><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button class="fp-tool" data-premium="savedMeals">${ic("star",20)}<b>Saved meals</b></button></div>
+  <div class="fp-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" capture="environment" id="mealPhotoCamera" hidden><input type="file" accept="image/*" id="mealPhoto" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button class="fp-tool" data-premium="savedMeals">${ic("star",20)}<b>Saved meals</b></button></div>
   <div class="fp-row" style="margin-top:0"><button class="fp-btn pri sm" data-premium="mealPlanner">Meal planner</button><a class="fp-btn sm" href="#profile">Fitness profile</a></div>
-  <p class="small mute" style="margin:0">Photo and description estimates use AI with your consent. The photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
+  <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
   <div id="foodAI"></div>
   <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${Math.round(f.protein || 0)}P · ${Math.round(f.carbs || 0)}C · ${Math.round(f.fat || 0)}F · ${esc(f.src || "")}</span></span><span class="num" style="font-size:20px">${Math.round(f.cal || 0)}</span><button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
 VIEWS.fuel.after = () => {
-  const f = $("#mealPhoto");
-  if (f) f.onchange = e => { const file = e.target.files[0]; e.target.value = ""; if (file) mealAI({photo:file}); };
-  if (!S.settings.nutritionOn) return;
+  if (!S.settings.nutritionOn) { clearFoodDraft();return; }
+  for(const [button,input] of [["#takeMealPhoto","#mealPhotoCamera"],["#chooseMealPhoto","#mealPhoto"]]){
+    const file=$(input);
+    $(button).onclick=()=>file.click();
+    file.onchange=()=>{
+      const photo=file.files?.[0];
+      file.value="";
+      if(photo)void prepareFoodPhoto(photo);
+    };
+  }
+  renderFoodDraft();
   const view = $("#view .stack"); if (!view) return;
   const host = document.createElement("div"); view.appendChild(host);
   RWNutritionReview.mount(host,{today:ymd(),age:S.profile.age,food:FOOD,body:S.settings.bodyOn?S.body:[],settings:S.settings,targets:targets(),workoutDates:SESS.filter(s=>!s.completionOnly&&Number.isFinite(s.start)).map(s=>ymd(new Date(s.start)))});
 };
 async function shrink(file, max = 1024) { const url = URL.createObjectURL(file); try { const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return await new Promise(r => c.toBlob(r, "image/jpeg", .82)); } finally { URL.revokeObjectURL(url); } }
-async function mealAI({photo, text}) {
-  const out = $("#foodAI"); out.innerHTML = `<div class="card ai row"><span class="spin"></span> Estimating…</div>`;
-  try {
-    const body = {task:"json", system:"You are BeyondRep, an AI food logging assistant, not a registered dietitian. Estimate realistically; say what you assumed. Do not provide medical or restrictive dieting advice. Distinguish missing facts from estimates.", prompt:`${photo ? "Identify each food and drink in this photo. Estimate portions from visual cues (plate, utensils, hands)." : `Meal described as: "${String(text).replace(/"/g, "'")}". Use typical US portions when unstated.`} Return JSON: {"items":[{"name":string,"portion":string (assumed amount),"cal":number,"protein":number,"carbs":number,"fat":number}],"ambiguous":string|null (ask about a portion if it's unclear),"notes":string}`, maxTokens:1500};
-    if (photo) body.images = [await blobToB64(await shrink(photo))];
-    const r = (await aiCall(body, photo ? "meal photo estimates" : "meal estimates")).json;
-    pendingFood = (r.items || []).map(x => cleanFood({id:uid(), name:`${x.name}${x.portion ? " (" + x.portion + ")" : ""}`, cal:x.cal, protein:x.protein, carbs:x.carbs, fat:x.fat, src:photo ? "photo estimate" : "AI estimate"}));
-    out.innerHTML = `<div class="card ai stack"><b>Review before saving</b>${r.ambiguous ? `<p class="small" style="color:var(--warn);margin:0">${esc(r.ambiguous)}</p>` : ""}${r.notes ? `<p class="small mute" style="margin:0">${esc(r.notes)}</p>` : ""}${pendingFood.map((f, i) => `<div class="grid5"><label class="f">Food & portion<input type="text" data-pf="${i}" data-k="name" value="${esc(f.name)}"></label>${["cal","protein","carbs","fat"].map(k => `<label class="f">${k === "cal" ? "Cal" : k[0].toUpperCase() + k.slice(1, 4)}<input type="text" inputmode="decimal" data-pf="${i}" data-k="${k}" value="${Math.round(f[k])}"></label>`).join("")}</div>`).join("")}<div class="row"><button class="btn pri" data-act="addPending">Save ${pendingFood.length} item${pendingFood.length === 1 ? "" : "s"}</button><button class="btn ghost" data-act="clearPending">Discard</button></div></div>`;
-  } catch (e) { out.innerHTML = `<div class="card"><b>Couldn't estimate.</b><p class="small mute">${esc(e.message)}</p><button class="btn sm" data-act="manualFood">Enter it manually</button></div>`; }
+const foodEstimateFields=["cal","protein","carbs","fat"];
+function clearFoodDraft(){
+  const old=foodDraft;foodDraft=null;
+  old?.controller?.abort();
+  if(old?.url)URL.revokeObjectURL(old.url);
 }
+function currentFoodDraft(draft){
+  return !!draft&&draft===foodDraft&&route()==="fuel"&&S.settings.nutritionOn&&fuelDate===draft.day&&(!draft.today||draft.day===ymd());
+}
+window.addEventListener("hashchange",()=>{if(route()!=="fuel")clearFoodDraft();});
+function renderFoodDraft(){
+  const out=$("#foodAI");if(!out)return;
+  const draft=foodDraft;
+  if(!draft){out.replaceChildren();return;}
+  if(!currentFoodDraft(draft)){clearFoodDraft();out.textContent="The journal day changed. Start a new food estimate.";return;}
+  let body="";
+  const discard='<button type="button" class="btn ghost" data-act="clearPending">Discard estimate</button>';
+  if(draft.stage==="preparing")body='<p role="status">Preparing a photo preview on this device…</p>';
+  if(draft.stage==="loading")body='<p role="status">Estimating. Nothing will be logged until you review and save.</p>';
+  if(draft.stage==="photo"||draft.stage==="error"){
+    if(draft.url)body+=`<img src="${esc(draft.url)}" alt="Selected meal photo preview" style="display:block;max-height:220px;max-width:100%;object-fit:contain;border-radius:10px">
+      <p class="small mute">${draft.attempted?"Retrying sends the photo again to":"No photo has been sent. Continue to send this photo to"} ${providerLabel()} for an estimate.</p>`;
+    if(draft.error)body+=`<p role="status">${esc(draft.error)}</p>`;
+    if(draft.photo||draft.text)body+=`<button type="button" class="btn pri" data-act="estimateFoodDraft">${draft.photo?"Estimate this photo":"Retry estimate"}</button>`;
+    if(draft.stage==="error")body+='<button type="button" class="btn" data-act="manualFood">Enter it manually</button>';
+  }
+  if(draft.stage==="review"){
+    body=`<p class="small mute">This is an estimate, not a measured serving. Confirm the food and portion, edit any values, and leave unknown macros blank. Saving logs these values for ${esc(draft.day)}.</p>
+      ${draft.ambiguous?`<p class="small" style="color:var(--warn)">${esc(draft.ambiguous)}</p>`:""}
+      ${draft.notes?`<p class="small mute">${esc(draft.notes)}</p>`:""}
+      ${draft.rows.map((f,i)=>`<div class="grid5"><label class="f">Food & portion<input type="text" maxlength="120" data-pf="${i}" data-k="name" value="${esc(f.name)}"></label>
+      ${foodEstimateFields.map(k=>`<label class="f">${({cal:"Calories",protein:"Protein (g)",carbs:"Carbs (g)",fat:"Fat (g)"})[k]}<input type="text" inputmode="decimal" maxlength="20" data-pf="${i}" data-k="${k}" value="${esc(f[k])}" placeholder="Unknown"></label>`).join("")}</div>`).join("")}
+      <p class="small" id="foodDraftStatus" role="status"></p><button type="button" class="btn pri" data-act="addPending" ${draft.saving?"disabled":""}>Save ${draft.rows.length} item${draft.rows.length===1?"":"s"}</button>`;
+  }
+  out.innerHTML=`<section class="card stack" aria-label="Food estimate"><h3>${draft.stage==="review"?"Review before saving":"Meal estimate"}</h3>${body}<div>${discard}</div></section>`;
+  for(const input of $$("[data-pf]",out))input.oninput=()=>{
+    if(currentFoodDraft(draft)&&!draft.saving)draft.rows[Number(input.dataset.pf)][input.dataset.k]=input.value;
+  };
+}
+async function prepareFoodPhoto(file){
+  if(foodDraft?.saving)return;
+  clearFoodDraft();
+  const day=fuelDate, draft={day,today:fuelFollowsToday,stage:"preparing"};
+  foodDraft=draft;renderFoodDraft();
+  try{
+    if(!file.size||file.size>25*1024*1024)throw Error("Choose a nonempty meal photo up to 25 MB.");
+    if(!/^(?:image\/(?:jpeg|png|webp|heic|heif))$/i.test(file.type)&&
+       !(file.type===""&&/\.(?:jpe?g|png|webp|heic|heif)$/i.test(file.name)))throw Error("Unsupported photo type");
+    const blob=await shrink(file,1024);
+    if(!currentFoodDraft(draft))return;
+    if(!blob)throw Error("Photo unavailable");
+    draft.photo=blob;draft.url=URL.createObjectURL(blob);draft.stage="photo";
+  }catch(error){
+    if(!currentFoodDraft(draft))return;
+    draft.stage="error";draft.error=error.message==="Choose a nonempty meal photo up to 25 MB."?error.message:"Couldn’t open that photo. Try another JPEG or PNG, or enter the meal manually.";
+  }
+  renderFoodDraft();
+}
+async function estimateFoodDraft(draft){
+  if(!currentFoodDraft(draft)||draft.saving||draft.stage==="loading"||(!draft.photo&&!draft.text))return;
+  draft.stage="loading";
+  const controller=new AbortController();
+  draft.controller=controller;
+  renderFoodDraft();
+  try {
+    const photo=draft.photo;
+    const body={task:"json",system:"You estimate food portions for a food journal. Explain uncertain portions and assumptions. Use null for unknown nutrients, never assume zero. No medical or restrictive dieting advice.",
+      prompt:`${photo?"Describe foods visible in this meal photo.":`Food description: "${draft.text.replace(/"/g,"'")}".`} Return JSON {items:[{name:string,portion:string,cal:number|null,protein:number|null,carbs:number|null,fat:number|null}],ambiguous:string|null,notes:string}. Use grams for macros and kcal for energy.`,maxTokens:1400};
+    if(photo)body.images=[await blobToB64(photo)];
+    if(!currentFoodDraft(draft)||controller.signal.aborted)return;
+    draft.attempted=true;
+    const estimate=(await aiCall(body,photo?"meal photo estimates":"meal estimates",{signal:controller.signal})).json;
+    if(!currentFoodDraft(draft)||controller.signal.aborted)return;
+    const rows=(Array.isArray(estimate?.items)?estimate.items:[]).slice(0,20).filter(x=>typeof x?.name==="string"&&x.name.trim()).map(x=>{
+      const name=(x.name.trim()+(typeof x.portion==="string"&&x.portion.trim()?` (${x.portion.trim()})`:"")).slice(0,120);
+      const fields=Object.fromEntries(foodEstimateFields.map(k=>[k,typeof x[k]==="number"&&Number.isFinite(x[k])&&x[k]>=0&&x[k]<=(k==="cal"?20000:2500)?String(x[k]):""]));
+      return {id:uid(),name,...fields,src:photo?"photo estimate (reviewed)":"AI estimate (reviewed)"};
+    });
+    if(!rows.length)throw Error("No food could be identified. Try a clearer photo or enter the meal manually.");
+    draft.rows=rows;draft.stage="review";
+    for(const key of ["ambiguous","notes"])draft[key]=typeof estimate[key]==="string"?estimate[key].slice(0,500):"";
+    if(draft.url)URL.revokeObjectURL(draft.url);
+    draft.url=null;draft.photo=null;draft.text=null;
+  }catch(error){
+    if(!currentFoodDraft(draft)||controller.signal.aborted)return;
+    draft.stage="error";draft.error=error?.message||"Couldn’t estimate this meal.";
+  }finally{
+    if(draft.controller===controller)draft.controller=null;
+    if(currentFoodDraft(draft))renderFoodDraft();
+  }
+}
+async function saveFoodDraft(){
+  const draft=foodDraft;
+  if(!currentFoodDraft(draft)||draft.stage!=="review"||draft.saving)return;
+  const status=$("#foodDraftStatus"), items=[];
+  for(const row of draft.rows){
+    const name=row.name.trim();
+    if(!name){status.textContent="Enter a name for each food.";return;}
+    const entry={id:row.id,name,src:row.src};
+    for(const k of foodEstimateFields){
+      const raw=row[k].trim();
+      if(!raw&&k!=="cal")continue;
+      if(!/^\d{1,5}(?:[.,]\d{1,3})?$/.test(raw)||Number(raw.replace(",", "."))>(k==="cal"?20000:2500)){
+        status.textContent=k==="cal"?"Confirm a calorie value for each item before saving.":"Enter numeric macro amounts or leave unknown values blank.";return;
+      }
+      entry[k]=Number(raw.replace(",","."));
+    }
+    items.push(entry);
+  }
+  draft.saving=true;
+  renderFoodDraft();
+  try{
+    FOOD[draft.day]=await RWDB.appendFoodEntries(draft.day,items);
+    if(foodDraft===draft)clearFoodDraft();
+    if(route()==="fuel")render();
+    toast("Reviewed food saved.");
+  }catch{
+    if(currentFoodDraft(draft)){
+      draft.saving=false;renderFoodDraft();
+      $("#foodDraftStatus").textContent="Couldn’t save the food on this device. Your review is still here.";
+    }
+  }
+}
+
 
 /* ---- Coach (beta) ---- */
 let coachBusy = false;
@@ -6130,8 +6253,14 @@ document.addEventListener("click", async e => {
     case "calPreview": calPreview = calEvents(); if (!calPreview.length) toast("No planned sessions in that range"); $("#calPrev").innerHTML = calPreview.length ? calPrevHtml() : ""; break;
     case "calDownload": download("beyondrep-workouts.ics", icsText(calPreview), "text/calendar"); break;
     case "exportFood": { const rows = [["Date","Food","Calories","Protein (g)","Carbs (g)","Fat (g)","Source"]]; Object.keys(FOOD).sort().forEach(d => FOOD[d].forEach(f => rows.push([d, f.name, Math.round(foodNum(f.cal)), Math.round(foodNum(f.protein)), Math.round(foodNum(f.carbs)), Math.round(foodNum(f.fat)), f.src || ""]))); download(`beyondrep-food-${ymd()}.csv`, rows.map(r => r.map(csvEsc).join(",")).join("\n"), "text/csv"); break; }
-    case "fuelDay": { const d = parseYmd(fuelDate); d.setDate(d.getDate() + +b.dataset.d); if (ymd(d) <= ymd()) { fuelDate = ymd(d); fuelFollowsToday = fuelDate === ymd(); } render(); break; }
-    case "mealText": { const t = $("#mealText").value.trim(); if (t) mealAI({text:t}); break; }
+    case "fuelDay": { if(foodDraft?.saving)break;clearFoodDraft();const d = parseYmd(fuelDate); d.setDate(d.getDate() + +b.dataset.d); if (ymd(d) <= ymd()) { fuelDate = ymd(d); fuelFollowsToday = fuelDate === ymd(); } render(); break; }
+    case "mealText": {
+      const text=$("#mealText").value.trim().slice(0,1200);
+      if(text&&!foodDraft?.saving&&foodDraft?.stage!=="loading"){
+        clearFoodDraft();foodDraft={day:fuelDate,today:fuelFollowsToday,text,stage:"text"};
+        void estimateFoodDraft(foodDraft);
+      }break;
+    }
     case "manualFood": sheet(`<h3>Manual entry</h3><div class="grid2">${[["name","Food & amount","text"],["cal","Calories","decimal"],["protein","Protein g","decimal"],["carbs","Carbs g","decimal"],["fat","Fat g","decimal"]].map(([k, l, m]) => `<label class="f">${l}<input type="text" inputmode="${m}" id="mf_${k}"></label>`).join("")}</div><p class="small mute">Common foods:</p><div class="seg" style="flex-wrap:wrap">${RW.FOODS.slice(0, 16).map((f, i) => `<button data-act="pickFood" data-i="${i}">${esc(f[0])}</button>`).join("")}</div><button class="btn pri" style="margin-top:10px" data-act="saveManual">Save</button>`); break;
     case "pickFood": { const f = RW.FOODS[+b.dataset.i]; [["name", f[0]], ["cal", f[1]], ["protein", f[2]], ["carbs", f[3]], ["fat", f[4]]].forEach(([k, v]) => $("#mf_" + k).value = v); break; }
     case "saveManual": { const g = k => $("#mf_" + k).value; if (!g("name").trim()) { toast("Add a food name"); break; }
@@ -6139,8 +6268,9 @@ document.addEventListener("click", async e => {
       if (!f.cal && macroCalories(f)) { f.cal = macroCalories(f); f.calFromMacros = true; }
       if (f.cal > 5000 && !confirm(`Save ${f.cal.toLocaleString()} calories for one entry?`)) break;
       (FOOD[fuelDate] = FOOD[fuelDate] || []).push(f); await saveFood(fuelDate); closeSheet(); render(); toast(f.calFromMacros ? `Saved — ${f.cal} calories worked out from the macros` : "Saved"); break; }
-    case "addPending": { $$("[data-pf]").forEach(i => { const f = pendingFood[+i.dataset.pf]; f[i.dataset.k] = i.dataset.k === "name" ? i.value : foodNum(i.value); }); (FOOD[fuelDate] = FOOD[fuelDate] || []).push(...pendingFood); pendingFood = null; await saveFood(fuelDate); render(); toast("Saved"); break; }
-    case "clearPending": pendingFood = null; $("#foodAI").innerHTML = ""; break;
+    case "estimateFoodDraft": void estimateFoodDraft(foodDraft); break;
+    case "addPending": void saveFoodDraft(); break;
+    case "clearPending": if(!foodDraft?.saving){clearFoodDraft();renderFoodDraft();} break;
     case "delFood": { const day = fuelDate, i = +b.dataset.i, [gone] = FOOD[day].splice(i, 1); await saveFood(day); render();
       if (gone) toast(`Removed ${gone.name}`, async () => { (FOOD[day] = FOOD[day] || []).splice(i, 0, gone); await saveFood(day); render(); }); break; }
     case "liveCoach": liveCoach(); break;
