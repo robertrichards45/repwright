@@ -244,3 +244,11 @@ The Different gym today sheet can copy existing usual or travel equipment into i
 ## Phase 2: saved device-local named gym presets (BR2-07.02 partial)
 
 Different gym today now supports up to 12 named gear checklists. Create or update a preset explicitly, load it into an unsaved checklist, and remove it with confirmation. Preset writes use compare-and-put so another tab’s changes are not silently discarded. Using a preset never saves the current workout, replaces the usual/travel equipment or bypasses the existing today's-only preview. Data stays on this device; cross-device backup and weight capacities are not yet included.
+
+## Phase 2: more readable labels in both themes (BR2-02.04 partial)
+
+Adjusted six confirmed contrast problems across Coach, Settings, Train, Library, Connections, and Help. Dark-mode text uses a separate readable red; light-mode badges keep their color identities with darker text. Layout and brand fills remain unchanged. The browser audit checks 22 screens in both themes; this is an automated result, not a claim of WCAG compliance or native accessibility certification.
+
+## Phase 2: portable named gym presets (BR2-07.02 / BR2-13.03 partial)
+
+An explicit local backup includes saved gym presets under the existing integrity check. Restore previews new and already-matching presets, preserves device presets that share an ID or name, and reports if the local list is full. A concurrent preset edit aborts the restore transaction. No preset or current workout changes until confirmation; there is no cloud sync.

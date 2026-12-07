@@ -36,6 +36,16 @@
     if(!rows.some(x=>x.id===id))throw Error("Choose a saved gym first.");
     return rows.filter(x=>x.id!==id);
   }
-  const api={normalize,save,remove};
+  function mergeBackup(local,incoming,known){
+    const next=normalize(local,known), fresh=normalize(incoming,known);
+    let added=0,kept=0,full=0;
+    for(const entry of fresh){
+      if(next.some(row=>row.id===entry.id||row.label.toLowerCase()===entry.label.toLowerCase())){kept++;continue;}
+      if(next.length>=LIMIT){full++;continue;}
+      next.push(entry);added++;
+    }
+    return {next,added,kept,full};
+  }
+  const api={normalize,save,remove,mergeBackup};
   if(typeof module==="object"&&module.exports)module.exports=api;else root.RWNamedGyms=api;
 })(typeof window==="undefined"?globalThis:window);

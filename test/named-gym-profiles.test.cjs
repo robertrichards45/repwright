@@ -17,3 +17,15 @@ test('unknown equipment, malformed stored values and oversized lists are rejecte
   const full=Array.from({length:12},(_,i)=>({id:'a'+i,label:'Gym '+i,equipment:['bk']}));
   assert.throws(()=>save(full,{id:'new',label:'New',equipment:[]},known),/up to 12/);
 });
+
+test('backup merge preserves local IDs and same-name presets and keeps capacity bounded',()=>{
+  const {mergeBackup}=require('../public/gym-profiles');
+  const local=[{id:'l',label:'Training room',equipment:['db']}];
+  const incoming=[{id:'other',label:'training room',equipment:['bk']},{id:'new',label:'TRAVEL',equipment:['bn']},{id:'l',label:'Renamed room',equipment:['bk']}];
+  const report=mergeBackup(local,incoming,known);
+  assert.deepEqual(report,{next:[...local,incoming[1]],added:1,kept:2,full:0});
+  assert.deepEqual(local,[{id:'l',label:'Training room',equipment:['db']}]);
+  const packed=Array.from({length:12},(_,i)=>({id:'g'+i,label:'Gym '+i,equipment:['bk']}));
+  assert.equal(mergeBackup(packed,[incoming[1]],known).full,1);
+  assert.throws(()=>mergeBackup(local,[{...incoming[1],equipment:['wrong']}],known),/recognize/);
+});

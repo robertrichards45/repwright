@@ -67,6 +67,10 @@ async def main():
         assert await page.evaluate("() => document.documentElement.getAttribute('data-theme')") is None
         assert "Sam" in await page.inner_text("main")
 
+        # Portable gym presets are included only when explicitly exporting the local backup.
+        await page.evaluate("""()=>RWDB.put('kv','gymProfiles',[
+          {id:'gym-one',label:'Usual gym',equipment:['db']},{id:'gym-two',label:'Travel',equipment:['bk']}])""")
+
         # Backup round trip into a fresh install.
         await page.goto(BASE + "/#settings"); await page.wait_for_timeout(400)
         async with page.expect_download() as dl:
@@ -77,6 +81,7 @@ async def main():
         assert "aiPass" not in backup["state"]["settings"]
         assert backup["integrity"]["algorithm"]=="SHA-256"
         assert len(backup["integrity"]["value"])==64
+        assert [x["id"] for x in backup["gymProfiles"]] == ["gym-one","gym-two"]
 
         fresh = await browser.new_context(viewport={"width": 390, "height": 844})
         await fresh.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
@@ -91,14 +96,21 @@ async def main():
         await expect(p2.locator(".toast")).to_contain_text("Backup checksum did not match")
         await expect(p2.locator("#restoreConfirm")).to_have_count(0)
         assert (await snapshot(p2))["sessions"]=={}
+        await p2.evaluate("""()=>RWDB.put('kv','gymProfiles',[
+          {id:'own-device',label:'Usual gym',equipment:['bn']}])""")
         await p2.locator("#restore").set_input_files(path)
         await expect(p2.get_by_role("dialog",name="Restore backup")).to_contain_text("Backup checksum matches.")
+        await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Gym presets: 1 to add · 1 already here")
         await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Workouts: 2 to add · 0 already here")
         await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Meal log days: 1 to add · 0 already here")
         await p2.locator("#restorePreferences").check()
         await p2.locator("#restoreConfirm").click()
         await p2.wait_for_timeout(800)
         restored = await snapshot(p2)
+        assert await p2.evaluate("()=>RWDB.get('kv','gymProfiles')")==[
+            {"id":"own-device","label":"Usual gym","equipment":["bn"]},
+            {"id":"gym-two","label":"Travel","equipment":["bk"]},
+        ]
         for sid, s in after["sessions"].items():
             assert restored["sessions"][sid] == s, sid
         assert restored["meals"] == after["meals"]
