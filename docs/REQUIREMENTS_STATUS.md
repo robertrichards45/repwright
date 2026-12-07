@@ -35,6 +35,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | BeyondRep Forged Performance design | yes | yes | — | yes | yes | [29] |
 | RW-23.04 (owner plan out of customer onboarding) | yes | yes | — | n/a | yes | [39] |
 | RW-40.01/.02 (generic onboarding, tour, skip/start paths) | yes | yes | — | n/a | yes | [39] |
+| RW-P48.02 (remaining-duration calculation) | yes | yes | — | n/a | yes | [40] |
+| RW-P48.06 (time-budget examples) | yes | yes | — | n/a | yes | [40] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

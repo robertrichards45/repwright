@@ -261,7 +261,18 @@ function cardioTiming(exercise) {
   const work = cardioSeconds(exercise.target?.reps);
   return interval || (work && exercise.sets.length === 1 ? {work, recovery:0, steady:true} : null);
 }
-function estMinutes(day) { return Math.round(day.items.reduce((a, i) => { const sets = typeof i.sets === "number" ? i.sets : 3; if (i.kind === "warmup") return a + 10; if (i.kind === "cardio") { const interval = cardioInterval(i); return a + (interval ? sets * (interval.work + interval.recovery) / 60 : firstNum(i.reps) && /min/.test(i.reps) ? firstNum(i.reps) : sets * 1.5); } return a + sets * (0.75 + (i.rest || 90) / 60); }, 0)); }
+// Plan-day estimate on Today and in plans: per-set work + rest, setup/transition per exercise, no rest after the last set (RW-P48.02).
+function estMinutes(day) {
+  let lastRest = 0;
+  const total = day.items.reduce((a, i) => {
+    const sets = typeof i.sets === "number" ? i.sets : 3;
+    if (i.kind === "warmup") return a + 10;
+    if (i.kind === "cardio") { const interval = cardioInterval(i); return a + SETUP_MINUTES + (interval ? sets * (interval.work + interval.recovery) / 60 : firstNum(i.reps) && /min/.test(i.reps) ? firstNum(i.reps) : sets * 1.5); }
+    lastRest = (i.rest || 90) / 60;
+    return a + SETUP_MINUTES + sets * (WORK_MINUTES + lastRest);
+  }, 0);
+  return Math.round(total - lastRest);
+}
 
 /* ---- Import "My Program" (from our agreed plan), with ambiguities shown before applying ---- */
 const AMBIG = [
@@ -3752,17 +3763,31 @@ const COMPOUND = new Set(["squat","legpress","lunge","hinge","glute","hpush","ip
 const roleOf = e => e.role || (e.kind === "cardio" ? "cardio" : COMPOUND.has(exOf(e.exId).p) ? "acc" : "iso");
 const EQUIP_PROFILES0 = {home:null, gym:["bb","rk","bn","db","cb","lp","mc","sm","kb","bd","pb","dp","ez","tb","lm","bk","el","tm","st"], travel:["db","bd","bk","tm","el"]};
 function equipFor(profile) { const ps = S.equipProfiles || {}; if (profile === "home" || !profile) return trainingProfile().equipment || []; return ps[profile] || EQUIP_PROFILES0[profile] || []; }
-function sessionMinutes(exercises) {
-  return exercises.reduce((total,exercise) => {
-    if (exercise.skipped) return total;
-    const open = exercise.sets.filter(set=>!recordedSet(exercise,set)).length;
+// RW-P48.02: realistic remaining time — work per set (timed sets use their seconds; a left/right pair is two
+// working rows with one rest), rest between sets (none after the final set), setup/transition for exercises
+// not yet started, cardio duration, and rest already running on the clock.
+const SETUP_MINUTES = 1.5, WORK_MINUTES = .75, SIDE_WORK_MINUTES = .6;
+function sessionMinutes(exercises, {live = true} = {}) {
+  let total = 0, rests = 0, lastRest = 0;
+  for (const exercise of exercises) {
+    if (exercise.skipped) continue;
+    const open = exercise.sets.filter(set => !recordedSet(exercise,set));
+    if (!open.length) continue;
+    if (!exercise.sets.some(set => recordedSet(exercise,set))) total += SETUP_MINUTES;
     if (exercise.kind === "cardio") {
       const interval = cardioInterval(exercise.target);
       const seconds = interval ? interval.work + interval.recovery : cardioSeconds(exercise.target?.reps);
-      if (seconds) return total + open * seconds / 60;
+      if (seconds) { total += open.length * seconds / 60; continue; }
     }
-    return total + open * (.75 + (exercise.target?.rest ?? S.settings.restDefault) / 60);
-  },0);
+    const rest = (exercise.target?.rest ?? S.settings.restDefault) / 60;
+    for (const set of open) {
+      total += exercise.timed ? Math.max(.25, (Number(set.sec) || Number(exercise.target?.seconds) || 30) / 60) : set.side ? SIDE_WORK_MINUTES : WORK_MINUTES;
+      if (set.side !== "L") { rests++; lastRest = rest; total += rest; }
+    }
+  }
+  if (rests) total -= lastRest; // no rest after the final set
+  if (live && ACTIVE && restEnd > Date.now()) total += (restEnd - Date.now()) / 60000;
+  return Math.round(total * 10) / 10;
 }
 const started = e => e.sets.some(z => recordedSet(e,z));
 function cloneEx(exs) { return JSON.parse(JSON.stringify(exs)); }
@@ -3933,7 +3958,7 @@ Return JSON: {"explain":string (plain English, 2 sentences),"changes":[{"op":"re
     else if (c.op === "move_last") { exs.splice(exs.indexOf(e), 1); exs.push(e); diff.push(`Move ${e.name} to the end — ${c.why || ""}`); }
     else rejected.push(`unknown change "${c.op}"`);
   }
-  if (mins && sessionMinutes(exs) > mins * 1.1) rejected.push(`AI plan still runs about ${sessionMinutes(exs)} min — over your ${mins}-minute limit`);
+  if (mins && sessionMinutes(exs) > mins * 1.1) rejected.push(`AI plan still runs about ${Math.ceil(sessionMinutes(exs))} min — over your ${mins}-minute limit`);
   if (mins && sessionMinutes(exs) > mins * 1.1) { const fb = proposeShort(mins); fb.title += " (rules-based fallback)"; fb.rejected = rejected; return showProposal(fb); }
   showProposal({title:"Coach suggestion", after:exs, diff, rejected, explain:r.explain || ""});
 }

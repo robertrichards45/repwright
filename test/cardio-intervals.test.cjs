@@ -77,7 +77,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
     RWPremium:{install() {}},
   });
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${app}\nwindow.test = {load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, exportSetsCsv, workoutReviewData, workoutLogRecap, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
+  vm.runInContext(`${app}\nwindow.test = {sessionMinutes, estMinutes, proposeShort, setRestEnd(ms) { restEnd = ms; }, setActive(a) { ACTIVE = a; }, load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, exportSetsCsv, workoutReviewData, workoutLogRecap, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
   actionTarget() { return guidedSetKey(ACTIVE,nextOpenSet()); },
   addLibraryExercise(exercise) { registerEx(exercise); },
   workoutTarget() { return guidedWorkoutKey(ACTIVE); },
@@ -957,4 +957,48 @@ test("guided substitution preserves completed sets and blocks a proposal after r
   assert.equal(first.sets[0].done,true);
   assert.equal(second.name,"Recumbent bike");
   assert.equal(second.sets.length,1);
+});
+
+
+// RW-P48.02 / RW-P48.06: realistic remaining time, with exact examples.
+test("remaining time counts work, rest between sets only, setup, timed sets, pairs and running rest", () => {
+  const app = logger();
+  const set = (o = {}) => ({id:Math.random().toString(36).slice(2), t:"n", w:"", u:"lb", r:"", done:false, ...o});
+  const lift = (n, rest = 90, sets) => ({uid:"u" + n + rest, exId:"ex" + n, name:"Ex", kind:"strength", target:{rest}, sets:sets || [set(), set(), set()]});
+  const api = app;
+  // Fresh 3-set exercise with 90 s rest: setup 1.5 + 3 x 0.75 work + 2 rests x 1.5 = 6.75 → 6.8
+  assert.equal(api.sessionMinutes([lift(1)]), 6.8);
+  // Two exercises: rest after every set (including before moving on) except the very last one overall:
+  // (1.5 + 2.25 + 4.5) x 2 - 1.5 = 15
+  assert.equal(api.sessionMinutes([lift(1), lift(2)]), 15);
+  // A started exercise has no setup: 1 set done, 2 open: 2 x 0.75 + 2 x 1.5 - 1.5 = 3
+  assert.equal(api.sessionMinutes([lift(1, 90, [set({done:true, w:"100", r:"8"}), set(), set()])]), 3);
+  // Timed sets use their seconds: setup 1.5 + 2 x 45 s + 1 rest of 60 s = 1.5 + 1.5 + 1 = 4
+  assert.equal(api.sessionMinutes([{...lift(3, 60, [set({sec:"45"}), set({sec:"45"})]), timed:true}]), 4);
+  // Left/right pair = two working rows, one rest: setup 1.5 + 2 pairs x (2 x 0.6) + 2 rests - last = 1.5 + 2.4 + 1.5 = 5.4
+  assert.equal(api.sessionMinutes([{...lift(4, 90, [set({side:"L"}), set({side:"R"}), set({side:"L"}), set({side:"R"})]), sides:true}]), 5.4);
+  // Skipped and finished exercises add nothing.
+  assert.equal(api.sessionMinutes([{...lift(5), skipped:"time"}, lift(6, 90, [set({done:true, w:"1", r:"1"})])]), 0);
+  // Rest already running counts; finished rest does not.
+  api.setActive({id:"w", exercises:[lift(7)]}); api.setRestEnd(1_000_000 + 120000);
+  assert.equal(api.sessionMinutes([lift(7)]), 8.8);
+  assert.equal(api.sessionMinutes([lift(7)], {live:false}), 6.8);
+  api.setRestEnd(0); api.setActive(null);
+  // A planned day estimate: warm-up 10 + two 3-set lifts at 90 s rest = 10 + 2 x (1.5 + 3 x 2.25) - 1.5 = 25
+  assert.equal(api.estMinutes({items:[{kind:"warmup"}, {ex:"A", sets:3, rest:90}, {ex:"B", sets:3, rest:90}]}), 25);
+});
+test("time budget proposals keep main lifts and completed work and fit the limit when possible", () => {
+  const app = logger();
+  const set = (o = {}) => ({id:Math.random().toString(36).slice(2), t:"n", w:"", u:"lb", r:"", done:false, ...o});
+  const ex = (uid, role, done = 0) => ({uid, exId:uid, name:uid, kind:"strength", role, target:{rest:90, sets:3}, sets:Array.from({length:3}, (_, i) => set(i < done ? {done:true, w:"100", r:"8"} : {}))});
+  app.setActive({id:"w", exercises:[ex("squat","main",1), ex("curl",""), ex("raise","")]});
+  const full = app.sessionMinutes(app.active().exercises);
+  const p = app.proposeShort(12);
+  const left = app.sessionMinutes(p.after);
+  assert.ok(left <= 12 && left < full, `left ${left} of ${full}`);
+  const squat = p.after.find(e => e.uid === "squat");
+  assert.equal(squat.skipped, undefined, "main lift kept");
+  assert.equal(squat.sets.filter(z => z.done).length, 1, "completed set preserved");
+  assert.equal(app.active().exercises[1].skipped, undefined, "nothing changes before the athlete accepts");
+  app.setActive(null);
 });
