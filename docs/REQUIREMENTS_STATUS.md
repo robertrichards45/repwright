@@ -62,6 +62,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-22.04 (one-tap workout/Coach; one or two taps for history/import/nutrition/tools) | yes | yes | — | n/a | yes | [49] |
 | RW-16.03 (legacy manual write paths audited; cross-window consistency) | yes | yes | — | n/a | yes | [50] |
 | RW-42.03 (no data loss, duplicates or unauthorized mutations in tested cases) | yes | yes | — | n/a | yes | [50] |
+| RW-18.02 (total distance not a sum of cumulative readings) | yes | yes | — | n/a | yes | [51] |
+| RW-18.03 (spoken countdowns; native sharing is a device check) | yes | yes | — | n/a | yes | [51] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
