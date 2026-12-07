@@ -947,37 +947,75 @@ window.RWPremium = (() => {
       return barcodeReader;
     }
     function barcodeDialog() {
-      const dialog = sheet(`<h3>Scan a food barcode</h3><p class="small mute">Photograph a clear, complete barcode or type the number. Only the barcode number is sent to Open Food Facts for lookup. Check the result against the label.</p>
+      const {fuelDate:day}=state(), openedToday=day===ymd();
+      const sizeLimit=25*1024*1024;
+      const accepted=/^(?:\d{8}|\d{12,14})$/;
+      const dialog = sheet(`<h3>Scan a food barcode</h3><p class="small mute">Photograph a clear, complete barcode or type the number. Only the barcode number is sent to Open Food Facts for lookup. Check the result against the label. Your entry will be saved to ${esc(day)} only after you review it.</p>
         <div class="row"><label class="btn">Take barcode photo<input id="rwBarcodeCamera" type="file" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label></div>
-        <label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" maxlength="20"></label><div class="row"><button class="btn pri" id="rwBarcodeLookup">Look up product</button><button class="btn" data-act="manualFood">Manual entry</button></div><div id="rwBarcodeResult" aria-live="polite"></div>`);
+        <label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" maxlength="20"></label><div class="row"><button class="btn pri" id="rwBarcodeLookup">Look up product</button><button class="btn" data-act="manualFood">Manual entry</button><button class="btn ghost" data-act="close">Cancel</button></div><div id="rwBarcodeResult" aria-live="polite"></div>`);
       const input = $("#rwBarcodeCode", dialog);
       const panel = $("#rwBarcodeResult", dialog);
+      const lookup=$("#rwBarcodeLookup",dialog);
+      const currentDay=()=>dialog.isConnected&&route()==="fuel"&&state().S.settings.nutritionOn&&state().fuelDate===day&&(!openedToday||ymd()===day);
+      let version=0, request=null, reading=false;
+      const invalidate=()=>{
+        version++;
+        request?.abort();request=null;
+        reading=false;
+        lookup.disabled=false;
+        panel.replaceChildren();
+        return version;
+      };
+      input.oninput=invalidate;
+      $("[data-act=close]",dialog).addEventListener("click",invalidate);
+      const refresh=()=>{if(currentDay()) return true; if(dialog.isConnected)panel.textContent="The journal day changed. Reopen Scan barcode to continue.";return false;};
       for (const key of ["#rwBarcodeCamera", "#rwBarcodeFile"]) $(key, dialog).onchange = async e => {
-        const file = e.target.files?.[0];
-        if (!file || file.size > 25 * 1024 * 1024) return;
-        e.target.value = "";
+        const file = e.target.files?.[0];e.target.value="";
+        if(!file||!refresh())return;
+        const stamp=invalidate();
+        if(!file.size||file.size>sizeLimit){
+          panel.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
+          return;
+        }
         let objectURL;
         try {
+          reading=true;lookup.disabled=true;
           panel.textContent = "Reading barcode on this device…";
           const ZX = await loadBarcodeReader();
-          const blob = await shrink(file, 1500);
+          if(stamp!==version||!currentDay())return;
+          const blob = await shrink(file,1500);
+          if(stamp!==version||!currentDay())return;
+          if(!blob)throw Error("Photo unavailable");
           objectURL = URL.createObjectURL(blob);
           const decoder = new ZX.BrowserMultiFormatReader();
           const result = await decoder.decodeFromImageUrl(objectURL);
+          if(stamp!==version||!currentDay())return;
           const code = result.getText();
-          if (!/^(?:\d{8}|\d{12,14})$/.test(code)) throw new Error("Invalid code");
+          if (!accepted.test(code)) throw new Error("Invalid code");
           input.value = code;
           panel.textContent = "Barcode found. Tap Look up product.";
-        } catch { panel.textContent = "Couldn’t read a product barcode. Try a closer, brighter photo or type the number."; }
-        finally { if (objectURL) URL.revokeObjectURL(objectURL); }
+        } catch {
+          if(stamp===version&&refresh())panel.textContent = "Couldn’t read the barcode. Flatten the label, avoid glare, and try another photo, or type the number.";
+        } finally {
+          if (objectURL) URL.revokeObjectURL(objectURL);
+          if(stamp===version){reading=false;lookup.disabled=false;}
+        }
       };
-      $("#rwBarcodeLookup", dialog).onclick = async e => {
+      lookup.onclick = async () => {
+        if(reading||lookup.disabled||!refresh())return;
         const code = input.value.replaceAll(" ", "").trim();
-        if (!/^(?:\d{8}|\d{12,14})$/.test(code)) { panel.textContent = "Enter an 8-, 12-, 13-, or 14-digit product barcode."; return; }
-        panel.textContent = "Looking up this barcode…"; e.target.disabled = true;
+        const stamp=invalidate();
+        if (!accepted.test(code)) { panel.textContent = "Enter an 8-, 12-, 13-, or 14-digit product barcode."; return; }
+        if(!navigator.onLine){panel.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
+        panel.textContent = "Looking up this barcode…";lookup.disabled=true;
+        const controller=new AbortController();
+        request=controller;
+        const timeout=setTimeout(()=>controller.abort(),12000);
+        const isCurrent=()=>stamp===version&&input.value.replaceAll(" ","").trim()===code&&currentDay();
         try {
-          const response = await fetch("/api/barcode/" + code, {signal:AbortSignal.timeout(12000)});
+          const response = await fetch("/api/barcode/" + code, {signal:controller.signal});
           const product = await response.json();
+          if(!isCurrent())return;
           if (!response.ok) throw new Error(product.error || "Lookup failed.");
           const serving = product.serving.match(/(\d+(?:[.,]\d+)?)\s*g\b/i)?.[1];
           const base = Number(serving?.replace(",", ".")) || 100;
@@ -990,7 +1028,9 @@ window.RWPremium = (() => {
             for (const k of nutritionFields) $("#rwBarcode_" + k, panel).value = product.nutrition[k] == null ? "" : round(product.nutrition[k] * Number(grams.value) / 100);
           };
           setValues(); grams.onchange = setValues;
-          $("#rwBarcodeLog", panel).onclick = async () => {
+          const log=$("#rwBarcodeLog", panel);
+          log.onclick = async () => {
+            if(log.disabled||!refresh()||!isCurrent())return;
             const quantity = Number(grams.value);
             if (!finite(quantity, 1, 5000)) return toast("Enter the amount you ate in grams.");
             const values = {};
@@ -1000,11 +1040,25 @@ window.RWPremium = (() => {
               if (value === "" || !finite(Number(value), 0, k === "cal" ? 20000 : 2500)) return toast("Check the nutrition values before saving.");
               values[k] = Number(value);
             }
-            await addMeal({name:`${product.name} (${quantity} g)`, ...values, src:"Open Food Facts (reviewed)"});
-            closeSheet(); render(); toast("Barcode serving logged.");
+            log.disabled=true;
+            try{
+              const item={id:uid(),name:`${product.name} (${quantity} g)`,...values,src:"Open Food Facts (reviewed)"};
+              const items=await RWDB.appendFoodEntry(day,item);
+              state().FOOD[day]=items;
+              if(dialog.isConnected)closeSheet();
+              render();toast("Barcode serving logged.");
+            }catch{
+              if(isCurrent()){log.disabled=false;toast("Couldn’t save this food. Your serving is still here to review.");}
+            }
           };
-        } catch (err) { panel.textContent = err.message || "Search failed. Manual entry is available."; }
-        finally { e.target.disabled = false; }
+        } catch (err) {
+          if(isCurrent())panel.textContent=controller.signal.aborted?"Lookup timed out. Try again or enter the label manually.":
+            (err.message||"Lookup failed.")+" Try again or enter the label manually.";
+        } finally {
+          clearTimeout(timeout);
+          if(request===controller)request=null;
+          if(stamp===version)lookup.disabled=false;
+        }
       };
     }
     const nutrientLabel = key => ({cal:"Calories", protein:"Protein (g)", carbs:"Carbs (g)", fat:"Fat (g)"})[key];
