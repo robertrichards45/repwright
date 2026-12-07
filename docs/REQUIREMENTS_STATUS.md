@@ -2,7 +2,7 @@
 
 The authoritative requirement text is the owner's private Master Checklist V2.1 (Rev 4). This public file records only stable IDs and status so the repository stays free of private content. Details and evidence are in `DEVELOPMENT_EVIDENCE.md` (item numbers in brackets).
 
-Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = automated Node/Chromium tests with synthetic data; **Device** = verified on a physical iPhone/headphones; **Live** = verified against a live provider; **Released** = on `main`/production. "—" means not done. Nothing below is released.
+Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = automated Node/Chromium tests with synthetic data; **Device** = verified on a physical iPhone/headphones; **Live** = verified against a live provider; **Released** = on `main`/production. "—" means not done. Items [17]–[24] were released to production on Dec 6, 2026 (merge df4402f, Railway deployment 8b49b7f7). Later items are on `codex/repwright-v2-2`.
 
 | ID | Impl | Fixture | Device | Live | Released | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -21,11 +21,13 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-P53.01/.02/.04/.06 (problem reports, status) | yes | yes | — | n/a | — | [22] collection off until owner enables |
 | RW-P56.02 (backup status) | yes | yes | — | n/a | — | [23] |
 | RW-P58.01 (move/rest/pause) | yes | yes | — | n/a | — | [24] |
+| RW-VOICE.15/16 (one voice identity, disclosed fallback) | yes | yes | — | — | — | [25] |
+| RW-VOICE.21/22 (customization panel, exact previews) | yes | yes | — | — | — | [25] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
 
-RW-VOICE.15–17 (one voice identity across every cue, device-speech fallback disclosure), RW-VOICE.21–23 (single customization panel, previews of the exact configuration, persistence tests), RW-P51.01/.06 (progression regression set), RW-P54.01/.03 (set-type audit, voice corrections), RW-P55.01/.04 (exercise library audit), RW-P56.01/.06 (schema migration tests), RW-P57.01/.05 (nutrition audit), RW-P58.06 (time zone/DST tests).
+RW-VOICE.17 (preloaded recurring audio), RW-VOICE.23 (persistence tests), RW-P51.01/.06 (progression regression set), RW-P54.01/.03 (set-type audit, voice corrections), RW-P55.01/.04 (exercise library audit), RW-P56.01/.06 (schema migration tests), RW-P57.01/.05 (nutrition audit), RW-P58.06 (time zone/DST tests).
 
 ## Blocked on the owner
 
