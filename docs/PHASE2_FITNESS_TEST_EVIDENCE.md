@@ -1,0 +1,3 @@
+# Phase 2 fitness-test preparation evidence
+
+BR2-09.04/.07: partial implementation only. Standalone confirmed custom-test scoring engine; no customer-facing route, persistence, AI integration, official rules or verified military scoring yet. Synthetic test examples only. Run `node --test test/fitness-test-scoring.test.cjs`. Local isolated run: 6 passing tests on Node 22.16.0. No provider calls or production data. Main test command integration, combined regression tests, provenance validation, user interface, research and program integration remain open. Do not close either requirement on this evidence alone.
