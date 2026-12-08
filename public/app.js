@@ -2521,13 +2521,16 @@ async function changeRestTimer(workout,deadline,change) {
     const remaining=Math.ceil((nextEnd-Date.now())/1000);
     if(remaining>0)native({type:"restStart",seconds:remaining,title});
     else native({type:"restCancel"});
-    render();
+    const clock=$("#timer");
+    if(clock)clock.dataset.until=String(nextEnd);
     tickFn();
     return;
   }
   restFor=workout.restFor="";
   native({type:"restCancel"});
-  render();
+  // The rest state does not change any exercise fields. Don't rebuild the
+  // logger while the athlete is already entering the next set.
+  $("#timer")?.remove();
   if(change==="skip"){if(guide.enabled())void guide.nextCue();}
   else {haptic("success");restDone();}
 }

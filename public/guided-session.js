@@ -2,9 +2,9 @@ window.RWGuidedSession = (() => {
   function install(api) {
     const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
-    // A failed save can be retried after a reload in this tab. Never include retry
-    // drafts in the workout, exports, Coach history, or requests to any provider.
-    const feedbackDraftStorage = "beyondrep.set-feedback-retry.v1", setFeedbackDrafts = new Map();
+    // Do not lose recognized words if this tab reloads before its exact set
+    // save finishes. Keep temporary retry text out of the workout and AI history.
+    const feedbackDraftStorage = "beyondrep.set-feedback-retry.v1", setFeedbackDrafts = new Map(), pendingFeedbackWrites = new Map();
     try {
       const entries = JSON.parse(window.sessionStorage.getItem(feedbackDraftStorage) || "[]");
       if (Array.isArray(entries)) for (const [key,note] of entries) {
@@ -14,7 +14,9 @@ window.RWGuidedSession = (() => {
     } catch {} // Storage can be disabled; the in-memory retry still works.
     function syncSetFeedbackDrafts() {
       try {
-        if (setFeedbackDrafts.size) window.sessionStorage.setItem(feedbackDraftStorage,JSON.stringify([...setFeedbackDrafts]));
+        const entries=new Map(setFeedbackDrafts);
+        for(const [key,{note}] of pendingFeedbackWrites) entries.set(key,note);
+        if (entries.size) window.sessionStorage.setItem(feedbackDraftStorage,JSON.stringify([...entries]));
         else window.sessionStorage.removeItem(feedbackDraftStorage);
       } catch {}
     }
@@ -42,11 +44,14 @@ window.RWGuidedSession = (() => {
         exercise.sets.flatMap((set,si) => unsavedSetFeedback(exercise,set) ? [{exercise,set,ei,si}] : []));
     }
     function pruneSetFeedbackDrafts() {
-      if (!setFeedbackDrafts.size) return;
-      const valid = new Set(pendingSetFeedbackDrafts().map(({exercise,set})=>setFeedbackDraftKey(exercise,set)));
-      if (valid.size === setFeedbackDrafts.size) return;
-      for (const key of setFeedbackDrafts.keys()) if (!valid.has(key)) setFeedbackDrafts.delete(key);
-      syncSetFeedbackDrafts();
+      if (!setFeedbackDrafts.size && !pendingFeedbackWrites.size) return;
+      const valid=new Set((state().ACTIVE?.exercises||[]).flatMap(exercise=>exercise.skipped ? [] :
+        exercise.sets.filter(set=>set.done&&!set.feedback).map(set=>setFeedbackDraftKey(exercise,set))));
+      let changed=false;
+      for(const entries of [setFeedbackDrafts,pendingFeedbackWrites]){
+        for (const key of entries.keys()) if (!valid.has(key)) changed=entries.delete(key)||changed;
+      }
+      if(changed)syncSetFeedbackDrafts();
     }
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
@@ -501,24 +506,32 @@ window.RWGuidedSession = (() => {
     }
     async function persistPromptAnswer(target,value) {
       const set = target.type === "effort" ? target.set : null, loggedAt=set?.at;
+      const key = set && validPromptTarget(target) ? setFeedbackDraftKey(target.exercise,set) : null;
+      const staged = key ? {note:value.slice(0,400)} : null;
+      if (staged) {
+        pendingFeedbackWrites.set(key,staged);
+        syncSetFeedbackDrafts();
+      }
       let result;
       try { result = await savePromptAnswer(target,value); }
       catch { result = {ok:false,reason:"storage"}; }
+      if (staged && pendingFeedbackWrites.get(key)===staged) pendingFeedbackWrites.delete(key);
       if (result.ok) {
-        if (set) discardSetFeedback(target.exercise,set);
-        return true;
-      }
-      // The exact set can remain valid even if its voice dialog or prompt went away.
-      // Stale/cross-tab writes must not create a new retry draft.
-      if (set && ["storage","busy"].includes(result.reason) && target.workout===state().ACTIVE &&
-          set.at===loggedAt && validPromptTarget(target)) {
-        const key=setFeedbackDraftKey(target.exercise,set);
-        if (key) {
-          setFeedbackDrafts.set(key,value.slice(0,400));
-          syncSetFeedbackDrafts();
+        if (key) setFeedbackDrafts.delete(key);
+        if (staged) syncSetFeedbackDrafts();
+        if (set) {
+          if (prompted?.set === set) delete prompted.retryText;
           refreshSetFeedbackDrafts?.();
         }
+        return true;
       }
+      // Only a still-valid exact set gets a retry. A stale write cannot be
+      // promoted into a draft; an interruption is filtered against disk on reload.
+      if (staged && ["storage","busy"].includes(result.reason) && set.at===loggedAt && validPromptTarget(target)) {
+        setFeedbackDrafts.set(key,staged.note);
+        refreshSetFeedbackDrafts?.();
+      }
+      if (staged) syncSetFeedbackDrafts();
       if (prompted !== target) return false;
       if (result.reason === "changed") {
         clearPrompt();

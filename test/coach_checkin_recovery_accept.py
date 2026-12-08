@@ -77,6 +77,7 @@ async def main():
         saved = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets")
         assert saved[0]["feedback"]["effort"] == "right" and saved[0]["feedback"]["note"] == "About right"
         assert not saved[1].get("feedback")
+        assert not await page.evaluate("() => sessionStorage.getItem('beyondrep.set-feedback-retry.v1')")
         assert not requests, requests
         await page.locator("#liveCoachClose").click()
         await expect(page.locator("[data-set-feedback]")).to_contain_text("About right")
@@ -164,10 +165,13 @@ async def main():
         await page.get_by_role("button", name="How the set felt", exact=True).click()
         await page.get_by_role("button", name="Answer by voice", exact=True).click()
         await page.evaluate("""() => { const {id}=__mic.findLast(m=>m.type==='guidedListen');
-            RWDB.compareAndPutActive = async () => { throw Error('test write failure'); };
+            // Simulate the page reloading before persistence can report success or failure.
+            RWDB.compareAndPutActive = async () => { window.__saveStarted = true; await new Promise(()=>{}); };
             dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'I slowed down before lockout'}})); }""")
+        await page.wait_for_function("() => window.__saveStarted === true")
         third_draft=page.get_by_role("button",name="Review Barbell bench press · Set 3",exact=True)
-        await expect(third_draft).to_be_visible()
+        assert "I slowed down before lockout" in await page.evaluate("() => sessionStorage.getItem('beyondrep.set-feedback-retry.v1') || ''")
+        await expect(third_draft).to_have_count(0)
         # The draft still isn't part of the workout, but survives a real reload of this tab.
         assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[2].feedback || null")
         other = await ctx.new_page()

@@ -62,6 +62,7 @@ async def main():
         async def rest_deadline():
             return await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd")
 
+        await page.evaluate("""()=>{window.__draftInput=document.querySelector('input[data-ei="0"][data-si="1"][data-in="w"]')}""")
         start=await rest_deadline()
         await fault()
         await page.get_by_role("button",name="Add 15 seconds").click()
@@ -79,6 +80,7 @@ async def main():
         assert await rest_deadline()==0
         assert await page.evaluate("()=>__calls.filter(x=>x.type==='restCancel').length")==cancels+1
         assert await page.evaluate("()=>__calls.filter(x=>x.type==='restStart').length")==2
+        assert await page.evaluate("()=>window.__draftInput.isConnected")
 
         await page.get_by_role("button",name="Log set",exact=True).click()
         quick=page.locator("#quickSet")
