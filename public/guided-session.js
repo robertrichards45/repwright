@@ -453,7 +453,13 @@ window.RWGuidedSession = (() => {
     }
     function exerciseDone(exercise, manual = false) {
       if (!enabled() || (!session.askEffort && !manual) || exercise.skipped || ((exercise.feedback?.effort || exercise.feedback?.note) && !manual)) return;
-      return askPrompt({type:"effort", exercise, valid:() => true,
+      // An overall check-in belongs to a particular run of this exercise.
+      // Reopened sets, a substitution or a newer note invalidate an old answer,
+      // even if the athlete is still looking at the original Coach panel.
+      const snapshot = () => JSON.stringify([exercise.exId,exercise.feedback??null,
+        exercise.sets.map(set=>[set.id,!!set.done,set.at??null])]);
+      const expected=snapshot();
+      return askPrompt({type:"effort", exercise, valid:() => snapshot()===expected,
         question:"How did that exercise feel overall? Tell me what went well or why you stopped, or say skip."});
     }
     function setEffortPrompt(exercise, set, textOnly = false) {
