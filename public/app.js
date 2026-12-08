@@ -77,7 +77,7 @@ const RELEASE_NOTES=Object.freeze({
 const RELEASE_SEEN_KEY="whatsNewSeen:"+RELEASE_NOTES.id;
 let releaseNoticeSeen=false, releaseNoticeSaving=false;
 let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
-let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null;
+let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null, workoutTargets=null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 // RW-P53.05: experimental features the server has switched off (RW_DISABLED_FEATURES).
 const featureOff = name => Array.isArray(SERVER.disabled) && SERVER.disabled.includes(name);
@@ -157,6 +157,7 @@ async function load() {
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
   workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
   workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
+  workoutTargets=(await RWDB.get("kv","workoutTargets"))??null;
   releaseNoticeSeen=await RWDB.get("kv",RELEASE_SEEN_KEY)===true;
   // One-time recalculation of stored volume so past and new dumbbell work both count two hands.
   // Logged weights, reps and records are not changed.
@@ -3085,6 +3086,52 @@ function drawMachineDistanceRecords(group){
     <strong>${esc(value)} ${esc(group.unit)}</strong></div>
     <meter value="${value}" min="0" max="${max}" style="width:100%" aria-label="${esc(fmtDate(start))}: ${esc(value)} ${esc(group.unit)} recorded">${esc(value)} ${esc(group.unit)}</meter></div>`).join("");
 }
+let savingWorkoutTarget=false;
+function workoutTargetsCard(now){
+  const api=window.RWWorkoutTargets;
+  if(!api||!RWDB.compareAndPutWorkoutTargets)return "";
+  const displayDate=d=>parseYmd(d).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});
+  const goals=api.list(workoutTargets).map(t=>api.progress(t,SESS,now));
+  return `<section class="card stack" aria-label="Workout targets"><h3>Workout targets</h3>
+    <p class="small mute">Track how many workouts you log between two dates on this device. It doesn’t change your plan or reminders. Days only marked done don’t count.</p>
+    ${goals.length ? `<div class="list">${goals.map(g=>`<div class="li"><div class="grow"><b>${esc(g.name)}</b><p class="small" style="margin:0">${g.logged} of ${g.count} workouts logged · ${esc(g.status)}</p>
+      <p class="small mute" style="margin:0">${esc(displayDate(g.start))} to ${esc(displayDate(g.end))}. Baseline when saved: ${g.baseline} logged in the 7 days through ${esc(displayDate(g.baselineThrough))}.</p></div>
+      <button type="button" class="btn sm ghost" data-act="removeWorkoutTarget" data-goal="${esc(g.id)}" aria-label="Remove target: ${esc(g.name)}">Remove</button></div>`).join("")}</div>`:""}
+    ${goals.length<8 ? `<details class="stack"><summary>Add workout target</summary>
+      <form class="stack" id="workoutTargetForm"><label class="f">Target name<input name="name" required maxlength="60" placeholder="Build consistency"></label>
+      <div class="grid2"><label class="f">Start date<input type="date" name="start" value="${ymd(now)}" required></label>
+      <label class="f">Deadline<input type="date" name="end" value="${ymd(addDays(now,27))}" required></label></div>
+      <label class="f">Number of workouts<input name="count" type="number" min="1" max="366" step="1" value="8" required></label>
+      <button class="btn sm" type="submit">Save workout target</button></form></details>`:""}
+    </section>`;
+}
+async function writeWorkoutTarget(input,expected){
+  if(savingWorkoutTarget||route()!=="progress"||!window.RWWorkoutTargets||!RWDB.compareAndPutWorkoutTargets)return false;
+  if(expected&&expected.state!==workoutTargets){toast("Targets changed. Review them before trying again.");return false;}
+  savingWorkoutTarget=true;
+  try{
+    const before=workoutTargets,api=window.RWWorkoutTargets;
+    const next=expected?api.remove(before,expected.id):api.add(before,input,SESS,new Date());
+    if(!await RWDB.compareAndPutWorkoutTargets(JSON.stringify(before),next)){
+      workoutTargets=(await RWDB.get("kv","workoutTargets"))??null;
+      render();toast("Workout targets changed in another tab. Review and try again.");return false;
+    }
+    workoutTargets=next;
+    if(route()==="progress")render();
+    toast(expected?"Workout target removed. Workout logs weren’t changed.":"Workout target saved.");
+    return true;
+  }catch(error){toast(error.message||"Couldn’t save the workout target.");return false;}
+  finally{savingWorkoutTarget=false;}
+}
+function confirmRemoveWorkoutTarget(id){
+  if(route()!=="progress")return;
+  const row=window.RWWorkoutTargets?.list(workoutTargets).find(t=>t.id===id);
+  if(!row)return toast("That workout target was not found.");
+  const expected={id,state:workoutTargets};
+  const dialog=sheet(`<h3>Remove workout target?</h3><p>Remove <b>${esc(row.name)}</b>? The workouts you logged stay in History.</p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="workoutTargetRemoveConfirm">Remove target</button></div>`);
+  const button=dialog.querySelector("#workoutTargetRemoveConfirm");
+  button.onclick=async()=>{button.disabled=true;if(await writeWorkoutTarget(null,expected)){if(dialog.isConnected)closeSheet();}else button.disabled=false;};
+}
 VIEWS.progress = () => {
   const now = new Date(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
@@ -3096,6 +3143,7 @@ VIEWS.progress = () => {
   return `<div class="stack"><div class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></div>
   <div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Personal records</span></div></div>
   ${milestonesCard()}
+  ${workoutTargetsCard(now)}
   <div class="row"><a class="btn sm" href="#photos">Progress photos</a><a class="btn sm" href="#review">Program review</a>${S.settings.bodyOn ? '<a class="btn sm" href="#body">Body measurements</a>' : ""}</div>
   <div class="grid2"><a class="card qa2" href="#verdict">${ic("spark",26)}<b>Am I making progress?</b><span class="small mute">A direct verdict with the evidence</span></a><a class="card qa2" href="#checkin">${ic("progress",26)}<b>Weekly check-in</b><span class="small mute">Planned vs done, next steps</span></a></div>
   <div class="card"><div class="row between"><button class="btn sm" data-act="calNav" data-d="-1" aria-label="Previous month">‹</button><h3>${m.toLocaleDateString(undefined, {month:"long", year:"numeric"})}</h3><button class="btn sm" data-act="calNav" data-d="1" aria-label="Next month">›</button></div>
@@ -3108,6 +3156,12 @@ VIEWS.progress = () => {
   <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportStrong">Strong-format CSV</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
 };
 VIEWS.progress.after = () => {
+  const targetForm=$("#workoutTargetForm");
+  if(targetForm)targetForm.onsubmit=event=>{
+    event.preventDefault();
+    const fields=new FormData(targetForm);
+    void writeWorkoutTarget({id:uid(),name:fields.get("name"),start:fields.get("start"),end:fields.get("end"),count:Number(fields.get("count"))});
+  };
   const wk0 = mondayOf(new Date()).getTime(); const weeks = [];
   for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => x.start >= s && x.start < e); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + (x.volumeLb || 0), 0) * (S.settings.units === "kg" ? KG : 1))]); }
   barChart($("#consFig"), weeks.map(w => [w[0], w[1]]), {unit:" workouts"}); barChart($("#volFig"), weeks.map(w => [w[0], w[2]]), {color:"var(--chart2)", unit:" " + S.settings.units});
@@ -6773,6 +6827,7 @@ document.addEventListener("click", async e => {
     case "returnWrittenGuide": returnFromWrittenGuide(b); break;
     case "fav": { const id=b.dataset.ex, original=b.closest("#sheet"), returnContext=activeWrittenGuideContext(b); S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id]; await saveState(); if(original?.isConnected)exDetail(id,returnContext); break; }
     case "customEx": pickExercise("Find or create an exercise", {}, id => exDetail(id)); break;
+    case "removeWorkoutTarget": confirmRemoveWorkoutTarget(b.dataset.goal);break;
     case "calNav": { const n = new Date(); const m = calMonth || new Date(n.getFullYear(), n.getMonth(), 1); calMonth = new Date(m.getFullYear(), m.getMonth() + +b.dataset.d, 1); render(); break; }
     case "calcMode": calc.mode = b.dataset.m; render(); break;
     case "calcBump": calc.target = Math.max(0, (+calc.target || 0) + +b.dataset.d); $("#calcBody").innerHTML = calcBody(); break;

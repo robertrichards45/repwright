@@ -65,6 +65,44 @@ async def main():
         await details.click()
         await expect(trend).to_contain_text("some effort ratings are missing")
         await expect(trend.get_by_text("Worth a closer look:",exact=False)).to_have_count(0)
+        # Dated workout-count targets are optional, local and preserve all History entries.
+        await page.evaluate("""async()=>{
+          for(const [id,at,completionOnly] of [
+            ["fixture-done","2026-12-07T10:00Z",false],["fixture-marked","2026-12-07T09:00Z",true],
+            ["fixture-future","2026-12-07T13:00Z",false]
+          ]){
+            const start=Date.parse(at);
+            await RWDB.put('sessions',id,{id,start,end:start+60000,name:"Synthetic workout",completionOnly,exercises:[]});
+          }
+        }""")
+        await page.goto(BASE+"/#progress")
+        await page.reload()
+        targets=page.get_by_role("region",name="Workout targets")
+        await expect(targets).to_be_visible()
+        baseline=await page.evaluate("async()=>JSON.stringify(await RWDB.all('sessions'))")
+        async def add_target(name, count, deadline):
+            await targets.get_by_text("Add workout target",exact=True).click()
+            await targets.get_by_label("Target name").fill(name)
+            await targets.get_by_label("Number of workouts").fill(count)
+            await targets.get_by_label("Deadline").fill(deadline)
+            await targets.get_by_role("button",name="Save workout target").click()
+            await expect(targets.get_by_text(name,exact=True)).to_be_visible()
+        await add_target("Two sessions this week","2","2026-12-14")
+        await add_target("Eight sessions this month","8","2027-01-03")
+        await expect(targets).to_contain_text("1 of 2 workouts logged")
+        await expect(targets).to_contain_text("1 of 8 workouts logged")
+        await expect(targets).to_contain_text("Baseline when saved: 1 logged")
+        await page.reload()
+        await expect(targets).to_contain_text("Two sessions this week")
+        await targets.get_by_role("button",name="Remove target: Two sessions this week").click()
+        dialog=page.get_by_role("dialog")
+        await dialog.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(targets).to_contain_text("Two sessions this week")
+        await targets.get_by_role("button",name="Remove target: Two sessions this week").click()
+        await dialog.get_by_role("button",name="Remove target",exact=True).click()
+        await expect(targets).not_to_contain_text("Two sessions this week")
+        await expect(targets).to_contain_text("Eight sessions this month")
+        assert await page.evaluate("async()=>JSON.stringify(await RWDB.all('sessions'))")==baseline
         assert not errors, errors
         assert not writes, writes
         await b.close()
