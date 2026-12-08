@@ -7,6 +7,20 @@
   const pad=n=>String(n).padStart(2,'0');
   const key=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-');
   const defaults=Object.freeze({enabled:false,mode:'program',days:Object.freeze([1,3,5]),start:'18:00',end:'22:00',quietFrom:'',quietUntil:'',snoozeMinutes:30,maxSnoozes:2});
+  const toneOptions=Object.freeze({coach:"Match Coach style",gentle:"Gentle",encouraging:"Encouraging",direct:"Direct"});
+  const toneCopy=Object.freeze({
+    gentle:"Your workout window is open if you feel ready.",
+    encouraging:"Ready to move? This is your workout window.",
+    direct:"Your workout window is open. Start when you’re ready.",
+    practical:"Your workout is on the schedule. Check the plan when you’re ready.",
+    friendly:"Hey, your workout window is open if you’re up for it."
+  });
+  const styles=Object.freeze({calm:"gentle",supportive:"gentle",beginner:"gentle",motivational:"encouraging",
+    intense:"direct",drill:"direct",competitive:"direct",discipline:"practical",trainer:"practical",gymBro:"friendly"});
+  function message(tone,coachStyle){
+    const selected=Object.hasOwn(toneOptions,tone)&&tone!=="coach"?tone:Object.hasOwn(styles,coachStyle)?styles[coachStyle]:"encouraging";
+    return toneCopy[selected];
+  }
   // Compare calendar dates, not elapsed 24-hour periods: DST cannot shift the cycle.
   function calendarDay(value){
     if(typeof value!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(value))return null;
@@ -31,15 +45,23 @@
   const within=(now,start,end)=>start<end?(start<=now&&now<end):(now>=start||now<end);
   function normalize(value){
     if(!value||typeof value!=='object')throw Error('Choose reminder settings first.');
-    const {enabled,mode,days,start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes,pauseThrough=""}=value;
+    const {enabled,mode,days,start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes,pauseThrough="",tone="coach"}=value;
     if(typeof enabled!=='boolean'||!['program','custom','rotation'].includes(mode))throw Error('Choose a reminder schedule.');
     if(!Array.isArray(days)||days.length>7||days.some(d=>!Number.isInteger(d)||d<0||d>6)||(enabled&&mode==='custom'&&!days.length))throw Error('Choose at least one valid reminder day.');
     if(!validTime(start)||!validTime(end)||start===end)throw Error('Start and cutoff must be different valid times.');
     if(Boolean(quietFrom)!==Boolean(quietUntil)||(quietFrom&&(!validTime(quietFrom)||!validTime(quietUntil)||quietFrom===quietUntil)))throw Error('Set both quiet hours to different times, or leave both blank.');
     if(![15,30,60].includes(snoozeMinutes)||!Number.isInteger(maxSnoozes)||maxSnoozes<0||maxSnoozes>4)throw Error('Choose a supported snooze interval and limit.');
+    if(typeof tone!=='string'||!Object.hasOwn(toneOptions,tone))throw Error('Choose a supported reminder tone.');
     if(pauseThrough!==''&&calendarDay(pauseThrough)===null)throw Error('Choose a valid pause-through date or leave it blank.');
     return {enabled,mode,days:[...new Set(days)].sort(),start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes,
-      ...(pauseThrough?{pauseThrough}:{}),...(mode==='rotation'?{rotation:readRotation(value.rotation)}:{})};
+      ...(tone!=="coach"?{tone}:{}),...(pauseThrough?{pauseThrough}:{}),...(mode==='rotation'?{rotation:readRotation(value.rotation)}:{})};
+  }
+  function updateSettings(before,value){
+    const settings=normalize(value);
+    let prior;
+    try { prior=normalize(before?.settings); } catch {}
+    const windowKey=({tone,...window})=>JSON.stringify(window);
+    return {settings,action:prior&&windowKey(prior)===windowKey(settings)?before.action??null:null};
   }
   function scheduleDate(c,now){
     const opened=new Date(now),end=minutes(c.end);
@@ -69,6 +91,6 @@
     if(!skip&&!due.canSnooze)throw Error('The snooze limit has been reached for this window.');
     return {settings:state.settings,action:{date:due.scheduled,used:due.used+(skip?0:1),skipped:skip===true,until:skip?null:now.getTime()+due.snoozeMinutes*60000}};
   }
-  const api={defaults,normalize,decide,act,scheduleDate};
+  const api={defaults,toneOptions,message,normalize,updateSettings,decide,act,scheduleDate};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutReminders=api;
 })(typeof window==='undefined'?globalThis:window);
