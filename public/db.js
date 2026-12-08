@@ -315,6 +315,29 @@ window.RWDB = (() => {
       });
     }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
+    readBackup: async () => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        // Finishing a workout moves it from kv to sessions atomically. Read both in the
+        // same snapshot and never mix an old screen's copy with newer persisted records.
+        const t = db.transaction(["kv","programs","sessions","meals"],"readonly");
+        const kv = t.objectStore("kv"), meals = t.objectStore("meals");
+        const fields = ["state","active","fitnessTests","gymProfiles","workoutTargets","workoutReminderPresets"];
+        const saved = fields.map(key=>kv.get(key));
+        const programs = t.objectStore("programs").getAll(), sessions = t.objectStore("sessions").getAll();
+        const mealDays = meals.getAllKeys(), mealEntries = meals.getAll();
+        t.oncomplete = () => resolve({programs:programs.result,sessions:sessions.result,
+          meals:Object.fromEntries(mealDays.result.map((day,index)=>[day,mealEntries.result[index]])),
+          ...Object.fromEntries(fields.map((key,index)=>[key,saved[index].result]))});
+        t.onerror = t.onabort = () => reject(t.error || new Error("Could not read saved backup records."));
+      });
+    },
+    markBackupCreated: summary => tx("kv","readwrite",async store=>{
+      const state=await req(store.get("state"));
+      if(state?.lastBackup?.at>summary.at)return state.lastBackup;
+      await req(store.put({...state,lastBackup:summary},"state"));
+      return summary;
+    }),
     putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null,gymMerge=null,extraMerges=[]) => {
       const keys=new Set(["workoutTargets","workoutReminderPresets"]);
       if(!Array.isArray(extraMerges)||extraMerges.length>2||
