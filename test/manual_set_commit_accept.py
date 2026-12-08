@@ -134,6 +134,45 @@ async def main():
         await page.reload()
         await expect(page.locator("#timer")).to_be_visible()
         await expect(page.locator("#restCompletion")).to_be_hidden()
+        # Reopening an older set cannot cancel a different set's active rest,
+        # even where both belong to the same exercise and the timer was extended.
+        await page.evaluate("""async()=>{
+          const old=await RWDB.get('kv','active'),e=old.exercises[0];
+          delete old.restEnd;delete old.restFor;delete old.restSource;
+          old.exercises=[{...e,sets:[{id:'first',t:'n',w:'100',u:'lb',r:'8'},{id:'second',t:'n',w:'100',u:'lb',r:'8'}]}];
+          await RWDB.put('kv','active',old);
+        }""")
+        await page.reload()
+        one=page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]')
+        two=page.locator('[data-act=doneSet][data-ei="0"][data-si="1"]')
+        await one.click()
+        await expect(one).to_have_attribute("aria-pressed","true")
+        await two.click()
+        await expect(two).to_have_attribute("aria-pressed","true")
+        start=await rest_deadline()
+        await page.get_by_role("button",name="Add 15 seconds").click()
+        await page.wait_for_function("async end=>(await RWDB.get('kv','active')).restEnd===end",arg=start+15000)
+        extended=await rest_deadline()
+        await one.click()
+        await expect(one).to_have_attribute("aria-pressed","false")
+        assert await rest_deadline()==extended
+        assert not await page.evaluate("()=>__calls.some(m=>m.type==='restCancel')")
+        # Persistence and reopening the app must not lose exact ownership.
+        await page.reload()
+        await expect(page.locator("#timer")).to_be_visible()
+        await fault()
+        await two.click()
+        await expect(page.get_by_text("Couldn’t save this set. Try again.",exact=True)).to_be_visible()
+        await expect(two).to_have_attribute("aria-pressed","true")
+        assert await rest_deadline()==extended
+        assert not await page.evaluate("()=>__calls.some(m=>m.type==='restCancel')")
+        await page.evaluate("()=>__restoreWrite()")
+        await two.click()
+        await expect(two).to_have_attribute("aria-pressed","false")
+        await expect(page.locator("#timer")).to_have_count(0)
+        assert await rest_deadline()==0
+        assert not await page.evaluate("async()=>!!(await RWDB.get('kv','active')).restSource")
+        assert await page.evaluate("()=>__calls.filter(m=>m.type==='restCancel').length")==1
         assert not calls and not errors,(calls,errors)
         await browser.close()
     print("PASS manual set and undo: durable retries, truthful feedback, and rest only changes on a saved write.")
