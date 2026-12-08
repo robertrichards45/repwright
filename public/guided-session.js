@@ -121,7 +121,7 @@ window.RWGuidedSession = (() => {
       silence();
       native({type:"guidedStop"});
       status("Your workout will continue during the Coach conversation.");
-      const release = () => {
+      const release = ({quietHandoff = false} = {}) => {
         if (!ownsPanel()) return;
         delete scope.conversation;
         const {S} = state();
@@ -135,8 +135,8 @@ window.RWGuidedSession = (() => {
         const deferred = scope.deferredPrompt;
         delete scope.deferredPrompt;
         if (document.hidden) { scope.restCueDue = false; return; }
-        if (validPromptTarget(deferred)) void askPrompt({...deferred,textOnly:!!deferred.panelSpoken});
-        else if (scope.restCueDue && state().restEnd <= Date.now()) void nextCue(true);
+        if (validPromptTarget(deferred)) void askPrompt({...deferred,quietHandoff,textOnly:quietHandoff || !!deferred.panelSpoken});
+        else if (scope.restCueDue && state().restEnd <= Date.now()) void nextCue(true,quietHandoff);
         scope.restCueDue = false;
       };
       release.notice = () => {
@@ -594,7 +594,7 @@ window.RWGuidedSession = (() => {
     const phaseCue = next => window.RWWorkoutPhases?.nextGuidedCue(state().ACTIVE,next,Date.now(),{offerGeneral:state().S.settings.guidedWarmupOffer!==false});
     const describeStep = next => phaseCue(next)?.message || describe(next);
     const restNoticeKind = phase => phase?.phase || (phase ? "warning" : "set");
-    function nextCue(rest = false) {
+    function nextCue(rest = false, textOnly = false) {
       if (!enabled() || session.quiet) return;
       if (session.conversation) {
         if (rest) {
@@ -617,8 +617,9 @@ window.RWGuidedSession = (() => {
       if (currentPrompt()) return;
       const n = currentSet();
       const phase = phaseCue(n);
-      if (phase) return say(phase.message, false, true);
+      if (phase) return textOnly ? status(phase.message) : say(phase.message, false, true);
       if (n?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
+      if (textOnly) return status(describe(n));
       const opening = rest && n && RWGuided.personalities.encourageAtRest(coachPrefs().frequency, session.rests++) ? RWGuided.exerciseEncouragement(session.style,session.line++,n.e,coachPrefs().adult) + " " : "";
       return say(opening + describe(n));
     }
@@ -740,7 +741,7 @@ window.RWGuidedSession = (() => {
     function type(commandOnly = false) {
       if (!enabled()) return;
       const target = !commandOnly && currentPrompt() && ["effort","heartRate"].includes(prompted.type) &&
-        (micMuted() || (prompted.type === "effort" && prompted.retryText)) ? prompted : null;
+        (micMuted() || prompted.quietHandoff || (prompted.type === "effort" && prompted.retryText)) ? prompted : null;
       const draft = target?.retryText;
       const label = target?.type === "heartRate" ? "Heart rate (BPM)" : target ? "Workout feedback" : "Command or question";
       const targetLabel = target?.exercise ? [

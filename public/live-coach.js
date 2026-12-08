@@ -102,7 +102,7 @@ window.RWLiveCoach = (() => {
     const blocked = unavailable || (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia
       ? "Live voice needs microphone and WebRTC support. Open BeyondRep on your iPhone or in Safari." : "");
     let call = null, playback = null, speech = null;
-    let greeted = false;
+    let greeted = false, quietHandoff = false;
     const history = [];
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
@@ -357,6 +357,7 @@ window.RWLiveCoach = (() => {
     function stop(message, reason = "user-end", evidence = {}) {
       const previous = call;
       const checkIn = previous && feedback?.get();
+      if (previous) quietHandoff = true;
       // Let a hangup relinquish audio instead of handing it straight to a
       // waiting check-in. Keep this check-in available for an explicit answer.
       if (checkIn) attemptedFeedback = checkIn.key;
@@ -605,7 +606,7 @@ window.RWLiveCoach = (() => {
       window.removeEventListener("rw-guided-result", receiveSpeech);
       document.removeEventListener("visibilitychange", background);
       feedback?.observe(undefined);
-      onDispose?.();
+      onDispose?.({quietHandoff});
     }
     observer.observe(document.body, {childList:true});
     window.addEventListener("hashchange", leave);

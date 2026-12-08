@@ -11,7 +11,7 @@ const source = readFileSync(require.resolve("../public/live-coach.js"), "utf8");
 
 function harness({feedback = null, native = () => {}} = {}) {
   const nodes = new Map(), winListeners = new Map(), docListeners = new Map(), timers = new Map();
-  let time = 0, nextTimer = 0, sheetClosed = 0, disposed = 0, audioReleased = 0;
+  let time = 0, nextTimer = 0, sheetClosed = 0, disposed = 0, audioReleased = 0, disposal;
   const schedule = (callback, delay) => { const id = ++nextTimer; timers.set(id, {callback, deadline:time + delay}); return id; };
   const advance = ms => {
     const until = time + ms;
@@ -48,12 +48,12 @@ function harness({feedback = null, native = () => {}} = {}) {
     fetch:async () => new Response(answer),
   });
   window.RWLiveCoach.open({feedback, native, onDeviceCheckIn:!!feedback, sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "",
-    closeSheet:() => { sheetClosed++; dialog.isConnected = false; }, onDispose:() => { disposed++; },onAudioReleased:()=>{audioReleased++;} });
+    closeSheet:() => { sheetClosed++; dialog.isConnected = false; }, onDispose:options => { disposed++; disposal = options; },onAudioReleased:()=>{audioReleased++;} });
   const start = () => nodes.get("#liveCoachStart").onclick();
   const hungUp = () => track.stopped === true && peer.closed === true && channel.closed === true && timers.size === 0;
   return {nodes, winListeners, docListeners, advance, track, start, hungUp, channel,peer,
     get audioReleased() {return audioReleased;},
-    get sheetClosed() { return sheetClosed; }, get disposed() { return disposed; }};
+    get disposal() { return disposal; }, get sheetClosed() { return sheetClosed; }, get disposed() { return disposed; }};
 }
 
 test("navigating away mid-call hangs up and stops listening for page events", async () => {
@@ -64,6 +64,7 @@ test("navigating away mid-call hangs up and stops listening for page events", as
   assert.ok(h.hungUp(), "mic, peer, channel and timers all released");
   assert.equal(h.sheetClosed, 1);
   assert.equal(h.disposed, 1);
+  assert.equal(h.disposal?.quietHandoff,true);
   assert.equal(h.winListeners.size, 0, "no hashchange/pagehide listeners left behind");
   assert.equal(h.docListeners.size, 0, "no visibilitychange listener left behind");
 });
@@ -141,6 +142,7 @@ test("ending live voice leaves a waiting workout check-in accessible but does no
   assert.deepEqual(messages,["guidedListen"],"the user can still explicitly answer by voice");
   h.winListeners.get("hashchange")();
   assert.deepEqual(messages,["guidedListen","guidedStop"]);
+  assert.equal(h.disposal?.quietHandoff,true,"closing after hangup must also keep the workout quiet");
 });
 
 test("a later workout check-in can still read hands-free after a conversation ends", async () => {
