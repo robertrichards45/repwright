@@ -124,6 +124,32 @@ async def main():
         await web.evaluate("()=>window.finishTimerResume()")
         assert await web.evaluate("()=>window.timerMediaStarts.length")==2
         assert len(await web.evaluate("()=>window.timerDiagnosticTones"))==2
+        # Leaving Help while the chime is still unlocking must not produce a
+        # stale diagnostic tone in Coach. Actual workout alarms are separate.
+        await timer.click()
+        await web.evaluate("()=>{window.timerResumePaused=true;}")
+        await web.clock.fast_forward(10100)
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("Timer check finished")
+        await web.evaluate("()=>location.hash='coach'")
+        await expect(web.locator("#deviceTimerStatus")).to_have_count(0)
+        await web.evaluate("()=>window.finishTimerResume()")
+        await web.clock.run_for(500)
+        assert await web.evaluate("()=>window.timerMediaStarts.length")==2
+        assert len(await web.evaluate("()=>window.timerDiagnosticTones"))==2, "a late Help chime must not play on Coach"
+        await web.evaluate("()=>location.hash='help'")
+        await expect(timer).to_be_enabled()
+        # If the alternate media player is already pending, navigation stops
+        # it promptly rather than leaving it holding this app's audio.
+        await web.evaluate("()=>{window.timerToneBlocked=true;window.timerMediaHangs=true;}")
+        pauses=await web.evaluate("()=>window.timerMediaPauses")
+        await timer.click()
+        await web.clock.fast_forward(10100)
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("Timer check finished")
+        await web.evaluate("()=>location.hash='coach'")
+        await expect(web.locator("#deviceTimerStatus")).to_have_count(0)
+        assert await web.evaluate("()=>window.timerMediaPauses")>pauses
+        await web.evaluate("()=>location.hash='help'")
+        await web.evaluate("()=>{window.timerToneBlocked=false;window.timerMediaHangs=false;}")
         assert expected==await web.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
         assert not any(path in url for url in web_requests for path in ("/api/ai","/api/voice","/api/guided-voice","/api/live-coach"))
         await normal.set_offline(False)
