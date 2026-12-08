@@ -13,7 +13,7 @@ The iPhone app wraps the web app and adds rest notifications on the lock screen,
 For a no-AI check, open **More → Help & status → Device voice check**. Play the test tone first on the speaker and then on your headphones. The separate 10-second check shows whether the timer reaches zero; it does not start a workout or play a background alert. Test microphone is available only in a supported installed wrapper. These checks do not certify lock-screen, AirPods, or Watch behavior.
 
 ## Run it on your Windows PC
-1. Install Node.js 18 or newer (nodejs.org).
+1. Install Node.js 24 (nodejs.org). Production is pinned to Node 24 through `engines` in package.json.
 2. In this folder: `npm install` then `npm start`
 3. Open http://localhost:3000
 
@@ -28,6 +28,7 @@ For a no-AI check, open **More → Help & status → Device voice check**. Play 
 | `ANTHROPIC_MODEL` | Optional model override. |
 | `OPENAI_MODEL_<ROLE>` / `ANTHROPIC_MODEL_<ROLE>` | Optional per-role model: `DIALOGUE` (Coach chat), `TEXT`, `PLANNING` (program design), `STRUCTURED`, `VISION` (photos and workout screenshots). Unset roles use the main model; a failing override falls back once to the main model. Remove the variable to roll back. |
 | `RW_DISABLED_FEATURES` | Optional kill switches for experimental features, comma-separated: `live-voice`, `cloud-voice`, `camera`, `photo-import`. Switched-off features are refused by the server, listed in `/api/health`, and shown as "turned off right now" in the app; manual logging, timers and saved data are unaffected. Unknown names are ignored. `RW_AI_PAUSED=true` still pauses all AI. |
+| `RW_REPLACEMENT_TEXT_MODEL`, `RW_REPLACEMENT_SPEECH_MODEL` | Optional: the models Settings → Model check compares against the current ones (defaults `gpt-6-luna` and `gpt-realtime-2.1-mini`, OpenAI's announced replacements). Comparing changes nothing; switching is done with `OPENAI_MODEL` and `RW_STAGING_REALTIME_SPEECH=1`. |
 
 ## Data & privacy
 - Workouts, programs, notes, food logs and clips are stored **only on the device** (IndexedDB). Export backups from Progress or Settings.
