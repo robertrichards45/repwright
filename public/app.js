@@ -2693,12 +2693,17 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   }
   guidedWrite = true;
   try {
-    if (!await RWDB.compareAndPutActive(expected,draft) || ACTIVE !== workout || guidedWorkoutKey(workout) !== expected) {
-      return {ok:false,reason:"changed"};
+    if (!await RWDB.compareAndPutActive(expected,draft)) return {ok:false,reason:"changed"};
+    if (ACTIVE === workout && guidedWorkoutKey(workout) === expected) {
+      const {sets,...fields} = updated;
+      Object.assign(exercise,fields);
+      sets.forEach((entry,i) => Object.assign(exercise.sets[i],entry));
+    } else {
+      // The transaction already committed; a newer view is not a failed save.
+      // Refresh instead of copying the old draft over a newer in-memory view.
+      if(ACTIVE === workout)activeSyncBase ??= expected;
+      queueOtherWindowRefresh();
     }
-    const {sets,...fields} = updated;
-    Object.assign(exercise,fields);
-    sets.forEach((entry,i) => Object.assign(exercise.sets[i],entry));
     return {ok:true};
   } catch {
     return {ok:false,reason:"storage"};

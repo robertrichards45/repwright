@@ -43,6 +43,17 @@ async def main():
         await page.locator("#exerciseFeedbackForm textarea").fill("It felt comfortable")
         await failure("compareAndPutActive","active")
         assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).exercises[0].feedback")
+        # A view-only change between database commit and the receipt must not
+        # make the app say a successful save was lost.
+        await page.evaluate("""()=>{
+          const write=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=async (...args)=>{
+            RWDB.compareAndPutActive=write;
+            const committed=await write(...args);
+            if(committed)window.__rw.state.ACTIVE.workoutNote='A separate view update';
+            return committed;
+          };
+        }""")
         await page.get_by_role("button",name="Save feedback",exact=True).click()
         await expect(page.get_by_text("Feedback saved",exact=True)).to_be_visible()
         active = await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].feedback")
