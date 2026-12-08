@@ -138,6 +138,10 @@
     if (/^(?:mute (?:my |the )?(?:mic|microphone)|stop listening)$/.test(text)) return {type:"mute_coach_mic"};
     if (/^(?:go quiet|quiet mode|pause coaching)$/.test(text)) return {type:"pause_coach"};
     if (/^(?:resume coaching|coach again)$/.test(text)) return {type:"resume_coach"};
+    if (/^(?:what equipment (?:is confirmed|is set|have i confirmed|did i confirm) for (?:this|my) workout|what equipment did i confirm today|show (?:my |the )?confirmed workout equipment)$/.test(text))
+      return {type:"get_workout_equipment",scope:"workout"};
+    if (/^(?:what equipment (?:is listed |is saved )?in my (?:fitness )?profile|what equipment have i saved in my (?:fitness )?profile|show my saved profile equipment)$/.test(text))
+      return {type:"get_workout_equipment",scope:"profile"};
     if (/^(?:i(?:'m| am) (?:(?:training|working out) )?(?:at|in) (?:a |the |my )?(?:different|commercial|hotel|travel|home) gym(?: today)?|different gym today)$/.test(text))
       return {type:"workout_equipment_location"};
     const equipment=/^(?:for (?:this workout|today) i (?:only )?have|today i (?:only )?have|i (?:only )?have for (?:this workout|today)) (.+)$/.exec(text);

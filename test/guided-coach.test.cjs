@@ -30,6 +30,13 @@ test("explicit set commands accept weight and reps transcribed as number words",
   }
 });
 
+test("equipment readback recognizes only recorded or confirmed scope",()=>{
+  assert.deepEqual(RWGuided.parse("What equipment is confirmed for this workout?"),{type:"get_workout_equipment",scope:"workout"});
+  assert.deepEqual(RWGuided.parse("What equipment is saved in my fitness profile?"),{type:"get_workout_equipment",scope:"profile"});
+  assert.equal(RWGuided.parse("What equipment do I need for this workout?").type,"question");
+  assert.equal(RWGuided.parse("I am at a hotel gym today").type,"workout_equipment_location");
+});
+
 test("literal check-ins recognize a finished set without treating gym chatter as a log", () => {
   assert.deepEqual(RWGuided.parse("OK Coach, I finished my set. I did six"), {
     type:"set", reps:6, load:null, unit:null, bodyweight:false,
