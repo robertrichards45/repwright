@@ -2715,21 +2715,27 @@ function playTimerMedia(frequency) {
     }catch{dispose();}
   });
 }
+let timerAudioVisit=0;
+document.addEventListener("visibilitychange",()=>{timerAudioVisit++;});
 async function playCountdownChime(frequency=880) {
   if(!S.settings.sound)return "disabled";
   if(document.hidden)return "hidden";
   if(playLocalTimerTone(actx,frequency))return "started";
-  const issued=Date.now();
-  // Safari may suspend audio again after an interruption. Don't replay an old alert on a later tap.
+  const issued=performance.now(), visit=timerAudioVisit;
+  const away=()=>document.hidden||visit!==timerAudioVisit;
+  // A suspended audio engine can leave resume() pending. Give it a short
+  // chance, leaving time for the independent media player to start instead.
   if(actx && actx.state!=="running"){
-    const context=await Promise.race([armWorkoutAudio(),new Promise(resolve=>setTimeout(()=>resolve(null),1250))]);
+    let timeout;
+    const context=await Promise.race([armWorkoutAudio(),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),400);})]);
+    clearTimeout(timeout);
     if(!S.settings.sound)return "disabled";
-    if(document.hidden)return "hidden";
-    if(Date.now()-issued>1250)return "unavailable";
+    if(away())return "hidden";
+    if(performance.now()-issued>1250)return "unavailable";
     if(context && context===actx && playLocalTimerTone(context,frequency))return "started";
   }
   if(await playTimerMedia(frequency))return "media";
-  return document.hidden ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
+  return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
 }
 function timerSignal(frequency) {
   const chime=playCountdownChime(frequency);
