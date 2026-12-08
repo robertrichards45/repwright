@@ -1233,7 +1233,7 @@ VIEWS.revisions = () => {
 };
 
 /* ================= TRAIN / LOGGER ================= */
-let restEnd = 0, restFor = "", tick = null;
+let restEnd = 0, restFor = "", tick = null, restCompletion = null;
 function prevSetsFor(exId) { for (const s of SESS) { const e = s.exercises.find(x => x.exId === exId && !x.skipped); if (e) return {s, e, sets:e.sets.filter(z => z.t !== "w" && z.done)}; } return null; }
 function bestOf(exId, before = Infinity) {
   let best = {e1:0};
@@ -1586,6 +1586,7 @@ VIEWS.train = () => {
   </div>
   <div class="thumbbar" id="thumbbar">
     <div class="row between"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div>
+    <p id="restCompletion" role="status" class="small mute" style="margin:0" ${restCompletionText(A) ? "" : "hidden"}>${esc(restCompletionText(A))}</p>
     ${A.interval ? intervalHtml(A.interval) : `${restEnd > Date.now() ? timerHtml() : ""}
     <div class="row tb-main">${next ? nextSetBar(next) : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri" data-act="finishW">Finish</button>`}</div>`}
   </div>`;
@@ -2252,6 +2253,7 @@ function startIntervals(exercise) {
 
   guide.clearHeartRate?.();
   restEnd = workout.restEnd = 0;
+  restCompletion = null;
   native({type:"restCancel"});
   workout.interval = {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work", end:Date.now() + duration.work * 1000};
   void actx?.resume().catch(() => {});
@@ -2464,7 +2466,14 @@ function tickFn() {
   guide.cardioTick(Date.now());
   if (!restEnd) return;
   const left = Math.ceil((restEnd - Date.now()) / 1000); let t = $("#timer");
-  if (left <= 0) { if (t) t.remove(); restEnd = 0; haptic("success"); if (ACTIVE) { ACTIVE.restEnd = 0; saveActive(); } restDone(); return; }
+  if (left <= 0) {
+    if (t) t.remove();
+    restEnd = 0;
+    haptic("success");
+    if (ACTIVE) { ACTIVE.restEnd = 0; saveActive(); }
+    restDone();
+    return;
+  }
   if (!t && route() === "train") $("#thumbbar")?.insertAdjacentHTML("afterbegin", timerHtml());
   const tl = $("#tleft"); if (tl) tl.textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
 }
@@ -2571,9 +2580,33 @@ function timerSignal(frequency) {
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
   return chime;
 }
+function restCompletionText(workout) {
+  const receipt = restCompletion;
+  if (!workout || receipt?.workout !== workout || restEnd || workout.interval) return "";
+  const details = {
+    disabled:" Timer chimes are off in Settings.",
+    hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
+    unavailable:" BeyondRep couldn’t start the chime."
+  };
+  return "Rest is over." + (details[receipt.outcome] || "");
+}
+function drawRestCompletion() {
+  const status = $("#restCompletion");
+  if (!status) return;
+  const message = restCompletionText(ACTIVE);
+  if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
+}
 function restDone() {
+  const receipt = restCompletion = {workout:ACTIVE,outcome:null};
+  drawRestCompletion();
   if (guide.enabled()) void guide.nextCue(true);
-  timerSignal(880);
+  const signal = timerSignal(880);
+  void signal.then(outcome=>{
+    if (restCompletion !== receipt || ACTIVE !== receipt.workout) return;
+    receipt.outcome = outcome;
+    drawRestCompletion();
+  });
   if (S.settings.notify && document.hidden && "Notification" in window && Notification.permission === "granted") navigator.serviceWorker?.ready.then(r => r.showNotification("Rest's over", {body:"Time for your next set.", tag:"rest", silent:false})).catch(() => {});
 }
 function startRest(e, notify = true) {
@@ -2643,6 +2676,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
       }
     }
   } else await saveActive();
+  if (restEnd && restEnd !== previousRest.restEnd) restCompletion = null;
   render();
   if (z.done) guide.afterSet(z, e);
   const committedSet=JSON.stringify(z);
@@ -2970,6 +3004,7 @@ async function dispatchGuidedAction(action) {
     if (!await RWDB.compareAndPutActive(expected,draft) || ACTIVE !== workout) return {ok:false, reason:"changed"};
     if (guidedWorkoutKey(workout) !== expected) return {ok:false, reason:"changed"};
     if (action.type === "extend_rest_timer" || action.type === "start_rest_timer") {
+      restCompletion = null;
       restEnd = workout.restEnd = draft.restEnd;
       restFor = workout.restFor = draft.restFor;
       const seconds = Math.max(0, Math.ceil((restEnd - Date.now()) / 1000));
