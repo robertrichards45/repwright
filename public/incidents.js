@@ -22,6 +22,9 @@
     "ai.stalled":{area:"ai", severity:"warn", label:"An AI request took too long"},
     "ai.provider":{area:"ai", severity:"warn", label:"The AI provider refused or failed"},
     "journal.reset":{area:"app", severity:"warn", label:"The incident journal was unreadable and was reset"},
+    "startup.failed":{area:"app", severity:"error", label:"BeyondRep didn’t finish starting"},
+    "startup.recovered":{area:"app", severity:"warn", label:"Start-up needed an automatic retry"},
+    "startup.slow":{area:"app", severity:"warn", label:"Start-up was slow"},
   };
   const CAUSES = ["code", "connectivity", "audio-route", "os-interruption", "permissions", "provider", "storage", "unknown"];
 
@@ -52,6 +55,7 @@
     }
     if (code === "data.invariant" && /^\d{1,2} of \d{1,2} recent workouts have a stored volume that doesn't match their sets$/.test(raw)) return raw;
     if (code === "journal.reset" && raw === "stored journal unreadable") return raw;
+    if (code.startsWith("startup.") && /^(?:script:[\w.-]{1,40}|slow|storage|\d{1,3}(?:\.\d)? s (?:cold|warm))$/.test(raw)) return raw;
     return "";
   }
 

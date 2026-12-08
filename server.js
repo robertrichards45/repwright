@@ -59,7 +59,7 @@ const CACHE = path.join(__dirname, ".cache");
 const POSE_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task";
 const POSE_FILE = path.join(CACHE, "pose_landmarker_lite.task");
 
-const TYPES = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css",".woff2":"font/woff2",".json":"application/json",".webmanifest":"application/manifest+json",".png":"image/png",".svg":"image/svg+xml",".wasm":"application/wasm",".task":"application/octet-stream",".ico":"image/x-icon"};
+const TYPES = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css",".woff2":"font/woff2",".json":"application/json",".webmanifest":"application/manifest+json",".png":"image/png",".svg":"image/svg+xml",".wasm":"application/wasm",".task":"application/octet-stream",".ico":"image/x-icon",".webp":"image/webp",".m4a":"audio/mp4",".jpg":"image/jpeg"};
 
 // Download the pose model once so the phone loads it from this server (and the service worker can cache it for offline use).
 async function ensurePoseModel() {
@@ -101,9 +101,19 @@ function send(res, code, body, type = "application/json", extra = {}) {
   res.writeHead(code, headersWith({"Content-Type":type, ...extra}));
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
-function serveFile(res, file, cache, extra = {}) {
+const STATIC = require("./static-assets").createStaticCache();
+function serveFile(res, file, cache, extra = {}, req = null) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) return send(res, 404, "Not found", "text/plain");
+    // App files: compressed body and ETag/304 (startup reliability). Range requests and very large files stream as before.
+    if (req && !req.headers.range && st.size <= 8 * 1024 * 1024) {
+      let out;
+      try { out = STATIC.respond(file, st, req); } catch { out = null; }
+      if (out) {
+        res.writeHead(out.status, headersWith({"Content-Type":TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control":cache, ...extra, ...out.headers}));
+        return res.end(req.method === "HEAD" || !out.body ? undefined : out.body);
+      }
+    }
     res.writeHead(200, headersWith({"Content-Type":TYPES[path.extname(file)] || "application/octet-stream", "Content-Length":st.size, "Cache-Control":cache, ...extra}));
     // A read error must end this response, not crash the server.
     fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
@@ -340,7 +350,7 @@ const server = http.createServer(async (req, res) => {
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");
     const nc = /\.(html|js|webmanifest)$/.test(f) ? "no-cache" : "public, max-age=86400";
-    return serveFile(res, f, nc);
+    return serveFile(res, f, nc, {}, req);
   } catch (e) {
     if (e instanceof URIError) return send(res, 400, {error:"Invalid request URL."});
     if (e instanceof ProviderError) {

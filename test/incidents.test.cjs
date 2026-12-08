@@ -109,3 +109,13 @@ test("automatic incidents never store or export arbitrary exception or provider 
   assert.ok(!I.exportMarkdown(legacy,{now:T0}).includes(phrase));
   assert.match(I.exportMarkdown(legacy,{now:T0}),/TypeError/);
 });
+
+test("start-up problems keep only their technical labels", () => {
+  const detail = (code, raw) => I.add(I.empty(), {code, detail:raw}).group.samples[0].detail;
+  assert.equal(I.add(I.empty(), {code:"startup.failed"}).group.severity, "error");
+  assert.equal(detail("startup.recovered", "script:app.js"), "script:app.js");
+  assert.equal(detail("startup.slow", "9.4 s cold"), "9.4 s cold");
+  assert.equal(detail("startup.failed", "slow"), "slow");
+  assert.equal(detail("startup.failed", "script:app.js?token=abc&user=me@x.com"), "", "anything else is dropped");
+  assert.equal(detail("startup.slow", "my bench note"), "");
+});

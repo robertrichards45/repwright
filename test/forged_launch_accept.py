@@ -16,6 +16,7 @@ FIXTURE = """() => {
     resume(){if(window.introResumeImmediately){this.state="running";return Promise.resolve();} return new Promise(resolve=>{window.releaseIntroAudio=()=>{this.state="running";resolve()}});}
     close(){window.introAudio.closed++;this.state="closed";return Promise.resolve();}
     createBuffer(channel,n){return {getChannelData:()=>new Float32Array(n)};}
+    decodeAudioData(bytes,ok){const buf={duration:3.15,numberOfChannels:1};if(ok)ok(buf);return Promise.resolve(buf);}
     createBufferSource(){return {connect(){},start(at){if (!Number.isFinite(at)) throw new TypeError("Invalid impact time");window.introAudio.played++;}};}
     createGain(){return {connect(){},gain:{}};}
   };
@@ -123,11 +124,11 @@ async def main():
         assert await page.evaluate("introAudio.made") == 0
         await page.get_by_role("button",name="Play intro").click()
         await expect(page.locator(".br-launch")).to_be_visible()
-        await expect(page.locator(".br-launch-cracks path")).to_have_count(8)
-        await expect(page.locator(".br-launch-cracks .br-crack-cavity")).to_have_count(1)
-        await expect(page.locator(".br-launch-cracks .br-crack-wall-lit")).to_have_count(1)
-        await expect(page.locator(".br-launch-cracks .br-crack-wall-dark")).to_have_count(1)
-        await expect(page.locator(".br-launch-cracks .br-crack-facet")).to_have_count(1)
+        # The fracture is the pre-rendered, physically lit concrete texture, not drawn strokes.
+        cracks = page.locator("img.br-launch-cracks")
+        await expect(cracks).to_have_count(1)
+        await expect(cracks).to_have_attribute("src","brand/fp/impact-concrete.webp")
+        await page.wait_for_function("document.querySelector('img.br-launch-cracks')?.naturalWidth===760")
         await expect(page.locator(".br-launch")).to_have_css("animation-duration","4s")
         await expect(page.locator(".br-launch-controls button")).to_have_count(1)
         await page.wait_for_function("introAudio.played === 1")

@@ -13,9 +13,12 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
+<link rel="preload" href="boot-guard.js" as="script">
 <link rel="preload" href="forged-launch.js" as="script">
-<link rel="preload" href="brand/fp/shield-216.webp" as="image">
-<link rel="preload" href="brand/fp/wordmark-900.webp" as="image">
+<link rel="preload" href="brand/fp/shield-216.webp" as="image" fetchpriority="high">
+<link rel="preload" href="brand/fp/wordmark-900.webp" as="image" fetchpriority="high">
+<link rel="preload" href="brand/fp/impact-concrete.webp" as="image" fetchpriority="high">
+<link rel="preload" href="brand/fp/thunder-impact.m4a" as="fetch" crossorigin fetchpriority="high">
 <link rel="stylesheet" href="/fonts/fonts.css">
 <style>
 /* VOICE: a serious coach in your pocket — calm, exact, confident.
@@ -39,6 +42,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 </style>
 </head>
 <body>
+<script src="boot-guard.js"></script>
 <script src="forged-launch.js"></script>
 <style>
 .app{display:grid;grid-template-rows:auto 1fr;min-height:100dvh}
