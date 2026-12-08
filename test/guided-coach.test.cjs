@@ -533,3 +533,10 @@ test("spoken equipment limit needs explicit units and stays scoped to the curren
   assert.equal(RWGuided.parse("This machine only goes up to 250").type,"invalid_workout_load_limit");
   assert.notEqual(RWGuided.parse("I did six at 250 pounds").type,"workout_load_limit");
 });
+
+test("spoken remaining-set targets require explicit weight and reps",()=>{
+  assert.deepEqual(RWGuided.parse("Set the remaining working sets to two hundred thirty pounds for nine reps today"),
+    {type:"under_limit_targets",weight:230,unit:"lb",reps:9});
+  assert.notEqual(RWGuided.parse("I did nine reps at 230 pounds").type,"under_limit_targets");
+  assert.notEqual(RWGuided.parse("Set the remaining sets to nine reps").type,"under_limit_targets");
+});

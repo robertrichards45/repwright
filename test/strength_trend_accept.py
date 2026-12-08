@@ -148,6 +148,42 @@ async def main():
         await expect(page.locator("#guidedStatus")).to_contain_text("Equipment limit saved")
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["workoutLoadLimit"]=={"weight":250,"unit":"lb"}
         await expect(target).to_have_count(0)
+        await page.get_by_role("button",name="Review remaining sets",exact=True).click()
+        preview=page.get_by_role("dialog",name="Review remaining sets")
+        weight=preview.get_by_label("Weight for remaining sets (lb)",exact=True)
+        await weight.fill("255")
+        await preview.get_by_role("button",name="Review changes",exact=True).click()
+        await expect(preview.get_by_role("status")).to_contain_text("no higher than")
+        await expect(preview.get_by_role("button",name="Apply to remaining sets",exact=True)).not_to_be_visible()
+        await weight.fill("240")
+        await preview.get_by_label("Reps for remaining sets",exact=True).fill("10")
+        await preview.get_by_role("button",name="Review changes",exact=True).click()
+        await expect(preview).to_contain_text("Apply to 2 unlogged working sets: 240 lb, 10 reps.")
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"][0]["w"]==""
+        await preview.get_by_role("button",name="Apply to remaining sets",exact=True).click()
+        await expect(page.get_by_text("Targets updated for today only.",exact=True)).to_be_visible()
+        await page.get_by_role("button",name="Complete set 1",exact=True).click()
+        await expect(page.get_by_role("button",name="Undo set 1",exact=True)).to_be_visible()
+        await page.get_by_role("button",name="Review remaining sets",exact=True).click()
+        await weight.fill("235")
+        await preview.get_by_role("button",name="Review changes",exact=True).click()
+        await expect(preview).to_contain_text("Apply to 1 unlogged working set: 235 lb, keep reps.")
+        await preview.get_by_role("button",name="Apply to remaining sets",exact=True).click()
+        await expect(page.get_by_text("Targets updated for today only.",exact=True)).to_be_visible()
+        first,second=(await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"]
+        assert first["done"] and (first["w"],first["r"])==("240","10")
+        assert not second["done"] and (second["w"],second["r"])==("235","10")
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("Set the remaining sets to two hundred thirty pounds for nine reps")
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("1 remaining working set to 230 lb for 9 reps")
+        current=(await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"]
+        assert (current[1]["w"],current[1]["r"])==("235","10")
+        await page.get_by_role("button",name="Confirm",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Targets updated for today only.")
+        first,second=(await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"]
+        assert first["done"] and (first["w"],first["r"])==("240","10")
+        assert not second["done"] and (second["w"],second["r"])==("230","9")
         assert not errors, errors
         assert not writes, writes
         await b.close()

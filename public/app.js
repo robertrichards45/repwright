@@ -1747,7 +1747,7 @@ async function saveWorkoutLoadLimit(workout,exercise,expected,value){
     if(value)draft.exercises[ei].workoutLoadLimit=value;
     else delete draft.exercises[ei].workoutLoadLimit;
     if(!await RWDB.compareAndPutActive(expected,draft)){
-      otherWindowChanged=true;return {ok:false,reason:"changed"};
+      otherWindowChanged=true;queueOtherWindowRefresh();return {ok:false,reason:"changed"};
     }
     if(ACTIVE===workout&&JSON.stringify(workout)===expected){
       if(value)exercise.workoutLoadLimit=value;
@@ -1790,6 +1790,101 @@ function openWorkoutLoadLimit(workout,exercise,prefilled=null){
     }finally{button.disabled=false;}
   };
 }
+async function applyRemainingSetTargets(workout,exercise,expected,targets){
+  if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)return {ok:false,reason:"busy"};
+  if(ACTIVE!==workout||!canSetWorkoutLoadLimit(exercise)||!workout.exercises.includes(exercise)||
+    !RWGuided.equipmentLoadLimit(exercise)||workout.interval||workout.outdoorRun)return {ok:false,reason:"changed"};
+  const {weight,unit,reps}=targets;
+  if((weight!=null&&(!Number.isFinite(weight)||weight<=0||weight>2000||!["lb","kg"].includes(unit)||
+     RWGuided.exceedsEquipmentLoadLimit(exercise,weight,unit)))||
+     (reps!=null&&(!Number.isInteger(reps)||reps<1||reps>200))||(weight==null&&reps==null)||
+     (weight==null&&workoutHasOverLimitSet(exercise)))return {ok:false,reason:"invalid"};
+  const ei=workout.exercises.indexOf(exercise);
+  guidedWrite=true;
+  try{
+    await waitForLocalActiveWrites();
+    if(ACTIVE!==workout||JSON.stringify(workout)!==expected)return {ok:false,reason:"changed"};
+    const draft=JSON.parse(expected), sets=draft.exercises[ei].sets.filter(z=>z.t==="n"&&!z.done);
+    if(!sets.length)return {ok:false,reason:"changed"};
+    sets.forEach(z=>{
+      if(weight!=null){z.w=String(weight);z.u=unit;}
+      if(reps!=null)z.r=String(reps);
+    });
+    if(!await RWDB.compareAndPutActive(expected,draft)){otherWindowChanged=true;queueOtherWindowRefresh();return {ok:false,reason:"changed"};}
+    if(ACTIVE===workout&&JSON.stringify(workout)===expected)exercise.sets.forEach((z,index)=>{
+      if(z.t==="n"&&!z.done){
+        const updated=draft.exercises[ei].sets[index];
+        z.w=updated.w;z.u=updated.u;z.r=updated.r;
+      }
+    });
+    else{
+      if(ACTIVE===workout)activeSyncBase??=expected;
+      queueOtherWindowRefresh();
+    }
+    return {ok:true,message:"Targets updated for today only."};
+  }catch{return {ok:false,reason:"storage"};}
+  finally{guidedWrite=false;}
+}
+function reviewSetsWithinEquipmentLimit(workout,exercise,prefill=null){
+  const limit=RWGuided.equipmentLoadLimit(exercise);
+  if(!limit||ACTIVE!==workout||!canSetWorkoutLoadLimit(exercise)||!workout.exercises.includes(exercise))return;
+  if(workout.interval||workout.outdoorRun)return toast("Finish the active cardio timer before changing targets.");
+  const expected=JSON.stringify(workout);
+  const open=exercise.sets.filter(z=>z.t==="n"&&!z.done);
+  if(!open.length)return toast("No remaining working sets to edit.");
+  const units=prefill?.unit||S.settings.units, basis=exercise.loadBasis==="each"?" per hand":exercise.loadBasis==="total"?" total":"";
+  const dialog=sheet(`<h3>Review remaining sets</h3>
+    <p class="small mute">${esc(exercise.name)} · ${open.length} remaining. Equipment maximum: ${limit.weight} ${limit.unit}. Choose your targets; the maximum isn't a suggestion.</p>
+    <form id="underLimitForm" class="stack">
+      <label class="f">Weight for remaining sets (${esc(units+basis)})<input name="weight" inputmode="decimal" maxlength="10" value="${esc(prefill?.weight??"")}"></label>
+      <label class="f">Reps for remaining sets<input name="reps" inputmode="numeric" maxlength="3" value="${esc(prefill?.reps??"")}"></label>
+      <p class="small mute">Leave either field blank to keep it as is. Logged sets, warm-ups, and your saved plan won't change.</p>
+      <p class="small" role="status"></p><div id="underLimitReview" hidden></div>
+      <div class="row"><button class="btn pri">Review changes</button>
+      <button class="btn pri" id="applyUnderLimit" type="button" hidden>Apply to remaining sets</button>
+      <button class="btn" type="button" data-act="close">Cancel</button></div>
+    </form>`);
+  const form=dialog.querySelector("form"),notice=form.querySelector('[role="status"]');
+  const review=form.querySelector("#underLimitReview"),apply=form.querySelector("#applyUnderLimit");
+  let draft=null;
+  const clear=()=>{draft=null;review.hidden=apply.hidden=true;};
+  form.oninput=clear;
+  form.onsubmit=event=>{
+    event.preventDefault();clear();notice.textContent="";
+    const fields=new FormData(form),weight=String(fields.get("weight")||"").trim().replace(",","."),
+      reps=String(fields.get("reps")||"").trim();
+    if(!weight&&!reps){notice.textContent="Enter a weight, reps, or both.";return;}
+    if(weight&&(!/^\d{1,4}(?:\.\d{1,3})?$/.test(weight)||Number(weight)<=0||RWGuided.exceedsEquipmentLoadLimit(exercise,weight,units))){
+      notice.textContent=`Enter a positive weight no higher than today’s ${limit.weight} ${limit.unit} equipment maximum.`;return;
+    }
+    if(reps&&(!/^\d{1,3}$/.test(reps)||Number(reps)<1||Number(reps)>200)){
+      notice.textContent="Enter 1–200 whole reps.";return;
+    }
+    if(!weight&&workoutHasOverLimitSet(exercise)){
+      notice.textContent="A remaining set has a weight above the limit. Enter a new weight to include it in this update.";return;
+    }
+    draft={weight:weight?Number(weight):null,unit:units,reps:reps?Number(reps):null};
+    review.textContent=`Apply to ${open.length} unlogged working ${open.length===1?"set":"sets"}: ${weight?`${Number(weight)} ${units}${basis}`:"keep weight"}, ${reps?`${Number(reps)} reps`:"keep reps"}.`;
+    review.hidden=apply.hidden=false;
+  };
+  apply.onclick=async()=>{
+    if(apply.disabled||!draft)return;
+    const targets=draft, inputs=Array.from(form.querySelectorAll("input,button"));
+    inputs.forEach(node=>{node.disabled=true;});
+    try{
+      const result=await applyRemainingSetTargets(workout,exercise,expected,targets);
+      if(!result.ok){
+        notice.textContent=result.reason==="busy"?"Finish the current save first.":
+          result.reason==="changed"?"The workout changed. Open this review again.":
+          result.reason==="invalid"?"Check this workout’s equipment limit and enter the targets again.":"Couldn’t save your targets. Try again.";
+        return;
+      }
+      if(dialog.isConnected)closeSheet();
+      render();toast(result.message);
+    }finally{inputs.forEach(node=>{node.disabled=false;});}
+
+  };
+}
 function exCard(e, ei) {
   const x = exOf(e.exId); const pv = prevSetsFor(e.exId); const labs = setLabelSeq(e); let n = 0;
   if (e.skipped) return `<div class="card exc skipped"><div class="row between"><div><b>${esc(e.name)}</b><div class="small mute">${e.skipped === "pain" ? "Stopped — pain reported" : "Skipped"}</div></div><button class="btn sm" data-act="unskip" data-ei="${ei}">Undo</button></div></div>`;
@@ -1807,7 +1902,7 @@ function exCard(e, ei) {
     <div class="hd"><div class="grow"><button class="nm" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${esc(e.name)}</button>
     <div class="tgt">${e.target ? `Target ${esc(e.target.sets)} × ${esc(e.target.reps)} · ${esc(e.target.load || "")} · rest ${Math.round((e.target.rest || 0) / 6) / 10} min` : "No target — log what you do"}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
-    ${canSetWorkoutLoadLimit(e)?`<div class="row">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button></div>`:""}
+    ${canSetWorkoutLoadLimit(e)?`<div class="row">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
     ${limit?`<p class="small" data-workout-limit-warning role="status" ${overLimit?"":"hidden"}>A working weight is above the equipment limit. Review it before your next set.</p>`:""}
     ${e.feedbackAdjustment ? `<p class="small mute">${esc(e.feedbackAdjustment)}</p>` : ""}
     ${adjustment ? `<div class="row"><span class="small mute">Coach suggests ${esc(adjustment.label)} today.</span><button class="btn sm" data-act="reviewFeedbackTarget" data-ei="${ei}">Review target</button></div>` : ""}
@@ -2593,6 +2688,11 @@ async function dispatchGuidedAction(action) {
   if(action?.type==="get_workout_equipment"&&["workout","profile"].includes(action.scope))
     return {ok:true,message:coachEquipmentReadback(action.scope,workout)};
   if (!workout || !action || !Object.hasOwn(action,"type")) return {ok:false, reason:"changed"};
+  if(action.type==="under_limit_targets"){
+    const exercise=workout.exercises.find(row=>row.uid===action.exercise);
+    if(next?.e!==exercise)return {ok:false,message:"The next exercise changed. Ask again from the right workout."};
+    return applyRemainingSetTargets(workout,exercise,action.target,action);
+  }
   if(action.type==="workout_load_limit"){
     const exercise=workout.exercises.find(row=>row.uid===action.exercise);
     const value=RWGuided.equipmentLoadLimit({workoutLoadLimit:{weight:action.weight,unit:action.unit}});
@@ -6402,6 +6502,13 @@ async function ask(q) {
     if(draft){reviewCoachBuilder(draft);return;}
     const command=RWGuided.parse(q);
     if(command.type==="workout_editor"){openWorkoutEditor(command.scope);return;}
+    if(command.type==="invalid_under_limit_targets"){toast("Give the target weight, its unit, and the reps.");return;}
+    if(command.type==="under_limit_targets"){
+      const n=nextOpenSet();
+      if(!RWGuided.equipmentLoadLimit(n?.e))toast("Save an equipment limit for today’s exercise first.");
+      else reviewSetsWithinEquipmentLimit(ACTIVE,n.e,command);
+      return;
+    }
     if(command.type==="invalid_workout_load_limit"){toast("Give the equipment maximum in pounds or kilograms.");return;}
     if(command.type==="workout_load_limit"){
       const n=nextOpenSet();
@@ -7291,6 +7398,7 @@ document.addEventListener("click", async e => {
     case "edCancel": editBuf = null; break;
     case "restoreRev": reviewPlanRestore(Number(b.dataset.i)); break;
     case "restoreOrig": reviewPlanRestore(); break;
+    case "underLimitReview": if(A?.exercises[ei])reviewSetsWithinEquipmentLimit(A,A.exercises[ei]);break;
     case "workoutLoadLimit": if(A?.exercises[ei])openWorkoutLoadLimit(A,A.exercises[ei]);break;
     case "reviewFeedbackTarget": if (A?.exercises[ei]) feedbackTargetEditor(A,A.exercises[ei]); break;
     case "undoFeedbackTarget": {

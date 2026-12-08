@@ -778,7 +778,7 @@ window.RWGuidedSession = (() => {
           return say(advanced ? result.message + " " + describeStep(currentSet()) : result.message,true);
         }
         if (old.command.type === "workout_equipment") return say(result.message,true);
-        if (old.command.type === "workout_load_limit") return say(result.message,true,false,true);
+        if (["workout_load_limit","under_limit_targets"].includes(old.command.type)) return say(result.message,true,false,true);
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
         if (old.command.type === "defer_exercise") return say(`Moved ${result.exercise} to the end.${result.next ? ` Next up: ${result.next}.` : ""}`,true);
         if (old.command.type === "undo_last_set") return say(`Unmarked your last set of ${result.exercise}.`,true);
@@ -886,6 +886,18 @@ window.RWGuidedSession = (() => {
         const scope=session, answer=await feedbackStatus;
         if (session===scope && available() && !document.hidden) return say(answer,true,false,true);
         return;
+      }
+      if(command.type==="invalid_under_limit_targets")return say("Give a positive weight with its unit and tell me the number of reps.",true,false,true);
+      if(command.type==="under_limit_targets"){
+        const exercise=n?.e, limit=RWGuided.equipmentLoadLimit(exercise);
+        if(!limit||exercise.kind!=="strength"||exercise.assisted||exercise.timed||ACTIVE.interval||ACTIVE.outdoorRun)
+          return say("Open the lifting exercise with a saved equipment limit first.",true,false,true);
+        if(RWGuided.exceedsEquipmentLoadLimit(exercise,command.weight,command.unit))
+          return say(`That is above today’s equipment limit of ${limit.weight} ${limit.unit}. No targets changed.`,true,false,true);
+        const remaining=exercise.sets.filter(z=>z.t==="n"&&!z.done).length,target=workoutTarget?.(ACTIVE);
+        if(!remaining||!target)return say("There are no remaining working sets to change.",true,false,true);
+        return propose({kind:"action",privateRead:true,command:{...command,exercise:exercise.uid,target}},
+          `Set ${exercise.name}’s ${remaining} remaining working ${remaining===1?"set":"sets"} to ${command.weight} ${command.unit} for ${command.reps} reps today? Confirm or cancel. Nothing logged will change.`);
       }
       if(command.type==="invalid_workout_load_limit")return say("Give the equipment maximum in pounds or kilograms.",true,false,true);
       if(command.type==="workout_load_limit"){
