@@ -1548,7 +1548,7 @@ VIEWS.train = () => {
   <button class="btn block" data-act="addEx">${ic("plus",18)} Add exercise</button>
   </div>
   <div class="thumbbar" id="thumbbar">
-    <div class="row between"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span>${restEnd > Date.now() ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div>
+    <div class="row between"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div>
     ${A.interval ? intervalHtml(A.interval) : `${restEnd > Date.now() ? timerHtml() : ""}
     <div class="row tb-main">${next ? nextSetBar(next) : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri" data-act="finishW">Finish</button>`}</div>`}
   </div>`;
@@ -1749,6 +1749,7 @@ function exCard(e, ei) {
       ${rpe ? `<td><input inputmode="decimal" type="text" value="${esc(z.rpe)}" placeholder="8" data-in="rpe" data-ei="${ei}" data-si="${si}" aria-label="RPE set ${lab}" class="rpe"></td>` : ""}
       <td><button class="ck" data-act="doneSet" data-ei="${ei}" data-si="${si}" aria-label="${z.done ? "Undo" : "Complete"} set ${lab}" aria-pressed="${z.done}">${ic("check",20)}</button></td></tr>`; }).join("")}
     </tbody></table>
+    ${e.sets.map((set,i) => set.done ? setFeedbackSummary(set,labs[i]) : "").join("")}
     ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
     <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Pair" : "Set"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
@@ -2633,6 +2634,11 @@ function lastStrengthSet(workout) {
   return workout.exercises.filter(e => e.kind === "strength" && !e.skipped).flatMap(exercise =>
     exercise.sets.filter(set => set.done && set.at).map(set => ({exercise,set}))).sort((a,b) => b.set.at - a.set.at)[0];
 }
+function setFeedbackSummary(set, label) {
+  const f = set.feedback;
+  if (!f) return "";
+  return `<p class="small mute" data-set-feedback><b>Set ${esc(label)} feedback:</b> ${esc([EFFORTS[f.effort], f.stoppedEarly ? "Stopped early" : "", f.note].filter(Boolean).join(" · "))}</p>`;
+}
 const ENJOYMENT = {again:"I would do this again", different:"I’d prefer a different exercise"};
 function applyExerciseFeedback(exercise, set, input, {effort, stoppedEarly, actualMinutes, enjoyment, at} = {}) {
   const parsed = RWGuided.parseFeedback(input);
@@ -2662,7 +2668,7 @@ function saveExerciseFeedback(session, exercise, set, input, effort, stoppedEarl
   else void saveReviewableWorkoutEdit(session);
   return true;
 }
-async function saveGuidedPromptAnswer(target,value) {
+async function saveGuidedPromptAnswer(target,value,options = {}) {
   const {workout,exercise,set,type} = target;
   if (guidedWrite) return {ok:false,reason:"busy"};
   const index = workout?.exercises.indexOf(exercise) ?? -1;
@@ -2677,7 +2683,7 @@ async function saveGuidedPromptAnswer(target,value) {
       return {ok:false,reason:"changed"};
     }
     updatedSet.hr = value; delete updatedSet.hrSource;
-  } else if (type !== "effort" || !applyExerciseFeedback(updated,updatedSet,value,{at:Date.now()})) {
+  } else if (type !== "effort" || !applyExerciseFeedback(updated,updatedSet,value,{...options, at:Date.now()})) {
     return {ok:false,reason:"invalid"};
   }
   guidedWrite = true;
@@ -2706,13 +2712,26 @@ function feedbackEditor(session, exercise, set) {
       <label class="f">What happened?<textarea name="note" rows="3" maxlength="400" placeholder="I stopped four minutes early because it felt too hard.">${esc(old.note || "")}</textarea></label>
       <div class="row"><button class="btn pri">Save feedback</button>${session === ACTIVE && !set && guide.enabled() ? `<button type="button" class="btn" data-act="voiceExerciseFeedback" data-ei="${session.exercises.indexOf(exercise)}">Tell the coach</button>` : ""}<button type="button" class="btn" data-act="close">Cancel</button></div>
     </form>`);
-  dialog.querySelector("#exerciseFeedbackForm").onsubmit = event => {
+  dialog.querySelector("#exerciseFeedbackForm").onsubmit = async event => {
     event.preventDefault();
     if (session !== ACTIVE && !SESS.includes(session)) return;
     const values = new FormData(event.currentTarget);
     const actual = Number(values.get("minutes"));
     const previous = cardio ? Number(exercise.sets[0].min) : 0;
-    if (!saveExerciseFeedback(session, exercise, set, values.get("note"), values.get("effort"), values.has("stopped"), actual === previous ? 0 : actual,values.get("enjoyment"))) {
+    if (session === ACTIVE && set) {
+      const button = event.currentTarget.querySelector('button:not([type])');
+      if (button.disabled) return;
+      button.disabled = true;
+      const at = set.at;
+      const original = set.feedback;
+      const result = await saveGuidedPromptAnswer({type:"effort",workout:session,exercise,set,
+        valid:() => set.done && set.at === at && set.feedback === original},
+        values.get("note"),{effort:values.get("effort"),stoppedEarly:values.has("stopped")});
+      button.disabled = false;
+      if (!result.ok) return toast(result.reason === "invalid" ? "Choose how it felt or leave a note."
+        : result.reason === "changed" ? "The set changed. Your feedback wasn’t saved." : "Couldn’t save your feedback. Try again.");
+      if (!dialog.isConnected) return;
+    } else if (!saveExerciseFeedback(session, exercise, set, values.get("note"), values.get("effort"), values.has("stopped"), actual === previous ? 0 : actual,values.get("enjoyment"))) {
       return toast("Choose how it felt, enter your time, or leave a note.");
     }
     closeSheet();
@@ -3223,7 +3242,7 @@ VIEWS.session = () => {
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
-    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div></div>`).join("")}
+    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,setLabelSeq(e)[i])).join("")}</div>`).join("")}
   ${s.exercises.some(e => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run)) ? `<details class="card"><summary>Cardio distance settings</summary>${s.exercises.map((e,i) => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run) ? `<div class="stack"><b>${esc(e.name)}</b>${cardioDistanceFields(e,i,s.id)}</div>` : "").join("")}</details>` : ""}
   ${s.source === "repwright" ? `<div class="card stack"><h3>Exercise feedback</h3>${s.exercises.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(s,e,i)}</div>`).join("")}</div>` : ""}
   <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Share workout</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
@@ -7131,7 +7150,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

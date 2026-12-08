@@ -254,12 +254,13 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
   runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {
     window, document, RWGuided, AbortController, setTimeout, clearTimeout,
   });
-  const first = {id:'first',done:true}, second = {id:'second',done:false};
+  const first = {id:'first',done:true,at:Date.now()}, second = {id:'second',done:false};
   const exercise = {name:'Bench press',kind:'strength',sets:[first,second]};
   const ACTIVE = {id:'workout',exercises:[exercise]}, S = {settings:{}};
-  const restEnd = Date.now() + 60000;
+  let restEnd = Date.now() + 60000;
   const guide = window.RWGuidedSession.install({
     state:() => ({ACTIVE,S,SERVER:{online:false},restEnd}), currentSet:() => ({e:exercise,si:1}),
+    lastLoggedSet:() => ({set:second.done ? second : first}),
     setNumber:() => 2, sheet:() => ({querySelector(selector) {
       if (!settings.has(selector)) settings.set(selector,{checked:selector === '#guideEffort'});
       return settings.get(selector);
@@ -273,9 +274,13 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
   await new Promise(resolve => setImmediate(resolve));
   assert.match(prompts.at(-1), /that set feel/);
   const receive = listeners.get('rw-guided-result');
-  receive({detail:{id:messages.at(-1).id,text:'Too hard but I got all my reps.'}});
+  const id = messages.at(-1).id;
+  restEnd = 0;
+  guide.nextCue(true);
+  receive({detail:{id,text:'Too hard but I got all my reps.'}});
   assert.equal(answers[0].set, first);
   second.done = true;
+  second.at = first.at + 1;
   guide.afterSet(second,exercise);
   await new Promise(resolve => setImmediate(resolve));
   assert.match(prompts.at(-1), /exercise feel overall/);
