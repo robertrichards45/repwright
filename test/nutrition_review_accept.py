@@ -190,8 +190,19 @@ async def main():
         # Closing the OS picker without a replacement preserves the preview and sends nothing.
         await expect(preview).to_have_attribute("src",original)
         assert estimated==[]
-        await page.locator("#mealPhotoCamera").set_input_files(await phone_frame())
+        details=draft.get_by_label("Portion or ingredients (optional)")
+        await details.fill("Half the sandwich; dressing on the side")
+        async with page.expect_file_chooser() as retake:
+            await draft.get_by_role("button",name="Retake meal photo").click()
+        await (await retake.value).set_files({"name":"bad.png","mimeType":"image/png","buffer":b"invalid photo"})
+        await expect(draft.get_by_role("status")).to_contain_text("Your previous photo is still here.")
+        await expect(preview).to_have_attribute("src",original)
+        await expect(details).to_have_value("Half the sandwich; dressing on the side")
+        async with page.expect_file_chooser() as retake:
+            await draft.get_by_role("button",name="Retake meal photo").click()
+        await (await retake.value).set_files(await phone_frame())
         await expect(preview).not_to_have_attribute("src",original)
+        await expect(details).to_have_value("Half the sandwich; dressing on the side")
         assert estimated==[]
         await draft.get_by_role("button",name="Estimate this photo").click()
         consent=page.get_by_role("dialog",name="Use AI for meal photo estimates?")
@@ -222,9 +233,13 @@ async def main():
         assert estimated==[]
         await page.locator("#mealPhotoCamera").set_input_files(selected)
         await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
+        await expect(details).to_have_value("")
+        await details.fill("One half of the sandwich")
+        assert estimated==[]
         await draft.get_by_role("button",name="Estimate this photo").click()
         await expect(draft.get_by_text("The filling was not visible.",exact=True)).to_be_visible()
         assert len(estimated)==1 and len(estimated[0]["images"])==1 and estimated[0]["task"]=="json"
+        assert "One half of the sandwich" in estimated[0]["prompt"] and "dressing on the side" not in estimated[0]["prompt"]
         assert (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==logged
         calories=draft.get_by_label("Calories")
         await expect(calories).to_have_value("")
