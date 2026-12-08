@@ -346,6 +346,7 @@ test('finishing retains entered cardio data without inventing measurements for e
   const app = logger();
   app.setup();
   app.heartRate('152');
+  await app.persist();
   await app.click('finishW');
   const session = app.session();
   assert.equal(session.exercises[0].sets.length, 1);
@@ -389,6 +390,7 @@ test('explicitly unmarking a cardio set keeps it out of the finished workout', a
   await app.click('doneSet', {si:'0'});
   await app.click('doneSet', {si:'0'});
   app.heartRate('153', 1);
+  await app.persist();
   await app.click('finishW');
   const text = app.sessionText(app.session());
   assert.match(text, /Avg\. heart rate 153 bpm/);
@@ -1122,4 +1124,21 @@ test("interval transitions reject edits from another tab without replacing them"
   assert.equal(app.sets()[0].done,undefined);
   assert.match(app.view(),/aria-label="Complete set 1"/);
   assert.doesNotMatch(app.view(),/Go hard · Round 2/);
+});
+
+test("manual Finish is atomic and a failed history write leaves the workout active", async () => {
+  const app=logger();
+  app.setup();
+  app.heartRate("152");
+  app.note("Preserve this work");
+  await app.persist();
+  app.failSave();
+  await app.click("finishW");
+  assert.equal(app.session(),undefined);
+  assert.equal(app.active().workoutNote,"Preserve this work");
+  assert.equal(app.sets()[0].hr,"152");
+  await app.click("finishW");
+  assert.equal(app.session().workoutNote,"Preserve this work");
+  assert.equal(app.session().exercises[0].sets[0].hr,"152");
+  assert.equal(app.active(),null);
 });
