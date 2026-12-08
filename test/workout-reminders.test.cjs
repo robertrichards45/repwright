@@ -143,3 +143,15 @@ test('named drafts keep active reminder settings, skips and snoozes until indepe
  assert.throws(()=>R.removePreset(next,'Missing'),/not found/);
  assert.throws(()=>R.savePreset(next,'Bad preset',{...day,days:[]}),/at least one/);
 });
+
+test('Coach can list saved reminder drafts without claiming they are active',()=>{
+ const day=selected().settings;
+ const state=R.savePreset(null,'Night shift',day);
+ const before=structuredClone(state);
+ const q='List my saved workout reminder schedules';
+ assert.match(R.presetReadback(q,state),/Night shift \(22:00 to 02:00 local time, overnight\)/);
+ assert.match(R.presetReadback(q,state),/doesn’t change/);
+ assert.match(R.presetReadback(q,null),/No reminder schedule presets/);
+ assert.equal(R.presetReadback('Change my saved reminder schedule',state),null);
+ assert.deepEqual(state,before);
+});

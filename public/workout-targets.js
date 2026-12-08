@@ -57,6 +57,30 @@
     const status=today<t.start?'Scheduled':logged>=t.count?'Met':today>t.end?'Deadline passed':'In progress';
     return {...t,logged,status};
   }
-  const api=Object.freeze({list,add,remove,progress});
+  function readback(question,state,sessions,now){
+    if(typeof question!=='string'||question.length>155)return null;
+    const words=question.replace(/[’‘]/g,"'").trim().replace(/\?+$/,"").trim();
+    const all=/^(?:show|list) my (?:saved )?workout targets$|^what are my (?:saved )?workout targets$/i.test(words.replace(/[.!]+$/,""));
+    const specific=/^how many workouts (?:are left|do i have left) for (?:my target )?(.+)$/i.exec(words);
+    if(!all&&!specific)return null;
+    const targets=list(state).map(t=>progress(t,sessions,now));
+    if(!targets.length)return "No workout targets are saved on this device. Add one in Progress.";
+    if(specific){
+      const name=specific[1].trim().replace(/\s+/g," ").toLowerCase();
+      const exact=targets.filter(t=>t.name.toLowerCase()===name);
+      const found=exact.length?exact:targets.filter(t=>t.name.toLowerCase()===name.replace(/[.!]+$/,""));
+      if(!found.length)return "There’s no workout target saved with that exact name. Check the names in Progress.";
+      if(found.length>1)return "More than one workout target uses that name. Compare their dates in Progress.";
+      const t=found[0],left=Math.max(0,t.count-t.logged),what=left===1?"workout":"workouts";
+      if(t.status==="Scheduled")return t.name+" starts "+t.start+". It calls for "+t.count+(t.count===1?" workout":" workouts")+" by "+t.end+".";
+      if(t.status==="Met")return t.name+" is met: "+t.logged+" of "+t.count+" workouts are logged.";
+      if(t.status==="Deadline passed")return t.name+" ended "+t.end+". "+left+" more "+what+(left===1?" was":" were")+" needed to meet it.";
+      return t.name+" has "+left+" "+what+" left by "+t.end+" ("+t.logged+" of "+t.count+" logged).";
+    }
+    const rows=targets.sort((a,b)=>a.end.localeCompare(b.end)).slice(0,4)
+      .map(t=>t.name+": "+t.logged+" of "+t.count+" logged by "+t.end+" ("+t.status.toLowerCase()+")");
+    return "Saved workout targets on this device: "+rows.join("; ")+"."+(targets.length>rows.length?" See Progress for the rest.":"");
+  }
+  const api=Object.freeze({list,add,remove,progress,readback});
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutTargets=api;
 })(typeof window==='undefined'?globalThis:window);
