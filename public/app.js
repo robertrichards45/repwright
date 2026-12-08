@@ -307,21 +307,22 @@ const calendarDay = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 
 const programWeekAt = (date, startDate = S.startDate) => Math.floor((calendarDay(mondayOf(date)) - calendarDay(mondayOf(parseYmd(startDate)))) / 7) + 1;
 const matchesPlanDay = (s, p, wk, dow) => s.programId === p.id && s.wk === wk && s.dow === dow;
 const isLift = d => !/^cardio$/i.test(d.name) && d.items.some(i => i.kind !== "cardio" && i.kind !== "warmup");
-function nextPlanned(p) {
+function nextPlanned(p, {settings=S,sessions=SESS,excluded=null} = {}) {
   if (!p) return null;
   const now = new Date();
   for (let i = 0; i < 14; i++) {
     const d = new Date(now);
     d.setDate(d.getDate() + i);
-    const wk = programWeekAt(d);
-    if (wk < 1 || ymd(d) < S.startDate) continue;
+    const wk = programWeekAt(d,settings.startDate);
+    if (wk < 1 || ymd(d) < settings.startDate) continue;
     if (wk > p.weeksTotal) return null;
     // RW-P58.01: per-date overrides move a session or take a rest day without editing the plan.
-    const override = S.dayOverrides?.[ymd(d)];
+    const override = settings.dayOverrides?.[ymd(d)];
     const options = [];
     if (override?.type === "moved") options.push({day:dayFor(p, override.wk, override.dow), wk:override.wk, moved:override.from});
     if (override?.type !== "rest") options.push({day:dayFor(p, wk, d.getDay()), wk});
-    for (const o of options) if (o.day && !SESS.some(s => matchesPlanDay(s, p, o.wk, o.day.dow))) return {day:o.day, wk:o.wk, date:d, inDays:i, moved:o.moved};
+    for (const o of options) if (o.day && !(excluded && matchesPlanDay(excluded,p,o.wk,o.day.dow)) &&
+      !sessions.some(s => matchesPlanDay(s,p,o.wk,o.day.dow))) return {day:o.day,wk:o.wk,date:d,inDays:i,moved:o.moved};
   }
   return null;
 }
@@ -1125,9 +1126,13 @@ VIEWS.plan = () => {
 let editBuf = null, planEditSaving=false;
 VIEWS.edit = () => {
   const p = prog(); if (!p) return VIEWS.plan();
-  const [wk, dow] = routeArg().split(":").map(Number); const b = blockFor(p, wk); const d = b.days.find(x => x.dow === dow);
+  const [wkText,dowText,scope,...planParts] = routeArg().split(":");
+  if (planParts.length && p.id!==planParts.join(":"))
+    return '<div class="card empty"><p>The active plan changed. Open Plan to choose a workout.</p><a class="btn" href="#plan">Open Plan</a></div>';
+  const wk=Number(wkText),dow=Number(dowText); const b = blockFor(p, wk); const d = b.days.find(x => x.dow === dow);
   if (!d) return `<div class="card empty">That day isn't in the plan.</div>`;
-  if (!editBuf || editBuf.key !== routeArg() || editBuf.programId !== p.id) editBuf = {key:routeArg(), programId:p.id, expectedProgram:JSON.stringify(p), day:JSON.parse(JSON.stringify(d))};
+  if (!editBuf || editBuf.key !== routeArg() || editBuf.programId !== p.id)
+    editBuf = {key:routeArg(), programId:p.id, expectedProgram:JSON.stringify(p), day:JSON.parse(JSON.stringify(d)),scope:scope==="week"?"week":"phase"};
   const D = editBuf.day;
   return `<div class="stack"><div><span class="tag">${esc(b.name)}</span><h1 style="margin-top:8px">Edit ${esc(d.name)}</h1><p class="small mute">Saved workouts and your active session don’t change. The original plan and earlier versions stay in Edit history.</p></div>
   ${b.weeks.length>1 ? `<label class="f">Apply changes to<select id="edScope"><option value="phase" ${editBuf.scope!=="week" ? "selected" : ""}>All weeks in this phase</option><option value="week" ${editBuf.scope==="week" ? "selected" : ""}>Week ${wk} only</option></select></label>` : ""}
@@ -6739,11 +6744,12 @@ function openWorkoutEditor(preferred="choose"){
     ["history","History","Open a completed workout","Review a saved workout and correct supported details such as weight, reps, set feedback or cardio readings."],
     ["plan","Plan","Edit a planned workout","Pick a week and workout in Plan. You can choose a one-week edit or edit the whole phase."]
   ];
-  const first=preferred==="last"?"history":preferred;
+  const first=preferred==="last"?"history":preferred==="next"?"plan":preferred;
   if(first!=="choose")options.sort((a,b)=>Number(b[0]===first)-Number(a[0]===first));
   const originalRoute=location.hash;
   const dialog=sheet(`<h3>Choose a workout to edit</h3><p>No workout or plan has changed.</p>
     ${preferred==="last"?'<div class="list" id="lastWorkoutEditChoice"><p class="small mute" role="status">Checking your last saved workout…</p></div>':""}
+    ${preferred==="next"?'<div class="list" id="nextWorkoutEditChoice"></div>':""}
     <div class="list">${options.map(([scope,section,label,detail])=>{
       const labelHtml=`<span class="grow"><b>${label}</b><span class="small mute">${detail}</span></span>›`;
       return scope==="current"&&ACTIVE
@@ -6751,6 +6757,7 @@ function openWorkoutEditor(preferred="choose"){
         : `<a class="li" href="#${section.toLowerCase()}" data-act="close">${labelHtml}</a>`;
     }).join("")}</div>
     <button type="button" class="btn" data-act="close">Cancel</button>`);
+  if(preferred==="next") showNextWorkoutEditChoice(dialog,originalRoute);
   if(preferred!=="last")return dialog;
   const slot=$("#lastWorkoutEditChoice",dialog);
   const isCurrent=()=>dialog.isConnected&&location.hash===originalRoute;
@@ -6789,6 +6796,52 @@ function openWorkoutEditor(preferred="choose"){
     }
   })();
   return dialog;
+}
+
+function showNextWorkoutEditChoice(dialog,originalRoute) {
+  const slot=$("#nextWorkoutEditChoice",dialog),p=prog();
+  const current=()=>dialog.isConnected&&location.hash===originalRoute;
+  const info=message=>{slot.innerHTML=`<p class="small mute" role="status">${esc(message)}</p>`;};
+  if(!p)return info("No active plan. Open Plan to choose one.");
+  if(S.pause)return info("Your program is paused. Open Plan to review its workouts.");
+  const planned=nextPlanned(p,{excluded:ACTIVE});
+  if(!planned)return info("No upcoming workout was found in the next two weeks. Open Plan to pick one.");
+  const [week,dow]=[planned.wk,planned.day.dow];
+  if(!Number.isInteger(week)||week<1||week>p.weeksTotal||!blockFor(p,week)?.weeks.includes(week))
+    return info("That scheduled workout has no editable plan day. Open Plan to pick one.");
+  // A date override can point back to the template for a different day.
+  const key=`${week}:${dow}:week:${encodeURIComponent(p.id)}`,date=ymd(planned.date);
+  const expected=JSON.stringify(p);
+  slot.innerHTML=`<button type="button" class="li"><span class="grow"><b>Open next scheduled workout</b>
+    <span class="small mute">${esc(planned.day.name)} · ${esc(fmtDate(planned.date))} · Week ${week}</span>
+    <span class="small mute">${planned.moved?"Moved workout: edits the original plan day without moving the date. ":""}Starts with week ${week} only.</span></span>›</button>`;
+  const open=slot.querySelector("button");
+  open.onclick=async()=>{
+    if(!current()||open.disabled)return;
+    if(editBuf){
+      toast("Save or cancel the plan edit you already opened before starting another.");
+      return;
+    }
+    open.disabled=true;
+    try{
+      const [stored,settings,rows,active]=await Promise.all([
+        RWDB.get("programs",p.id),RWDB.get("kv","state"),RWDB.all("sessions"),RWDB.get("kv","active")
+      ]);
+      if(!current())return;
+      if(editBuf||prog()?.id!==p.id||settings?.activeProgramId!==p.id||!settings.startDate||settings.pause||
+         JSON.stringify(prog())!==expected||JSON.stringify(stored)!==expected) {
+        info("The plan changed. Reopen the workout picker or use Plan.");
+        return;
+      }
+      const latest=nextPlanned(stored,{settings,sessions:rows.map(([,row])=>row),excluded:active});
+      if(!latest||ymd(latest.date)!==date||latest.wk!==week||latest.day.dow!==dow||latest.moved!==planned.moved) {
+        info("The schedule changed. Reopen the workout picker or use Plan.");
+        return;
+      }
+      closeSheet();go("edit/"+key);
+    }catch{if(current())toast("Couldn’t check the schedule. Try again or open Plan.");}
+    finally{open.disabled=false;}
+  };
 }
 
 async function ask(q) {

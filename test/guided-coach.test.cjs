@@ -511,7 +511,7 @@ test('typed saved strength set reduction has a narrow scope',()=>{
 test("explicit edit workout commands open a scope choice instead of mutating",()=>{
   for(const [text,scope] of [["Edit my workout","choose"],["Hey Coach, edit my current workout","current"],
    ["Edit my past workout","history"],["Edit my last logged workout","last"],["Edit my latest session","last"],
-   ["Edit my next workout","plan"],["Edit my saved plan","plan"]]){
+   ["Edit my next workout","next"],["Edit my next scheduled workout","next"],["Edit my future workout","plan"],["Edit my saved plan","plan"]]){
     assert.deepEqual(RWGuided.parse(text),{type:"workout_editor",scope});
   }
   assert.notEqual(RWGuided.parse("Edit my workout to add a set.").type,"workout_editor");
