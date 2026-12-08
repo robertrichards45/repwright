@@ -292,6 +292,13 @@ async def main():
         }""")
         await expect(private_panel.locator("#liveCoachStatus")).to_have_text("Open the warm-up card in Train to see the saved note.")
         assert not cloud_requests and not await phase_page.evaluate("window.phaseSpeech")
+        await private_panel.get_by_role("button",name="Tap to speak").click()
+        await phase_page.evaluate("""()=>{
+          const msg=window.bridgeMessages.findLast(m=>m.type==="guidedListen");
+          dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:msg.id,text:"edit my workout"}}));
+        }""")
+        await expect(private_panel.locator("#liveCoachStatus")).to_contain_text("For today, open Train")
+        assert not cloud_requests and not await phase_page.evaluate("window.phaseSpeech")
         await private_panel.get_by_role("button",name="Close",exact=True).click()
         await phase_page.goto(BASE+"/#coach")
         await phase_page.locator("#coachIn").fill("read my saved warm-up")
@@ -302,11 +309,13 @@ async def main():
         await phase_page.locator("#coachIn").fill("Edit my workout")
         await phase_page.get_by_role("button",name="Send",exact=True).click()
         edit_picker=phase_page.get_by_role("dialog",name="Choose a workout to edit")
-        await expect(edit_picker.get_by_role("link",name="Edit the workout in progress",exact=False)).to_be_visible()
+        await expect(edit_picker.get_by_role("button",name="Edit the workout in progress",exact=False)).to_be_visible()
         await expect(edit_picker.get_by_role("link",name="Open a completed workout",exact=False)).to_have_attribute("href","#history")
         await expect(edit_picker.get_by_role("link",name="Edit a planned workout",exact=False)).to_have_attribute("href","#plan")
-        await edit_picker.get_by_role("button",name="Cancel",exact=True).click()
-        await phase_page.goto(BASE+"/#train")
+        await edit_picker.get_by_role("button",name="Edit the workout in progress",exact=False).click()
+        await expect(phase_page.get_by_role("dialog",name="Adjust today")).to_be_visible()
+        await expect(phase_page).to_have_url(BASE+"/#train")
+        await phase_page.keyboard.press("Escape")
         await phase_page.get_by_role("button",name="Voice check-in",exact=True).click()
         await phase_page.evaluate("""()=>{
           const msg=window.bridgeMessages.findLast(m=>m.type==="guidedListen");

@@ -6292,8 +6292,12 @@ function openWorkoutEditor(preferred="choose"){
   ];
   if(preferred!=="choose")options.sort((a,b)=>Number(b[0]===preferred)-Number(a[0]===preferred));
   return sheet(`<h3>Choose a workout to edit</h3><p>No workout or plan has changed.</p>
-    <div class="list">${options.map(([scope,section,label,detail])=>
-      `<a class="li" href="#${section.toLowerCase()}" data-act="close"><span class="grow"><b>${label}</b><span class="small mute">${detail}</span></span>›</a>`).join("")}</div>
+    <div class="list">${options.map(([scope,section,label,detail])=>{
+      const labelHtml=`<span class="grow"><b>${label}</b><span class="small mute">${detail}</span></span>›`;
+      return scope==="current"&&ACTIVE
+        ? `<button type="button" class="li" data-act="coachEditActive" data-id="${esc(ACTIVE.id)}">${labelHtml}</button>`
+        : `<a class="li" href="#${section.toLowerCase()}" data-act="close">${labelHtml}</a>`;
+    }).join("")}</div>
     <button type="button" class="btn" data-act="close">Cancel</button>`);
 }
 async function ask(q) {
@@ -7108,6 +7112,12 @@ document.addEventListener("click", async e => {
     case "phaseSkip": await changeWorkoutPhase(b.dataset.phase,"skipped"); break;
     case "phaseUndo": await changeWorkoutPhase(b.dataset.phase,"undo"); break;
     case "close": closeSheet(); break;
+    case "coachEditActive":
+      closeSheet();
+      go("train");
+      if(!A||A.id!==b.dataset.id){toast("The workout changed. Review Train before editing.");break;}
+      if(A.interval||A.outdoorRun){toast("Finish the active cardio timer before adjusting today’s workout.");break;}
+      adjustSheet();break;
     case "adjust": if (A?.interval || A?.outdoorRun) toast("Finish the active cardio timer before adjusting today’s workout."); else if (A) adjustSheet(); break;
     case "adjShort": { const m = +$("#adjMin").value; showProposal(proposeShort(m)); break; }
     case "adjEquip": { const miss = $$("[data-miss]:checked").map(i => i.dataset.miss); if (!miss.length) { toast("Tick what's unavailable"); break; } showProposal(proposeEquip(miss, "")); break; }

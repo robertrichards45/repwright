@@ -149,6 +149,10 @@ window.RWGuidedSession = (() => {
             ? {text:answer,privateRead:true} : {text:"Check Train or History to see set feedback.",quiet:true};
         }
         const parsed = RWGuided.parse(text);
+        if(parsed.type==="workout_editor"){
+          return {text:"For today, open Train. For an earlier workout, open History. For a future workout, open Plan. Nothing changed.",
+            privateRead:true,quiet:capabilities?.installedVoicePrivateReadback!==true};
+        }
         // An older cached panel might send returned text to cloud speech.
         // Do not hand it a private note unless it explicitly supports installed-only playback.
         if (parsed.type === "workout_phase_read" && parsed.mode === "saved" && capabilities?.installedVoicePrivateReadback !== true)
