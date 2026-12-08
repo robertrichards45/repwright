@@ -2606,16 +2606,18 @@ function releaseIdleWorkoutAudio(){
   actx=null;
   try{void Promise.resolve(context.close?.()).catch(()=>{});}catch{}
 }
-function playLocalTimerTone(context,frequency,volume=.3,duration=.7){
-  if(!context||context.state!=="running")return false;
+function playLocalTimerTone(context,frequency,volume=.3,duration=.7,signal){
+  if(!context||context.state!=="running"||signal?.aborted)return false;
   try{
     const o=context.createOscillator(),g=context.createGain(),now=context.currentTime;
     o.frequency.value=frequency;
     g.gain.setValueAtTime(volume,now);
     g.gain.exponentialRampToValueAtTime(.001,now+duration);
     o.connect(g);g.connect(context.destination);
-    o.onended=()=>{try{o.disconnect();g.disconnect();}catch{}};
+    const abort=()=>{try{o.stop();}catch{}try{o.disconnect();g.disconnect();}catch{}};
+    o.onended=()=>{signal?.removeEventListener("abort",abort);try{o.disconnect();g.disconnect();}catch{}};
     o.start(now);o.stop(now+duration);
+    signal?.addEventListener("abort",abort,{once:true});
     return true;
   }catch{return false;}
 }
@@ -2694,31 +2696,39 @@ function localTimerWave(frequency) {
   }
   return new Blob([bytes],{type:"audio/wav"});
 }
-let stopTimerMedia=null;
-function playTimerMedia(frequency) {
-  if(document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
+let timerMedia=null;
+function playTimerMedia(frequency,diagnosticSignal) {
+  const signal=diagnosticSignal;
+  const diagnostic=!!diagnosticSignal;
+  if(signal?.aborted||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
     return Promise.resolve(false);
-  stopTimerMedia?.();
+  // The abortable Help check must never steal the fallback player from
+  // an actual workout timer. A real alarm can replace a diagnostic instead.
+  if(diagnostic && timerMedia && !timerMedia.diagnostic)return Promise.resolve("busy");
+  timerMedia?.dispose(!diagnostic && timerMedia.diagnostic ? "busy" : false);
   return new Promise(resolve=>{
     let player,url,deadline,disposed=false;
     const visibility=()=>{if(document.hidden)dispose();};
-    function dispose(){
+    const cancel=()=>dispose();
+    function dispose(result=false){
       if(disposed)return;
       disposed=true;
       clearTimeout(deadline);
       document.removeEventListener("visibilitychange",visibility);
-      if(stopTimerMedia===dispose)stopTimerMedia=null;
+      signal?.removeEventListener("abort",cancel);
+      if(timerMedia?.dispose===dispose)timerMedia=null;
       try{player?.pause();if(player)player.src="";}catch{}
       if(url)URL.revokeObjectURL(url);
-      resolve(false);
+      resolve(result);
     }
     try{
       url=URL.createObjectURL(localTimerWave(frequency));
       player=new window.Audio(url);
-      stopTimerMedia=dispose;
-      player.addEventListener("ended",dispose,{once:true});
-      player.addEventListener("error",dispose,{once:true});
+      timerMedia={diagnostic,dispose};
+      player.addEventListener("ended",cancel,{once:true});
+      player.addEventListener("error",cancel,{once:true});
       document.addEventListener("visibilitychange",visibility);
+      signal?.addEventListener("abort",cancel,{once:true});
       deadline=setTimeout(dispose,650);
       void Promise.resolve(player.play()).then(()=>{
         if(disposed)return;
@@ -2726,17 +2736,17 @@ function playTimerMedia(frequency) {
         clearTimeout(deadline);
         deadline=setTimeout(dispose,1100);
         resolve(true);
-      },dispose);
+      },cancel);
     }catch{dispose();}
   });
 }
 let timerAudioVisit=0;
-async function playCountdownChime(frequency=880) {
+async function playCountdownChime(frequency=880,signal) {
   if(!S.settings.sound)return "disabled";
-  if(document.hidden)return "hidden";
-  if(playLocalTimerTone(actx,frequency))return "started";
+  if(signal?.aborted||document.hidden)return "hidden";
+  if(playLocalTimerTone(actx,frequency,undefined,undefined,signal))return "started";
   const issued=performance.now(), visit=timerAudioVisit;
-  const away=()=>document.hidden||visit!==timerAudioVisit;
+  const away=()=>signal?.aborted||document.hidden||visit!==timerAudioVisit;
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
   if(actx && actx.state!=="running"){
@@ -2746,13 +2756,15 @@ async function playCountdownChime(frequency=880) {
     if(!S.settings.sound)return "disabled";
     if(away())return "hidden";
     if(performance.now()-issued>1250)return "unavailable";
-    if(context && context===actx && playLocalTimerTone(context,frequency))return "started";
+    if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal))return "started";
   }
-  if(await playTimerMedia(frequency))return "media";
+  const result=await playTimerMedia(frequency,signal);
+  if(result==="busy")return "busy";
+  if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
 }
-function timerSignal(frequency) {
-  const chime=playCountdownChime(frequency);
+function timerSignal(frequency,signal) {
+  const chime=playCountdownChime(frequency,signal);
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
   return chime;
 }
@@ -4923,7 +4935,7 @@ async function refreshHealth() {
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
 let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="";
-let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="",deviceTimerGeneration=0;
+let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="",deviceTimerGeneration=0,deviceTimerAudio=null;
 function deviceTimerCheckMarkup(){
   return `<div class="stack"><h4>Local timer check</h4>
     <p class="small mute">Try a 10-second countdown without starting a workout or using AI. Keep BeyondRep open to check the foreground chime. This check does not send a notification.</p>
@@ -4941,6 +4953,7 @@ function drawDeviceTimerCheck(){
 }
 function stopDeviceTimerCheck(message=""){
   deviceTimerGeneration++;
+  deviceTimerAudio?.abort();deviceTimerAudio=null;
   if(deviceTimerHandle!==null)clearInterval(deviceTimerHandle);
   deviceTimerHandle=null;deviceTimerEnd=0;deviceTimerMessage=message;drawDeviceTimerCheck();
 }
@@ -4951,7 +4964,8 @@ function tickDeviceTimerCheck(){
     const resultPrefix="Timer check finished. No workout was started.";
     stopDeviceTimerCheck(resultPrefix);
     const generation=deviceTimerGeneration;
-    const signal=late?Promise.resolve("hidden"):timerSignal(660);
+    if(!late)deviceTimerAudio=new AbortController();
+    const signal=late?Promise.resolve("hidden"):timerSignal(660,deviceTimerAudio.signal);
     void signal.then(outcome=>{
       if(generation!==deviceTimerGeneration||route()!=="help")return;
       const detail={
@@ -4959,7 +4973,8 @@ function tickDeviceTimerCheck(){
         media:"BeyondRep started the chime with its alternate audio player. If you didn’t hear it, check your media volume and audio output.",
         disabled:"Timer chimes are turned off in Settings → Logger.",
         hidden:"The chime didn’t play while BeyondRep was away or paused. Keep this screen open and try again.",
-        unavailable:"BeyondRep couldn’t start the chime. Tap Play a short audio test, then retry the timer."
+        unavailable:"BeyondRep couldn’t start the chime. Tap Play a short audio test, then retry the timer.",
+        busy:"A workout alarm took priority. Try the check again after the alarm finishes."
       }[outcome];
       deviceTimerMessage=resultPrefix+" "+detail;
       drawDeviceTimerCheck();
@@ -4971,6 +4986,7 @@ function tickDeviceTimerCheck(){
 function startDeviceTimerCheck(){
   if(route()!=="help"||document.hidden||deviceTimerEnd)return;
   deviceTimerGeneration++;
+  deviceTimerAudio?.abort();deviceTimerAudio=null;
   deviceTimerEnd=Date.now()+10000;deviceTimerMessage="Timer check running for 10 seconds.";
   deviceTimerHandle=setInterval(tickDeviceTimerCheck,200);tickDeviceTimerCheck();
 }

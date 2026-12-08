@@ -43,6 +43,41 @@ test('cancelling or losing completion ends exactly once rather than leaving the 
     assert.equal(f.timers.size,0);
   }
 });
+const mediaSource=app.slice(app.indexOf('let timerMedia='),app.indexOf('let timerAudioVisit='));
+function mediaFixture(){
+  const players=[];
+  const document=Object.assign(new EventTarget(),{hidden:false});
+  const Audio=class extends EventTarget {
+    constructor(url){super();this.src=url;players.push(this);}
+    play(){return new Promise(resolve=>{this.started=resolve;});}
+    pause(){this.paused=true;}
+  };
+  const play=runInNewContext(mediaSource+'\nplayTimerMedia', {
+    document,window:{Audio},S:{settings:{sound:true}},localTimerWave:()=>null,
+    URL:{createObjectURL:()=>'blob:test',revokeObjectURL(){}},setTimeout:()=>1,clearTimeout(){},
+  });
+  return {play,players};
+}
+test('a timer-check chime never replaces an actual workout alarm, but an alarm can replace the check', async()=>{
+  const f=mediaFixture();
+  const alarm=f.play(880);
+  const diagnostic=new AbortController();
+  const check=f.play(660,diagnostic.signal);
+  assert.equal(f.players.length,1,"no diagnostic player while a known workout alarm is pending");
+  assert.equal(f.players[0].paused,undefined);
+  assert.equal(await check,"busy");
+  f.players[0].started();
+  assert.equal(await alarm,true);
+  f.players[0].dispatchEvent(new Event('ended'));
+  const testRun=f.play(660,diagnostic.signal);
+  assert.equal(f.players.length,2);
+  const realRun=f.play(880);
+  assert.equal(f.players.length,3);
+  assert.equal(f.players[1].paused,true);
+  assert.equal(await testRun,"busy");
+  f.players[2].started();
+  assert.equal(await realRun,true);
+});
 
 const launch=readFileSync(require.resolve('../public/forged-launch.js'),'utf8');
 function launchFixture({stored=null,preview=false,ambient=true,hash="",hidden=false,reduced=false}={}){
