@@ -2301,13 +2301,40 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   } else await saveActive();
   render();
   if (z.done) guide.afterSet(z, e);
-  toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked", async () => {
-    if (ACTIVE !== workout) return;
-    restoreSet();
-    if (!z.done) { restEnd = 0; if (e.kind === "cardio") z.excludeFromWorkout = true; }
-    await saveActive();
-    render();
-  });
+  const committedSet=JSON.stringify(z);
+  const undoRestEnd=z.done && restEnd!==previousRest.restEnd ? restEnd : 0;
+  const undo = async () => {
+    await waitForLocalActiveWrites();
+    if(ACTIVE!==workout || workout.exercises[ei]!==e || e.sets[si]!==z || JSON.stringify(z)!==committedSet)
+      return toast("This set changed. Undo wasn’t applied.");
+    if(guidedWrite||workoutPhaseWrite||finishingWorkout)
+      return toast("Another workout update is saving. Try undo again in a moment.",undo);
+    const expectedUndo=guidedWorkoutKey(workout),draftUndo=JSON.parse(expectedUndo),previous=JSON.parse(before);
+    if(!previous.done && e.kind==="cardio")previous.excludeFromWorkout=true;
+    draftUndo.exercises[ei].sets[si]=previous;
+    const cancelRest=undoRestEnd>0 && workout.restEnd===undoRestEnd && restEnd===undoRestEnd;
+    if(cancelRest){draftUndo.restEnd=0;draftUndo.restFor="";}
+    guidedWrite=true;
+    try {
+      if(!await RWDB.compareAndPutActive(expectedUndo,draftUndo)){
+        queueOtherWindowRefresh();
+        return toast("The saved workout changed. Undo wasn’t applied.");
+      }
+      if(ACTIVE===workout && guidedWorkoutKey(workout)===expectedUndo){
+        restoreSet();
+        if(!z.done && e.kind==="cardio")z.excludeFromWorkout=true;
+        if(cancelRest){workout.restEnd=0;workout.restFor="";restEnd=0;restFor="";native({type:"restCancel"});}
+        render();
+      } else {
+        if(ACTIVE===workout)activeSyncBase??=expectedUndo;
+        queueOtherWindowRefresh();
+      }
+      toast("Set change undone.");
+    } catch {
+      toast("Couldn’t undo this set. Try again.",undo);
+    } finally {guidedWrite=false;}
+  };
+  toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked",undo);
 }
 async function completeManualSet(ei,si,{usePlaceholders=true,values}={}) {
   const workout=ACTIVE,exercise=workout?.exercises[ei],set=exercise?.sets[si];

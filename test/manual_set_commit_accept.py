@@ -73,8 +73,24 @@ async def main():
         await expect(page.get_by_text("Barbell bench press: set 2 logged",exact=True)).to_be_visible()
         row=await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1]")
         assert row["done"] and row["r"]=="7",row
+
+        # Undo can fail independently of logging. The recorded set and active rest
+        # must remain, and only a successful retry may remove them.
+        cancels=await page.evaluate("()=>__calls.filter(x=>x.type==='restCancel').length")
+        await fault()
+        await page.get_by_role("button",name="Undo",exact=True).click()
+        await expect(page.get_by_text("Couldn’t undo this set. Try again.",exact=True)).to_be_visible()
+        assert await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1].done")
+        assert await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd>Date.now()")
+        assert await page.evaluate("()=>__calls.filter(x=>x.type==='restCancel').length")==cancels
+        await page.evaluate("()=>__restoreWrite()")
+        await page.get_by_role("button",name="Undo",exact=True).click()
+        await expect(page.get_by_text("Set change undone.",exact=True)).to_be_visible()
+        assert not await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1].done")
+        assert await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd===0")
+        assert await page.evaluate("()=>__calls.filter(x=>x.type==='restCancel').length")==cancels+1
         assert not calls and not errors,(calls,errors)
         await browser.close()
-    print("PASS manual set grid and quick entry: failed write starts no rest, preserves draft, confirms only durable retry.")
+    print("PASS manual set and undo: durable retries, truthful feedback, and rest only changes on a saved write.")
 
 asyncio.run(main())
