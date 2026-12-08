@@ -332,6 +332,57 @@ async def main():
               "other weeks retain the original planned cardio")
         check(await db("return await RWDB.get('kv','active')")==active_after, "tomorrow edit doesn't touch active workout")
         check(len(ai)==scope_calls, "section edits and follow-up questions used no provider")
+
+        print("Split one block, just today or in the saved plan")
+        await page.evaluate("""async()=>{
+          const st=await RWDB.get('kv','state');st.profile.equipment=['bb','bn','el','bk','rw','tm'];
+          st.settings.guideAutoStart=false;await RWDB.put('kv','state',st);
+          const plan=await RWDB.get('programs','cp'),d=new Date();d.setDate(d.getDate()+1);
+          const items=[{exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',sets:1,reps:'6',rest:90},
+            {exId:'elliptical-steady',ex:'Elliptical — steady',kind:'cardio',sets:1,reps:'20 min',rest:0,note:'Smooth pace'},
+            {exId:'treadmill-run',ex:'Treadmill run',kind:'cardio',sets:1,reps:'10 min',rest:0}];
+          plan.blocks=[{name:'Split fixture',weeks:Array.from({length:plan.weeksTotal},(_,i)=>i+1),days:[{dow:d.getDay(),name:'Mixed plan day',items}]}];
+          await RWDB.put('programs','cp',plan);
+          const exercises=items.map((it,i)=>({uid:'split'+i,exId:it.exId,name:it.ex,kind:i?'cardio':'strength',
+            target:{sets:it.sets,reps:it.reps,rest:it.rest,...(it.note?{note:it.note}:{})},
+            sets:[{id:'split-set-'+i,t:'n',...(i?{}:{w:'125',r:'6',u:'lb',done:true,at:Date.now()-120000,feedback:{note:'Good form'}})}]}));
+          await RWDB.put('kv','active',{id:'split-workout',name:'Mixed active workout',start:Date.now()-120000,swaps:[],exercises});
+        }""")
+        await page.reload()
+        await page.locator("#coachIn").wait_for()
+        scope_calls=len(ai)
+        original=await db("return await RWDB.get('kv','active')")
+        plan_original=await prog()
+        phrase="Break up the 20-minute elliptical block into elliptical, bike, and row machine"
+        r=await say(phrase)
+        check("This workout only" in r and "Future workouts" in r, "explicit scope choice for a split")
+        check(await db("return await RWDB.get('kv','active')")==original and await prog()==plan_original,"scope question writes no workout or plan")
+        await page.get_by_role("button",name="This workout only",exact=True).click()
+        await page.get_by_text("Replace only Elliptical",exact=False).first.wait_for()
+        check(await db("return await RWDB.get('kv','active')")==original,"single-workout split is previewed before confirmation")
+        reply=await tap("coachChangeConfirm")
+        done=await db("return await RWDB.get('kv','active')")
+        check([x["exId"] for x in done["exercises"]]==["barbell-bench-press","elliptical-steady","spin-bike-steady","rowing-machine-steady","treadmill-run"],
+              f"exact block replaced in place with three exercises ({reply})")
+        check([x["target"]["reps"] for x in done["exercises"][1:4]]==["7 min","7 min","6 min"],"implicit split keeps the original 20 minutes")
+        check(done["exercises"][0]==original["exercises"][0] and done["exercises"][-1]==original["exercises"][-1] and await prog()==plan_original,
+              "one-workout split leaves other exercises, completed logs and saved plan unchanged")
+        await tap("coachChangeUndo")
+        check(await db("return await RWDB.get('kv','active')")==original,"undo restores the original block exactly")
+        r=await say("Split the elliptical into 5 minutes elliptical, 10 minutes bike and 5 minutes rowing")
+        await page.get_by_role("button",name="Future workouts",exact=True).click()
+        await page.get_by_text("Replace only Elliptical",exact=False).first.wait_for()
+        check(await prog()==plan_original,"future split is also previewed before confirmation")
+        reply=await tap("coachChangeConfirm")
+        edited=await prog()
+        future=[bl for bl in edited["blocks"] if len(bl["days"][0]["items"])==5]
+        check(future and all([x["reps"] for x in bl["days"][0]["items"][1:4]]==["5 min","10 min","5 min"] for bl in future),
+              f"future plan saves only the exact split and respects explicit minutes ({reply})")
+        check(all(bl["days"][0]["items"][0]==plan_original["blocks"][0]["days"][0]["items"][0] and
+              bl["days"][0]["items"][-1]==plan_original["blocks"][0]["days"][0]["items"][-1] for bl in future) and
+              await db("return await RWDB.get('kv','active')")==original,"future edit leaves active workout and unrelated plan items untouched")
+        await tap("coachChangeUndo")
+        check((await prog())["blocks"]==plan_original["blocks"] and len(ai)==scope_calls,"future split undo is exact, with no AI calls")
         check(not errors, f"no page errors {errors}")
         await browser.close()
     print("coach_change_accept: PASS")

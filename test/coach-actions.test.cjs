@@ -228,3 +228,22 @@ test("recognizes one cardio block without turning the request into a whole-worko
   assert.equal(C.parseCardioSection("Should I change my cardio to 20 minutes?"),null);
   assert.equal(C.parseCardioSection("Change the treadmill workout I logged yesterday to 20 minutes"),null);
 });
+
+test("splits one cardio block without dropping movements or guessing partial durations",()=>{
+  const parsed=C.parseCardioSplit("Break up the 20-minute elliptical block into elliptical, bike, and row machine");
+  assert.equal(parsed.machine,"elliptical");
+  assert.equal(parsed.splitScope,null);
+  assert.deepEqual(C.allocateCardioSplit(1200,parsed.split.segments),[
+    {exId:"elliptical-steady",seconds:420},{exId:"spin-bike-steady",seconds:420},{exId:"rowing-machine-steady",seconds:360}
+  ]);
+  const timed=C.parseCardioSplit("Split my elliptical into 5-minute elliptical, 10-minute bike and 5-minute rowing just today");
+  assert.equal(timed.splitScope,"once");
+  assert.deepEqual(timed.split.segments.map(x=>x.seconds),[300,600,300]);
+  assert.equal(C.parseCardioSplit("Split my elliptical into elliptical, bike and rowing moving forward").splitScope,"future");
+  assert.deepEqual(C.parseCardioSplit("Break my elliptical up into different exercises like elliptical bike and row machine").split.segments,parsed.split.segments);
+  assert.deepEqual(C.parseCardioSplit("Replace elliptical with elliptical, bike and rowing").split.segments,parsed.split.segments);
+  assert.equal(C.parseCardioSplit("Replace elliptical with bike today"),null);
+  assert.match(C.parseCardioSplit("Split my elliptical into bike and 5 minutes rowing").split.error,/all the times/);
+  assert.match(C.parseCardioSplit("Split my elliptical into bike and mystery machine").split.error,/supported/);
+  assert.equal(C.allocateCardioSplit(120,parsed.split.segments),null);
+});
