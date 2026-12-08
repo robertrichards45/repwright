@@ -83,7 +83,7 @@ const launch=readFileSync(require.resolve('../public/forged-launch.js'),'utf8');
 function launchFixture({stored=null,preview=false,ambient=true,audioType=null,audioState="inactive",hash="",hidden=false,reduced=false}={}){
   const nodes=[],listeners={},track={starts:0,closes:0,samples:null,gain:null},timers=[];
   function el(tag){
-    return {tag,children:[],attrs:{},append(...items){this.children.push(...items);},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,fn){this[k]=fn;},remove(){this.removed=true;},contains(){return false;}};
+    return {tag,children:[],attrs:{},style:{},dataset:{},classList:{add(){},contains(){return false;}},prepend(x){this.children.unshift(x);},replaceWith(){},append(...items){this.children.push(...items);},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,fn){this[k]=fn;},remove(){this.removed=true;},contains(){return false;}};
   }
   const body=el('body'),head=el('head'),replay=el('button');
   body.hasAttribute=()=>preview;
@@ -92,64 +92,71 @@ function launchFixture({stored=null,preview=false,ambient=true,audioType=null,au
     constructor(){this.state='running';this.sampleRate=24000;this.currentTime=0;}
     close(){track.closes++;return Promise.resolve();}
     createBuffer(_,n){track.samples=new Float32Array(n);return {getChannelData:()=>track.samples};}
-    createBufferSource(){return {connect(){},start(){track.starts++;}};}
+    createBufferSource(){return {connect(){},start(at){track.starts++;track.at=at;}};}
     createGain(){return {gain:{set value(v){track.gain=v;}},connect(){}};}
+    decodeAudioData(bytes,ok){track.decoded=bytes.byteLength;const b={duration:3.155};if(ok)ok(b);return Promise.resolve(b);}
   }
   const window={AudioContext,addEventListener(){}};
   const ctx={document:doc,window,location:{hash},navigator:{audioSession:{type:audioType || (ambient?'ambient':'playback'),state:audioState}},performance:{getEntriesByType:()=>[],now:()=>0},
-    sessionStorage:{getItem:()=>null,setItem(){}},localStorage:{getItem:()=>stored},matchMedia:()=>({matches:reduced}),Image:function(){return el('img');},
-    atob, setTimeout(fn,ms){timers.push({fn,ms});return timers.length;},clearTimeout(){}};
+    sessionStorage:{getItem:()=>null,setItem(){}},localStorage:{getItem:()=>stored},matchMedia:()=>({matches:reduced}),Image:function(){return Object.assign(el('img'),{complete:true,naturalWidth:1,decode:()=>Promise.resolve()});},
+    atob, setTimeout(fn,ms){timers.push({fn,ms});return timers.length;},clearTimeout(){},requestAnimationFrame(fn){fn();},
+    fetch:async url=>{track.fetched=url;return {ok:true,arrayBuffer:async()=>new ArrayBuffer(36972)};}};
   runInNewContext(launch,ctx);
   return {body,replay,track,timers,listeners};
 }
-test('intro contains only Skip, retains four-second timing and has layered fine fractures',()=>{
-  const f=launchFixture({stored:'0'}),overlay=f.body.children[0];
-  assert.equal(overlay.children[1].children.length,1);
-  assert.equal(overlay.children[1].children[0].textContent,'Skip');
-  assert.equal(f.timers[0].ms,4000);
-  const svg=overlay.children[0].children[0], fractures=svg.children.filter(p=>p.tag==='path');
-  assert.equal(fractures.length,8);
-  for (const klass of ['br-crack-cavity','br-crack-wall-lit','br-crack-wall-dark','br-crack-facet','br-crack-rim','br-crack-dust']) {
-    const part=fractures.find(p=>p.attrs.class===klass);
-    assert.ok(part && part.attrs.d.length>100 && part.attrs.d.includes('Z'),klass);
-  }
-  assert.ok(svg.children.some(p=>p.tag==='defs'));
-  assert.ok(svg.children.some(p=>p.attrs.class==='br-impact-recess'));
+const settle=()=>new Promise(r=>setImmediate(r));
+async function started(opts){                    // start the sequence (art wait elapsed) and let the sound decode
+  const f=launchFixture(opts), wait=f.timers.find(t=>t.ms===1800||t.ms===700);
+  if(wait) wait.fn();
+  for(let i=0;i<6;i++) await settle();
+  return f;
+}
+test('intro contains only Skip, keeps the four-second timeline and uses the pre-rendered concrete fracture',async()=>{
+  const f=await started({stored:'0'}),overlay=f.body.children[0];
+  const controls=overlay.children.find(c=>c.className==='br-launch-controls');
+  assert.equal(controls.children.length,1);
+  assert.equal(controls.children[0].textContent,'Skip');
+  assert.ok(f.timers.some(t=>t.ms===400),'impact marker at 0.40 s');
+  assert.ok(f.timers.some(t=>t.ms===3280),'hand-over check at 3.28 s');
+  assert.ok(launch.includes('const IMPACT_MS = 400, LAUNCH_MS = 4000'));
+  assert.match(launch,/CRACK_SRC = "brand\/fp\/impact-concrete.webp"/);
+  assert.match(launch,/@keyframes brHeavyStrike\{0%,6\.2%\{opacity:0/,'dark surface first, then the emblem accelerates');
+  assert.match(launch,/10%\{opacity:1;transform:scale\(\.9\)/,'emblem lands at 10% of 4 s (0.40 s)');
+  assert.doesNotMatch(launch,/createOscillator|createBuffer\(|Math\.random/,'nothing is synthesised or randomised at launch');
   assert.equal(f.track.starts,0);
+  assert.equal(f.track.fetched,undefined,'sound off: the sound file is not even fetched');
   assert.match(app,/id="launchSoundSetting"/);
   assert.match(app,/localStorage.setItem\("br-forged-launch-sound-v1", e.target.checked \? "1" : "0"\)/);
 });
-test('new local impact has bounded samples, strong attack and decaying tail; no unsafe automatic audio',()=>{
-  const f=launchFixture({stored:'1'});
+test('the pre-rendered crash is fetched, decoded and scheduled on the impact; no unsafe automatic audio',async()=>{
+  const f=await started({stored:'1'});
+  assert.equal(f.track.fetched,'brand/fp/thunder-impact.m4a');
+  assert.equal(f.track.decoded,36972);
   assert.equal(f.track.starts,1);
-  const samples=f.track.samples;
-  assert.equal(samples.length,45600);
-  let peak=0,energy=0,tail=0;
-  for(let i=0;i<samples.length;i++){assert.ok(Number.isFinite(samples[i]));peak=Math.max(peak,Math.abs(samples[i]));if(i<2400)energy+=samples[i]**2;if(i>=samples.length-2400)tail+=samples[i]**2;}
-  assert.ok(peak>.89&&peak<.901);
-  assert.ok(energy>tail*100);
-  assert.ok(peak*f.track.gain<.84);
-  assert.equal(launchFixture({ambient:false}).track.starts,0);
+  assert.ok(Math.abs(f.track.at-.395)<.002,`scheduled at the 0.40 s impact (${f.track.at})`);
+  assert.ok(f.track.gain>0&&f.track.gain<=.92,'played below full scale');
+  assert.equal((await started({ambient:false})).track.starts,0);
   assert.equal(launchFixture({hash:'#train'}).body.children.length,0);
-  assert.equal(launchFixture({reduced:true}).track.starts,0);
+  assert.equal((await started({reduced:true})).track.starts,0);
   const muted=launchFixture({stored:'0',preview:true});
   muted.replay.click();assert.equal(muted.track.starts,0);
 });
 
-test('default audio mode permits safe launch audio without changing its mode; active and interrupted sessions are protected',()=>{
-  assert.equal(launchFixture({audioType:'auto'}).track.starts,1);
-  assert.equal(launchFixture({audioType:'auto',audioState:'active'}).track.starts,0);
-  assert.equal(launchFixture({audioType:'auto',audioState:'interrupted'}).track.starts,0);
-  assert.equal(launchFixture({audioType:'play-and-record'}).track.starts,0);
-  assert.equal(launchFixture({audioType:'auto',stored:'0'}).track.starts,0);
+test('default audio mode permits safe launch audio without changing its mode; active and interrupted sessions are protected',async()=>{
+  assert.equal((await started({audioType:'auto'})).track.starts,1);
+  assert.equal((await started({audioType:'auto',audioState:'active'})).track.starts,0);
+  assert.equal((await started({audioType:'auto',audioState:'interrupted'})).track.starts,0);
+  assert.equal((await started({audioType:'play-and-record'})).track.starts,0);
+  assert.equal((await started({audioType:'auto',stored:'0'})).track.starts,0);
 });
 
-test('launch is preloaded and starts before the ordered deferred app modules',()=>{
+test('boot guard and launch are preloaded and start before the ordered deferred app modules',()=>{
   const html=readFileSync(require.resolve('../public/index.html'),'utf8');
+  assert.ok(html.indexOf('<script src="boot-guard.js"></script>') < html.indexOf('<script src="forged-launch.js"></script>'));
   assert.ok(html.indexOf('<script src="forged-launch.js"></script>') < html.indexOf('<script src="db.js" defer></script>'));
   assert.ok(html.includes('<link rel="preload" href="forged-launch.js" as="script">'));
-  assert.ok(html.includes('<link rel="preload" href="brand/fp/shield-216.webp" as="image">'));
+  for (const asset of ['shield-216.webp','wordmark-900.webp','impact-concrete.webp']) assert.ok(html.includes(`<link rel="preload" href="brand/fp/${asset}" as="image" fetchpriority="high">`),asset);
+  assert.ok(html.includes('<link rel="preload" href="brand/fp/thunder-impact.m4a" as="fetch" crossorigin fetchpriority="high">'));
   assert.ok(html.includes('<script src="app.js" defer></script>'));
   assert.equal((html.match(/<script src="forged-launch.js"/g)||[]).length,1);
-  assert.ok(launch.includes('const IMPACT_MS = 280, LAUNCH_MS = 4000'));
 });

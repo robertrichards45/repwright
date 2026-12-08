@@ -4824,6 +4824,36 @@ window.addEventListener("unhandledrejection", e => { lastErrorCode = (e.reason?.
 // ---- BR3-20 incident journal: device-local, bounded, redacted (public/incidents.js) ----
 const INCIDENT_SESSION = Math.random().toString(36).slice(2, 10);
 let incidentWrite = Promise.resolve(), incidentLast = {key:"", at:0}, incidentListeners = [];
+// Start-up problems recorded by boot-guard.js (it runs before the app and can't write the incident journal itself).
+// Each launch is reported once; a reload loop is impossible because boot-guard reloads at most once a minute.
+function reportLaunchProblems() {
+  let launches = [], seen = [];
+  try { launches = window.__brLaunch?.log() || []; seen = JSON.parse(localStorage.getItem("br-launch-reported-v1") || "[]"); } catch {}
+  const current = window.__brLaunch?.current()?.id, next = new Set(seen);
+  for (const l of launches) {
+    if (!l || !Array.isArray(l.events) || next.has(l.id)) continue;
+    const ev = n => l.events.find(e => e.e === n), ready = ev("app-ready"), fail = ev("startup-failure"), rec = ev("recovery-completed");
+    if (l.id !== current && !ready && !fail) continue;            // an earlier launch still in progress elsewhere, or closed early
+    const base = {online:l.online, duration:ready?.t ?? null};
+    const script = ev("script-failed")?.file;
+    if (fail) noteIncident("startup.failed", {...base, detail:fail.reason, cause:script || !l.online ? "connectivity" : "unknown", confidence:script ? "medium" : "low"});
+    else if (rec) noteIncident("startup.recovered", {...base, detail:script ? "script:" + script : "", cause:"connectivity", confidence:"medium"});
+    else if (ready && ready.t > 8000) noteIncident("startup.slow", {...base, detail:`${(ready.t / 1000).toFixed(1)} s ${l.warm ? "warm" : "cold"}`, cause:l.warm ? "unknown" : "connectivity", confidence:"low"});
+    next.add(l.id);
+  }
+  try { localStorage.setItem("br-launch-reported-v1", JSON.stringify([...next].slice(-20))); } catch {}
+}
+function launchTimingsHtml() {
+  let launches = [];
+  try { launches = (window.__brLaunch?.log() || []).slice().reverse(); } catch {}
+  if (!launches.length) return "";
+  const at = (l, n) => { const e = l.events?.find(x => x.e === n); return e ? (e.t / 1000).toFixed(2) + " s" : "–"; };
+  const audio = l => (l.events || []).map(e => e.e).find(n => /^audio-(?:started|blocked|busy|late|unavailable)$/.test(n))?.slice(6) || "–";
+  return `<details class="card"><summary><b>Recent launches</b> <span class="small mute">timings measured on this device</span></summary>
+    <div class="small" style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><tr class="mute"><th align="left">When</th><th>Type</th><th>Intro</th><th>Impact</th><th>Sound</th><th>Ready</th><th>Outcome</th></tr>
+    ${launches.map(l => { const ev = n => l.events?.some(e => e.e === n);
+      return `<tr><td>${esc(new Date(l.at).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}))}</td><td align="center">${l.warm ? "warm" : "cold"}</td><td align="center">${at(l, "intro-shown")}</td><td align="center">${at(l, "impact")}</td><td align="center">${esc(audio(l))}</td><td align="center">${at(l, "app-ready")}</td><td align="center">${ev("startup-failure") ? "failed" : ev("recovery-completed") ? "recovered" : ev("app-ready") ? "ok" : "–"}</td></tr>`; }).join("")}</table></div></details>`;
+}
 function noteIncident(code, info = {}) {
   try {
     if (!window.RWIncidents || !window.RWDB) return;
@@ -5081,6 +5111,7 @@ VIEWS.diagnostics = () => `<div class="stack"><h1>Detected problems</h1>
     <label class="f grow">Status<select id="diagStatus"><option value="">Any</option>${(window.RWIncidents?.STATUSES || []).map(x => `<option ${diagFilter.status === x ? "selected" : ""}>${x}</option>`).join("")}</select></label></div>
     <label class="f">Search<input id="diagQ" value="${esc(diagFilter.q)}" maxlength="60" placeholder="For example: voice, save"></label>
     <div class="row wrap"><button class="btn sm" data-act="diagCopy">Copy report</button><button class="btn sm" data-act="diagShare">Share report</button><button class="btn sm" data-act="diagJson">Download JSON</button><button class="btn sm ghost" data-act="diagClear">Delete all</button></div></div>
+  ${launchTimingsHtml()}
   <div id="diagList" class="stack"><p class="small mute">Loading…</p></div></div>`;
 async function readIncidents() {
   try { return RWIncidents.normalize(await RWDB.get("kv", "incidents")); } catch { return RWIncidents.empty(); }
@@ -9803,7 +9834,7 @@ const premiumBridge=RWPremium.install({
 
 /* ================= boot ================= */
 (async () => {
-  try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; return; }
+  try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; window.__brLaunch?.mark("storage-failed"); dispatchEvent(new Event("br-app-ready")); return; }
   appLoaded = true;
   setTimeout(checkStoredTotals, 5000);
   // BR3-20: the native wrapper may report that the previous run ended in a crash. Only recorded when it says so.
@@ -9814,6 +9845,8 @@ const premiumBridge=RWPremium.install({
   guide.autoStart?.();
   tickIntervals(Date.now());
   render(); tick = setInterval(tickFn, 250);
+  dispatchEvent(new Event("br-app-ready"));                        // the intro hands over; boot-guard stands down
+  setTimeout(reportLaunchProblems, 3000);
   native({type:"guidedReady"});
   void syncHeartRate();
   if (ACTIVE) native({type:"keepAwake", on:true});
