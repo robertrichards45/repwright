@@ -20,6 +20,10 @@ test("five mid-sentence Coach cutoffs get distinguishable causes; deliberate end
     assert.ok(["high", "medium", "low"].includes(c.confidence));
     assert.ok(c.alternatives.length >= 1 && !c.alternatives.includes(cause), "alternatives listed, never 'confirmed'");
   }
+  const endedMic = I.classifyCutoff({reason:"microphone-ended"});
+  assert.equal(endedMic.cause,"unknown");
+  assert.match(endedMic.why,/microphone stream stopped/);
+  assert.equal(I.classifyCutoff({reason:"microphone-ended",audioRouteChanged:true}).cause,"audio-route");
   assert.deepEqual(I.classifyCutoff({reason:"mystery"}).cause, "unknown");
   assert.equal(I.classifyCutoff({reason:"mystery"}).confidence, "low");
   for (const reason of ["user-end", "idle", "limit", "muted", "paused", "sheet-closed", "navigated"]) assert.equal(I.classifyCutoff({reason}), null, reason);

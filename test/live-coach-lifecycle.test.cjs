@@ -7,8 +7,8 @@ const {runInNewContext} = require("node:vm");
 const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 
-function harness({micDenied = false} = {}) {
-  const nodes = new Map(), timers = new Map(), durations = new Map(), peers = [], tracks = [];
+function harness({micDenied = false, captureMissing = false} = {}) {
+  const nodes = new Map(), timers = new Map(), durations = new Map(), peers = [], tracks = [], endings = [];
   let nextTimer = 0, fetches = 0, lastBody = null;
   const dialog = {isConnected:true, querySelector(sel) {
     if (!nodes.has(sel)) nodes.set(sel, {value:"marin", pause() {}, async play() {}, setAttribute() {}});
@@ -31,13 +31,19 @@ function harness({micDenied = false} = {}) {
     MutationObserver:class { observe() {} },
     navigator:{mediaDevices:{getUserMedia:async () => {
       if (micDenied) throw Object.assign(new Error("denied"), {name:"NotAllowedError"});
-      const track = {enabled:true, stop() { this.stopped = true; }}; tracks.push(track);
+      if (captureMissing) return {getAudioTracks:() => [],getTracks:() => []};
+      const track = new EventTarget();
+      Object.assign(track,{enabled:true,readyState:"live",
+        stop() { this.readyState = "ended"; this.stopped = true; },
+        deviceEnded() { this.readyState = "ended"; this.dispatchEvent(new Event("ended")); },
+      });
+      tracks.push(track);
       return {getAudioTracks:() => [track], getTracks:() => [track]};
     }}},
     fetch:async (url, req) => { fetches++; lastBody = JSON.parse(req.body); return new Response(answer); },
   });
-  window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx"});
-  return {nodes, timers, durations, peers, tracks, start:() => nodes.get("#liveCoachStart").onclick(),
+  window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason)});
+  return {nodes, timers, durations, peers, tracks, endings, start:() => nodes.get("#liveCoachStart").onclick(),
     status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches, lastBody:() => lastBody};
 }
 const released = h => { const p = h.peers.at(-1), t = h.tracks.at(-1); return p.closed && p.channel.closed && t.stopped && h.timers.size === 0; };
@@ -122,4 +128,32 @@ test("a reconnect keeps the conversation and does not greet again", async () => 
   assert.strictEqual(h.peers.length, 2);
   assert.deepStrictEqual(h.lastBody().recent, [{role:"assistant", content:"Rest two minutes, then go again."}]);
   assert.strictEqual(h.lastBody().greet, false);
+});
+
+test("an ended capture releases the call even when the connection is still up", async () => {
+  const h = harness();
+  await h.start();
+  const first = h.tracks[0];
+  h.peers[0].connectionState = "connected";
+  first.deviceEnded();
+  assert.ok(released(h));
+  assert.deepEqual(h.endings,["microphone-ended"]);
+  assert.match(h.status(),/microphone stopped.*use text/i);
+  assert.equal(h.fetches(),1,"never redial automatically");
+  await h.start();
+  first.deviceEnded();
+  assert.match(h.status(),/Connected/);
+  assert.equal(h.fetches(),2,"a deliberate restart can open new capture");
+  h.nodes.get("#liveCoachEnd").onclick();
+  assert.deepEqual(h.endings,["microphone-ended","user-end"]);
+});
+
+test("capture with no audio track cannot open a billable connection", async () => {
+  const h = harness({captureMissing:true});
+  await h.start();
+  assert.equal(h.fetches(),0);
+  assert.equal(h.peers.length,0);
+  assert.equal(h.timers.size,0);
+  assert.deepEqual(h.endings,["microphone-ended"]);
+  assert.match(h.status(),/microphone stopped/i);
 });
