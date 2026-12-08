@@ -2300,6 +2300,7 @@ function startIntervals(exercise) {
 
   guide.clearHeartRate?.();
   restEnd = workout.restEnd = 0;
+  delete workout.restSource;
   restCompletion = null;
   native({type:"restCancel"});
   workout.interval = {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work", end:Date.now() + duration.work * 1000};
@@ -2504,7 +2505,7 @@ async function changeRestTimer(workout,deadline,change) {
   const expected=guidedWorkoutKey(workout), draft=JSON.parse(expected);
   const title=restFor;
   draft.restEnd=nextEnd;
-  if(!nextEnd)draft.restFor="";
+  if(!nextEnd){draft.restFor="";delete draft.restSource;}
   guidedWrite=restControlWrite=true;
   let saved;
   try {
@@ -2529,6 +2530,7 @@ async function changeRestTimer(workout,deadline,change) {
     return;
   }
   restFor=workout.restFor="";
+  delete workout.restSource;
   native({type:"restCancel"});
   // The rest state does not change any exercise fields. Don't rebuild the
   // logger while the athlete is already entering the next set.
@@ -2572,7 +2574,7 @@ function tickFn() {
     restEnd = 0;
     const inApp=foregroundTimerDeadline(deadline);
     if(inApp)haptic("success");
-    if (ACTIVE) { ACTIVE.restEnd = 0; saveActive(); }
+    if (ACTIVE) { ACTIVE.restEnd = 0; delete ACTIVE.restSource; saveActive(); }
     restDone(inApp);
     return;
   }
@@ -2779,12 +2781,17 @@ function restDone(inApp=true) {
   });
   if (S.settings.notify && document.hidden && "Notification" in window && Notification.permission === "granted") navigator.serviceWorker?.ready.then(r => r.showNotification("Rest's over", {body:"Time for your next set.", tag:"rest", silent:false})).catch(() => {});
 }
-function startRest(e, notify = true) {
+function restBelongsToSet(workout,exercise,set) {
+  const source=workout.restSource;
+  return !!source&&!!set.id&&Number.isFinite(set.at)&&source.exercise===exercise.uid&&source.set===set.id&&source.at===set.at;
+}
+function startRest(e, set, notify = true) {
   // In a superset, rest only after the last exercise of the group for that round.
   if (e.group) { const grp = ACTIVE.exercises.filter(x => x.group === e.group && !x.skipped); const last = grp[grp.length - 1]; if (last !== e) return; }
   const sec = e.kind === "cardio" && e.target ? e.target.rest ?? S.settings.restDefault : e.target?.rest || S.settings.restDefault;
   if (!sec) return;
   restEnd = Date.now() + sec * 1000; restFor = e.name; ACTIVE.restEnd = restEnd; ACTIVE.restFor = restFor;
+  ACTIVE.restSource={exercise:e.uid,set:set.id,at:set.at};
   if (notify) native({type:"restStart", seconds:sec, title:nextOpenSet()?.e.name || e.name});
 }
 async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected} = {}) {
@@ -2796,7 +2803,8 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   }
   const e = ACTIVE.exercises[ei], z = e.sets[si]; const before = JSON.stringify(z);
   const previousRest = {restEnd, restFor};
-  const originalRest = {restEnd:workout.restEnd, restFor:workout.restFor};
+  const originalRest = {restEnd:workout.restEnd, restFor:workout.restFor, restSource:workout.restSource};
+  const cancelCurrentRest=z.done&&restEnd>Date.now()&&workout.restEnd===restEnd&&restBelongsToSet(workout,e,z);
   const restoreSet = () => {
     const original = JSON.parse(before);
     for (const key of Object.keys(z)) if (!Object.hasOwn(original,key)) delete z[key];
@@ -2814,10 +2822,14 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     if (e.kind === "strength" && z.w !== "" && z.u !== S.settings.units) z.u = S.settings.units;
     z.done = true; z.at = Date.now();
     if (!strict) haptic("light");
-    startRest(e,!strict);
+    startRest(e,z,!strict);
   } else {
     z.done = false;
     delete z.at;
+    if(cancelCurrentRest){
+      restEnd=workout.restEnd=0;restFor=workout.restFor="";
+      delete workout.restSource;
+    }
     if (e.kind === "cardio") z.excludeFromWorkout = true;
   }
   if (strict) {
@@ -2846,11 +2858,14 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
       }
     }
   } else await saveActive();
+  if(cancelCurrentRest&&ACTIVE===workout&&!restEnd){
+    restCompletion=null;
+    native({type:"restCancel"});
+  }
   if (restEnd && restEnd !== previousRest.restEnd) restCompletion = null;
   render();
   if (z.done) guide.afterSet(z, e);
   const committedSet=JSON.stringify(z);
-  const undoRestEnd=z.done && restEnd!==previousRest.restEnd ? restEnd : 0;
   const undo = async () => {
     await waitForLocalActiveWrites();
     if(ACTIVE!==workout || workout.exercises[ei]!==e || e.sets[si]!==z || JSON.stringify(z)!==committedSet)
@@ -2860,8 +2875,8 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     const expectedUndo=guidedWorkoutKey(workout),draftUndo=JSON.parse(expectedUndo),previous=JSON.parse(before);
     if(!previous.done && e.kind==="cardio")previous.excludeFromWorkout=true;
     draftUndo.exercises[ei].sets[si]=previous;
-    const cancelRest=undoRestEnd>0 && workout.restEnd===undoRestEnd && restEnd===undoRestEnd;
-    if(cancelRest){draftUndo.restEnd=0;draftUndo.restFor="";}
+    const cancelRest=z.done&&workout.restEnd===restEnd&&restEnd>Date.now()&&restBelongsToSet(workout,e,z);
+    if(cancelRest){draftUndo.restEnd=0;draftUndo.restFor="";delete draftUndo.restSource;}
     guidedWrite=true;
     try {
       if(!await RWDB.compareAndPutActive(expectedUndo,draftUndo)){
@@ -2871,7 +2886,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
       if(ACTIVE===workout && guidedWorkoutKey(workout)===expectedUndo){
         restoreSet();
         if(!z.done && e.kind==="cardio")z.excludeFromWorkout=true;
-        if(cancelRest){workout.restEnd=0;workout.restFor="";restEnd=0;restFor="";native({type:"restCancel"});}
+        if(cancelRest){workout.restEnd=0;workout.restFor="";delete workout.restSource;restEnd=0;restFor="";native({type:"restCancel"});}
         render();
       } else {
         if(ACTIVE===workout)activeSyncBase??=expectedUndo;
@@ -3132,7 +3147,8 @@ async function dispatchGuidedAction(action) {
     }
     const now = Date.now();
     const last = lastGuidedEdits.has(action.type) ? lastLoggedSet(workout) : null;
-    const cancelRest = action.type === "undo_last_set" && last && restEnd > now && restFor === last.exercise.name;
+    const cancelRest = action.type === "undo_last_set" && last && restEnd > now &&
+      workout.restEnd===restEnd&&restBelongsToSet(workout,last.exercise,last.set);
     if (lastGuidedEdits.has(action.type)) {
       if (!last || action.exercise !== last.exercise.uid || action.set !== last.set.id) return {ok:false, reason:"changed"};
       const exercise = draft.exercises[last.ei], entry = exercise.sets[last.si];
@@ -3140,7 +3156,7 @@ async function dispatchGuidedAction(action) {
         entry.done = false;
         delete entry.at;
         if (last.exercise.kind === "cardio") entry.excludeFromWorkout = true;
-        if (cancelRest) { draft.restEnd = 0; draft.restFor = ""; }
+        if (cancelRest) { draft.restEnd = 0; draft.restFor = ""; delete draft.restSource; }
       } else if (!applyGuidedSetEdit(action,exercise,entry)) return {ok:false, reason:"invalid"};
     } else if (action.type === "extend_rest_timer" || action.type === "start_rest_timer") {
       if (!Number.isInteger(action.seconds) || action.seconds < 5 || action.seconds > 300 ||
@@ -3148,6 +3164,7 @@ async function dispatchGuidedAction(action) {
       draft.restEnd = Math.max(now, restEnd) + action.seconds * 1000;
       if (draft.restEnd - now > 900000) return {ok:false, reason:"invalid"};
       draft.restFor = restEnd > now ? restFor : "";
+      if(action.type==="start_rest_timer")delete draft.restSource;
     } else if (action.type === "apply_exercise_substitution") {
       if (!next || next.e.uid !== action.exercise || exerciseReportedPain(next.e)) return {ok:false, reason:"changed"};
       const profile=workout.equipmentToday?{...trainingProfile(),equipment:workoutEquipment(workout.exercises)}:trainingProfile(),replacement=EXI.get(action.replacement);
@@ -3177,6 +3194,7 @@ async function dispatchGuidedAction(action) {
       restCompletion = null;
       restEnd = workout.restEnd = draft.restEnd;
       restFor = workout.restFor = draft.restFor;
+      if(action.type==="start_rest_timer")delete workout.restSource;
       const seconds = Math.max(0, Math.ceil((restEnd - Date.now()) / 1000));
       if (seconds) native({type:"restStart", seconds, title:restFor || nextOpenSet()?.e.name || "Rest"});
       render();
@@ -3201,6 +3219,7 @@ async function dispatchGuidedAction(action) {
       if (cancelRest) {
         restEnd = workout.restEnd = 0;
         restFor = workout.restFor = "";
+        delete workout.restSource;
         native({type:"restCancel"});
       }
       render();
