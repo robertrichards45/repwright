@@ -730,8 +730,8 @@ function workoutReminderCard(due){
   const message=RWWorkoutReminders.message?.(workoutReminders?.settings?.tone,S.voiceStyle)||"Train when it fits.";
   return `<section class="fp-card stack" aria-label="Workout reminder"><h3>Your workout reminder</h3><p class="small mute">${esc(message)} Taking a rest day is okay.</p>
     <div class="row wrap"><a class="btn sm" href="#train">Open Train</a>
-    ${due.canSnooze?`<button class="btn sm" data-act="snoozeWorkoutReminder">Snooze ${due.snoozeMinutes} min</button>`:""}
-    <button class="btn sm" data-act="skipWorkoutReminder">Skip this window</button></div></section>`;
+    ${due.canSnooze?`<button class="btn sm" data-act="snoozeWorkoutReminder" data-reminder-date="${esc(due.scheduled)}">Snooze ${due.snoozeMinutes} min</button>`:""}
+    <button class="btn sm" data-act="skipWorkoutReminder" data-reminder-date="${esc(due.scheduled)}">Skip this window</button></div></section>`;
 }
 function refreshWorkoutReminder(){
   const host=$("#workoutReminderHost");
@@ -831,7 +831,7 @@ function confirmRemoveReminderPreset(){
   const button=dialog.querySelector("#deleteReminderPresetConfirmed");
   button.onclick=async()=>{button.disabled=true;if(await changeReminderPreset("delete",expected)){if(dialog.isConnected)closeSheet();}else button.disabled=false;};
 }
-async function changeWorkoutReminder(action){
+async function changeWorkoutReminder(action,expectedDate){
   if(workoutReminderSaving||typeof RWWorkoutReminders==="undefined")return;
   workoutReminderSaving=true;
   try{
@@ -846,7 +846,15 @@ async function changeWorkoutReminder(action){
       next=RWWorkoutReminders.updateSettings?.(before,settings)??{settings,action:null};
     }else{
       if(route()!=="today")return;
-      next=RWWorkoutReminders.act(before,workoutReminderDue(now),now,action==="skip");
+      const due=workoutReminderDue(now);
+      // The displayed action belongs to the local calendar date that opened
+      // this window, even if the tab has stayed open or midnight has passed.
+      if(!due||expectedDate!==due.scheduled){
+        refreshWorkoutReminder();
+        toast("That workout reminder window has changed. Review the current reminder.");
+        return;
+      }
+      next=RWWorkoutReminders.act(before,due,now,action==="skip");
     }
     if(!await RWDB.compareAndPutWorkoutReminders(JSON.stringify(before),next)){
       workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
@@ -9605,8 +9613,8 @@ document.addEventListener("click", async e => {
     case "loadReminderPreset": loadReminderPreset();break;
     case "deleteReminderPreset": confirmRemoveReminderPreset();break;
     case "saveWorkoutReminders": await changeWorkoutReminder("save");break;
-    case "snoozeWorkoutReminder": await changeWorkoutReminder("snooze");break;
-    case "skipWorkoutReminder": await changeWorkoutReminder("skip");break;
+    case "snoozeWorkoutReminder": await changeWorkoutReminder("snooze",b.dataset.reminderDate);break;
+    case "skipWorkoutReminder": await changeWorkoutReminder("skip",b.dataset.reminderDate);break;
     case "saveBodyReminder": await changeBodyReminder(false); break;
     case "skipBodyReminder": await changeBodyReminder(true); break;
     case "logBody": await saveBodyForm(); break;
