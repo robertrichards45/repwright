@@ -21,7 +21,7 @@ async def main():
           await window.RWDB.put('programs', id, {id, name:'Schedule plan', weeksTotal:4, blocks:[{name:'Build', weeks:[1,2,3,4], days:[
             {dow:today, name:'Day A', items:[item('barbell-back-squat')]}, {dow:tomorrow, name:'Day B', items:[item('barbell-bench-press')]}]}]});
           const s = await window.RWDB.get('kv','state'); const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-          await window.RWDB.put('kv','state', {...s, imported:true, activeProgramId:id, startDate:d.toISOString().slice(0,10)});
+          await window.RWDB.put('kv','state', {...s, imported:true, activeProgramId:id, startDate:new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10)});
         }""", [TODAY, TOMORROW])
         await page.reload()
         hero = page.locator(".hero")

@@ -16,7 +16,7 @@ SEED = """async () => { const dow = new Date().getDay(), day = 86400000;
       sets:[{id:'1', t:'n', w:'135', u:'lb', r:'8', done:true}, {id:'2', t:'n', w:'135', u:'lb', r:'8', done:true}]}]});
   const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
   const d = new Date(); d.setDate(d.getDate() - (d.getDay() + 6) % 7);
-  await RWDB.put('kv','state', {...st, imported:true, activeProgramId:'jp', startDate:d.toISOString().slice(0,10), welcomeDismissed:true}); }"""
+  await RWDB.put('kv','state', {...st, imported:true, activeProgramId:'jp', startDate:new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10), welcomeDismissed:true}); }"""
 
 async def main():
     async with async_playwright() as p:

@@ -88,4 +88,6 @@ async def main():
         ok(not errs, "no console errors" + ("" if not errs else ": "+" | ".join(errs[:5])))
         await b.close()
 asyncio.run(main())
-print("\n".join(res))
+print("\n".join(r if isinstance(r,str) else " ".join(map(str,r)) for r in res))
+# Fail the run (CI) when any check failed, not just print it.
+sys.exit(1 if any((r if isinstance(r,str) else str(r[0])).startswith("FAIL") for r in res) else 0)

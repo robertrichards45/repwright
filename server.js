@@ -80,15 +80,27 @@ function limited(ip) {
   w.push(now); hits.set(ip, w); return w.length > PER_MINUTE;
 }
 
+// Security headers on every response (audit): no framing by other sites, no referrer leaks, only the device
+// features the app uses (camera, microphone, location for outdoor runs), HTTPS remembered by the browser.
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options":"nosniff", "Referrer-Policy":"no-referrer", "X-Frame-Options":"SAMEORIGIN",
+  "Permissions-Policy":"camera=(self), microphone=(self), geolocation=(self), payment=(), usb=(), serial=(), bluetooth=(), hid=()",
+  "Strict-Transport-Security":"max-age=31536000",
+};
+function headersWith(extra) {
+  const csp = extra["Content-Security-Policy"];
+  return {...SECURITY_HEADERS, ...extra, "Content-Security-Policy":csp ? `${csp}; frame-ancestors 'self'` : "frame-ancestors 'self'"};
+}
 function send(res, code, body, type = "application/json", extra = {}) {
-  res.writeHead(code, {"Content-Type":type, "X-Content-Type-Options":"nosniff", "Referrer-Policy":"no-referrer", ...extra});
+  res.writeHead(code, headersWith({"Content-Type":type, ...extra}));
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 function serveFile(res, file, cache, extra = {}) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) return send(res, 404, "Not found", "text/plain");
-    res.writeHead(200, {"Content-Type":TYPES[path.extname(file)] || "application/octet-stream", "Content-Length":st.size, "Cache-Control":cache, "X-Content-Type-Options":"nosniff", ...extra});
-    fs.createReadStream(file).pipe(res);
+    res.writeHead(200, headersWith({"Content-Type":TYPES[path.extname(file)] || "application/octet-stream", "Content-Length":st.size, "Cache-Control":cache, ...extra}));
+    // A read error must end this response, not crash the server.
+    fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
   });
 }
 function readBody(req, max = 12e6) {
@@ -147,7 +159,7 @@ async function aiTask(b) {
   }
 }
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x");
     const p = decodeURIComponent(url.pathname);
@@ -282,6 +294,7 @@ http.createServer(async (req, res) => {
       if (!f.startsWith(MP + path.sep)) return send(res, 403, "Forbidden", "text/plain");
       return serveFile(res, f, "public, max-age=2592000");
     }
+    if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, {error:"Method not allowed."}, "application/json", {Allow:"GET, HEAD"});
     let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");
@@ -291,6 +304,8 @@ http.createServer(async (req, res) => {
     if (e instanceof URIError) return send(res, 400, {error:"Invalid request URL."});
     if (e instanceof ProviderError) {
       const realtime=["openai_realtime_quota","openai_realtime_rate","openai_realtime_limit"].includes(e.reason);
+      // Operator visibility (audit): path, status and reason code only — never request or reply content.
+      if (e.status >= 429) console.warn(`AI request refused: ${String(req.url || "").split("?")[0].slice(0,60)} ${e.status}${e.reason ? " " + e.reason : ""}`);
       return send(res,e.status,{error:e.message,...(realtime?{reason:e.reason}:{})},undefined,
         realtime&&Number.isInteger(e.retryAfter)?{"Retry-After":String(e.retryAfter)}:undefined);
     }
@@ -298,3 +313,16 @@ http.createServer(async (req, res) => {
     return send(res, 500, {error:"BeyondRep couldn’t complete that request."});
   }
 }).listen(PORT, () => console.log("BeyondRep on :" + PORT, PROVIDER && PASS ? `(AI: ${PROVIDER.name})` : "(AI off)"));
+// Graceful stop: Railway sends SIGTERM to the old copy on every deploy. Stop taking new connections, let
+// in-flight requests (AI replies, ledger and feedback appends) finish, then exit cleanly instead of being killed.
+let stopping = false;
+function shutdown(signal) {
+  if (stopping) return;
+  stopping = true;
+  console.log(`BeyondRep stopping (${signal}); finishing open requests.`);
+  server.close(() => process.exit(0));
+  server.closeIdleConnections?.();
+  setTimeout(() => { server.closeAllConnections?.(); process.exit(0); }, 10000).unref();
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
