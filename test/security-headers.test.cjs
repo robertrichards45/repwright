@@ -5,7 +5,8 @@ const {spawn} = require("node:child_process");
 const path = require("node:path");
 
 test("security headers, method gate and private files", async () => {
-  const port = 4300 + Math.floor(Math.random() * 400);
+  // Disjoint test range, outside Fetch’s blocked ports and typical ephemeral ports.
+  const port = 19500 + Math.floor(Math.random() * 400);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {env:{...process.env, PORT:String(port)}, stdio:["ignore", "pipe", "ignore"]});
   let out = ""; child.stdout.on("data", d => out += d);
   try {

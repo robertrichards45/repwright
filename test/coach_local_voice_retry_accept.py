@@ -1,0 +1,57 @@
+"""A completed set can be answered by local voice after reopening the workout."""
+import asyncio
+import os
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True)
+        posts = []
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/"):
+                return await r.abort()
+            if r.request.method == "POST":
+                posts.append(r.request.url); return await r.abort()
+            await r.continue_()
+        await ctx.route("**/*",route)
+        await ctx.add_init_script("""window.__feedbackNative = []; window.RW_NATIVE = {guidedCoach:true};
+          window.ReactNativeWebView = {postMessage:m=>window.__feedbackNative.push(JSON.parse(m))};""")
+        page = await ctx.new_page()
+        errors = []
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        await page.goto(BASE+"/#today")
+        await page.get_by_role("button",name="Start blank workout",exact=True).click()
+        await page.get_by_role("button",name="Add exercise",exact=True).click()
+        await page.locator("#pickSafe").uncheck()
+        await page.locator("#pickQ").fill("Barbell bench press")
+        await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.evaluate("""async()=>{
+          const workout=await RWDB.get('kv','active');
+          Object.assign(workout.exercises[0].sets[0],{at:Date.now()-1000,done:true,w:'135',r:'8',u:'lb'});
+          await RWDB.put('kv','active',workout);
+          const s=window.__rw.state.S;
+          Object.assign(s.settings,{guideAutoStart:true,guideEffort:false,guideSpoken:false});
+          await RWDB.put('kv','state',s);
+        }""")
+        await page.reload()
+        await expect(page.locator("#guidedStatus")).to_be_visible()
+        assert await page.evaluate("() => !__feedbackNative.some(x=>x.type==='guidedListen')")
+        await page.get_by_role("button",name="How the set felt",exact=True).click()
+        await page.get_by_role("button",name="Answer by voice",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Listening for your feedback")
+        await page.evaluate("""() => {const {id}=__feedbackNative.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Too hard after the sixth rep'}}));}""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+        await expect(page.locator("[data-set-feedback]")).to_contain_text("sixth rep")
+        await page.reload()
+        await page.get_by_role("button",name="How the set felt",exact=True).click()
+        await expect(page.get_by_role("button",name="Answer by voice",exact=True)).to_have_count(0)
+        assert not posts and not errors, (posts,errors)
+        await browser.close()
+    print("PASS: explicit local voice retry after reopening; no unsolicited listening or provider call; saved note persists.")
+
+asyncio.run(main())

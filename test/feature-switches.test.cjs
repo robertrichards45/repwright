@@ -21,7 +21,8 @@ test("parses the switch list, ignores unknown names and maps API paths", () => {
 });
 
 test("a running server refuses switched-off features before any provider call and lists them in health", async () => {
-  const port = 3300 + Math.floor(Math.random() * 500);
+  // Disjoint test range, outside Fetch’s blocked ports and typical ephemeral ports.
+  const port = 18000 + Math.floor(Math.random() * 500);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
     env:{...process.env, PORT:String(port), RW_DISABLED_FEATURES:"live-voice,cloud-voice", APP_PASSCODE:"pw", OPENAI_API_KEY:"sk-test-not-real",
       HTTPS_PROXY:"http://127.0.0.1:9", HTTP_PROXY:"http://127.0.0.1:9"}, stdio:"ignore"});
