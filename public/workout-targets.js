@@ -81,6 +81,17 @@
       .map(t=>t.name+": "+t.logged+" of "+t.count+" logged by "+t.end+" ("+t.status.toLowerCase()+")");
     return "Saved workout targets on this device: "+rows.join("; ")+"."+(targets.length>rows.length?" See Progress for the rest.":"");
   }
-  const api=Object.freeze({list,add,remove,progress,readback});
+  function mergeBackup(local,backup){
+    const incoming=list(backup),next=list(local);
+    if(!Array.isArray(backup?.targets)||incoming.length!==backup.targets.length)throw Error("Invalid workout targets in the backup.");
+    let added=0,kept=0,full=0;
+    for(const item of incoming){
+      if(next.some(x=>x.id===item.id)){kept++;continue;}
+      if(next.length>=MAX){full++;continue;}
+      next.push(item);added++;
+    }
+    return {next:{targets:next},added,kept,full};
+  }
+  const api=Object.freeze({list,add,remove,progress,readback,mergeBackup});
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutTargets=api;
 })(typeof window==='undefined'?globalThis:window);

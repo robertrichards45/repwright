@@ -88,7 +88,8 @@ async def main():
         await page.goto(BASE+"/#settings")
         await config.get_by_label("Pause workout reminders through").fill("2026-12-10")
         await config.get_by_role("button",name="Save workout reminders").click()
-        await expect(page.locator(".toast")).to_contain_text("settings saved")
+        # A matching toast from an earlier save can still be visible; wait for this setting on disk.
+        await page.wait_for_function("async()=>(await RWDB.get('kv','workoutReminders'))?.settings?.pauseThrough==='2026-12-10'")
         await page.goto(BASE+"/#today")
         for day,hour,visible in [(10,22,False),(11,1,False),(13,22,True)]:
             await page.clock.set_fixed_time(datetime(2026,12,day,hour,15,tzinfo=timezone.utc))
