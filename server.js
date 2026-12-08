@@ -88,9 +88,14 @@ const SECURITY_HEADERS = {
   "Permissions-Policy":"camera=(self), microphone=(self), geolocation=(self), payment=(), usb=(), serial=(), bluetooth=(), hid=()",
   "Strict-Transport-Security":"max-age=31536000",
 };
+// Strict Content-Security-Policy (audit): everything loads from this server; no inline or injected script can
+// run; WebAssembly is allowed for the on-device camera (MediaPipe) and photo text reading (Tesseract) engines.
+const APP_CSP = ["default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "worker-src 'self' blob:",
+  "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "media-src 'self' data: blob:", "font-src 'self'",
+  "connect-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'"].join("; ");
 function headersWith(extra) {
   const csp = extra["Content-Security-Policy"];
-  return {...SECURITY_HEADERS, ...extra, "Content-Security-Policy":csp ? `${csp}; frame-ancestors 'self'` : "frame-ancestors 'self'"};
+  return {...SECURITY_HEADERS, ...extra, "Content-Security-Policy":csp ? `${csp}; frame-ancestors 'self'` : APP_CSP};
 }
 function send(res, code, body, type = "application/json", extra = {}) {
   res.writeHead(code, headersWith({"Content-Type":type, ...extra}));

@@ -79,6 +79,8 @@ let releaseNoticeSeen=false, releaseNoticeSaving=false;
 let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
 let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null, workoutTargets=null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
+// Header buttons (no inline handlers, so the strict Content-Security-Policy can block inline script).
+document.addEventListener("click", e => { const nav = e.target.closest?.("header [data-nav]"); if (nav) location.hash = nav.dataset.nav; });
 // RW-P53.05: experimental features the server has switched off (RW_DISABLED_FEATURES).
 const featureOff = name => Array.isArray(SERVER.disabled) && SERVER.disabled.includes(name);
 const saveState = (strict = false) => {
@@ -147,6 +149,29 @@ function applyAppearance() {
   const light = a === "light" || (a !== "dark" && window.matchMedia?.("(prefers-color-scheme: light)").matches);
   document.querySelector?.('meta[name="theme-color"]')?.setAttribute("content", light ? "#e8eaed" : "#0b0b0c");
 }
+// Text size: every font size in the app is "its size x --ts". Standard keeps today's look exactly; Larger and
+// Largest work everywhere; "Follow iPhone text size" reads the iOS Dynamic Type setting (Apple devices only).
+const TEXT_SIZES = Object.freeze([["standard","Standard",1],["iphone","Follow iPhone text size",null],["larger","Larger",1.15],["largest","Largest",1.3]]);
+function deviceTextScale() {
+  try {
+    // Only Apple WebKit understands -apple-system-body (iOS Dynamic Type); everywhere else stay at Standard.
+    if (!window.CSS?.supports?.("font", "-apple-system-body")) return 1;
+    const probe = document.createElement("span");
+    probe.style.cssText = "font:-apple-system-body;position:absolute;visibility:hidden";
+    document.body.appendChild(probe);
+    const size = parseFloat(getComputedStyle(probe).fontSize);
+    probe.remove();
+    if (!(size > 0)) return 1;
+    return Math.min(1.6, Math.max(0.85, size / 17));   // 17px is iOS "Large", the default
+  } catch { return 1; }
+}
+function applyTextSize() {
+  const pick = TEXT_SIZES.find(x => x[0] === S.settings.textSize) || TEXT_SIZES[0];
+  const scale = pick[2] ?? deviceTextScale();
+  document.documentElement?.style?.setProperty?.("--ts", String(Math.round(scale * 100) / 100));
+  document.documentElement?.toggleAttribute?.("data-ts-large", scale >= 1.25);
+}
+document.addEventListener?.("visibilitychange", () => { if (!document.hidden && S.settings.textSize === "iphone") applyTextSize(); });
 function warnSave(e) { console.error(e); toast("Couldn't save to this device's storage. Free up space or check private browsing."); }
 async function load() {
   const st = await RWDB.get("kv", "state");
@@ -154,6 +179,7 @@ async function load() {
   // Appearance: new installs start in the dark Forged Performance identity; existing installs keep following the phone.
   if (!S.settings.appearance) S.settings.appearance = st ? "system" : "dark";
   applyAppearance();
+  applyTextSize();
   (S.customEx || []).forEach(registerEx);
   for (const [k, v] of await RWDB.all("programs")) PROGS[k] = v;
   SESS = (await RWDB.all("sessions")).map(x => x[1]).sort((a, b) => b.start - a.start);
@@ -1116,7 +1142,7 @@ VIEWS.plan = () => {
     <div class="row between"><div><span class="tag">${DOWL[d.dow]}</span><h3 style="margin-top:6px">${esc(d.name)}</h3><span class="small mute">about ${estMinutes(d)} min incl. rest</span></div>
     <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
     ${(window.RWWorkoutPhases?.targetSummary(d)||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
-    <div class="list" style="margin-top:6px">${d.items.map(it => `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b><span class="small mute">${esc(it.load || "")}${it.rest ? ` · rest ${Math.round(it.rest / 60 * 10) / 10} min` : ""}${it.note ? " · " + esc(it.note) : ""}</span></span><span class="num" style="font-size:20px;white-space:nowrap">${esc(it.sets)} × ${esc(it.reps)}</span></div>`).join("")}</div>
+    <div class="list" style="margin-top:6px">${d.items.map(it => `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b><span class="small mute">${esc(it.load || "")}${it.rest ? ` · rest ${Math.round(it.rest / 60 * 10) / 10} min` : ""}${it.note ? " · " + esc(it.note) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1));white-space:nowrap">${esc(it.sets)} × ${esc(it.reps)}</span></div>`).join("")}</div>
   </div>`).join("")}
   <div class="card stack"><h3>Program settings</h3>
     <label class="f">Week 1 started on (a Monday)<input type="date" id="startDate" value="${esc(S.startDate)}"></label>
@@ -2014,7 +2040,7 @@ function exCard(e, ei) {
     ${interval ? `<div class="row">${!ACTIVE.interval && e.sets.some(z => !z.done) ? `<button class="btn sm" data-act="startIntervals" data-ei="${ei}">${interval.steady ? "Start cardio" : "Start intervals"}</button>` : ""}${interval.steady ? "" : `<span class="small mute">${runClock(interval.work)} ${/\bbrisk\b/i.test(e.target?.reps) ? "brisk" : "hard"} + ${runClock(interval.recovery)} recovery = ${runClock(interval.work + interval.recovery)} per round</span>`}</div>` : ""}
     ${e.kind === "cardio" && !["outdoor-run","brisk-walk-outdoors"].includes(e.exId) ? cardioDistanceFields(e,ei) : ""}
     ${e.kind === "strength" && (e.sides || e.timed || e.assisted || e.sets.some(z => z.t === "a")) ? `<div class="row" style="gap:6px">${e.sides ? '<span class="tag">Per side · L/R</span>' : ""}${e.timed ? '<span class="tag">Timed · seconds</span>' : ""}${e.assisted ? '<span class="tag">Assisted · not in volume</span>' : ""}${e.sets.some(z => z.t === "a") ? '<span class="tag">A = as many reps as possible</span>' : ""}</div>` : ""}
-    <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${e.loadBasis ? `<button class="chip" style="padding:2px 6px;font-size:11px" data-act="loadBasis" data-ei="${ei}" aria-label="Weight is ${e.loadBasis === "each" ? "per dumbbell" : "total"}. Tap to change.">${cols[0]} ${e.loadBasis === "each" ? "EACH" : "TOTAL"}</button>` : cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
+    <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${e.loadBasis ? `<button class="chip" style="padding:2px 6px;font-size:calc(11px * var(--ts,1))" data-act="loadBasis" data-ei="${ei}" aria-label="Weight is ${e.loadBasis === "each" ? "per dumbbell" : "total"}. Tap to change.">${cols[0]} ${e.loadBasis === "each" ? "EACH" : "TOTAL"}</button>` : cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
     ${e.sets.map((z, si) => { const lab = labs[si]; const p0 = z.t !== "w" && pv ? pv.sets[(++n) - 1] : null;
       const pvTxt = p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? (e.assisted ? "−" : "") + fmtW(p0.w, p0.u) + "×" : ""}${e.timed ? (p0.sec ? p0.sec + "s" : "—") : p0.r}`) : "—";
       const fill = planned && !z.done && si < Number(e.target?.sets);
@@ -4067,7 +4093,7 @@ VIEWS.progress = () => {
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
   <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session (Epley estimate from your best working set — not a tested max)</p><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   ${renderMachineDistanceHistory(machineDistanceSeries())}
-  <div class="card"><h3>Personal records</h3><div class="list">${lifted.map(id => ({id, b:bestOf(id)})).filter(x => x.b.e1).sort((a, b) => b.b.date - a.b.date).slice(0, 12).map(x => `<a class="li" href="#session/${x.b.sid}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(x.id).n)}</b><span class="small mute">${esc(fmtW(x.b.w, x.b.u))} ${S.settings.units} × ${x.b.r} · ${esc(fmtDate(x.b.date))}</span></span><span class="num" style="font-size:18px">~${Math.round(S.settings.units === "kg" ? x.b.e1 * KG : x.b.e1)}</span></a>`).join("") || `<div class="empty">No records yet.</div>`}</div></div>
+  <div class="card"><h3>Personal records</h3><div class="list">${lifted.map(id => ({id, b:bestOf(id)})).filter(x => x.b.e1).sort((a, b) => b.b.date - a.b.date).slice(0, 12).map(x => `<a class="li" href="#session/${x.b.sid}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(x.id).n)}</b><span class="small mute">${esc(fmtW(x.b.w, x.b.u))} ${S.settings.units} × ${x.b.r} · ${esc(fmtDate(x.b.date))}</span></span><span class="num" style="font-size:calc(18px * var(--ts,1))">~${Math.round(S.settings.units === "kg" ? x.b.e1 * KG : x.b.e1)}</span></a>`).join("") || `<div class="empty">No records yet.</div>`}</div></div>
   <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportFeedbackCsv">Private notes (CSV)</button><button class="btn sm" data-act="exportStrong">Strong-format CSV</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
 };
 VIEWS.progress.after = () => {
@@ -4594,7 +4620,7 @@ function calcBody() {
   if (calc.mode === "max") {
     const w = +calc.w, r = +calc.r; const est = w && r ? (r === 1 ? w : (w * (1 + r / 30) + w * 36 / (37 - Math.min(r, 36))) / 2) : 0;
     return `<div class="grid2"><label class="f">Weight<input type="text" inputmode="decimal" id="cW" value="${esc(calc.w)}"></label><label class="f">Reps (1–12)<input type="text" inputmode="numeric" id="cR" value="${esc(calc.r)}"></label></div>
-    ${est ? `<div class="kpi"><span class="v" style="font-size:48px">~${Math.round(est)}</span><span class="l">Estimated one-rep max (average of Epley and Brzycki). An estimate for planning — you don't need to test it.</span></div><table class="pct"><tbody>${[95,90,85,80,75,70,65,60].map(p => `<tr><td>${p}%</td><td class="num">${rnd(est * p / 100, smallestStep("lb"))}</td></tr>`).join("")}</tbody></table>` : ""}`;
+    ${est ? `<div class="kpi"><span class="v" style="font-size:calc(48px * var(--ts,1))">~${Math.round(est)}</span><span class="l">Estimated one-rep max (average of Epley and Brzycki). An estimate for planning — you don't need to test it.</span></div><table class="pct"><tbody>${[95,90,85,80,75,70,65,60].map(p => `<tr><td>${p}%</td><td class="num">${rnd(est * p / 100, smallestStep("lb"))}</td></tr>`).join("")}</tbody></table>` : ""}`;
   }
   return `<div class="grid2"><label class="f">Pounds<input type="text" inputmode="decimal" id="cLb" value="${esc(calc.w)}"></label><label class="f">Kilograms<input type="text" inputmode="decimal" id="cKg" value="${calc.w ? (+calc.w * KG).toFixed(1) : ""}"></label></div>`;
 }
@@ -4995,7 +5021,7 @@ const moreGroups = () => [
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["share","Share with a trainer"]]],
   ["Help", [["help","Help, status & report a problem"],["about","What's in this release"]]],
 ];
-VIEWS.more = () => `<div class="stack"><h1>More</h1>${moreGroups().map(([title, items]) => `<section class="stack" style="gap:6px" aria-labelledby="more-${slug(title)}"><h2 class="small mute" id="more-${slug(title)}" style="margin:0;text-transform:uppercase;letter-spacing:.06em;font-size:12px">${esc(title)}</h2><div class="card list">${items.map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(l)}</b></span>›</a>`).join("")}</div></section>`).join("")}
+VIEWS.more = () => `<div class="stack"><h1>More</h1>${moreGroups().map(([title, items]) => `<section class="stack" style="gap:6px" aria-labelledby="more-${slug(title)}"><h2 class="small mute" id="more-${slug(title)}" style="margin:0;text-transform:uppercase;letter-spacing:.06em;font-size:calc(12px * var(--ts,1))">${esc(title)}</h2><div class="card list">${items.map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(l)}</b></span>›</a>`).join("")}</div></section>`).join("")}
   <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
@@ -5010,7 +5036,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
-  <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
+  <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
   <div class="card stack"><h3 id="coachSettingsHeading" tabindex="-1">Coach settings</h3>
   <fieldset class="stack" style="border:0;padding:0;margin:0;gap:6px"><legend class="small" style="font-weight:600;margin-bottom:6px">Coach mode</legend>
@@ -5151,6 +5178,7 @@ VIEWS.settings.after = () => {
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
   $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
   $("#appearanceSetting").onchange = e => { S.settings.appearance = e.target.value; applyAppearance(); void saveState(); render(); };
+  $("#textSizeSetting").onchange = e => { S.settings.textSize = e.target.value; applyTextSize(); void saveState(); render(); };
   $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
@@ -6151,7 +6179,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
     ? label[0].toUpperCase() + label.slice(1) + " not recorded"
     : labelForTotal(key," g") + " " + label;
   const incomplete = Object.values(tot).some(row => row.missing);
-  return `<div class="stack"><div class="row between"><h1>Nutrition <span class="tag">Beta</span></h1><div class="row"><button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button><span class="num" style="font-size:20px">${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</span><button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button></div></div>
+  return `<div class="stack"><div class="row between"><h1>Nutrition <span class="tag">Beta</span></h1><div class="row"><button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button><span class="num" style="font-size:calc(20px * var(--ts,1))">${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</span><button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button></div></div>
   <div class="fp-card fp-macros" style="margin-top:0">${[["cal","Calories",t.cal,""],["protein","Protein",t.protein," g"]].map(([key,label,target,unit]) => { const {sum:logged,missing} = tot[key], hasAny = !items.length || missing < items.length, scope = missing && hasAny ? " · recorded only" : ""; const pc = target ? Math.min(100, Math.round(logged / target * 1000) / 10) : 0; return `<div class="fp-macro">${target && hasAny ? `<div class="fp-ring sm" role="img" aria-label="${esc(label)}${scope}: ${Math.round(logged)} of ${target}${unit}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pc} 100${pc ? "" : ";opacity:0"}"/></svg><b>${Math.round(pc)}%</b></div>` : ""}<div class="kpi"><span class="v">${labelForTotal(key,unit)}</span><span class="l">${label}${scope}${target ? ` · goal ${target}${unit}` : " · no goal set"}</span></div></div>`; }).join("")}<p class="small mute" style="grid-column:1/-1;margin:0">${formatMacroTotal("carbs","carbs")} · ${formatMacroTotal("fat","fat")}${items.length ? ` · ${items.length} item${items.length === 1 ? "" : "s"}` : ""}</p>
   ${incomplete ? '<p class="small mute" style="grid-column:1/-1;margin:0">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}</div>
   <div class="card stack"><b>Add food</b><div class="row" style="flex-wrap:nowrap"><input type="text" id="mealText" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
@@ -6159,7 +6187,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   <div class="fp-row" style="margin-top:0"><button class="fp-btn pri sm" data-premium="mealPlanner">Meal planner</button><a class="fp-btn sm" href="#profile">Fitness profile</a></div>
   <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
   <div id="foodAI"></div>
-  <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:20px">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span><button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
+  <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span><button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
 VIEWS.fuel.after = () => {
   if (!S.settings.nutritionOn) { clearFoodDraft();return; }
   for(const [button,input] of [["#takeMealPhoto","#mealPhotoCamera"],["#chooseMealPhoto","#mealPhoto"]]){
@@ -7885,7 +7913,7 @@ function shareHtml(o) {
     }).join("")}</table>`).join("")}` : (o.logs ? "<p>No sessions in this range.</p>" : "");
   const notes = o.notes ? Object.entries(S.notes || {}).filter(([, v]) => v.length).map(([id, v]) => `<li><b>${esc(exOf(id).n)}:</b> ${v.map(n => esc(n.text)).join("; ")}</li>`).join("") : "";
   const lim = o.limits ? `<p><b>Avoidance rules:</b> ${esc((S.profile.limits || []).join(", "))}. ${esc(S.profile.limitNotes || "")}</p>` : "";
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Training share (read-only)</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:860px;margin:0 auto;padding:20px;color:#14171c}h1{font-size:26px}h2{margin-top:28px;border-bottom:2px solid #e0392b;padding-bottom:4px}table{width:100%;border-collapse:collapse;margin:6px 0 14px}td{border-top:1px solid #ddd;padding:6px 4px;vertical-align:top}.m{color:#666;font-size:13px}</style></head><body><h1>Training share</h1><p class="m">Read-only export from BeyondRep, created ${esc(new Date().toLocaleString())}.</p>${lim}${progHtml}${logHtml}${notes ? `<h2>Exercise notes</h2><ul>${notes}</ul>` : ""}</body></html>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Training share (read-only)</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:860px;margin:0 auto;padding:20px;color:#14171c}h1{font-size:calc(26px * var(--ts,1))}h2{margin-top:28px;border-bottom:2px solid #e0392b;padding-bottom:4px}table{width:100%;border-collapse:collapse;margin:6px 0 14px}td{border-top:1px solid #ddd;padding:6px 4px;vertical-align:top}.m{color:#666;font-size:calc(13px * var(--ts,1))}</style></head><body><h1>Training share</h1><p class="m">Read-only export from BeyondRep, created ${esc(new Date().toLocaleString())}.</p>${lim}${progHtml}${logHtml}${notes ? `<h2>Exercise notes</h2><ul>${notes}</ul>` : ""}</body></html>`;
 }
 
 /* ================= events ================= */

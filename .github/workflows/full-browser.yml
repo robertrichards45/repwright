@@ -93,3 +93,5 @@ jobs:
           python test/timezone_accept.py
           python test/voice_corrections_accept.py
           python test/voice_identity_accept.py
+          python test/model_check_accept.py
+          python test/text_size_accept.py

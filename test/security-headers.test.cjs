@@ -16,6 +16,12 @@ test("security headers, method gate and private files", async () => {
       const r = await fetch(base + p);
       assert.strictEqual(r.headers.get("x-frame-options"), "SAMEORIGIN", p);
       assert.match(r.headers.get("content-security-policy") || "", /frame-ancestors 'self'/, p);
+      if (p !== "/api/health" && p !== "/api/nope") {
+        const csp = r.headers.get("content-security-policy");
+        assert.match(csp, /script-src 'self' 'wasm-unsafe-eval'(;|$)/, p);
+        assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/, "inline script must stay blocked");
+        assert.match(csp, /connect-src 'self'/); assert.match(csp, /object-src 'none'/);
+      }
       assert.strictEqual(r.headers.get("referrer-policy"), "no-referrer", p);
       assert.strictEqual(r.headers.get("x-content-type-options"), "nosniff", p);
       assert.match(r.headers.get("permissions-policy") || "", /camera=\(self\).*payment=\(\)/, p);

@@ -64,7 +64,7 @@ async def main():
         await open_panel()
         await say("Where am I in my workout?", "You’re doing")
         # Wait for the deliberately blocked default cloud playback to fall back.
-        await page.wait_for_function("fixtureWords.length===1")
+        await page.wait_for_function("()=>fixtureWords.length===1")
         assert len(speech)==1 and len(text)==0
         await page.locator("#liveCoachClose").click()
         await page.goto(BASE+"/#settings")
@@ -72,10 +72,10 @@ async def main():
         await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.deviceRoutineReadback===true")
         await open_panel()
         await say("Where am I in my workout?", "You’re doing")
-        await page.wait_for_function("fixtureWords.length===2")
+        await page.wait_for_function("()=>fixtureWords.length===2")
         assert len(speech)==1 and len(text)==0
         await say("Can you explain bench setup?", "Fixture general advice.")
-        await page.wait_for_function("fixtureWords.length===3")
+        await page.wait_for_function("()=>fixtureWords.length===3")
         assert len(speech)==2 and speech[-1]=="Fixture general advice."
         assert len(text)==1 and errors==[]
         await browser.close()

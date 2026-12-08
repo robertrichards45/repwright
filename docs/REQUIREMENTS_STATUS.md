@@ -142,6 +142,9 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-38.01 (installed offline relaunch) | yes | yes | — | n/a | yes | [84] |
 | RW-28.03 (owner model comparison before the shutdowns) | yes | yes | — | n/a | yes | [85] |
 | RW-VOICE.26 (replacement listening check ready; Node 24 for realtime speech) | yes | yes | — | n/a | yes | [85] |
+| RW-26.01 (text size option; Dynamic Type follow pending approval) | yes | yes | — | n/a | yes | [86] |
+| RW-37.02 (strict CSP) | yes | yes | — | n/a | yes | [86] |
+| RW-26.01 (text size option; Follow iPhone text size awaits device check and approval) | yes | yes | — | n/a | yes | [87] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
