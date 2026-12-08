@@ -10,11 +10,11 @@ FIXTURE = """() => {
   window.introAudio = {made:0, played:0, closed:0};
   Object.defineProperty(navigator,"audioSession",{configurable:true,value:{type:"ambient"}});
   window.AudioContext = class {
-    constructor(){window.introAudio.made++;this.state="suspended";this.sampleRate=8000;this.destination={};}
+    constructor(){window.introAudio.made++;this.state="suspended";this.sampleRate=8000;this.currentTime=0;this.destination={};}
     resume(){return new Promise(resolve=>{window.releaseIntroAudio=()=>{this.state="running";resolve()}});}
     close(){window.introAudio.closed++;this.state="closed";return Promise.resolve();}
     createBuffer(channel,n){return {getChannelData:()=>new Float32Array(n)};}
-    createBufferSource(){return {connect(){},start(){window.introAudio.played++;}};}
+    createBufferSource(){return {connect(){},start(at){if (!Number.isFinite(at)) throw new TypeError("Invalid impact time");window.introAudio.played++;}};}
     createGain(){return {connect(){},gain:{}};}
   };
 }"""
@@ -52,6 +52,19 @@ async def main():
         assert await page.evaluate("localStorage.getItem('br-forged-launch-sound-v1')") == "1"
         await home.close()
 
+        changed = await context_for(browser)
+        page = await changed.new_page()
+        await page.add_init_script("""localStorage.setItem('br-forged-launch-sound-v1','1');
+          const schedule = window.setTimeout;
+          window.setTimeout = (fn,ms,...args) => schedule(fn,ms===180?10000:ms,...args);""")
+        await page.goto(BASE)
+        await expect(page.locator(".br-launch")).to_be_visible()
+        await page.wait_for_function("introAudio.made === 1")
+        await page.evaluate("""() => {navigator.audioSession.type = 'play-and-record'; releaseIntroAudio()}""")
+        await expect(page.locator(".br-launch")).to_be_visible()
+        assert await page.evaluate("introAudio") == {"made":1,"played":0,"closed":1}
+        await changed.close()
+
         quiet = await context_for(browser)
         page = await quiet.new_page()
         await page.goto(BASE)
@@ -68,12 +81,14 @@ async def main():
         assert await page.evaluate("introAudio.made") == 0
         await page.get_by_role("button",name="Play intro with sound").click()
         await expect(page.locator(".br-launch")).to_be_visible()
+        await expect(page.locator(".br-launch-cracks path")).to_have_count(3)
+        await expect(page.locator(".br-launch")).to_have_css("animation-duration","4s")
         await page.evaluate("releaseIntroAudio()")
         await page.wait_for_function("introAudio.played === 1")
         await page.get_by_role("button",name="Skip",exact=True).click()
         assert await page.locator(".br-launch").count() == 0
         assert await page.evaluate("introAudio.closed") == 1
         await browser.close()
-    print("PASS forged launch: cold deep links skip splash, navigation and keyboard dismiss it, explicit preview still plays local audio.")
+    print("PASS forged launch: cold deep links skip splash, navigation and keyboard dismiss it, automatic audio yields to non-ambient mode, explicit preview still plays.")
 
 asyncio.run(main())
