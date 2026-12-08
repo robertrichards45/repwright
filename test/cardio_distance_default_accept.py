@@ -39,6 +39,43 @@ async def main():
         await default.select_option("m")
         await page.wait_for_function("""async()=> (await RWDB.get('kv','state'))?.settings?.cardioDistanceDefault==='m'""")
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["distanceUnit"]=="km"
+        # Label a legacy reading with the confirmed unit without mutating raw
+        # measurements, newer edits, or automatically generating an AI review.
+        await page.evaluate("""async()=>{
+          const start=Date.now()-86400000;
+          await RWDB.put('sessions','legacy-distance',{
+            id:'legacy-distance',name:'Legacy cardio',source:'repwright',start,end:start+600000,setCount:1,volumeLb:0,prs:[],
+            coachReview:{status:'ready',provider:'openai',summary:'Earlier review'},
+            exercises:[{uid:'legacy-bike',kind:'cardio',exId:'spin-bike-intervals',name:'Spin bike',
+              distanceMode:'cumulative',target:{reps:'30 s',rest:60},sets:[{id:'legacy-round',t:'n',done:true,dist:'0.36',min:'1.50'}]}]
+          });
+        }""")
+        await page.goto(BASE+"/#session/legacy-distance")
+        await page.reload()
+        await page.get_by_text("Cardio distance settings",exact=True).click()
+        unit=page.get_by_role("combobox",name="Distance unit",exact=True)
+        await expect(unit).to_have_value("")
+        await page.evaluate("""async()=>{
+          const saved=await RWDB.get('sessions','legacy-distance');
+          saved.workoutNote='Keep the newer note';
+          await RWDB.put('sessions',saved.id,saved);
+        }""")
+        await unit.select_option("mi")
+        await expect(page.locator(".toast")).to_contain_text("workout changed")
+        same=await page.evaluate("()=>RWDB.get('sessions','legacy-distance')")
+        assert same["workoutNote"]=="Keep the newer note"
+        assert not same["exercises"][0].get("distanceUnit")
+        assert same["coachReview"]["status"]=="ready"
+        await page.reload()
+        await page.get_by_text("Cardio distance settings",exact=True).click()
+        await unit.select_option("mi")
+        await expect(page.locator(".toast")).to_contain_text("Distance unit saved")
+        after=await page.evaluate("()=>RWDB.get('sessions','legacy-distance')")
+        assert after["workoutNote"]=="Keep the newer note"
+        assert after["exercises"][0]["sets"][0]["dist"]=="0.36"
+        assert after["coachReview"]=={"status":"stale","provider":"openai","summary":"Earlier review"}
+        shared=await page.evaluate("()=>sessionText(window.__rw.state.SESS.find(w=>w.id==='legacy-distance'))")
+        assert "0.36 mi" in shared and "unit unrecorded" not in shared
         assert not errors, errors
         await b.close()
     print("PASS Chromium: offline cardio default, independent lifting units and no relabeling of existing/outdoor workouts")

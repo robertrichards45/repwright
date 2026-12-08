@@ -177,7 +177,7 @@ test("cardio prompts play before dictation and a reading only updates the prompt
   const guide = window.RWGuidedSession.install({
     state:() => ({S, ACTIVE, SERVER:{online:false}}), currentSet:() => ({e:exercise, si:1}),
     sheet:() => ({querySelector(selector) {
-      if (!controls.has(selector)) controls.set(selector, {checked:selector === "#guideHeartRate"});
+      if (!controls.has(selector)) controls.set(selector, {checked:["#guideHeartRate","#guideSpoken"].includes(selector)});
       return controls.get(selector);
     }}),
     closeSheet() {}, render() {}, saveState() {}, esc:x=>x,
@@ -252,7 +252,7 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
   };
   const document = {hidden:false, addEventListener() {}, querySelector:() => null};
   runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {
-    window, document, RWGuided, AbortController, setTimeout, clearTimeout,
+    window, document, RWGuided, AbortController, setTimeout, clearTimeout, navigator:{language:"en-US"},
   });
   const first = {id:'first',done:true,at:Date.now()}, second = {id:'second',done:false};
   const exercise = {name:'Bench press',kind:'strength',sets:[first,second]};
@@ -262,7 +262,7 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
     state:() => ({ACTIVE,S,SERVER:{online:false},restEnd}), currentSet:() => ({e:exercise,si:1}),
     lastLoggedSet:() => ({set:second.done ? second : first}),
     setNumber:() => 2, sheet:() => ({querySelector(selector) {
-      if (!settings.has(selector)) settings.set(selector,{checked:selector === '#guideEffort'});
+      if (!settings.has(selector)) settings.set(selector,{checked:['#guideEffort','#guideSpoken'].includes(selector)});
       return settings.get(selector);
     }}),
     native:message => messages.push(message), closeSheet() {}, render() {}, saveState() {}, esc:x=>x,
@@ -287,6 +287,8 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
   receive({detail:{id:messages.at(-1).id,text:'It felt about right overall.'}});
   assert.equal(answers[1].set, undefined);
   assert.equal(answers[1].e, exercise);
+  await new Promise(resolve => setImmediate(resolve));
+  guide.stop();
 });
 
 test("voice comparison keeps the words constant while changing voice and delivery", async () => {
@@ -504,4 +506,12 @@ test('typed saved strength set reduction has a narrow scope',()=>{
   assert.equal(parse('Reduce bench press to 0 sets on Monday in my saved plan').invalid,true);
   assert.equal(parse('Reduce bench press to 2.5 sets on Monday in my saved plan').invalid,true);
   for(const s of ['Reduce bench press to 2 sets today','Reduce press on Monday','Increase bench press to 6 sets on Monday in my saved plan','Reduce bench press to 2 sets on Monday in my saved plan and shorten Tuesday'])assert.equal(parse(s),null);
+});
+
+test("explicit edit workout commands open a scope choice instead of mutating",()=>{
+  for(const [text,scope] of [["Edit my workout","choose"],["Hey Coach, edit my current workout","current"],
+   ["Edit my past workout","history"],["Edit my next workout","plan"],["Edit my saved plan","plan"]]){
+    assert.deepEqual(RWGuided.parse(text),{type:"workout_editor",scope});
+  }
+  assert.notEqual(RWGuided.parse("Edit my workout to add a set.").type,"workout_editor");
 });
