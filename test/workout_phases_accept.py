@@ -7,6 +7,15 @@ async def main():
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        await ctx.add_init_script("""window.timerTones=[];window.audioResumeCount=0;
+        window.AudioContext=class {
+          constructor(){this.state="suspended";this.currentTime=0;this.destination={};window.mockWorkoutAudio=this;}
+          resume(){window.audioResumeCount++;this.state="running";return Promise.resolve();}
+          createGain(){return {connect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}}};}
+          createOscillator(){const ctx=this;return {frequency:{},connect(){},disconnect(){},
+            start(){if(ctx.state==="running")window.timerTones.push(this.frequency.value);},
+            stop(){queueMicrotask(()=>this.onended?.());}};}
+        };""")
         page=await ctx.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
         await page.clock.install()
         await page.goto(BASE);await page.evaluate("()=>navigator.serviceWorker.ready");await page.reload()
@@ -47,13 +56,20 @@ async def main():
         await page.reload();await expect(g.locator("#phaseClock")).to_contain_text("Paused")
         await g.get_by_role("button",name="Resume timer").click()
         await expect(g.locator("#phaseClock")).not_to_contain_text("Paused")
-        # A resumed timer can reach zero without logging anything or replaying on reload.
+        # The timer should be audible even on a different BeyondRep screen.
+        await page.evaluate("()=>location.hash='today'")
+        await expect(g).to_have_count(0)
         await page.clock.fast_forward(61000)
+        await page.wait_for_function("()=>window.timerTones.length===1&&window.timerTones[0]===660&&window.audioResumeCount>0",timeout=5000)
+        await page.evaluate("()=>location.hash='train'")
         await expect(g.locator("#phaseReached")).to_contain_text("Warm-up time reached")
+        assert (await page.evaluate("()=>window.timerTones"))==[660]
         before=await page.evaluate("()=>window.__rw.state.ACTIVE")
         assert not before.get("prePost",{}).get("warmup")
         await page.reload()
         await expect(g.locator("#phaseReached")).to_contain_text("Warm-up time reached")
+        await page.clock.run_for(750)
+        assert (await page.evaluate("()=>window.timerTones"))==[]
         await g.get_by_role("button",name="Review elapsed time").click()
         await expect(g.locator("#phaseClock")).to_contain_text("Review")
         active=await page.evaluate("()=>window.__rw.state.ACTIVE")
@@ -84,8 +100,18 @@ async def main():
         idx=await page.evaluate("()=>window.__rw.state.ACTIVE.exercises[0].sets.findIndex(z=>z.t==='n')")
         assert idx>0,idx
         await page.locator(f'[data-act=doneSet][data-ei="0"][data-si="{idx}"]').click()
-        await page.get_by_role("button",name="Skip",exact=True).first.click()
+        await expect(page.locator("#timer")).to_be_visible()
+        await page.evaluate("()=>{window.timerTones=[];window.mockWorkoutAudio.state='suspended'}")
+        rest_end=await page.evaluate("()=>window.__rw.state.ACTIVE.restEnd-Date.now()")
+        await page.clock.fast_forward(rest_end+1000)
+        await expect(page.locator("#timer")).to_have_count(0)
+        await page.wait_for_function("()=>window.timerTones.length===1&&window.timerTones[0]===880")
+        await page.evaluate("()=>{window.__rw.state.S.settings.sound=false;window.timerTones=[]}")
+        await g.locator("#phaseTarget_cooldown").fill("1")
         await g.get_by_role("button",name="Start cool-down timer").click()
+        await page.clock.fast_forward(61000)
+        await expect(g.locator("#phaseReached")).to_contain_text("Cool-down time reached")
+        assert (await page.evaluate("()=>window.timerTones"))==[]
         await page.locator("[data-act=finishW]").first.click()
         await expect(page.locator(".toast")).to_contain_text("Review or discard")
         await g.get_by_role("button",name="Discard timer").click()

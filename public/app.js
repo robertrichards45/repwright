@@ -2070,10 +2070,9 @@ function tickFn() {
   if(workoutPhaseWrite)return;
   const minute=Math.floor(Date.now()/60000);
   if(minute!==reminderMinute&&!document.hidden){reminderMinute=minute;refreshWorkoutReminder();}
-  const phaseClock=window.RWWorkoutPhases&&ACTIVE?.phaseTimer?$("#phaseClock"):null;
-  if(phaseClock){
-    const view=RWWorkoutPhases.timerView(ACTIVE), clockText=RWWorkoutPhases.timerText(view);
-    if(phaseClock.textContent!==clockText)phaseClock.textContent=clockText;
+  if(window.RWWorkoutPhases&&ACTIVE?.phaseTimer){
+    const phaseClock=$("#phaseClock"),view=RWWorkoutPhases.timerView(ACTIVE),clockText=RWWorkoutPhases.timerText(view);
+    if(phaseClock&&phaseClock.textContent!==clockText)phaseClock.textContent=clockText;
     const cue=RWWorkoutPhases.timerReached(ACTIVE,view), status=$("#phaseReached");
     if(status&&status.textContent!==(cue?.message||""))status.textContent=cue?.message||"";
     if(cue&&cue.key!==lastPhaseCue&&!document.hidden){
@@ -2086,12 +2085,36 @@ function tickFn() {
   if (ACTIVE?.interval) { tickIntervals(Date.now()); return; }
   guide.cardioTick(Date.now());
   if (!restEnd) return;
-  const left = Math.round((restEnd - Date.now()) / 1000); let t = $("#timer");
+  const left = Math.ceil((restEnd - Date.now()) / 1000); let t = $("#timer");
   if (left <= 0) { if (t) t.remove(); restEnd = 0; haptic("success"); if (ACTIVE) { ACTIVE.restEnd = 0; saveActive(); } restDone(); return; }
   if (!t && route() === "train") $("#thumbbar")?.insertAdjacentHTML("afterbegin", timerHtml());
   const tl = $("#tleft"); if (tl) tl.textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
 }
 let actx = null;
+function armWorkoutAudio(allowCreate=false){
+  if(document.hidden)return Promise.resolve(null);
+  try{
+    const Audio=window.AudioContext||window.webkitAudioContext;
+    if(allowCreate&&Audio&&(!actx||actx.state==="closed"))actx=new Audio();
+    const context=actx;
+    if(!context||context.state==="closed")return Promise.resolve(null);
+    if(context.state==="running")return Promise.resolve(context);
+    return Promise.resolve(context.resume()).then(()=>context.state==="running"?context:null,()=>null);
+  }catch{return Promise.resolve(null);}
+}
+function playLocalTimerTone(context,frequency,volume=.3,duration=.7){
+  if(!context||context.state!=="running")return false;
+  try{
+    const o=context.createOscillator(),g=context.createGain(),now=context.currentTime;
+    o.frequency.value=frequency;
+    g.gain.setValueAtTime(volume,now);
+    g.gain.exponentialRampToValueAtTime(.001,now+duration);
+    o.connect(g);g.connect(context.destination);
+    o.onended=()=>{try{o.disconnect();g.disconnect();}catch{}};
+    o.start(now);o.stop(now+duration);
+    return true;
+  }catch{return false;}
+}
 async function playWorkoutPrompt(blob, signal) {
   const context=actx;
   if(!context||signal.aborted)return false;
@@ -2150,10 +2173,16 @@ function intervalCountdown(timer, now, stop) {
   const synth = window.speechSynthesis;
   const cue = synth && !synth.speaking && window.RWPersonalities?.deviceCue(String(left), S.voiceStyle || "motivational", S.settings.coachIntensity, window);
   if (cue) { try { synth.speak(cue); return; } catch {} }
-  if (S.settings.sound) try { if (actx) { const o = actx.createOscillator(), g = actx.createGain(); o.connect(g); g.connect(actx.destination); o.frequency.value = 660; g.gain.setValueAtTime(.2, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .12); o.start(); o.stop(actx.currentTime + .13); } } catch {}
+  if (S.settings.sound) playLocalTimerTone(actx,660,.2,.13);
 }
 function timerSignal(frequency) {
-  if (S.settings.sound) try { if (actx) { const o = actx.createOscillator(), g = actx.createGain(); o.connect(g); g.connect(actx.destination); o.frequency.value = frequency; g.gain.setValueAtTime(.3, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .7); o.start(); o.stop(actx.currentTime + .7); } } catch {}
+  if(S.settings.sound&&!document.hidden&&actx&&!playLocalTimerTone(actx,frequency)){
+    const issued=Date.now();
+    // Safari may suspend audio again after an interruption. Don't replay an old alert on a later tap.
+    void Promise.race([armWorkoutAudio(),new Promise(resolve=>setTimeout(()=>resolve(null),1250))]).then(context=>{
+      if(context===actx&&S.settings.sound&&!document.hidden&&Date.now()-issued<=1250)playLocalTimerTone(context,frequency);
+    });
+  }
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
 }
 function restDone() {
@@ -6563,8 +6592,12 @@ function shareHtml(o) {
 }
 
 /* ================= events ================= */
+const armAudioOnInteraction=event=>{
+  if(event.isTrusted)void armWorkoutAudio(true);
+};
+document.addEventListener("click",armAudioOnInteraction,true);
+document.addEventListener("keydown",armAudioOnInteraction,true);
 document.addEventListener("click", async e => {
-  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch {} }
   const b = e.target.closest("[data-act]"); if (!b) return;
   const a = b.dataset.act, A = ACTIVE, ei = +b.dataset.ei, si = +b.dataset.si;
   if(workoutPhaseWrite)return;
