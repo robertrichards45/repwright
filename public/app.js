@@ -588,8 +588,7 @@ async function refreshFromOtherWindow() {
   ACTIVE = active || null;
   SESS = nextSess;
   PROGS = nextProgs;
-  restEnd = ACTIVE && ACTIVE.restEnd > Date.now() ? ACTIVE.restEnd : 0;
-  restFor = restEnd ? ACTIVE.restFor || "" : "";
+  restoreSavedRestClock(ACTIVE);
   render();
   if (JSON.stringify(ACTIVE) !== before) toast(ACTIVE ? "Workout updated from another window." : "This workout was finished or discarded in another window.");
 }
@@ -2696,13 +2695,23 @@ function timerSignal(frequency) {
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
   return chime;
 }
+function restoreSavedRestClock(workout) {
+  const deadline=workout?.restEnd;
+  const restored=Number.isFinite(deadline)&&deadline>0;
+  restEnd=restored&&deadline>Date.now() ? deadline : 0;
+  restFor=restEnd ? workout.restFor || "" : "";
+  // This is a receipt for a deadline that is already in the past, not a
+  // new timer or evidence that an alert sounded. Leave the saved record alone.
+  restCompletion=restored&&!restEnd&&!workout.interval ? {workout,outcome:"elapsedSaved"} : null;
+}
 function restCompletionText(workout) {
   const receipt = restCompletion;
   if (!workout || receipt?.workout !== workout || restEnd || workout.interval) return "";
   const details = {
     disabled:" Timer chimes are off in Settings.",
     hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
-    unavailable:" BeyondRep couldn’t start the chime."
+    unavailable:" BeyondRep couldn’t start the chime.",
+    elapsedSaved:" This saved timer had already ended. The app will not replay its chime."
   };
   return "Rest is over." + (details[receipt.outcome] || "");
 }
@@ -8476,7 +8485,7 @@ const premiumBridge=RWPremium.install({
   try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; return; }
   appLoaded = true;
   guide.pruneSetFeedbackDrafts?.();
-  if (ACTIVE && ACTIVE.restEnd > Date.now()) { restEnd = ACTIVE.restEnd; restFor = ACTIVE.restFor || ""; }
+  restoreSavedRestClock(ACTIVE);
   if(ACTIVE?.phaseTimer&&window.RWWorkoutPhases)lastPhaseCue=RWWorkoutPhases.timerReached(ACTIVE,RWWorkoutPhases.timerView(ACTIVE))?.key??null;
   guide.autoStart?.();
   tickIntervals(Date.now());

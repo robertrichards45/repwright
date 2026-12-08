@@ -110,6 +110,28 @@ async def main():
         assert not await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1].done")
         assert await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd===0")
         assert await page.evaluate("()=>__calls.filter(x=>x.type==='restCancel').length")==cancels+1
+        # A phone that goes away before the expiry handler can run may reopen
+        # with an already-ended saved deadline. Recover the cue visually, not as a late alarm.
+        await page.evaluate("""async()=>{
+          const stored=await RWDB.get('kv','active');
+          stored.restEnd=Date.now()-15*60000;
+          stored.restFor='Barbell bench press';
+          await RWDB.put('kv','active',stored);
+        }""")
+        await page.reload()
+        await expect(page.locator("#restCompletion")).to_contain_text("Rest is over.")
+        await expect(page.locator("#restCompletion")).to_contain_text("This saved timer had already ended")
+        await expect(page.locator("#timer")).to_have_count(0)
+        assert not await page.evaluate("()=>__calls.some(x=>x.type==='restStart'||x.type==='restCancel')")
+        recovered=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert recovered["restEnd"]>0 and recovered["exercises"][0]["sets"][0]["done"]
+        await page.evaluate("""async()=>{
+          const stored=await RWDB.get('kv','active');stored.restEnd=Date.now()+45000;
+          await RWDB.put('kv','active',stored);
+        }""")
+        await page.reload()
+        await expect(page.locator("#timer")).to_be_visible()
+        await expect(page.locator("#restCompletion")).to_be_hidden()
         assert not calls and not errors,(calls,errors)
         await browser.close()
     print("PASS manual set and undo: durable retries, truthful feedback, and rest only changes on a saved write.")
