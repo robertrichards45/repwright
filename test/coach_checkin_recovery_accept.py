@@ -58,6 +58,7 @@ async def main():
         question = page.locator("#liveCoachFeedbackQuestion")
         status = page.locator("#liveCoachStatus")
         await expect(question).to_contain_text("How did that set feel")
+        await expect(question).to_contain_text("Set 1 feedback")
         await page.locator("#liveCoachFeedbackSpeak").click()
         await page.evaluate("""() => { const {id} = __mic.findLast(m => m.type === 'guidedListen');
           dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id, notice:'Voice interrupted.'}})); }""")

@@ -145,7 +145,7 @@ window.RWLiveCoach = (() => {
         feedbackHold.hidden = !target || !call;
         if (target?.key !== shownFeedback?.key) feedbackText.value = target?.draft || "";
         shownFeedback = target;
-        const question = target ? [target.name,target.question,target.draft ? "Unsaved answer. Review it before saving." : ""].filter(Boolean).join(" · ") : "";
+        const question = target ? [target.name,target.scopeLabel,target.question,target.draft ? "Unsaved answer. Review it before saving." : ""].filter(Boolean).join(" · ") : "";
         if (feedbackQuestion.textContent !== question) feedbackQuestion.textContent = question;
         feedbackText.placeholder = target?.kind === "heartRate" ? "Heart rate (bpm)" : "How it felt";
         feedbackText.inputMode = target?.kind === "heartRate" ? "numeric" : "text";
