@@ -93,6 +93,45 @@ async def main():
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.get('sessions','past-kept')]")==before
         await page.reload()
         assert (await get())["blocks"]==single["blocks"]
+        # Applying a completed-session swap must not overwrite a newer plan.
+        async def finish_with_swap(session_id):
+            await page.evaluate("""async id=>{
+              const stored=await RWDB.get('programs','fixture-plan');
+              const main={kind:'main',exId:'barbell-curl',ex:'Barbell curl',sets:1,reps:'8',rest:60};
+              for(const block of stored.blocks)for(const day of block.days)
+                if(day.dow===1)day.items=[main,...day.items.filter(x=>x.kind==='warmup')];
+              await RWDB.put('programs',stored.id,stored);
+              const e=makeExercise({...main,exId:'dumbbell-curl',ex:'Dumbbell curl'});
+              Object.assign(e.sets[0],{done:true,at:Date.now()-60000,w:'20',r:'8',u:'lb'});
+              await RWDB.put('kv','active',{id,name:'Temporary swap workout',programId:stored.id,dow:1,wk:1,
+                start:Date.now()-120000,exercises:[e],swaps:[{from:'barbell-curl',to:'dumbbell-curl'}]});
+            }""",session_id)
+            await page.goto(BASE+"/#train")
+            await page.reload()
+            await page.locator('[data-act="finishW"]').first.click()
+            await expect(page.get_by_role("heading",name="Workout complete")).to_be_visible()
+            await page.locator('#sheet [data-swap]').first.check()
+        await finish_with_swap("swap-stale")
+        await page.evaluate("""async()=>{
+          const stored=await RWDB.get('programs','fixture-plan');
+          stored.name='Newer saved plan during recap';
+          await RWDB.put('programs',stored.id,stored);
+        }""")
+        await page.get_by_role("button",name="Apply selected",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("plan changed")
+        plan=await get()
+        assert plan["name"]=="Newer saved plan during recap"
+        assert plan["blocks"][0]["days"][0]["items"][0]["exId"]=="barbell-curl"
+        assert (await page.evaluate("()=>RWDB.get('sessions','swap-stale')"))["exercises"][0]["exId"]=="dumbbell-curl"
+        await page.reload()
+        await finish_with_swap("swap-fresh")
+        await page.get_by_role("button",name="Apply selected",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Routine updated")
+        plan=await get()
+        assert plan["name"]=="Newer saved plan during recap"
+        assert plan["blocks"][0]["days"][0]["items"][0]["exId"]=="dumbbell-curl"
+        assert plan["revisions"][0]["blocks"][0]["days"][0]["items"][0]["exId"]=="barbell-curl"
+        assert (await page.evaluate("()=>RWDB.get('sessions','past-kept')"))==before[1]
         assert not errors,errors
         await b.close()
     print("PASS Chromium: plan-day collisions and stale saves refused; valid edit and history preserved")

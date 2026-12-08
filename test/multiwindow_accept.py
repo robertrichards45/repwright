@@ -93,9 +93,46 @@ async def main():
         await a.locator("[data-act=finishW]").first.click(); await a.wait_for_timeout(900)
         await a.evaluate("() => document.getElementById('sheet')?.remove()")
         await field.blur(); await b.wait_for_timeout(600)
+        unfinished=await a.evaluate("()=>RWDB.get('kv','active')")
+        if unfinished:
+            # Either Finish wins atomically, or its stale attempt leaves the
+            # newer workout in Train with no History entry. Review and retry.
+            assert not await a.evaluate("id=>RWDB.get('sessions',id)",unfinished["id"])
+            assert unfinished["exercises"][0]["sets"][1]["r"]=="9"
+            await a.reload()
+            await a.locator("[data-act=finishW]").first.click()
+            await a.wait_for_function("async()=>!(await RWDB.get('kv','active'))")
+            await a.evaluate("() => document.getElementById('sheet')?.remove()")
+            await b.wait_for_timeout(600)
         assert await a.evaluate("async () => (await RWDB.get('kv','active')) ?? null") is None, "workout resurrected"
         assert await b.evaluate("() => window.__rw.state.ACTIVE") is None
         assert await a.evaluate("async () => (await RWDB.all('sessions')).length") == 2
+        # Persist a revision the active screen has not received before Finish.
+        await a.goto(BASE + "/#today")
+        await a.get_by_role("button",name="Start blank workout",exact=True).click()
+        await a.get_by_role("button",name="Add exercise",exact=True).click()
+        await a.locator("#pickSafe").uncheck()
+        await a.locator("#pickQ").fill("Barbell curl")
+        await a.locator('#pickList [data-pick="barbell-curl"]').first.click()
+        await log(a,0,0,"60","9")
+        saved_id=await a.evaluate("""async()=>{
+          const current=await RWDB.get('kv','active');
+          current.workoutNote='Newer note from the stored workout';
+          await RWDB.put('kv','active',current);
+          return current.id;
+        }""")
+        assert await a.evaluate("()=>!window.__rw.state.ACTIVE.workoutNote")
+        await a.locator("[data-act=finishW]").first.click()
+        await a.wait_for_timeout(500)
+        unchanged=await a.evaluate("()=>RWDB.get('kv','active')")
+        assert unchanged and unchanged["id"]==saved_id and unchanged["workoutNote"]=="Newer note from the stored workout"
+        assert not await a.evaluate("id=>RWDB.get('sessions',id)",saved_id)
+        await a.reload()
+        await a.locator("[data-act=finishW]").first.click()
+        await a.wait_for_function("async id=>!!(await RWDB.get('sessions',id))",arg=saved_id)
+        result=await a.evaluate("id=>RWDB.get('sessions',id)",saved_id)
+        assert result["workoutNote"]=="Newer note from the stored workout"
+        assert not await a.evaluate("()=>RWDB.get('kv','active')")
         assert not errors, errors
         await browser.close()
     print("PASS Chromium: two windows — a workout started in one appears in the other; alternating sets are all kept; typing is never overwritten and catches up on blur; finishing in one window clears the other with one saved session and no resurrection, even mid-edit; field-level merge keeps both windows' edits")

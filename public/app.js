@@ -2194,7 +2194,7 @@ function timerHtml() { const left = Math.max(0, Math.ceil((restEnd - Date.now())
 let lastPhaseCue=null;
 let reminderMinute=-1;
 function tickFn() {
-  if(workoutPhaseWrite)return;
+  if(workoutPhaseWrite||finishingWorkout)return;
   const minute=Math.floor(Date.now()/60000);
   if(minute!==reminderMinute&&!document.hidden){reminderMinute=minute;refreshWorkoutReminder();}
   if(window.RWWorkoutPhases&&ACTIVE?.phaseTimer){
@@ -3237,6 +3237,7 @@ function recordedSet(exercise, set) {
 let finishingWorkout = false;
 async function finishWorkout(expected) {
   const A = ACTIVE, end = Date.now();
+  if (!A || guidedWorkoutKey(A)!==expected) return false;
   const kept = A.exercises.map(e => ({...e, sets:e.sets.filter(z => recordedSet(e, z))
     .map(z => z.done ? z : {...z, done:true})})).filter(e => e.sets.length || e.skipped || e.feedback);
   const prs = []; let vol = 0, sets = 0;
@@ -3252,14 +3253,7 @@ async function finishWorkout(expected) {
     ...(unloggedExercises.length ? {unloggedExercises} : {})}; delete sess.restEnd; delete sess.restFor; delete sess.phaseTimer;
   const reviewProvider = SERVER.provider || S.settings.aiConsentProvider;
   if (automaticWorkoutReviewsEnabled()&&hasAiConsent(reviewProvider)) sess.coachReview = {status:"pending", provider:reviewProvider};
-  try {
-    if (expected === undefined) await RWDB.put("sessions", sess.id, sess);
-    else if (!await RWDB.commitFinishedWorkout(expected,sess)) return false;
-  } catch (error) {
-    if (expected !== undefined) throw error;
-    warnSave(error);
-    return false;
-  }
+  if (!await RWDB.commitFinishedWorkout(expected,sess)) return false;
   if (ACTIVE !== A) return false;
   // RW-P52.03: optional spoken recognition, only after the session is saved and only when the person asked for it.
   if (S.settings.announceRecords && prs.length && !document.hidden) try {
@@ -3269,18 +3263,52 @@ async function finishWorkout(expected) {
   } catch {}
   SESS.unshift(sess);
   void syncHeartRate();
-  ACTIVE = null; restEnd = 0; guide.stop(); if (expected === undefined) await RWDB.del("kv", "active"); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
+  ACTIVE = null; restEnd = 0; guide.stop(); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
   S.recent = [...new Set(kept.map(e => e.exId).concat(S.recent))].slice(0, 20); saveState();
   const swaps = (A.swaps || []).filter(s => s.from !== s.to);
-  sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${workoutDuration(sess.end - sess.start)} total</p>
+  const swapPlan=A.programId&&PROGS[A.programId];
+  const expectedSwapPlan=swapPlan?JSON.stringify(swapPlan):null;
+  const recap=sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${workoutDuration(sess.end - sess.start)} total</p>
   <div class="grid2" style="margin:12px 0"><div class="kpi"><span class="v">${sets}</span><span class="l">Working sets (warm-ups not counted)</span></div><div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div></div>
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
   <details class="card"><summary>How each exercise felt</summary>${kept.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(sess,e,i)}</div>`).join("")}</details>
   ${workoutReviewHtml(sess)}
   <p class="small" style="margin:8px 0 0"><button class="btn sm ghost" data-act="reportProblem" data-screen="recap" data-cat="data">Report a problem with this recap</button></p>
-  ${swaps.length && A.programId && PROGS[A.programId] ? `<div class="card stack" style="margin-top:12px"><b>You swapped exercises today.</b><p class="small mute" style="margin:0">Your saved routine is unchanged. Apply any swap permanently?</p>${swaps.map((s, i) => `<label class="radio"><input type="checkbox" data-swap="${i}"> ${esc(exOf(s.from).n)} → ${esc(exOf(s.to).n)} (all phases, ${DOWL[A.dow]})</label>`).join("")}<button class="btn" id="applySwaps">Apply selected</button></div>` : ""}
+  ${swaps.length && swapPlan ? `<div class="card stack" style="margin-top:12px"><b>You swapped exercises today.</b><p class="small mute" style="margin:0">Your saved routine is unchanged. Apply any swap permanently?</p>${swaps.map((s, i) => `<label class="radio"><input type="checkbox" data-swap="${i}"> ${esc(exOf(s.from).n)} → ${esc(exOf(s.to).n)} (all phases, ${DOWL[A.dow]})</label>`).join("")}<button class="btn" id="applySwaps">Apply selected</button></div>` : ""}
   <div class="row" style="margin-top:12px"><button class="btn pri" data-act="close">Done</button><button class="btn" data-act="copyText" data-id="${esc(sess.id)}">Share workout</button><a class="btn" href="#session/${sess.id}" data-act="close">View session</a></div>`);
-  const ap = $("#applySwaps"); if (ap) ap.onclick = () => { const p = PROGS[A.programId]; const sel = $$("[data-swap]:checked").map(i => swaps[+i.dataset.swap]); if (!sel.length) return closeSheet(); snapshot(p, `swap ${sel.map(s => exOf(s.from).n + " → " + exOf(s.to).n).join(", ")}`); for (const s of sel) for (const b of p.blocks) for (const d of b.days) if (d.dow === A.dow) for (const it of d.items) if ((it.exId || exOf(it.ex).id) === s.from) { it.ex = exOf(s.to).n; it.exId = s.to; } saveProgram(p); toast("Routine updated (undo in Edit history)"); closeSheet(); };
+  const apply=$("#applySwaps",recap);
+  if(apply)apply.onclick=async()=>{
+    if(planEditSaving||apply.disabled||!recap.isConnected)return;
+    const selected=$$("[data-swap]:checked",recap).map(i=>swaps[+i.dataset.swap]).filter(Boolean);
+    if(!selected.length)return toast("Select at least one swap to apply to future workouts.");
+    const changed=()=>toast("Your plan changed. Open Plan to review it before applying a swap.");
+    const current=PROGS[A.programId];
+    if(JSON.stringify(current)!==expectedSwapPlan)return changed();
+    const next=JSON.parse(expectedSwapPlan);
+    snapshot(next,`swap ${selected.map(s=>exOf(s.from).n+" → "+exOf(s.to).n).join(", ")}`);
+    let edits=0;
+    for(const swap of selected)for(const block of next.blocks)for(const day of block.days){
+      if(day.dow!==A.dow)continue;
+      for(const item of day.items){
+        if(item.kind==="warmup"||(item.exId||exOf(item.ex).id)!==swap.from)continue;
+        item.ex=exOf(swap.to).n;item.exId=swap.to;edits++;
+      }
+    }
+    if(!edits)return toast("No matching planned exercises were changed.");
+    apply.disabled=true;planEditSaving=true;
+    try{
+      if(!await RWDB.compareAndPutProgram(A.programId,expectedSwapPlan,next)){
+        otherWindowChanged=true;
+        return changed();
+      }
+      if(JSON.stringify(PROGS[A.programId])===expectedSwapPlan)PROGS[A.programId]=next;
+      else queueOtherWindowRefresh();
+      if(recap.isConnected)closeSheet();
+      toast("Routine updated (undo in Edit history)");
+      render();
+    }catch(error){warnSave(error);}
+    finally{planEditSaving=false;apply.disabled=false;}
+  };
   render();
   if (sess.coachReview?.status === "pending") void reviewWorkout(sess,true,true);
   return true;
@@ -6985,7 +7013,7 @@ document.addEventListener("keydown",armAudioOnInteraction,true);
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   const a = b.dataset.act, A = ACTIVE, ei = +b.dataset.ei, si = +b.dataset.si;
-  if(workoutPhaseWrite)return;
+  if(workoutPhaseWrite||finishingWorkout)return;
   switch (a) {
     case "phaseTimer": await changeWorkoutPhase(b.dataset.phase,"timer",b.dataset.mode); break;
     case "phaseLog": await changeWorkoutPhase(b.dataset.phase,"performed"); break;
@@ -7241,6 +7269,7 @@ document.addEventListener("click", async e => {
       if(workoutPhaseWrite||guidedWrite||equipmentTodayWrite){toast("Finish the current save first.");break;}
       if(window.RWWorkoutPhases?.timer(A)){toast("Review or discard the warm-up/cool-down timer before finishing.");break;}
       if (A.interval) await tickIntervals(Date.now());
+      if (finishingWorkout || ACTIVE!==A) break;
       if (A.interval) { toast(A.interval.steady ? "Tap Finish cardio to log your time before finishing the workout." : "Stop the interval timer or finish the rounds before finishing the workout."); break; }
       if (A.outdoorRun) { toast("Stop and log your outdoor run before finishing."); break; }
       if (!A.exercises.some(e => e.feedback || e.sets.some(z => recordedSet(e, z)))) {
@@ -7248,7 +7277,14 @@ document.addEventListener("click", async e => {
         break;
       }
       finishingWorkout = true;
-      try { await finishWorkout(); } finally { finishingWorkout = false; }
+      try {
+        await waitForLocalActiveWrites();
+        if (ACTIVE!==A || !await finishWorkout(guidedWorkoutKey(A))) {
+          queueOtherWindowRefresh();
+          toast("The workout changed. Review the saved log before finishing.");
+        }
+      } catch(error) { warnSave(error); }
+      finally { finishingWorkout = false; }
       break;
     }
     case "reviewWorkout": {
@@ -7400,7 +7436,7 @@ document.addEventListener("input", e => {
     editBuf.phaseTargetValues[t.dataset.rwPhaseTarget]=t.value;
     return;
   }
-  if(workoutPhaseWrite&&t.dataset.in)return;
+  if((workoutPhaseWrite||finishingWorkout)&&t.dataset.in)return;
   if (t.dataset.in && ACTIVE) { const z = ACTIVE.exercises[+t.dataset.ei].sets[+t.dataset.si]; if (t.dataset.in === "hr") { t.value = t.value.replace(/\D/g, "").slice(0, 3); delete z.hrSource; } z[t.dataset.in] = t.value; delete z.excludeFromWorkout; if (t.dataset.in === "w") z.u = S.settings.units; saveActive(); return; }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; return; }
 });
