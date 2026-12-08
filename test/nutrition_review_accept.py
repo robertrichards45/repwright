@@ -33,6 +33,9 @@ async def main():
                 return await r.continue_()
             code=r.request.url.rsplit("/",1)[-1]
             looked_up.append(code)
+            if code=="87654321":
+                return await r.fulfill(json={"name":"No gram-weight fixture","serving":"1 bowl",
+                    "nutrition":{"cal":200,"protein":10,"carbs":20,"fat":8}})
             if code=="12345678":
                 old_ready.set()
                 await release_old.wait()
@@ -158,6 +161,24 @@ async def main():
         logged=await page.evaluate("d=>RWDB.get('meals',d)",target_day)
         assert [(x["name"],x["cal"]) for x in logged]==[("Already logged",45),("Verified label fixture (50 g)",100)]
         assert looked_up==["12345678","98765432","98765431"]
+        await page.get_by_role("button",name="Scan barcode").click()
+        await code.fill("87654321")
+        await lookup.click()
+        await expect(dialog.get_by_text("No gram-weight fixture",exact=True)).to_be_visible()
+        grams=dialog.get_by_label("Amount eaten (grams)")
+        log=dialog.get_by_role("button",name="Log reviewed serving")
+        await expect(grams).to_have_value("")
+        await expect(dialog).to_contain_text("doesn’t give a serving weight in grams")
+        await expect(dialog.locator("#rwBarcode_cal")).to_have_value("")
+        await expect(log).to_be_disabled()
+        await grams.fill("25")
+        await expect(dialog.locator("#rwBarcode_cal")).to_have_value("50")
+        await expect(log).to_be_enabled()
+        await grams.fill("")
+        await expect(dialog.locator("#rwBarcode_cal")).to_have_value("")
+        await expect(log).to_be_disabled()
+        assert await page.evaluate("d=>RWDB.get('meals',d)",target_day)==logged
+        await dialog.get_by_role("button",name="Cancel",exact=True).click()
         selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
         await page.locator("#mealPhoto").set_input_files(selected)
         draft=page.get_by_role("region",name="Food estimate")
