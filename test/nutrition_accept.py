@@ -18,7 +18,7 @@ async def main():
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         page = await ctx.new_page(); page.set_default_timeout(8000)
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
-        await page.clock.install(time="2026-12-09T23:58:00")
+        await page.clock.install(time="2026-12-09T23:58:00-05:00")  # explicit offset: the test machine may run in UTC
         await page.goto(BASE + "/#fuel"); await page.wait_for_timeout(500)
 
         # Typed amounts: thousands separators and units parse; negatives become 0; blank calories come from macros.
