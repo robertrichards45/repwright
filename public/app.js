@@ -1532,6 +1532,24 @@ async function changeWorkoutPhase(phase,action,mode){
   toast(result.message);
   if(result.ok&&phase==="warmup"&&["performed","skipped","undo"].includes(action)&&guide.enabled())void guide.nextCue();
 }
+function pendingSetFeedbackDrafts() { return guide.pendingSetFeedbackDrafts?.() || []; }
+function setFeedbackDraftNotice(workout) {
+  const pending = pendingSetFeedbackDrafts();
+  if (!pending.length) return "";
+  return `<section class="card stack" aria-labelledby="pendingSetFeedbackHeading">
+    <h3 id="pendingSetFeedbackHeading">Unsaved set feedback</h3>
+    <p class="small mute">Coach heard these answers but couldn’t save them. Review or discard each one before finishing.</p>
+    ${pending.map(({exercise,set,ei,si}) =>
+      `<button class="btn sm" data-act="reviewSetFeedbackDraft" data-id="${esc(workout.id)}" data-exercise="${esc(exercise.uid)}"
+        data-set="${esc(set.id)}" data-at="${esc(set.at)}" data-ei="${ei}" data-si="${si}">Review ${esc(exercise.name)} · Set ${esc(setLabelSeq(exercise)[si])}</button>`).join("")}
+    </section>`;
+}
+function refreshSetFeedbackDrafts() {
+  const region = $("#setFeedbackDraftRegion");
+  if (!region || !ACTIVE) return;
+  region.innerHTML = setFeedbackDraftNotice(ACTIVE);
+  region.hidden = !region.firstElementChild;
+}
 VIEWS.train = () => {
   const A = ACTIVE;
   if (!A) {
@@ -1542,6 +1560,7 @@ VIEWS.train = () => {
   }
   const busy = A.exercises.filter(e => !e.skipped);
   const next = nextOpenSet();
+  const draftNotice = setFeedbackDraftNotice(A);
   const progression = busy.filter(e => e.kind === "strength").map(e => ({
     exercise:e, evidence:RWProgression.suggest(SESS, e.exId, e.target, A.programId)
   })).filter(x => x.evidence);
@@ -1551,6 +1570,7 @@ VIEWS.train = () => {
   ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
   ${A.equipmentToday?.version===1 ? `<p class="small mute">Equipment confirmed for this workout: ${esc(confirmedEquipment(A.equipmentToday.available).map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only")}.</p>` : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
+  <div id="setFeedbackDraftRegion" ${draftNotice ? "" : "hidden"}>${draftNotice}</div>
   ${guide.controls()}
   ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote()) : ""}
   <details class="card"><summary>Workout audio</summary><div class="row">
@@ -2844,6 +2864,7 @@ async function dispatchGuidedAction(action) {
     }
     if (action.target !== expected) return {ok:false, reason:"changed"};
     if (action.type === "finish_workout") {
+      if (pendingSetFeedbackDrafts().length) return {ok:false,message:"There’s unsaved set feedback in Train. Review or discard it before finishing."};
       if (window.RWWorkoutPhases?.timer(workout)) return {ok:false,message:"Review or discard the warm-up or cool-down timer before finishing."};
       if (finishingWorkout || !workout.exercises.some(exercise => exercise.sets.some(set => recordedSet(exercise,set)))) {
         return {ok:false, reason:"no_history"};
@@ -7718,6 +7739,15 @@ document.addEventListener("click", async e => {
       if (!await guide.retrySetFeedback?.(exercise,set)) toast("Voice check-in isn’t available. You can type your feedback instead.");
       break;
     }
+    case "reviewSetFeedbackDraft": {
+      const exercise = A?.exercises[ei], set = exercise?.sets[si];
+      if (!set || A.id !== b.dataset.id || exercise.uid !== b.dataset.exercise ||
+          set.id !== b.dataset.set || String(set.at) !== b.dataset.at || !guide.unsavedSetFeedback?.(exercise,set)) {
+        toast("That answer is no longer available."); refreshSetFeedbackDrafts(); break;
+      }
+      feedbackEditor(A,exercise,set);
+      break;
+    }
     case "restFeedback": {
       const last = A && lastStrengthSet(A);
       if (last) feedbackEditor(A, last.exercise, last.set);
@@ -7808,6 +7838,11 @@ document.addEventListener("click", async e => {
       finishingWorkout = true;
       try {
         await waitForLocalActiveWrites();
+        const pending = ACTIVE === A && pendingSetFeedbackDrafts()[0];
+        if (pending) {
+          feedbackEditor(A,pending.exercise,pending.set);
+          break;
+        }
         if (ACTIVE!==A || !await finishWorkout(guidedWorkoutKey(A))) {
           queueOtherWindowRefresh();
           toast("The workout changed. Review the saved log before finishing.");
@@ -8137,7 +8172,7 @@ const guide = RWGuidedSession.install({
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
   dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
-  savePromptAnswer:saveGuidedPromptAnswer, enableGuidanceForWorkout,
+  savePromptAnswer:saveGuidedPromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts,
 });
 
 const premiumBridge=RWPremium.install({

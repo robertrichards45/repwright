@@ -118,6 +118,20 @@ async def main():
         # A closed panel is recoverable from the set card or by opening Coach again.
         await page.locator("#liveCoachClose").click()
         await page.clock.fast_forward(13000)
+        pending = page.get_by_role("button",name="Review Barbell bench press · Set 2",exact=True)
+        await expect(pending).to_be_visible()
+        await page.get_by_role("button", name="Talk to Coach").first.click()
+        await page.locator("#liveCoachText").fill("Finish workout")
+        await page.locator("#liveCoachSend").click()
+        await expect(status).to_contain_text("There’s unsaved set feedback in Train")
+        await page.locator("#liveCoachClose").click()
+        await page.locator('[data-act=finishW]').first.click()
+        await expect(page.locator("#exerciseFeedbackForm textarea")).to_have_value("Last two reps slowed down near lockout.")
+        assert not await page.evaluate("async () => (await RWDB.all('sessions')).length")
+        await page.locator("#exerciseFeedbackForm").get_by_role("button",name="Cancel",exact=True).click()
+        await pending.click()
+        await expect(page.locator("#exerciseFeedbackForm textarea")).to_have_value("Last two reps slowed down near lockout.")
+        await page.locator("#exerciseFeedbackForm").get_by_role("button",name="Cancel",exact=True).click()
         latest = page.get_by_role("button",name="How the set felt",exact=True)
         await latest.click()
         editor=page.locator("#exerciseFeedbackForm")
@@ -130,6 +144,7 @@ async def main():
         await expect(question).to_contain_text("How did that set feel")
         await page.locator("#liveCoachFeedbackSave").click()
         await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 2.")
+        await expect(pending).to_have_count(0)
         second = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[1].feedback")
         assert second["note"] == "Last two reps slowed down near lockout." and second["effort"] == ""
         assert not requests, requests
@@ -147,6 +162,19 @@ async def main():
         await done(2).click()
         await page.clock.fast_forward(13000)
         await page.get_by_role("button", name="How the set felt", exact=True).click()
+        await page.get_by_role("button", name="Answer by voice", exact=True).click()
+        await page.evaluate("""() => { const {id}=__mic.findLast(m=>m.type==='guidedListen');
+            RWDB.compareAndPutActive = async () => { throw Error('test write failure'); };
+            dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'I slowed down before lockout'}})); }""")
+        third_draft=page.get_by_role("button",name="Review Barbell bench press · Set 3",exact=True)
+        await expect(third_draft).to_be_visible()
+        await third_draft.click()
+        await editor.get_by_role("button",name="Discard unsaved answer",exact=True).click()
+        await expect(third_draft).to_have_count(0)
+        assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[2].feedback || null")
+        await page.evaluate("() => { RWDB.compareAndPutActive = window.__putActive; }")
+        await page.get_by_role("button", name="How the set felt", exact=True).click()
+        await expect(editor.locator("textarea")).to_have_value("")
         await page.get_by_role("button", name="Answer by voice", exact=True).click()
         await page.evaluate("""() => { const {id}=__mic.findLast(m=>m.type==='guidedListen');
             dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Grip slipped on the last rep'}})); }""")
