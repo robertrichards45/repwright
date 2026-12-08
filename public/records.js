@@ -86,7 +86,34 @@
   // Text for sharing one record: the exercise and the numbers only — no body data, notes, photos or places.
   const shareText = (record) => `New record — ${record.name}: ${record.text}. Logged with BeyondRep.`;
 
-  const api = Object.freeze({find, describe, workingSets, milestones, shareText, mondayOf});
+  // Rebuild derived badges only for the corrected movement and subsequent
+  // workouts which could have compared against it. Other entered data is never
+  // rewritten by this helper; callers persist the returned revisions atomically.
+  function correctedHistory(sessions, corrected, exId, units, basis="") {
+    const originals=new Map(sessions.map(row=>[row.id,row]));
+    const merged=sessions.map(row=>row.id===corrected.id?corrected:row);
+    const comparable=merged.filter(row=>!row.completionOnly&&row.exercises?.some(e=>e.exId===exId));
+    return merged.flatMap(row=>{
+      if(row.id!==corrected.id&&(row.start<=corrected.start||row.source!=="repwright"||
+        !row.exercises?.some(e=>e.exId===exId&&basisOf(e)===basis)))return [];
+      let next=row;
+      if(row.source==="repwright"){
+        const records=row.exercises.filter(e=>e.exId===exId).flatMap(e=>find(comparable,e,row.start).map(record=>
+          ({exId,name:e.name,type:record.type,text:describe(record,units)})));
+        const before=Array.isArray(row.prs)?row.prs:[];
+        const fresh=[...before.filter(r=>r.exId!==exId),...records];
+        if(JSON.stringify(before)!==JSON.stringify(fresh))next={...next,prs:fresh};
+      }
+      if(next.coachReview?.status && next.coachReview.status!=="stale"){
+        const review=next.coachReview;
+        next={...next,coachReview:{...review,status:"stale"}};
+      }
+      const before=originals.get(row.id);
+      return JSON.stringify(next)===JSON.stringify(before)?[]:[next];
+    });
+  }
+
+  const api = Object.freeze({find, describe, workingSets, milestones, shareText, mondayOf, correctedHistory});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWRecords = api;
 })(typeof window !== "undefined" ? window : globalThis);

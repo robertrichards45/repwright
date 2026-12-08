@@ -196,6 +196,17 @@ window.RWDB = (() => {
       const next=[...list,item];
       await req(store.put(next,day));return next;
     }),
+    correctCompletedSet: (id, expected, rebuild) => tx("sessions","readwrite",async store=>{
+      const current=await req(store.getAll()), match=current.find(entry=>entry.id===id);
+      if(!match||JSON.stringify(match)!==expected)return {saved:false};
+      const next=rebuild(current);
+      if(!Array.isArray(next)||!next.some(entry=>entry.id===id))return {saved:false};
+      const prior=new Map(current.map(entry=>[entry.id,JSON.stringify(entry)]));
+      if(next.some(entry=>!prior.has(entry.id))||new Set(next.map(entry=>entry.id)).size!==next.length)
+        return {saved:false};
+      await Promise.all(next.map(entry=>req(store.put(entry,entry.id))));
+      return {saved:true,changes:next.map(entry=>({entry,expected:prior.get(entry.id)}))};
+    }),
     compareAndPutCardioSession: (id, expected, next) => tx("sessions","readwrite",async store=>{
       const current=await req(store.get(id));
       if(JSON.stringify(current)!==expected)return false;

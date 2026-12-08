@@ -2768,17 +2768,34 @@ function heartRateRequest(message) {
 const heartRateImports = new Set();
 async function importHeartRate(session, set, automatic = false) {
   if (!set?.at || set.hr || !(Number(set.min) > 0) || heartRateImports.has(set)) return {};
+  const spanKey=()=>JSON.stringify([session.start,set.at,set.min,set.run?.from,set.run?.to]);
+  const measuredSpan=spanKey();
   const from = Math.max(session.start, set.run?.from || (set.at - Number(set.min) * 60000));
   heartRateImports.add(set);
   try {
     const result = await heartRateRequest({type:"importHeartRate", from, to:set.run?.to || set.at});
     if (result.error) return result;
-    if (!Number.isInteger(result.bpm) || result.bpm <= 0 || result.bpm > 300 || !SESS.includes(session) || set.hr ||
+    if (!Number.isInteger(result.bpm) || result.bpm <= 0 || result.bpm > 300 || !SESS.includes(session) ||
+        set.hr || spanKey()!==measuredSpan ||
         (automatic && (!S.settings.autoHeartRateSince || set.at < S.settings.autoHeartRateSince))) return {};
-    set.hr = String(result.bpm);
-    set.hrSource = "health";                                   // RW-35.03: measured, not typed
-    await saveSession(session);
+    const ei=session.exercises.findIndex(exercise=>exercise.sets.includes(set));
+    if(ei<0)return {};
+    const si=session.exercises[ei].sets.indexOf(set), expected=JSON.stringify(session), next=JSON.parse(expected);
+    const row=next.exercises[ei].sets[si];
+    row.hr=String(result.bpm);
+    row.hrSource="health"; // Measured by Apple Health, not typed.
+    if(next.coachReview)next.coachReview.status="stale";
+    if(!await RWDB.compareAndPutCardioSession(session.id,expected,next)){
+      queueOtherWindowRefresh();
+      return {error:"This workout changed. Reopen it before importing heart rate.",retryable:true};
+    }
+    if(SESS.includes(session)&&JSON.stringify(session)===expected){
+      set.hr=row.hr;set.hrSource=row.hrSource;
+      if(next.coachReview)session.coachReview=next.coachReview;
+    } else queueOtherWindowRefresh();
     return {saved:true};
+  } catch {
+    return {error:"Couldn’t save heart rate. Try again.",retryable:true};
   } finally { heartRateImports.delete(set); }
 }
 let syncingHeartRate = false, heartRateRetry = false;
@@ -2880,6 +2897,64 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
 }
 function savedSetFeedbackAllowed(session, exercise, set) {
   return ["repwright","past-workout"].includes(session?.source) && !!set?.done && exercise?.sets.includes(set);
+}
+function historyStrengthSetAllowed(session,exercise,set) {
+  return ["repwright","past-workout"].includes(session?.source)&&!session.completionOnly&&
+    exercise?.kind==="strength"&&!exercise.skipped&&!exercise.timed&&!exercise.assisted&&
+    set?.done===true&&["n","a"].includes(set.t)&&exercise.sets.includes(set)&&
+    ["lb","kg"].includes(set.u)&&Number.isFinite(Number(set.w))&&Number(set.w)>0&&
+    Number.isInteger(Number(set.r))&&Number(set.r)>0;
+}
+function openHistoryStrengthCorrection(session,exercise,set) {
+  if(!historyStrengthSetAllowed(session,exercise,set)||!window.RWRecords)return;
+  const ei=session.exercises.indexOf(exercise),si=exercise.sets.indexOf(set);
+  if(ei<0||si<0)return;
+  const expected=JSON.stringify(session), label=setLabelSeq(exercise)[si], units=S.settings.units;
+  const convention=exercise.loadBasis??loadBasisFor(exOf(exercise.exId));
+  const basis=convention==="each"?" per hand":convention==="total"?" total":"";
+  const dialog=sheet(`<h3>Correct a logged set</h3>
+    <p class="small">${esc(exercise.name)} · Set ${esc(label)} · ${esc(fmtDate(session.start))}. This edits History, not today’s workout or any plan.</p>
+    <p class="small mute">Correcting the entry updates volume and any personal records based on this exercise. It doesn’t request a new Coach review.</p>
+    <form class="stack" id="historySetCorrection">
+      <label class="f">Recorded weight (${set.u}${basis})<input name="weight" inputmode="decimal" maxlength="10" value="${esc(set.w)}"></label>
+      <label class="f">Recorded reps<input name="reps" inputmode="numeric" maxlength="3" value="${esc(set.r)}"></label>
+      <p class="small" role="status"></p>
+      <div class="row"><button class="btn pri">Save corrected set</button><button class="btn" type="button" data-act="close">Cancel</button></div>
+    </form>`);
+  const form=dialog.querySelector("form"),button=form.querySelector("button"),status=form.querySelector('[role="status"]');
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(button.disabled)return;
+    const data=new FormData(form),weight=String(data.get("weight")||"").trim().replace(",", "."),reps=String(data.get("reps")||"").trim();
+    if(!/^\d{1,4}(?:\.\d{1,3})?$/.test(weight)||Number(weight)<=0||Number(weight)>2000||
+       !/^\d{1,3}$/.test(reps)||Number(reps)<1||Number(reps)>200){
+      status.textContent="Enter the recorded weight (more than 0, up to 2000) and 1–200 whole reps.";
+      return;
+    }
+    if(Number(weight)===Number(set.w)&&Number(reps)===Number(set.r)){
+      status.textContent="Those are already the saved numbers.";
+      return;
+    }
+    const changed=()=>{status.textContent="This workout changed. Reopen History before making your correction.";};
+    if(!SESS.includes(session)||JSON.stringify(session)!==expected){changed();return;}
+    const draft=JSON.parse(expected), updated=draft.exercises[ei].sets[si];
+    updated.w=String(Number(weight));updated.r=String(Number(reps));
+    draft.volumeLb=strengthVolumeLb(draft.exercises);
+    button.disabled=true;
+    try{
+      const result=await RWDB.correctCompletedSet(session.id,expected,current=>RWRecords.correctedHistory(current,draft,exercise.exId,units,exercise.loadBasis||""));
+      if(!result.saved){otherWindowChanged=true;changed();return;}
+      for(const {entry,expected:before} of result.changes){
+        const index=SESS.findIndex(row=>row.id===entry.id);
+        if(index>=0&&JSON.stringify(SESS[index])===before)SESS[index]=entry;
+        else queueOtherWindowRefresh();
+      }
+      if(dialog.isConnected)closeSheet();
+      toast("Corrected set saved.");
+      render();
+    }catch(error){status.textContent="Couldn’t save the correction. Your numbers are still here to retry.";}
+    finally{button.disabled=false;}
+  };
 }
 async function saveHistoricalFeedback(session, exercise, set, input, options, expected) {
   if (!SESS.includes(session) || (set && !savedSetFeedbackAllowed(session,exercise,set)) || JSON.stringify(session) !== expected)
@@ -3127,7 +3202,7 @@ function workoutReviewContent(session) {
   const review = session.coachReview;
   if (review?.status === "ready") return savedWorkoutReviewContent(review);
   const recap = workoutLogRecap(session) + (review?.status === "stale" && review.summary
-    ? `<details><summary>Previous AI review, before feedback was edited</summary>${savedWorkoutReviewContent(review)}</details>` : "");
+    ? `<details><summary>Previous AI review, before the workout log was edited</summary>${savedWorkoutReviewContent(review)}</details>` : "");
   if (reviewsInFlight.has(session.id)) return recap + `<p class="mute" role="status">Coach is preparing more feedback…</p>`;
   if (!S.settings.aiConsent || (SERVER.provider && !hasAiConsent(SERVER.provider)) || (SERVER.passcode && !S.settings.aiPass)) {
     return recap + `<p class="mute">Enable AI features in <a href="#settings" data-act="close">Settings</a> for a deeper review.</p>`;
@@ -3501,6 +3576,10 @@ VIEWS.session = () => {
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
     ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,setLabelSeq(e)[i])).join("")}
+  ${e.sets.some(set=>historyStrengthSetAllowed(s,e,set)) ? `<details><summary>Correct logged weight or reps</summary><div class="row">${e.sets.map((set,si)=>{
+    const label=setLabelSeq(e)[si];
+    return historyStrengthSetAllowed(s,e,set)?`<button class="btn sm" data-act="historyStrengthCorrection" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="Correct ${esc(e.name)}, set ${esc(label)}">Correct set ${esc(label)}</button>`:"";
+  }).join("")}</div></details>`:""}
   ${e.sets.some(set=>savedSetFeedbackAllowed(s,e,set)) ? `<details><summary>Log or edit set feedback</summary><div class="row">${e.sets.map((set,si) => {
       const label = setLabelSeq(e)[si];
       return savedSetFeedbackAllowed(s,e,set) ? `<button class="btn sm" data-act="historySetFeedback" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="${esc(e.name)}, set ${esc(label)} feedback">Set ${esc(label)} feedback</button>` : "";
@@ -7180,6 +7259,11 @@ document.addEventListener("click", async e => {
     case "exerciseFeedback": {
       const session = b.dataset.id ? SESS.find(s => s.id === b.dataset.id) : A;
       feedbackEditor(session, session?.exercises[ei]);
+      break;
+    }
+    case "historyStrengthCorrection": {
+      const session=SESS.find(row=>row.id===b.dataset.id), exercise=session?.exercises[ei], set=exercise?.sets[si];
+      if(historyStrengthSetAllowed(session,exercise,set))openHistoryStrengthCorrection(session,exercise,set);
       break;
     }
     case "historySetFeedback": {

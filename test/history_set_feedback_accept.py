@@ -47,7 +47,7 @@ async def main():
         assert baseline["exercises"][0]["sets"][1]["r"] == "7" and baseline["volumeLb"] == 2025
         assert not baseline["exercises"][0]["sets"][0].get("feedback")
         assert baseline["coachReview"] == {"status":"stale","summary":"Prior saved review."}
-        await page.get_by_text("Previous AI review, before feedback was edited",exact=True).click()
+        await page.get_by_text("Previous AI review, before the workout log was edited",exact=True).click()
         await expect(page.get_by_text("Prior saved review.",exact=True)).to_be_visible()
 
         # A stale editor cannot overwrite a workout changed by another tab.
@@ -63,6 +63,81 @@ async def main():
         saved = await page.evaluate("() => RWDB.get('sessions','repair')")
         assert saved["exercises"][0]["sets"][0]["r"] == "9"
         assert saved["exercises"][0]["sets"][1]["feedback"] == baseline["exercises"][0]["sets"][1]["feedback"]
+        await page.locator("#sheet").get_by_role("button",name="Cancel",exact=True).click()
+        await page.evaluate("""async()=>{
+          const now=Date.now();
+          const seed=(id,days,w,r,extra={})=>{
+            const start=now-days*86400000;
+            return {id,name:id,source:'repwright',start,end:start+60000,setCount:1,volumeLb:w*r,prs:[],
+              exercises:[{uid:id+'-ex',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                sets:[{id:id+'-set',t:'n',w:String(w),r:String(r),u:'lb',done:true,at:start+5000}]}],...extra};
+          };
+          await RWDB.put('sessions','set-reference',seed('set-reference',3,100,8));
+          await RWDB.put('sessions','set-correct',seed('set-correct',2,120,8,{workoutNote:'Original note',
+            prs:[{exId:'barbell-bench-press',name:'Barbell bench press',type:'load',text:'Old record'}],
+            coachReview:{status:'ready',summary:'Review before correction'}}));
+          await RWDB.put('sessions','set-later',seed('set-later',1,115,8,{workoutNote:'Later note'}));
+          await RWDB.put('kv','active',{id:'unrelated-active',name:'Unrelated active workout',start:now,exercises:[],swaps:[]});
+        }""")
+        await page.goto(BASE+"/#session/set-correct")
+        await page.reload()
+        async def enter_correction():
+            await page.get_by_text("Correct logged weight or reps",exact=True).click()
+            await page.get_by_role("button",name="Correct Barbell bench press, set 1",exact=True).click()
+            await page.get_by_label("Recorded weight (lb)",exact=True).fill("100")
+            await page.get_by_label("Recorded reps",exact=True).fill("7")
+        await enter_correction()
+        await page.evaluate("""async()=>{
+          const stored=await RWDB.get('sessions','set-correct');
+          stored.workoutNote='Newer note to keep';await RWDB.put('sessions',stored.id,stored);
+        }""")
+        await page.get_by_role("button",name="Save corrected set",exact=True).click()
+        await expect(page.get_by_text("This workout changed. Reopen History before making your correction.",exact=True)).to_be_visible()
+        assert (await page.evaluate("()=>RWDB.get('sessions','set-correct')"))["volumeLb"]==960
+        await page.reload()
+        await enter_correction()
+        await page.get_by_role("button",name="Save corrected set",exact=True).click()
+        await expect(page.get_by_text("Corrected set saved.",exact=True)).to_be_visible()
+        corrected,later,active=await page.evaluate("""async()=>[await RWDB.get('sessions','set-correct'),
+          await RWDB.get('sessions','set-later'),await RWDB.get('kv','active')]""")
+        assert corrected["volumeLb"]==700 and corrected["setCount"]==1 and corrected["prs"]==[]
+        assert corrected["workoutNote"]=="Newer note to keep" and corrected["coachReview"]["status"]=="stale"
+        assert (corrected["exercises"][0]["sets"][0]["w"],corrected["exercises"][0]["sets"][0]["r"])==("100","7")
+        assert later["workoutNote"]=="Later note" and later["volumeLb"]==920
+        assert "115 lb × 8" in later["prs"][0]["text"] and "previous best 100 lb" in later["prs"][0]["text"]
+        assert active["id"]=="unrelated-active"
+        await page.add_init_script("""window.RW_NATIVE={heartRateImport:true};window.healthMessages=[];
+          window.ReactNativeWebView={postMessage:x=>healthMessages.push(JSON.parse(x))};""")
+        await page.evaluate("""async()=>{
+          const start=Date.now()-1800000;
+          await RWDB.put('sessions','health-correct',{id:'health-correct',name:'Test run',source:'repwright',start,
+            end:start+120000,setCount:1,volumeLb:0,prs:[],exercises:[{uid:'bike',name:'Spin bike',exId:'spin-bike-intervals',
+              kind:'cardio',sets:[{id:'bike-first',t:'n',done:true,min:'2',at:start+120000}]}]});
+        }""")
+        await page.goto(BASE+"/#session/health-correct")
+        await page.reload()
+        import_hr=page.get_by_role("button",name="Import Apple Watch heart rate",exact=True)
+        await import_hr.click()
+        await page.evaluate("""async()=>{
+          const row=await RWDB.get('sessions','health-correct');
+          row.workoutNote='Newer Apple Health workout note';
+          await RWDB.put('sessions',row.id,row);
+          const request=healthMessages.findLast(item=>item.type==='importHeartRate');
+          dispatchEvent(new CustomEvent('rw-heart-rate',{detail:{id:request.id,bpm:142}}));
+        }""")
+        await expect(page.get_by_text("This workout changed. Reopen it before importing heart rate.",exact=True)).to_be_visible()
+        stale=await page.evaluate("()=>RWDB.get('sessions','health-correct')")
+        assert stale["workoutNote"]=="Newer Apple Health workout note" and not stale["exercises"][0]["sets"][0].get("hr")
+        await page.reload()
+        await import_hr.click()
+        await page.evaluate("""()=>{
+          const request=healthMessages.findLast(item=>item.type==='importHeartRate');
+          dispatchEvent(new CustomEvent('rw-heart-rate',{detail:{id:request.id,bpm:142}}));
+        }""")
+        await expect(page.get_by_text("Avg. heart rate 142 bpm (Apple Health)",exact=False)).to_be_visible()
+        measured=await page.evaluate("()=>RWDB.get('sessions','health-correct')")
+        assert measured["workoutNote"]=="Newer Apple Health workout note"
+        assert measured["exercises"][0]["sets"][0]["hrSource"]=="health"
         assert not posts, posts
         assert not errors, errors
         await browser.close()

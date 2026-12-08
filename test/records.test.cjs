@@ -76,3 +76,20 @@ test("milestones: active weeks, this week vs last week, recent records; rest wee
   assert.strictEqual(R.shareText(m.recent[0]), "New record — Bench: Heaviest yet: 140 lb × 5. Logged with BeyondRep.");
   assert.strictEqual(R.milestones([], now).activeWeeks, 0);
 });
+
+test("corrected history only rebuilds dependent badges, preserving unrelated raw data",()=>{
+  const prior=sess(4,ex([set(100,8)]),{source:"repwright"});
+  const old=sess(3,ex([set(120,8)]),{source:"repwright",prs:[{exId:"bench",type:"load",text:"old"}],
+    coachReview:{status:"ready",summary:"old"}});
+  const later=sess(2,ex([set(115,8)]),{source:"repwright",prs:[{exId:"row",type:"reps"}],volumeLb:920});
+  const unrelated=sess(1,ex([set(135,8)],{exId:"row"}),{source:"repwright",coachReview:{status:"ready"}});
+  const differentBasis=sess(0,ex([set(135,8)],{loadBasis:"each"}),{source:"repwright",coachReview:{status:"ready"}});
+  const corrected={...old,exercises:[ex([set(100,7)])],volumeLb:700};
+  const changes=R.correctedHistory([prior,old,later,unrelated,differentBasis],corrected,"bench","lb");
+  assert.deepStrictEqual(changes.map(row=>row.id),[old.id,later.id]);
+  assert.deepStrictEqual(changes[0].prs,[]);
+  assert.equal(changes[0].coachReview.status,"stale");
+  assert.equal(changes[1].volumeLb,920);
+  assert.deepStrictEqual(changes[1].prs[0],later.prs[0]);
+  assert.match(changes[1].prs[1].text,/115 lb × 8.*previous best 100 lb/);
+});
