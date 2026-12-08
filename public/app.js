@@ -1760,6 +1760,70 @@ async function saveWorkoutLoadLimit(workout,exercise,expected,value){
   }catch{return {ok:false,reason:"storage"};}
   finally{guidedWrite=false;}
 }
+function installSavedGymLimits(dialog,workout,exercise,unit){
+  if(!window.RWNamedGyms||!dialog.querySelector("#equipmentLimitGyms"))return;
+  const list=dialog.querySelector("#equipmentLimitGym"), use=dialog.querySelector("#useGymLoadLimit"),
+    save=dialog.querySelector("#saveGymLoadLimit"), remove=dialog.querySelector("#removeGymLoadLimit"), confirm=dialog.querySelector("#confirmRemoveGymLoadLimit"), note=dialog.querySelector("#equipmentLimitGymStatus"),
+    field=dialog.querySelector('input[name="limit"]');
+  const known=Object.keys(RW.EQUIP),basis=["each","total"].includes(exercise.loadBasis)?exercise.loadBasis:"";
+  let raw=null,rows=[],busy=false;
+  const active=()=>dialog.isConnected&&ACTIVE===workout&&workout.exercises.includes(exercise);
+  const chosen=()=>rows.find(row=>row.id===list.value);
+  const fromChosen=()=>RWNamedGyms.loadLimit(chosen(),exercise.exId,basis);
+  function controls(){list.disabled=busy||!rows.length;use.disabled=remove.disabled=confirm.disabled=busy||!fromChosen();save.disabled=busy||!chosen();}
+  function draw(id=""){
+    list.innerHTML='<option value="">Choose a saved gym</option>'+rows.map(row=>`<option value="${esc(row.id)}">${esc(row.label)}</option>`).join("");
+    list.value=id;confirm.hidden=true;controls();
+  }
+  async function load(selected=""){
+    raw=(await RWDB.get("kv","gymProfiles"))??null;
+    if(!active())return false;
+    rows=RWNamedGyms.normalize(raw,known);draw(selected);
+    return true;
+  }
+  list.onchange=()=>{
+    confirm.hidden=true;
+    const cap=fromChosen();
+    note.textContent=cap?`Saved for this movement: ${cap.weight} ${cap.unit}.`:chosen()?"No limit saved for this movement and load convention.":"";
+    controls();
+  };
+  use.onclick=()=>{
+    const gym=chosen(),cap=fromChosen();
+    if(!active()||busy||!gym||!cap)return;
+    openWorkoutLoadLimit(workout,exercise,{...cap,fromGym:gym.label});
+  };
+  async function store(removeEntry){
+    const gym=chosen();
+    if(!active()||busy||!gym||(removeEntry&&!fromChosen()))return;
+    const value=String(field.value||"").trim().replace(",",".");
+    const limit=RWGuided.equipmentLoadLimit({workoutLoadLimit:{weight:Number(value),unit}});
+    if(!removeEntry&&(!limit||!/^\d{1,4}(?:\.\d{1,3})?$/.test(value))){note.textContent="Enter a positive limit before saving it to a gym.";return;}
+    busy=true;controls();
+    try{
+      const next=removeEntry
+        ? RWNamedGyms.forgetLoadLimit(raw,gym.id,exercise.exId,basis,known)
+        : RWNamedGyms.rememberLoadLimit(raw,gym.id,{exerciseId:exercise.exId,basis,...limit},known);
+      if(!await RWDB.compareAndPutGymProfiles(JSON.stringify(raw),next)){
+        if(await load(gym.id))note.textContent="That gym changed. Review its saved limit and try again.";
+        return;
+      }
+      if(!active())return;
+      raw=rows=next;draw(gym.id);
+      note.textContent=removeEntry?`Removed the saved limit from ${gym.label}. This workout is unchanged.`
+        :`Saved for ${gym.label}. This workout is unchanged until you save it here.`;
+    }catch(error){if(active())note.textContent=error.message||"Couldn’t save the gym limit.";}
+    finally{busy=false;if(active())controls();}
+  }
+  save.onclick=()=>void store(false);
+  remove.onclick=()=>{
+    if(!active()||busy||!fromChosen())return;
+    confirm.hidden=false;
+    note.textContent=`Remove this exercise’s saved limit from ${chosen().label}? This workout is unchanged.`;
+  };
+  confirm.onclick=()=>{if(!confirm.hidden)void store(true);};
+  void load().then(ok=>{if(ok&&!rows.length)note.textContent="Save a gym from Adjust today to reuse its equipment limits.";})
+    .catch(()=>{if(active())note.textContent="Saved gyms couldn’t be read. You can still set a limit for today.";});
+}
 function openWorkoutLoadLimit(workout,exercise,prefilled=null){
   if(ACTIVE!==workout||!canSetWorkoutLoadLimit(exercise)||!workout.exercises.includes(exercise))return;
   const expected=JSON.stringify(workout);
@@ -1771,8 +1835,17 @@ function openWorkoutLoadLimit(workout,exercise,prefilled=null){
       <label class="f">Maximum load (${esc(unit+basis)})<input name="limit" inputmode="decimal" maxlength="10" value="${esc(prefilled?.weight??old?.weight??"")}"></label>
       <p class="small mute">Leave blank to clear the limit.</p><p class="small" role="status"></p>
       <div class="row"><button class="btn pri">Save equipment limit</button><button class="btn" type="button" data-act="close">Cancel</button></div>
-    </form>`);
+    </form>
+    ${prefilled?.fromGym?`<p class="small mute">Loaded from ${esc(prefilled.fromGym)}. Review it before applying to this workout.</p>`:""}
+    ${window.RWNamedGyms?`<details class="stack" id="equipmentLimitGyms"><summary>Reuse a named gym limit</summary>
+      <label class="f">Saved gym for this exercise<select id="equipmentLimitGym" disabled><option value="">Choose a saved gym</option></select></label>
+      <div class="row"><button class="btn sm" id="useGymLoadLimit" type="button" disabled>Load saved gym limit</button>
+      <button class="btn sm" id="saveGymLoadLimit" type="button" disabled>Save limit for selected gym</button>
+      <button class="btn sm ghost" id="removeGymLoadLimit" type="button" disabled>Remove saved limit</button>
+      <button class="btn sm" id="confirmRemoveGymLoadLimit" type="button" hidden>Confirm remove saved limit</button></div>
+      <p class="small mute" id="equipmentLimitGymStatus" role="status"></p></details>`:""}`);
   const form=dialog.querySelector("form"),button=form.querySelector("button"),notice=form.querySelector('[role="status"]');
+  installSavedGymLimits(dialog,workout,exercise,unit);
   form.onsubmit=async event=>{
     event.preventDefault();
     if(button.disabled)return;
@@ -6471,7 +6544,9 @@ function openWorkoutEditor(preferred="choose"){
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
-    const onDevice=coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
+    const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
+      ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
+    const onDevice=equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
       window.RWNutritionReview?.mealTimeAnswer?.(q,S)??coachLocalEquipment(q)??coachLocalSavedWarmup(q)??
       window.RWWorkoutTargets?.readback?.(q,workoutTargets,SESS,new Date())??
       window.RWWorkoutReminders?.presetReadback?.(q,workoutReminderPresets)??null;

@@ -69,6 +69,43 @@ async def main():
         await expect(page.get_by_label("What do you want to accomplish?")).to_have_value("Keep my draft goal")
         assert await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','state'),RWDB.all('programs')])")==original[:3]
         await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Add exercise",exact=True).click()
+        await page.locator("#pickSafe").uncheck()
+        await page.locator("#pickQ").fill("Dumbbell curl")
+        await page.locator('#pickList [data-pick="dumbbell-curl"]').first.click()
+        await page.get_by_role("button",name="Set equipment limit",exact=True).click()
+        await d.get_by_text("Reuse a named gym limit",exact=True).click()
+        gym=d.get_by_label("Saved gym for this exercise")
+        await gym.select_option(label="Work gym")
+        await d.locator('input[name="limit"]').fill("35")
+        await d.get_by_role("button",name="Save limit for selected gym",exact=True).click()
+        await expect(d.locator("#equipmentLimitGymStatus")).to_contain_text("Saved for Work gym.")
+        assert not (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0].get("workoutLoadLimit")
+        row=(await page.evaluate("()=>RWDB.get('kv','gymProfiles')"))[0]
+        assert row["equipment"]==["db"] and row["loadLimits"][0]["weight"]==35
+        assert row["loadLimits"][0]["exerciseId"]=="dumbbell-curl" and row["loadLimits"][0]["unit"]=="lb"
+        await d.get_by_role("button",name="Cancel",exact=True).click()
+        await page.reload()
+        await page.get_by_role("button",name="Set equipment limit",exact=True).click()
+        await d.get_by_text("Reuse a named gym limit",exact=True).click()
+        await gym.select_option(label="Work gym")
+        await d.get_by_role("button",name="Load saved gym limit",exact=True).click()
+        await expect(d.locator('input[name="limit"]')).to_have_value("35")
+        assert not (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0].get("workoutLoadLimit")
+        await d.get_by_role("button",name="Save equipment limit",exact=True).click()
+        await expect(page.get_by_text("Equipment limit today: 35 lb.",exact=True)).to_be_visible()
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["workoutLoadLimit"]=={"weight":35,"unit":"lb"}
+        await page.get_by_role("button",name="Edit equipment limit",exact=True).click()
+        await d.get_by_text("Reuse a named gym limit",exact=True).click()
+        await gym.select_option(label="Work gym")
+        await d.get_by_role("button",name="Remove saved limit",exact=True).click()
+        assert (await page.evaluate("()=>RWDB.get('kv','gymProfiles')"))[0]["loadLimits"][0]["weight"]==35
+        await d.get_by_role("button",name="Confirm remove saved limit",exact=True).click()
+        await expect(d.locator("#equipmentLimitGymStatus")).to_contain_text("Removed the saved limit from Work gym.")
+        row= (await page.evaluate("()=>RWDB.get('kv','gymProfiles')"))[0]
+        assert row["equipment"]==["db"] and "loadLimits" not in row
+        await d.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(page.get_by_text("Equipment limit today: 35 lb.",exact=True)).to_be_visible()
         await open_presets()
         await d.get_by_label("Gym preset").select_option(label="Work gym")
         await d.get_by_role("button",name="Load saved gear").click()

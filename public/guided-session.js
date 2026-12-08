@@ -887,6 +887,7 @@ window.RWGuidedSession = (() => {
         if (session===scope && available() && !document.hidden) return say(answer,true,false,true);
         return;
       }
+      if(command.type==="get_workout_load_limit")return say(RWGuided.describeEquipmentLoadLimit(n?.e),true,false,true);
       if(command.type==="invalid_under_limit_targets")return say("Give a positive weight with its unit and tell me the number of reps.",true,false,true);
       if(command.type==="under_limit_targets"){
         const exercise=n?.e, limit=RWGuided.equipmentLoadLimit(exercise);

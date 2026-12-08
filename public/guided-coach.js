@@ -108,6 +108,8 @@
     if (/^(?:that was |it was )?(?:way )?too (heavy|light)$/.test(text)) return {type:"effort", easy:text.endsWith("light")};
     if (/^(?:be quiet|quiet|stop talking|sh+)$/.test(text)) return {type:"pause_coach"};
     if (/^(?:mute|mute coach)$/.test(text)) return {type:"mute_coach_mic"};
+    if(/^(?:what(?:'s| is) (?:today's |the |my )?(?:equipment (?:load )?limit|(?:this|the) machine's max(?:imum)?)|(?:read|check|show) (?:today's |the |my )?equipment (?:load )?limit)$/.test(text))
+      return {type:"get_workout_load_limit"};
     const remaining=remainingTarget.exec(text);
     if(remaining){
       const weight=readWorkoutNumber(remaining[1]),reps=readWorkoutNumber(remaining[3]);
@@ -333,6 +335,14 @@
     return limit&&Number.isFinite(limit.weight)&&limit.weight>0&&limit.weight<=2000&&["lb","kg"].includes(limit.unit)
       ? {weight:limit.weight,unit:limit.unit}:null;
   }
+  function describeEquipmentLoadLimit(exercise) {
+    const limit=equipmentLoadLimit(exercise);
+    if(!exercise)return "There’s no next exercise in an active workout. Open Train to check your workout.";
+    const name=String(exercise.name||"the next exercise").slice(0,100);
+    if(!limit)return `No equipment load limit is saved for ${name} in this workout.`;
+    const basis=exercise.loadBasis==="each"?" per hand":exercise.loadBasis==="total"?" total":"";
+    return `Today’s equipment limit for ${name} is ${limit.weight} ${limit.unit}${basis}. That’s the available load, not a suggested weight.`;
+  }
   function exceedsEquipmentLoadLimit(exercise,weight,unit) {
     const limit=equipmentLoadLimit(exercise);
     if(!limit||!["lb","kg"].includes(unit)||!Number.isFinite(Number(weight)))return false;
@@ -402,7 +412,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {equipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

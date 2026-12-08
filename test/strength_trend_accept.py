@@ -184,6 +184,11 @@ async def main():
         first,second=(await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"]
         assert first["done"] and (first["w"],first["r"])==("240","10")
         assert not second["done"] and (second["w"],second["r"])==("230","9")
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("What's my equipment limit?")
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("250 lb")
+        await expect(page.locator("#guidedStatus")).to_contain_text("not a suggested weight")
         await page.get_by_role("button",name="Edit equipment limit",exact=True).click()
         await page.get_by_label("Maximum load (lb)",exact=True).fill("225")
         await page.get_by_role("button",name="Save equipment limit",exact=True).click()
