@@ -5219,13 +5219,10 @@ VIEWS.settings.after = () => {
         throw new Error("This file isn’t a supported BeyondRep backup.");
       }
       const integrity=await RWBackupIntegrity.verify(backup);
-      if(Object.hasOwn(backup,"fitnessTests")){
-        await RWFitnessTests.prepareBackupMerge(undefined,backup.fitnessTests);
-      }
       const preview=await backupRestorePreview(backup);
       if(route()!=="settings")return;
       const dialog = sheet(`<h3>Restore backup</h3><p>Review what this file can add on this device. Local records with the same key stay as they are.</p>
-        <ul class="small" aria-label="Backup restore counts">${preview.map(([label,stats])=>`<li><b>${label}:</b> ${stats.added} to add · ${stats.kept} already here${stats.full?` · ${stats.full} won’t fit`:""}</li>`).join("")}</ul>
+        <ul class="small" aria-label="Backup restore counts">${preview.map(([label,stats])=>`<li><b>${esc(label)}:</b> ${esc(stats.summary ?? `${stats.added} to add · ${stats.kept} already here${stats.full?` · ${stats.full} won’t fit`:""}`)}</li>`).join("")}</ul>
         <p class="small mute">Body measurements merge by date and field; conflicting local measurements and fitness test records stay. Changes in another tab can stop the restore, so no partial import is saved.</p>
         <p class="small mute">${integrity==="checked"?"Backup checksum matches. This checks for file damage, not who created it.":"Older backup without a checksum. Restore only from a file you trust."}</p>
         <label class="switch"><input type="checkbox" id="restorePreferences"> Restore preferences and choose the backup’s active plan</label>
@@ -5267,8 +5264,31 @@ async function backupRestorePreview(backup){
   const rows=[["Plans",compare(backup.programs.map(p=>p.id),[...current[0],...Object.keys(PROGS)])],
     ["Workouts",compare(backup.sessions.map(s=>s.id),current[1])],
     ["Meal log days",compare(eligibleMeals,current[2])]];
-  // RW-03.02: a workout that was in progress when the backup was made comes back only if none is open here.
-  if(backup.active){const open=await RWDB.get("kv","active");rows.push(["Workout in progress",{added:open||current[1].includes(backup.active.id)?0:1,kept:open||current[1].includes(backup.active.id)?1:0}]);}
+  // Preview follows the same restore guards, without touching the device's records.
+  if(backup.active){
+    const open=await RWDB.get("kv","active");
+    const done=current[1].includes(backup.active.id)||backup.sessions.some(item=>item.id===backup.active.id);
+    rows.push(["Workout in progress",open ? {summary:"This device’s open workout stays in place."}
+      : done ? {summary:"Already completed; won’t reopen as an active workout."} : {added:1,kept:0}]);
+  }
+  if(backup.state?.body!==undefined){
+    const savedState=await RWDB.get("kv","state");
+    const {added,conflicts}=RWBody.mergeBackup(savedState?.body ?? S.body ?? [],backup.state.body);
+    if(backup.state.body.length){
+      const suffix=n=>n===1?"field":"fields";
+      rows.push(["Body measurements",{summary:`${added} ${suffix(added)} to add${conflicts ? ` · ${conflicts} conflicting ${suffix(conflicts)} kept from this device` : ""}`}]);
+    }
+  }
+  if(Object.hasOwn(backup,"fitnessTests")){
+    const local=await RWDB.get("kv","fitnessTests");
+    const {next,conflicts}=await RWFitnessTests.prepareBackupMerge(local,backup.fitnessTests);
+    for(const [key,label] of [["tests","Fitness test versions"],["results","Fitness test results"],["goals","Fitness test goals"]]){
+      if(!backup.fitnessTests[key]?.length)continue;
+      const added=(next[key]?.length||0)-(local?.[key]?.length||0);
+      rows.push([label,{summary:`${added} to add`}]);
+    }
+    if(conflicts)rows.push(["Fitness test conflicts",{summary:`${conflicts} ${conflicts===1?"item":"items"} won’t be imported.`}]);
+  }
   if(Object.hasOwn(backup,"gymProfiles")){
     const merged=RWNamedGyms.mergeBackup(await RWDB.get("kv","gymProfiles"),backup.gymProfiles,Object.keys(RW.EQUIP));
     rows.push(["Gym presets",merged]);

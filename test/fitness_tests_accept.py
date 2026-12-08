@@ -247,7 +247,12 @@ async def main():
         third=await browser.new_context(viewport={"width":390,"height":844})
         await third.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         z=await third.new_page();z.on("pageerror",lambda e:errors.append(str(e)));await z.goto(BASE+"/#settings")
-        await z.locator("#restore").set_input_files(fullpath);await z.locator("#restoreConfirm").click()
+        await z.locator("#restore").set_input_files(fullpath)
+        preview=z.get_by_role("list",name="Backup restore counts")
+        await expect(preview).to_contain_text("Fitness test versions: 3 to add")
+        await expect(preview).to_contain_text("Fitness test results: 2 to add")
+        await expect(preview).to_contain_text("Fitness test goals: 1 to add")
+        await z.locator("#restoreConfirm").click()
         await expect(z.locator(".toast")).to_contain_text("Backup restored")
         assert await z.evaluate("async()=>await RWDB.get('kv','fitnessTests')")==state
         # Restoring an older file without fitness data must not erase newer tests.

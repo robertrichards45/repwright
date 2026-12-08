@@ -1,6 +1,6 @@
 """Chromium acceptance: a backup made mid-workout brings the workout back on a new device, and never replaces
 a workout already open there (RW-03.02, RW-03.04). Synthetic data."""
-import asyncio, os
+import asyncio, json, os
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
@@ -44,7 +44,7 @@ async def main():
           await RWDB.put('kv','active',active);
           await RWDB.put('meals','2026-12-07',[{id:'saved-snapshot-meal',name:'Saved meal',kcal:220}]);
           const state=(await RWDB.get('kv','state'))||window.__rw.state.S;
-          await RWDB.put('kv','state',{...state,profile:{...state.profile,firstName:'Latest profile'}});
+          await RWDB.put('kv','state',{...state,body:[{date:'2026-12-06',weight:208,waist:36}],profile:{...state.profile,firstName:'Latest profile'}});
         }""")
         async with a.expect_download() as dl:
             await a.locator("[data-act=backup]").first.click()
@@ -56,6 +56,7 @@ async def main():
         b = await phone(browser, errors)
         preview = await restore(b, path)
         assert "Workout in progress: 1 to add" in preview, preview
+        assert "Body measurements: 2 fields to add" in preview, preview
         active = await b.evaluate("async () => await RWDB.get('kv','active')")
         assert active and active["exercises"][0]["name"] == "Barbell bench press", active
         assert [s["w"], s["r"], s["done"]] == ["135", "8", True] if (s := active["exercises"][0]["sets"][0]) else False
@@ -68,9 +69,25 @@ async def main():
         # A phone with its own open workout keeps it.
         c = await phone(browser, errors)
         await start(c, "Barbell curl", "barbell-curl")
+        await c.evaluate("""async()=>{
+          const state=(await RWDB.get('kv','state'))||window.__rw.state.S;
+          await RWDB.put('kv','state',{...state,body:[{date:'2026-12-06',weight:206}]});
+        }""")
         preview = await restore(c, path)
-        assert "Workout in progress: 0 to add · 1 already here" in preview, preview
+        assert "Workout in progress: This device’s open workout stays in place." in preview, preview
+        assert "Body measurements: 1 field to add · 1 conflicting field kept from this device" in preview, preview
+        assert await c.evaluate("async()=> (await RWDB.get('kv','state')).body") == [{"date":"2026-12-06","weight":206,"waist":36}]
         assert (await c.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].name")) == "Barbell curl"
+        # A version-one file can contain an older open copy and its completed
+        # record. The preview must not promise a second copy as an open workout.
+        with open(path) as exported:
+            duplicate=json.load(exported)
+        duplicate.pop("integrity",None)
+        duplicate["sessions"].append({**duplicate["active"],"end":duplicate["active"]["start"]+120000,"source":"repwright"})
+        d=await phone(browser,errors)
+        preview=await restore(d,{"name":"already-completed.json","mimeType":"application/json","buffer":json.dumps(duplicate).encode()})
+        assert "Workout in progress: Already completed; won’t reopen as an active workout." in preview,preview
+        assert await d.evaluate("async()=> !(await RWDB.get('kv','active')) && (await RWDB.keys('sessions')).length===1")
         # A separate write arriving immediately before the restore transaction may
         # leave a newer workout open OR already finish the workout kept in the backup.
         for variant in ("opened", "finished"):
