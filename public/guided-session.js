@@ -717,7 +717,7 @@ window.RWGuidedSession = (() => {
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
       }, 18000);
     }
-    async function listenForHeartRate(exercise,set,valid) {
+    async function listenForHeartRate(exercise,set,valid,roundCheckIn) {
       if ((!currentPrompt() || prompted.type !== "heartRate" || (set && prompted.set !== set)) &&
           heartRateOn() && exercise && set && !set.hr && valid()){
         await askPrompt({type:"heartRate",exercise,set,valid:()=>!set.hr&&valid(),question:heartQuestion,textOnly:true});
@@ -725,7 +725,8 @@ window.RWGuidedSession = (() => {
       const target=prompted;
       if (!currentPrompt(target) || target.type !== "heartRate" || (set && target.set !== set)) return;
       const canDictate=canListen()&&!micMuted();
-      const dialog=sheet(`<h3>Log heart rate</h3><form class="stack">
+      const roundName=roundCheckIn ? `Round ${roundCheckIn.round} · ${exercise.name}` : "";
+      const dialog=sheet(`<h3>Log heart rate</h3>${roundName ? `<p class="small mute">${esc(roundName)}</p>` : ""}<form class="stack">
         <label class="f">Average heart rate (bpm)<input name="bpm" inputmode="numeric" maxlength="3" autocomplete="off"></label>
         <p class="small" role="status"></p><div class="row"><button class="btn pri">Save heart rate</button>
         ${canDictate?'<button class="btn" id="voiceHeartRate" type="button">Answer by voice</button>':""}
@@ -740,12 +741,32 @@ window.RWGuidedSession = (() => {
         const value=String(new FormData(form).get("bpm")||"").trim();
         const notice=form.querySelector('[role="status"]'), button=form.querySelector("button");
         if(button.disabled)return;
-        if (!currentPrompt(target)) {notice.textContent="This check-in ended. Edit the round in your workout log.";return;}
-        if (!/^\d{1,3}$/.test(value) || !RWGuided.parseHeartRate(value)) {notice.textContent="Enter your recorded heart rate in BPM.";return;}
+        const bpm = /^\d{1,3}$/.test(value) && RWGuided.parseHeartRate(value);
+        if (!bpm) {notice.textContent="Enter your recorded heart rate in BPM.";return;}
+        if (!currentPrompt(target) && !roundCheckIn?.completed()) {
+          notice.textContent="This round isn’t ready for this reading or has changed. Check the workout log.";
+          return;
+        }
         button.disabled=true;
-        try { if(await logHeartRate(value,target) && dialog.isConnected)closeSheet();
-          else if(dialog.isConnected)notice.textContent="Heart rate wasn’t saved. Check the current round and retry."; }
-        finally {button.disabled=false;}
+        try {
+          if (currentPrompt(target)) {
+            if (await logHeartRate(value,target) && dialog.isConnected) closeSheet();
+            else if (dialog.isConnected) notice.textContent="Heart rate wasn’t saved. Check the round and retry.";
+            return;
+          }
+          // A typed value belongs to the round named on this sheet, not whichever
+          // prompt is active now. This never extends a microphone session.
+          const result = await savePromptAnswer({...target,valid:roundCheckIn.completed},String(bpm));
+          if (!dialog.isConnected) return;
+          if (!result.ok) {
+            notice.textContent = result.reason === "changed"
+              ? "This round changed. Check the workout log." : "Heart rate wasn’t saved. Try again.";
+            return;
+          }
+          closeSheet();
+          render();
+          toast(`Saved ${bpm} bpm for round ${roundCheckIn.round}.`);
+        } finally {button.disabled=false;}
       };
     }
     const targetKey = n => n?.e.sets[n.si]?.id;
