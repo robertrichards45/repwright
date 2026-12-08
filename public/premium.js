@@ -1124,16 +1124,35 @@ window.RWPremium = (() => {
       const {fuelDate:day}=state(), openedToday=day===ymd();
       const sizeLimit=25*1024*1024;
       const accepted=/^(?:\d{8}|\d{12,14})$/;
+      const canScanLive=typeof navigator.mediaDevices?.getUserMedia==="function";
       const dialog = sheet(`<h3>Scan a food barcode</h3><p class="small mute">Center the entire barcode in the photo, avoid glare, or type the number. Only the barcode number is sent to Open Food Facts for lookup. Check the result against the label. Your entry will be saved to ${esc(day)} only after you review it.</p>
+        ${canScanLive?`<div class="stack"><div class="row">
+          <button type="button" class="btn" id="rwBarcodeLive">Use live camera</button>
+          <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button></div>
+          <video id="rwBarcodeView" aria-label="Live barcode camera" playsinline muted hidden style="width:100%;max-height:240px;object-fit:contain;border-radius:10px"></video></div>`:""}
         <div class="row"><label class="btn">Take barcode photo<input id="rwBarcodeCamera" type="file" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label></div>
         <label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" maxlength="20"></label><div class="row"><button class="btn pri" id="rwBarcodeLookup">Look up product</button><button class="btn" data-act="manualFood">Manual entry</button><button class="btn ghost" data-act="close">Cancel</button></div><div id="rwBarcodeResult" aria-live="polite"></div>`);
       const input = $("#rwBarcodeCode", dialog);
       const panel = $("#rwBarcodeResult", dialog);
       const lookup=$("#rwBarcodeLookup",dialog);
       const currentDay=()=>dialog.isConnected&&route()==="fuel"&&state().S.settings.nutritionOn&&state().fuelDate===day&&(!openedToday||ymd()===day);
-      let version=0, request=null, reading=false;
+      let version=0, request=null, reading=false,camera=null;
+      const startCamera=$("#rwBarcodeLive",dialog),stopCameraButton=$("#rwBarcodeStop",dialog),view=$("#rwBarcodeView",dialog);
+      const stopTracks=stream=>{for(const track of stream?.getTracks?.()||[]){try{track.stop();}catch{}}};
+      const stopCamera=()=>{
+        const running=camera;camera=null;
+        if(running){
+          clearTimeout(running.timeout);clearTimeout(running.tick);
+          stopTracks(running.stream);
+          if(running.canvas)running.canvas.width=running.canvas.height=1;
+        }
+        if(view){view.pause();view.srcObject=null;view.hidden=true;}
+        if(startCamera)startCamera.disabled=false;
+        if(stopCameraButton)stopCameraButton.hidden=true;
+      };
       const invalidate=()=>{
         version++;
+        if(camera)stopCamera();
         request?.abort();request=null;
         reading=false;
         lookup.disabled=false;
@@ -1143,6 +1162,89 @@ window.RWPremium = (() => {
       input.oninput=invalidate;
       $("[data-act=close]",dialog).addEventListener("click",invalidate);
       const refresh=()=>{if(currentDay()) return true; if(dialog.isConnected)panel.textContent="The journal day changed. Reopen Scan barcode to continue.";return false;};
+      if(canScanLive){
+        function finishCamera(message,code){
+          stopCamera();reading=false;lookup.disabled=false;
+          if(code)input.value=code;
+          if(currentDay()&&message)panel.textContent=message;
+          if(code&&currentDay())lookup.focus();
+        }
+        const pauseHidden=()=>{
+          if(camera&&(!currentDay()||document.hidden))finishCamera("Camera off. Start it again when ready.");
+        };
+        const closeOnPageHide=()=>{if(camera)finishCamera();};
+        const observer=new MutationObserver(()=>{
+          if(dialog.isConnected)return;
+          invalidate();observer.disconnect();
+          document.removeEventListener("visibilitychange",pauseHidden);
+          window.removeEventListener("hashchange",pauseHidden);
+          window.removeEventListener("pagehide",closeOnPageHide);
+        });
+        observer.observe(document.body,{childList:true});
+        document.addEventListener("visibilitychange",pauseHidden);
+        window.addEventListener("hashchange",pauseHidden);
+        window.addEventListener("pagehide",closeOnPageHide);
+        stopCameraButton.onclick=()=>{if(camera)finishCamera("Camera off. Use a photo or enter the barcode.");};
+        startCamera.onclick=async()=>{
+          if(!refresh()||document.hidden||camera)return;
+          const stamp=invalidate(),running=camera={stamp};
+          const current=()=>camera===running&&version===stamp&&currentDay()&&!document.hidden;
+          startCamera.disabled=true;stopCameraButton.hidden=false;reading=true;lookup.disabled=true;
+          panel.textContent="Opening the camera…";
+          running.timeout=setTimeout(()=>{
+            if(camera===running)finishCamera("Camera timed out. Try again, take a photo, or type the number.");
+          },25000);
+          try{
+            const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"}}});
+            if(!current()){stopTracks(stream);if(camera===running)finishCamera();return;}
+            running.stream=stream;
+            for(const track of stream.getVideoTracks?.()||[]){
+              track.addEventListener?.("ended",()=>{
+                if(camera===running)finishCamera("Camera stopped. Use a photo or enter the barcode.");
+              },{once:true});
+            }
+            const ZX=await loadBarcodeReader();
+            if(!current()){if(camera===running)finishCamera();return;}
+            const reader=new ZX.BrowserMultiFormatReader(),canvas=running.canvas=document.createElement("canvas");
+            const context=canvas.getContext("2d",{willReadFrequently:true});
+            if(!context)throw Error("Camera preview not available");
+            view.srcObject=stream;view.hidden=false;
+            await view.play();
+            if(!current()){if(camera===running)finishCamera();return;}
+            panel.textContent="Scanning on this device. Center the whole barcode and hold still.";
+            const scan=()=>{
+              if(!current()){
+                if(camera===running)finishCamera();
+                return;
+              }
+              let code=null;
+              const w=view.videoWidth,h=view.videoHeight;
+              if(view.readyState>=2&&w>0&&h>0){
+                const scale=Math.min(1,1000/Math.max(w,h));
+                canvas.width=Math.max(1,Math.round(w*scale));
+                canvas.height=Math.max(1,Math.round(h*scale));
+                try{
+                  context.drawImage(view,0,0,canvas.width,canvas.height);
+                  const candidate=reader.decodeFromCanvas(canvas).getText();
+                  if(accepted.test(candidate||""))code=candidate;
+                }catch{ /* No usable barcode in this frame. */ }
+              }
+              if(code&&code===running.previous){
+                finishCamera("Barcode found. Tap Look up product.",code);
+                return;
+              }
+              running.previous=code;
+              running.tick=setTimeout(scan,220);
+            };
+            scan();
+          }catch(error){
+            if(camera!==running)return;
+            finishCamera(error?.name==="NotAllowedError"
+              ?"Camera access was not granted. Use a photo or type the number."
+              :"Live camera is unavailable. Use a photo or type the number.");
+          }
+        };
+      }
       for (const key of ["#rwBarcodeCamera", "#rwBarcodeFile"]) $(key, dialog).onchange = async e => {
         const file = e.target.files?.[0];e.target.value="";
         if(!file||!refresh())return;

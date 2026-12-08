@@ -275,6 +275,73 @@ async def main():
         await expect(macros).to_contain_text("Fat not recorded")
         await expect(macros.get_by_role("img",name=re.compile("^Protein"))).to_have_count(0)
         await expect(macros.get_by_role("img",name=re.compile("^Calories"))).to_be_visible()
+        # Live scanning uses an explicit, local camera path. A synthetic
+        # stream proves teardown and requires a separate product lookup tap.
+        camera_ctx=await b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+        camera_calls=[]
+        async def camera_routes(r):
+            if not r.request.url.startswith(BASE+"/"):return await r.abort()
+            if "/api/barcode/" in r.request.url:
+                camera_calls.append(r.request.url)
+                return await r.fulfill(json={"name":"Camera fixture product","serving":"30 g","nutrition":{"cal":60}})
+            return await r.continue_()
+        await camera_ctx.route("**/*",camera_routes)
+        await camera_ctx.add_init_script("""(()=>{
+          window.scanFixture={mode:"ready",stops:0,asks:[],decodes:0};
+          const stream=()=>({getTracks:()=>[{stop(){scanFixture.stops++;}}]});
+          Object.defineProperty(navigator,"mediaDevices",{configurable:true,value:{getUserMedia:async constraints=>{
+            scanFixture.asks.push(constraints);
+            if(scanFixture.mode==="denied")throw new DOMException("fixture denied","NotAllowedError");
+            if(scanFixture.mode==="wait")return await new Promise(resolve=>{scanFixture.provide=()=>resolve(stream());});
+            return stream();
+          }}});
+          for(const [key,value] of [["videoWidth",480],["videoHeight",640],["readyState",4]])
+            Object.defineProperty(HTMLVideoElement.prototype,key,{configurable:true,get(){return value;}});
+          Object.defineProperty(HTMLMediaElement.prototype,"srcObject",{configurable:true,get(){return this.fixtureStream||null;},set(v){this.fixtureStream=v;}});
+          HTMLMediaElement.prototype.play=function(){return Promise.resolve();};
+          HTMLMediaElement.prototype.pause=function(){};
+          const draw=CanvasRenderingContext2D.prototype.drawImage;
+          CanvasRenderingContext2D.prototype.drawImage=function(...args){
+            if(args[0] instanceof HTMLVideoElement)return;
+            return draw.apply(this,args);
+          };
+          window.ZXingBrowser={BrowserMultiFormatReader:class{decodeFromCanvas(){
+            scanFixture.decodes++;
+            return {getText:()=>"9876543210128"};
+          }}};
+        })()""")
+        cp=await camera_ctx.new_page()
+        cp.on("pageerror",lambda e:errors.append(str(e)))
+        await cp.goto(BASE+"/#fuel")
+        await cp.get_by_role("button",name="Scan barcode",exact=True).click()
+        scanner=cp.get_by_role("dialog",name="Scan a food barcode")
+        await expect(scanner.get_by_role("button",name="Use live camera",exact=True)).to_be_visible()
+        assert not await cp.evaluate("()=>scanFixture.asks.length")
+        await scanner.get_by_role("button",name="Use live camera",exact=True).click()
+        await expect(scanner.locator("#rwBarcodeCode")).to_have_value("9876543210128")
+        await expect(scanner.get_by_text("Barcode found. Tap Look up product.",exact=True)).to_be_visible()
+        assert not camera_calls
+        first=await cp.evaluate("()=>({stops:scanFixture.stops,asks:scanFixture.asks,decodes:scanFixture.decodes,stream:document.getElementById('rwBarcodeView').srcObject})")
+        assert first["stops"]==1 and first["decodes"]>=2 and first["stream"] is None
+        assert first["asks"]==[{"audio":False,"video":{"facingMode":{"ideal":"environment"}}}]
+        await scanner.get_by_role("button",name="Look up product",exact=True).click()
+        await expect(scanner.get_by_text("Camera fixture product",exact=True)).to_be_visible()
+        assert len(camera_calls)==1
+        await cp.evaluate("()=>{scanFixture.mode='wait'}")
+        await scanner.get_by_role("button",name="Use live camera",exact=True).click()
+        await expect(scanner.get_by_role("button",name="Stop camera",exact=True)).to_be_visible()
+        await cp.wait_for_function("()=>typeof scanFixture.provide==='function'")
+        await scanner.get_by_role("button",name="Cancel",exact=True).click()
+        await cp.evaluate("()=>scanFixture.provide()")
+        await cp.wait_for_function("()=>scanFixture.stops===2")
+        assert len(camera_calls)==1
+        await cp.evaluate("()=>{scanFixture.mode='denied'}")
+        await cp.get_by_role("button",name="Scan barcode",exact=True).click()
+        await scanner.get_by_role("button",name="Use live camera",exact=True).click()
+        await expect(scanner.get_by_text("Camera access was not granted.",exact=False)).to_be_visible()
+        await expect(scanner.locator("#rwBarcodeCode")).to_be_enabled()
+        await expect(scanner.get_by_role("button",name="Use live camera",exact=True)).to_be_enabled()
+        await camera_ctx.close()
         assert not errors,errors
         await b.close()
     print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty and stale-day protection")
