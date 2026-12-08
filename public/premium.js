@@ -1180,20 +1180,26 @@ window.RWPremium = (() => {
           const product = await response.json();
           if(!isCurrent())return;
           if (!response.ok) throw new Error(product.error || "Lookup failed.");
-          const serving = product.serving.match(/(\d+(?:[.,]\d+)?)\s*g\b/i)?.[1];
-          const base = Number(serving?.replace(",", ".")) || 100;
-          panel.innerHTML = `<div class="card stack"><h3>${esc(product.name)}</h3><p class="small mute">Source: <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>${product.serving ? " · Label serving: " + esc(product.serving) : ""}. Label data can be incomplete.</p>
+          const servingText=typeof product.serving==="string"?product.serving:"";
+          const serving=servingText.match(/(\d+(?:[.,]\d+)?)\s*g\b/i)?.[1];
+          const labelGrams=Number(serving?.replace(",", "."));
+          const base=finite(labelGrams,1,5000)?String(labelGrams):"";
+          panel.innerHTML = `<div class="card stack"><h3>${esc(product.name)}</h3><p class="small mute">Source: <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>${servingText ? " · Label serving: " + esc(servingText) : ""}. Label data can be incomplete.</p>
+            ${base?"":'<p class="small mute">The label doesn’t give a serving weight in grams. Enter the amount you ate to calculate nutrients.</p>'}
             <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" min="1" max="5000" value="${base}"></label>
             <div class="grid2">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" min="0" step="any" ${product.nutrition[k] == null ? "placeholder='Not listed'" : ""}></label>`).join("")}</div>
             <button class="btn pri" id="rwBarcodeLog">Log reviewed serving</button></div>`;
-          const grams = $("#rwBarcodeGrams", panel);
-          const setValues = () => {
-            for (const k of nutritionFields) $("#rwBarcode_" + k, panel).value = product.nutrition[k] == null ? "" : round(product.nutrition[k] * Number(grams.value) / 100);
+          const grams=$("#rwBarcodeGrams",panel),log=$("#rwBarcodeLog",panel);
+          let logging=false;
+          const setValues=()=>{
+            const amount=Number(grams.value),ready=finite(amount,1,5000);
+            log.disabled=!ready||logging;
+            for(const k of nutritionFields)$("#rwBarcode_"+k,panel).value=!ready||product.nutrition[k]==null?"":round(product.nutrition[k]*amount/100);
           };
-          setValues(); grams.onchange = setValues;
-          const log=$("#rwBarcodeLog", panel);
+          setValues();
+          grams.addEventListener("input",setValues);
           log.onclick = async () => {
-            if(log.disabled||!refresh()||!isCurrent())return;
+            if(logging||log.disabled||!refresh()||!isCurrent())return;
             const quantity = Number(grams.value);
             if (!finite(quantity, 1, 5000)) return toast("Enter the amount you ate in grams.");
             const values = {};
@@ -1203,15 +1209,18 @@ window.RWPremium = (() => {
               if (value === "" || !finite(Number(value), 0, k === "cal" ? 20000 : 2500)) return toast("Check the nutrition values before saving.");
               values[k] = Number(value);
             }
-            log.disabled=true;
+            logging=grams.disabled=log.disabled=true;
             try{
               const item={id:uid(),name:`${product.name} (${quantity} g)`,...values,src:"Open Food Facts (reviewed)"};
               const items=await RWDB.appendFoodEntry(day,item);
               state().FOOD[day]=items;
-              if(dialog.isConnected)closeSheet();
+              if(isCurrent())closeSheet();
               render();toast("Barcode serving logged.");
             }catch{
-              if(isCurrent()){log.disabled=false;toast("Couldn’t save this food. Your serving is still here to review.");}
+              if(isCurrent())toast("Couldn’t save this food. Your serving is still here to review.");
+            }finally{
+              logging=false;
+              if(isCurrent()){grams.disabled=false;log.disabled=!finite(Number(grams.value),1,5000);}
             }
           };
         } catch (err) {
