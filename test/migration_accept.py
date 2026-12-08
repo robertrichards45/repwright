@@ -277,6 +277,28 @@ async def main():
         await p2.locator("#strongCsv").set_input_files(strong_file(unlabelled+unweighted))
         await expect(p2.get_by_role("button",name="Import 1 workout",exact=True)).to_be_enabled()
         await expect(p2.get_by_label("Weight unit for this CSV")).to_have_count(0)
+        # Multiple sets under a source alias belong together, but coming back
+        # to the same movement after another exercise is a separate block.
+        ordered="".join(
+            f"2026-12-05 17:30:00,Order check,30m,{exercise},{order},{weight},{reps},0,0,,,\n"
+            for exercise,order,weight,reps in [
+                ("bench","W",25,10),("bench","1",60,8),("bench","2",65,6),
+                ("Dumbbell curl","1",15,12),("bench","1",45,15),
+            ]
+        )
+        await p2.locator("#strongCsv").set_input_files(strong_file(strong_header+ordered))
+        await p2.get_by_role("button",name="Import 1 workout",exact=True).click()
+        await expect(p2.locator(".toast")).to_contain_text("Imported 1 workout")
+        saved_order=next(s for s in (await snapshot(p2))["sessions"].values() if s["name"]=="Order check")
+        assert [(e["name"],[z["w"] for z in e["sets"]]) for e in saved_order["exercises"]]==[
+            ("Barbell bench press",[25,60,65]),("Dumbbell curl",[15]),("Barbell bench press",[45]),
+        ], saved_order["exercises"]
+        assert [z["t"] for z in saved_order["exercises"][0]["sets"]]==["w","n","n"]
+        assert saved_order["setCount"]==4
+        await p2.reload()
+        await p2.locator("#strongCsv").set_input_files(strong_file(strong_header+ordered))
+        await expect(p2.get_by_role("button",name="Import 0 workouts",exact=True)).to_be_disabled()
+        assert (await snapshot(p2))["sessions"][saved_order["id"]]==saved_order
         await strong_tab.close()
         assert not errors, errors
         await browser.close()

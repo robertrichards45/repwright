@@ -5747,8 +5747,16 @@ function parseStrongCsv(text) {
     if(duration&&!w.end)w.end=w.start+duration*1000;
     const note=String(r[cNote]||"").trim().slice(0,4000);
     if(note&&!w.workoutNote)w.workoutNote=note;
-    const nm = r[cE]; const x = byName(nm) || byName((RW.ALIASES[nm.toLowerCase()] || "")); const id = x ? x.id : "strong-" + slug(nm);
-    let e = w.exercises.find(z => z.name === nm); if (!e) { e = {uid:uid(), exId:id, name:x ? x.n : nm, origName:nm, matched:!!x, kind:x ? kindOf(x) : (+r[cS] || +r[cDi] ? "cardio" : "strength"), sets:[]}; w.exercises.push(e); }
+    const nm = r[cE].trim();
+    // Compare the original CSV label, not the canonical display name. Only
+    // the current block can receive another set; a later return stays in order.
+    let e = w.exercises.at(-1);
+    if (e?.origName !== nm) {
+      const x = byName(nm) || byName(RW.ALIASES[nm.toLowerCase()] || "");
+      e = {uid:uid(), exId:x ? x.id : "strong-" + slug(nm), name:x ? x.n : nm, origName:nm, matched:!!x,
+        kind:x ? kindOf(x) : (+r[cS] || +r[cDi] ? "cardio" : "strength"), sets:[]};
+      w.exercises.push(e);
+    }
     e.sets.push({id:uid(), t:/^w/i.test(r[cO] || "") ? "w" : /^d/i.test(r[cO] || "") ? "d" : "n", w:+r[cW] ? +r[cW] : "", u:unit, r:+r[cR] ? +r[cR] : (+r[cS] ? +r[cS] + "s" : ""), rpe:cRpe >= 0 ? r[cRpe] || "" : "", min:+r[cS] && !+r[cR] ? Math.round(+r[cS] / 6) / 10 : "", dist:+r[cDi] || "", done:true});
   }
   const list = [...map.values()]; if(!list.length)throw Error("No valid dated workouts were found in this Strong export.");
