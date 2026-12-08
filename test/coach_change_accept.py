@@ -1,0 +1,248 @@
+"""Coach changes workouts, history and plans conversationally: understand → propose → confirm → save → verify → undo.
+Synthetic records, mocked AI, simulated voice (the same entry point live and guided voice use), paid providers blocked.
+Numbers in comments refer to the private directive's acceptance list."""
+import asyncio, json, os, sys
+from playwright.async_api import async_playwright
+
+BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
+SEED = """async () => {
+  const day = 864e5, now = new Date(), dow = now.getDay();
+  const it = (exId, ex, kind, sets, reps, load = '', rest = 120) => ({exId, ex, kind, sets, reps, rest, load});
+  const days = [0,1,2,3,4].map(k => (dow + k) % 7);
+  await RWDB.put('programs', 'cp', {id:'cp', name:'Strength 5-day', weeksTotal:8, blocks:[{name:'Build', weeks:[1,2,3,4,5,6,7,8], days:[
+    {dow:days[0], name:'Lower A', items:[it('back-squat','Back squat','main',3,'5','275 lb',180), it('leg-press-standard-stance','Leg press — standard stance','acc',3,'6','350 lb'), it('lying-leg-curl','Lying leg curl','acc',4,'10','',60)]},
+    {dow:days[3], name:'Upper A', items:[it('barbell-bench-press','Barbell bench press','main',3,'6','',180), it('barbell-bent-over-row','Barbell bent-over row','acc',4,'8'), it('dumbbell-lateral-raise','Dumbbell lateral raise','acc',4,'12','',60)]},
+    {dow:days[2], name:'Conditioning', items:[it('treadmill-run','Treadmill run','cardio',1,'30 min','',0)]},
+    {dow:days[1], name:'Lower B', items:[it('back-squat','Back squat','main',4,'3','',180)]},
+    {dow:days[4], name:'Upper B', items:[it('standing-overhead-press-barbell','Overhead press','main',4,'5','',180)]}]}]});
+  const at = (daysAgo, h = 18) => { const d = new Date(); d.setDate(d.getDate() - daysAgo); d.setHours(h, 0, 0, 0); return d.getTime(); };
+  const bench = (id, daysAgo, w, note) => ({id, source:'repwright', name:'Upper A', start:at(daysAgo), end:at(daysAgo) + 3600e3, volumeLb:w * 24, programId:'cp', prs:[],
+    exercises:[{uid:'b' + id, exId:'barbell-bench-press', name:'Barbell bench press', kind:'strength', target:{sets:3, reps:'6-8'},
+      feedback:note ? {note} : undefined, sets:[1,2,3].map(k => ({id:id + k, t:'n', w:String(w), u:'lb', r:'8', rpe:'7', done:true}))},
+      {uid:'c' + id, exId:'treadmill-run', name:'Treadmill run', kind:'cardio', target:{sets:1, reps:'20 min'}, sets:[{id:id + 'c', t:'n', min:'20', dist:'2.8 mi', done:true}]}]});
+  await RWDB.put('sessions', 'y', bench('y', 1, 205, 'That was easy'));
+  await RWDB.put('sessions', 'o', bench('o', 4, 200, 'I could have done three more reps'));
+  await RWDB.put('sessions', 'u', bench('u', 9, 195, null));
+  await RWDB.put('sessions', 'e', bench('e', 6, 200, 'Felt light, had more in the tank'));
+  const st = (await RWDB.get('kv', 'state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
+  const monday = new Date(); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  Object.assign(st, {imported:true, activeProgramId:'cp', startDate:new Date(monday - monday.getTimezoneOffset() * 60000).toISOString().slice(0, 10), welcomeDismissed:true});
+  st.settings.aiConsent = true; st.settings.aiConsentProvider = 'openai';
+  st.profile = {...(st.profile || {}), goals:['strength'], equipment:['bb','rk','bn','db','lp','mc','cb','tm']};
+  await RWDB.put('kv', 'state', st);
+  await RWDB.put('kv', 'gymProfiles', [{id:'home', label:'Home', equipment:['db','bn','lp']}, {id:'big', label:'Big Gym', equipment:['bb','rk','bn','db','lp','mc','cb']}]);
+}"""
+ACTIVE = """async () => {
+  const s = n => Array.from({length:n}, (_, i) => ({id:'a' + i + Math.random().toString(36).slice(2,6), t:'n', w:'', u:'lb', r:'', rpe:'', min:'', dist:'', done:false}));
+  const bench = {uid:'xb', exId:'barbell-bench-press', name:'Barbell bench press', kind:'strength', role:'main', target:{sets:4, reps:'6', rest:180}, sets:s(4)};
+  bench.sets[0] = {...bench.sets[0], w:'185', r:'6', done:true, at:Date.now() - 600e3};
+  const row = {uid:'xr', exId:'barbell-bent-over-row', name:'Barbell bent-over row', kind:'strength', role:'', target:{sets:4, reps:'8', rest:120}, sets:s(4)};
+  const raise = {uid:'xl', exId:'dumbbell-lateral-raise', name:'Dumbbell lateral raise', kind:'strength', role:'', target:{sets:4, reps:'12', rest:60}, sets:s(4)};
+  const press = {uid:'xp', exId:'leg-press-standard-stance', name:'Leg press — standard stance', kind:'strength', role:'', target:{sets:3, reps:'6', rest:120},
+    sets:s(3).map(z => ({...z, w:'350', r:'6'}))};
+  await RWDB.put('kv', 'active', {id:'act', name:'Upper A', programId:'cp', start:Date.now() - 900e3, swaps:[], exercises:[bench, row, raise, press]});
+}"""
+
+class Fail(Exception): pass
+def check(cond, label):
+    if not cond: raise Fail(label)
+    print("  ok", label)
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True)
+        ai, cloud = [], {"reply":"Fixture advice."}
+        async def route(r):
+            url = r.request.url
+            if not url.startswith(BASE + "/"): return await r.abort()          # paid providers and the internet are blocked
+            if url.endswith("/api/health"): return await r.fulfill(json={"ok":True, "ai":True, "provider":"openai", "passcode":False})
+            if "/api/ai" in url or "/api/voice" in url or "/api/live-coach" in url or "/api/guided-voice" in url:
+                ai.append({"url":url, "body":r.request.post_data_json})
+                return await r.fulfill(json={"text":cloud["reply"]})
+            await r.continue_()
+        await ctx.route("**/*", route)
+        page = await ctx.new_page(); page.set_default_timeout(8000)
+        errors = []; page.on("pageerror", lambda e: errors.append(str(e)[:200]))
+        await page.goto(BASE); await page.wait_for_timeout(400)
+        await page.evaluate(SEED)
+        await page.goto(BASE + "/#coach"); await page.reload(); await page.wait_for_timeout(800)
+
+        async def say(text):
+            await page.locator("#coachIn").fill(text)
+            await page.locator("#coachForm button.pri").click()
+            await page.wait_for_timeout(600)
+            return await page.evaluate("()=>{const m=[...document.querySelectorAll('#chat .msg.a')].at(-1);return m?m.innerText.replace(/\\s+/g,' '):''}")
+        async def tap(act):
+            await page.locator(f"[data-act={act}]").last.click(); await page.wait_for_timeout(700)
+            return await page.evaluate("()=>{const m=[...document.querySelectorAll('#chat .msg.a')].at(-1);return m?m.innerText.replace(/\\s+/g,' '):''}")
+        db = lambda expr: page.evaluate(f"async()=>{{{expr}}}")
+        prog = lambda: db("return (await RWDB.get('programs','cp'))")
+
+        print("Understanding (1–3)")
+        r = await say("Can you make changes to my exercise plan?")
+        check("Yes, I can change it" in r and "Replace barbell squats" in r, "1 understands 'Can you make changes to my exercise plan?'")
+        r = await say("Can u make changes to my exercise plan?")
+        check("Yes, I can change it" in r, "2 understands 'Can u make changes…'")
+        r = await say("Can you edit my workout?")
+        check("one you already did, today’s, an upcoming one, or your whole program" in r and await page.locator("[data-act=coachChoice]").count() == 4, "3 asks which workout when the scope is unclear")
+        r = await say("A past workout")
+        check("Tell me what to fix" in r, "3 scope answer continues the conversation")
+        check(not ai, "no AI request for any of that")
+
+        print("Past workouts (4–6, 17, 20, 22, 24)")
+        untouched = await db("return JSON.stringify(await RWDB.get('sessions','u'))")
+        r = await say("Coach, yesterday on my second bench press set, I did 225 pounds for eight reps, not 205.")
+        check("I found yesterday’s Barbell bench press. You recorded 8 reps at 205 pounds for set 2. I’ll correct that to 8 reps at 225 pounds. Is that right?" in r, "4 restates the record and the correction before saving")
+        check(await db("return (await RWDB.get('sessions','y')).exercises[0].sets[1].w") == "205", "4 nothing saved before confirmation")
+        r = await say("yes")
+        y = await db("return await RWDB.get('sessions','y')")
+        check(y["exercises"][0]["sets"][1]["w"] == "225" and y["volumeLb"] == 205*8*2 + 225*8, "4 correction saved and volume recalculated")
+        check("Corrected and saved" in r and "your plan didn’t change" in r, "4 confirms exactly what changed")
+        check((await prog())["blocks"][0]["days"][1]["items"][0].get("load", "") == "", "4 history correction doesn't change future prescriptions")
+        r = await say("yesterday my treadmill run was 3.1 miles not 2.8")
+        check("Distance" in r and "3.1 mi" in r, "5 proposes a cardio correction")
+        await tap("coachChangeConfirm")
+        check(await db("return (await RWDB.get('sessions','y')).exercises[1].sets[0].dist") == "3.1 mi", "5 cardio distance corrected")
+        r = await say("add a note to yesterday's bench press: my grip gave out before my chest")
+        await say("yes")
+        check(await db("return (await RWDB.get('sessions','y')).exercises[0].feedback.note") == "my grip gave out before my chest", "6 feedback saved on the right exercise")
+        check(await db("return JSON.stringify(await RWDB.get('sessions','u'))") == untouched, "17 unrelated history untouched")
+        r = await say("yesterday on my second bench press set i did 2500 lb for 8 reps")
+        check("up to 2000" in r and await page.locator("[data-act=coachChangeConfirm]").count() == 0, "20 unrealistic values rejected without a proposal")
+        await page.goto(BASE + "/#session/y"); await page.wait_for_timeout(600)
+        check("225" in await page.locator("main").inner_text(), "24 History screen shows the corrected set")
+        await page.reload(); await page.wait_for_timeout(600)
+        check(await db("return (await RWDB.get('sessions','y')).exercises[0].sets[1].w") == "225", "22 survives closing and reopening")
+        await page.goto(BASE + "/#coach"); await page.wait_for_timeout(500)
+
+        print("Future plan (3, 12–15, 19, 21, 24)")
+        r = await say("replace barbell squats with leg press")
+        check("today’s workout only, tomorrow, one week, or all future workouts" in r, "3 asks today, tomorrow, a week or all future")
+        before = json.dumps(await prog())
+        r = await say("Tomorrow")
+        check(await page.locator("[data-act=coachChangeConfirm]").count() >= 1 and "Tomorrow only" in r, "12 proposal scoped to tomorrow")
+        await tap("coachChangeCancel")
+        check(json.dumps(await prog()) == before, "19 cancel changes nothing")
+        r = await say("replace barbell squats with hack squat for good")
+        r = await tap("coachChangeConfirm")
+        p1 = await prog()
+        squats = [i for b in p1["blocks"] for d in b["days"] for i in d["items"] if i["exId"] == "back-squat"]
+        hacks = [i for b in p1["blocks"] for d in b["days"] for i in d["items"] if i["exId"] == "hack-squat-machine"]
+        future_weeks = [b["weeks"] for b in p1["blocks"] if any(i["exId"] == "hack-squat-machine" for d in b["days"] for i in d["items"])]
+        check(hacks and all(i["load"] == "" for i in hacks) and min(w[0] for w in future_weeks) >= 1, "14 permanently replaced in future weeks, old load not copied")
+        check(p1["revisions"][0]["label"].startswith("Coach:"), "14 previous version kept in Edit history")
+        await page.goto(BASE + "/#plan"); await page.wait_for_timeout(500)
+        check("Hack squat" in await page.locator("main").inner_text(), "24 Plan screen shows the change")
+        await page.goto(BASE + "/#coach"); await page.wait_for_timeout(500)
+        r = await tap("coachChangeUndo")
+        check(json.dumps((await prog())["blocks"]) == json.dumps(json.loads(before)["blocks"]), "19 undo restores the previous plan")
+        r = await say("replace barbell squats with hack squat next week")
+        await tap("coachChangeConfirm")
+        p2 = await prog()
+        one = [b for b in p2["blocks"] if len(b["weeks"]) == 1 and any(i["exId"] == "hack-squat-machine" for d in b["days"] for i in d["items"])]
+        others = [b for b in p2["blocks"] if b not in one]
+        check(len(one) == 1 and not any(i["exId"] == "hack-squat-machine" for b in others for d in b["days"] for i in d["items"]), "13 only one training week changed")
+        await tap("coachChangeUndo")
+        r = await say("replace barbell squats with hack squat tomorrow")
+        await tap("coachChangeConfirm")
+        p3 = await prog()
+        changed_days = [(b["weeks"], d["name"]) for b in p3["blocks"] for d in b["days"] if any(i["exId"] == "hack-squat-machine" for i in d["items"])]
+        check(len(changed_days) == 1 and len(changed_days[0][0]) == 1, "12 tomorrow only: one day of one week")
+        await tap("coachChangeUndo")
+        r = await say("Change my five-day workout program to four days")
+        await tap("coachChangeConfirm")
+        p4 = await prog()
+        build = [b for b in p4["blocks"] if 2 in b["weeks"] or 3 in b["weeks"]][0]
+        mains = [i["exId"] for d in build["days"] for i in d["items"] if i["kind"] in ("main", "cardio")]
+        check(len(build["days"]) == 4 and all(x in mains for x in ["back-squat", "barbell-bench-press", "standing-overhead-press-barbell", "treadmill-run"]), "15 five days become four and no main lift is lost")
+        await tap("coachChangeUndo")
+        # Failed save: the write is refused; Coach must not claim success.
+        await page.evaluate("()=>{window.__realPut=RWDB.compareAndPutProgram;RWDB.compareAndPutProgram=async()=>false;}")
+        before = json.dumps(await prog())
+        await say("replace barbell squats with hack squat for good")
+        r = await tap("coachChangeConfirm")
+        check("Nothing was saved" in r and json.dumps(await prog()) == before, "21 a failed save is reported, never confirmed")
+        await page.evaluate("()=>{RWDB.compareAndPutProgram=async()=>{throw new Error('disk full')};}")
+        await say("replace barbell squats with hack squat for good")
+        r = await tap("coachChangeConfirm")
+        check("Nothing was saved" in r and "Saved" not in r.split("Nothing was saved")[1], "21 a storage error is reported, never confirmed")
+        await page.evaluate("()=>{RWDB.compareAndPutProgram=window.__realPut;}")
+
+        print("Recorded feedback (16)")
+        r = await say("I think my current program is too easy")
+        check("Barbell bench press" in r and "235 lb" in r and "felt easy" in r, "16 uses two recorded 'easy' sessions to propose a heavier bench")
+        await tap("coachChangeCancel")
+
+        print("Workout in progress (7–11, 18, 23, 26)")
+        await page.evaluate(ACTIVE); await page.reload(); await page.wait_for_timeout(800)
+        calls_before = len(ai)
+        r = await say("Coach, someone is using the bench press. Give me something else that works the same muscles.")
+        check("work the same muscles as Barbell bench press" in r and await page.locator("[data-act=coachChoice]").count() >= 1, "7 offers alternatives for the busy bench")
+        await page.locator("[data-act=coachChoice]").first.click(); await page.wait_for_timeout(700)
+        r = await tap("coachChangeConfirm")
+        act = await db("return await RWDB.get('kv','active')")
+        bench = [e for e in act["exercises"] if e["exId"] == "barbell-bench-press"][0]
+        check(len(bench["sets"]) == 1 and bench["sets"][0]["done"] and bench["sets"][0]["w"] == "185", "7 completed bench set stays logged under bench press")
+        sub = act["exercises"][1]
+        check(sub["exId"] != "barbell-bench-press" and len(sub["sets"]) == 3 and sub.get("planned") == "barbell-bench-press", "7 remaining 3 sets moved to the substitute")
+        nxt = await page.evaluate("()=>window.__rw.nextOpen()")
+        check(nxt and nxt["exId"] == sub["exId"], "23 guided Coach's next set is the substitute")
+        r = await say("change my remaining row sets to 155 lb for 10")
+        await say("yes")
+        act = await db("return await RWDB.get('kv','active')")
+        row = [e for e in act["exercises"] if e["exId"] == "barbell-bent-over-row"][0]
+        check(all(z["w"] == "155" and z["r"] == "10" for z in row["sets"] if not z["done"]), "8 remaining sets changed")
+        check(bench["sets"][0]["w"] == "185", "8 completed sets unchanged")
+        # 13/18: hands-free, through the same entry point live and guided voice use.
+        v = await page.evaluate("()=>window.__rw.coachVoiceChange('Hey Coach, this workout is taking too long. I\\'ve only got another 20 minutes.')")
+        check(v and "remaining" in v["text"] and "Would you like me to adjust today’s session?" in v["text"] and v["pending"], "9 voice: proposes fitting today into 20 minutes")
+        v = await page.evaluate("()=>window.__rw.coachVoiceChange('Yeah, do it.', {confirm:true})")
+        check(v and v["saved"] and "updated today’s workout" in v["text"], "18 voice confirmation applies it")
+        act = await db("return await RWDB.get('kv','active')")
+        check(any(e.get("skipped") == "time" or len(e["sets"]) < 4 for e in act["exercises"][1:]), "9 accessory work reduced")
+        check(act["exercises"][0]["sets"][0]["done"], "9 completed work preserved")
+        v = await page.evaluate("()=>window.__rw.coachVoiceChange('maybe later', {confirm:true})")
+        check(v["text"].startswith("There’s no change waiting"), "20 a tool call can't confirm without a real proposal")
+        # 10/11: equipment limit, remembered for this gym only.
+        r = await say("Coach, my home leg press only goes up to 250 pounds. Adjust my workout.")
+        check("250 lb is your machine’s limit, not your strength limit" in r and "Single-leg leg press" in r, "10 treats 250 lb as an equipment limit and keeps a heavy option")
+        check("not the same heavy strength stimulus" in r, "10 honest that 15 reps at 250 isn't identical to 6 at 350")
+        await tap("coachChangeConfirm")
+        act = await db("return await RWDB.get('kv','active')")
+        legs = [e for e in act["exercises"] if e.get("planned") == "leg-press-standard-stance" or e["exId"] == "leg-press-standard-stance"]
+        check(legs and all(float(z["w"] or 0) <= 250 for e in legs for z in e["sets"] if not z["done"]), "10 nothing prescribed above the 250 lb machine")
+        gyms = await db("return await RWDB.get('kv','gymProfiles')")
+        home = [g for g in gyms if g["id"] == "home"][0]; big = [g for g in gyms if g["id"] == "big"][0]
+        check(home.get("loadLimits") == [{"exerciseId":"leg-press-standard-stance", "basis":"", "weight":250, "unit":"lb"}], "11 limit remembered for Home")
+        check(not big.get("loadLimits") and "350 lb" in json.dumps(await prog()), "11 the better gym and the saved program keep normal targets")
+        check(len(ai) == calls_before, "26 none of the on-device changes made an AI request")
+
+        print("Cloud proposals (validated), cost, unsafe input (20, 25)")
+        cloud["reply"] = ("For strength, I'd lower the reps and rest longer on your main lifts.\n```beyondrep-change\n"
+            + json.dumps({"title":"Shift toward strength", "reason":"Heavier, lower-rep main lifts with longer rest.", "scope":"program",
+                "operations":[{"op":"prescribe", "exercise":"Barbell bench press", "sets":5, "reps":"3-5", "rest":240},
+                              {"op":"prescribe", "exercise":"Back squat", "reps":"3-5", "rest":240},
+                              {"op":"delete_everything"}, {"op":"prescribe", "exercise":"Bench press", "load":"9000 lb"}]}) + "\n```")
+        n = len(ai)
+        r = await say("I want to start training for strength instead of size")
+        check(len(ai) == n + 1 and "beyondrep-change" in ai[-1]["body"]["system"], "goal change goes to the cloud with the proposal protocol")
+        check("```" not in r and "Shift toward strength" in r and "unknown change" in r and "not realistic" in r, "20 invalid operations rejected and listed; valid ones shown")
+        await tap("coachChangeConfirm")
+        p5 = await prog()
+        b = [i for bl in p5["blocks"] for d in bl["days"] for i in d["items"] if i["exId"] == "barbell-bench-press"][-1]
+        check(b["sets"] == 5 and b["reps"] == "3-5" and b["rest"] == 240 and b.get("load", "") != "9000 lb", "cloud proposal saved only after confirm, with validated values")
+        cloud["reply"] = "Bench three times a week is fine."
+        r = await say("What's a good bench press frequency?")
+        check("beyondrep-change" not in ai[-1]["body"]["system"], "25 plain questions don't pay for the change instructions")
+        ctx_sizes = [len(json.dumps(x["body"])) for x in ai if "/api/ai" in x["url"]]
+        check(max(ctx_sizes) < 40000, "25 bounded request size (recent workouts only, not the whole history)")
+
+        await page.reload(); await page.wait_for_timeout(600)
+        check(await page.locator(".cc-card").count() > 0 and await page.locator("[data-act=coachChangeConfirm]").count() == 0, "22 after reopening, old proposals can't be applied")
+        check(not errors, f"no page errors {errors}")
+        await browser.close()
+    print("coach_change_accept: PASS")
+
+try: asyncio.run(main())
+except Fail as e: print("FAIL", e); sys.exit(1)

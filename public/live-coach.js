@@ -5,7 +5,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -370,6 +370,26 @@ window.RWLiveCoach = (() => {
       status.textContent = checkIn ? message + " Your workout check-in still needs an answer below." : message;
     }
 
+    async function runChangeTool(current, data) {
+      if (call !== current || !changeTurn || !current.events || typeof data.call_id !== "string") return;
+      let args = {};
+      try { args = JSON.parse(data.arguments || "{}"); } catch {}
+      let result;
+      try {
+        const words = data.name === "beyondrep_confirm" ? String(args.heard || "").slice(0, 80) : String(args.request || "").slice(0, 300);
+        result = ["beyondrep_change", "beyondrep_confirm"].includes(data.name) && words.trim()
+          ? await changeTurn(words, {confirm:data.name === "beyondrep_confirm"}) : null;
+      } catch { result = null; }
+      if (call !== current) return;
+      const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
+        : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
+      startIdleCountdown(current);
+      try {
+        current.events.send(JSON.stringify({type:"conversation.item.create", item:{type:"function_call_output", call_id:data.call_id, output:JSON.stringify(output)}}));
+        current.events.send(JSON.stringify({type:"response.create"}));
+      } catch {}
+    }
+
     function startIdleCountdown(current) {
       clearTimeout(current.idleTimer);
       current.idleTimer = setTimeout(() => {
@@ -469,6 +489,8 @@ window.RWLiveCoach = (() => {
             // reconnect can pick up the conversation.
             case "response.output_audio_transcript.done": case "response.audio_transcript.done":
               remember("assistant", data.transcript); break;
+            // Coach-modification directive: the model passes words back; the app validates, proposes and saves.
+            case "response.function_call_arguments.done": void runChangeTool(current, data); break;
             case "error": stop("The voice service ended the conversation. Try again."); break;
           }
         };
@@ -482,7 +504,7 @@ window.RWLiveCoach = (() => {
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
           signal:current.abort.signal,
           body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof context === "function" ? context() : context, greet:current.greet && !history.length,
-            ...(history.length ? {recent:history.slice(-10)} : {}), ...selected}),
+            ...(history.length ? {recent:history.slice(-10)} : {}), ...(changeTurn ? {changes:true} : {}), ...selected}),
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));

@@ -1,0 +1,78 @@
+// Coach-modification directive, Live Coach: the realtime model can only pass words to the app through two tools.
+// The app validates, proposes and saves; the tool result says what to speak. Mocked provider, no network.
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const {readFileSync} = require("node:fs");
+const {runInNewContext} = require("node:vm");
+const {startCoachCall, CHANGE_TOOLS} = require("../live-coach");
+
+const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n", answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
+const sessionFor = async body => {
+  let session;
+  await startCoachCall({name:"openai", key:"fixture"}, {sdp:offer, ...body}, async (url, req) => { session = JSON.parse(req.body.get("session")); return new Response(answer); });
+  return session;
+};
+
+test("change tools are offered only when the app can handle them, and give the model no storage access", async () => {
+  const plain = await sessionFor({});
+  assert.equal(plain.tools, undefined);
+  assert.doesNotMatch(plain.instructions, /beyondrep_change/);
+  const withTools = await sessionFor({changes:true});
+  assert.deepEqual(withTools.tools.map(t => t.name), ["beyondrep_change", "beyondrep_confirm"]);
+  assert.equal(withTools.tool_choice, "auto");
+  for (const tool of CHANGE_TOOLS) {
+    assert.deepEqual(Object.keys(tool.parameters.properties).length, 1, "one string argument: words only");
+    assert.equal(tool.parameters.additionalProperties, false);
+  }
+  assert.match(withTools.instructions, /Only say something is saved when the tool result says it saved/);
+  assert.match(withTools.instructions, /except through the two BeyondRep tools/);
+  assert.equal(withTools.model, plain.model, "no model change");
+  assert.equal(withTools.max_output_tokens, plain.max_output_tokens);
+});
+
+test("the phone answers tool calls through the app and asks the model to speak the result", async () => {
+  const listeners = new Map(), nodes = new Map(), timers = new Map(), sent = [], turns = [];
+  let next = 0;
+  const channel = {send(d) { sent.push(JSON.parse(d)); }, close() {}};
+  class Peer { createDataChannel() { return channel; } addTrack() {} async createOffer() { return {sdp:offer}; }
+    async setLocalDescription(l) { this.localDescription = l; } async setRemoteDescription() { channel.onopen(); } close() {} }
+  const track = {enabled:true, stop() {}}, stream = {getAudioTracks:() => [track], getTracks:() => [track]};
+  const dialog = {isConnected:true, querySelector(sel) { if (!nodes.has(sel)) nodes.set(sel, {value:"marin", pause() {}, async play() {}, setAttribute() {}}); return nodes.get(sel); }};
+  let body;
+  const changeTurn = async (words, options) => {
+    turns.push([words, options.confirm]);
+    return options.confirm ? {text:"Done. Your next sets are dumbbell bench press.", saved:true}
+      : {text:"I’d swap bench press for dumbbell bench press for your 3 remaining sets. Want me to swap it?", pending:true};
+  };
+  // Open through the module's own API.
+  const vmWindow = {RTCPeerConnection:Peer, addEventListener() {}, removeEventListener() {}};
+  runInNewContext(readFileSync(require.resolve("../public/live-coach.js"), "utf8"), {
+    window:vmWindow, document:{body:{}, hidden:false, addEventListener:(e, h) => listeners.set(e, h), removeEventListener() {}},
+    RTCPeerConnection:Peer, AbortController, setTimeout:(cb, ms) => { timers.set(++next, cb); return next; }, clearTimeout:id => timers.delete(id),
+    MutationObserver:class { observe() {} disconnect() {} }, navigator:{mediaDevices:{getUserMedia:async () => stream}},
+    fetch:async (url, req) => { body = JSON.parse(req.body); return new Response(answer); },
+  });
+  vmWindow.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "", changeTurn});
+  await nodes.get("#liveCoachStart").onclick();
+  assert.equal(body.changes, true, "the phone tells the server it can handle change requests");
+  assert.equal(sent.length, 0, "connecting still sends nothing billable");
+  channel.onmessage({data:JSON.stringify({type:"response.function_call_arguments.done", name:"beyondrep_change", call_id:"c1",
+    arguments:JSON.stringify({request:"someone is on the bench, swap it"})})});
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(turns[0], ["someone is on the bench, swap it", false]);
+  assert.equal(sent[0].type, "conversation.item.create");
+  assert.equal(sent[0].item.call_id, "c1");
+  assert.deepEqual(JSON.parse(sent[0].item.output), {say:"I’d swap bench press for dumbbell bench press for your 3 remaining sets. Want me to swap it?", saved:false, awaitingAnswer:true});
+  assert.equal(sent[1].type, "response.create");
+  channel.onmessage({data:JSON.stringify({type:"response.function_call_arguments.done", name:"beyondrep_confirm", call_id:"c2", arguments:JSON.stringify({heard:"yeah do it"})})});
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(turns[1], ["yeah do it", true]);
+  assert.equal(JSON.parse(sent[2].item.output).saved, true);
+  // Unknown tools and malformed arguments never reach the app.
+  channel.onmessage({data:JSON.stringify({type:"response.function_call_arguments.done", name:"delete_everything", call_id:"c3", arguments:"{}"})});
+  channel.onmessage({data:JSON.stringify({type:"response.function_call_arguments.done", name:"beyondrep_change", call_id:"c4", arguments:"not json"})});
+  await new Promise(r => setImmediate(r));
+  assert.equal(turns.length, 2);
+  assert.equal(JSON.parse(sent[4].item.output).saved, false);
+  assert.match(JSON.parse(sent[4].item.output).say, /couldn’t check that/);
+});

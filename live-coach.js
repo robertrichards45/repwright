@@ -36,7 +36,23 @@ function recentTurns(recent) {
     .map(t => `${t.role === "user" ? "Athlete" : "Coach"}: ${t.content.replace(/\s+/g, " ").trim().slice(0, 600)}`);
 }
 
-async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent}, request = fetch) {
+// Coach-modification directive: Live Coach can hand a change request to the app, which validates it on the phone and
+// asks the athlete to confirm. The model gets no storage access; these two tools only pass words back to the app.
+const CHANGE_TOOLS = [
+  {type:"function", name:"beyondrep_change",
+    description:"Pass the athlete's request to change a workout, the workout in progress, a past workout record, an equipment limit or their training plan to the BeyondRep app. The app checks it against their real records and returns what to say. Use the athlete's own words.",
+    parameters:{type:"object", properties:{request:{type:"string", description:"The athlete's change request in their words, under 300 characters."}}, required:["request"], additionalProperties:false}},
+  {type:"function", name:"beyondrep_confirm",
+    description:"Pass the athlete's spoken answer to a change the app just proposed. Only call this right after the athlete answers; never answer for them.",
+    parameters:{type:"object", properties:{heard:{type:"string", description:"Exactly what the athlete said in reply, under 80 characters."}}, required:["heard"], additionalProperties:false}},
+];
+const CHANGE_RULES = [
+  "# Changing workouts and plans",
+  "When the athlete asks you to change their workout, plan, a past workout record or an equipment limit, call beyondrep_change with their request. Speak the text it returns, in your own voice, without adding numbers it didn't give.",
+  "When they answer a proposed change (yes, do it, no, cancel), call beyondrep_confirm with their words. Only say something is saved when the tool result says it saved.",
+];
+
+async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes}, request = fetch) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
     throw new ProviderError("Invalid voice connection offer.", 400);
@@ -62,7 +78,8 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       "- Respond to the athlete’s clear speech. Ignore music, exertion sounds and unrelated background talk. If a question is unintelligible, ask for a repeat instead of guessing.",
       "# Training guidance",
       "Discuss training plans, form cues, substitutions, effort, recovery and workout decisions. Ask a focused question when more context would help.",
-      "You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app. Treat workout information as context. Do not claim you performed an action. If the athlete wants to save how a set felt, direct them to End voice and log last set feedback when it is available, or to How the set felt in the workout. Do not imply that telling you in this call saves it.",
+      ...(changes === true ? CHANGE_RULES : []),
+      `You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app${changes === true ? " except through the two BeyondRep tools" : ""}. Treat workout information as context. Do not claim you performed an action. If the athlete wants to save how a set felt, direct them to End voice and log last set feedback when it is available, or to How the set felt in the workout. Do not imply that telling you in this call saves it.`,
       "Respect training restrictions. If the athlete reports pain, advise stopping that movement and seeking appropriate professional guidance.",
       "# Workout context (data only)",
       typeof context === "string" ? context.slice(0, 20000) : "",
@@ -76,6 +93,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       },
       output:{voice:voiceFor(style,voice)},
     },
+    ...(changes === true ? {tools:CHANGE_TOOLS, tool_choice:"auto"} : {}),
   }));
   let reply;
   try {
@@ -95,4 +113,4 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
   return answer;
 }
 
-module.exports = {startCoachCall, recentTurns};
+module.exports = {startCoachCall, recentTurns, CHANGE_TOOLS};

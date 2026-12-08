@@ -193,6 +193,17 @@ background:radial-gradient(120% 80% at 50% 0%,rgba(210,15,42,.28),rgba(11,11,12,
 .timer button{min-height:40px;padding:0 12px;border-radius:10px;border:0;background:color-mix(in srgb,var(--bg) 18%,transparent);color:inherit;font-weight:700;cursor:pointer}
 @media(min-width:900px){.timer{bottom:20px}}
 .chatlog{display:grid;gap:10px}
+.cc-card{margin-top:10px;padding:12px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,0));display:grid;gap:8px;white-space:normal}
+.cc-card.major{border-color:rgba(227,24,47,.55);box-shadow:inset 3px 0 0 #e3182f}
+.cc-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+.cc-title{font-size:calc(15px * var(--ts,1))}
+.cc-rows{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.cc-rows li{display:block;line-height:1.35}.cc-rows li>.small{display:block;margin-bottom:2px}
+.cc-before{text-decoration:line-through;opacity:.7}
+.cc-after{font-weight:600}
+.cc-status{margin:0}
+.cc-choices{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;white-space:normal}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .msg{padding:12px 14px;border-radius:16px;max-width:88%;white-space:pre-wrap}
 .msg.u{justify-self:end;background:var(--acc);color:#fff;border-bottom-right-radius:4px}
 .msg.a{justify-self:start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}
@@ -503,6 +514,7 @@ header.top{gap:6px;padding-inline:8px}header.top .chip{min-width:0;flex-shrink:1
 <script src="live-coach.js"></script>
 <script src="guided-coach.js"></script>
 <script src="session-adjust.js"></script>
+<script src="coach-actions.js"></script>
 <script src="coach-memory.js"></script>
 <script src="problem-report.js"></script>
 <script src="guided-session.js"></script>

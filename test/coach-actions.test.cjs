@@ -1,0 +1,188 @@
+// Coach change engine: understanding, scope and proposals from synthetic records. No storage, network or AI.
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const {readFileSync} = require("node:fs");
+const C = require("../public/coach-actions.js");
+
+const slug = s => String(s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+global.window = globalThis; eval(readFileSync(require.resolve("../public/data.js"), "utf8"));
+const LIB = globalThis.RW.EX_RAW.map(([n, m, s, e, p, r]) => ({id:slug(n), n, m, s, e, p, r}));
+
+const NOW = new Date(2026, 11, 8, 12, 0).getTime(), DAY = 864e5;
+const bench = (id, start, sets) => ({id, start, end:start + 3600e3, name:"Upper A", source:"repwright",
+  exercises:[{exId:"barbell-bench-press", name:"Barbell bench press", kind:"strength", target:{sets:3, reps:"6-8"},
+    sets:sets.map(([w, r], i) => ({id:id + i, t:"n", w:String(w), u:"lb", r:String(r), done:true}))},
+    {exId:"treadmill-run", name:"Treadmill run", kind:"cardio", sets:[{id:id + "c", t:"n", min:"20", dist:"2.8 mi", done:true}]}]});
+const SESSIONS = [bench("y", NOW - DAY - 3 * 3600e3, [[205, 8], [205, 8], [205, 7]]), bench("old", NOW - 5 * DAY, [[200, 8], [200, 8], [200, 8]])];
+
+const program = () => ({id:"p", name:"Strength 5-day", weeksTotal:8, blocks:[
+  {name:"Build", weeks:[1, 2, 3, 4], days:[
+    {dow:1, name:"Lower A", items:[{exId:"back-squat", ex:"Back squat", kind:"main", sets:3, reps:"5", rest:180, load:"275 lb"},
+      {exId:"leg-press-standard-stance", ex:"Leg press — standard stance", kind:"acc", sets:3, reps:"6", rest:120, load:"350 lb"},
+      {exId:"lying-leg-curl", ex:"Lying leg curl", kind:"acc", sets:4, reps:"10", rest:90}]},
+    {dow:2, name:"Upper A", items:[{exId:"barbell-bench-press", ex:"Barbell bench press", kind:"main", sets:4, reps:"6", rest:180},
+      {exId:"barbell-bent-over-row", ex:"Barbell bent-over row", kind:"acc", sets:4, reps:"8", rest:120},
+      {exId:"dumbbell-lateral-raise", ex:"Dumbbell lateral raise", kind:"acc", sets:4, reps:"12", rest:60}]},
+    {dow:3, name:"Conditioning", items:[{exId:"treadmill-run", ex:"Treadmill run", kind:"cardio", sets:1, reps:"30 min", rest:0}]},
+    {dow:4, name:"Lower B", items:[{exId:"back-squat", ex:"Back squat", kind:"main", sets:4, reps:"3", rest:180}]},
+    {dow:5, name:"Upper B", items:[{exId:"standing-overhead-press-barbell", ex:"Overhead press", kind:"main", sets:4, reps:"5", rest:180}]}]},
+  {name:"Peak", weeks:[5, 6, 7, 8], days:[{dow:1, name:"Lower A", items:[{exId:"back-squat", ex:"Back squat", kind:"main", sets:5, reps:"3", rest:180}]}]}]});
+
+test("understands everyday requests to change the plan, including casual spelling", () => {
+  for (const q of ["Can you make changes to my exercise plan?", "Can u make changes to my exercise plan?", "can u change my exercise plan",
+    "Can you edit my workout?", "I don't like this exercise.", "Change tomorrow's workout.", "Make my workouts shorter.",
+    "I want to start training for strength instead.", "I think my current program is too easy.", "Review my notes and make adjustments.",
+    "I'm training for a Marine Corps PFT", "pls swap squats for leg press in my wrkout"])
+    assert.equal(C.intent(q)?.type, "modify", q);
+  for (const q of ["What is a good bench press?", "How many sets should I do?", "Why do my legs hurt?", "hi coach",
+    "What's today's workout, and should I change it if my knee hurts?", "Should I change my program?", "Is it ok to swap squats for leg press?"])
+    assert.equal(C.intent(q), null, q);
+});
+
+test("works out the scope, and asks only when it can't tell", () => {
+  assert.equal(C.intent("Can you make changes to my exercise plan?").scope, "program");
+  assert.equal(C.intent("Can you edit my workout?").scope, null);
+  assert.equal(C.scopeOf("change tomorrow's workout"), "tomorrow");
+  assert.equal(C.scopeOf("yesterday I did 225 not 205"), "history");
+  assert.equal(C.scopeOf("someone is using the bench press"), "current");
+  assert.equal(C.scopeOf("only for next week"), "week");
+  assert.equal(C.scopeOf("for the rest of this phase"), "phase");
+  assert.equal(C.scopeOf("replace barbell squats with leg press in my program"), "program");
+  assert.equal(C.scopeOf("replace barbell squats with leg press"), null);
+  assert.match(C.scopeQuestion("replace").question, /today’s workout only, tomorrow, one week, or all future workouts/);
+});
+
+test("matches everyday exercise names, preferring what the person already does", () => {
+  assert.equal(C.matchExercise("barbell squats", LIB).id, "back-squat");
+  assert.equal(C.matchExercise("leg press", LIB).id, "leg-press-standard-stance");
+  assert.equal(C.matchExercise("bench press", LIB).id, "barbell-bench-press");
+  assert.equal(C.matchExercise("bench", LIB, ["dumbbell-bench-press"]).id, "dumbbell-bench-press");
+  assert.equal(C.matchExercise("RDLs", LIB).id, "romanian-deadlift-barbell");
+  assert.equal(C.matchExercise("hack squat", LIB, ["back-squat"]).id, "hack-squat-machine", "a different variant is not swallowed by the one in the plan");
+  assert.equal(C.matchExercise("qwerty flux", LIB), null);
+});
+
+test("corrects yesterday's second bench set: finds it, states the old and new values, never guesses", () => {
+  const request = C.parseHistoryCorrection("Coach, yesterday on my second bench press set, I did 225 pounds for eight reps, not 205.");
+  assert.deepEqual({d:request.daysAgo, set:request.set, w:request.weight, r:request.reps, u:request.unit, was:request.was},
+    {d:1, set:2, w:225, r:8, u:"lb", was:205});
+  const {proposal} = C.planHistoryCorrection(SESSIONS, request, LIB, NOW);
+  assert.equal(proposal.op, "history_strength");
+  assert.equal(proposal.sessionId, "y");
+  assert.equal(proposal.setIndex, 1);
+  assert.deepEqual(proposal.rows, [{label:"Set 2", before:"205 lb × 8", after:"225 lb × 8"}]);
+  assert.equal(proposal.confirm, "I found yesterday’s Barbell bench press. You recorded 8 reps at 205 pounds for set 2. I’ll correct that to 8 reps at 225 pounds. Is that right?");
+  assert.match(proposal.reason, /Future plan targets don’t change/);
+  // Ambiguity: which set?
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday on bench I did 225 for 8"), LIB, NOW).question, /Which set/);
+  // Nothing that day.
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("3 days ago on my first bench press set I did 225 for 8"), LIB, NOW).question, /couldn’t find a completed workout/);
+  // Unsafe or meaningless values are rejected, not saved.
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday on my second bench press set i did 2500 lb for 8 reps"), LIB, NOW).invalid, /up to 2000/);
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday on my second bench press set i did 205 lb for 8 reps"), LIB, NOW).invalid, /already shows/);
+});
+
+test("corrects cardio readings and saves feedback against the right exercise", () => {
+  const run = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday my treadmill run was 3.1 miles not 2.8"), LIB, NOW).proposal;
+  assert.equal(run.op, "history_cardio");
+  assert.deepEqual(run.changes.distance, {value:3.1, unit:"mi"});
+  assert.deepEqual(run.rows[0], {label:"Distance", before:"2.8 mi", after:"3.1 mi"});
+  const hr = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday my treadmill run average heart rate was 152"), LIB, NOW).proposal;
+  assert.equal(hr.changes.heartRate, 152);
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday my treadmill run heart rate was 400"), LIB, NOW).invalid, /30 and 240/);
+  const note = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("add a note to yesterday's bench press: my grip gave out before my chest"), LIB, NOW).proposal;
+  assert.equal(note.op, "history_feedback");
+  assert.equal(note.exerciseId, "barbell-bench-press");
+  assert.equal(note.value, "my grip gave out before my chest");
+});
+
+test("replaces an exercise for exactly the requested scope without copying the old weight", () => {
+  const p = program();
+  const all = C.planReplace(p, {fromId:"back-squat", toId:"hack-squat-machine", scope:"program", currentWeek:2}, LIB);
+  assert.equal(all.count, 3, "Lower A + Lower B in weeks 2–4 and Lower A in weeks 5–8");
+  assert.deepEqual(all.next.blocks.map(b => b.weeks.join(",")), ["1", "2,3,4", "5,6,7,8"]);
+  assert.equal(all.next.blocks[0].days[0].items[0].exId, "back-squat", "week 1 (already past) keeps its template");
+  const moved = all.next.blocks[1].days[0].items[0];
+  assert.deepEqual([moved.exId, moved.sets, moved.reps, moved.load], ["hack-squat-machine", 3, "5", ""], "sets/reps kept, 275 lb not carried over");
+  assert.match(moved.note, /starting weight/);
+  assert.equal(all.next.blocks[2].days[0].items[0].exId, "hack-squat-machine");
+  // A day that already has the new exercise loses the old one instead of doubling the new one.
+  const dup = C.planReplace(p, {fromId:"back-squat", toId:"leg-press-standard-stance", scope:"program", currentWeek:2}, LIB);
+  const lowerA = dup.next.blocks[1].days[0].items.map(i => i.exId);
+  assert.deepEqual(lowerA, ["leg-press-standard-stance", "lying-leg-curl"]);
+  assert.match(dup.rows[0].after, /removed \(this day already has/);
+  // One day only.
+  const tomorrow = C.planReplace(p, {fromId:"back-squat", toId:"hack-squat-machine", scope:"tomorrow", currentWeek:2, week:3, dow:1}, LIB);
+  assert.equal(tomorrow.count, 1);
+  const w3 = tomorrow.next.blocks.find(b => b.weeks.join() === "3");
+  assert.equal(w3.days.find(d => d.dow === 1).items[0].exId, "hack-squat-machine");
+  assert.equal(w3.days.find(d => d.dow === 4).items[0].exId, "back-squat", "other days that week are untouched");
+  assert.equal(tomorrow.next.blocks.find(b => b.weeks.includes(4)).days[0].items[0].exId, "back-squat", "other weeks untouched");
+  assert.equal(JSON.stringify(p), JSON.stringify(program()), "input program is never mutated");
+  assert.match(C.planReplace(p, {fromId:"pull-up", toId:"chin-up", scope:"program", currentWeek:2}, LIB).invalid, /isn’t in/);
+});
+
+test("250 lb leg press: an equipment limit, not the person's strength", () => {
+  const cap = C.parseEquipmentCap("Coach, my leg press only goes up to 250 pounds. Adjust my workout.");
+  assert.deepEqual(cap, {exercise:"leg press", cap:250, unit:"lb", home:false});
+  const leg = LIB.find(x => x.id === "leg-press-standard-stance");
+  const plan = C.planEquipmentCap({exercise:leg, weight:350, reps:6, sets:3, unit:"lb", cap:250, goal:"strength"}, LIB, ["lp"]);
+  assert.equal(plan.recommended, "unilateral");
+  assert.equal(plan.options[0].exerciseId, "single-leg-leg-press");
+  assert.ok(plan.options[0].weight <= 250, "never prescribes above the machine");
+  assert.match(plan.options[0].why, /within the 250 lb limit/);
+  const reps = plan.options.find(o => o.id === "reps");
+  assert.equal(reps.weight, 250);
+  assert.ok(Number(reps.reps) > 6 && Number(reps.reps) <= 15);
+  assert.match(reps.why, /not the same heavy strength stimulus/, "honest that it isn't identical");
+  assert.match(plan.note, /not your strength limit/);
+  assert.equal(C.planEquipmentCap({exercise:leg, weight:200, reps:6, sets:3, unit:"lb", cap:250}, LIB).fits, true);
+  const size = C.planEquipmentCap({exercise:leg, weight:350, reps:6, sets:3, unit:"lb", cap:250, goal:"size"}, LIB, ["lp"]);
+  assert.equal(size.recommended, "reps");
+});
+
+test("shortens workouts by trimming accessories, never the main lifts", () => {
+  const short = C.planShorten(program(), {minutes:30, scope:"program", currentWeek:1}, LIB);
+  const upper = short.next.blocks[0].days.find(d => d.name === "Upper A");
+  assert.equal(upper.items[0].sets, 4, "bench press untouched");
+  assert.ok(C.estimateDayMinutes(upper) <= 30 || upper.items.length < 3);
+  assert.ok(short.rows.length >= 1);
+  assert.match(C.planShorten(program(), {minutes:240, currentWeek:1}, LIB).invalid, /already fit/);
+  assert.match(C.planShorten(program(), {minutes:5, currentWeek:1}, LIB).invalid, /between 15 minutes/);
+  assert.equal(C.parseTime("This workout is taking too long. I've only got another 20 minutes.").minutes, 20);
+  assert.equal(C.parseTime("I only have 45 minutes to exercise now").minutes, 45);
+});
+
+test("turns a five-day program into four days and keeps every main lift", () => {
+  assert.deepEqual(C.parseDays("Change my five-day workout program to four days"), {days:4, from:5});
+  const four = C.planDays(program(), {days:4, currentWeek:1}, LIB);
+  const build = four.next.blocks[0];
+  assert.equal(build.days.length, 4);
+  const mains = build.days.flatMap(d => d.items.filter(i => i.kind === "main" || i.kind === "cardio").map(i => i.exId));
+  for (const id of ["back-squat", "barbell-bench-press", "standing-overhead-press-barbell", "treadmill-run"]) assert.ok(mains.includes(id), id);
+  assert.match(C.planDays(program(), {days:5, currentWeek:1}, LIB).invalid, /already has 5/);
+  assert.equal(C.parseDays("change my workout program to 3 days").days, 3);
+  assert.equal(C.parseDays("I can only train three days a week").days, 3);
+});
+
+test("uses recorded feedback: one easy comment waits, repeated easy sessions progress, pain stops progression", () => {
+  const withFeedback = (notes, rpe = "7") => notes.map((n, i) => ({id:"f" + i, start:NOW - (i + 1) * 2 * DAY, exercises:[{exId:"barbell-bench-press", name:"Barbell bench press",
+    kind:"strength", target:{reps:"6-8"}, feedback:n ? {text:n} : undefined, sets:[{t:"n", w:"205", u:"lb", r:"8", rpe, done:true}]}]}));
+  const one = C.feedbackProposal(C.feedbackSignals(withFeedback(["That was easy", null, null]), "barbell-bench-press"), {name:"bench press", load:205});
+  assert.ok(one.wait, "a single positive comment is not enough");
+  const two = C.feedbackProposal(C.feedbackSignals(withFeedback(["That was easy", "I could have done three more reps", null]), "barbell-bench-press"), {name:"bench press", load:205});
+  assert.equal(two.increase, 10);
+  const pain = C.feedbackProposal(C.feedbackSignals(withFeedback(["easy", "easy but sharp pain in my shoulder"]), "barbell-bench-press"), {name:"bench press", load:205});
+  assert.ok(pain.safety && !pain.increase);
+  const grip = C.feedbackProposal(C.feedbackSignals(withFeedback(["That was easy", "my grip gave out before my chest"]), "barbell-bench-press"), {name:"bench press", load:205});
+  assert.ok(!grip.safety, "naming a muscle is not a symptom");
+  const hard = C.feedbackProposal(C.feedbackSignals(withFeedback(["the last two reps were difficult", "too hard"], "9.5"), "barbell-bench-press"), {name:"bench press", load:205});
+  assert.equal(hard.decrease, true);
+});
+
+test("parses replacement requests both ways round", () => {
+  assert.deepEqual(C.parseReplace("Coach, replace barbell squats with leg press in my program."), {from:"barbell squats", to:"leg press", scope:"program"});
+  assert.deepEqual(C.parseReplace("use dumbbell bench instead of bench press today"), {from:"bench press", to:"dumbbell bench", scope:"current"});
+  assert.equal(C.parseReplace("Is it ok to swap squats for leg press?"), null, "advice, not an instruction");
+  assert.equal(C.parseDays("Should I train 4 days a week?"), null);
+});

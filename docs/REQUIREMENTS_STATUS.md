@@ -146,6 +146,26 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-37.02 (strict CSP) | yes | yes | — | n/a | yes | [86] |
 | RW-26.01 (text size option; Follow iPhone text size awaits device check and approval) | yes | yes | — | n/a | yes | [87] |
 | BR3-28.01 (no-warm-up plans; physical iPhone check still required) | yes | yes | — | n/a | yes | [88] |
+| J1 new user to first logged set: 4 taps | yes | yes | — | n/a | yes | [89] |
+| J2 start planned workout, log set, leave and resume: 6 taps; rest timer and unsaved draft kept | yes | yes | — | n/a | yes | [89] |
+| J3 Coach chat from Today and back: 3 taps; same workout shown | yes | yes | — | n/a | yes | [89] |
+| J4 settings mid-workout and back: 4 taps; draft kept | yes | yes | — | n/a | yes | [89] |
+| J5 manual food from Today: 3 taps; saved; scan control present | yes | yes | — | n/a | yes | [89] |
+| J6 correct past set: 5 taps (includes deliberate 'Correct logged weight or reps' disclosure) | yes | yes | — | n/a | yes | [89] |
+| J7 edit future day: 2 taps | yes | yes | — | n/a | yes | [89] |
+| Top-third taps only for header/More/History navigation (observation, not changed) | yes | yes | — | n/a | yes | [89] |
+| Hang-up triggers: End, idle 60s, background, hashchange, pagehide, sheet removed, connect timeout 30s, provider error/close, network drop >8s, 12-min cap | yes | yes | — | n/a | yes | [90] |
+| No billable greeting on connect | yes | yes | — | n/a | yes | [90] |
+| Worst case per call: 12 minutes (noise can reset idle) | yes | yes | — | n/a | yes | [90] |
+| Spend caps: Codex PR #60 (not overlapped) | yes | yes | — | n/a | yes | [90] |
+| Understands: can you / can u make changes to my exercise plan, edit my workout, I don't like this exercise, make my workouts shorter, too easy, review my notes, training for PFT | yes | yes | — | n/a | yes | [91] |
+| Past: weight/reps (volume + PRs recalculated, plan untouched), cardio distance/heart rate, exercise/set feedback; invalid values rejected | yes | yes | — | n/a | yes | [91] |
+| Today: swap busy equipment (completed sets stay), remaining sets, 20 minutes left (voice yes applies), guided next set = new exercise | yes | yes | — | n/a | yes | [91] |
+| Future: tomorrow only, one week, rest of phase, all future; old load not copied; 5→4 days keeps every main lift | yes | yes | — | n/a | yes | [91] |
+| 250 lb leg press: equipment limit not strength; single-leg option ≤250 recommended for strength; saved for Home only | yes | yes | — | n/a | yes | [91] |
+| Feedback: one easy comment waits; two easy sessions + all reps → +10 lb proposal; pain words → safety, no load | yes | yes | — | n/a | yes | [91] |
+| Failed or refused saves: 'Nothing was saved'; stale data detected; double tap safe; undo; reload can't apply old proposals | yes | yes | — | n/a | yes | [91] |
+| Local changes make no AI request; plain questions don't carry the change instructions | yes | yes | — | n/a | yes | [91] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

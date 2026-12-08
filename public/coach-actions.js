@@ -1,0 +1,581 @@
+// BeyondRep Coach change engine (BR3 Coach-modification directive).
+// Pure functions shared by text, guided and live Coach: understand a change request, work out its scope, and build
+// a structured proposal from the user's actual records. Nothing here reads storage, calls a network or writes data:
+// the app applies an approved proposal through its existing validated compare-and-put functions.
+(function (root) {
+  "use strict";
+
+  const NUM = {zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12,
+    thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17, eighteen:18, nineteen:19, twenty:20, thirty:30,
+    forty:40, fifty:50, sixty:60, ninety:90};
+  const ORD = {first:1, "1st":1, second:2, "2nd":2, third:3, "3rd":3, fourth:4, "4th":4, fifth:5, "5th":5, sixth:6, "6th":6,
+    last:-1, final:-1};
+  const DAYS = ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const num = word => { const w = String(word || "").toLowerCase(); return /^\d+(?:\.\d+)?$/.test(w) ? Number(w) : NUM[w] ?? NaN; };
+
+  // Everyday spelling: "can u", "pls", "wrkout", "prog", curly quotes, extra spaces.
+  function normalize(text) {
+    return String(text || "").toLowerCase().normalize("NFKC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+      .replace(/\bu\b/g, "you").replace(/\bur\b/g, "your").replace(/\bpls|plz\b/g, "please")
+      .replace(/\bw(?:or)?ko?u?t(s?)\b/g, "workout$1").replace(/\bwrkout(s?)\b/g, "workout$1").replace(/\bexcercise/g, "exercise")
+      .replace(/\bprog\b/g, "program").replace(/\bprogramme/g, "program").replace(/\btmrw|tmr|tomorow\b/g, "tomorrow")
+      .replace(/\blbs?\b|\bpounds?\b/g, "lb").replace(/\bkgs?\b|\bkilos?\b|\bkilograms?\b/g, "kg")
+      .replace(/[?!.,;]+(?=\s|$)/g, " ").replace(/:(?=\s|$)/g, " :").replace(/\s+/g, " ").trim();
+  }
+
+  // Which records the person means. null = unclear (ask, only if the request needs it).
+  function scopeOf(text) {
+    const t = normalize(text);
+    if (/\b(?:yesterday|last (?:workout|session|time)|earlier today|(?:on|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)?(?! workout)|days? ago|previous workout|past workout|i did|i logged|i recorded|should have been|not \d)/.test(t)
+      && !/\bnext\b/.test(t)) return "history";
+    if (/\btomorrow\b/.test(t)) return "tomorrow";
+    if (/\b(?:next|on) (?:sun|mon|tues|wednes|thurs|fri|satur)day\b|\bon the \d{1,2}(?:st|nd|rd|th)\b/.test(t)) return "date";
+    if (/\b(?:this|next|one|that|for (?:the|a)) week\b|\bweek \d+\b|\bweek only\b/.test(t)) return "week";
+    if (/\b(?:rest of (?:the|this) (?:phase|block)|this (?:phase|block)|remainder of)\b/.test(t)) return "phase";
+    if (/\b(?:permanent(?:ly)?|from now on|every (?:time|workout)|all (?:future|my) workouts|going forward|my (?:whole |entire )?(?:exercise |training |workout |lifting )?(?:program|plan|routine|split|schedule)|in my program|in my plan|the program|the plan|for good)\b/.test(t)) return "program";
+    if (/\b(?:right now|this workout|this session|current workout|this exercise|today(?:'s)?|now|someone is using|is taken|is busy)\b/.test(t)) return "current";
+    return null;
+  }
+
+  // Is this a request to change records at all? Questions about how to train are not.
+  const CHANGE_VERB = /\b(?:change|changes|edit|modify|adjust|update|fix|correct|replace|swap|switch|substitute|sub|remove|drop|delete|add|move|shorten|lengthen|make|redesign|rebuild|rework|tweak|cut|reduce|increase|lower|raise)\b/;
+  // Asking for advice ("should I change it if my knee hurts?") is a question for Coach, not an instruction to edit.
+  const ADVICE = /^(?:what|what's|whats|why|how|when|where|who|which|is|are|does|do|did|should|shall|would it|will it)\b|\bshould i\b|\bis it (?:ok|okay|safe|better)\b/;
+  const RECORD_NOUN = /\b(?:plan|program|routine|split|schedule|workout|workouts|session|exercise|exercises|set|sets|reps|weight|day|days|week|phase|training)\b/;
+  function intent(text) {
+    const t = normalize(text);
+    if (!t) return null;
+    if (/^(?:can|could|would|will) (?:you|coach)(?: please)? (?:make )?(?:any )?(?:changes?|edits?|adjustments?) (?:to )?(?:my )?/.test(t) ||
+        /^(?:can|could|would|will) (?:you|coach)(?: please)? (?:change|edit|modify|adjust|update|fix|redo|rework|tweak) (?:my|the|this|today's|tomorrow's|yesterday's)\b/.test(t))
+      return {type:"modify", scope:scopeOf(t), general:true};
+    if (/\bi (?:don't|do not|dont) like (?:this|that|the|my)\b.*\b(?:exercise|movement|lift|machine|one)\b|\bi (?:don't|do not|dont) like (?:this|that) (?:exercise|one)\b/.test(t))
+      return {type:"modify", scope:scopeOf(t) || "current", dislike:true};
+    if (/\b(?:too easy|too hard|too long|too much|not enough|isn't working|is not working|not recovering|recovery isn't|recovery is not)\b/.test(t) && RECORD_NOUN.test(t))
+      return {type:"modify", scope:scopeOf(t), assessment:true};
+    if (/\breview my (?:notes|feedback)\b.*\b(?:adjust|change)|\b(?:adjust|change)\b.*\bbased on my (?:notes|feedback)\b/.test(t))
+      return {type:"modify", scope:scopeOf(t) || "program", feedback:true};
+    if (/\b(?:i want to|i'd like to|i would like to|let's|start) (?:start )?(?:train(?:ing)?|focus(?:ing)?) (?:for|on) /.test(t))
+      return {type:"modify", scope:"program", goal:true};
+    if (/\bi'?m training for\b|\btraining for (?:a|the|my) /.test(t)) return {type:"modify", scope:"program", goal:true};
+    if (CHANGE_VERB.test(t) && RECORD_NOUN.test(t) && !ADVICE.test(t))
+      return {type:"modify", scope:scopeOf(t)};
+    return null;
+  }
+
+  // -------- exercise names --------
+  const ALIASES = [
+    [/^(?:barbell |back )?squats?$/, "back-squat"], [/^barbell back squats?$/, "back-squat"],
+    [/^(?:the )?leg press(?:es)?$/, "leg-press-standard-stance"], [/^(?:barbell )?bench(?: press(?:es)?)?$/, "barbell-bench-press"],
+    [/^(?:flat )?bench press(?:es)?$/, "barbell-bench-press"], [/^dumbbell bench(?: press)?$/, "dumbbell-bench-press"],
+    [/^(?:rdls?|romanian deadlifts?)$/, "romanian-deadlift-barbell"], [/^deadlifts?$/, "conventional-deadlift"],
+    [/^(?:ohp|overhead press|military press|shoulder press)$/, "standing-overhead-press-barbell"],
+    [/^pull ?ups?$/, "pull-up"], [/^chin ?ups?$/, "chin-up"], [/^(?:lat )?pull ?downs?$/, "lat-pulldown-wide-grip"],
+    [/^(?:barbell )?rows?$/, "barbell-bent-over-row"], [/^bulgarian(?: split squats?)?$/, "rear-foot-elevated-split-squat-bulgarian"],
+    [/^single[- ]leg leg press$/, "single-leg-leg-press"], [/^hack squats?$/, "hack-squat-machine"],
+  ];
+  const stem = word => word.replace(/(?:es|s)$/, "");
+  const tokens = name => normalize(name).replace(/[^a-z0-9 ]/g, " ").split(" ").filter(w => w && !/^(?:the|my|a|an|of|on|with|machine)$/.test(w)).map(stem);
+  // Prefer exercises the person already does (context), then the library.
+  function matchExercise(name, library, context = []) {
+    const t = normalize(name).replace(/^(?:the|my|your) /, "").replace(/ (?:set|sets|exercise)$/, "").trim();
+    if (!t) return null;
+    const byId = new Map(library.map(x => [x.id, x]));
+    const contextIds = new Set(context);
+    for (const [re, id] of ALIASES) if (re.test(t)) {
+      // An alias names a movement; if the person's plan holds a variant of it, use theirs.
+      const aliased = byId.get(id);
+      const variant = aliased && context.map(c => byId.get(c)).find(x => x && x.p === aliased.p && tokens(t).every(w => tokens(x.n).includes(w)));
+      if (variant) return variant;
+      if (aliased) return aliased;
+    }
+    const want = tokens(t);
+    if (!want.length) return null;
+    let best = null, bestScore = 0;
+    for (const x of library) {
+      const have = tokens(x.n);
+      const hits = want.filter(w => have.includes(w)).length;
+      if (!hits) continue;
+      const score = hits / want.length + hits / have.length / 2 + (contextIds.has(x.id) ? 1 : 0) + (x.reference ? -0.2 : 0);
+      if (hits === want.length && score > bestScore) { best = x; bestScore = score; }
+    }
+    return best;
+  }
+
+  // -------- past workout corrections --------
+  // "yesterday on my second bench press set, I did 225 pounds for eight reps, not 205"
+  function parseHistoryCorrection(text) {
+    const t = normalize(text);
+    if (scopeOf(t) !== "history") return null;
+    const out = {};
+    if (/\byesterday\b/.test(t)) out.daysAgo = 1;
+    else if (/\b(?:earlier today|this morning)\b/.test(t)) out.daysAgo = 0;
+    else { const ago = /\b(\d+|[a-z]+) days? ago\b/.exec(t); if (ago && num(ago[1]) >= 0) out.daysAgo = num(ago[1]); }
+    const day = /\b(?:on|last) (sun|mon|tues|wednes|thurs|fri|satur)day\b/.exec(t);
+    if (day && out.daysAgo == null) out.weekday = DAYS.findIndex(d => d.startsWith(day[1]));
+    if (out.daysAgo == null && out.weekday == null) out.last = true;
+    const setWord = /\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final) (.+?) set\b/.exec(t)
+      || /\bset (\d+) (?:of|on) (?:my |the )?(.+?)(?:,| i | was | should|$)/.exec(t);
+    if (setWord) { out.set = ORD[setWord[1]] ?? num(setWord[1]); out.exercise = setWord[2].replace(/^(?:my|the) /, ""); }
+    else {
+      const on = /\b(?:on|for) (?:my |the )?([a-z][a-z' -]+?)(?:,| i | was | should| yesterday| today|$)/.exec(t);
+      if (on) out.exercise = on[1];
+    }
+    const lift = /\b(\d+(?:\.\d+)?) ?(lb|kg)? (?:for|x) (\d+|[a-z]+)(?: reps?)?\b/.exec(t) || /\b(\d+|[a-z]+) reps? (?:at|with) (\d+(?:\.\d+)?) ?(lb|kg)?\b/.exec(t);
+    if (lift) {
+      if (/reps? (?:at|with)/.test(lift[0])) { out.reps = num(lift[1]); out.weight = Number(lift[2]); out.unit = lift[3] || null; }
+      else { out.weight = Number(lift[1]); out.unit = lift[2] || null; out.reps = num(lift[3]); }
+    } else {
+      const w = /\b(?:did|was|lifted|used) (\d+(?:\.\d+)?) ?(lb|kg)\b/.exec(t); if (w) { out.weight = Number(w[1]); out.unit = w[2]; }
+      const r = /\b(?:did|got|was) (\d+|[a-z]+) reps?\b/.exec(t); if (r) out.reps = num(r[1]);
+    }
+    const was = /\bnot (\d+(?:\.\d+)?)\b/.exec(t); if (was) out.was = Number(was[1]);
+    const dist = /\b(\d+(?:\.\d+)?) ?(miles?|mi|km|kilometers?|meters?|m)\b(?! ?(?:in|per))/.exec(t);
+    if (dist && !/\breps?\b/.test(t)) { out.distance = Number(dist[1]); out.distanceUnit = /^mi/.test(dist[2]) ? "mi" : /^k/.test(dist[2]) ? "km" : "m"; }
+    const hr = /\b(?:heart rate|hr|bpm)\D{0,20}(\d{2,3})\b|\b(\d{2,3}) ?bpm\b/.exec(t);
+    if (hr) out.heartRate = Number(hr[1] || hr[2]);
+    const feel = /\b(?:add (?:a )?(?:note|feedback)|note|feedback)(?: to| for| on)? (?:yesterday's |my |the )?(?:([a-z][a-z -]+?)(?: set (\d+))?)?(?: :| that | - )(.+)$/.exec(t);
+    if (feel) { out.feedback = feel[3].trim(); if (feel[1] && !out.exercise) out.exercise = feel[1]; if (feel[2]) out.set = Number(feel[2]); }
+    const valid = (Number.isFinite(out.weight) || Number.isInteger(out.reps) || Number.isFinite(out.distance) || Number.isFinite(out.heartRate) || out.feedback);
+    return valid ? out : null;
+  }
+
+  const localDay = ms => { const d = new Date(ms); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+  function sessionForDay(sessions, request, now) {
+    const done = (sessions || []).filter(s => s && !s.completionOnly && Number.isFinite(s.start)).sort((a, b) => b.start - a.start);
+    if (request.last) return done.filter(s => s.start <= now);
+    const target = new Date(now);
+    if (request.daysAgo != null) target.setDate(target.getDate() - request.daysAgo);
+    else { const back = (target.getDay() - request.weekday + 7) % 7 || 7; target.setDate(target.getDate() - back); }
+    return done.filter(s => localDay(s.start) === localDay(target.getTime()));
+  }
+  const workingSets = exercise => (exercise.sets || []).map((set, index) => ({set, index})).filter(({set}) => set.done && set.t !== "w");
+
+  // Find the record and build a correction proposal. Returns {proposal} or {question} (never guesses between matches).
+  function planHistoryCorrection(sessions, request, library, now = Date.now()) {
+    if (!request) return {question:"Which workout, exercise and set should I correct?"};
+    const candidates = sessionForDay(sessions, request, now);
+    if (!candidates.length) return {question: request.last ? "I couldn’t find a completed workout to correct." : "I couldn’t find a completed workout on that day. Which date was it?"};
+    const pool = request.last ? candidates.slice(0, 1) : candidates;
+    const context = pool.flatMap(s => s.exercises.map(e => e.exId));
+    const want = request.exercise ? matchExercise(request.exercise, library, context) : null;
+    const matches = [];
+    for (const session of pool) for (const [ei, exercise] of session.exercises.entries()) {
+      if (exercise.skipped) continue;
+      if (want ? exercise.exId === want.id : true) matches.push({session, exercise, ei});
+    }
+    const cardioAsk = Number.isFinite(request.distance) || Number.isFinite(request.heartRate);
+    const relevant = cardioAsk ? matches.filter(m => m.exercise.kind === "cardio") : matches.filter(m => request.feedback && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) ? true : m.exercise.kind === "strength");
+    if (!relevant.length) return {question: want ? `I couldn’t find ${want.n} in that workout. Which exercise was it?` : "Which exercise should I correct?"};
+    if (relevant.length > 1 && !(cardioAsk && relevant.length === relevant.filter(m => m.exercise.exId === relevant[0].exercise.exId).length && pool.length === 1))
+      return {question:`That workout has ${relevant.length} matching exercises. Which one: ${[...new Set(relevant.map(m => m.exercise.name))].slice(0, 4).join(", ")}?`};
+    const {session, exercise, ei} = relevant[0];
+    const sets = workingSets(exercise);
+    const date = new Date(session.start);
+    const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
+    const base = {kind:"history", sessionId:session.id, sessionStart:session.start, exerciseIndex:ei, exerciseId:exercise.exId,
+      exerciseName:exercise.name, expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`};
+    if (request.feedback && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) && !cardioAsk) {
+      const target = request.set ? sets[request.set === -1 ? sets.length - 1 : request.set - 1] : null;
+      if (request.set && !target) return {question:`${exercise.name} has ${sets.length} logged sets. Which set?`};
+      return {proposal:{...base, op:"history_feedback", setIndex:target ? target.index : null, value:request.feedback.slice(0, 300),
+        title:`Save feedback on ${when} ${exercise.name}`, rows:[{label:target ? `Set ${request.set === -1 ? sets.length : request.set} feedback` : "Exercise feedback",
+          before:(target ? target.set.feedback?.note : exercise.feedback?.note) || "none", after:request.feedback.slice(0, 300)}],
+        reason:"So Coach can use it when planning your next sessions.", major:false}};
+    }
+    if (!sets.length) return {question:`${exercise.name} has no completed sets to correct.`};
+    const index = request.set === -1 ? sets.length - 1 : request.set ? request.set - 1 : sets.length === 1 ? 0 : null;
+    if (index == null) return {question:`${exercise.name} has ${sets.length} logged sets. Which set should I correct?`};
+    const target = sets[index];
+    if (!target) return {question:`${exercise.name} only has ${sets.length} logged sets. Which set should I correct?`};
+    const set = target.set;
+    if (cardioAsk) {
+      const rows = [], changes = {};
+      if (Number.isFinite(request.distance)) {
+        if (!(request.distance > 0 && request.distance <= 500)) return {invalid:"That distance isn’t realistic. Check the number."};
+        changes.distance = {value:request.distance, unit:request.distanceUnit};
+        rows.push({label:"Distance", before:set.dist ? String(set.dist) : "not recorded", after:`${request.distance} ${request.distanceUnit}`});
+      }
+      if (Number.isFinite(request.heartRate)) {
+        if (!(request.heartRate >= 30 && request.heartRate <= 240)) return {invalid:"Heart rate must be between 30 and 240 bpm."};
+        changes.heartRate = request.heartRate;
+        rows.push({label:"Average heart rate", before:set.hr ? `${set.hr} bpm` : "not recorded", after:`${request.heartRate} bpm`});
+      }
+      return {proposal:{...base, op:"history_cardio", setIndex:target.index, changes, title:`Correct ${when} ${exercise.name}`, rows,
+        reason:"Corrects the logged reading. Plans and future targets don’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name}. I’ll change ${rows.map(r => `${r.label.toLowerCase()} from ${r.before} to ${r.after}`).join(" and ")}. Is that right?`}};
+    }
+    const unit = request.unit || set.u || "lb";
+    const weight = Number.isFinite(request.weight) ? request.weight : Number(set.w);
+    const reps = Number.isInteger(request.reps) ? request.reps : Number(set.r);
+    if (!(weight > 0 && weight <= 2000) || !(Number.isInteger(reps) && reps >= 1 && reps <= 200))
+      return {invalid:"Corrections need a weight above 0 (up to 2000) and 1–200 whole reps."};
+    if (unit !== set.u) return {question:`That set was logged in ${set.u}. Give the corrected weight in ${set.u}.`};
+    if (weight === Number(set.w) && reps === Number(set.r)) return {invalid:`Set ${index + 1} already shows ${set.w} ${set.u} for ${set.r} reps.`};
+    const label = `Set ${index + 1}`;
+    return {proposal:{...base, op:"history_strength", setIndex:target.index, weight, reps, unit,
+      title:`Correct ${when} ${exercise.name}, ${label.toLowerCase()}`,
+      rows:[{label, before:`${set.w} ${set.u} × ${set.r}`, after:`${weight} ${unit} × ${reps}`}],
+      reason:"Volume and personal records are recalculated. Future plan targets don’t change.", major:false,
+      confirm:`I found ${when} ${exercise.name}. You recorded ${set.r} reps at ${set.w} ${set.u === "lb" ? "pounds" : "kilograms"} for set ${index + 1}. I’ll correct that to ${reps} reps at ${weight} ${unit === "lb" ? "pounds" : "kilograms"}. Is that right?`}};
+  }
+
+  // -------- program changes --------
+  // Weeks a scope touches. Splits phases so weeks outside the range keep their exact templates.
+  function weekRange(program, scope, currentWeek, week) {
+    const total = program.weeksTotal || Math.max(...program.blocks.flatMap(b => b.weeks));
+    if (scope === "week" || scope === "tomorrow" || scope === "date") return [week, week];
+    if (scope === "phase") {
+      const block = program.blocks.find(b => b.weeks.includes(currentWeek));
+      return block ? [currentWeek, Math.max(...block.weeks)] : [currentWeek, currentWeek];
+    }
+    return [currentWeek, total];
+  }
+  function isolateWeeks(program, from, to) {
+    const blocks = [];
+    for (const block of program.blocks) {
+      const groups = [block.weeks.filter(w => w < from), block.weeks.filter(w => w >= from && w <= to), block.weeks.filter(w => w > to)];
+      groups.forEach((weeks, g) => { if (weeks.length) blocks.push({...clone(block), weeks, _target:g === 1}); });
+    }
+    return blocks;
+  }
+  const finish = blocks => blocks.map(b => { const {_target, ...rest} = b; return rest; });
+  const itemName = (item, library) => item.ex || library.find(x => x.id === item.exId)?.n || item.exId;
+
+  // Replace one exercise. Sets and reps carry over; the old load does not (different movement, different strength).
+  function planReplace(program, {fromId, toId, scope, currentWeek, week = currentWeek, dow = null}, library) {
+    const to = library.find(x => x.id === toId), from = library.find(x => x.id === fromId);
+    if (!to || !from) return {invalid:"I couldn’t find that exercise in the library."};
+    if (fromId === toId) return {invalid:`Your plan already uses ${to.n}.`};
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    let count = 0;
+    for (const block of blocks.filter(x => x._target)) for (const day of block.days) {
+      if (dow != null && day.dow !== dow) continue;
+      for (const item of [...day.items]) {
+        if (item.exId !== fromId) continue;
+        count++;
+        if (day.items.some(other => other !== item && other.exId === toId)) {
+          // The day already has the new exercise: drop the old one instead of doubling the new one.
+          day.items.splice(day.items.indexOf(item), 1);
+          if (rows.length < 6) rows.push({label:`${day.name} · week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`,
+            before:`${itemName(item, library)} ${item.sets}×${item.reps}`, after:`removed (this day already has ${to.n})`});
+          continue;
+        }
+        if (rows.length < 6) rows.push({label:`${day.name} · week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`,
+          before:`${itemName(item, library)} ${item.sets}×${item.reps}${item.load ? " · " + item.load : ""}`, after:`${to.n} ${item.sets}×${item.reps} · start by feel`});
+        item.exId = to.id; item.ex = to.n;
+        if (item.load && /\d/.test(item.load)) { item.load = ""; }
+        item.note = [item.note, `Replaced ${from.n}: find a starting weight that leaves 2–3 reps in reserve.`].filter(Boolean).join(" ").slice(0, 200);
+      }
+    }
+    if (!count) return {invalid:`${from.n} isn’t in ${scope === "program" ? "the rest of your program" : "that part of your plan"}.`};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
+  }
+
+  // A machine or rack that can't load what the plan asks. The cap is equipment, not the person's strength.
+  const e1rm = (w, r) => w * (1 + r / 30);
+  function planEquipmentCap({exercise, weight, reps, sets, unit, cap, goal = "strength"}, library, available = null) {
+    if (!(cap > 0) || !(weight > 0)) return {invalid:"Give the equipment maximum and the planned weight."};
+    if (weight <= cap) return {fits:true};
+    const ok = x => !available || !x.e || x.e.split("|").some(alt => alt.split("+").every(k => k === "bw" || available.includes(k)));
+    const options = [];
+    const goalWord = goal === "size" ? "muscle size" : goal === "endurance" ? "endurance" : "strength";
+    // Option: single-limb version on the same equipment — the cap now loads one side.
+    const unilateral = library.find(x => x.id !== exercise.id && x.p === exercise.p && /single[- ](?:leg|arm)|one[- ]arm/i.test(x.n) && ok(x))
+      || library.find(x => x.id !== exercise.id && (exercise.p === "legpress" || exercise.p === "squat") && x.p === "lunge" && ok(x) && /split squat/i.test(x.n));
+    if (unilateral) {
+      const perSide = Math.min(cap, Math.round(weight / 2 / 5) * 5 + 5 * Math.round(weight / 100));
+      options.push({id:"unilateral", exerciseId:unilateral.id, exerciseName:unilateral.n, sets, reps:`${reps} each side`, weight:Math.min(perSide, cap), unit,
+        summary:`${unilateral.n}: ${sets}×${reps} each side, about ${Math.min(perSide, cap)} ${unit} per side`,
+        why:`Each leg works against more load than half of ${weight} ${unit}, so it stays heavy enough for ${goalWord} within the ${cap} ${unit} limit.`});
+    }
+    // Option: same machine at the cap with more reps, a slower lowering and longer rest.
+    const needed = Math.ceil(30 * (e1rm(weight, reps) / cap - 1));
+    const capped = Math.min(Math.max(needed, reps + 2), 15);
+    const exact = needed <= 15;
+    options.push({id:"reps", exerciseId:exercise.id, exerciseName:exercise.n, sets, reps:`${capped}`, weight:cap, unit, tempo:"3-second lowering", rest:120,
+      summary:`${exercise.n}: ${sets}×${capped} at ${cap} ${unit}, 3-second lowering, 2 min rest`,
+      why:exact ? `${cap} ${unit} for ${capped} reps is a similar effort to ${weight} ${unit} for ${reps}.`
+        : `This is still hard work, but ${cap} ${unit} for ${capped} reps is not the same heavy ${goalWord} stimulus as ${weight} ${unit} for ${reps}.`});
+    const recommended = goal === "strength" && unilateral ? "unilateral" : "reps";
+    options.sort((x, y) => Number(y.id === recommended) - Number(x.id === recommended));
+    return {options, recommended,
+      note:`I’ll treat ${cap} ${unit} as this gym’s ${exercise.n} limit, not your strength limit. A better-equipped gym keeps your normal targets.`};
+  }
+
+  // "Make my workouts shorter" / "I only have 45 minutes": trim accessory work, keep the main lifts.
+  function estimateDayMinutes(day) {
+    let total = 0;
+    for (const item of day.items || []) {
+      if (item.kind === "warmup") { total += 5; continue; }
+      const sets = Number(item.sets) || 1, rest = Number(item.rest) || 90;
+      const cardio = /^(\d+)\s*min/i.exec(String(item.reps || ""));
+      total += 1.5 + (cardio ? Number(cardio[1]) : sets * 0.75 + (sets - 1) * rest / 60);
+    }
+    return Math.round(total);
+  }
+  function planShorten(program, {minutes, scope = "program", currentWeek, week = currentWeek, dow = null}, library) {
+    if (!(minutes >= 15 && minutes <= 240)) return {invalid:"Give a time between 15 minutes and 4 hours."};
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    for (const block of blocks.filter(x => x._target)) for (const day of block.days) {
+      if (dow != null && day.dow !== dow) continue;
+      const before = estimateDayMinutes(day);
+      if (before <= minutes) continue;
+      const trimmed = [];
+      // Accessories lose sets first (never below 2), then the last isolation/accessory items go; main lifts stay.
+      const accessories = day.items.map((item, i) => ({item, i})).filter(({item}) => item.kind !== "main" && item.kind !== "warmup").reverse();
+      for (const {item} of accessories) {
+        while (estimateDayMinutes(day) > minutes && Number(item.sets) > 2) { item.sets = Number(item.sets) - 1; trimmed.push(`${itemName(item, library)} to ${item.sets} sets`); }
+      }
+      for (const {item} of accessories) {
+        if (estimateDayMinutes(day) <= minutes) break;
+        if (item.kind === "cardio" && /^(\d+)\s*min/i.test(String(item.reps))) {
+          const m = Number(/^(\d+)/.exec(item.reps)[1]), cut = Math.max(10, m - (estimateDayMinutes(day) - minutes));
+          if (cut < m) { item.reps = `${cut} min`; trimmed.push(`${itemName(item, library)} to ${cut} min`); continue; }
+        }
+        day.items.splice(day.items.indexOf(item), 1); trimmed.push(`remove ${itemName(item, library)}`);
+      }
+      for (const item of day.items) if (item.kind === "main" && estimateDayMinutes(day) > minutes && Number(item.rest) > 150) { item.rest = 150; trimmed.push(`${itemName(item, library)} rest to 2.5 min`); }
+      if (trimmed.length && rows.length < 8) rows.push({label:`${day.name} (weeks ${block.weeks[0]}–${block.weeks.at(-1)})`, before:`about ${before} min`,
+        after:`about ${estimateDayMinutes(day)} min: ${[...new Set(trimmed)].slice(0, 4).join(", ")}`});
+    }
+    if (!rows.length) return {invalid:`Your planned workouts already fit in about ${minutes} minutes.`};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, weeks:[a, b]};
+  }
+
+  // "Change my five-day program to four days": drop the lightest day and move its main lifts to the lightest remaining days.
+  function planDays(program, {days, currentWeek}, library) {
+    if (!(Number.isInteger(days) && days >= 1 && days <= 7)) return {invalid:"Choose between 1 and 7 training days."};
+    const [a, b] = weekRange(program, "program", currentWeek, currentWeek);
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    for (const block of blocks.filter(x => x._target)) {
+      const workDays = block.days.filter(d => d.items.some(i => i.kind !== "warmup"));
+      if (workDays.length <= days) continue;
+      while (block.days.filter(d => d.items.some(i => i.kind !== "warmup")).length > days) {
+        const live = block.days.filter(d => d.items.some(i => i.kind !== "warmup"));
+        const weight = d => d.items.filter(i => i.kind === "main").length * 3 + d.items.length;
+        const drop = live.reduce((x, y) => weight(y) < weight(x) ? y : x);
+        const keep = live.filter(d => d !== drop);
+        const moved = [];
+        for (const item of drop.items.filter(i => i.kind === "main" || i.kind === "cardio")) {
+          const host = keep.reduce((x, y) => estimateDayMinutes(y) < estimateDayMinutes(x) ? y : x);
+          if (host.items.some(i => i.exId === item.exId)) continue;
+          host.items.push({...clone(item), note:[item.note, `Moved from ${drop.name}.`].filter(Boolean).join(" ")});
+          moved.push(`${itemName(item, library)} → ${host.name}`);
+        }
+        block.days.splice(block.days.indexOf(drop), 1);
+        rows.push({label:`${block.name} (weeks ${block.weeks[0]}–${block.weeks.at(-1)})`, before:`${live.length} days incl. ${drop.name} (${DAYS[drop.dow].slice(0, 3)})`,
+          after:`${live.length - 1} ${live.length - 1 === 1 ? "day" : "days"}${moved.length ? "; " + moved.join(", ") : "; its accessories are dropped"}`});
+      }
+    }
+    if (!rows.length) return {invalid:`Your plan already has ${days} or fewer training days a week.`};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, weeks:[a, b]};
+  }
+
+  // Change how an exercise is prescribed (load, sets, reps, rest, tempo note) within a scope.
+  function planPrescription(program, {exId, changes, scope = "program", currentWeek, week = currentWeek, dow = null}, library) {
+    const allowed = {};
+    if (changes.sets != null) { const n = Number(changes.sets); if (!(Number.isInteger(n) && n >= 1 && n <= 10)) return {invalid:"Sets must be 1–10."}; allowed.sets = n; }
+    if (changes.reps != null) { const r = String(changes.reps).trim(); if (!/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: each side| min| sec)?$/.test(r)) return {invalid:"Reps must look like 8, 8-10 or 20 min."}; allowed.reps = r; }
+    if (changes.rest != null) { const s = Number(changes.rest); if (!(s >= 0 && s <= 600)) return {invalid:"Rest must be 0–600 seconds."}; allowed.rest = s; }
+    if (changes.load != null) {
+      const l = String(changes.load).trim();
+      if (l && !/^(?:\d{1,4}(?:\.\d{1,2})? ?(?:lb|kg)|rpe ?\d(?:\.5)?|\d{1,3} ?% ?(?:1rm|e1rm)?|bodyweight)$/i.test(l)) return {invalid:"Load must be a weight like 185 lb, RPE 8 or 75%."};
+      if (/^(\d+(?:\.\d+)?) ?(lb|kg)$/i.test(l) && Number(/^\d+(?:\.\d+)?/.exec(l)[0]) > 2000) return {invalid:"That weight is not realistic."};
+      allowed.load = l;
+    }
+    if (changes.note != null) allowed.note = String(changes.note).replace(/[\p{Cc}<>]/gu, "").slice(0, 160);
+    if (!Object.keys(allowed).length) return {invalid:"Nothing to change."};
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    let count = 0;
+    for (const block of blocks.filter(x => x._target)) for (const day of block.days) {
+      if (dow != null && day.dow !== dow) continue;
+      for (const item of day.items) {
+        if (item.exId !== exId) continue;
+        const before = `${item.sets}×${item.reps}${item.load ? " · " + item.load : ""}${item.rest ? ` · ${item.rest}s rest` : ""}`;
+        if (allowed.note) { item.note = [item.note, allowed.note].filter(Boolean).join(" ").slice(0, 200); }
+        for (const k of ["sets", "reps", "rest", "load"]) if (k in allowed) item[k] = allowed[k];
+        count++;
+        if (rows.length < 6) rows.push({label:`${itemName(item, library)} · ${day.name}, week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`,
+          before, after:`${item.sets}×${item.reps}${item.load ? " · " + item.load : ""}${item.rest ? ` · ${item.rest}s rest` : ""}${allowed.note ? " · " + allowed.note : ""}`});
+      }
+    }
+    if (!count) return {invalid:"That exercise isn’t in that part of your plan."};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
+  }
+
+  // A cloud Coach proposal: a short list of allowed operations, each validated against the saved plan and library.
+  // The model never writes anything; unknown, unsafe or unmatched operations are rejected and listed.
+  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes"]);
+  const SCOPES = new Set(["program", "phase", "week", "tomorrow"]);
+  function extractProposal(text) {
+    const m = /```beyondrep-change\s*([\s\S]*?)```/.exec(String(text || ""));
+    if (!m) return {text:String(text || ""), proposal:null};
+    const clean = String(text).replace(m[0], "").replace(/\n{3,}/g, "\n\n").trim();
+    try {
+      const raw = JSON.parse(m[1]);
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {text:clean, proposal:null, error:"unreadable"};
+      return {text:clean, proposal:raw};
+    } catch { return {text:clean, proposal:null, error:"unreadable"}; }
+  }
+  function applyOperations(program, proposal, {currentWeek, week = currentWeek, dow = null}, library) {
+    const ops = Array.isArray(proposal?.operations) ? proposal.operations.slice(0, 24) : [];
+    const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
+    const targetWeek = Number.isInteger(proposal?.week) && proposal.week >= 1 && proposal.week <= (program.weeksTotal || 52) ? proposal.week : week;
+    const context = program.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId)));
+    let next = clone(program), rows = [], rejected = [];
+    const find = name => typeof name === "string" && name.length <= 80 ? matchExercise(name, library, context) : null;
+    for (const op of ops) {
+      if (!op || !OPS.has(op.op)) { rejected.push(`unknown change “${String(op?.op || "?").slice(0, 20)}”`); continue; }
+      let r;
+      if (op.op === "replace") {
+        const from = find(op.from), to = find(op.to);
+        r = from && to ? planReplace(next, {fromId:from.id, toId:to.id, scope, currentWeek, week:targetWeek, dow}, library) : {invalid:`couldn’t match ${!from ? op.from : op.to}`};
+      } else if (op.op === "prescribe") {
+        const ex = find(op.exercise);
+        r = ex ? planPrescription(next, {exId:ex.id, changes:{sets:op.sets, reps:op.reps, load:op.load, rest:op.rest, note:op.note}, scope, currentWeek, week:targetWeek, dow}, library) : {invalid:`couldn’t match ${op.exercise}`};
+      } else if (op.op === "remove" || op.op === "add") {
+        const ex = find(op.exercise);
+        if (!ex) { rejected.push(`couldn’t match ${String(op.exercise).slice(0, 40)}`); continue; }
+        const [a, b] = weekRange(next, scope, currentWeek, targetWeek), blocks = isolateWeeks(next, a, b);
+        const wantDay = typeof op.day === "string" ? normalize(op.day) : null;
+        let count = 0;
+        for (const block of blocks.filter(x => x._target)) for (const day of block.days) {
+          if (dow != null && day.dow !== dow) continue;
+          if (wantDay && normalize(day.name) !== wantDay && !DAYS[day.dow].startsWith(wantDay.slice(0, 3))) continue;
+          if (op.op === "remove") {
+            const i = day.items.findIndex(x => x.exId === ex.id);
+            if (i < 0) continue;
+            if (day.items[i].kind === "main" && day.items.filter(x => x.kind === "main").length === 1 && !op.allowMain) continue;
+            day.items.splice(i, 1); count++;
+            if (rows.length < 8) rows.push({label:`${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before:ex.n, after:"removed"});
+          } else {
+            if (!wantDay || day.items.some(x => x.exId === ex.id)) continue;
+            const sets = Number(op.sets), reps = String(op.reps ?? "").trim();
+            if (!(Number.isInteger(sets) && sets >= 1 && sets <= 10) || !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: min)?$/.test(reps)) { count = -1; break; }
+            if (day.items.length >= 14) continue;
+            day.items.push({exId:ex.id, ex:ex.n, kind:op.kind === "cardio" || ex.p === "cardio" ? "cardio" : "acc", sets, reps,
+              rest:Number(op.rest) >= 0 && Number(op.rest) <= 600 ? Number(op.rest) : 90, load:""});
+            count++;
+            if (rows.length < 8) rows.push({label:`${day.name} · weeks ${block.weeks[0]}–${block.weeks.at(-1)}`, before:"", after:`add ${ex.n} ${sets}×${reps}`});
+          }
+        }
+        r = count > 0 ? {next:{...clone(next), blocks:finish(blocks)}, rows:[]} : {invalid:count < 0 ? `invalid sets or reps for ${ex.n}` : `nothing to ${op.op} for ${ex.n}${wantDay ? " on " + op.day : ""}`};
+      } else if (op.op === "days") {
+        r = planDays(next, {days:Number(op.days), currentWeek}, library);
+      } else {
+        r = planShorten(next, {minutes:Number(op.minutes), scope, currentWeek, week:targetWeek, dow}, library);
+      }
+      if (r.invalid) { rejected.push(r.invalid.replace(/\.$/, "")); continue; }
+      next = r.next; rows.push(...(r.rows || []));
+    }
+    const changed = JSON.stringify(next.blocks) !== JSON.stringify(program.blocks);
+    return {next:changed ? next : null, rows:rows.slice(0, 8), rejected, scope, week:targetWeek,
+      title:String(proposal?.title || "Coach’s plan change").replace(/[\p{Cc}<>]/gu, "").slice(0, 90),
+      reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
+  }
+
+  // During a workout: "change my remaining bench sets to 185", "add a set", "drop the last set".
+  function parseRemaining(text) {
+    const t = normalize(text);
+    let m = /\b(?:change|make|set|drop|lower|raise|put) (?:my |the )?(?:remaining|rest of (?:my|the)|last|next) (?:(.+?) )?sets? (?:to|at|down to|up to) (\d+(?:\.\d+)?) ?(lb|kg)?(?: (?:for|x) (\d+|[a-z]+)(?: reps?)?)?\b/.exec(t);
+    if (m) return {exercise:m[1] || null, weight:Number(m[2]), unit:m[3] || null, reps:m[4] ? num(m[4]) : null};
+    m = /\b(?:change|make|set) (?:my |the )?(?:remaining|rest of (?:my|the)) (?:(.+?) )?sets? (?:to )?(\d+|[a-z]+) reps?\b/.exec(t);
+    if (m) return {exercise:m[1] || null, reps:num(m[2])};
+    if (/\b(?:add|one more|another) (?:a |one |an extra |another )?set\b/.test(t)) return {exercise:/\bset (?:of|on|to|for) (?:the |my )?([a-z][a-z -]+)$/.exec(t)?.[1] || null, addSets:1};
+    if (/\b(?:drop|remove|skip|cut) (?:the |my )?(?:last|final|remaining) (?:(\d|one|two|three) )?sets?\b|\bone (?:less|fewer) set\b/.test(t)) {
+      const k = /\b(?:last|final|remaining) (\d|one|two|three) sets?\b/.exec(t);
+      return {exercise:null, removeSets:k ? num(k[1]) : 1};
+    }
+    return null;
+  }
+
+  // -------- what the person said about the work --------
+  const EASY = /\b(?:easy|too light|could have done (?:\d+|[a-z]+) more|had more in the tank|felt light)\b/;
+  const HARD = /\b(?:too hard|very hard|last (?:two|2|few) reps? (?:were|was) (?:hard|difficult|tough)|grinder|failed|couldn't finish|exhausted|stopped (?:\d+|[a-z]+) minutes? early)\b/;
+  const CONCERN = /\b(?:pain(?:ful)?|hurt(?:s|ing)?|sharp (?:pain|twinge)|chest (?:pain|tight(?:ness)?|pressure)|dizz(?:y|iness)|light[- ]?headed|faint(?:ed)?|numb(?:ness)?|tingl\w*|swollen|swelling|popped|injur\w*|tweak(?:ed)?)\b/;
+  function feedbackSignals(sessions, exId, limit = 4) {
+    const recent = (sessions || []).filter(s => s && !s.completionOnly).sort((a, b) => b.start - a.start)
+      .map(s => ({s, e:s.exercises.find(e => e.exId === exId && !e.skipped)})).filter(x => x.e).slice(0, limit);
+    const out = {sessions:recent.length, easy:0, hard:0, concern:false, comments:[], allRepsHit:true, rpe:[]};
+    for (const {e} of recent) {
+      const texts = [e.feedback?.note, e.feedback?.text, ...e.sets.map(z => z.feedback?.note || z.note)].filter(Boolean).map(normalize);
+      if (texts.some(x => CONCERN.test(x))) out.concern = true;
+      if (texts.some(x => EASY.test(x)) || e.feedback?.effort === "easy") out.easy++;
+      if (texts.some(x => HARD.test(x)) || ["hard","pain"].includes(e.feedback?.effort)) out.hard++;
+      out.comments.push(...texts.slice(0, 2));
+      for (const z of e.sets.filter(z => z.done && z.t !== "w")) {
+        if (Number(z.rpe) > 0) out.rpe.push(Number(z.rpe));
+        const low = Number(String(e.target?.reps || "").split(/[-–]/)[0]);
+        if (low && Number(z.r) < low) out.allRepsHit = false;
+      }
+    }
+    return out;
+  }
+  // A progression suggestion only when more than one session agrees and nothing concerning was said.
+  function feedbackProposal(signals, {name, load}) {
+    if (signals.concern) return {safety:`You mentioned something that sounds like pain or a warning sign with ${name}. I won’t add load. If it’s sharp, worsening, or comes with dizziness, chest pain or numbness, stop and get it checked.`};
+    const avgRpe = signals.rpe.length ? signals.rpe.reduce((a, b) => a + b, 0) / signals.rpe.length : null;
+    if (signals.easy >= 2 && signals.allRepsHit && (avgRpe == null || avgRpe <= 7.5)) {
+      const step = load >= 200 ? 10 : 5;
+      return {increase:step, why:`${signals.easy} of your last ${signals.sessions} ${name} sessions felt easy and you hit every rep${avgRpe ? ` (average RPE ${avgRpe.toFixed(1)})` : ""}.`};
+    }
+    if (signals.easy === 1) return {wait:`One session felt easy. I’ll suggest more weight if the next ${name} session feels the same and you hit every rep.`};
+    if (signals.hard >= 2 || (avgRpe != null && avgRpe >= 9.5)) return {decrease:true, why:`Your last sessions of ${name} were very hard${avgRpe ? ` (average RPE ${avgRpe.toFixed(1)})` : ""}.`};
+    return {hold:`Your ${name} feedback and numbers don’t point to a change yet.`};
+  }
+
+  // -------- request parsers for program edits --------
+  function parseReplace(text) {
+    const t = normalize(text);
+    if (ADVICE.test(t)) return null;
+    const m = /\b(?:replace|swap|switch|sub(?:stitute)?) (?:out )?(?:the |my |all )?(.+?) (?:with|for|to) (?:a |an |the )?(.+?)(?: (?:in|for|on|from) (?:my|the|this|all|every|today|tomorrow|next|rest).*| (?:today|tomorrow|this week|next week|permanently|from now on|for good|going forward).*)?$/.exec(t)
+      || /\b(?:use|do) (?:a |an |the )?(.+?) instead of (?:the |my )?(.+?)(?: (?:in|for|on) .*| (?:today|tomorrow|this week|next week|permanently|from now on).*)?$/.exec(t);
+    if (!m) return null;
+    const [from, to] = /instead of/.test(m[0]) ? [m[2], m[1]] : [m[1], m[2]];
+    return {from:from.trim(), to:to.trim(), scope:scopeOf(t)};
+  }
+  function parseEquipmentCap(text) {
+    const t = normalize(text);
+    const m = /\b(?:my |the |this |our )?([a-z][a-z -]*?) (?:only goes up to|only goes to|maxes out at|max(?:es)? at|tops out at|only holds|only loads|can only (?:hold|take|load|go up to)|only has|is capped at|limit is) (\d+(?:\.\d+)?) ?(lb|kg)?\b/.exec(t)
+      || /\b(?:the )?max (?:on|for) (?:the |my )?([a-z][a-z -]*?) is (\d+(?:\.\d+)?) ?(lb|kg)?\b/.exec(t);
+    if (!m) return null;
+    const cap = Number(m[2]);
+    if (!(cap > 0 && cap <= 2000)) return {invalid:true};
+    return {exercise:m[1].replace(/^.*\b(?:my|the|this|our) /, "").replace(/^(?:home|gym's?|hotel) /, "").trim(), cap, unit:m[3] || null, home:/\bhome\b/.test(t)};
+  }
+  function parseDays(text) {
+    const t = normalize(text);
+    if (ADVICE.test(t)) return null;
+    const m = /\b(?:(\d|[a-z]+)[ -]day (?:program|plan|split|routine|schedule|workout program) (?:to|into) (?:a )?(\d|[a-z]+)[ -]days?|(?:train|work ?out|lift|go to the gym) (?:only )?(\d|[a-z]+) days? (?:a|per) week|(?:only|just) (?:have time for |can do )?(\d|[a-z]+) days?|(?:program|plan|split|routine|schedule) (?:to|into|down to) (?:only )?(\d|[a-z]+) (?:training )?days?)\b/.exec(t);
+    if (!m) return null;
+    const to = num(m[2] || m[3] || m[4] || m[5]), from = m[1] ? num(m[1]) : null;
+    return Number.isInteger(to) && to >= 1 && to <= 7 ? {days:to, from} : null;
+  }
+  function parseTime(text) {
+    const t = normalize(text);
+    if (!/\b(?:only (?:have|got)|i(?:'ve| have) (?:only )?got|have (?:only )?got|only)\b.*\b(?:min|minutes?|hour)|\b(?:shorter|too long|take too long|takes too long)\b/.test(t)) return null;
+    const m = /\b(\d{2,3}|[a-z]+(?: [a-z]+)?) ?(?:min|minutes?)\b/.exec(t);
+    let minutes = m ? (num(m[1]) || num(m[1].split(" ")[0]) + (num(m[1].split(" ")[1]) || 0)) : /\ban hour\b/.test(t) ? 60 : /\bhalf (?:an )?hour\b/.test(t) ? 30 : NaN;
+    if (!Number.isFinite(minutes) && /\bshorter|too long\b/.test(t)) minutes = null;
+    const remaining = /\b(?:another|left|remaining|more)\b/.test(t) || scopeOf(t) === "current";
+    return {minutes, remaining, scope:scopeOf(t)};
+  }
+
+  // Questions whose answer decides the scope; one at a time, only when the request needs it.
+  function scopeQuestion(kind) {
+    if (kind === "replace") return {question:"Do you want that change for today’s workout only, tomorrow, one week, or all future workouts in this program?",
+      choices:[["current","Today only"],["tomorrow","Tomorrow"],["week","This week"],["program","All future workouts"]]};
+    if (kind === "general") return {question:"Sure, I can change it. Which workout do you mean: one you already did, today’s, an upcoming one, or your whole program?",
+      choices:[["history","A past workout"],["current","Today’s workout"],["tomorrow","An upcoming workout"],["program","My whole program"]]};
+    return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
+  }
+
+  const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
+    parseEquipmentCap, parseDays, parseTime, scopeQuestion, weekRange, isolateWeeks};
+  if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
+})(typeof window === "undefined" ? globalThis : window);
