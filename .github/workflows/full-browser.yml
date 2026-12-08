@@ -95,3 +95,4 @@ jobs:
           python test/voice_identity_accept.py
           python test/model_check_accept.py
           python test/text_size_accept.py
+          python test/guided_warmup_start_accept.py

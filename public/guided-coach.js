@@ -188,6 +188,9 @@
       return {type:"workout_phase_read",phase:"warmup",mode:"saved"};
     const phaseFinished = /^(?:(?:i (?:just )?(?:finished|completed)|i(?:'m| am) done with) (?:(?:a|the|my) )?(warm[ -]?up|cool[ -]?down)|(?:the |my )?(warm[ -]?up|cool[ -]?down) (?:is )?(?:done|finished|complete))$/.exec(text);
     if (phaseFinished) return {type:"workout_phase_finished",phase:(phaseFinished[1]||phaseFinished[2]).startsWith("warm") ? "warmup" : "cooldown"};
+    // BR3-28.01: everyday ways of saying the warm-up is done; the dispatcher still asks for actual minutes.
+    if (/^(?:i (?:already |just )?warmed up(?: already| at home| on the way)?|(?:i'm |i am )?already warmed up)$/.test(text))
+      return {type:"workout_phase_finished",phase:"warmup"};
     const phaseMatch = /^(how do i|guide me through|status of|start|pause|resume|review|discard|skip|log) (?:(?:a|the|my) )?(warm[ -]?up|cool[ -]?down)(?: timer)?(?: (?:for|as) (\d+(?:\.\d+)?|[a-z]+) minutes?)?$/.exec(text);
     if (phaseMatch) {
       const [,verb,phaseName,value] = phaseMatch;

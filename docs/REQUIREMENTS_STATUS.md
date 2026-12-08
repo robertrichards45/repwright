@@ -145,6 +145,7 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-26.01 (text size option; Dynamic Type follow pending approval) | yes | yes | — | n/a | yes | [86] |
 | RW-37.02 (strict CSP) | yes | yes | — | n/a | yes | [86] |
 | RW-26.01 (text size option; Follow iPhone text size awaits device check and approval) | yes | yes | — | n/a | yes | [87] |
+| BR3-28.01 (no-warm-up plans; physical iPhone check still required) | yes | yes | — | n/a | yes | [88] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

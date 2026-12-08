@@ -576,7 +576,7 @@ window.RWGuidedSession = (() => {
       if(overCap)return `Next up, ${e.name}, set ${setNumber(e,si)}. The entered target exceeds today’s equipment limit of ${cap.weight} ${cap.unit}. Review it first.`;
       return `Next up, ${e.name}, set ${setNumber(e, si)}.${z.r || e.target?.reps ? " Aim for " + (z.r || e.target.reps) + " reps." : ""}${z.w !== "" ? " Load " + z.w + " " + (z.u === "kg" ? "kilograms" : "pounds") + "." : ""}`;
     }
-    const phaseCue = next => window.RWWorkoutPhases?.nextGuidedCue(state().ACTIVE,next);
+    const phaseCue = next => window.RWWorkoutPhases?.nextGuidedCue(state().ACTIVE,next,Date.now(),{offerGeneral:state().S.settings.guidedWarmupOffer!==false});
     const describeStep = next => phaseCue(next)?.message || describe(next);
     const restNoticeKind = phase => phase?.phase || (phase ? "warning" : "set");
     function nextCue(rest = false) {

@@ -125,7 +125,9 @@ test('legacy warm-up notes appear inside preparations as escaped reference, not 
 
 test('Guided Coach orders optional planned phases, preserves note privacy, and never logs them',()=>{
   const w=workout(), next={e:w.exercises[0]};
-  assert.equal(P.nextGuidedCue(w,next),null);
+  // BR3-28.01: without a planned warm-up the default is an optional general offer; with the offer off, nothing.
+  assert.equal(P.nextGuidedCue(w,next,Date.now(),{offerGeneral:false}),null);
+  assert.equal(P.nextGuidedCue(w,next).general,true);
   w.warmupNote='Private movements <custom note>';
   const note=P.nextGuidedCue(w,next);
   assert.equal(note.phase,'warmup');

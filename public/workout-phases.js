@@ -133,7 +133,10 @@
   }
   // Guided cues are advisory and never start a timer or record completed activity.
   // The authored note stays in the workout UI, not in cloud speech requests.
-  function nextGuidedCue(workout,next,now=Date.now()){
+  // BR3-28.01: with options.offerGeneral (default on), a workout whose plan has no warm-up still starts with an
+  // optional, skippable general warm-up — the same guidance the Train card shows — instead of jumping to set 1.
+  // Nothing is recorded unless the athlete reports it; "skip warm-up" records a skip and moves on.
+  function nextGuidedCue(workout,next,now=Date.now(),options={}){
     if(!workout||workout.interval||workout.outdoorRun)return null;
     const warning=safety(workout);
     if(warning)return {message:warning};
@@ -141,7 +144,15 @@
     const hasNote=typeof workout.warmupNote==='string'&&!!workout.warmupNote.trim();
     const phase=next&&canChange(workout,'warmup')?'warmup':
       !next&&canChange(workout,'cooldown')?'cooldown':null;
-    if(!phase||recordsNow[phase]||(!targets?.[phase]&&!(phase==='warmup'&&hasNote)&&activeTimer?.phase!==phase))return null;
+    const generalWarmup=phase==='warmup'&&options.offerGeneral!==false&&!targets?.warmup&&!hasNote&&activeTimer?.phase!=='warmup';
+    if(!phase||recordsNow[phase])return null;
+    if(generalWarmup){
+      const steps=plan('warmup','general',workout).steps;
+      const easy=steps.length>1?' Then '+steps[1].charAt(0).toLowerCase()+steps[1].slice(1).replace(/ Use the existing warm-up set controls.*$/,''):'';
+      return {phase,showNote:false,general:true,message:'Before your first set, an optional warm-up: about 5 minutes of easy activity, building gradually.'+easy+
+        ' Say “start warm-up” for a timer or “skip warm-up” to go straight to your first set.'};
+    }
+    if(!targets?.[phase]&&!(phase==='warmup'&&hasNote)&&activeTimer?.phase!==phase)return null;
     const label=labels[phase];
     if(activeTimer?.phase===phase){
       const cue=activeTimer.status==='review'||!activeTimer.left
