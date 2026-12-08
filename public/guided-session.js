@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     // Recognized but uncommitted set notes stay only in memory, never in Coach history.
     const setFeedbackDrafts = new WeakMap();
@@ -16,8 +16,13 @@ window.RWGuidedSession = (() => {
       return saved.note;
     }
     function discardSetFeedback(exercise,set) {
-      if (unsavedSetFeedback(exercise,set)) setFeedbackDrafts.delete(set);
+      if (set && setFeedbackDrafts.delete(set)) refreshSetFeedbackDrafts?.();
       if (prompted?.set===set && set) delete prompted.retryText;
+    }
+    function pendingSetFeedbackDrafts() {
+      const active = state().ACTIVE;
+      return (active?.exercises || []).flatMap((exercise,ei) => exercise.skipped ? [] :
+        exercise.sets.flatMap((set,si) => unsavedSetFeedback(exercise,set) ? [{exercise,set,ei,si}] : []));
     }
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
@@ -476,7 +481,7 @@ window.RWGuidedSession = (() => {
       try { result = await savePromptAnswer(target,value); }
       catch { result = {ok:false,reason:"storage"}; }
       if (result.ok) {
-        if(set) setFeedbackDrafts.delete(set);
+        if (set) discardSetFeedback(target.exercise,set);
         return true;
       }
       // The exact set can remain valid even if its voice dialog or prompt went away.
@@ -484,6 +489,7 @@ window.RWGuidedSession = (() => {
       if (set && ["storage","busy"].includes(result.reason) && target.workout===state().ACTIVE &&
           set.at===loggedAt && validPromptTarget(target)) {
         setFeedbackDrafts.set(set,{workout:target.workout,exercise:target.exercise,loggedAt,note:value.slice(0,400)});
+        refreshSetFeedbackDrafts?.();
       }
       if (prompted !== target) return false;
       if (result.reason === "changed") {
@@ -1073,6 +1079,7 @@ window.RWGuidedSession = (() => {
         return reply(waiting ? `Good. ${waiting.name} is waiting later in your workout.` : "Got it.",true);
       }
       if (command.type === "finish_workout") {
+        if (pendingSetFeedbackDrafts().length) return reply("There’s unsaved set feedback in Train. Review or discard it before finishing.",true);
         if (ACTIVE.interval || ACTIVE.outdoorRun) return reply("Finish or stop the running tracker before ending the workout.",true);
         return propose({kind:"action",command:{...command,target:workoutTarget(ACTIVE)}},
           "Finish the workout and save your logged sets? Confirm or cancel.");
@@ -1197,7 +1204,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, cardioStarted, autoStart, autoStartEnabled};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
   }
   return {install};
 })();
