@@ -138,6 +138,35 @@ async def main():
         measured=await page.evaluate("()=>RWDB.get('sessions','health-correct')")
         assert measured["workoutNote"]=="Newer Apple Health workout note"
         assert measured["exercises"][0]["sets"][0]["hrSource"]=="health"
+        async def edit_bpm():
+            await page.get_by_text("Log or edit cardio heart rate",exact=True).click()
+            await page.get_by_role("button",name="Edit heart rate for Spin bike, set 1",exact=True).click()
+        await edit_bpm()
+        bpm=page.get_by_label("Average heart rate (bpm)",exact=True)
+        await expect(bpm).to_have_value("142")
+        save=page.get_by_role("button",name="Save heart rate",exact=True)
+        await bpm.fill("301")
+        await save.click()
+        await expect(page.get_by_text("Enter a recorded average from 1 to 300 bpm.",exact=True)).to_be_visible()
+        await bpm.fill("151")
+        await page.evaluate("""async()=>{
+          const row=await RWDB.get('sessions','health-correct');row.workoutNote='Concurrent cardio note';
+          row.exercises[0].sets[0].dist='2.4';await RWDB.put('sessions',row.id,row);
+        }""")
+        await save.click()
+        await expect(page.get_by_text("This workout changed. Reopen History before saving heart rate.",exact=True)).to_be_visible()
+        await page.reload()
+        await edit_bpm()
+        await bpm.fill("151")
+        await save.click()
+        await expect(page.get_by_text("Avg. heart rate 151 bpm (entered)",exact=False)).to_be_visible()
+        await expect(page.get_by_text("Saved 151 bpm in History.",exact=True)).to_be_visible()
+        fixed=await page.evaluate("()=>RWDB.get('sessions','health-correct')")
+        assert fixed["workoutNote"]=="Concurrent cardio note"
+        assert fixed["exercises"][0]["sets"][0]["dist"]=="2.4" and fixed["exercises"][0]["sets"][0]["min"]=="2"
+        assert fixed["exercises"][0]["sets"][0]["hr"]=="151" and "hrSource" not in fixed["exercises"][0]["sets"][0]
+        await page.reload()
+        await expect(page.get_by_text("Avg. heart rate 151 bpm (entered)",exact=False)).to_be_visible()
         assert not posts, posts
         assert not errors, errors
         await browser.close()
