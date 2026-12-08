@@ -1,5 +1,5 @@
 """Opt-in foreground reminders, overnight windows and persisted snooze, without scheduling push."""
-import asyncio, os
+import asyncio, os, re
 from datetime import datetime, timezone, timedelta
 from playwright.async_api import async_playwright, expect
 
@@ -160,11 +160,44 @@ async def main():
             await page.reload()
             if visible: await expect(card).to_be_visible()
             else: await expect(card).to_have_count(0)
+        # A tab left open can still display yesterday's controls when the
+        # next workout window opens, before the scheduled redraw runs.
+        for offset,action in [(125,"skipWorkoutReminder"),(126,"snoozeWorkoutReminder")]:
+            opening=origin+timedelta(days=offset)
+            following=opening+timedelta(days=1)
+            await page.clock.set_fixed_time(opening)
+            await page.reload()
+            await expect(card).to_be_visible()
+            original=await lookup()
+            # Advance Date only for the dispatched event, not the background
+            # redraw timers, so the fixture reliably recreates the stale card.
+            await page.evaluate("""({time,action})=>{
+                const RealDate=Date;
+                window.Date=class extends RealDate{
+                    constructor(...args){super(...(args.length?args:[time]));}
+                    static now(){return time;}
+                    static [Symbol.hasInstance](value){return value instanceof RealDate;}
+                };
+                try {document.querySelector('[data-act="'+action+'"]').click();}
+                finally{window.Date=RealDate;}
+            }""",{"time":int(following.timestamp()*1000),"action":action})
+            await page.clock.set_fixed_time(following)
+            await expect(page.locator(".toast")).to_contain_text(
+                re.compile(
+                    "changed|Skipped this workout reminder window|Workout reminder snoozed"
+                )
+            )
+            assert await lookup()==original, (action,await lookup())
+            await expect(page.locator(".toast")).to_contain_text("That workout reminder window has changed.")
+            await expect(card).to_be_visible()
+        await card.get_by_role("button",name="Skip this window").click()
+        await expect(card).to_have_count(0)
+        assert (await lookup())["action"]["date"]==(origin+timedelta(days=127)).date().isoformat()
         assert before==await page.evaluate("async()=>[await RWDB.all('programs'),await RWDB.get('kv','state')]")
         assert await page.evaluate("()=>RWDB.all('sessions')")==[]
         assert not errors, errors
         await b.close()
-    print("PASS Chromium: optional foreground workout reminder, local overnight window, reload-safe snooze, skip, repeating rotations, and a temporary pause")
+    print("PASS Chromium: optional foreground workout reminder, local overnight window, reload-safe snooze, stale-window protection, repeating rotations, and a temporary pause")
 
 
 asyncio.run(main())
