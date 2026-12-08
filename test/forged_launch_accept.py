@@ -67,22 +67,31 @@ async def main():
 
         quiet = await context_for(browser)
         page = await quiet.new_page()
+        await page.add_init_script("localStorage.setItem('br-forged-launch-sound-v1','0')")
         await page.goto(BASE)
         await expect(page.locator(".br-launch")).to_be_visible()
         assert await page.evaluate("introAudio.made") == 0
         # As soon as the keyboard focuses the app underneath, the splash goes away.
         await page.get_by_role("button",name="Start blank workout",exact=True).focus()
         assert await page.locator(".br-launch").count() == 0
+        await page.evaluate("location.hash='settings'")
+        sound = page.locator("#launchSoundSetting")
+        await expect(sound).not_to_be_checked()
+        await sound.check()
+        assert await page.evaluate("localStorage.getItem('br-forged-launch-sound-v1')") == "1"
+        await sound.uncheck()
+        assert await page.evaluate("localStorage.getItem('br-forged-launch-sound-v1')") == "0"
         await quiet.close()
 
         preview = await context_for(browser)
         page = await preview.new_page()
         await page.goto(BASE+"/forged-intro.html")
         assert await page.evaluate("introAudio.made") == 0
-        await page.get_by_role("button",name="Play intro with sound").click()
+        await page.get_by_role("button",name="Preview intro").click()
         await expect(page.locator(".br-launch")).to_be_visible()
-        await expect(page.locator(".br-launch-cracks path")).to_have_count(3)
+        await expect(page.locator(".br-launch-cracks path")).to_have_count(24)
         await expect(page.locator(".br-launch")).to_have_css("animation-duration","4s")
+        await expect(page.locator(".br-launch-controls button")).to_have_count(1)
         await page.evaluate("releaseIntroAudio()")
         await page.wait_for_function("introAudio.played === 1")
         await page.get_by_role("button",name="Skip",exact=True).click()
