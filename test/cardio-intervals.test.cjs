@@ -107,7 +107,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
       target:{sets:1,reps:'20 min',rest:0}, sets:[{id:'steady', t:'n'}]};
     render();
   },
-  feedback(note) { return saveExerciseFeedback(ACTIVE,ACTIVE.exercises[0],null,note); },
+  feedback(note) { return saveGuidedPromptAnswer({workout:ACTIVE,exercise:ACTIVE.exercises[0],type:"effort",manual:true,valid:()=>true},note); },
   promptAnswer(type,value) {
     const exercise = ACTIVE.exercises[0];
     return saveGuidedPromptAnswer({workout:ACTIVE,exercise,set:type==="heartRate" ? exercise.sets[0] : undefined,type,valid:()=>true},value);
@@ -403,7 +403,7 @@ test('steady cardio records actual time and offers a shorter target for review',
   await app.click('stopIntervals');
   assert.equal(app.completed[0].exercise.name, 'Elliptical');
   assert.equal(app.completed[0].set.min, '16.00');
-  assert.ok(app.feedback('I stopped four minutes early because it felt too hard.'));
+  assert.ok((await app.feedback('I stopped four minutes early because it felt too hard.')).ok);
   await app.click('finishW');
   assert.equal(app.session().exercises[0].feedback.effort, 'hard');
   assert.equal(app.session().exercises[0].sets[0].min, '16');

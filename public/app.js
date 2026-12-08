@@ -2672,19 +2672,13 @@ function applyExerciseFeedback(exercise, set, input, {effort, stoppedEarly, actu
   }
   return true;
 }
-function saveExerciseFeedback(session, exercise, set, input, effort, stoppedEarly, actualMinutes, enjoyment) {
-  const active = session === ACTIVE;
-  if (!applyExerciseFeedback(exercise,set,input,{effort,stoppedEarly,actualMinutes,enjoyment,at:active ? Date.now() : undefined})) return false;
-  if (active) void saveActive();
-  else void saveReviewableWorkoutEdit(session);
-  return true;
-}
 async function saveGuidedPromptAnswer(target,value,options = {}) {
   const {workout,exercise,set,type} = target;
   if (guidedWrite) return {ok:false,reason:"busy"};
   const index = workout?.exercises.indexOf(exercise) ?? -1;
   const setIndex = set && index >= 0 ? exercise.sets.indexOf(set) : -1;
-  if (ACTIVE !== workout || index < 0 || exercise.skipped || (set && setIndex < 0) || !target.valid()) {
+  if (ACTIVE !== workout || index < 0 || (exercise.skipped && !(target.manual === true && !set && type === "effort")) ||
+      (set && setIndex < 0) || !target.valid()) {
     return {ok:false,reason:"changed"};
   }
   const expected = guidedWorkoutKey(workout), draft = JSON.parse(expected);
@@ -2713,31 +2707,40 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
 function savedSetFeedbackAllowed(session, exercise, set) {
   return ["repwright","past-workout"].includes(session?.source) && !!set?.done && exercise?.sets.includes(set);
 }
-async function saveHistoricalSetFeedback(session, exercise, set, input, options, expected) {
-  if (!SESS.includes(session) || !savedSetFeedbackAllowed(session,exercise,set) || JSON.stringify(session) !== expected)
+async function saveHistoricalFeedback(session, exercise, set, input, options, expected) {
+  if (!SESS.includes(session) || (set && !savedSetFeedbackAllowed(session,exercise,set)) || JSON.stringify(session) !== expected)
     return {ok:false,reason:"changed"};
-  const ei = session.exercises.indexOf(exercise), si = exercise.sets.indexOf(set);
-  if (ei < 0 || si < 0) return {ok:false,reason:"changed"};
+  const ei = session.exercises.indexOf(exercise), si = set ? exercise.sets.indexOf(set) : -1;
+  if (ei < 0 || (set && si < 0)) return {ok:false,reason:"changed"};
   const updated = JSON.parse(expected);
   if (!applyExerciseFeedback(updated.exercises[ei],updated.exercises[ei].sets[si],input,options))
     return {ok:false,reason:"invalid"};
-  // Old advice did not consider the corrected feedback. Leave a new AI review optional.
-  if (updated.coachReview) updated.coachReview.status = "stale";
+  // Keep the existing opt-in review behavior for exercise edits, but only after the
+  // correction commits. Set edits do not schedule a new provider request.
+  const provider = SERVER.provider || S.settings.aiConsentProvider;
+  const refreshReview = !set && automaticWorkoutReviewsEnabled() && hasAiConsent(provider);
+  if (refreshReview) updated.coachReview = {status:"pending",provider};
+  else if (updated.coachReview) updated.coachReview.status = "stale";
   try {
     if (!await RWDB.compareAndPutCardioSession(session.id,expected,updated)) return {ok:false,reason:"changed"};
     const index = SESS.indexOf(session);
     if (index >= 0 && JSON.stringify(session) === expected) SESS[index] = updated;
+    if (refreshReview) void reviewWorkout(updated,true,true);
     return {ok:true};
-  } catch (error) { warnSave(error); return {ok:false,reason:"storage"}; }
+  } catch { return {ok:false,reason:"storage"}; }
 }
 function feedbackEditor(session, exercise, set) {
   if (!session || !exercise) return;
-  const old = (set || exercise).feedback || {};
-  const historicalSet = session !== ACTIVE && !!set;
-  const originalSession = historicalSet ? JSON.stringify(session) : null;
+  const originalFeedback = (set || exercise).feedback;
+  const old = originalFeedback || {};
+  const historical = session !== ACTIVE;
+  const originalSession = historical ? JSON.stringify(session) : null;
+  const originalSetTime = set?.at;
   const voiceRetry = session === ACTIVE && set && guide.canRetrySetFeedback?.(exercise,set);
   const setLabel = set && setLabelSeq(exercise)[exercise.sets.indexOf(set)];
   const cardio = !set && exercise.kind === "cardio" && exercise.sets.length === 1 && !cardioInterval(exercise.target);
+  const originalCardioSet = cardio ? exercise.sets[0] : null;
+  const initialMinutes = cardio ? Number(originalCardioSet.min) : 0;
   const dialog = sheet(`<h3>${esc(exercise.name)} · ${set ? `Set ${esc(setLabel)} feedback` : "Exercise feedback"}</h3>
     <form class="stack" id="exerciseFeedbackForm">
       <label class="f">How did it feel?<select name="effort"><option value="">Choose below or leave a note</option>${Object.entries(EFFORTS).map(([key,label]) => `<option value="${key}" ${key === old.effort ? "selected" : ""}>${label}</option>`).join("")}</select></label>
@@ -2752,27 +2755,24 @@ function feedbackEditor(session, exercise, set) {
     if (session !== ACTIVE && !SESS.includes(session)) return;
     const values = new FormData(event.currentTarget);
     const actual = Number(values.get("minutes"));
-    const previous = cardio ? Number(exercise.sets[0].min) : 0;
-    if (set && (session === ACTIVE || historicalSet)) {
-      const button = event.currentTarget.querySelector('button:not([type])');
-      if (button.disabled) return;
-      button.disabled = true;
-      const at = set.at;
-      const original = set.feedback;
-      const options = {effort:values.get("effort"),stoppedEarly:values.has("stopped")};
-      const result = historicalSet ? await saveHistoricalSetFeedback(session,exercise,set,values.get("note"),options,originalSession)
-        : await saveGuidedPromptAnswer({type:"effort",workout:session,exercise,set,
-          valid:() => set.done && set.at === at && set.feedback === original},values.get("note"),options);
-      button.disabled = false;
-      if (!result.ok) return toast(result.reason === "invalid" ? "Choose how it felt or leave a note."
-        : result.reason === "changed" ? "The set changed. Your feedback wasn’t saved." : "Couldn’t save your feedback. Try again.");
-      if (!dialog.isConnected) return;
-    } else if (!saveExerciseFeedback(session, exercise, set, values.get("note"), values.get("effort"), values.has("stopped"), actual === previous ? 0 : actual,values.get("enjoyment"))) {
-      return toast("Choose how it felt, enter your time, or leave a note.");
-    }
+    const button = event.currentTarget.querySelector('button:not([type])');
+    if (button.disabled) return;
+    button.disabled = true;
+    const options = {effort:values.get("effort"),stoppedEarly:values.has("stopped"),
+      actualMinutes:actual === initialMinutes ? 0 : actual,enjoyment:values.get("enjoyment")};
+    const result = historical ? await saveHistoricalFeedback(session,exercise,set,values.get("note"),options,originalSession)
+      : await saveGuidedPromptAnswer({type:"effort",workout:session,exercise,set,manual:true,
+        valid:() => (set || exercise).feedback === originalFeedback &&
+          (!set || (set.done && set.at === originalSetTime)) &&
+          (!cardio || (exercise.sets.length === 1 && exercise.sets[0] === originalCardioSet &&
+             !cardioInterval(exercise.target) && Object.is(Number(originalCardioSet.min),initialMinutes)))},values.get("note"),options);
+    button.disabled = false;
+    if (!result.ok) return toast(result.reason === "invalid" ? "Choose how it felt, enter your time, or leave a note."
+      : result.reason === "changed" ? (set ? "The set changed. Your feedback wasn’t saved." : "The workout changed. Your feedback wasn’t saved.")
+      : "Couldn’t save your feedback. Try again.");
+    if (!dialog.isConnected) return;
     closeSheet();
-    if (historicalSet) render();
-    else if (session !== ACTIVE) go("session/" + session.id);
+    if (historical && !set) go("session/" + session.id);
     else render();
     toast("Feedback saved");
   };

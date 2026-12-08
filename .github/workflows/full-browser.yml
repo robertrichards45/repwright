@@ -63,6 +63,7 @@ jobs:
           python test/dispatcher_accept.py
           python test/dumbbell_accept.py
           python test/exercise_setup_accept.py
+          python test/exercise_feedback_commit_accept.py
           python test/false_activation_accept.py
           python test/feature_switches_accept.py
           python test/handsfree_panel_accept.py
