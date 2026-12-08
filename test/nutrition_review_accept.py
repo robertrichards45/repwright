@@ -33,6 +33,12 @@ async def main():
                 return await r.continue_()
             code=r.request.url.rsplit("/",1)[-1]
             looked_up.append(code)
+            servings={"87650001":"1,000 g","87650002":"2 × 25 g","87650003":"30–45 g",
+                      "87650004":"1/2 cup (37,5 g)","87650005":"35 g (1 bar)",
+                      "87650006":"35 g (100 g pack)","87650007":"1/2 g"}
+            if code in servings:
+                return await r.fulfill(json={"name":"Serving-weight fixture","serving":servings[code],
+                    "nutrition":{"cal":200,"protein":10,"carbs":20,"fat":8}})
             if code=="87654321":
                 return await r.fulfill(json={"name":"No gram-weight fixture","serving":"1 bowl",
                     "nutrition":{"cal":200,"protein":10,"carbs":20,"fat":8}})
@@ -178,6 +184,27 @@ async def main():
         await expect(dialog.locator("#rwBarcode_cal")).to_have_value("")
         await expect(log).to_be_disabled()
         assert await page.evaluate("d=>RWDB.get('meals',d)",target_day)==logged
+        await dialog.get_by_role("button",name="Cancel",exact=True).click()
+        await page.get_by_role("button",name="Scan barcode").click()
+        for code_value, weight, calories_value in [
+            ("87650001","",""),("87650002","",""),("87650003","",""),
+            ("87650004","37.5","75"),("87650005","35","70"),
+            ("87650006","",""),("87650007","","")
+        ]:
+            await code.fill(code_value)
+            await lookup.click()
+            await expect(dialog.get_by_text("Serving-weight fixture",exact=True)).to_be_visible()
+            await expect(grams).to_have_value(weight)
+            await expect(dialog.locator("#rwBarcode_cal")).to_have_value(calories_value)
+            if weight:
+                await expect(log).to_be_enabled()
+            else:
+                await expect(dialog).to_contain_text("doesn’t give one clear serving weight")
+                await expect(log).to_be_disabled()
+        await grams.fill("12.5")
+        await expect(dialog.locator("#rwBarcode_cal")).to_have_value("25")
+        await expect(log).to_be_enabled()
+        assert (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==logged
         await dialog.get_by_role("button",name="Cancel",exact=True).click()
         selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
         await page.locator("#mealPhoto").set_input_files(selected)

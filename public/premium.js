@@ -1120,6 +1120,18 @@ window.RWPremium = (() => {
         } finally { canvas.width=canvas.height=1; }
       } finally { URL.revokeObjectURL(url); }
     }
+    function barcodeServingGrams(label) {
+      // Ambiguous separators, fractions, multipacks and multiple weights
+      // should be confirmed by the athlete rather than parsed as a portion.
+      const text=label.trim();
+      const leading=text.match(/^(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:g|grams?)(?:\s*\(([^()]*)\))?$/i);
+      const measure=text.match(/^([^()]+?)\s*\(\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:g|grams?)\s*\)$/i);
+      const extra=leading?.[2]??measure?.[1]??"";
+      if(/\b\d[\d.,]*\s*(?:g|grams?|mg|kg)\b|[×*]|\b\d\s*x\s*\d/i.test(extra))return "";
+      const raw=leading?.[1]??measure?.[2];
+      const amount=Number(raw?.replace(",","."));
+      return finite(amount,1,5000)?String(amount):"";
+    }
     function barcodeDialog() {
       const {fuelDate:day}=state(), openedToday=day===ymd();
       const sizeLimit=25*1024*1024;
@@ -1285,12 +1297,11 @@ window.RWPremium = (() => {
           if(!isCurrent())return;
           if (!response.ok) throw new Error(product.error || "Lookup failed.");
           const servingText=typeof product.serving==="string"?product.serving:"";
-          const serving=servingText.match(/(\d+(?:[.,]\d+)?)\s*g\b/i)?.[1];
-          const labelGrams=Number(serving?.replace(",", "."));
-          const base=finite(labelGrams,1,5000)?String(labelGrams):"";
+          const base=barcodeServingGrams(servingText);
+          const unclear=/(?:^|[^a-z])(?:g|grams?)\b/i.test(servingText);
           panel.innerHTML = `<div class="card stack"><h3>${esc(product.name)}</h3><p class="small mute">Source: <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>${servingText ? " · Label serving: " + esc(servingText) : ""}. Label data can be incomplete.</p>
-            ${base?"":'<p class="small mute">The label doesn’t give a serving weight in grams. Enter the amount you ate to calculate nutrients.</p>'}
-            <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" min="1" max="5000" value="${base}"></label>
+            ${base?"":`<p class="small mute">${unclear?"The label doesn’t give one clear serving weight in grams.":"The label doesn’t give a serving weight in grams."} Enter the amount you ate to calculate nutrients.</p>`}
+            <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" min="1" max="5000" step="any" value="${base}"></label>
             <div class="grid2">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" min="0" step="any" ${product.nutrition[k] == null ? "placeholder='Not listed'" : ""}></label>`).join("")}</div>
             <button class="btn pri" id="rwBarcodeLog">Log reviewed serving</button></div>`;
           const grams=$("#rwBarcodeGrams",panel),log=$("#rwBarcodeLog",panel);
