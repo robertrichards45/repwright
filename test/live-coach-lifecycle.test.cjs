@@ -8,7 +8,7 @@ const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 
 function harness({micDenied = false} = {}) {
-  const nodes = new Map(), timers = new Map(), peers = [], tracks = [];
+  const nodes = new Map(), timers = new Map(), durations = new Map(), peers = [], tracks = [];
   let nextTimer = 0, fetches = 0, lastBody = null;
   const dialog = {isConnected:true, querySelector(sel) {
     if (!nodes.has(sel)) nodes.set(sel, {value:"marin", pause() {}, async play() {}, setAttribute() {}});
@@ -26,7 +26,8 @@ function harness({micDenied = false} = {}) {
   const window = {RTCPeerConnection:Peer, addEventListener() {}};
   runInNewContext(readFileSync(require.resolve("../public/live-coach.js"), "utf8"), {
     window, document:{body:{}, hidden:false, addEventListener() {}}, RTCPeerConnection:Peer, AbortController,
-    setTimeout:(cb, ms) => { const id = ++nextTimer; timers.set(id, cb); return id; }, clearTimeout:id => timers.delete(id),
+    setTimeout:(cb, ms) => { const id = ++nextTimer; durations.set(id, ms); timers.set(id, cb); return id; },
+    clearTimeout:id => { durations.delete(id); timers.delete(id); },
     MutationObserver:class { observe() {} },
     navigator:{mediaDevices:{getUserMedia:async () => {
       if (micDenied) throw Object.assign(new Error("denied"), {name:"NotAllowedError"});
@@ -36,7 +37,7 @@ function harness({micDenied = false} = {}) {
     fetch:async (url, req) => { fetches++; lastBody = JSON.parse(req.body); return new Response(answer); },
   });
   window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx"});
-  return {nodes, timers, peers, tracks, start:() => nodes.get("#liveCoachStart").onclick(),
+  return {nodes, timers, durations, peers, tracks, start:() => nodes.get("#liveCoachStart").onclick(),
     status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches, lastBody:() => lastBody};
 }
 const released = h => { const p = h.peers.at(-1), t = h.tracks.at(-1); return p.closed && p.channel.closed && t.stopped && h.timers.size === 0; };
@@ -62,6 +63,30 @@ test("a dropped connection (offline) and a service error both release the microp
   // Late events from an old call are ignored.
   h.peers[0].channel.onmessage({data:JSON.stringify({type:"output_audio_buffer.started"})});
   assert.match(h.status(), /ended the conversation/);
+});
+
+test("brief connection interruptions recover; persistent ones release the mic without another provider request", async () => {
+  const h = harness();
+  await h.start();
+  const peer = h.peers[0];
+  peer.connectionState = "disconnected";
+  peer.onconnectionstatechange();
+  peer.onconnectionstatechange();
+  assert.match(h.status(), /trying to recover/i);
+  assert.equal([...h.durations.values()].filter(ms=>ms===8000).length, 1);
+  assert.equal(h.tracks[0].stopped, undefined);
+  peer.connectionState = "connected";
+  peer.onconnectionstatechange();
+  assert.match(h.status(), /connection restored/i);
+  assert.ok(![...h.durations.values()].includes(8000));
+  assert.equal(h.fetches(), 1);
+  peer.connectionState = "disconnected";
+  peer.onconnectionstatechange();
+  const id = [...h.durations.entries()].find(([,ms])=>ms===8000)[0];
+  h.timers.get(id)();
+  assert.ok(released(h));
+  assert.match(h.status(), /tap start to reconnect/i);
+  assert.equal(h.fetches(),1);
 });
 
 test("a refused microphone leaves no connection behind", async () => {
