@@ -40,14 +40,17 @@ async def return_from_sleep(browser):
           const s=(await RWDB.get('kv','state'))??structuredClone(window.__rw.state.S);
           Object.assign(s.settings,{sound:true,vibrate:true,intervalCountdown:false,guideAutoStart:false});
           await RWDB.put('kv','state',s);
-          if(kind==="rest"){w.restEnd=now+12000;w.restFor=e.name;}
+          if(kind==="rest"){w.restEnd=now+120000;w.restFor=e.name;}
           else if(kind==="warmup"){w.phaseTimer={version:1,phase:'warmup',target:60,elapsed:0,status:'running',startedAt:now};}
           else w.interval={work:kind==="steady"?60:30,recovery:60,...(kind==="steady"?{steady:true}:{}),
             exercise:e.uid,exId,sets:kind==="steady"?['one']:['one','two'],index:0,phase:'work',end:now+30000};
           await RWDB.put('kv','active',w);
         }""",kind)
         await page.reload()
-        await page.wait_for_function("kind=>window.__rw?.state.ACTIVE?.id===kind",arg=kind)
+        # Wait for boot to restore the clock, not just to read the workout.
+        # Active data can become visible while boot still awaits other stores.
+        clock={"rest":"#timer","warmup":"#phaseClock","steady":"#intervalTimer","interval":"#intervalTimer"}[kind]
+        await expect(page.locator(clock)).to_be_visible()
         await page.evaluate("""async kind=>{
           await armWorkoutAudio(true);
           const timeout=kind==="rest"?window.__rw.state.ACTIVE.restEnd:kind==="warmup"?
