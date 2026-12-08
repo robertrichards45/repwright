@@ -2323,7 +2323,7 @@ function commitSteadyFinish(workout,timer,exercise,now,stop) {
   const seconds=Math.min(timer.work,Math.max(0,Math.floor(timer.work+(now-timer.end)/1000)));
   const eligible=set&&!set.done&&!exercise.skipped&&exercise.exId===timer.exId&&seconds>0;
   const retry=steadySaveIssue?.timer===timer;
-  if(!retry&&eligible&&!stop&&now>=timer.end&&!document.hidden){haptic("success");timerSignal(880);}
+  if(!retry&&eligible&&!stop&&now>=timer.end&&foregroundTimerDeadline(timer.end)){haptic("success");timerSignal(880);}
   // A chime is a timer event, not a claim that the measured data was saved.
   guidedWrite=true;
   const promise=(async()=>{
@@ -2410,7 +2410,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
     const exercise=draft.exercises[ei], clock=draft.interval;
     const effort=/\bbrisk\b/i.test(exercise?.target?.reps)?"brisk":"";
     const completed=[];
-    let recoveryId, advanced=false;
+    let recoveryId, boundary=null;
     while(draft.interval){
       const set=exercise?.sets.find(z=>z.id===clock.sets[clock.index]);
       if(!set||set.done||exercise.skipped||exercise.exId!==clock.exId){
@@ -2424,7 +2424,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
         }
         break;
       }
-      advanced=true;
+      boundary=clock.end;
       if(clock.phase==="work"){
         clock.phase="recovery";clock.end+=clock.recovery*1000;recoveryId=set.id;
         continue;
@@ -2438,7 +2438,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
     if(stop)delete draft.interval;
     if(retry&&draft.interval)clock.end+=Math.max(0,Date.now()-now);
     // The boundary cue marks elapsed time, not a successful database write.
-    if(advanced&&!stop&&!retry&&!document.hidden){
+    if(boundary!==null&&!stop&&!retry&&foregroundTimerDeadline(boundary)){
       haptic("success");
       timerSignal(draft.interval?.phase==="recovery"?520:880);
     }
@@ -2536,6 +2536,12 @@ async function changeRestTimer(workout,deadline,change) {
   if(change==="skip"){if(guide.enabled())void guide.nextCue();}
   else {haptic("success");restDone();}
 }
+// Count elapsed time even when the browser sleeps, but never present a chime
+// for a boundary that occurred before the current foreground visit.
+let workoutTimerForegroundAt=Date.now();
+function foregroundTimerDeadline(deadline) {
+  return !document.hidden && deadline>=workoutTimerForegroundAt;
+}
 let lastPhaseCue=null;
 let reminderMinute=-1;
 function tickFn() {
@@ -2547,23 +2553,27 @@ function tickFn() {
     if(phaseClock&&phaseClock.textContent!==clockText)phaseClock.textContent=clockText;
     const cue=RWWorkoutPhases.timerReached(ACTIVE,view), status=$("#phaseReached");
     if(status&&status.textContent!==(cue?.message||""))status.textContent=cue?.message||"";
-    if(cue&&cue.key!==lastPhaseCue&&!document.hidden){
+    if(cue&&cue.key!==lastPhaseCue){
       lastPhaseCue=cue.key;
-      timerSignal(660);
-      if(S.settings.vibrate&&NATIVE()&&!navigator.vibrate)haptic("success");
+      const deadline=view.startedAt+(view.target-ACTIVE.phaseTimer.elapsed)*1000;
+      if(foregroundTimerDeadline(deadline)){
+        timerSignal(660);
+        if(S.settings.vibrate&&NATIVE()&&!navigator.vibrate)haptic("success");
+      }
     }
   }
   const el = $("#elapsed"); if (el && ACTIVE) el.textContent = workoutDuration(Date.now() - ACTIVE.start);
   if (ACTIVE?.interval) { tickIntervals(Date.now()); return; }
   guide.cardioTick(Date.now());
   if (!restEnd || restControlWrite) return;
-  const left = Math.ceil((restEnd - Date.now()) / 1000); let t = $("#timer");
+  const deadline=restEnd, left = Math.ceil((deadline - Date.now()) / 1000); let t = $("#timer");
   if (left <= 0) {
     if (t) t.remove();
     restEnd = 0;
-    haptic("success");
+    const inApp=foregroundTimerDeadline(deadline);
+    if(inApp)haptic("success");
     if (ACTIVE) { ACTIVE.restEnd = 0; saveActive(); }
-    restDone();
+    restDone(inApp);
     return;
   }
   if (!t && route() === "train") $("#thumbbar")?.insertAdjacentHTML("afterbegin", timerHtml());
@@ -2753,12 +2763,11 @@ function drawRestCompletion() {
   if (status.textContent !== message) status.textContent = message;
   status.hidden = !message;
 }
-function restDone() {
-  const receipt = restCompletion = {workout:ACTIVE,outcome:null};
+function restDone(inApp=true) {
+  const receipt = restCompletion = {workout:ACTIVE,outcome:inApp?null:"hidden"};
   drawRestCompletion();
   if (guide.enabled()) void guide.nextCue(true);
-  const signal = timerSignal(880);
-  void signal.then(outcome=>{
+  if(inApp)void timerSignal(880).then(outcome=>{
     if (restCompletion !== receipt || ACTIVE !== receipt.workout) return;
     receipt.outcome = outcome;
     drawRestCompletion();
@@ -8588,8 +8597,13 @@ document.addEventListener("change", async e => {
   if (t.id==="edScope"&&editBuf) { editBuf.scope=t.value==="week"?"week":"phase"; return; }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; }
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFn(); void syncHeartRate(); } });
-window.addEventListener("rw-health-resume", () => { tickFn(); void syncHeartRate(); });
+function resumeWorkoutTimers() {
+  if(!document.hidden)workoutTimerForegroundAt=Date.now();
+  tickFn();
+  void syncHeartRate();
+}
+document.addEventListener("visibilitychange", () => { if(!document.hidden)resumeWorkoutTimers(); });
+window.addEventListener("rw-health-resume",resumeWorkoutTimers);
 window.addEventListener("rw-native", () => { if (["settings","help","connect"].includes(route())) render(); });
 
 window.addEventListener("rw-guided-result",event=>{

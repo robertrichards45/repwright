@@ -13,6 +13,81 @@ window.AudioContext=class {
   createOscillator(){const ctx=this;return {frequency:{},connect(){},start(){if(ctx.state==="running")window.cardioTones.push(this.frequency.value);},stop(){}};}
 };"""
 
+async def return_from_sleep(browser):
+    """Simulate a suspended webview with no callbacks until it is shown again."""
+    ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True)
+    await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+    await ctx.add_init_script(SPEECH + """
+      window.visibilityFixture=false;
+      Object.defineProperty(document,"hidden",{get:()=>window.visibilityFixture});
+      window.timerVibrations=[];
+      Object.defineProperty(navigator,"vibrate",{value:p=>{window.timerVibrations.push(p);return true;}});
+    """)
+    page = await ctx.new_page()
+    errors=[];page.on("pageerror",lambda error: errors.append(str(error)))
+    await page.clock.install()
+    await page.goto(BASE + "/#train")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    for kind in ["rest", "warmup", "steady", "interval"]:
+        await page.evaluate("""async kind=>{
+          const now=Date.now();
+          const strength=kind==="rest"||kind==="warmup";
+          const exId=strength?"barbell-bench-press":kind==="steady"?"spin-bike-steady":"spin-bike-intervals";
+          const e={uid:'ex',exId,name:strength?"Bench press":"Spin bike",kind:strength?"strength":"cardio",
+            target:{sets:2,reps:strength?"8":kind==="steady"?"1 min":"30 s hard",rest:60},
+            sets:[{id:'one',t:'n',done:kind==="rest"},{id:'two',t:'n'}]};
+          const w={id:kind,name:'Sleep and resume',start:now,swaps:[],exercises:[e]};
+          const s=(await RWDB.get('kv','state'))??structuredClone(window.__rw.state.S);
+          Object.assign(s.settings,{sound:true,vibrate:true,intervalCountdown:false,guideAutoStart:false});
+          await RWDB.put('kv','state',s);
+          if(kind==="rest"){w.restEnd=now+120000;w.restFor=e.name;}
+          else if(kind==="warmup"){w.phaseTimer={version:1,phase:'warmup',target:60,elapsed:0,status:'running',startedAt:now};}
+          else w.interval={work:kind==="steady"?60:30,recovery:60,...(kind==="steady"?{steady:true}:{}),
+            exercise:e.uid,exId,sets:kind==="steady"?['one']:['one','two'],index:0,phase:'work',end:now+30000};
+          await RWDB.put('kv','active',w);
+        }""",kind)
+        await page.reload()
+        # Wait for boot to restore the clock, not just to read the workout.
+        # Active data can become visible while boot still awaits other stores.
+        clock={"rest":"#timer","warmup":"#phaseClock","steady":"#intervalTimer","interval":"#intervalTimer"}[kind]
+        await expect(page.locator(clock)).to_be_visible()
+        await page.evaluate("""async kind=>{
+          await armWorkoutAudio(true);
+          const timeout=kind==="rest"?window.__rw.state.ACTIVE.restEnd:kind==="warmup"?
+            window.__rw.state.ACTIVE.phaseTimer.startedAt+60000:window.__rw.state.ACTIVE.interval.end;
+          const wall=Date.now;
+          window.visibilityFixture=true;
+          document.dispatchEvent(new Event('visibilitychange'));
+          const offset=timeout-wall()+3500;
+          Date.now=()=>wall()+offset;
+          window.visibilityFixture=false;
+          if(kind==="steady")window.dispatchEvent(new Event('rw-health-resume'));
+          else document.dispatchEvent(new Event('visibilitychange'));
+        }""",kind)
+        if kind=="rest":
+            await expect(page.locator("#restCompletion")).to_contain_text("didn’t play while BeyondRep was away")
+            await page.wait_for_function("async()=>!(await RWDB.get('kv','active')).restEnd")
+        if kind=="warmup":
+            await expect(page.locator("#phaseReached")).to_contain_text("Warm-up time reached")
+            assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("prePost")
+        if kind=="steady":
+            await expect(page.locator("#intervalTimer")).to_have_count(0)
+            assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"][0]["min"]=="1.00"
+        if kind=="interval":
+            await expect(page.get_by_text("Recover · Round 1 of 2",exact=True)).to_be_visible()
+        assert await page.evaluate("()=>window.cardioTones")==[],kind
+        assert await page.evaluate("()=>window.timerVibrations")==[],kind
+    # The next boundary is later than the return. It still plays and logs the
+    # exact completed round, without replaying the skipped work-to-rest chime.
+    delay=await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()+500")
+    await page.clock.fast_forward(delay)
+    await expect(page.get_by_text("Go hard · Round 2 of 2",exact=True)).to_be_visible()
+    assert await page.evaluate("()=>window.cardioTones")==[880]
+    stored=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
+    assert stored[0]["interval"]=={"work":30,"recovery":60} and not stored[1].get("done")
+    assert not errors,errors
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -274,7 +349,8 @@ async def main():
         assert [z["hr"] for z in bpm]==["146","154","162"] and all(z["done"] for z in bpm)
         assert not any("heart rate" in cue.lower() for cue in await page.evaluate("()=>window.__said"))
         assert not errors, errors
+        await return_from_sleep(browser)
         await browser.close()
-    print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart only comparable machine distances")
+    print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart comparable readings; returning after expired hidden timers reconciles progress without late chimes")
 
 asyncio.run(main())
