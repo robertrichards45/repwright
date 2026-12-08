@@ -57,6 +57,7 @@ jobs:
           python test/coach_set_feedback_status_accept.py
           python test/coach_checkin_recovery_accept.py
           python test/coach_live_handoff_accept.py
+          python test/mixed_coach_recovery_accept.py
           python test/coach_local_voice_retry_accept.py
           python test/coach_memory_accept.py
           python test/coach_modes_accept.py
