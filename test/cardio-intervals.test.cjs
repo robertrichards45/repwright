@@ -327,7 +327,7 @@ test('a late review failure cannot recreate a workout deleted during review', as
   assert.equal(requests,1);
 });
 
-test('stopping in recovery saves the hard effort and the heart rate for sharing', async () => {
+test('stopping in recovery shares timed work and heart rate without guessing effort', async () => {
   const app = logger();
   app.setup();
   await app.click('startIntervals');
@@ -338,7 +338,8 @@ test('stopping in recovery saves the hard effort and the heart rate for sharing'
   await app.click('finishW');
   const session = app.session();
   assert.deepEqual(session.exercises[0].sets[0].interval, {work:30, recovery:12});
-  assert.match(app.sessionText(session), /Round 1: Work 0:30 \(hard\) · Recovery 0:12 · Round time 0:42 · Avg\. heart rate 148 bpm/);
+  assert.match(app.sessionText(session), /Round 1: Work 0:30 · Recovery 0:12 · Round time 0:42 · Avg\. heart rate 148 bpm/);
+  assert.doesNotMatch(app.sessionText(session), /\(hard\)/);
   assert.equal(session.exercises[0].sets.length, 1);
 });
 
@@ -365,7 +366,7 @@ test('completed-workout shares include actual lifting and cardio data while plan
   const start = new Date(2026, 11, 6, 10).getTime();
   const session = {name:'Mixed training', start, end:start + 20 * 60000, exercises:[
     {name:'Bench press', kind:'strength', sets:[{done:true, t:'n', w:'102.25', u:'kg', r:'8'}]},
-    {name:'Bike intervals', kind:'cardio', sets:[{done:true, t:'n', interval:{work:30, recovery:60}, min:'1.50', dist:'0.40 mi', hr:'148'}]},
+    {name:'Bike intervals', kind:'cardio', sets:[{done:true, t:'n', interval:{work:30, recovery:60, effort:'hard'}, min:'1.50', dist:'0.40 mi', hr:'148'}]},
     {name:'Bike cooldown', kind:'cardio', sets:[{done:true, min:'0.50', hr:'118'}]},
   ]};
   app.shareData(plan, session);

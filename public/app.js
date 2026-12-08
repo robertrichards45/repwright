@@ -4506,10 +4506,10 @@ function machineDistanceFacts(exercise) {
 }
 function cardioShareDetails(exercise, set, delta) {
   const interval = set.interval;
-  const timedInterval = Number.isFinite(interval?.work) && interval.work > 0 && Number.isFinite(interval.recovery);
+  const timedInterval = Number.isFinite(interval?.work) && interval.work > 0 && Number.isFinite(interval.recovery) && interval.recovery>=0;
   const seconds = timedInterval ? interval.work + interval.recovery : Math.round(Number(set.min) * 60);
   const time = seconds > 0 ? `${timedInterval ? "Round time" : "Duration"} ${runClock(seconds)}` : "";
-  const effort = interval?.effort ?? "hard";
+  const effort = ["hard","brisk","easy"].includes(interval?.effort) ? interval.effort : "";
   const phases = timedInterval ? `Work ${runClock(interval.work)}${effort ? " (" + effort + ")" : ""} · Recovery ${runClock(interval.recovery)}` : "";
   const distance = cardioDistance(exercise,set);
   const scope = distance?.mode === "cumulative" ? "Cumulative distance at this round"
@@ -4519,8 +4519,14 @@ function cardioShareDetails(exercise, set, delta) {
 function sharedSetLines(exercise) {
   let working = 0, warmup = 0, drop = 0;
   const machine = exercise.kind === "cardio" ? cardioDistanceLog(exercise) : null;
-  const lines = exercise.sets.filter(set => recordedSet(exercise, set)).map(set => {
-    const label = set.t === "w" ? `W${++warmup}` : set.t === "d" ? `D${++drop}` : `Set ${set.side === "R" ? working : ++working}${set.side ? (set.side === "L" ? " left" : " right") : ""}`;
+  const lines = exercise.sets.flatMap((set,index) => {
+    // Count in the workout's order, even where only one side or a later
+    // round was logged. Missing rows are not exported as completed.
+    const prior=exercise.sets[index-1];
+    const pairedRight=set.side==="R"&&prior?.side==="L"&&prior.t===set.t;
+    const label=set.t==="w"?`W${++warmup}`:set.t==="d"?`D${++drop}`:
+      `Set ${pairedRight?working:++working}${set.side?(set.side==="L"?" left":" right"):""}`;
+    if(!recordedSet(exercise,set))return [];
     const heading = exercise.kind === "cardio" && set.interval ? label.replace(/^Set /, "Round ") : label;
     const weight = set.w != null && set.w !== "" ? `${exercise.assisted ? "assisted by " : ""}${set.w} ${["lb","kg"].includes(set.u) ? set.u : "(unit unrecorded)"}${exercise.loadBasis === "each" ? " each" : exercise.loadBasis === "total" ? " total" : ""}` : "";
     const effort = exercise.timed ? (set.sec != null && set.sec !== "" ? `${set.sec} s` : "") : set.r != null && set.r !== "" ? set.r + " reps" : "";

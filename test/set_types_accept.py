@@ -97,6 +97,19 @@ async def main():
         # RW-P54.06: the new types round-trip through sharing, reload and backup/restore.
         share = await page.evaluate("(id) => sessionText(window.__rw.state.SESS.find(s => s.id === id))", sess["id"])
         assert "Set 1 left" in share and "Set 1 right" in share and "AMRAP" in share and "45 s" in share and "assisted by 40 lb" in share, share
+        # Incomplete/imported rows must not be renumbered or acquire made-up intensity.
+        incomplete=await page.evaluate("""()=>sessionText({
+          name:'Incomplete synthetic log',start:Date.now()-100000,end:Date.now(),exercises:[
+            {name:'One-arm rows',kind:'strength',sets:[
+              {id:'l1',t:'n',side:'L'}, {id:'r1',t:'n',side:'R',done:true,w:'25',r:'10',u:'lb'},
+              {id:'l2',t:'n',side:'L'}, {id:'r2',t:'n',side:'R',done:true,w:'30',r:'9',u:'lb'}]},
+            {name:'Bike',kind:'cardio',sets:[
+              {id:'i1',t:'n'}, {id:'i2',t:'n',done:true,hr:'147',interval:{work:30,recovery:60}},
+              {id:'i3',t:'n',done:true,interval:{work:30,recovery:60,effort:'brisk'}}]}]})""")
+        assert "Set 1 right: 25 lb × 10 reps" in incomplete and "Set 2 right: 30 lb × 9 reps" in incomplete,incomplete
+        assert "Set 0" not in incomplete and " left:" not in incomplete,incomplete
+        assert "Round 1:" not in incomplete and "Round 2: Work 0:30 · Recovery 1:00" in incomplete,incomplete
+        assert "Round 3: Work 0:30 (brisk)" in incomplete and "(hard)" not in incomplete and "147 bpm" in incomplete,incomplete
         await page.reload(); await page.wait_for_timeout(600)
         again = await page.evaluate("async (id) => await RWDB.get('sessions', id)", sess["id"])
         assert again == sess, "session changed after reload"
