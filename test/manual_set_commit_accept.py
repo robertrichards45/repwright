@@ -22,6 +22,7 @@ async def main():
         page=await ctx.new_page()
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
+        await page.clock.install()
         await page.goto(BASE+"/#today")
         await page.get_by_role("button",name="Start blank workout",exact=True).click()
         await page.get_by_role("button",name="Add exercise",exact=True).click()
@@ -56,8 +57,28 @@ async def main():
         await expect(page.get_by_text("Barbell bench press: set 1 logged",exact=True)).to_be_visible()
         await expect(button).to_have_attribute("aria-pressed","true")
         assert await page.evaluate("()=>__calls.filter(x=>x.type==='restStart').length")==1
-        skip=page.get_by_role("button",name="Skip",exact=True)
-        if await skip.is_visible(): await skip.click()
+        # Manual adjustments should never replace a native alarm until the new
+        # deadline is durable, and subtracting past zero ends rest without arming a zero-second alarm.
+        async def rest_deadline():
+            return await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd")
+
+        start=await rest_deadline()
+        await fault()
+        await page.get_by_role("button",name="Add 15 seconds").click()
+        await expect(page.get_by_text("Couldn’t save the rest timer change. Try again.",exact=True)).to_be_visible()
+        assert await rest_deadline()==start
+        assert await page.evaluate("()=>__calls.filter(x=>x.type==='restStart').length")==1
+        await page.evaluate("()=>__restoreWrite()")
+        await page.get_by_role("button",name="Add 15 seconds").click()
+        await page.wait_for_function("async end=> (await RWDB.get('kv','active')).restEnd===end",arg=start+15000)
+        assert await page.evaluate("()=>__calls.filter(x=>x.type==='restStart').length")==2
+        await page.clock.fast_forward(95000)
+        cancels=await page.evaluate("()=>__calls.filter(x=>x.type==='restCancel').length")
+        await page.get_by_role("button",name="Subtract 15 seconds").click()
+        await expect(page.locator("#restCompletion")).to_contain_text("Rest is over.")
+        assert await rest_deadline()==0
+        assert await page.evaluate("()=>__calls.filter(x=>x.type==='restCancel').length")==cancels+1
+        assert await page.evaluate("()=>__calls.filter(x=>x.type==='restStart').length")==2
 
         await page.get_by_role("button",name="Log set",exact=True).click()
         quick=page.locator("#quickSet")
@@ -66,7 +87,7 @@ async def main():
         await quick.get_by_role("button",name="Complete set",exact=True).click()
         await expect(quick.locator('input[name="reps"]')).to_have_value("7")
         await expect(page.get_by_text("Couldn’t save this set. Try again.",exact=True)).to_be_visible()
-        await no_commit(1,1)
+        await no_commit(1,2)
         await page.evaluate("()=>__restoreWrite()")
         await quick.get_by_role("button",name="Complete set",exact=True).click()
         await expect(quick).to_have_count(0)
