@@ -61,19 +61,62 @@ async def main():
         frame = dialog.get_by_role("button",name="Use this frame")
         await expect(frame).to_be_enabled()
         assert len(requests)==1
+        # Delay canvas completion while the user seeks to a different frame.
+        # The old still must never become available to send after the seek.
+        await page.evaluate("""()=>{
+            const original=HTMLCanvasElement.prototype.toBlob;
+            HTMLCanvasElement.prototype.toBlob=function(cb,...args){
+                HTMLCanvasElement.prototype.toBlob=original;
+                return original.call(this,blob=>{window.deliverOldGymFrame=()=>cb(blob);},...args);
+            };
+        }""")
+        await frame.click()
+        await page.wait_for_function("typeof window.deliverOldGymFrame === 'function'")
+        await page.evaluate("""()=>new Promise(resolve=>{
+            const video=document.querySelector('#gymClipVideo');
+            video.addEventListener('seeked',resolve,{once:true});
+            video.currentTime=.25;
+        })""")
+        await expect(frame).to_be_enabled()
+        await page.evaluate("()=>window.deliverOldGymFrame()")
+        await expect(dialog.locator("#gymEquipSend")).to_be_disabled()
+        assert len(requests)==1
+
         await frame.click()
         submit_frame = dialog.get_by_role("button",name="Send selected frame for suggestions")
         await expect(submit_frame).to_be_enabled()
+        still = dialog.get_by_role("img",name="Selected video frame to review before sending")
+        await expect(still).to_be_visible()
         await expect(dialog.locator("#gymEquipResult")).to_contain_text("Nothing has been sent.")
         await page.evaluate("()=>{document.querySelector('#gymClipVideo').currentTime=.5;}")
         await expect(submit_frame).to_be_disabled()
+        await expect(still).to_be_hidden()
         await expect(frame).to_be_enabled()
         assert len(requests)==1
+        await page.evaluate("""()=>{
+            window.gymFrameObjects=new Map();
+            const make=URL.createObjectURL;
+            URL.createObjectURL=function(blob){
+                const url=make.call(this,blob);
+                window.gymFrameObjects.set(url,blob);
+                return url;
+            };
+        }""")
         await frame.click()
+        await expect(still).to_be_visible()
+        still_bytes = await still.evaluate("""img => new Promise(async(resolve,reject)=>{
+            try{
+                const blob=window.gymFrameObjects.get(img.src);
+                const reader=new FileReader();
+                reader.onload=()=>resolve(reader.result.split(",")[1]); reader.onerror=reject; reader.readAsDataURL(blob);
+            }catch(e){reject(e);}
+        })""")
         await submit_frame.click()
         await expect(dialog.locator("#gymEquipResult")).to_contain_text("No equipment has been selected for you.")
         assert len(requests)==2 and len(requests[1]["images"])==1
         assert base64.b64decode(requests[1]["images"][0]).startswith(b"\xff\xd8")
+        assert requests[1]["images"][0].split(",")[-1]==still_bytes
+        await expect(still).to_be_hidden()
         assert set(requests[1])=={"task","images","maxTokens","system","prompt"}
         assert "gym.webm" not in json.dumps(requests[1])
         await expect(dialog.locator("[data-confirmed-equip]:checked")).to_have_count(0)
