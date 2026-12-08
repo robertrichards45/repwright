@@ -7206,16 +7206,46 @@ function replaceWorkoutExercise(workout,exercise,x) {
 }
 function swapForToday(workout,exercise) {
   if (!exercise || exercise.skipped || workout.interval?.exercise === exercise.uid || workout.outdoorRun?.exercise === exercise.uid) return;
+  const expected=guidedWorkoutKey(workout), index=workout.exercises.indexOf(exercise);
   const currentProfile=()=>workout.equipmentToday?{...trainingProfile(),equipment:workoutEquipment(workout.exercises)}:trainingProfile();
   const profile = currentProfile(), pattern = exOf(exercise.exId).p || null;
+  const changed=()=>{queueOtherWindowRefresh();toast("Workout changed. Reopen the swap before trying again.");};
   pickExercise("Swap for today",{pattern,profile,replacement:exercise,exclude:workout.exercises.filter(e=>!e.skipped).map(e=>e.exId)},async id => {
-    const current = currentProfile();
-    if (ACTIVE !== workout || workout.interval?.exercise === exercise.uid || workout.outdoorRun?.exercise === exercise.uid ||
-        validateSwap(id,current.equipment || [],workout.exercises,exercise.uid,current,exercise)) return;
-    const x = exOf(id);
+    await waitForLocalActiveWrites();
+    if (ACTIVE !== workout || index < 0 || workout.exercises[index] !== exercise ||
+        guidedWorkoutKey(workout) !== expected || workout.interval?.exercise === exercise.uid ||
+        workout.outdoorRun?.exercise === exercise.uid) return changed();
+    if (guidedWrite || workoutPhaseWrite || equipmentTodayWrite || finishingWorkout) return toast("Finish the current save, then reopen the swap.");
+    const current=currentProfile(), x=EXI.get(id);
+    if (!x || (pattern && x.p !== pattern) || validateSwap(id,current.equipment || [],workout.exercises,exercise.uid,current,exercise))
+      return toast("That substitute no longer fits this workout. Reopen the swap.");
     if(workout.equipmentToday&&!equipmentModeFit(exercise,x))return toast("Choose a substitute with the same set type for this workout.");
-    if (!replaceWorkoutExercise(workout,exercise,x)) return toast("All sets are already logged. Add an exercise if you want to keep training.");
-    await saveActive(); render(); toast(`Swapped to ${x.n} for today`);
+    const draft=JSON.parse(expected);
+    if (!replaceWorkoutExercise(draft,draft.exercises[index],x)) return toast("All sets are already logged. Add an exercise if you want to keep training.");
+    guidedWrite=true;
+    let saved;
+    try {
+      saved=await RWDB.compareAndPutActive(expected,draft);
+    } catch {
+      toast("Couldn’t save the swap. Nothing changed.");
+      return;
+    } finally { guidedWrite=false; }
+    if (!saved) return changed();
+    if (ACTIVE===workout && guidedWorkoutKey(workout)===expected) {
+      if (draft.exercises.length>workout.exercises.length) {
+        // Keep the logged set objects, including any open feedback check-in.
+        exercise.sets=exercise.sets.filter(set=>recordedSet(exercise,set));
+        workout.exercises.splice(index+1,0,draft.exercises[index+1]);
+      } else {
+        workout.exercises[index]=draft.exercises[index];
+        workout.swaps=draft.swaps;
+      }
+      render();
+    } else {
+      if (ACTIVE===workout) activeSyncBase ??= expected;
+      queueOtherWindowRefresh();
+    }
+    toast(`Swapped to ${x.n} for today`);
   });
 }
 function showProposal(P) {
