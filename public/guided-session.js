@@ -224,13 +224,19 @@ window.RWGuidedSession = (() => {
       if (blob.size > (blob.type === "audio/wav" ? 2200000 : 1000000)) throw new Error("Voice cue is too large.");
       return blob;
     }
-    async function say(text, explicit = false) {
+    async function say(text, explicit = false, localPhaseFallback = false) {
       if (!available()) return;
       status(text);
-      if (session.conversation || (!explicit && session.quiet) || !session.spoken || session.listening || document.hidden || !audioReady()) return;
+      if (session.conversation || (!explicit && session.quiet) || !session.spoken || session.listening || document.hidden) return;
+      const cloudReady = audioReady();
+      if (!cloudReady && (!localPhaseFallback || state().S.settings.deviceVoiceFallback === false)) return;
       silence();
       const scope = session;
       const controller = request = new AbortController();
+      if (!cloudReady) {
+        // These cues are already built locally. Do not select a network-backed OS voice.
+        return speakOnDevice(text, controller.signal, scope.style, true);
+      }
       try {
         const blob = await voiceBlob(text, scope, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
         if (session !== scope || request !== controller || scope.listening || document.hidden) return;
@@ -294,12 +300,17 @@ window.RWGuidedSession = (() => {
       if (audioReady() && !scope.fallbackNoted) { scope.fallbackNoted = true; toast("AI voice unavailable. Using your phone’s voice for check-ins."); }
       return speakOnDevice(text, signal, scope.style);
     }
-    function speakOnDevice(text, signal, style) {
+    function speakOnDevice(text, signal, style, localOnly = false) {
       const synthesis = window.speechSynthesis;
       if (!synthesis || !window.SpeechSynthesisUtterance || signal.aborted) return false;
+      const voice = localOnly ? RWGuided.personalities.pickDeviceVoice(
+        (synthesis.getVoices?.() || []).filter(v => v.localService === true), navigator.language
+      ) : null;
+      if (localOnly && !voice) return false;
       return new Promise(resolve => {
         const cue = RWGuided.personalities.deviceCue(text, style, coachPrefs().intensity, window);
-        const timeout = setTimeout(abort, 7500);
+        if (voice) { cue.voice = voice; cue.lang = voice.lang; }
+        const timeout = setTimeout(abort, localOnly ? 16000 : 7500);
         function finish(spoken) {
           clearTimeout(timeout);
           signal.removeEventListener("abort", abort);
@@ -437,7 +448,7 @@ window.RWGuidedSession = (() => {
       if (currentPrompt()) return;
       const n = currentSet();
       const phase = phaseCue(n);
-      if (phase) return say(phase.message);
+      if (phase) return say(phase.message, false, true);
       if (n?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
       const opening = rest && n && RWGuided.personalities.encourageAtRest(coachPrefs().frequency, session.rests++) ? RWGuided.exerciseEncouragement(session.style,session.line++,n.e,coachPrefs().adult) + " " : "";
       return say(opening + describe(n));
@@ -483,18 +494,23 @@ window.RWGuidedSession = (() => {
       if (scope.spoken && audioReady() && state().SERVER.guidedCueLookup===true && nav.onLine !== false && !nav.connection?.saveData && typeof setTimeout === "function")
         setTimeout(() => { if (session === scope) void preloadRecurring(scope); }, 4000);
     }
+    function autoStartEnabled() {
+      const {settings} = state().S;
+      // Keep the effective preference for existing installs until the user chooses separately.
+      return typeof settings.guideAutoStart === "boolean" ? settings.guideAutoStart : settings.guideEffort === true;
+    }
     function autoStart() {
       const {ACTIVE,S} = state();
-      if (!ACTIVE || ACTIVE.guidanceOff || enabled() || S.settings.guideEffort !== true) return;
+      if (!ACTIVE || ACTIVE.guidanceOff || enabled() || !autoStartEnabled()) return;
       beginGuidance(ACTIVE, {spoken:!!S.settings.guideSpoken, cardio:S.settings.guideCardio !== false,
-        askEffort:true, askHeartRate:canListen() && !!S.settings.guideHeartRate,
+        askEffort:S.settings.guideEffort === true, askHeartRate:canListen() && !!S.settings.guideHeartRate,
         followUp:canListen() && !!S.settings.guideConfirmationMic});
     }
     function open() {
       if (!state().ACTIVE) return toast("Start a workout to use Guided Coach.");
       const {S} = state();
       const settings = sheet(`<h3>Guided Coach</h3><p>Hear the next set and rest cues. Check in from the workout or ask Siri to run a shortcut named “Workout Coach Check-in” that opens <code>repwright://coach/check-in</code>. BeyondRep opens its mic briefly for each check-in.</p>
-        <p class="small mute">For a noisy gym, use headphones with a microphone close to your mouth. Check-ins use on-device dictation on the updated iPhone app. Spoken coaching sends the cue text to OpenAI.</p>
+        <p class="small mute">For a noisy gym, use headphones with a microphone close to your mouth. Check-ins use on-device dictation on the updated iPhone app. Cloud speech sends the cue text to OpenAI.</p>
         <label class="switch"><input type="checkbox" id="guideSpoken" ${(S.settings.guideSpoken ?? audioReady()) ? "checked" : ""}> Speak workout cues</label>
         ${canListen() ? '<p class="small mute">In the Coach panel, spoken feedback questions open a brief on-device listening window after the question finishes.</p>' : ""}
         <label class="switch"><input type="checkbox" id="guideCardio" ${S.settings.guideCardio !== false ? "checked" : ""}> Encourage me during cardio</label>
@@ -504,7 +520,7 @@ window.RWGuidedSession = (() => {
           <p class="small mute">Opens an on-device listening window after a spoken confirmation prompt. Only confirm or cancel is accepted in that window.</p>` : ""}
         <label class="switch"><input type="checkbox" id="guideHeartRate" ${S.settings.guideHeartRate && canListen() ? "checked" : ""} ${canListen() ? "" : "disabled"}> Ask for my heart rate during cardio</label>
         <p class="small mute">${canListen() ? "After a hard interval or a completed cardio set, the coach asks for your BPM and briefly listens for your answer. Say skip if you don’t have a reading." : "Voice heart-rate entry is available in the iPhone app with on-device dictation."}</p>
-        <p class="small mute">${audioReady() ? "Music can keep playing during spoken cues in the updated iPhone app." : "You can use text now. Cloud cues need an OpenAI connection and your permission in AI settings."}</p>
+        <p class="small mute">${audioReady() ? "Music can keep playing during spoken cues in the updated iPhone app." : "Text cues work offline. Warm-up and cool-down cues can use an installed device voice if enabled."}</p>
         <div class="row"><button class="btn pri" id="guideStart">Start guided workout</button><button class="btn" data-act="close">Cancel</button></div>`);
       const startButton = settings.querySelector("#guideStart");
       startButton.onclick = async () => {
@@ -975,7 +991,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, cardioStarted, autoStart};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, cardioStarted, autoStart, autoStartEnabled};
   }
   return {install};
 })();
