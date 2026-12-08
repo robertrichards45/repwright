@@ -168,6 +168,7 @@ Columns:
 | BR3-20.03 (bounded local journal, fingerprint grouping, status workflow with fix and regression, reopen on recurrence, 90-day retention, delete) | yes | yes | — | n/a | yes | after f5716e3 | [94] |
 | BR3-20.04 (part: owner view, filter/search, redacted Markdown/JSON export; opt-in upload pending owner collection approval) | yes | yes | — | n/a | yes | after f5716e3 | [94] |
 | BR3-20.05 (part: five cut-off causes, unknown, deliberate, storage, corruption, bursts, redaction, grouping, reopen; cross-account and device checks open) | yes | yes | — | n/a | yes | after f5716e3 | [94] |
+| BR3-02 (residual: concurrent manual/guided/voice/second-window writes, duplicate logging, chat merge, stale re-check) | yes | yes | — | n/a | yes | after c42110e | [95] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | yes | — | accept 28, stage2 13, premium 3 passing (rerun in BR3-01 sweep) |
 | BR3-18 (journey and ergonomics audit: 7 journeys × iPhone sizes, themes, large text, reduced motion; plan-editor sticky bar fixed) | yes | yes | — | n/a | yes | 578fe2d | [89] owner visual sign-off separate |
 | BR3-26 / RW-12 (Live voice hangs up on every exit path; 12-min cap; no paid greeting) | yes | yes | — | — | yes | ded0032 | [90] spend caps are Codex PR #60 |

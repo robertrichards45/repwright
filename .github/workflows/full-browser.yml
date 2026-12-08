@@ -101,3 +101,4 @@ jobs:
           python test/plan_editor_actions_accept.py
           python test/coach_change_accept.py
           python test/diagnostics_accept.py
+          python test/coach_concurrency_accept.py
