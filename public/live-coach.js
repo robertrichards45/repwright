@@ -4,7 +4,7 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, deviceRoutineReadback = false, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -186,10 +186,14 @@ window.RWLiveCoach = (() => {
       if (audio.getAttribute?.("src")) audio.removeAttribute("src");
       sound.hidden = true;
     }
-    async function speak(message, settings, deviceOnly = false) {
+    async function speak(message, settings, deviceOnly = false, installedOnly = false) {
       stopPlayback();
+      const installed = installedOnly && allowDeviceFallback &&
+        window.RWPersonalities?.pickDeviceVoice((window.speechSynthesis?.getVoices?.() || []).filter(v => v.localService === true),navigator.language);
+      if (installedOnly && !installed) return;
+
       const current = playback = {controller:new AbortController()};
-      if (!deviceOnly && (message ? replyAudioAvailable : previewAvailable)) {
+      if (!deviceOnly && !installedOnly && (message ? replyAudioAvailable : previewAvailable)) {
         try {
           const response = await fetch(message ? "/api/guided-voice" : "/api/voice", {method:"POST",
             headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
@@ -213,6 +217,7 @@ window.RWLiveCoach = (() => {
       }
       if (message && window.speechSynthesis && window.SpeechSynthesisUtterance) {
         const cue = window.RWPersonalities?.deviceCue(message, settings.style, intensity, window) || new window.SpeechSynthesisUtterance(message);
+        if (installed) { cue.voice = installed; cue.lang = installed.lang; }
         current.device = true;
         cue.onend = cue.onerror = () => {
           if (playback === current) { playback = null; controls(); }
@@ -248,12 +253,12 @@ window.RWLiveCoach = (() => {
         if (!words) { status.textContent = "No check-in heard. Tap to try again."; return; }
         const isCurrent = () => current === speech && !document.hidden && dialog.isConnected;
         const local = current.feedbackKey ? await feedback.answer(current.feedbackKey,words,current.controller.signal) :
-          await commandTurn?.(words,current.controller.signal);
+          await commandTurn?.(words,current.controller.signal,{installedVoicePrivateReadback:true});
         if (!isCurrent()) return;
         if (current.feedbackKey || local) {
           status.textContent = local?.text || "Check for a new feedback prompt.";
           locallyMuted ||= !!local?.muted;
-          if (spoken && !local?.muted && !local?.quiet) await speak(status.textContent,selection(),!!current.feedbackKey || deviceRoutineReadback);
+          if (spoken && !local?.muted && !local?.quiet) await speak(status.textContent,selection(),!!current.feedbackKey || deviceRoutineReadback,local?.privateRead === true);
           return;
         }
         if (!speechTurn) {

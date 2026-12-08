@@ -143,10 +143,24 @@ async def main():
         assert saved["prePost"]["warmup"]["minutes"] == 1 and saved["prePost"]["cooldown"]["status"] == "skipped"
         assert "phaseTimer" not in saved and not errors, errors
         offline = await browser.new_context(viewport={"width":390,"height":844})
-        await offline.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        cloud_requests=[]
+        async def phase_route(r):
+            url=r.request.url
+            if not url.startswith(BASE+"/"): return await r.abort()
+            if "/api/health" in url:
+                return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            if r.request.method=="POST" and "/api/" in url:
+                cloud_requests.append((url,r.request.post_data or ""))
+                if url.endswith("/api/ai"): return await r.fulfill(json={"text":"Mock general answer."})
+                return await r.abort()
+            return await r.continue_()
+        await offline.route("**/*",phase_route)
         await offline.add_init_script("""(() => {
           window.phaseSpeech = [];
           window.onlyRemoteVoice = false;
+          window.RW_NATIVE = {guidedCoach:true};
+          window.bridgeMessages = [];
+          window.ReactNativeWebView = {postMessage:data=>window.bridgeMessages.push(JSON.parse(data))};
           const local = {name:"Installed test voice", lang:"en-US", localService:true};
           const remote = {name:"Remote test voice", lang:"en-US", localService:false, default:true};
           Object.defineProperty(window,"SpeechSynthesisUtterance",{value:class {constructor(text){this.text=text;}}, configurable:true});
@@ -188,6 +202,26 @@ async def main():
         played=await phase_page.evaluate("window.phaseSpeech")
         assert len(played)==1 and played[0]["voice"]=="Installed test voice", played
         assert "optional target is 3 minutes" in played[0]["text"] and "Private fixture" not in played[0]["text"], played
+        await phase_page.evaluate("()=>{window.phaseSpeech=[]}")
+        await phase_page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        private_panel=phase_page.get_by_role("dialog")
+        async def read_saved_note(words="read my saved warm-up"):
+            await private_panel.get_by_role("button",name="Tap to speak").click()
+            await phase_page.evaluate("""text=>{
+              const msg=window.bridgeMessages.findLast(m=>m.type==="guidedListen");
+              dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:msg.id,text}}));
+            }""",words)
+            await expect(private_panel.locator("#liveCoachStatus")).to_contain_text("Your saved warm-up note says: Private fixture warm-up movements")
+        await read_saved_note()
+        played=await phase_page.evaluate("window.phaseSpeech")
+        assert len(played)==1 and played[0]["voice"]=="Installed test voice", played
+        assert "Private fixture warm-up movements" in played[0]["text"]
+        # A remote-only OS voice must not read the private note, even when fallback is allowed.
+        await phase_page.evaluate("()=>{window.phaseSpeech=[];window.onlyRemoteVoice=true}")
+        await read_saved_note("what is my planned warm-up")
+        assert not await phase_page.evaluate("window.phaseSpeech")
+        await private_panel.get_by_role("button",name="Close",exact=True).click()
+        await phase_page.evaluate("()=>{window.onlyRemoteVoice=false}")
         state=await phase_page.evaluate("()=>RWDB.get('kv','active')")
         assert not state.get("phaseTimer") and not state.get("prePost")
         await phase_page.get_by_role("button",name="End guidance").click()
@@ -214,6 +248,60 @@ async def main():
         assert "optional target is 4 minutes" in played[0]["text"]
         assert not await phase_page.evaluate("()=>window.__rw.state.ACTIVE.phaseTimer")
         assert not outbound,outbound
+        # With cloud voice available and consented, the private command still never goes online.
+        await offline.set_offline(False)
+        await phase_page.evaluate("""async()=>{
+          const {ACTIVE,S}=window.__rw.state;
+          Object.assign(S.settings,{aiConsent:true,aiConsentProvider:"openai",liveVoiceConsent:false,deviceVoiceFallback:true,guideAutoStart:false});
+          for(const exercise of ACTIVE.exercises) for(const set of exercise.sets) set.done=false;
+          await RWDB.put("kv","active",ACTIVE);
+          await RWDB.put("kv","state",S);
+        }""")
+        await phase_page.reload()
+        await phase_page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await phase_page.locator("#guideSpoken").uncheck()
+        await phase_page.locator("#guideEffort").uncheck()
+        await phase_page.locator("#guideStart").click()
+        await expect(phase_page.locator("#guidedStatus")).to_contain_text("planned warm-up")
+        await phase_page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await expect(private_panel.get_by_role("button",name="Start live voice")).to_be_enabled()
+        await read_saved_note()
+        played=await phase_page.evaluate("window.phaseSpeech")
+        assert len(played)==1 and played[0]["voice"]=="Installed test voice", played
+        assert not cloud_requests,cloud_requests
+        await private_panel.get_by_role("button",name="Close",exact=True).click()
+        await phase_page.evaluate("()=>{window.phaseSpeech=[];window.__rw.state.S.settings.deviceVoiceFallback=false}")
+        await phase_page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await read_saved_note("what is my saved warm-up")
+        assert not cloud_requests and not await phase_page.evaluate("window.phaseSpeech")
+        await private_panel.get_by_role("button",name="Close",exact=True).click()
+        # A cached version of the panel without the private playback capability receives no note.
+        await phase_page.evaluate("""()=>{
+          window.__rw.state.S.settings.deviceVoiceFallback=true;
+          const original=RWLiveCoach.open;
+          RWLiveCoach.open=options=>{
+            const cmd=options.commandTurn;
+            return original({...options,commandTurn:(text,signal)=>cmd(text,signal)});
+          };
+        }""")
+        await phase_page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await private_panel.get_by_role("button",name="Tap to speak").click()
+        await phase_page.evaluate("""()=>{
+          const msg=window.bridgeMessages.findLast(m=>m.type==="guidedListen");
+          dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:msg.id,text:"read my saved warm-up"}}));
+        }""")
+        await expect(private_panel.locator("#liveCoachStatus")).to_have_text("Open the warm-up card in Train to see the saved note.")
+        assert not cloud_requests and not await phase_page.evaluate("window.phaseSpeech")
+        await private_panel.get_by_role("button",name="Close",exact=True).click()
+        await phase_page.goto(BASE+"/#coach")
+        await phase_page.locator("#coachIn").fill("read my saved warm-up")
+        await phase_page.get_by_role("button",name="Send",exact=True).click()
+        await expect(phase_page.locator("#chat .a").last).to_contain_text("Your saved warm-up note says: Private fixture warm-up movements")
+        assert not cloud_requests
+        await phase_page.locator("#coachIn").fill("Which workouts have I been doing lately?")
+        await phase_page.get_by_role("button",name="Send",exact=True).click()
+        await expect(phase_page.get_by_text("Mock general answer.",exact=True)).to_be_visible()
+        assert len(cloud_requests)==1 and all("Private fixture" not in payload for _,payload in cloud_requests), cloud_requests
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 

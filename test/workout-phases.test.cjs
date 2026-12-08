@@ -149,3 +149,17 @@ test('Guided Coach orders optional planned phases, preserves note privacy, and n
   w.interval={};
   assert.equal(P.nextGuidedCue(w,null),null);
 });
+
+test('saved warm-up readback is explicit, bounded, read-only and respects readiness',()=>{
+ const w={...workout(),warmupNote:"Easy march.\nThen light rehearsal."};
+ const before=structuredClone(w);
+ assert.equal(P.savedWarmupStatus(w,'upper'),'Your saved warm-up note says: Easy march. Then light rehearsal.');
+ assert.doesNotMatch(P.nextGuidedCue(w,{e:w.exercises[0],si:0}).message,/Easy march/);
+ assert.doesNotMatch(P.coachStatus(w,'warmup','guide','upper'),/Easy march/);
+ assert.deepEqual(w,before);
+ assert.match(P.savedWarmupStatus({...w,warmupNote:"long ".repeat(60)},'upper'),/too long/);
+ assert.match(P.savedWarmupStatus({...w,warmupNote:" "},'upper'),/no warm-up note saved/);
+ assert.match(P.savedWarmupStatus({...w,readiness:{level:"urgent"}},'upper'),/Stop exercising/);
+ assert.match(P.savedWarmupStatus(w,'upper',['injury fixture']),/reported limitations/);
+ assert.match(P.savedWarmupStatus({...workout(true),warmupNote:w.warmupNote},'upper'),/before your working sets/);
+});
