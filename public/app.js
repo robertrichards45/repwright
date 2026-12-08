@@ -2246,6 +2246,8 @@ function applyGuidedSetEdit(action, exercise, set) {
 }
 async function dispatchGuidedAction(action) {
   const workout = ACTIVE, next = nextOpenSet(), set = next?.e.sets[next.si];
+  if(action?.type==="get_workout_equipment"&&["workout","profile"].includes(action.scope))
+    return {ok:true,message:coachEquipmentReadback(action.scope,workout)};
   if (!workout || !action || !Object.hasOwn(action,"type")) return {ok:false, reason:"changed"};
   if(action.type==="preview_workout_equipment"||action.type==="workout_equipment"){
     if(workout.interval||workout.outdoorRun||equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||
@@ -5223,6 +5225,7 @@ VIEWS.coach = () => {
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What was my last logged workout?">Last logged workout</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="Workout reminder status">Workout reminders</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What are my saved meal times?">Saved meal times</button>
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="What equipment is confirmed for this workout?">Confirmed workout equipment</button>
     </div>
   </details>
   <div class="fp-section-hd"><h3>Plan with ${cname}</h3></div>
@@ -5619,7 +5622,8 @@ async function askCloudCoach(q) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
-    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??window.RWNutritionReview?.mealTimeAnswer?.(q,S);
+    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
+      window.RWNutritionReview?.mealTimeAnswer?.(q,S)??coachLocalEquipment(q);
     if(onDevice!==null){
       coachBusy=true;
       try {
@@ -5863,6 +5867,30 @@ function proposeShort(mins) {
 // exercise implies the athlete has its equipment, even if the profile list is incomplete (RW-P49).
 function confirmedEquipment(list){
   return [...new Set((Array.isArray(list)?list:[]).filter(key=>typeof key==="string"&&key!=="bw"&&Object.hasOwn(RW.EQUIP,key)))].sort();
+}
+function coachEquipmentReadback(scope,workout){
+  const labels=list=>confirmedEquipment(list).map(key=>RW.EQUIP[key]);
+  if(scope==="profile"){
+    const saved=labels(S.profile.equipment);
+    return saved.length?`Saved fitness profile equipment on this device: ${saved.join(", ")}. That isn’t a confirmation for today’s gym.`
+      :"Your fitness profile has no equipment list on this device.";
+  }
+  if(!workout)return "There isn’t an active workout with confirmed equipment. Open Train to start one.";
+  if(workout.equipmentToday?.version===1&&Array.isArray(workout.equipmentToday.available)){
+    const confirmed=labels(workout.equipmentToday.available);
+    return confirmed.length?`Equipment confirmed for this workout only: ${confirmed.join(", ")}.`
+      :"Equipment confirmed for this workout only: bodyweight only.";
+  }
+  const plan=PROGS[workout.programId]||null, saved=labels(trainingProfile(plan).equipment);
+  const source=Array.isArray(plan?.preferences?.gear)?"The saved plan":"Your fitness profile";
+  return "No equipment has been confirmed for this workout. "+
+    (saved.length?`${source} lists ${saved.join(", ")}, but that isn’t a confirmation for this gym. `:"")+
+    "To confirm the equipment here, open Train → Adjust today.";
+}
+function coachLocalEquipment(question){
+  if(typeof question!=="string"||question.length>120)return null;
+  const action=RWGuided.parse(question);
+  return action?.type==="get_workout_equipment"?coachEquipmentReadback(action.scope,ACTIVE):null;
 }
 function workoutEquipment(exercises = ACTIVE?.exercises || []) {
   if(ACTIVE?.equipmentToday?.version===1&&Array.isArray(ACTIVE.equipmentToday.available))return confirmedEquipment(ACTIVE.equipmentToday.available);

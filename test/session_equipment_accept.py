@@ -95,6 +95,9 @@ async def main():
             await page.get_by_role("button", name="Type check-in").click()
             await page.locator("#guideInput").fill(words)
             await page.locator("#guideForm").get_by_role("button", name="Send", exact=True).click()
+        await coach("What equipment is confirmed for this workout?")
+        await expect(status).to_contain_text("No equipment has been confirmed for this workout.")
+        assert not (await state()).get("equipmentToday")
         await coach("I'm at a hotel gym today")
         await expect(status).to_contain_text("won’t assume")
         assert not (await state()).get("equipmentToday")
@@ -108,6 +111,21 @@ async def main():
         assert (await state())["equipmentToday"]["available"] == ["bn","db"]
         assert await page.evaluate("()=>JSON.stringify(window.__rw.state.S.profile.equipment)") == prefs
         await expect(page.locator("main")).to_contain_text("Equipment confirmed for this workout")
+        applied_before_read=await state()
+        await coach("What equipment is confirmed for this workout?")
+        await expect(status).to_contain_text("Equipment confirmed for this workout only")
+        for equipment in ("bench","dumbbell"):
+            assert equipment in (await status.inner_text()).lower()
+        assert await state()==applied_before_read
+        await page.goto(BASE+"/#coach")
+        shortcuts=page.get_by_label("On-device Coach shortcuts",exact=True)
+        await shortcuts.get_by_text("Coach shortcuts that work offline",exact=True).click()
+        await shortcuts.get_by_role("button",name="Confirmed workout equipment").click()
+        reply=page.locator("#chat .msg.a").last
+        await expect(reply).to_contain_text("Equipment confirmed for this workout only")
+        await expect(reply).to_contain_text("On-device answer")
+        assert await state()==applied_before_read
+        await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Adjust today").click()
         await dialog.get_by_role("button",name="Choose today's equipment").click()
         await dialog.get_by_role("button",name="Return to usual equipment").click()

@@ -747,6 +747,10 @@ window.RWGuidedSession = (() => {
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restEnd ? "You’re still resting. " + describeStep(n) : describeStep(n),true);
+      if(command.type==="get_workout_equipment"){
+        const result=await dispatchAction(command);
+        return reply(result.message||"No equipment list is available for this workout.");
+      }
       if(command.type==="workout_equipment_location")return reply("I won’t assume what this gym has. Say, for this workout I have dumbbells and a bench, or choose the equipment in Adjust today.");
       if(command.type==="workout_equipment_unrecognized")return reply("I didn’t recognize every item. Name the available items again or choose them in Adjust today.");
       if(command.type==="workout_equipment"){
