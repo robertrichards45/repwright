@@ -147,6 +147,40 @@ async def main():
         await page.goto(BASE+"/#session/"+sid)
         await expect(page.get_by_text("Warm-up: Planned 7 min · 3 min (reported performed)",exact=True).first).to_be_visible()
         await expect(page.get_by_text("Cool-down: Planned 4 min · not logged",exact=True).first).to_be_visible()
+        # A legacy plan may list warm-up movements in plan rows with no
+        # authored note or phase target. Start must still cue them first.
+        await page.evaluate("""async p=>{
+          p.id="fixture-listed-warmup";p.name="Listed warm-up only";
+          for(const group of [p.blocks,p.original])for(const block of group)for(const day of block.days){
+            delete day.phaseTargets;
+            day.items=[
+              {kind:"warmup",ex:"Easy bike spin",sets:1,reps:"6 min",load:"Easy",rest:0,note:""},
+              {kind:"warmup",ex:"Light practice sets",sets:2,reps:"5 reps",rest:0},
+              ...day.items.filter(row=>row.kind!=="warmup")
+            ];
+          }
+          await RWDB.put("programs",p.id,p);
+          const s=await RWDB.get("kv","state");
+          Object.assign(s,{activeProgramId:p.id,startDate:"2026-12-07",pause:null});
+          Object.assign(s.settings,{guideAutoStart:true,guideSpoken:false,readinessCheckIn:false});
+          await RWDB.put("kv","state",s);
+        }""",saved)
+        await page.goto(BASE+"/#today")
+        await page.reload()
+        await page.get_by_role("button",name="Start workout:",exact=False).click()
+        await expect(status).to_contain_text("Start with your planned warm-up")
+        await expect(status).not_to_contain_text("Next up,")
+        note=phases.get_by_role("region",name="Plan warm-up note")
+        await expect(note).to_contain_text("Easy bike spin")
+        await expect(note).to_contain_text("6 min")
+        await expect(note).to_contain_text("Light practice sets")
+        data=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert not data.get("phaseTargets") and not data.get("phaseTimer") and not data.get("prePost")
+        assert all(row["name"] not in {"Easy bike spin","Light practice sets"} for row in data["exercises"])
+        await typed("skip warm-up")
+        await typed("confirm")
+        await expect(status).to_contain_text("Next up,")
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["prePost"]["warmup"]["status"]=="skipped"
         assert not any("/api/ai" in u for u in requests)
         assert not errors,errors
         await browser.close()

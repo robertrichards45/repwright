@@ -103,7 +103,11 @@ window.RWGuidedSession = (() => {
       release.feedback = () => {
         const target = feedback();
         return target ? {key:target, question:target.question, kind:target.type, name:target.exercise?.name,
-          matches:text => target.type === "effort" && RWGuided.parse(text).type === "question" && isEffortReply(text),
+          matches:text => {
+            if (target.type !== "effort") return false;
+            const command=RWGuided.parse(text).type;
+            return command === "effort" || (command === "question" && isEffortReply(text));
+          },
           handsFree:scope.spoken && canListen() && !micMuted()} : null;
       };
       release.speakFeedback = (key,signal) => {
@@ -124,7 +128,8 @@ window.RWGuidedSession = (() => {
         const target = prompted = {...deferred, controller:new AbortController()};
         try {
           await answerPrompt(text,target);
-          return {text:turn.text || "No feedback was saved. Try again on the exercise card."};
+          return {text:turn.text || "No feedback was saved. Try again on the exercise card.",
+            retryFeedback:prompted === target && validPromptTarget(deferred)};
         } finally {
           if (prompted === target) {
             clearPrompt();
@@ -394,6 +399,10 @@ window.RWGuidedSession = (() => {
     }
     async function retrySetFeedback(exercise,set) {
       if (!canRetrySetFeedback(exercise,set)) return false;
+      if (currentPrompt() && prompted.set === set && prompted.retryText) {
+        listen();
+        return true;
+      }
       // The athlete explicitly tapped to speak. Don't generate a paid prompt before listening.
       const opened = await askPrompt(setEffortPrompt(exercise,set,true));
       if (!opened || !currentPrompt() || prompted.set !== set || !canRetrySetFeedback(exercise,set)) return false;
@@ -438,7 +447,11 @@ window.RWGuidedSession = (() => {
         clearPrompt();
         status("The workout changed. Your answer wasn’t saved. Reload before trying again.");
       } else {
-        status(result.reason === "busy" ? "Coach is saving another update. Try again." : "Couldn’t save your feedback. Try again.");
+        const retry = result.reason === "busy" ? "Coach is saving another update." : "Couldn’t save your feedback.";
+        if (!session.localTurn && target.type === "effort" && currentPrompt(target)) {
+          target.retryText = value.slice(0,400);
+          status(retry + " Open Type check-in to review or retry your answer.");
+        } else status(retry + " Try again.");
       }
       return false;
     }
@@ -619,12 +632,20 @@ window.RWGuidedSession = (() => {
     }
     function type() {
       if (!enabled()) return;
-      const view = sheet(`<h3>Coach check-in</h3><p class="small mute">Try “I did six at 135 pounds”, “start warm-up for five minutes”, or “guide me through cool-down”.</p>
-        <form id="guideForm" class="stack"><label class="f">Command or question<input id="guideInput" maxlength="160" autocomplete="off"></label><button class="btn pri">Send</button></form>`);
+      const draft = currentPrompt() && prompted.type === "effort" && prompted.retryText ? prompted : null;
+      const help = draft ? "Your answer isn’t saved yet. Edit it here, then try saving again."
+        : "Try “I did six at 135 pounds”, “start warm-up for five minutes”, or “guide me through cool-down”.";
+      const view = sheet(`<h3>Coach check-in</h3><p class="small mute">${help}</p>
+        <form id="guideForm" class="stack"><label class="f">${draft ? "Unsaved workout feedback" : "Command or question"}<input id="guideInput" maxlength="${draft ? 400 : 160}" autocomplete="off"></label><button class="btn pri">${draft ? "Retry save" : "Send"}</button></form>`);
+      const input = view.querySelector("#guideInput");
+      if (draft) input.value = draft.retryText;
       view.querySelector("#guideForm").onsubmit = event => {
         event.preventDefault();
-        const text = view.querySelector("#guideInput").value.trim();
-        if (text) { closeSheet(); void submit(text); }
+        const text = input.value.trim();
+        if (!text) return;
+        closeSheet();
+        if (draft) void answerPrompt(text,draft);
+        else void submit(text);
       };
     }
     function listen() {
@@ -654,7 +675,10 @@ window.RWGuidedSession = (() => {
       clearTimeout(listenTimer);
       const {target, prompt} = session.listening;
       session.listening = null;
-      if (event.detail.text && (heardOwnVoice(event.detail.text) || repeatedResult(event.detail.text))) {
+      // A new listening window can intentionally repeat a previously unsaved
+      // reply to this same prompt. Matching the one-use id still rejects replays.
+      const retryingUnsavedEffort = prompt?.type === "effort" && prompt.retryText && currentPrompt(prompt);
+      if (event.detail.text && (heardOwnVoice(event.detail.text) || (!retryingUnsavedEffort && repeatedResult(event.detail.text)))) {
         status("That sounded like my own voice. Say it again or type it.");
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
         return;
@@ -816,7 +840,7 @@ window.RWGuidedSession = (() => {
         if (session===scope && available() && !document.hidden) return say(answer,true,false,true);
         return;
       }
-      if (currentPrompt() && (prompted.type !== "effort" || ["question","skip","cancel"].includes(command.type))) return answerPrompt(text);
+      if (currentPrompt() && (prompted.type !== "effort" || ["effort","question","skip","cancel"].includes(command.type))) return answerPrompt(text);
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restEnd ? "You’re still resting. " + describeStep(n) : describeStep(n),true);

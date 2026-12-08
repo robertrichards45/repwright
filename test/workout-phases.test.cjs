@@ -163,3 +163,18 @@ test('saved warm-up readback is explicit, bounded, read-only and respects readin
  assert.match(P.savedWarmupStatus(w,'upper',['injury fixture']),/reported limitations/);
  assert.match(P.savedWarmupStatus({...workout(true),warmupNote:w.warmupNote},'upper'),/before your working sets/);
 });
+
+test('listed legacy preparation survives without assigning an inferred timer or claiming actual work',()=>{
+ const day={items:[{kind:'warmup',ex:'Easy bike spin',reps:'6 min',load:'Easy'},
+  {kind:'warmup',ex:'Light practice sets',sets:2,reps:'5 reps'},{kind:'strength',ex:'Working movement'}]};
+ const note=P.listedWarmup(day);
+ assert.match(note,/Easy bike spin: 6 min/);
+ assert.match(note,/Light practice sets: 2 sets · 5 reps/);
+ assert.doesNotMatch(note,/Working movement/);
+ assert.equal(P.scheduledTargets(day),null);
+ const live={...workout(),warmupNote:note};
+ assert.equal(P.nextGuidedCue(live,{e:{name:'Working movement'}}).phase,'warmup');
+ assert.equal(P.timer(live),null);
+ assert.deepEqual(P.records(live),{});
+ assert.match(P.renderPlannedDay(day),/Easy bike spin/);
+});

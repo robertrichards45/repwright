@@ -1397,7 +1397,7 @@ function feedbackTargetEditor(workout, exercise) {
 }
 async function startDay(wk, dow) {
   const p = prog(); const d = dayFor(p, wk, dow); if (!d) return;
-  ACTIVE = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:(d.items.find(i => i.kind === "warmup") || {}).note || "", swaps:[]};
+  ACTIVE = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:window.RWWorkoutPhases?.listedWarmup?.(d) ?? ((d.items.find(i => i.kind === "warmup") || {}).note || ""), swaps:[]};
   const planned=window.RWWorkoutPhases?.scheduledTargets(d);
   if(planned)ACTIVE.phaseTargets=planned;
   guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);

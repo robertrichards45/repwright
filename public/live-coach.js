@@ -270,6 +270,12 @@ window.RWLiveCoach = (() => {
         if (!isCurrent()) return;
         if (key || local) {
           status.textContent = local?.text || "Check for a new feedback prompt.";
+          if (key && local?.retryFeedback && feedback?.get()?.key === key && feedbackText) {
+            // Keep already recognized words on this exact workout prompt, not in AI
+            // conversation history. The athlete can review, edit, or explicitly retry.
+            feedbackText.value = words.trim().slice(0,400);
+            status.textContent += " Your answer is still here to edit or retry.";
+          }
           locallyMuted ||= !!local?.muted;
           if (spoken && !local?.muted && !local?.quiet) await speak(status.textContent,selection(),!!key || deviceRoutineReadback,local?.privateRead === true);
           return;
