@@ -2,6 +2,7 @@ window.RWLiveCoach = (() => {
   const LIVE_IDLE_SECONDS = 60;
   const LIVE_LIMIT_MINUTES = 12;
   const FEEDBACK_LISTEN_MS = 10000;
+  const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
     previewAvailable = true, replyAudioAvailable = previewAvailable, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
@@ -347,6 +348,7 @@ window.RWLiveCoach = (() => {
         clearTimeout(previous.idleTimer);
         clearTimeout(previous.limitTimer);
         clearTimeout(previous.limitWarning);
+        clearTimeout(previous.reconnectTimer);
         previous.abort.abort();
         previous.stream?.getTracks().forEach(track => track.stop());
         previous.events?.close();
@@ -357,8 +359,8 @@ window.RWLiveCoach = (() => {
       stopPlayback();
       mute.hidden = end.hidden = true;
       controls();
-      status.textContent = feedback?.get() && /voice connection (?:dropped|closed|timed out)/i.test(message)
-        ? message + " Your workout check-in still needs an answer below." : message;
+      const checkIn = previous && feedback?.get();
+      status.textContent = checkIn ? message + " Your workout check-in still needs an answer below." : message;
     }
 
     function startIdleCountdown(current) {
@@ -408,10 +410,26 @@ window.RWLiveCoach = (() => {
           void play(current);
         };
         peer.onconnectionstatechange = () => {
-          if (call === current && peer.connectionState === "failed") stop("The voice connection dropped. Tap Start to reconnect — the conversation so far is kept.");
+          if (call !== current) return;
+          if (peer.connectionState === "failed" || peer.connectionState === "closed") {
+            stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.");
+            return;
+          }
+          if (peer.connectionState === "disconnected" && current.reconnectTimer == null) {
+            status.textContent = "Voice connection interrupted. Trying to recover…";
+            current.reconnectTimer = setTimeout(() => {
+              if (call === current && peer.connectionState !== "connected")
+                stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.");
+              current.reconnectTimer = null;
+            },LIVE_RECONNECT_GRACE_MS);
+          } else if (peer.connectionState === "connected" && current.reconnectTimer != null) {
+            clearTimeout(current.reconnectTimer);
+            current.reconnectTimer = null;
+            status.textContent = "Voice connection restored. Repeat anything Coach didn’t answer.";
+          }
         };
         events.onclose = () => {
-          if (call === current) stop("The voice connection closed. Tap Start to reconnect — the conversation so far is kept.");
+          if (call === current) stop("The voice connection closed. Tap Start to reconnect. Repeat anything Coach didn’t answer.");
         };
         events.onopen = () => {
           if (call !== current) return;

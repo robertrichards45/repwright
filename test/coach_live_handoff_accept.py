@@ -30,6 +30,7 @@ async def main():
           Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{window.fixtureMicOpened++;
             return {getTracks:()=>[track],getAudioTracks:()=>[track]};}});
           window.RTCPeerConnection=class{
+            constructor(){window.fixtureCoachPeer=this;}
             createDataChannel(){return this.events={send(){},close(){}};}
             addTrack(){}
             createOffer(){return {sdp:'mock-offer'};}
@@ -65,6 +66,11 @@ async def main():
 
         await page.get_by_role("button", name="Start live voice").click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
+        await page.evaluate("() => { fixtureCoachPeer.connectionState='disconnected'; fixtureCoachPeer.onconnectionstatechange(); }")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Trying to recover")
+        await page.evaluate("() => { fixtureCoachPeer.connectionState='connected'; fixtureCoachPeer.onconnectionstatechange(); }")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Voice connection restored")
+        assert await page.evaluate("fixtureMicStopped") == 0 and len(handshakes) == 1
         await page.get_by_role("button", name="End voice and log last set feedback").click()
         assert await page.evaluate("fixtureMicStopped") == 1
         assert await page.evaluate("fixtureMicOpened") == 1 and len(handshakes) == 1
