@@ -117,7 +117,7 @@ window.RWGuidedSession = (() => {
         return speakPrompt([target.exercise?.name,target.question].filter(Boolean).join(". "),scope,signal);
       };
       release.observeFeedback = listener => { token.refreshFeedback = listener; };
-      release.answerFeedback = async (key,text,signal) => {
+      release.answerFeedback = async (key,text,signal,entry) => {
         const deferred = feedback();
         if (!deferred || deferred !== key || signal.aborted) return {text:"That check-in expired. Your answer wasn’t saved."};
         const command = RWGuided.parse(text).type;
@@ -127,7 +127,8 @@ window.RWGuidedSession = (() => {
         delete scope.deferredPrompt;
         const target = prompted = {...deferred, controller:new AbortController()};
         try {
-          await answerPrompt(text,target);
+          const explicit = entry === "typed" || (entry === "spoken" && command === "question" && !text.includes("?"));
+          await answerPrompt(text,target,explicit);
           return {text:turn.text || "No feedback was saved. Try again on the exercise card.",
             retryFeedback:prompted === target && validPromptTarget(deferred)};
         } finally {
@@ -407,16 +408,16 @@ window.RWGuidedSession = (() => {
     async function retrySetFeedback(exercise,set) {
       if (!canRetrySetFeedback(exercise,set)) return false;
       if (currentPrompt() && prompted.set === set && prompted.retryText) {
-        listen();
+        listen(true);
         return true;
       }
       // The athlete explicitly tapped to speak. Don't generate a paid prompt before listening.
       const opened = await askPrompt(setEffortPrompt(exercise,set,true));
       if (!opened || !currentPrompt() || prompted.set !== set || !canRetrySetFeedback(exercise,set)) return false;
-      listen();
+      listen(true);
       return true;
     }
-    async function answerPrompt(text, target = prompted) {
+    async function answerPrompt(text, target = prompted, explicit = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
       if (target.type === "heartRate") return logHeartRate(text,target);
       if (/^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim())) {
@@ -432,7 +433,7 @@ window.RWGuidedSession = (() => {
         return status("I didn’t hear confirm or cancel. Use the buttons or check in again.");
       }
       const parsed = RWGuided.parseFeedback(text);
-      if (!parsed.effort && !parsed.stoppedEarly && !parsed.actualMinutes && !/^(?:i |(?:it|that|the set|the exercise|this set) felt |my )/i.test(parsed.note)) {
+      if (!parsed.note || (!explicit && !parsed.effort && !parsed.stoppedEarly && !parsed.actualMinutes && !/^(?:i |(?:it|that|the set|the exercise|this set) felt |my )/i.test(parsed.note))) {
         return status("Say how it felt, tell me why you stopped, or say skip.");
       }
       if (await persistPromptAnswer(target,parsed.note)) {
@@ -653,17 +654,17 @@ window.RWGuidedSession = (() => {
         const text = input.value.trim();
         if (!text) return;
         closeSheet();
-        if (draft) void answerPrompt(text,draft);
+        if (draft) void answerPrompt(text,draft,true);
         else void submit(text);
       };
     }
-    function listen() {
+    function listen(explicitFeedback = false) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       const prompt = currentPrompt() ? prompted : null;
       prompt?.controller.abort();
       silence();
       const id = ++listenId;
-      session.listening = {id, target:targetKey(currentSet()), prompt};
+      session.listening = {id, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true};
       status(prompt?.type === "heartRate" ? "Listening for your BPM…" : prompt?.type === "confirmation" ? "Listening for confirm or cancel…"
         : prompt ? "Listening for your feedback…" : "Listening for one command…");
       native({type:"guidedListen", id});
@@ -710,7 +711,7 @@ window.RWGuidedSession = (() => {
     window.addEventListener("rw-guided-result", event => {
       if (!enabled() || !session.listening || session.listening.id !== event.detail?.id) return;
       clearTimeout(listenTimer);
-      const {target, prompt} = session.listening;
+      const {target, prompt, explicitFeedback} = session.listening;
       session.listening = null;
       // A new listening window can intentionally repeat a previously unsaved
       // reply to this same prompt. Matching the one-use id still rejects replays.
@@ -721,7 +722,7 @@ window.RWGuidedSession = (() => {
         return;
       }
       if (prompt && event.detail.text) {
-        if (prompt.type === "effort" || ["pause_coach","resume_coach","mute_coach_mic"].includes(RWGuided.parse(event.detail.text).type)) void submit(event.detail.text, prompt);
+        if (prompt.type === "effort" || ["pause_coach","resume_coach","mute_coach_mic"].includes(RWGuided.parse(event.detail.text).type)) void submit(event.detail.text, prompt, explicitFeedback);
         else void answerPrompt(event.detail.text, prompt);
       }
       else if (!prompt && event.detail.text && target === targetKey(currentSet())) void submit(event.detail.text);
@@ -848,7 +849,7 @@ window.RWGuidedSession = (() => {
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
       return say(text);
     }
-    async function submit(text, expectedPrompt) {
+    async function submit(text, expectedPrompt, explicitFeedback = false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       const {ACTIVE,S} = state();
       const reply = message => say(message,true);
@@ -912,7 +913,7 @@ window.RWGuidedSession = (() => {
           `Set ${exercise.name}’s equipment limit to ${command.weight} ${command.unit}${basis} for today only? Confirm or cancel.`);
       }
       const confirmingPrivate=command.type==="confirm"&&session.pending?.privateRead;
-      if (currentPrompt() && !confirmingPrivate && (prompted.type !== "effort" || ["effort","question","skip","cancel"].includes(command.type))) return answerPrompt(text);
+      if (currentPrompt() && !confirmingPrivate && (prompted.type !== "effort" || ["effort","question","skip","cancel"].includes(command.type))) return answerPrompt(text,prompted,explicitFeedback && command.type === "question" && !text.includes("?"));
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restEnd ? "You’re still resting. " + describeStep(n) : describeStep(n),true);
