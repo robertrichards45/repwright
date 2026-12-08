@@ -3269,7 +3269,7 @@ VIEWS.progress = () => {
   <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session (Epley estimate from your best working set — not a tested max)</p><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   ${renderMachineDistanceHistory(machineDistanceSeries())}
   <div class="card"><h3>Personal records</h3><div class="list">${lifted.map(id => ({id, b:bestOf(id)})).filter(x => x.b.e1).sort((a, b) => b.b.date - a.b.date).slice(0, 12).map(x => `<a class="li" href="#session/${x.b.sid}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(x.id).n)}</b><span class="small mute">${esc(fmtW(x.b.w, x.b.u))} ${S.settings.units} × ${x.b.r} · ${esc(fmtDate(x.b.date))}</span></span><span class="num" style="font-size:18px">~${Math.round(S.settings.units === "kg" ? x.b.e1 * KG : x.b.e1)}</span></a>`).join("") || `<div class="empty">No records yet.</div>`}</div></div>
-  <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportStrong">Strong-format CSV</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
+  <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportFeedbackCsv">Private notes (CSV)</button><button class="btn sm" data-act="exportStrong">Strong-format CSV</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
 };
 VIEWS.progress.after = () => {
   const targetForm=$("#workoutTargetForm");
@@ -3449,6 +3449,53 @@ function exportSetsCsv() {
     });
   }
   return rows.map(row => row.map(csvEsc).join(",")).join("\n");
+}
+function feedbackExportCell(value) {
+  const text=String(value??"").replace(/\r\n?/g,"\n");
+  // Notes and exercise names may start with characters a spreadsheet treats as a formula.
+  return /^[\t\n]|^\s*[=+@-]/.test(text) ? "'" + text : text;
+}
+function savedTrainingFeedbackRows(sessions) {
+  const rows=[];
+  const describe = f => [Object.hasOwn(EFFORTS,f?.effort) ? EFFORTS[f.effort] : "",
+    f?.stoppedEarly === true ? "yes" : "", Object.hasOwn(ENJOYMENT,f?.enjoyment)?ENJOYMENT[f.enjoyment]:"",
+    typeof f?.note==="string"?f.note:""];
+  for(const workout of sessions.filter(s=>Number.isFinite(s?.start)&&Array.isArray(s.exercises)).sort((a,b)=>a.start-b.start)){
+    const base=[ymd(new Date(workout.start)),workout.name||"Workout"];
+    if(typeof workout.workoutNote==="string"&&workout.workoutNote.trim())
+      rows.push([...base,"workout","","","","","",workout.workoutNote]);
+    for(const exercise of workout.exercises){
+      if(!Array.isArray(exercise?.sets))continue;
+      const entry=describe(exercise.feedback);
+      if(entry.some(Boolean))rows.push([...base,"exercise",exercise.name||"Exercise","",...entry]);
+      const labels=setLabelSeq(exercise);
+      exercise.sets.forEach((set,i)=>{
+        const entry=describe(set.feedback);
+        if(entry.some(Boolean))rows.push([...base,"set",exercise.name||"Exercise",labels[i],...entry]);
+      });
+    }
+  }
+  return rows;
+}
+async function exportPrivateTrainingNotes(button) {
+  if(button.disabled)return;
+  button.disabled=true;
+  try {
+    const rows=savedTrainingFeedbackRows((await RWDB.all("sessions")).map(([,session])=>session));
+    if(!button.isConnected)return;
+    if(!rows.length)return toast("No workout notes or feedback have been saved in History yet.");
+    const review=sheet(`<h3>Download private training notes?</h3>
+      <p>This saves ${rows.length} ${rows.length===1?"entry":"entries"} from completed workouts. The file can contain your exact notes. It doesn’t add photos, heart-rate fields, account credentials, or generated Coach reviews. Keep it private unless you choose to share it.</p>
+      <div class="row"><button class="btn pri" id="privateFeedbackDownload">Download notes CSV</button><button class="btn" data-act="close">Cancel</button></div>`);
+    $("#privateFeedbackDownload",review).onclick=()=>{
+      if(!review.isConnected)return;
+      const head=["date","workout","scope","exercise","set","effort","stopped_early","enjoyment","note"];
+      const csv=[head,...rows].map(row=>row.map(value=>csvEsc(feedbackExportCell(value))).join(",")).join("\n");
+      download(`beyondrep-private-training-notes-${ymd()}.csv`,csv,"text/csv");
+      closeSheet();
+    };
+  } catch { toast("Couldn’t read saved workout notes. No file was downloaded."); }
+  finally { button.disabled=false; }
 }
 function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { let n = 0; e.sets.forEach(z => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(++n), z.w && !e.assisted ? +z.w : 0, e.timed ? 0 : parseInt(z.r) || 0, z.dist || 0, z.sec ? +z.sec : z.min ? +z.min * 60 : 0, [z.side ? `side ${z.side}` : "", z.t === "a" ? "AMRAP" : "", e.assisted && z.w ? `assisted ${z.w} ${z.u || ""}` : ""].filter(Boolean).join("; "), "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
 function planItemText(item) {
@@ -7048,6 +7095,7 @@ document.addEventListener("click", async e => {
     case "calcMode": calc.mode = b.dataset.m; render(); break;
     case "calcBump": calc.target = Math.max(0, (+calc.target || 0) + +b.dataset.d); $("#calcBody").innerHTML = calcBody(); break;
     case "exportCsv": download(`beyondrep-sets-${ymd()}.csv`, exportSetsCsv(), "text/csv"); break;
+    case "exportFeedbackCsv": await exportPrivateTrainingNotes(b); break;
     case "exportStrong": download(`beyondrep-strong-format-${ymd()}.csv`, exportStrongCsv(), "text/csv"); break;
     case "openAlice": native({type:"openAlice"}); break;
     case "aliceExport": {
