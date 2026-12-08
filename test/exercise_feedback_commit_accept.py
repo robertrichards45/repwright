@@ -27,6 +27,8 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        overall=page.locator("[data-exercise-feedback]")
+        await expect(overall).to_have_count(0)
         await page.get_by_role("button",name="How it felt",exact=True).click()
         async def failure(key, target):
             await page.evaluate("""([key,target])=>{
@@ -42,6 +44,7 @@ async def main():
             await page.evaluate("()=>__restoreFeedbackFunctions()")
         await page.locator("#exerciseFeedbackForm textarea").fill("It felt comfortable")
         await failure("compareAndPutActive","active")
+        await expect(overall).to_have_count(0)
         assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).exercises[0].feedback")
         # A view-only change between database commit and the receipt must not
         # make the app say a successful save was lost.
@@ -58,6 +61,12 @@ async def main():
         await expect(page.get_by_text("Feedback saved",exact=True)).to_be_visible()
         active = await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].feedback")
         assert active["effort"]=="right" and active["note"]=="It felt comfortable"
+        await expect(overall).to_contain_text("Overall exercise feedback")
+        await expect(overall).to_contain_text("About right · It felt comfortable")
+        await expect(page.locator("[data-set-feedback]")).to_have_count(0)
+        await page.reload()
+        await expect(overall).to_contain_text("It felt comfortable")
+        await expect(page.get_by_role("button",name="Edit feedback",exact=True)).to_be_visible()
 
         await page.get_by_role("button",name="Workout notes",exact=True).click()
         await page.locator("#workoutNotesForm textarea").fill("Focus on a slow descent next time")

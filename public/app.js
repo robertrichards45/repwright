@@ -2053,6 +2053,7 @@ function exCard(e, ei) {
       <td><button class="ck" data-act="doneSet" data-ei="${ei}" data-si="${si}" aria-label="${z.done ? "Undo" : "Complete"} set ${lab}" aria-pressed="${z.done}">${ic("check",20)}</button></td></tr>`; }).join("")}
     </tbody></table>
     ${e.sets.map((set,i) => set.done ? setFeedbackSummary(set,labs[i]) : "").join("")}
+    ${overallExerciseFeedback(e.feedback)}
     ${e.kind === "cardio" && !ACTIVE.interval ? missedIntervalHeartRateFields(e,labs) : ""}
     ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
     <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Pair" : "Set"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
@@ -3293,6 +3294,14 @@ function setFeedbackSummary(set, label) {
   return `<p class="small mute" data-set-feedback><b>Set ${esc(label)} feedback:</b> ${esc([EFFORTS[f.effort], f.stoppedEarly ? "Stopped early" : "", f.note].filter(Boolean).join(" · "))}</p>`;
 }
 const ENJOYMENT = {again:"I would do this again", different:"I’d prefer a different exercise"};
+function exerciseFeedbackText(feedback) {
+  return [EFFORTS[feedback.effort], ENJOYMENT[feedback.enjoyment], feedback.stoppedEarly ? "Stopped early" : "", feedback.note].filter(Boolean).join(" · ");
+}
+function overallExerciseFeedback(feedback) {
+  if (!feedback) return "";
+  const summary=exerciseFeedbackText(feedback);
+  return summary ? `<p class="small mute" data-exercise-feedback><b>Overall exercise feedback:</b> ${esc(summary)}</p>` : "";
+}
 function applyExerciseFeedback(exercise, set, input, {effort, stoppedEarly, actualMinutes, enjoyment, at} = {}) {
   const parsed = RWGuided.parseFeedback(input);
   const feedback = {effort:parsed.effort === "pain" ? "pain" : effort || parsed.effort, note:parsed.note, stoppedEarly:stoppedEarly ?? ((set || exercise).feedback?.stoppedEarly || parsed.stoppedEarly) };
@@ -3585,7 +3594,7 @@ function feedbackEditor(session, exercise, set) {
 }
 function exerciseFeedbackButton(session, exercise, index) {
   const feedback = exercise.feedback;
-  return `<button class="btn sm" data-act="exerciseFeedback" data-ei="${index}" data-id="${esc(session.id)}">${feedback ? "Edit feedback" : "Add feedback"}</button>${feedback ? ` <span class="small mute">${esc([EFFORTS[feedback.effort],ENJOYMENT[feedback.enjoyment],feedback.stoppedEarly ? "Stopped early" : "",feedback.note].filter(Boolean).join(" · "))}</span>` : ""}`;
+  return `<button class="btn sm" data-act="exerciseFeedback" data-ei="${index}" data-id="${esc(session.id)}">${feedback ? "Edit feedback" : "Add feedback"}</button>${feedback ? ` <span class="small mute">${esc(exerciseFeedbackText(feedback))}</span>` : ""}`;
 }
 function workoutNotesEditor(workout) {
   if (!workout) return;

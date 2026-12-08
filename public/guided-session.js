@@ -154,6 +154,9 @@ window.RWGuidedSession = (() => {
       release.feedback = () => {
         const target = feedback();
         return target ? {key:target, question:target.question, kind:target.type, name:target.exercise?.name,
+          scopeLabel:target.type==="effort" ? target.set
+            ? `Set ${setNumber(target.exercise,target.exercise.sets.indexOf(target.set))} feedback`
+            : "Overall exercise feedback" : "",
           draft:target.type==="effort" ? unsavedSetFeedback(target.exercise,target.set) : "",
           matches:text => {
             if (target.type !== "effort") return false;

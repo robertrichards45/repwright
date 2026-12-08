@@ -110,6 +110,7 @@ async def main():
             await expect(page.locator("tr.done")).to_have_count(index + 2)
             if index == remaining - 1:
                 await expect(page.locator("#liveCoachFeedbackQuestion")).to_contain_text("How did that exercise feel overall?")
+                await expect(page.locator("#liveCoachFeedbackQuestion")).to_contain_text("Overall exercise feedback")
                 await page.locator("#liveCoachFeedbackText").fill("It felt too hard")
                 await page.get_by_role("button",name="Save feedback",exact=True).click()
                 await expect(page.locator("#liveCoachStatus")).to_contain_text("I saved how that felt")
