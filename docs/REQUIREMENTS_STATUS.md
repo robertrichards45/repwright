@@ -166,6 +166,11 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | Feedback: one easy comment waits; two easy sessions + all reps → +10 lb proposal; pain words → safety, no load | yes | yes | — | n/a | yes | [91] |
 | Failed or refused saves: 'Nothing was saved'; stale data detected; double tap safe; undo; reload can't apply old proposals | yes | yes | — | n/a | yes | [91] |
 | Local changes make no AI request; plain questions don't carry the change instructions | yes | yes | — | n/a | yes | [91] |
+| Big Gym: Home limit removed for today | yes | yes | — | n/a | yes | [92] |
+| Home again: 250 lb limit back on the single-leg leg press | yes | yes | — | n/a | yes | [92] |
+| Program and other gyms unchanged | yes | yes | — | n/a | yes | [92] |
+| Calories 2200 + protein 190 saved and undone | yes | yes | — | n/a | yes | [92] |
+| 900 kcal refused | yes | yes | — | n/a | yes | [92] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

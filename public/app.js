@@ -7325,6 +7325,15 @@ const COACH_UNDO = {
       return {ok:true, message:"Your workout is back the way it was."};
     } finally { equipmentTodayWrite = false; }
   },
+  async nutrition(u) {
+    if (JSON.stringify(S.profile.foodPreferences || {}) !== u.after) return {ok:false, message:"Your nutrition targets changed after that. Edit them in your fitness profile."};
+    const profile = {...S.profile, foodPreferences:JSON.parse(u.before), profileUpdatedAt:Date.now()};
+    await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false});
+    const stored = await RWDB.get("kv", "state");
+    if (JSON.stringify(stored?.profile?.foodPreferences) !== u.before) return {ok:false, message:"I couldn’t confirm the undo saved."};
+    S.profile = profile;
+    return {ok:true, message:"Your previous nutrition targets are back."};
+  },
   async gym(u) {
     const raw = (await RWDB.get("kv", "gymProfiles")) ?? null;
     if (JSON.stringify(raw) !== u.after) return {ok:false, message:"Your saved gyms changed after that. Edit the limit in Settings → Gyms."};
@@ -7492,6 +7501,15 @@ async function coachChangeTurn(q, stage = "all") {
   if (history) { await coachHistory(q, history); return true; }
   const cap = C.parseEquipmentCap(q);
   if (cap) { await coachEquipmentCap(q, cap); return true; }
+  if (/\b(?:i'?m|i am|we'?re|training|working out|lifting|switch\w*|moving|back|use|using|change) (?:at|to|in)\b|\b(?:equipment|gear|setup)\b/.test(text)) {
+    let gyms = [];
+    try { gyms = RWNamedGyms.normalize((await RWDB.get("kv", "gymProfiles")) ?? null, Object.keys(RW.EQUIP)); } catch {}
+    const named = gyms.some(g => text.includes(C.normalize(g.label)));
+    const where = (named || /\b(?:gym|hotel|garage)\b/.test(text)) ? C.parseGym(q, gyms) : null;
+    if (where) { await coachSwitchGym(q, where, gyms); return true; }
+  }
+  const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
+  if (food) { await coachNutrition(q, food); return true; }
   const replace = C.parseReplace(q);
   if (replace) { await coachReplace(q, replace, replace.scope); return true; }
   const remaining = ACTIVE && C.parseRemaining(q);
@@ -7665,7 +7683,8 @@ async function coachEquipmentCap(q, cap) {
   const raw = (await RWDB.get("kv", "gymProfiles")) ?? null;
   let gyms = [];
   try { gyms = RWNamedGyms.normalize(raw, Object.keys(RW.EQUIP)); } catch {}
-  const gym = gyms.length === 1 ? gyms[0] : gyms.find(g => cap.home && /home/i.test(g.label)) || null;
+  const today = ACTIVE?.equipmentToday?.gym?.id;
+  const gym = (cap.home ? gyms.find(g => /home/i.test(g.label)) : null) || gyms.find(g => g.id === today) || (gyms.length === 1 ? gyms[0] : null);
   coachChangeQuestion = null;
   if (result.fits) {
     const text = weight ? `${movement.n} is planned at ${weight} ${unit}, which already fits under ${cap.cap} ${unit}.` : `I’ll remember ${cap.cap} ${unit} as the ${movement.n} limit.`;
@@ -7708,6 +7727,55 @@ async function coachEquipmentCap(q, cap) {
   if (!live && !gym) return coachPost(q, say.replace(/ Should I .*$/, "") + " Start the workout here, or save this gym under Settings → Gyms, and I’ll apply it.");
   return offerCoachChange(q, {title:`Work within the ${cap.cap} ${unit} ${movement.n}`, rows:[{label:movement.n, before:`${sets}×${reps} at ${weight} ${unit}`, after:best.summary},
     ...(gym ? [{label:`${gym.label} limit`, before:"not saved", after:`${cap.cap} ${unit}`}] : [])], reason:best.why, scopeLabel:live ? "This workout and this gym" : `${gym.label} only`, major:false}, save, say);
+}
+// "I'm at Big Gym today": use that saved gym's equipment and its saved limits for this workout only. Exercises that
+// need missing equipment get the app's ranked substitutes; limits from the previous gym are dropped.
+async function coachSwitchGym(q, where, gyms) {
+  if (where.unknown) return coachPost(q, gyms.length ? `I don’t have a saved gym called “${where.unknown}”. Your saved gyms: ${gyms.map(g => g.label).join(", ")}.`
+    : "You don’t have any saved gyms yet. Add one in Train → Adjust today → Different gym today, and I can switch to it.");
+  const gym = where.gym;
+  if (!ACTIVE) return coachPost(q, `Start your workout, then tell me you’re at ${gym.label} and I’ll use its equipment and limits.`);
+  if (ACTIVE.equipmentToday?.gym?.id === gym.id) return coachPost(q, `You’re already set up for ${gym.label} in this workout.`);
+  if (ACTIVE.interval || ACTIVE.outdoorRun) return coachPost(q, "Finish the timed interval or GPS run first, then switch gyms.");
+  const P = proposeEquip([], "custom", gym.equipment);
+  P.equipmentToday = {...P.equipmentToday, gym:{id:gym.id, label:gym.label}};
+  const limits = [];
+  for (const e of P.after) {
+    if (e.workoutLoadLimit?.fromGym && e.workoutLoadLimit.fromGym !== gym.label) delete e.workoutLoadLimit;
+    // A machine's limit also covers a substitute on the same machine (single-leg on the same leg press).
+    const basis = ["each","total"].includes(e.loadBasis) ? e.loadBasis : "";
+    const cap = !e.skipped && canSetWorkoutLoadLimit(e) && (RWNamedGyms.loadLimit(gym, e.exId, basis) ||
+      (e.planned && exOf(e.planned).e && exOf(e.planned).e === exOf(e.exId).e ? RWNamedGyms.loadLimit(gym, e.planned, "") : null));
+    if (cap) { e.workoutLoadLimit = {weight:cap.weight, unit:cap.unit, fromGym:gym.label}; limits.push(`${e.name} up to ${cap.weight} ${cap.unit}`); }
+  }
+  const rows = [{label:"Equipment", before:"", after:`${gym.label}: ${confirmedEquipment(gym.equipment).map(k => RW.EQUIP[k]).join(", ") || "bodyweight only"}`},
+    ...P.diff.filter(d => d.includes("→") || d.startsWith("Skip")).slice(0, 5).map(d => ({label:"Swap", before:"", after:d})),
+    ...limits.slice(0, 3).map(l => ({label:`${gym.label} limit`, before:"", after:l}))];
+  const swaps = P.diff.filter(d => d.includes("→")).length;
+  const say = `Got it, you’re at ${gym.label}. ${swaps ? `I’d swap ${swaps} ${swaps === 1 ? "exercise" : "exercises"} for what’s there` : "Everything left in today’s workout fits that gym’s equipment"}${limits.length ? `, and use your saved ${gym.label} limits (${limits.join("; ")})` : ""}. Your program and other gyms don’t change. Should I set this workout up for ${gym.label}?`;
+  return offerCoachChange(q, {title:`Use ${gym.label} for this workout`, rows, reason:P.explain || "", scopeLabel:"This workout only", major:false}, async () => {
+    const r = await coachActiveWrite({...P, expectedWorkout:JSON.stringify(ACTIVE)});
+    return r.ok ? {...r, message:`Set up for ${gym.label}. ${limits.length ? "Its saved limits apply today. " : ""}Your program is unchanged.`, after:() => coachResumeGuided()} : r;
+  }, say);
+}
+// Nutrition targets in the fitness profile (calories, protein, foods to avoid). Same card, confirm, verify, undo.
+async function coachNutrition(q, request) {
+  const before = S.profile.foodPreferences || {}, plan = RWCoachActions.planNutrition(before, request);
+  if (plan.invalid) return coachPost(q, plan.invalid);
+  const expected = JSON.stringify(before), next = plan.next;
+  return offerCoachChange(q, {title:"Update your nutrition targets", rows:plan.rows, scopeLabel:"Fitness profile",
+    reason:"Nutrition uses these targets from today on. Logged meals don’t change.", major:false},
+    async () => {
+      if (JSON.stringify(S.profile.foodPreferences || {}) !== expected) return {ok:false, stale:true, message:"Your fitness profile changed. Ask me again."};
+      const profile = {...S.profile, foodPreferences:next, profileUpdatedAt:Date.now()}, old = S.profile;
+      await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false});
+      const stored = await RWDB.get("kv", "state");
+      if (JSON.stringify(stored?.profile?.foodPreferences) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t confirm your profile saved. Check it in your fitness profile."};
+      S.profile = profile;
+      if (route() === "fuel") render();
+      return {ok:true, message:`Saved: ${plan.rows.map(r => `${r.label.toLowerCase()} ${r.after}`).join(", ")}.`,
+        undo:{type:"nutrition", before:JSON.stringify(old.foodPreferences || {}), after:JSON.stringify(next)}};
+    }, `I’ll update your ${plan.rows.map(r => `${r.label.toLowerCase()} from ${r.before} to ${r.after}`).join(" and ")}. Save it?`);
 }
 function offerGymLimit(q, gym, raw, movement, weight, unit, say) {
   return offerCoachChange(q, {title:`Remember ${gym.label}’s ${movement.n} limit`, rows:[{label:`${gym.label} · ${movement.n}`, before:"no limit saved", after:`${weight} ${unit}`}],

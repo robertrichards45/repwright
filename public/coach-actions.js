@@ -565,6 +565,77 @@
     return {minutes, remaining, scope:scopeOf(t)};
   }
 
+  // Nutrition targets the app supports: daily calories, daily protein, foods to avoid.
+  function parseNutrition(text, exclusions = []) {
+    const t = normalize(text);
+    if (ADVICE.test(t) && !/^(?:can|could|would|will) you\b/.test(t)) return null;
+    const out = {};
+    const target = (what) => {
+      const re = new RegExp(`\\b(?:set|change|make|put|update|raise|increase|bump|lower|decrease|drop|reduce|cut)?\\s*(?:my |the )?(?:daily )?${what}(?: target| goal| intake)?(?: (?:to|at|up to|down to) (\\d{2,5})| (?:up|down) by (\\d{2,4})| by (\\d{2,4}))(?: ?(?:g|grams|kcal|calories|cals))?\\b`);
+      const m = re.exec(t);
+      if (!m) return null;
+      if (m[1]) return {value:Number(m[1])};
+      const delta = Number(m[2] || m[3]);
+      const down = /\b(?:lower|decrease|drop|reduce|cut|down by)\b/.test(m[0]);
+      return {delta:down ? -delta : delta};
+    };
+    const cal = target("(?:calories|calorie|cals|kcal)"), protein = target("protein");
+    if (cal) out.calories = cal;
+    if (protein) out.protein = protein;
+    const avoid = /\bi (?:don't|do not|can't|cannot|no longer) eat (.+?)(?: anymore| any more)?$/.exec(t) || /\b(?:add|put) (.+?) (?:to|on) my (?:food )?(?:avoid|exclusion)s?(?: list)?\b/.exec(t)
+      || /\bno more (.+?) (?:in my (?:meals|diet|meal plan))\b/.exec(t);
+    if (avoid) {
+      const food = avoid[1].replace(/^(?:any |eating )/, "").trim();
+      if (food && food.length <= 40 && !/[<>{}]/.test(food)) {
+        const known = exclusions.find(x => normalize(x) === food || normalize(x).replace(/s$/, "") === food.replace(/s$/, ""));
+        out.avoid = known ? {exclusion:known} : {text:food};
+      }
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  function planNutrition(prefs, request) {
+    const before = {calories:Number(prefs?.calories) || 0, protein:Number(prefs?.protein) || 0};
+    const next = {...(prefs || {})}, rows = [];
+    const resolve = (key, r) => r.value != null ? r.value : before[key] ? before[key] + r.delta : null;
+    if (request.calories) {
+      const v = resolve("calories", request.calories);
+      if (v == null) return {invalid:"You don’t have a calorie target yet. Tell me the number, for example “set my calories to 2200”."};
+      if (v < 1200) return {invalid:`I won’t set ${v} calories a day. Targets under 1,200 need a doctor or registered dietitian’s guidance.`};
+      if (v > 10000) return {invalid:"That calorie target isn’t realistic."};
+      next.calories = Math.round(v); rows.push({label:"Daily calories", before:before.calories ? `${before.calories} kcal` : "not set", after:`${Math.round(v)} kcal`});
+    }
+    if (request.protein) {
+      const v = resolve("protein", request.protein);
+      if (v == null) return {invalid:"You don’t have a protein target yet. Tell me the number, for example “set my protein to 180 grams”."};
+      if (v < 20 || v > 500) return {invalid:"Protein targets must be between 20 and 500 g."};
+      next.protein = Math.round(v); rows.push({label:"Daily protein", before:before.protein ? `${before.protein} g` : "not set", after:`${Math.round(v)} g`});
+    }
+    if (request.avoid?.exclusion) {
+      const list = [...new Set([...(prefs?.exclusions || []), request.avoid.exclusion])];
+      if (list.length === (prefs?.exclusions || []).length) return {invalid:`${request.avoid.exclusion} is already excluded.`};
+      next.exclusions = list; rows.push({label:"Food exclusions", before:(prefs?.exclusions || []).join(", ") || "none", after:list.join(", ")});
+    } else if (request.avoid?.text) {
+      const old = String(prefs?.avoid || ""), items = old.split(",").map(x => x.trim()).filter(Boolean);
+      if (items.some(x => normalize(x) === request.avoid.text)) return {invalid:`${request.avoid.text} is already on your avoid list.`};
+      const value = [...items, request.avoid.text].join(", ");
+      if (value.length > 180) return {invalid:"Your avoid list is full. Edit it in your fitness profile."};
+      next.avoid = value; rows.push({label:"Foods to avoid", before:old || "none", after:value});
+    }
+    return rows.length ? {next, rows} : {invalid:"Nothing to change."};
+  }
+
+  // "I'm at Big Gym today", "back at my home gym", "training at the hotel": which saved gym the person means.
+  function parseGym(text, gyms) {
+    const t = normalize(text);
+    const m = /\b(?:i'?m|i am|we'?re|training|working out|lifting|switching|switched|moving|back) (?:at|to|in) (?:the |my )?(.+?)(?: gym)?(?: today| now| tonight| this morning| for this workout)?$/.exec(t)
+      || /\b(?:use|using|switch to|change to) (?:the |my )?(.+?)(?: gym)?(?:'s)? (?:equipment|gear|setup)\b/.exec(t);
+    if (!m || ADVICE.test(t)) return null;
+    const said = m[1].replace(/ gym$/, "").trim();
+    const rows = (gyms || []).map(g => ({g, label:normalize(g.label).replace(/ gym$/, "")}));
+    const hit = rows.find(r => r.label === said) || rows.find(r => said.includes(r.label) || r.label.includes(said));
+    return hit ? {gym:hit.g} : {unknown:said};
+  }
+
   // Questions whose answer decides the scope; one at a time, only when the request needs it.
   function scopeQuestion(kind) {
     if (kind === "replace") return {question:"Do you want that change for today’s workout only, tomorrow, one week, or all future workouts in this program?",
@@ -576,6 +647,6 @@
 
   const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,
     planEquipmentCap, planShorten, planDays, planPrescription, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

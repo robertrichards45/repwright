@@ -216,6 +216,32 @@ async def main():
         home = [g for g in gyms if g["id"] == "home"][0]; big = [g for g in gyms if g["id"] == "big"][0]
         check(home.get("loadLimits") == [{"exerciseId":"leg-press-standard-stance", "basis":"", "weight":250, "unit":"lb"}], "11 limit remembered for Home")
         check(not big.get("loadLimits") and "350 lb" in json.dumps(await prog()), "11 the better gym and the saved program keep normal targets")
+        # Switching gyms: Big Gym has no 250 lb limit, so today's leg press loses the Home limit; Home again brings it back.
+        r = await say("I'm at Big Gym today")
+        check("you’re at Big Gym" in r and "program and other gyms don’t change" in r, "11 switching gym is proposed for this workout only")
+        await tap("coachChangeConfirm")
+        act = await db("return await RWDB.get('kv','active')")
+        check(act["equipmentToday"]["gym"]["id"] == "big" and not any((e.get("workoutLoadLimit") or {}).get("fromGym") == "Home" for e in act["exercises"]), "11 Big Gym: Home limit no longer applies")
+        r = await say("I'm back at my home gym")
+        await tap("coachChangeConfirm")
+        act = await db("return await RWDB.get('kv','active')")
+        capped = [e for e in act["exercises"] if (e.get("workoutLoadLimit") or {}).get("fromGym") == "Home"]
+        check(act["equipmentToday"]["gym"]["id"] == "home" and capped and capped[0]["workoutLoadLimit"]["weight"] == 250, "11 Home again: the remembered 250 lb limit applies")
+        asked = len(ai)
+        r = await say("I'm at my last set")   # not a change: an ordinary question for the cloud Coach
+        calls_before += len(ai) - asked
+        check(await page.locator("[data-act=coachChangeConfirm]").count() == 0 or "gym" not in r.lower(), "gym switch doesn't trigger on 'I'm at my last set'")
+        # Nutrition targets (supported fields only).
+        r = await say("Set my calories to 2200 and raise my protein to 190 grams")
+        check("2200 kcal" in r and "190 g" in r, "nutrition: proposes calorie and protein targets")
+        await tap("coachChangeConfirm")
+        food = await db("return (await RWDB.get('kv','state')).profile.foodPreferences")
+        check(food["calories"] == 2200 and food["protein"] == 190, "nutrition: saved and verified")
+        await tap("coachChangeUndo")
+        food = await db("return (await RWDB.get('kv','state')).profile.foodPreferences || {}")
+        check(food.get("calories") in (None, 0) and food.get("protein") in (None, 0), "nutrition: undo restores the previous targets")
+        r = await say("set my calories to 900")
+        check("under 1,200" in r and await page.locator("[data-act=coachChangeConfirm]").count() == 0, "nutrition: an unsafe target is refused")
         check(len(ai) == calls_before, "26 none of the on-device changes made an AI request")
 
         print("Cloud proposals (validated), cost, unsafe input (20, 25)")

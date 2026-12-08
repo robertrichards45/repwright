@@ -186,3 +186,27 @@ test("parses replacement requests both ways round", () => {
   assert.equal(C.parseReplace("Is it ok to swap squats for leg press?"), null, "advice, not an instruction");
   assert.equal(C.parseDays("Should I train 4 days a week?"), null);
 });
+
+test("recognizes which saved gym the person is at, and only when they mean a gym", () => {
+  const gyms = [{id:"home", label:"Home"}, {id:"big", label:"Big Gym"}];
+  assert.equal(C.parseGym("I am at Big Gym today", gyms).gym.id, "big");
+  assert.equal(C.parseGym("I'm back at my home gym", gyms).gym.id, "home");
+  assert.equal(C.parseGym("switch to big gym equipment", gyms).gym.id, "big");
+  assert.deepEqual(C.parseGym("I'm at the hotel gym", gyms), {unknown:"hotel"});
+  assert.equal(C.parseGym("Should I train at home?", gyms), null);
+});
+
+test("nutrition targets: set, adjust, avoid foods; unsafe or impossible targets are refused", () => {
+  const ex = ["milk", "eggs", "shellfish"], prefs = {calories:2500, protein:150, exclusions:[], avoid:""};
+  const plan = t => C.planNutrition(prefs, C.parseNutrition(t, ex));
+  assert.equal(plan("Set my calories to 2200").next.calories, 2200);
+  assert.equal(plan("lower my calories by 200").next.calories, 2300);
+  assert.equal(plan("raise my protein to 190 grams").next.protein, 190);
+  assert.deepEqual(plan("I don't eat shellfish anymore").next.exclusions, ["shellfish"]);
+  assert.equal(plan("I do not eat mushrooms").next.avoid, "mushrooms");
+  assert.match(plan("set my calories to 900").invalid, /under 1,200/);
+  assert.match(plan("set my protein to 900 g").invalid, /between 20 and 500/);
+  assert.match(C.planNutrition({}, C.parseNutrition("lower my calories by 200", ex)).invalid, /don’t have a calorie target/);
+  assert.equal(C.parseNutrition("Should I eat more protein?", ex), null);
+  assert.equal(JSON.stringify(prefs), JSON.stringify({calories:2500, protein:150, exclusions:[], avoid:""}), "input not mutated");
+});
