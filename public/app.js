@@ -1113,7 +1113,7 @@ VIEWS.plan = () => {
   <div class="row"><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#review">Program review</a><a class="btn sm" href="#build">Build a program</a></div>
   ${b.days.slice().sort((a, c) => ((a.dow + 6) % 7) - ((c.dow + 6) % 7)).map(d => `<div class="card">
     <div class="row between"><div><span class="tag">${DOWL[d.dow]}</span><h3 style="margin-top:6px">${esc(d.name)}</h3><span class="small mute">about ${estMinutes(d)} min incl. rest</span></div>
-    <div class="row"><a class="btn sm" href="#edit/${b.weeks[0]}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
+    <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
     ${(window.RWWorkoutPhases?.targetSummary(d)||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
     <div class="list" style="margin-top:6px">${d.items.map(it => `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b><span class="small mute">${esc(it.load || "")}${it.rest ? ` · rest ${Math.round(it.rest / 60 * 10) / 10} min` : ""}${it.note ? " · " + esc(it.note) : ""}</span></span><span class="num" style="font-size:20px;white-space:nowrap">${esc(it.sets)} × ${esc(it.reps)}</span></div>`).join("")}</div>
   </div>`).join("")}
@@ -1191,7 +1191,7 @@ async function persistDayEdit(copy=false) {
     PROGS[p.id]=next;
     if(editBuf===edit)editBuf=null;
     toast(copy?`Copied to ${DOWL[draft.dow]}${onlyWeek ? " in week "+wk+" only" : ""}`:onlyWeek?`Saved for week ${wk} only. Undo in Edit history.`:"Saved — undo any time in Edit history");
-    if(route()==="edit")go("plan");else render();
+    if(route()==="edit" && prog()?.id===p.id){planWeek=wk;go("plan");}else render();
   }catch(error){warnSave(error);}
   finally{planEditSaving=false;}
 }

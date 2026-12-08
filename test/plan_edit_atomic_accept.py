@@ -71,7 +71,10 @@ async def main():
           await RWDB.put("sessions","past-kept",{id:"past-kept",start:now-86400000,end:now-86300000,name:"Already logged",exercises:[]});
           await RWDB.put("kv","active",{id:"active-kept",start:now,name:"In progress",exercises:[],swaps:[]});
         }""")
-        await page.goto(BASE+"/#edit/2:1")
+        await page.goto(BASE+"/#plan")
+        await page.get_by_role("tab",name="Wk 2",exact=True).click()
+        await page.get_by_role("link",name="Edit",exact=True).first.click()
+        await expect(page).to_have_url(BASE+"/#edit/2:1")
         await page.reload()
         before=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.get('sessions','past-kept')]")
         edit=page.get_by_label("Apply changes to")
@@ -82,6 +85,7 @@ async def main():
         await page.get_by_label("Day of week").select_option("5")
         await page.get_by_role("button",name="Save changes").click()
         await expect(page.locator(".toast")).to_contain_text("Saved for week 2 only")
+        await expect(page.get_by_role("tab",name="Wk 2",exact=True)).to_have_attribute("aria-selected","true")
         await page.wait_for_function("""async()=> (await RWDB.get('programs','fixture-plan'))?.blocks[1]?.weeks?.length===1""")
         single=await get()
         assert [x["weeks"] for x in single["blocks"]]==[[1],[2],[3]]
