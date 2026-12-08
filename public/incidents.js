@@ -65,6 +65,7 @@
     if (e.jsError) return pick("code", "medium", "An app error was recorded just before the voice ended.", ["permissions"]);
     if (e.reason === "background" || e.hidden) return pick("os-interruption", e.callInterrupted ? "high" : "medium", "BeyondRep left the foreground (call, lock or app switch).", ["code"]);
     if (e.audioRouteChanged) return pick("audio-route", e.online === false ? "low" : "medium", "The audio device changed (for example Bluetooth headphones connected or disconnected).");
+    if (e.reason === "microphone-ended") return {cause:"unknown",confidence:"low",why:"The microphone stream stopped. The browser did not report why.",alternatives:["audio-route","permissions","os-interruption"]};
     if (e.online === false || e.wentOffline) return pick("connectivity", "high", "The device reported it was offline.", ["provider"]);
     if (e.reason === "provider-error" || e.providerStatus >= 400) {
       const quota = e.providerStatus === 429;

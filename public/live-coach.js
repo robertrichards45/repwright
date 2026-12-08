@@ -449,6 +449,15 @@ window.RWLiveCoach = (() => {
           return;
         }
         current.stream = stream;
+        const inputTracks = stream.getAudioTracks();
+        const stopIfMicrophoneEnded = () => {
+          if (call === current && !inputTracks.some(track => track.readyState !== "ended"))
+            stop("The microphone stopped. Start live voice again when you’re ready, or use text.", "microphone-ended");
+        };
+        for (const track of inputTracks)
+          track.addEventListener?.("ended", stopIfMicrophoneEnded, {signal:current.abort.signal});
+        stopIfMicrophoneEnded();
+        if (call !== current) return;
         status.textContent = "Connecting to your coach…";
         const peer = current.peer = new RTCPeerConnection();
         const events = current.events = peer.createDataChannel("oai-events");
@@ -516,7 +525,7 @@ window.RWLiveCoach = (() => {
             case "error": stop("The voice service ended the conversation. Try again.", "provider-error", {providerCode:typeof data.error?.code === "string" ? data.error.code.slice(0, 40) : ""}); break;
           }
         };
-        stream.getAudioTracks().forEach(track => peer.addTrack(track, stream));
+        inputTracks.forEach(track => peer.addTrack(track, stream));
         const offer = await peer.createOffer();
         await peer.setLocalDescription(offer);
         if (call !== current) return;
