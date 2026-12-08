@@ -93,3 +93,36 @@ test("corrected history only rebuilds dependent badges, preserving unrelated raw
   assert.deepStrictEqual(changes[1].prs[0],later.prs[0]);
   assert.match(changes[1].prs[1].text,/115 lb × 8.*previous best 100 lb/);
 });
+
+// Use the actual shared application volume functions, isolated from browser state.
+const volumeSource = require("node:fs").readFileSync(require.resolve("../public/app.js"),"utf8");
+const volumeFunctions = require("node:vm").runInNewContext(
+  volumeSource.slice(volumeSource.indexOf("function defaultLoadBasis("),volumeSource.indexOf("/* RW-P54.01")) + "\n" +
+  volumeSource.split("\n").find(line=>line.startsWith("const loadCounts =")) + "\n" +
+  volumeSource.slice(volumeSource.indexOf("function weightedSetVolumeLb("),volumeSource.indexOf("function volumeBreakdown(")) +
+  "\n({strengthVolumeLb,sessionVolumeLb})",
+  {exOf:id=>({id,n:id,e:id==="db"?"db":""}),toLb:(w,u)=>u==="kg"?w/0.45359237:w}
+);
+const {strengthVolumeLb:sumVolume,sessionVolumeLb:historyVolume}=volumeFunctions;
+test("paired dumbbell rows are not doubled again; bilateral per-hand and total loads agree",()=>{
+  const rows=[set(60,10,{side:"L"}),set(60,10,{side:"R"})];
+  assert.equal(sumVolume([ex(rows,{exId:"db",loadBasis:"each",sides:true})]),1200);
+  assert.equal(sumVolume([ex([rows[0]],{exId:"db",loadBasis:"each",sides:true})]),600);
+  assert.equal(sumVolume([ex([set(60,10)],{exId:"db",loadBasis:"each"})]),1200);
+  assert.equal(sumVolume([ex([set(120,10)],{exId:"db",loadBasis:"total"})]),1200);
+  assert.equal(sumVolume([ex([set(340,10)],{exId:"leg-press",loadBasis:null})]),3400);
+  assert.equal(sumVolume([ex([set(382.5,8),set(382.5,8),set(382.5,8),set(382.5,8),set(382.5,8),set(382.5,8),set(382.5,8),set(382.5,8),set(382.5,8),set(382.5,8)])]),30600);
+});
+test("volume excludes warm-ups, unfinished, timed, assisted, skipped, cardio and invalid entries",()=>{
+  assert.equal(sumVolume([ex([set(100,10),set(500,10,{t:"w"}),set(500,10,{done:false}),set(500,"30s"),set(500,2.5),set(500,10,{u:""}),set(-500,10)]),
+    ex([set(500,10)],{timed:true}),ex([set(500,10)],{assisted:true}),ex([set(500,10)],{skipped:true}),ex([set(500,10)],{kind:"cardio"})]),1000);
+  assert.equal(sumVolume([ex([set(100,10,{u:"kg"})])]),2205);
+});
+test("history uses detailed rows rather than stale aggregate without changing stored data; summary-only history remains",()=>{
+  const row={volumeLb:2400,exercises:[ex([set(60,10,{side:"L"}),set(60,10,{side:"R"})],{loadBasis:"each"})]};
+  const before=JSON.stringify(row);
+  assert.equal(historyVolume(row),1200);
+  assert.equal(JSON.stringify(row),before);
+  assert.equal(historyVolume({volumeLb:30600,exercises:[]}),30600);
+  assert.equal(historyVolume({volumeLb:30600,completionOnly:true,exercises:[]}),0);
+});
