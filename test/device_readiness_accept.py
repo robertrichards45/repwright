@@ -1,10 +1,65 @@
 """Read-only microphone diagnostic and accurate platform capability labels."""
 import asyncio
 import os
+from datetime import datetime, timedelta, timezone
 
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+
+
+async def rearm_existing_rest(browser):
+    ctx = await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    provided=[]
+    await ctx.route("**/*", lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+    page=await ctx.new_page()
+    page.on("request", lambda r: provided.append(r) if r.method=="POST" else None)
+    await page.add_init_script("""(() => {
+        window.restTones=[];window.restResumes=[];
+        window.AudioContext=class {
+          constructor(){this.state="suspended";this.currentTime=0;this.destination={};window.restContext=this;}
+          resume(){
+            if(!window.delayRestResume){this.state="running";return Promise.resolve();}
+            return new Promise(done=>window.restResumes.push(()=>{this.state="running";done();}));
+          }
+          createOscillator(){
+            return {frequency:{value:0},connect(){},disconnect(){},stop(){},start(){window.restTones.push(this.frequency.value);}};
+          }
+          createGain(){return {connect(){},disconnect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}}};}
+        };
+    })();""")
+    origin=datetime(2026,12,8,18,0,tzinfo=timezone.utc)
+    await page.clock.install(time=origin)
+    await page.goto(BASE+"/#train")
+    await page.clock.pause_at(origin+timedelta(seconds=2))
+    await page.evaluate("""async()=>{
+        const s=await RWDB.get('kv','state')||{};
+        s.settings={...(s.settings||{}),sound:true,guideAutoStart:false,vibrate:false};
+        await RWDB.put('kv','state',s);
+        const now=Date.now();
+        await RWDB.put('kv','active',{id:'rearm-fixture', name:'Rest fixture', start:now-10000, restEnd:now+4000, restFor:'Bench',
+            exercises:[{uid:'a',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:3,reps:'8',rest:12},
+            sets:[{id:'1',t:'n',r:8,w:95,u:'lb',done:true,at:now-8000},{id:'2',t:'n',r:8,w:95,u:'lb'},{id:'3',t:'n'}]}]});
+    }""")
+    await page.reload()
+    await expect(page.locator("#timer")).to_be_visible()
+    await page.evaluate("""()=>{window.delayRestResume=true;void armWorkoutAudio(true);}""")
+    # Advance just beyond the deadline, but not beyond the audio-open timeout.
+    await page.clock.run_for(4050)
+    await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+    assert await page.evaluate("()=>restResumes.length>=2")
+    await page.get_by_role("button",name="Complete set 2",exact=True).evaluate("button=>button.click()")
+    await expect(page.get_by_role("button",name="Undo set 2",exact=True)).to_be_visible()
+    await expect(page.locator("#timer")).to_be_visible()
+    await page.evaluate("()=>{window.delayRestResume=false;for(const resolve of restResumes.splice(0))resolve();}")
+    await page.clock.run_for(500)
+    assert await page.evaluate("()=>restTones")==[], "do not play a delayed chime from the previous set"
+    await expect(page.locator("#timer")).to_be_visible()
+    await page.clock.run_for(12000)
+    await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+    assert await page.evaluate("()=>restTones")==[880], "the current timer still chimes once"
+    assert not provided
+    await ctx.close()
 
 
 async def main():
@@ -210,8 +265,9 @@ async def main():
         await expect(page.locator("main")).to_contain_text("does not write workouts to Apple Health")
         assert await page.evaluate("()=>window.bridge.filter(x=>x.type==='guidedStop').length")>=2
         assert not errors, errors
+        await rearm_existing_rest(browser)
         await browser.close()
-    print("PASS Chromium: native microphone fixture isolated from workout/AI, browser capability labels, local timer and cancellation")
+    print("PASS Chromium: native microphone fixture isolated from workout/AI, browser capability labels, local timers and stale alarm cancellation")
 
 
 asyncio.run(main())

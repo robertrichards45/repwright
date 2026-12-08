@@ -1,13 +1,14 @@
 import asyncio
+import os
 from base64 import b64decode
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 
 
 async def main():
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch()
+        browser = await pw.chromium.launch(executable_path=os.environ.get('REPWRIGHT_CHROMIUM'))
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, accept_downloads=True)
         p = await ctx.new_page()
         errors = []
@@ -41,7 +42,26 @@ async def main():
           const x = c.getContext('2d'); x.fillStyle = '#4b535e'; x.fillRect(0, 0, 64, 64);
           return c.toDataURL('image/png').split(',')[1];
         }"""))
+        # The add form is available before the local photo journal finishes
+        # loading. Hold that read so date and file picker identity are tested.
+        await p.evaluate("""()=>{
+          const all=RWDB.all;
+          RWDB.all=function(store,...args) {
+            if (store!=="progressPhotos") return all.call(this,store,...args);
+            return new Promise(resolve=>{
+              window.releasePhotoJournal=()=>{RWDB.all=all;resolve(all.call(this,store,...args));};
+            });
+          };
+        }""")
         await p.goto(base + "#photos")
+        await expect(p.locator("#ppLoading")).to_be_visible()
+        await p.locator("#ppDate").fill("2025-11-01")
+        await p.locator("#ppNote").fill("Keep my draft while the journal loads")
+        await p.evaluate("()=>{window.originalPhotoInput=document.querySelector('#ppFile');window.releasePhotoJournal();}")
+        await p.get_by_text("Your first photo will appear here.").wait_for()
+        await expect(p.locator("#ppDate")).to_have_value("2025-11-01")
+        await expect(p.locator("#ppNote")).to_have_value("Keep my draft while the journal loads")
+        assert await p.evaluate("()=>window.originalPhotoInput===document.querySelector('#ppFile')")
         for date in ["2025-11-01", "2025-11-08"]:
             await p.locator("#ppDate").fill(date)
             await p.locator("#ppFile").set_input_files({"name": "example.png", "mimeType": "image/png", "buffer": photo})
@@ -70,7 +90,7 @@ async def main():
             await p.get_by_text("Front · 2025-11-01", exact=True).wait_for()
             await p.get_by_text("Front · 2025-11-08", exact=True).wait_for()
         await ctx.set_offline(False)
-        print("PASS local photo capture upload, offline reload, comparison, encrypted export, delete and restore")
+        print("PASS pending journal preserves photo draft, local upload, offline reload, comparison, encrypted export, delete and restore")
 
         await p.goto(base + "#fuel")
         await p.locator("[data-premium=barcode]").click()

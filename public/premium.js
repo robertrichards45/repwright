@@ -49,6 +49,16 @@ window.RWPremium = (() => {
           "<p class='small' style='color:var(--warn)'>The camera views differ. Choose two matching views before requesting AI feedback.</p>"}
         ${result ? `<div class="card stack"><h3>${esc(result.verdict)}</h3><p>${esc(result.visible)}</p><p class="small mute">${esc(result.uncertainty)}</p><p class="small"><b>Next check-in:</b> ${esc(result.nextStep)}</p></div>` : ""}`;
     }
+    function photoJournalHtml() {
+      return photos ? `<div class="card stack"><h3>Compare two dates</h3><div class="grid2"><label class="f">First photo<select id="ppBefore">${photoChoices(beforeId)}</select></label><label class="f">Second photo<select id="ppAfter">${photoChoices(afterId)}</select></label></div>${comparePanel()}</div>
+          <div class="card list"><h3>Timeline</h3>${photos.length ? photos.map(p => `<div class="li rw-photo-entry">${photoImage(p, "rw-photo-thumb")}<span class="grow"><b>${esc(p.angle)} · ${esc(p.date)}</b><span class="small mute">${esc([p.milestone === "None" ? "" : p.milestone, p.note].filter(Boolean).join(" · "))}</span></span>${btn("deletePhoto", "Delete", `data-id="${esc(p.id)}"`)}</div>`).join("") : "<p class='small mute'>Your first photo will appear here.</p>"}</div>
+          <div class="card stack"><h3>Photo backup</h3><p class="small mute">Photo archives are password-encrypted and separate from regular workout backups and trainer exports.</p><div class="row">${btn("exportPhotos", "Export encrypted photos", photos.length ? "" : "disabled")}<label class="btn">Restore encrypted photos<input id="ppRestore" type="file" accept=".json,application/json" hidden></label></div></div>` : "<div id='ppLoading' class='card'>Loading your local journal…</div>";
+    }
+    function bindPhotoJournal() {
+      if ($("#ppBefore")) $("#ppBefore").onchange = e => { beforeId = e.target.value; render(); };
+      if ($("#ppAfter")) $("#ppAfter").onchange = e => { afterId = e.target.value; render(); };
+      if ($("#ppRestore")) $("#ppRestore").onchange = e => { const file = e.target.files?.[0]; if (file) archiveDialog(file); };
+    }
     VIEWS.photos = () => {
       freeURLs();
       return `<div class="stack"><div><h1>Progress photos</h1><p class="mute">A private record of visible change over time.</p></div>
@@ -60,13 +70,17 @@ window.RWPremium = (() => {
         </div><div class="row"><label class="btn">Take photo<input id="ppCamera" type="file" accept="image/*" capture="user" hidden></label><label class="btn">Choose photo<input id="ppFile" type="file" accept="image/*" hidden></label></div>
         ${btn("timedPhoto", "Timed camera")}
         <p class="small mute">Match lighting, distance, stance and camera angle. Photos stay on this device until you explicitly share a pair for analysis or export an encrypted backup.</p></div>
-        ${photos ? `<div class="card stack"><h3>Compare two dates</h3><div class="grid2"><label class="f">First photo<select id="ppBefore">${photoChoices(beforeId)}</select></label><label class="f">Second photo<select id="ppAfter">${photoChoices(afterId)}</select></label></div>${comparePanel()}</div>
-          <div class="card list"><h3>Timeline</h3>${photos.length ? photos.map(p => `<div class="li rw-photo-entry">${photoImage(p, "rw-photo-thumb")}<span class="grow"><b>${esc(p.angle)} · ${esc(p.date)}</b><span class="small mute">${esc([p.milestone === "None" ? "" : p.milestone, p.note].filter(Boolean).join(" · "))}</span></span>${btn("deletePhoto", "Delete", `data-id="${esc(p.id)}"`)}</div>`).join("") : "<p class='small mute'>Your first photo will appear here.</p>"}</div>
-          <div class="card stack"><h3>Photo backup</h3><p class="small mute">Photo archives are password-encrypted and separate from regular workout backups and trainer exports.</p><div class="row">${btn("exportPhotos", "Export encrypted photos", photos.length ? "" : "disabled")}<label class="btn">Restore encrypted photos<input id="ppRestore" type="file" accept=".json,application/json" hidden></label></div></div>` :
-          "<div id='ppLoading' class='card'>Loading your local journal…</div>"}</div>`;
+        <div id="ppJournal" class="stack">${photoJournalHtml()}</div></div>`;
     };
     VIEWS.photos.after = () => {
-      if (!photos) loadPhotos().then(() => { if (route() === "photos") render(); }).catch(() => {
+      if (!photos) loadPhotos().then(() => {
+        const journal=$("#ppJournal");
+        if (route()!=="photos"||!journal?.querySelector("#ppLoading")) return;
+        // Hydrate only the journal. Replacing the whole page can reset a
+        // chosen date or detach the file input while the picker is open.
+        journal.innerHTML=photoJournalHtml();
+        bindPhotoJournal();
+      }).catch(() => {
         if ($("#ppLoading")) $("#ppLoading").textContent = "BeyondRep couldn’t read the journal on this device.";
       });
       for (const id of ["#ppFile", "#ppCamera"]) $(id).onchange = async e => {
@@ -77,9 +91,7 @@ window.RWPremium = (() => {
         try { await saveProgressPhoto(file, fields); }
         catch (error) { toast(error.message || "Couldn’t save the photo."); }
       };
-      if ($("#ppBefore")) $("#ppBefore").onchange = e => { beforeId = e.target.value; render(); };
-      if ($("#ppAfter")) $("#ppAfter").onchange = e => { afterId = e.target.value; render(); };
-      if ($("#ppRestore")) $("#ppRestore").onchange = e => { const file = e.target.files?.[0]; if (file) archiveDialog(file); };
+      bindPhotoJournal();
     };
     function photoFields() {
       return {date:$("#ppDate").value, angle:$("#ppAngle").value, milestone:$("#ppMark").value, note:$("#ppNote").value.trim()};

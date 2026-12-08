@@ -102,9 +102,17 @@ async def scenario(pw,width):
     await panel.get_by_role("button",name="Close",exact=True).click()
     await page.locator('input[data-ei="0"][data-si="1"][data-in="r"]').fill("7")
     await page.locator('input[data-ei="0"][data-si="1"][data-in="w"]').fill("135")
-    await page.locator('[data-act=doneSet][data-ei="0"][data-si="1"]').click()
-    await page.locator('input[data-ei="1"][data-si="0"][data-in="min"]').fill("10")
-    await page.locator('[data-act=doneSet][data-ei="1"][data-si="0"]').click()
+    final_lift=page.locator('[data-act=doneSet][data-ei="0"][data-si="1"]')
+    await final_lift.click()
+    await expect(final_lift).to_have_attribute("aria-pressed","true")
+    # Enter a time different from the planned 10 minutes, so a missing
+    # manual entry cannot pass just because the app fills the planned value.
+    actual_minutes=page.locator('input[data-ei="1"][data-si="0"][data-in="min"]')
+    await actual_minutes.fill("11.25")
+    await expect(actual_minutes).to_have_value("11.25")
+    cardio_set=page.locator('[data-act=doneSet][data-ei="1"][data-si="0"]')
+    await cardio_set.click()
+    await expect(cardio_set).to_have_attribute("aria-pressed","true")
     await page.locator('[data-act=finishW]').first.click()
     await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
     await page.goto(BASE+"/#session/mixed")
@@ -115,7 +123,8 @@ async def scenario(pw,width):
     assert (first["r"],first["w"],second["r"],second["w"])==("8","135","7","135"),(first,second)
     assert first["feedback"]["note"]=="My grip slipped on the last rep" and not second.get("feedback")
     assert saved["setCount"]==3 and saved["volumeLb"]==2025 and saved["prePost"]["warmup"]["minutes"]==1
-    assert saved["exercises"][1]["sets"][0]["min"]=="10"
+    actual=saved["exercises"][1]["sets"][0]
+    assert float(actual["min"])==11.25, actual
     assert not await page.evaluate("()=>RWDB.get('kv','active')")
     assert posts==["/api/live-coach"] and not blocked and not errors,(posts,blocked,errors)
     await browser.close()
