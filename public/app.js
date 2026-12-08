@@ -2533,18 +2533,23 @@ function intervalCountdown(timer, now, stop) {
   if (cue) { try { synth.speak(cue); return; } catch {} }
   if (S.settings.sound) playLocalTimerTone(actx,660,.2,.13);
 }
-function playCountdownChime(frequency=880) {
-  if(S.settings.sound&&!document.hidden&&actx&&!playLocalTimerTone(actx,frequency)){
-    const issued=Date.now();
-    // Safari may suspend audio again after an interruption. Don't replay an old alert on a later tap.
-    void Promise.race([armWorkoutAudio(),new Promise(resolve=>setTimeout(()=>resolve(null),1250))]).then(context=>{
-      if(context===actx&&S.settings.sound&&!document.hidden&&Date.now()-issued<=1250)playLocalTimerTone(context,frequency);
-    });
-  }
+async function playCountdownChime(frequency=880) {
+  if(!S.settings.sound)return "disabled";
+  if(document.hidden)return "hidden";
+  if(!actx)return "unavailable";
+  if(playLocalTimerTone(actx,frequency))return "started";
+  const issued=Date.now();
+  // Safari may suspend audio again after an interruption. Don't replay an old alert on a later tap.
+  const context=await Promise.race([armWorkoutAudio(),new Promise(resolve=>setTimeout(()=>resolve(null),1250))]);
+  if(!S.settings.sound)return "disabled";
+  if(document.hidden)return "hidden";
+  return context && context===actx && Date.now()-issued<=1250 && playLocalTimerTone(context,frequency)
+    ? "started" : "unavailable";
 }
 function timerSignal(frequency) {
-  playCountdownChime(frequency);
+  const chime=playCountdownChime(frequency);
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
+  return chime;
 }
 function restDone() {
   if (guide.enabled()) void guide.nextCue(true);
@@ -4504,10 +4509,10 @@ async function refreshHealth() {
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
 let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="";
-let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="";
+let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="",deviceTimerGeneration=0;
 function deviceTimerCheckMarkup(){
   return `<div class="stack"><h4>Local timer check</h4>
-    <p class="small mute">Try a 10-second countdown without starting a workout or using AI. It chimes if Timer chimes are on, and does not send a notification.</p>
+    <p class="small mute">Try a 10-second countdown without starting a workout or using AI. Keep BeyondRep open to check the foreground chime. This check does not send a notification.</p>
     <div class="row wrap"><button class="btn sm" data-act="startDeviceTimerCheck" ${deviceTimerEnd?"disabled":""}>Start 10-second timer check</button>
     <button class="btn sm" data-act="cancelDeviceTimerCheck" ${deviceTimerEnd?"":"disabled"}>Cancel timer check</button></div>
     <p id="deviceTimerCount" aria-hidden="true" class="num">${deviceTimerEnd?esc(runClock(Math.max(0,Math.ceil((deviceTimerEnd-Date.now())/1000)))):""}</p>
@@ -4521,20 +4526,36 @@ function drawDeviceTimerCheck(){
   if(cancel)cancel.disabled=!deviceTimerEnd;
 }
 function stopDeviceTimerCheck(message=""){
+  deviceTimerGeneration++;
   if(deviceTimerHandle!==null)clearInterval(deviceTimerHandle);
   deviceTimerHandle=null;deviceTimerEnd=0;deviceTimerMessage=message;drawDeviceTimerCheck();
 }
 function tickDeviceTimerCheck(){
   if(route()!=="help"){stopDeviceTimerCheck();return;}
   if(deviceTimerEnd&&Date.now()>=deviceTimerEnd){
-    stopDeviceTimerCheck("Timer check finished. No workout was started.");
-    timerSignal(660);
+    const late=document.hidden||Date.now()-deviceTimerEnd>1500;
+    const resultPrefix="Timer check finished. No workout was started.";
+    stopDeviceTimerCheck(resultPrefix);
+    const generation=deviceTimerGeneration;
+    const signal=late?Promise.resolve("hidden"):timerSignal(660);
+    void signal.then(outcome=>{
+      if(generation!==deviceTimerGeneration||route()!=="help")return;
+      const detail={
+        started:"BeyondRep started the chime. If you didn’t hear it, check your media volume and audio output.",
+        disabled:"Timer chimes are turned off in Settings → Logger.",
+        hidden:"The chime didn’t play while BeyondRep was away or paused. Keep this screen open and try again.",
+        unavailable:"BeyondRep couldn’t start the chime. Tap Play a short audio test, then retry the timer."
+      }[outcome];
+      deviceTimerMessage=resultPrefix+" "+detail;
+      drawDeviceTimerCheck();
+    });
     return;
   }
   drawDeviceTimerCheck();
 }
 function startDeviceTimerCheck(){
   if(route()!=="help"||document.hidden||deviceTimerEnd)return;
+  deviceTimerGeneration++;
   deviceTimerEnd=Date.now()+10000;deviceTimerMessage="Timer check running for 10 seconds.";
   deviceTimerHandle=setInterval(tickDeviceTimerCheck,200);tickDeviceTimerCheck();
 }
@@ -4705,7 +4726,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
