@@ -163,6 +163,11 @@ Columns:
 | RW-26.01 (text size option; Follow iPhone text size awaits device check and approval) | yes | yes | — | n/a | yes | 2b3fa7c | [87] |
 | BR3-28.01 (no-warm-up plans; physical iPhone check still required) | yes | yes | — | n/a | yes | 6a7a045 | [88] |
 | BR3-01 (traceability: per-row landing commit, candidate SHA, Node/browser/camera/migration/production smoke, fixture vs device vs live vs released separated) | yes | yes | — | n/a | yes | after a9dd4ed | [93] |
+| BR3-20.01 (instrumented: errors, failed/unverified saves, integrity, Coach change failures, voice cut-offs, AI stalls/provider; deliberate endings excluded) | yes | yes | — | n/a | yes | after f5716e3 | [94] |
+| BR3-20.02 (session/op/build+commit/platform/screen/network/route/duration/outcome; likely cause with confidence and alternatives, never confirmed) | yes | yes | — | n/a | yes | after f5716e3 | [94] |
+| BR3-20.03 (bounded local journal, fingerprint grouping, status workflow with fix and regression, reopen on recurrence, 90-day retention, delete) | yes | yes | — | n/a | yes | after f5716e3 | [94] |
+| BR3-20.04 (part: owner view, filter/search, redacted Markdown/JSON export; opt-in upload pending owner collection approval) | yes | yes | — | n/a | yes | after f5716e3 | [94] |
+| BR3-20.05 (part: five cut-off causes, unknown, deliberate, storage, corruption, bursts, redaction, grouping, reopen; cross-account and device checks open) | yes | yes | — | n/a | yes | after f5716e3 | [94] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | yes | — | accept 28, stage2 13, premium 3 passing (rerun in BR3-01 sweep) |
 | BR3-18 (journey and ergonomics audit: 7 journeys × iPhone sizes, themes, large text, reduced motion; plan-editor sticky bar fixed) | yes | yes | — | n/a | yes | 578fe2d | [89] owner visual sign-off separate |
 | BR3-26 / RW-12 (Live voice hangs up on every exit path; 12-min cap; no paid greeting) | yes | yes | — | — | yes | ded0032 | [90] spend caps are Codex PR #60 |

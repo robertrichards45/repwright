@@ -98,3 +98,4 @@ jobs:
           python test/guided_warmup_start_accept.py
           python test/plan_editor_actions_accept.py
           python test/coach_change_accept.py
+          python test/diagnostics_accept.py
