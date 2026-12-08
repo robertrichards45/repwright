@@ -2598,6 +2598,14 @@ function armWorkoutAudio(allowCreate=false){
     return Promise.resolve(context.resume()).then(()=>context.state==="running"?context:null,()=>null);
   }catch{return Promise.resolve(null);}
 }
+function releaseIdleWorkoutAudio(){
+  // A real timer or a Guided workout may still need its existing audio
+  // engine. Outside those flows, avoid leaving an unused context holding focus.
+  if(ACTIVE||deviceTimerEnd||route()==="camera"||route()==="photos"||!actx)return;
+  const context=actx;
+  actx=null;
+  try{void Promise.resolve(context.close?.()).catch(()=>{});}catch{}
+}
 function playLocalTimerTone(context,frequency,volume=.3,duration=.7){
   if(!context||context.state!=="running")return false;
   try{
@@ -6668,11 +6676,12 @@ function liveCoach(previewOnly = false) {
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
   const releaseGuidance = guide.holdConversation();
+  releaseIdleWorkoutAudio();
   const openedWorkout = !previewOnly ? ACTIVE : null;
   const localLastSet = () => openedWorkout && ACTIVE === openedWorkout ? lastStrengthSet(openedWorkout) : null;
   window.RWLiveCoach.open({
     coachName: cnameOf(),
-    sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
+    sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio, style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
     unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
@@ -8985,7 +8994,11 @@ function shareHtml(o) {
 
 /* ================= events ================= */
 const armAudioOnInteraction=event=>{
-  if(event.isTrusted)void armWorkoutAudio(true);
+  if(!event.isTrusted)return;
+  const target=event.target;
+  if(target?.closest?.("#sheet")?.querySelector("#liveCoachAudio")||
+     target?.closest?.('[data-act="liveCoach"],[data-act="previewCoachVoice"]'))return;
+  void armWorkoutAudio(true);
 };
 document.addEventListener("click",armAudioOnInteraction,true);
 document.addEventListener("keydown",armAudioOnInteraction,true);
