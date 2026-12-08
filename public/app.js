@@ -3202,6 +3202,48 @@ function openHistoryStrengthCorrection(session,exercise,set) {
     finally{button.disabled=false;}
   };
 }
+function historyCardioHeartRateAllowed(session,exercise,set) {
+  return ["repwright","past-workout"].includes(session?.source)&&!session.completionOnly&&
+    exercise?.kind==="cardio"&&!exercise.skipped&&set?.done===true&&exercise.sets.includes(set);
+}
+function openHistoryCardioHeartRate(session,exercise,set) {
+  if(!historyCardioHeartRateAllowed(session,exercise,set))return;
+  const ei=session.exercises.indexOf(exercise),si=exercise.sets.indexOf(set);
+  if(ei<0||si<0)return;
+  const expected=JSON.stringify(session),label=setLabelSeq(exercise)[si];
+  const dialog=sheet(`<h3>Edit recorded heart rate</h3>
+    <p class="small">${esc(exercise.name)} · Set ${esc(label)} · ${esc(fmtDate(session.start))}. This changes only the reading in BeyondRep History.</p>
+    <p class="small mute">Enter the average you actually recorded, not a target. ${set.hrSource==="health"?"A correction is labeled manually entered. Nothing in Apple Health changes.":""}</p>
+    <form class="stack" id="historyHeartRateEditor">
+      <label class="f">Average heart rate (bpm)<input name="bpm" type="text" inputmode="numeric" maxlength="3" value="${esc(set.hr||"")}"></label>
+      <p class="small" role="status"></p><div class="row"><button class="btn pri">Save heart rate</button><button class="btn" type="button" data-act="close">Cancel</button></div>
+    </form>`);
+  const form=dialog.querySelector("form"),button=form.querySelector("button"),notice=form.querySelector('[role="status"]');
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(button.disabled)return;
+    const text=String(new FormData(form).get("bpm")||"").trim(),bpm=Number(text);
+    if(!/^\d{1,3}$/.test(text)||bpm<1||bpm>300){notice.textContent="Enter a recorded average from 1 to 300 bpm.";return;}
+    if(bpm===Number(set.hr)){notice.textContent="That is already the saved reading.";return;}
+    const changed=()=>{notice.textContent="This workout changed. Reopen History before saving heart rate.";};
+    if(!SESS.includes(session)||JSON.stringify(session)!==expected){changed();return;}
+    const draft=JSON.parse(expected),updated=draft.exercises[ei].sets[si];
+    updated.hr=String(bpm);
+    delete updated.hrSource;
+    if(draft.coachReview)draft.coachReview.status="stale";
+    button.disabled=true;
+    try{
+      if(!await RWDB.compareAndPutCardioSession(session.id,expected,draft)){otherWindowChanged=true;changed();return;}
+      const index=SESS.indexOf(session);
+      if(index>=0&&JSON.stringify(session)===expected)SESS[index]=draft;
+      else queueOtherWindowRefresh();
+      if(dialog.isConnected)closeSheet();
+      toast(`Saved ${bpm} bpm in History.`);
+      render();
+    }catch{notice.textContent="Couldn’t save heart rate. Your reading is still here to retry.";}
+    finally{button.disabled=false;}
+  };
+}
 async function saveHistoricalFeedback(session, exercise, set, input, options, expected) {
   if (!SESS.includes(session) || (set && !savedSetFeedbackAllowed(session,exercise,set)) || JSON.stringify(session) !== expected)
     return {ok:false,reason:"changed"};
@@ -3834,6 +3876,10 @@ VIEWS.session = () => {
   ${e.sets.some(set=>historyStrengthSetAllowed(s,e,set)) ? `<details><summary>Correct logged weight or reps</summary><div class="row">${e.sets.map((set,si)=>{
     const label=setLabelSeq(e)[si];
     return historyStrengthSetAllowed(s,e,set)?`<button class="btn sm" data-act="historyStrengthCorrection" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="Correct ${esc(e.name)}, set ${esc(label)}">Correct set ${esc(label)}</button>`:"";
+  }).join("")}</div></details>`:""}
+  ${e.sets.some(set=>historyCardioHeartRateAllowed(s,e,set)) ? `<details><summary>Log or edit cardio heart rate</summary><div class="row">${e.sets.map((set,si)=>{
+    const label=setLabelSeq(e)[si];
+    return historyCardioHeartRateAllowed(s,e,set)?`<button class="btn sm" data-act="historyCardioHeartRate" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="Edit heart rate for ${esc(e.name)}, set ${esc(label)}">Set ${esc(label)} heart rate</button>`:"";
   }).join("")}</div></details>`:""}
   ${e.sets.some(set=>savedSetFeedbackAllowed(s,e,set)) ? `<details><summary>Log or edit set feedback</summary><div class="row">${e.sets.map((set,si) => {
       const label = setLabelSeq(e)[si];
@@ -7586,6 +7632,11 @@ document.addEventListener("click", async e => {
     case "historyStrengthCorrection": {
       const session=SESS.find(row=>row.id===b.dataset.id), exercise=session?.exercises[ei], set=exercise?.sets[si];
       if(historyStrengthSetAllowed(session,exercise,set))openHistoryStrengthCorrection(session,exercise,set);
+      break;
+    }
+    case "historyCardioHeartRate": {
+      const session=SESS.find(row=>row.id===b.dataset.id),exercise=session?.exercises[ei],set=exercise?.sets[si];
+      openHistoryCardioHeartRate(session,exercise,set);
       break;
     }
     case "historySetFeedback": {
