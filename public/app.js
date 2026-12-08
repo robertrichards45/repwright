@@ -1981,12 +1981,14 @@ function trackRun(exercise, foreground = false) {
 function intervalHtml(timer) {
   const exercise = ACTIVE.exercises.find(e => e.uid === timer.exercise);
   const left = Math.max(0, Math.ceil((timer.end - Date.now()) / 1000));
+  const saving = pendingSteadySave?.timer === timer;
+  const retry = steadySaveIssue?.timer === timer;
   return `<div class="timer" id="intervalTimer" role="timer"><div class="t-wrap">
     <span class="small">${timer.steady ? "Cardio" : `${timer.phase === "work" ? (/\bbrisk\b/i.test(exercise?.target?.reps) ? "Brisk effort" : "Go hard") : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}`}</span>
-    <span class="t" id="intervalLeft">${runClock(left)}</span><span class="small">${esc(exercise?.name || "Cardio")}</span>
+    <span class="t" id="intervalLeft">${runClock(retry ? steadySaveIssue.seconds : left)}</span><span class="small">${esc(exercise?.name || "Cardio")}${retry ? " · elapsed time held for retry" : ""}</span>
     ${timer.phase === "recovery" && guide.heartRateOn?.() ? '<span class="small" id="intervalHeartStatus" role="status"></span>' : ""}</div>
     ${timer.phase === "recovery" && guide.heartRateOn?.() ? '<button data-act="guideHeartListen">Heart rate</button>' : ""}
-    <button data-act="stopIntervals">${timer.steady ? "Finish cardio" : "Stop"}</button></div>`;
+    <button data-act="stopIntervals" ${saving ? "disabled" : ""}>${saving ? "Saving cardio…" : retry ? "Retry saving cardio" : timer.steady ? "Finish cardio" : "Stop"}</button></div>`;
 }
 function startIntervals(exercise) {
   const workout = ACTIVE;
@@ -2012,12 +2014,68 @@ function logInterval(set, work, recovery, end, effort) {
   set.min = ((work + recovery) / 60).toFixed(2);
   set.interval = effort ? {work, recovery, effort} : {work, recovery};
 }
+let pendingSteadySave = null, steadySaveIssue = null;
+function commitSteadyFinish(workout,timer,exercise,now,stop) {
+  if(guidedWrite||workoutPhaseWrite||finishingWorkout)return;
+  const ei=workout.exercises.indexOf(exercise), si=exercise?.sets.findIndex(set=>set.id===timer.sets[0]) ?? -1;
+  const set=si<0?null:exercise.sets[si];
+  const seconds=Math.min(timer.work,Math.max(0,Math.floor(timer.work+(now-timer.end)/1000)));
+  const eligible=set&&!set.done&&!exercise.skipped&&exercise.exId===timer.exId&&seconds>0;
+  const retry=steadySaveIssue?.timer===timer;
+  if(!retry&&eligible&&!stop&&now>=timer.end&&!document.hidden){haptic("success");timerSignal(880);}
+  // A chime is a timer event, not a claim that the measured data was saved.
+  guidedWrite=true;
+  const promise=(async()=>{
+    await waitForLocalActiveWrites();
+    if(ACTIVE!==workout||workout.interval!==timer)return;
+    const expected=guidedWorkoutKey(workout), draft=JSON.parse(expected);
+    delete draft.interval;
+    if(eligible) {
+      const updated=draft.exercises[ei], row=updated?.sets[si];
+      if(!row||row.id!==set.id||row.done||updated.skipped||updated.exId!==timer.exId)return;
+      row.min=(seconds/60).toFixed(2);row.at=Math.min(now,timer.end);row.done=true;
+      if(seconds<timer.work)updated.feedback={...updated.feedback,stoppedEarly:true};
+    }
+    try {
+      if(!await RWDB.compareAndPutActive(expected,draft)){
+        steadySaveIssue={timer,now,stop,seconds};
+        queueOtherWindowRefresh();
+        toast("The workout changed. Cardio wasn’t logged.");
+        return;
+      }
+      steadySaveIssue=null;
+      if(ACTIVE===workout&&guidedWorkoutKey(workout)===expected){
+        delete workout.interval;
+        if(eligible){
+          Object.assign(set,draft.exercises[ei].sets[si]);
+          if(draft.exercises[ei].feedback)exercise.feedback=draft.exercises[ei].feedback;
+          if(!document.hidden)void guide.afterSet(set,exercise);
+        }
+      } else {
+        if(ACTIVE===workout)activeSyncBase??=expected;
+        queueOtherWindowRefresh();
+      }
+      if(eligible)toast("Cardio logged");
+    } catch {
+      steadySaveIssue={timer,now,stop,seconds};
+      toast("Couldn’t save cardio. Retry saving it in Train.");
+    }
+  })().finally(()=>{
+    pendingSteadySave=null;guidedWrite=false;
+    if(route()==="train")render();
+  });
+  pendingSteadySave={timer,promise};
+  if(route()==="train")render();
+  return promise;
+}
 function tickIntervals(now, stop = false) {
   const workout = ACTIVE;
   const timer = workout?.interval;
   if (!timer) return;
   const exercise = workout.exercises.find(e => e.uid === timer.exercise);
   if (timer.steady) {
+    if(pendingSteadySave?.timer===timer)return pendingSteadySave.promise;
+    if(steadySaveIssue?.timer===timer)return stop?commitSteadyFinish(workout,timer,exercise,steadySaveIssue.now,steadySaveIssue.stop):undefined;
     const set = exercise?.sets.find(z => z.id === timer.sets[0]);
     if (set && !set.done && !exercise.skipped && exercise.exId === timer.exId && !stop && now < timer.end) {
       const display = $("#intervalLeft");
@@ -2025,22 +2083,7 @@ function tickIntervals(now, stop = false) {
       guide.cardioTick(now,exercise);
       return;
     }
-    delete workout.interval;
-    const seconds = Math.min(timer.work, Math.max(0, Math.floor(timer.work + (now - timer.end) / 1000)));
-    if (set && !set.done && !exercise.skipped && exercise.exId === timer.exId && seconds > 0) {
-      set.min = (seconds / 60).toFixed(2);
-      set.at = Math.min(now,timer.end);
-      set.done = true;
-      if (seconds < timer.work) exercise.feedback = {...exercise.feedback, stoppedEarly:true};
-      if (!document.hidden) {
-        if (!stop&&now>=timer.end) { haptic("success"); timerSignal(880); }
-        void guide.afterSet(set,exercise);
-      }
-      toast("Cardio logged");
-    }
-    void saveActive();
-    if (route() === "train") render();
-    return;
+    return commitSteadyFinish(workout,timer,exercise,now,stop);
   }
   intervalCountdown(timer, now, stop);
   const effort = /\bbrisk\b/i.test(exercise?.target?.reps) ? "brisk" : "";
@@ -7083,7 +7126,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "startIntervals": startIntervals(A?.exercises[ei]); break;
-    case "stopIntervals": tickIntervals(Date.now(), true); break;
+    case "stopIntervals": await tickIntervals(Date.now(), true); break;
     case "doneSet": await completeManualSet(ei, si); break;
     case "addSet": { const e2 = A.exercises[ei], ss = e2.sets; const l = ss[ss.length - 1] || {}; if (e2.sides) { ss.push(blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"L"}), blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"R"})); } else ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
     case "setOptions": { const e2 = A.exercises[ei]; if (e2) setOptionsSheet(e2); break; }
@@ -7152,7 +7195,7 @@ document.addEventListener("click", async e => {
       if (!A || finishingWorkout) break;
       if(workoutPhaseWrite||guidedWrite||equipmentTodayWrite){toast("Finish the current save first.");break;}
       if(window.RWWorkoutPhases?.timer(A)){toast("Review or discard the warm-up/cool-down timer before finishing.");break;}
-      if (A.interval) tickIntervals(Date.now());
+      if (A.interval) await tickIntervals(Date.now());
       if (A.interval) { toast(A.interval.steady ? "Tap Finish cardio to log your time before finishing the workout." : "Stop the interval timer or finish the rounds before finishing the workout."); break; }
       if (A.outdoorRun) { toast("Stop and log your outdoor run before finishing."); break; }
       if (!A.exercises.some(e => e.feedback || e.sets.some(z => recordedSet(e, z)))) {
