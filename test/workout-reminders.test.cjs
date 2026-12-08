@@ -48,7 +48,7 @@ test('a true calendar-date rotation skips rest, pre-anchor dates and explicit re
   assert.equal(R.decide(state,at(2026,12,9,23),{isRest:()=>true}),null);
   assert.equal(R.decide(state,at(2026,12,9,23),{paused:true}),null);
   assert.equal(R.decide(state,at(2026,12,9,23),{starts:[at(2026,12,9,14).getTime()]}),null);
-  for(const pattern of ['train','train, train','train,,rest','train, off', 'rest, '.repeat(43)+'train'])
+  for(const pattern of ['train','train, train','train,,rest','train, off', 'rest, '.repeat(126)+'train'])
     assert.throws(()=>selected({mode:'rotation',rotation:{anchor:'2026-12-07',pattern}}),/train and rest|short rotation/);
   for(const anchor of ['2026-02-29','2026-04-31','2026-13-01','bad'])
     assert.throws(()=>selected({mode:'rotation',rotation:{anchor,pattern:'train, rest'}}),/calendar date/);
@@ -100,4 +100,22 @@ test('wording-only edits keep snooze and skip actions; schedule changes do not',
   assert.deepEqual(R.updateSettings(previous,value).action,previous.action);
   assert.equal(R.updateSettings(state,{...value,start:"21:30"}).action,null);
   assert.equal(R.updateSettings(null,value).action,null);
+});
+
+test('a complete 18-week train/rest rotation accepts bounded shorthand, crosses dates and repeats',()=>{
+ const state={settings:R.normalize({...R.defaults,enabled:true,mode:'rotation',start:'22:00',end:'02:00',
+    rotation:{anchor:'2026-12-08',pattern:'train x 4, rest × 121, train' }}),action:null};
+ assert.equal(state.settings.rotation.pattern.split(', ').length,126);
+ assert.deepEqual(R.normalize(state.settings),state.settings);
+ const n=(offset,hour=23)=>new Date(2026,11,8+offset,hour,0,0,0);
+ assert.equal(R.decide(state,n(-1)),null);
+ assert.ok(R.decide(state,n(3)));
+ assert.equal(R.decide(state,n(4)),null);
+ assert.equal(R.decide(state,n(124)),null);
+ const final=R.decide(state,n(125));
+ assert.ok(final);
+ assert.equal(R.decide(state,n(126,1)).scheduled,final.scheduled);
+ assert.ok(R.decide(state,n(126)));
+ for(const pattern of ['train x127, rest','train x0, rest','train x1.5, rest','train x1000, rest','train x4,, rest','train x126','train, rest x126'])
+   assert.throws(()=>R.normalize({...state.settings,rotation:{anchor:'2026-12-08',pattern}}),/2 to 126|using both/);
 });
