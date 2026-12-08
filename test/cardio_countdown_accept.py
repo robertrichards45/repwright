@@ -4,7 +4,14 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 SPEECH = """window.__said = []; Object.defineProperty(window, 'speechSynthesis', {configurable:true, value:{
-  speaking:false, speak(u) { window.__said.push(u.text); }, cancel() {}, getVoices() { return []; } }});"""
+  speaking:false, speak(u) { window.__said.push(u.text); }, cancel() {}, getVoices() { return []; } }});
+window.cardioTones=[];
+window.AudioContext=class {
+  constructor(){this.state="suspended";this.currentTime=0;this.destination={};}
+  resume(){this.state="running";return Promise.resolve();}
+  createGain(){return {connect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}}};}
+  createOscillator(){const ctx=this;return {frequency:{},connect(){},start(){if(ctx.state==="running")window.cardioTones.push(this.frequency.value);},stop(){}};}
+};"""
 
 async def main():
     async with async_playwright() as p:
@@ -33,6 +40,7 @@ async def main():
             await page.clock.run_for(1000)
         said = await page.evaluate("() => window.__said")
         assert said[:6] == ["3", "2", "1", "3", "2", "1"], (said, work, rec)
+        assert (await page.evaluate("()=>window.cardioTones"))[:3]==[880,520,880]
 
         # Switching the countdown off in Settings silences it; the choice persists.
         await page.goto(BASE + "/#settings"); await page.clock.run_for(300)
