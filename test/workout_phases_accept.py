@@ -131,6 +131,26 @@ async def main():
         await page.goto(BASE+"/#session/"+s["id"])
         await expect(page.locator("main")).to_contain_text("Warm-up: 4 min")
         await expect(page.locator("main")).to_contain_text("Cool-down: 3 min")
+        # A workout carried a warm-up timer into its working sets. Resolve it from Cool-down itself.
+        await page.evaluate("""async()=>{
+          const now=Date.now();
+          await RWDB.put("kv","active",{id:"phase-conflict-fixture",name:"Existing session",start:now-120000,swaps:[],
+            exercises:[{uid:"press",exId:"barbell-bench-press",name:"Barbell bench press",kind:"strength",
+              target:{sets:2,reps:8,rest:90},sets:[{id:"first",t:"n",r:"8",w:"135",u:"lb",done:true},{id:"second",t:"n",done:false}]}],
+            phaseTimer:{version:1,phase:"warmup",target:60,elapsed:0,status:"running",startedAt:now-90000}});
+        }""")
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await expect(g).to_contain_text("The warm-up timer has ended but hasn’t been cleared.")
+        await expect(g).to_contain_text("Discard just that timer to continue with cool-down")
+        await expect(g.get_by_role("button",name="Log cool-down",exact=True)).to_have_count(0)
+        await g.get_by_role("button",name="Discard warm-up timer",exact=True).click()
+        await expect(g.get_by_role("button",name="Log cool-down",exact=True)).to_be_visible()
+        w=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert w["exercises"][0]["sets"][0]["done"] and "phaseTimer" not in w and not w.get("prePost")
+        await g.locator("#phaseMinutes_cooldown").fill("5")
+        await g.get_by_role("button",name="Log cool-down",exact=True).click()
+        await expect(g).to_contain_text("Cool-down: 5 min")
         assert not errors,errors
         await browser.close()
     print("PASS real app: warm-up/cool-down offline, rejected save, undo, reload, workout history, working-set volume unchanged")
