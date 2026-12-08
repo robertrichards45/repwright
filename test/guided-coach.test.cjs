@@ -170,12 +170,12 @@ test("cardio prompts play before dictation and a reading only updates the prompt
   runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {
     window, document, RWGuided, AbortController, setTimeout, clearTimeout,
   });
-  const first = {id:"first"}, second = {id:"second"}, exercise = {kind:"cardio", sets:[first, second]};
+  const first = {id:"first"}, second = {id:"second"}, exercise = {name:"Bike",kind:"cardio", sets:[first, second]};
   const ACTIVE = {id:"workout", exercises:[exercise]};
   const S = {settings:{}};
   let writes = 0;
   const guide = window.RWGuidedSession.install({
-    state:() => ({S, ACTIVE, SERVER:{online:false}}), currentSet:() => ({e:exercise, si:1}),
+    state:() => ({S, ACTIVE, SERVER:{online:false},restEnd:0}), currentSet:() => ({e:exercise, si:1}),
     sheet:() => ({querySelector(selector) {
       if (!controls.has(selector)) controls.set(selector, {checked:["#guideHeartRate","#guideSpoken"].includes(selector)});
       return controls.get(selector);
@@ -231,6 +231,25 @@ test("cardio prompts play before dictation and a reading only updates the prompt
   assert.equal(S.settings.coachMicMuted,true);
   assert.equal(third.hr,undefined);
   panel();
+  guide.setMicMuted(false);
+  guide.clearHeartRate();
+  const quietPanel = guide.holdConversation();
+  await guide.askHeartRate(exercise,third,() => true);
+  const reads = played.length, captures = messages.filter(message=>message.type === "guidedListen").length;
+  quietPanel({quietHandoff:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(guide.controls(), /average heart rate/);
+  assert.equal(played.length,reads,"closing Live Coach does not read the deferred prompt");
+  assert.equal(messages.filter(message=>message.type === "guidedListen").length,captures);
+  await guide.submit("142 bpm");
+  assert.equal(third.hr,"142","the exact pending check-in remains writable");
+
+  const lateCue = guide.holdConversation();
+  guide.nextCue(true);
+  lateCue({quietHandoff:true});
+  assert.match(guide.controls(), /Next up, Bike/);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(played.length,reads,"an old rest cue stays visible instead of grabbing audio during handoff");
 });
 
 test("exercise feedback interprets an early cardio stop and motivation names the current exercise", () => {

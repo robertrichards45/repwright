@@ -102,7 +102,7 @@ window.RWLiveCoach = (() => {
     const blocked = unavailable || (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia
       ? "Live voice needs microphone and WebRTC support. Open BeyondRep on your iPhone or in Safari." : "");
     let call = null, playback = null, speech = null;
-    let greeted = false;
+    let greeted = false, quietHandoff = false;
     const history = [];
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
@@ -356,6 +356,11 @@ window.RWLiveCoach = (() => {
     // BR3-20: why the call ended goes to the incident journal; deliberate endings are classified as such there.
     function stop(message, reason = "user-end", evidence = {}) {
       const previous = call;
+      const checkIn = previous && feedback?.get();
+      if (previous) quietHandoff = true;
+      // Let a hangup relinquish audio instead of handing it straight to a
+      // waiting check-in. Keep this check-in available for an explicit answer.
+      if (checkIn) attemptedFeedback = checkIn.key;
       const usedAudio=!!(call||speech?.listening||playback||readingFeedback);
       call = null;
       if (previous && onEnd) {
@@ -379,7 +384,6 @@ window.RWLiveCoach = (() => {
       if (limitNotice) { limitNotice.hidden = true; limitNotice.textContent = ""; }
       mute.hidden = end.hidden = true;
       controls();
-      const checkIn = previous && feedback?.get();
       status.textContent = checkIn ? message + " Your workout check-in still needs an answer below." : message;
     }
 
@@ -602,7 +606,7 @@ window.RWLiveCoach = (() => {
       window.removeEventListener("rw-guided-result", receiveSpeech);
       document.removeEventListener("visibilitychange", background);
       feedback?.observe(undefined);
-      onDispose?.();
+      onDispose?.({quietHandoff});
     }
     observer.observe(document.body, {childList:true});
     window.addEventListener("hashchange", leave);
