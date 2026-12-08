@@ -8869,7 +8869,9 @@ function equipmentTodaySheet(){
     try{
       const combined=await makeGymPhotoPreview(selected);
       if(token!==revision||!dialog.isConnected)return;
-      previewUrl=URL.createObjectURL(combined);photoPreview.src=previewUrl;photoPreview.hidden=false;
+      previewUrl=URL.createObjectURL(combined);
+      photoPreview.alt="Combined photo preview to review before sending";
+      photoPreview.src=previewUrl;photoPreview.hidden=false;
       file=combined;send.disabled=false;send.textContent="Send combined preview for suggestions";
       out.textContent=`${selected.length} photos in one preview. Check for personal details before sending. Nothing has been sent.`;
     }catch(e){if(token===revision&&dialog.isConnected)out.textContent=e.message||"Couldn’t prepare those photos.";}
@@ -8887,28 +8889,43 @@ function equipmentTodaySheet(){
     out.textContent="The clip is local. Pause on a frame that clearly shows the equipment.";
   };
   video.onloadeddata=video.onseeked=()=>{frame.disabled=!videoUrl||video.readyState<2||!video.videoWidth;};
+  function discardSelectedFrame(){
+    if(!pickedFrame)return;
+    request?.abort();revision++;file=null;pickedFrame=false;send.disabled=true;
+    releasePhotoPreview();clearSuggestions();
+  }
   video.onseeking=()=>{
     frame.disabled=true;
-    if(pickedFrame){request?.abort();revision++;file=null;pickedFrame=false;send.disabled=true;clearSuggestions();out.textContent="Frame changed. Choose this frame before sending.";}
+    if(pickedFrame){
+      discardSelectedFrame();
+      out.textContent="Frame changed. Choose this frame before sending.";
+    }
   };
   video.onerror=()=>{
     if(!videoUrl)return;
-    releaseClip();out.textContent="This browser could not play the clip. Try a still photo instead.";
+    discardSelectedFrame();releaseClip();out.textContent="This browser could not play the clip. Try a still photo instead.";
   };
   frame.onclick=()=>{
     if(!videoUrl||video.seeking||video.readyState<2||!video.videoWidth||!dialog.isConnected)return;
-    request?.abort();revision++;clearSuggestions();file=null;send.disabled=true;
+    request?.abort();revision++;clearSuggestions();releasePhotoPreview();file=null;send.disabled=true;
+    // A seek must cancel this selection even if canvas encoding is still pending.
+    pickedFrame=true;
     video.pause();
     const token=revision,canvas=document.createElement("canvas"),scale=Math.min(1,1024/Math.max(video.videoWidth,video.videoHeight));
     canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
     try{
       canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);
       canvas.toBlob(still=>{
-        if(token!==revision||!videoUrl||!dialog.isConnected)return;
+        if(token!==revision||!videoUrl||!dialog.isConnected||video.seeking)return;
+        if(still){
+          previewUrl=URL.createObjectURL(still);
+          photoPreview.alt="Selected video frame to review before sending";
+          photoPreview.src=previewUrl;photoPreview.hidden=false;
+        }
         file=still;pickedFrame=!!still;send.disabled=!still;send.textContent="Send selected frame for suggestions";
-        out.textContent=still?"Frame selected. Nothing has been sent.":"Couldn’t capture this frame. Try another position.";
+        out.textContent=still?"Review the selected frame. Nothing has been sent.":"Couldn’t capture this frame. Try another position.";
       },"image/jpeg",.82);
-    }catch{out.textContent="Couldn’t capture this frame. Try another position.";}
+    }catch{pickedFrame=false;out.textContent="Couldn’t capture this frame. Try another position.";}
   };
   send.onclick=async()=>{
     const chosen=file,token=revision;
