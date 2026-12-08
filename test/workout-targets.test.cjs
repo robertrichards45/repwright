@@ -27,3 +27,15 @@ test('targets validate dates, counts, range, and corrupted local records',()=>{
  let cap=null; for(let i=1;i<=8;i++) cap=G.add(cap,{...raw,id:'target-'+i},[],at(12,7));
  assert.throws(()=>G.add(cap,{...raw,id:'target-9'},[],at(12,7)),/Remove a target/);
 });
+
+test('Coach reads exact names and counts without changing targets or guessing a match',()=>{
+ const now=at(12,7),sessions=[session('actual',12,7),session('only',12,7,9,true)];
+ const state=G.add(null,raw,sessions,now),before=structuredClone(state);
+ assert.match(G.readback("What are my workout targets?",state,sessions,now),/Build consistency: 1 of 2/);
+ assert.match(G.readback("How many workouts are left for Build consistency?",state,sessions,now),/1 workout left/);
+ assert.match(G.readback("How many workouts are left for Wrong title?",state,sessions,now),/exact name/);
+ assert.match(G.readback("How many workouts are left for Build consistency?",G.add(state,{...raw,id:'goal-b'},sessions,now),sessions,now),/More than one/);
+ assert.match(G.readback("How many workouts are left for Build consistency?",state,sessions,at(12,15)),/ended.*2026-12-14/);
+ assert.equal(G.readback("How do I set more ambitious workout targets?",state,sessions,now),null);
+ assert.deepEqual(state,before);
+});

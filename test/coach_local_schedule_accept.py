@@ -1,7 +1,7 @@
 """Exact schedule and log-count questions work with AI disabled or offline."""
 import asyncio
 from datetime import datetime, timezone
-import os
+import json, os
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
@@ -52,6 +52,26 @@ async def main():
         await ask("How many workouts did I log today?", "0 workouts logged today")
         await ask("What workouts did I log today?", "You haven’t logged a workout today on this device.")
         await ask("What was my last logged workout?", "There are no logged workouts on this device.")
+        await ask("What are my workout targets?", "No workout targets are saved on this device")
+        await ask("List my saved reminder schedules", "No reminder schedule presets are saved on this device")
+        await page.evaluate("""async()=>{
+          const now=new Date(),start=Date.parse('2026-12-07T10:00Z');
+          await RWDB.put('sessions','workout-target-fixture',{id:'workout-target-fixture',start,end:start+60000,
+            name:'Counted fixture',exercises:[]});
+          await RWDB.put('kv','workoutTargets',RWWorkoutTargets.add(null,{
+            id:"offline-target",name:"Holiday consistency",start:"2026-12-06",end:"2026-12-14",count:3},[],now));
+          await RWDB.put('kv','workoutReminderPresets',RWWorkoutReminders.savePreset(null,"Night preset",{
+            ...RWWorkoutReminders.defaults,mode:"custom",days:[1],start:"22:00",end:"02:00"}));
+        }""")
+        await page.reload()
+        target_presets=lambda:page.evaluate("async()=>JSON.stringify([await RWDB.get('kv','workoutTargets'),await RWDB.get('kv','workoutReminderPresets')])")
+        originals=await target_presets()
+        await ask("What are my workout targets?", "Holiday consistency: 1 of 3 logged")
+        await ask("How many workouts are left for Holiday consistency?", "2 workouts left by 2026-12-14")
+        await ask("List my saved reminder schedules", "Night preset (22:00 to 02:00 local time, overnight)")
+        assert await target_presets()==originals and sent==[]
+        await page.evaluate("()=>RWDB.del('sessions','workout-target-fixture')")
+        await page.reload()
         await ask("What are my saved meal times?", "There are no meal times saved on this device.")
         await page.evaluate("""async()=>{
           const state=(await RWDB.get('kv','state'))||window.__rw.state.S;
@@ -153,6 +173,7 @@ async def main():
         followup="Can you explain that training advice in plain language?"
         await ask(followup, "Fixture personalized schedule advice.", local=False)
         assert len(sent)==2 and all(req["task"]=="coach" for req in sent) and not errors
+        assert all("Holiday consistency" not in json.dumps(req) and "Night preset" not in json.dumps(req) for req in sent)
         assert sent[1]["messages"]==[{"role":"user","content":cloud_question},{"role":"assistant","content":"Fixture personalized schedule advice."},{"role":"user","content":followup}]
         await page.evaluate("""async()=>{
           await RWDB.put('kv','active',{id:'counter',name:'Bike workout',start:Date.now(),swaps:[],exercises:[
@@ -219,6 +240,7 @@ async def main():
         await ask("How many food entries have I logged today?", "You have 3 food entries logged today on this device.")
         assert await page.evaluate("()=>RWDB.all('meals')")==constMeals
         assert len(sent)==2 and all(req["task"]=="coach" for req in sent) and not errors
+        assert all("Holiday consistency" not in json.dumps(req) and "Night preset" not in json.dumps(req) for req in sent)
         await browser.close()
     print("PASS Chromium: exact local machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
 

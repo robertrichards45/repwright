@@ -5772,7 +5772,9 @@ async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
     const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
-      window.RWNutritionReview?.mealTimeAnswer?.(q,S)??coachLocalEquipment(q)??coachLocalSavedWarmup(q);
+      window.RWNutritionReview?.mealTimeAnswer?.(q,S)??coachLocalEquipment(q)??coachLocalSavedWarmup(q)??
+      window.RWWorkoutTargets?.readback?.(q,workoutTargets,SESS,new Date())??
+      window.RWWorkoutReminders?.presetReadback?.(q,workoutReminderPresets)??null;
     if(onDevice!==null){
       coachBusy=true;
       try {

@@ -95,6 +95,15 @@
     }
     return result;
   }
+  function presetReadback(question,state){
+    if(typeof question!=='string'||question.length>100)return null;
+    const q=question.trim().replace(/\s+/g,' ').replace(/[?!.]+$/,'').toLowerCase();
+    if(!/^(?:(?:show|list) my saved (?:workout )?reminder schedules|what saved (?:workout )?reminder schedules do i have|what are my saved (?:workout )?reminder schedules)$/.test(q))return null;
+    const list=presets(state);
+    if(!list.length)return "No reminder schedule presets are saved on this device. Add one in Settings → Workout reminders.";
+    const shown=list.slice(0,4).map(({name,schedule})=>name+" ("+schedule.start+" to "+schedule.end+" local time"+(schedule.start>schedule.end?", overnight":"")+")");
+    return "Saved reminder presets on this device: "+shown.join("; ")+". "+(list.length>shown.length?"See Settings → Workout reminders for the rest. ":"")+"Listing presets doesn’t change your current reminder.";
+  }
   function findPreset(state,name){return presets(state).find(entry=>entry.name===name)||null;}
   function savePreset(state,value,draft){
     const name=presetName(value),list=presets(state);
@@ -135,6 +144,6 @@
     if(!skip&&!due.canSnooze)throw Error('The snooze limit has been reached for this window.');
     return {settings:state.settings,action:{date:due.scheduled,used:due.used+(skip?0:1),skipped:skip===true,until:skip?null:now.getTime()+due.snoozeMinutes*60000}};
   }
-  const api={defaults,toneOptions,message,normalize,updateSettings,presets,findPreset,savePreset,removePreset,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
+  const api={defaults,toneOptions,message,normalize,updateSettings,presets,presetReadback,findPreset,savePreset,removePreset,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutReminders=api;
 })(typeof window==='undefined'?globalThis:window);
