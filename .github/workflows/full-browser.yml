@@ -50,6 +50,7 @@ jobs:
           python test/accessibility_accept.py
           python test/ai_disclosure_accept.py
           python test/backup_active_accept.py
+          python test/browser_gps_commit_accept.py
           python test/cardio_countdown_accept.py
           python test/checkin_outcomes_accept.py
           python test/coach_feedback_accept.py

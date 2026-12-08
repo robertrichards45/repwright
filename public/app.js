@@ -1913,6 +1913,9 @@ function trackRun(exercise, foreground = false) {
     void wakeLock?.release().catch(() => {});
     navigator.geolocation.clearWatch(watch);
     document.removeEventListener("visibilitychange", visibility);
+  }
+  function dispose() {
+    stop();
     window.removeEventListener("hashchange", leave);
     observer.disconnect();
   }
@@ -1920,8 +1923,8 @@ function trackRun(exercise, foreground = false) {
     previous = anchor = null;
     if (document.hidden) status.textContent = "GPS paused while BeyondRep is in the background.";
   }
-  function leave() { stop(); if (dialog.isConnected) closeSheet(); }
-  const observer = new MutationObserver(() => { if (!dialog.isConnected) stop(); });
+  function leave() { dispose(); if (dialog.isConnected) closeSheet(); }
+  const observer = new MutationObserver(() => { if (!dialog.isConnected) dispose(); });
   observer.observe(document.body, {childList:true});
   document.addEventListener("visibilitychange", visibility);
   window.addEventListener("hashchange", leave);
@@ -1956,13 +1959,23 @@ function trackRun(exercise, foreground = false) {
     if (error.code === 1) stop();
   }, {enableHighAccuracy:true, maximumAge:0, timeout:15000});
   save.onclick = async () => {
+    if(save.disabled)return;
+    save.disabled=true;
     stop();
-    closeSheet();
     const ei = workout.exercises.indexOf(exercise), si = exercise.sets.indexOf(set);
-    if (ACTIVE !== workout || ei < 0 || si < 0 || set.done || exercise.skipped) return toast("The workout changed. Activity wasn’t logged.");
-    set.min = (seconds / 60).toFixed(2);
-    set.dist = `${(meters / divisor).toFixed(2)} ${unit}`;
-    await completeSet(ei, si, {usePlaceholders:false});
+    if (ACTIVE !== workout || ei < 0 || si < 0 || set.done || exercise.skipped) {
+      status.textContent="The workout changed. Activity wasn’t logged.";
+      return;
+    }
+    const committed=await completeManualSet(ei,si,{usePlaceholders:false,values:{
+      min:(seconds/60).toFixed(2),dist:`${(meters/divisor).toFixed(2)} ${unit}`
+    }});
+    if(!dialog.isConnected)return;
+    if(committed)closeSheet();
+    else {
+      status.textContent=`Activity wasn’t saved: ${(meters/divisor).toFixed(2)} ${unit} · ${runClock(seconds)}. GPS is stopped; you can retry or discard.`;
+      save.textContent="Retry saving activity";save.disabled=false;
+    }
   };
 }
 function intervalHtml(timer) {
