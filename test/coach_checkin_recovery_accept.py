@@ -71,17 +71,17 @@ async def main():
         await page.locator("#liveCoachSend").click()
         await expect(status).to_contain_text("General questions need an internet connection")
         assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0].feedback || null")
-        await page.locator("#liveCoachText").fill("It felt about right, but the last rep was slow.")
+        await page.locator("#liveCoachText").fill("About right")
         await page.locator("#liveCoachSend").click()
         await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
         saved = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets")
-        assert saved[0]["feedback"]["effort"] == "right" and "last rep was slow" in saved[0]["feedback"]["note"]
+        assert saved[0]["feedback"]["effort"] == "right" and saved[0]["feedback"]["note"] == "About right"
         assert not saved[1].get("feedback")
         assert not requests, requests
         await page.locator("#liveCoachClose").click()
-        await expect(page.locator("[data-set-feedback]")).to_contain_text("last rep was slow")
+        await expect(page.locator("[data-set-feedback]")).to_contain_text("About right")
         await page.reload()
-        await expect(page.locator("[data-set-feedback]")).to_contain_text("last rep was slow")
+        await expect(page.locator("[data-set-feedback]")).to_contain_text("About right")
 
         # A failed local save cannot claim success, and the same check-in remains retryable.
         for col, value in [("w","135"),("r","7")]:
@@ -90,20 +90,30 @@ async def main():
         await page.get_by_role("button", name="Talk to Coach").first.click()
         await expect(question).to_contain_text("How did that set feel")
         await page.evaluate("() => { window.__putActive = RWDB.compareAndPutActive; RWDB.compareAndPutActive = async () => { throw Error('test write failure'); }; }")
-        await page.locator("#liveCoachFeedbackText").fill("Too hard")
-        await page.locator("#liveCoachFeedbackSave").click()
+        await page.locator("#liveCoachFeedbackSpeak").click()
+        await page.evaluate("""() => { const {id}=__mic.findLast(m=>m.type==='guidedListen');
+            dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Too hard'}})); }""")
         await expect(status).to_contain_text("Couldn’t save your feedback")
+        await expect(status).to_contain_text("Your answer is still here to edit or retry")
+        draft=page.locator("#liveCoachFeedbackText")
+        await expect(draft).to_have_value("Too hard")
         assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[1].feedback || null")
+        # Retrying with storage still down keeps the typed edit; no second dictation.
+        await draft.fill("Too hard because the last rep slowed down.")
+        await page.locator("#liveCoachFeedbackSave").click()
+        await expect(status).to_contain_text("Your answer is still here to edit or retry")
+        await expect(draft).to_have_value("Too hard because the last rep slowed down.")
         await page.evaluate("() => { RWDB.compareAndPutActive = window.__putActive; }")
         await expect(question).to_contain_text("How did that set feel")
-        await page.locator("#liveCoachFeedbackText").fill("Too hard")
         await page.locator("#liveCoachFeedbackSave").click()
         await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 2.")
+        second = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[1].feedback")
+        assert second["note"] == "Too hard because the last rep slowed down."
         assert not requests, requests
         await page.locator("#liveCoachClose").click()
         await page.clock.fast_forward(13000)
         await page.get_by_role("button", name="How the set felt", exact=True).click()
-        await expect(page.locator("#exerciseFeedbackForm textarea")).to_have_value("Too hard")
+        await expect(page.locator("#exerciseFeedbackForm textarea")).to_have_value("Too hard because the last rep slowed down.")
         await page.locator("#exerciseFeedbackForm textarea").fill("Too hard after rep six")
         await page.get_by_role("button", name="Save feedback", exact=True).click()
         await expect(page.locator("[data-set-feedback]").nth(1)).to_contain_text("after rep six")
@@ -111,8 +121,8 @@ async def main():
         await page.wait_for_function("async () => (await RWDB.all('sessions')).some(s=>s[1].exercises?.[0]?.sets[1]?.feedback?.effort === 'hard')")
         sid = await page.evaluate("async () => (await RWDB.all('sessions')).find(s=>s[1].exercises?.[0]?.sets[1]?.feedback?.effort === 'hard')[1].id")
         await page.goto(BASE + "/#session/" + sid)
-        await expect(page.locator("[data-set-feedback]").first).to_contain_text("last rep was slow")
-        await expect(page.locator("[data-set-feedback]").nth(1)).to_contain_text("Too hard")
+        await expect(page.locator("[data-set-feedback]").first).to_contain_text("About right")
+        await expect(page.locator("[data-set-feedback]").nth(1)).to_contain_text("Too hard after rep six")
         assert not errors, errors
         assert not requests, requests
         await browser.close()

@@ -221,6 +221,22 @@
       return [labels[p]+': '+goal+outcome];
     });
   }
+  // Legacy plans can carry explicit preparation rows without an authored note
+  // or phase timer target. Keep the displayed plan, not an inferred timer.
+  function listedWarmup(day){
+    if(!Array.isArray(day?.items))return "";
+    const text=(value,max)=>typeof value==="string"?value.replace(/\s+/g," ").trim().slice(0,max):"";
+    return day.items.filter(row=>row?.kind==="warmup").map(row=>{
+      const note=text(row.note,600);
+      const name=text(row.ex,100)||"Warm-up";
+      if(note)return /^warm[ -]?up$/i.test(name)?note:name+": "+note;
+      const reps=text(row.reps,100);
+      const sets=Number.isInteger(row.sets)&&row.sets>1&&row.sets<=40?row.sets:null;
+      const load=text(row.load,100);
+      const detail=[sets&&sets+" sets",reps,load].filter(Boolean).join(" · ");
+      return name+(detail?": "+detail:"");
+    }).join(" / ").slice(0,3200);
+  }
   function warmupNote(text,collapsed=true){
     if(typeof text!=="string"||!text.trim())return "";
     const body=`<p class="small">${esc(text)}</p><p class="small mute">This note is for reference. It does not set a timer or record activity.</p>`;
@@ -234,7 +250,7 @@
     const state={exercises};
     return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
       <p class="small mute">For ${esc(day.name||'your next workout')}. These are optional suggestions, not logged activity or part of the workout estimate.</p>
-      ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${phase==="warmup"&&!info.warning?warmupNote(day.items.find(item=>item?.kind==="warmup")?.note,false):""}${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
+      ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${phase==="warmup"&&!info.warning?warmupNote(listedWarmup(day),false):""}${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
       <p class="small mute">In Train you can use the timers, log what you actually did, or skip either phase.</p></details>`;
   }
   function render(workout,category,limits=[],showNote=false){
@@ -254,6 +270,6 @@
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
+  const api={plan,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);
