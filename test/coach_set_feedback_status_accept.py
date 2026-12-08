@@ -33,7 +33,7 @@ async def main():
           const t=Date.now(), active=await RWDB.get('kv','active');
           const [a,b] = active.exercises[0].sets;
           Object.assign(a,{done:true,at:t-3000,feedback:{effort:'easy',note:'Private old active note'}});
-          Object.assign(b,{done:true,at:t-2000});
+          Object.assign(b,{done:true,at:t-2000,r:"8",w:"135",u:"lb",rpe:"7"});
           await RWDB.put('kv','active',active);
           const saved={id:'last-session',name:'Prior workout',start:t-90000,end:t-60000,source:'repwright',
             setCount:2,volumeLb:0,prs:[],exercises:[{uid:'squat',exId:'barbell-back-squat',
@@ -58,8 +58,10 @@ async def main():
         reply=page.locator("#chat .msg.a").last
         await expect(reply).to_contain_text("No feedback is saved for Barbell bench press, set 2")
         await expect(reply).to_contain_text("On-device answer")
+        await ask("What did I log for my last set?", "Logged Barbell bench press, set 2: 8 reps, 135 lb, RPE 7. No feedback")
         await ask("Last set feedback from my last workout", "Too hard; written note saved")
         await expect(page.locator("#chat .msg.a").last).to_contain_text("Barbell back squat, set 2")
+        await ask("Show me my last logged set from my last workout", "5 reps. Feedback is saved")
         chat=await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
         assert "Private old active note" not in chat and "Private previous session note" not in chat
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==baseline
