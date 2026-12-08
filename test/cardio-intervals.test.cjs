@@ -89,7 +89,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
     RWPremium:{install() {}},
   });
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${app}\nwindow.test = {sessionMinutes, newMachineDistanceUnit, estMinutes, proposeShort, setRestEnd(ms) { restEnd = ms; }, setActive(a) { ACTIVE = a; }, load, tickFn, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, exportSetsCsv, workoutReviewData, workoutLogRecap, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
+  vm.runInContext(`${app}\nwindow.test = {sessionMinutes, newMachineDistanceUnit, estMinutes, proposeShort, setRestEnd(ms) { restEnd = ms; }, setActive(a) { ACTIVE = a; }, load, tickFn, async waitInterval() { await pendingIntervalSave?.promise; }, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, exportSetsCsv, workoutReviewData, workoutLogRecap, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
   actionTarget() { return guidedSetKey(ACTIVE,nextOpenSet()); },
   addLibraryExercise(exercise) { registerEx(exercise); },
   workoutTarget() { return guidedWorkoutKey(ACTIVE); },
@@ -137,7 +137,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
       else saved.delete("sessions/workout");
     },
     failSave() { failNextActiveWrite = true; },
-    advance(seconds) { now += seconds * 1000; appTest.tickFn(); },
+    advance(seconds) { now += seconds * 1000; appTest.tickFn(); return appTest.waitInterval(); },
     view:() => nodes.get('#view').innerHTML,
     sheet:() => sheet?.innerHTML,
     session:() => saved.get('sessions/workout'),
@@ -161,7 +161,7 @@ test('an interval runs 30 seconds hard and 60 seconds recovery, including the fi
   await app.click('startIntervals');
   assert.match(app.view(), /Go hard · Round 1 of 2/);
   assert.match(app.view(), /0:30/);
-  app.advance(30);
+  await app.advance(30);
   assert.match(app.view(), /Recover · Round 1 of 2/);
   assert.match(app.view(), /1:00/);
   assert.equal(app.prompts[0].set.id, "first");
@@ -170,17 +170,17 @@ test('an interval runs 30 seconds hard and 60 seconds recovery, including the fi
   await app.load();
   app.render();
   assert.match(app.view(), /Recover · Round 1 of 2/);
-  app.advance(60);
+  await app.advance(60);
   assert.equal(app.elapsed(), "1:30");
   assert.ok(!app.prompts[0].valid());
   assert.match(app.view(), /Go hard · Round 2 of 2/);
   assert.equal(app.sets()[0].min, '1.50');
   assert.deepEqual(app.sets()[0].interval, {work:30, recovery:60});
-  app.advance(89);
+  await app.advance(89);
   assert.match(app.view(), /Recover · Round 2 of 2/);
   assert.match(app.view(), /0:01/);
   assert.ok(!app.sets()[1].done);
-  app.advance(1);
+  await app.advance(1);
   assert.doesNotMatch(app.view(), /id="intervalTimer"/);
   assert.ok(app.sets().every(set => set.done && set.min === '1.50'));
 });
@@ -189,14 +189,14 @@ test('stopping preserves completed rounds and a restart runs only the remaining 
   const app = logger();
   app.setup();
   await app.click('startIntervals');
-  app.advance(100);
+  await app.advance(100);
   await app.click('stopIntervals');
   assert.doesNotMatch(app.view(), /id="intervalTimer"/);
   assert.ok(app.sets()[0].done);
   assert.ok(!app.sets()[1].done);
   await app.click('startIntervals');
   assert.match(app.view(), /Go hard · Round 1 of 1/);
-  app.advance(90);
+  await app.advance(90);
   assert.ok(app.sets()[1].done);
 });
 
@@ -224,7 +224,7 @@ test('finishing automatically analyzes the saved log once and shows the review i
   app.ai();
   app.note('Kept an even rhythm.');
   await app.click('startIntervals');
-  app.advance(180);
+  await app.advance(180);
   await Promise.all([app.click('finishW'), app.click('finishW')]);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(requests.length, 1);
@@ -250,7 +250,7 @@ test('an offline finish saves a pending review and sends it when the approved pr
   app.setup();
   app.ai({online:false});
   await app.click('startIntervals');
-  app.advance(180);
+  await app.advance(180);
   await app.click('finishW');
   assert.equal(app.session().coachReview.status, 'pending');
   assert.equal(requests, 0);
@@ -272,7 +272,7 @@ test('manual-only opt-out preserves the local workout recap and does not request
   app.setup();
   app.ai({automaticReviews:false});
   await app.click('startIntervals');
-  app.advance(180);
+  await app.advance(180);
   await app.click('finishW');
   assert.match(app.sheet(),/1:00 work \+ 2:00 recovery across 2 timed rounds/);
   assert.equal(app.session().coachReview,undefined);
@@ -295,7 +295,7 @@ test('review retry uses the revised notes instead of writing the delayed answer'
   app.setup();
   app.ai();
   await app.click('startIntervals');
-  app.advance(180);
+  await app.advance(180);
   await app.click('finishW');
   await new Promise(resolve => setImmediate(resolve));
   app.otherTabSession({...app.session(),workoutNote:"Edited in another tab."});
@@ -317,7 +317,7 @@ test('a late review failure cannot recreate a workout deleted during review', as
   app.setup();
   app.ai();
   await app.click('startIntervals');
-  app.advance(180);
+  await app.advance(180);
   await app.click('finishW');
   await new Promise(resolve => setImmediate(resolve));
   app.otherTabSession(null);
@@ -331,8 +331,9 @@ test('stopping in recovery saves the hard effort and the heart rate for sharing'
   const app = logger();
   app.setup();
   await app.click('startIntervals');
-  app.advance(42);
+  await app.advance(42);
   app.heartRate('148');
+  await app.persist();
   await app.click('stopIntervals');
   await app.click('finishW');
   const session = app.session();
@@ -1081,4 +1082,44 @@ test("an explicitly entered odometer start separates covered distance from a mac
   sets[2].dist="1.01";
   sets[5].dist="";
   assert.equal(get().distanceCovered,undefined);
+});
+
+test("a failed interval save pauses the phase and keeps measured progress for an explicit retry", async () => {
+  const app=logger();
+  app.setup();
+  await app.click("startIntervals");
+  assert.equal(app.sets()[0].done,undefined);
+  await app.advance(30);
+  await app.persist();
+  app.failSave();
+  await app.advance(60);
+  assert.notEqual(app.sets()[0].done,true,"fault fixture committed unexpectedly");
+  assert.match(app.view(),/aria-label="Complete set 1"/,"view marked an uncommitted round as done");
+  assert.match(app.view(),/Retry saving cardio/);
+  await app.advance(90);
+  assert.equal(app.sets()[1].done,undefined);
+  await app.click("stopIntervals");
+  assert.equal(app.sets()[0].done,true);
+  assert.deepEqual(app.sets()[0].interval,{work:30,recovery:60});
+  assert.equal(app.sets()[1].done,undefined);
+  assert.match(app.view(),/Go hard · Round 2 of 2/);
+  assert.match(app.view(),/0:30/);
+  await app.advance(90);
+  assert.ok(app.sets().every(set=>set.done));
+
+});
+
+test("interval transitions reject edits from another tab without replacing them", async () => {
+  const app=logger();
+  app.setup();
+  await app.click("startIntervals");
+  await app.advance(30);
+  const newer=structuredClone(app.active());
+  newer.exercises[0].sets[0].hr="147";
+  app.otherTab(newer);
+  await app.advance(60);
+  assert.equal(app.sets()[0].hr,"147");
+  assert.equal(app.sets()[0].done,undefined);
+  assert.match(app.view(),/aria-label="Complete set 1"/);
+  assert.doesNotMatch(app.view(),/Go hard · Round 2/);
 });

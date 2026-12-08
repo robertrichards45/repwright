@@ -172,6 +172,37 @@ async def main():
         await expect(page.locator("#intervalLeft")).to_have_count(0)
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"][0]["min"]=="1.00"
         assert await page.evaluate("()=>window.cardioTones")==[880,880]
+        # Fail the handoff from recovery to the next timed round.
+        await page.evaluate("""async()=>{
+          await RWDB.put('kv','active',{id:'interval-fault',name:'Intervals',start:Date.now(),swaps:[],
+            exercises:[{uid:'fault-bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+              target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'r1',t:'n'},{id:'r2',t:'n'}]}]});
+        }""")
+        await page.reload()
+        await page.locator('[data-act=startIntervals]').first.click()
+        await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.interval")
+        await page.clock.fast_forward(30500)
+        await expect(page.get_by_text("Recover · Round 1 of 2",exact=True)).to_be_visible()
+        await page.evaluate("""()=>{
+          const write=RWDB.compareAndPutActive;
+          window.__restoreIntervalWrite=()=>{RWDB.compareAndPutActive=write;};
+          RWDB.compareAndPutActive=()=>Promise.reject(Error('fixture disk unavailable'));
+        }""")
+        await page.clock.fast_forward(60000)
+        await expect(page.get_by_role("button",name="Retry saving cardio",exact=True)).to_be_visible()
+        await expect(page.get_by_role("button",name="Complete set 1",exact=True)).to_be_visible()
+        frozen=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert frozen["interval"]["phase"]=="recovery" and not frozen["exercises"][0]["sets"][0].get("done")
+        tones=await page.evaluate("()=>window.cardioTones")
+        assert tones==[880,520,880],tones
+        await page.clock.fast_forward(95000)
+        await page.evaluate("()=>__restoreIntervalWrite()")
+        await page.get_by_role("button",name="Retry saving cardio",exact=True).click()
+        await expect(page.get_by_text("Go hard · Round 2 of 2",exact=True)).to_be_visible()
+        settled=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert settled["exercises"][0]["sets"][0]["interval"]=={"work":30,"recovery":60}
+        assert not settled["exercises"][0]["sets"][1].get("done")
+        assert await page.evaluate("()=>window.cardioTones")==tones
         assert not errors, errors
         await browser.close()
     print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart only comparable machine distances")

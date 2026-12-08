@@ -1981,11 +1981,12 @@ function trackRun(exercise, foreground = false) {
 function intervalHtml(timer) {
   const exercise = ACTIVE.exercises.find(e => e.uid === timer.exercise);
   const left = Math.max(0, Math.ceil((timer.end - Date.now()) / 1000));
-  const saving = pendingSteadySave?.timer === timer;
-  const retry = steadySaveIssue?.timer === timer;
+  const saving = pendingSteadySave?.timer === timer || pendingIntervalSave?.timer === timer;
+  const steadyRetry = steadySaveIssue?.timer === timer;
+  const retry = steadyRetry || intervalSaveIssue?.timer === timer;
   return `<div class="timer" id="intervalTimer" role="timer"><div class="t-wrap">
     <span class="small">${timer.steady ? "Cardio" : `${timer.phase === "work" ? (/\bbrisk\b/i.test(exercise?.target?.reps) ? "Brisk effort" : "Go hard") : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}`}</span>
-    <span class="t" id="intervalLeft">${runClock(retry ? steadySaveIssue.seconds : left)}</span><span class="small">${esc(exercise?.name || "Cardio")}${retry ? " · elapsed time held for retry" : ""}</span>
+    <span class="t" id="intervalLeft">${runClock(steadyRetry ? steadySaveIssue.seconds : retry ? 0 : left)}</span><span class="small">${esc(exercise?.name || "Cardio")}${retry ? (steadyRetry ? " · elapsed time held for retry" : " · timer paused; round progress held for retry") : ""}</span>
     ${timer.phase === "recovery" && guide.heartRateOn?.() ? '<span class="small" id="intervalHeartStatus" role="status"></span>' : ""}</div>
     ${timer.phase === "recovery" && guide.heartRateOn?.() ? '<button data-act="guideHeartListen">Heart rate</button>' : ""}
     <button data-act="stopIntervals" ${saving ? "disabled" : ""}>${saving ? "Saving cardio…" : retry ? "Retry saving cardio" : timer.steady ? "Finish cardio" : "Stop"}</button></div>`;
@@ -2085,65 +2086,109 @@ function tickIntervals(now, stop = false) {
     }
     return commitSteadyFinish(workout,timer,exercise,now,stop);
   }
-  intervalCountdown(timer, now, stop);
-  const effort = /\bbrisk\b/i.test(exercise?.target?.reps) ? "brisk" : "";
-  let changed = false, recoverySet;
-  while (workout.interval) {
-    const set = exercise?.sets.find(z => z.id === timer.sets[timer.index]);
-    if (!set || set.done || exercise.skipped || exercise.exId !== timer.exId) {
-      delete workout.interval;
-      changed = true;
-      break;
-    }
-    if (now < timer.end) {
-      if (stop && timer.phase === "recovery") {
-        const recovery = Math.max(0, timer.recovery - Math.ceil((timer.end - now) / 1000));
-        logInterval(set, timer.work, recovery, now, effort);
+  if(pendingIntervalSave?.timer===timer)return pendingIntervalSave.promise;
+  const issue=intervalSaveIssue?.timer===timer?intervalSaveIssue:null;
+  if(issue)return stop?commitIntervalTransition(workout,timer,issue.now,issue.stop,true):undefined;
+  intervalCountdown(timer,now,stop);
+  const set=exercise?.sets.find(z=>z.id===timer.sets[timer.index]);
+  if(!stop&&now<timer.end&&set&&!set.done&&!exercise.skipped&&exercise.exId===timer.exId){
+    const display=$("#intervalLeft");
+    if(display)display.textContent=runClock(Math.ceil((timer.end-now)/1000));
+    return;
+  }
+  return commitIntervalTransition(workout,timer,now,stop,false);
+}
+let pendingIntervalSave=null, intervalSaveIssue=null;
+function commitIntervalTransition(workout,timer,now,stop,retry){
+  if(guidedWrite||workoutPhaseWrite||finishingWorkout)return;
+  guidedWrite=true;
+  const promise=(async()=>{
+    await waitForLocalActiveWrites();
+    if(ACTIVE!==workout||workout.interval!==timer)return;
+    const expected=guidedWorkoutKey(workout), draft=JSON.parse(expected);
+    const ei=draft.exercises.findIndex(e=>e.uid===timer.exercise);
+    const exercise=draft.exercises[ei], clock=draft.interval;
+    const effort=/\bbrisk\b/i.test(exercise?.target?.reps)?"brisk":"";
+    const completed=[];
+    let recoveryId, advanced=false;
+    while(draft.interval){
+      const set=exercise?.sets.find(z=>z.id===clock.sets[clock.index]);
+      if(!set||set.done||exercise.skipped||exercise.exId!==clock.exId){
+        delete draft.interval;
+        break;
       }
-      break;
+      if(now<clock.end){
+        if(stop&&clock.phase==="recovery"){
+          const recovery=Math.max(0,clock.recovery-Math.ceil((clock.end-now)/1000));
+          logInterval(set,clock.work,recovery,now,effort);completed.push(set);
+        }
+        break;
+      }
+      advanced=true;
+      if(clock.phase==="work"){
+        clock.phase="recovery";clock.end+=clock.recovery*1000;recoveryId=set.id;
+        continue;
+      }
+      recoveryId=null;
+      logInterval(set,clock.work,clock.recovery,clock.end,effort);completed.push(set);
+      clock.index++;
+      if(clock.index===clock.sets.length)delete draft.interval;
+      else {clock.phase="work";clock.end+=clock.work*1000;}
     }
-    changed = true;
-    if (timer.phase === "work") {
-      timer.phase = "recovery";
-      timer.end += timer.recovery * 1000;
-      recoverySet = set;
-      continue;
-    }
-    recoverySet = null;
-    logInterval(set, timer.work, timer.recovery, timer.end, effort);
-    timer.index++;
-    if (timer.index === timer.sets.length) delete workout.interval;
-    else {
-      timer.phase = "work";
-      timer.end += timer.work * 1000;
-    }
-  }
-  if (stop && workout.interval) {
-    delete workout.interval;
-    changed = true;
-  }
-  if (changed) {
-    guide.clearHeartRate?.();
-    void saveActive();
-    if (route() === "train") render();
-    if (stop && exercise?.sets.some(z => z.done) && !document.hidden) void guide.exerciseDone?.(exercise);
-    if (!stop && !document.hidden) {
+    if(stop)delete draft.interval;
+    if(retry&&draft.interval)clock.end+=Math.max(0,Date.now()-now);
+    // The boundary cue marks elapsed time, not a successful database write.
+    if(advanced&&!stop&&!retry&&!document.hidden){
       haptic("success");
-      timerSignal(workout.interval?.phase === "recovery" ? 520 : 880);
-      if (workout.interval && timer.phase === "work") void guide.cardioStarted?.(exercise,timer);
-      if (recoverySet && workout.interval && timer.end - now >= 8000) {
-        void guide.askHeartRate?.(exercise, recoverySet, () => ACTIVE === workout && workout.interval === timer &&
-          timer.phase === "recovery" && timer.sets[timer.index] === recoverySet.id && Date.now() < timer.end);
+      timerSignal(draft.interval?.phase==="recovery"?520:880);
+    }
+    let saved;
+    try{saved=await RWDB.compareAndPutActive(expected,draft);}
+    catch{
+      intervalSaveIssue={timer,now,stop};
+      toast("Couldn’t save the interval. Retry saving it in Train.");
+      return;
+    }
+    if(!saved){
+      intervalSaveIssue={timer,now,stop};
+      queueOtherWindowRefresh();
+      toast("The workout changed. Interval progress wasn’t saved.");
+      return;
+    }
+    intervalSaveIssue=null;
+    if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected){
+      if(ACTIVE===workout)activeSyncBase??=expected;
+      queueOtherWindowRefresh();
+      return;
+    }
+    const live=workout.exercises[ei];
+    for(const saved of completed){
+      const row=live.sets.find(z=>z.id===saved.id);
+      Object.assign(row,saved);
+    }
+    if(draft.interval)Object.assign(timer,clock);
+    else delete workout.interval;
+    guide.clearHeartRate?.();
+    if(!document.hidden){
+      if(stop&&live?.sets.some(z=>z.done))void guide.exerciseDone?.(live);
+      if(!stop&&draft.interval&&timer.phase==="work")void guide.cardioStarted?.(live,timer);
+      const recoverySet=recoveryId&&live?.sets.find(z=>z.id===recoveryId);
+      if(!stop&&recoverySet&&draft.interval&&timer.end-Date.now()>=8000){
+        void guide.askHeartRate?.(live,recoverySet,()=>ACTIVE===workout&&workout.interval===timer&&
+          timer.phase==="recovery"&&timer.sets[timer.index]===recoverySet.id&&Date.now()<timer.end);
       }
-      if (!workout.interval && timer.index === timer.sets.length) {
+      if(!stop&&!draft.interval&&clock.index===clock.sets.length){
         toast("Cardio intervals complete");
-        void guide.exerciseDone?.(exercise);
+        void guide.exerciseDone?.(live);
       }
     }
-  } else {
-    const display = $("#intervalLeft");
-    if (display) display.textContent = runClock(Math.ceil((timer.end - now) / 1000));
-  }
+  })().finally(()=>{
+    pendingIntervalSave=null;guidedWrite=false;
+    if(route()==="train")render();
+  });
+  pendingIntervalSave={timer,promise};
+  if(route()==="train")render();
+  return promise;
 }
 function timerHtml() { const left = Math.max(0, Math.ceil((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
 let lastPhaseCue=null;
