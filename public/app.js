@@ -5503,6 +5503,7 @@ VIEWS.coach = () => {
       <button type="button" class="btn sm ghost" data-act="ask" data-q="Which workouts did I log today?">Today’s workout log</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What was my last logged workout?">Last logged workout</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="Did Coach save my last set feedback?">Check last set feedback</button>
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="What did I log for my last set?">Check last logged set</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="Workout reminder status">Workout reminders</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What are my saved meal times?">Saved meal times</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What equipment is confirmed for this workout?">Confirmed workout equipment</button>
@@ -5764,7 +5765,8 @@ function coachLocalSetFeedbackStatus(question) {
   const request = /^(?:(?:show|read) (?:me )?|did (?:you|coach) (?:save|log) )?(?:(?:my|the) )?last set feedback(?: (?:in|from) (?:my|the) last workout)?$/.test(q) ||
     /^(?:is|was) (?:my|the) last set feedback (?:saved|logged)(?: (?:in|from) (?:my|the) last workout)?$/.test(q) ||
     /^(?:did (?:you|coach) (?:save|log)|what did i log for) (?:my |the )?feedback (?:on|for) (?:my |the )?last set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
-  if (!request) return null;
+  const record = /^(?:(?:what did i log (?:for|on)|did (?:you|coach) (?:save|log)|show(?: me)?) (?:my |the )?last (?:logged )?set|last logged set)(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
+  if (!request && !record) return null;
   const previous = /last workout$/.test(q) || !ACTIVE;
   const now = Date.now();
   const workout = previous ? SESS.filter(w => Number.isFinite(w.start) && w.start <= now && (!w.end || w.end <= now))
@@ -5774,12 +5776,23 @@ function coachLocalSetFeedbackStatus(question) {
   const rows = workout.exercises.flatMap(exercise => exercise.sets.flatMap((set,si) => set.done ? [{exercise,set,si}] : []));
   if (!rows.length) return previous ? "No completed sets were recorded in the last workout." : "No sets have been completed in the active workout yet.";
   const latest = rows.length === 1 ? rows[0] : rows.every(row => Number.isFinite(row.set.at)) ? lastLoggedSet(workout) : null;
-  if (!latest) return `The log doesn’t show the order those sets were completed. Open ${where} to check the feedback for a specific set.`;
+  if (!latest) return `The log doesn’t show the order those sets were completed. Open ${where} to check a specific set.`;
   const {exercise,set,si} = latest, label = setLabelSeq(exercise)[si];
   const location = `${exercise.name}, set ${label}${previous ? ` (${fmtDate(workout.start)})` : ""}`;
   const feedback = set.feedback;
   const effort = Object.hasOwn(EFFORTS,feedback?.effort) ? EFFORTS[feedback.effort] : "";
   const details = [effort, feedback?.stoppedEarly === true ? "stopped early" : "", typeof feedback?.note === "string" && feedback.note.trim() ? "written note saved" : ""].filter(Boolean);
+  if (record) {
+    const positive = value => ["string","number"].includes(typeof value) && Number.isFinite(Number(value)) && Number(value)>0;
+    const metrics = exercise.kind === "cardio"
+      ? [positive(set.min) ? `${Number(set.min)} min` : "", positive(set.hr) ? `average heart rate ${Number(set.hr)} BPM` : ""]
+      : [exercise.timed ? (positive(set.sec) ? `${Number(set.sec)} sec` : "") : (positive(set.r) ? `${Number(set.r)} reps` : ""),
+        positive(set.w) && ["lb","kg"].includes(set.u) ? `${Number(set.w)} ${set.u}${exercise.assisted ? " assistance"
+          : exercise.loadBasis === "each" ? " each" : exercise.loadBasis === "total" ? " total" : ""}` : "",
+        positive(set.rpe) ? `RPE ${Number(set.rpe)}` : ""];
+    const saved = metrics.filter(Boolean);
+    return `Logged ${location}${saved.length ? ": " + saved.join(", ") : ", with no recorded " + (exercise.kind === "cardio" ? "duration or heart rate" : "reps, time, or load")}. ${details.length ? "Feedback is saved." : "No feedback is saved for this set."}`;
+  }
   if (!details.length) return `No feedback is saved for ${location}. You can check the set in ${where}.`;
   // Report whether a note exists, but don't make a second copy of its contents in chat.
   return `Feedback saved for ${location}: ${details.join("; ")}. Open ${where} to see the set.`;
