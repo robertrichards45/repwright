@@ -43,8 +43,14 @@ async def main():
         await page.evaluate("()=>RWDB.del('kv','active')")
         await page.reload()
         await expect(notice).to_be_visible()
-        box=await notice.bounding_box()
-        assert box and box["x"]>=0 and box["x"]+box["width"]<=320, box
+        # Offline startup can rerender between two Playwright calls. Read
+        # the current banner and its layout together, and retry only while
+        # the same user-visible requirement isn't met yet.
+        await page.wait_for_function("""() => {
+            const banner=document.querySelector(`[aria-label="What's new in BeyondRep"]`);
+            const box=banner?.getBoundingClientRect();
+            return box && box.width > 0 && box.height > 0 && box.x >= 0 && box.right <= 320;
+        }""")
         await notice.get_by_role("button",name="Dismiss update").click()
         await expect(notice).to_have_count(0)
         await page.reload()
