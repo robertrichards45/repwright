@@ -6297,7 +6297,9 @@ function renderFoodDraft(){
       ${draft.notes?`<p class="small mute">${esc(draft.notes)}</p>`:""}
       ${draft.rows.map((f,i)=>`<div class="grid5"><label class="f">Food & portion<input type="text" maxlength="120" data-pf="${i}" data-k="name" value="${esc(f.name)}"></label>
       ${foodEstimateFields.map(k=>`<label class="f">${({cal:"Calories",protein:"Protein (g)",carbs:"Carbs (g)",fat:"Fat (g)"})[k]}<input type="text" inputmode="decimal" maxlength="20" data-pf="${i}" data-k="${k}" value="${esc(f[k])}" placeholder="Unknown"></label>`).join("")}</div>`).join("")}
-      <p class="small" id="foodDraftStatus" role="status"></p><button type="button" class="btn pri" data-act="addPending" ${draft.saving?"disabled":""}>Save ${draft.rows.length} item${draft.rows.length===1?"":"s"}</button>`;
+      <p class="small" id="foodDraftStatus" role="status">${esc(draft.error||"")}</p><button type="button" class="btn pri" data-act="addPending" ${draft.saving?"disabled":""}>Save ${draft.rows.length} item${draft.rows.length===1?"":"s"}</button>
+      ${draft.source==="photo"?`<p class="small mute">A replacement photo starts a new preview. Nothing is sent until you ask for another estimate.</p>
+      <button type="button" class="btn" data-act="retakeFoodPhoto" ${draft.saving?"disabled":""}>Retake meal photo</button>`:""}`;
   }
   out.innerHTML=`<section class="card stack" aria-label="Food estimate"><h3>${draft.stage==="review"?"Review before saving":"Meal estimate"}</h3>${body}<div>${discard}</div></section>`;
   const details=$("#mealPhotoDetails",out);
@@ -6307,12 +6309,12 @@ function renderFoodDraft(){
   };
 }
 async function prepareFoodPhoto(file,retake=null){
-  if(foodDraft?.saving||foodDraft?.stage==="loading")return;
-  if(retake){
-    if(!currentFoodDraft(retake)||retake.source!=="photo"||!["photo","error"].includes(retake.stage))return;
-  }else clearFoodDraft();
-  const draft=retake||{day:fuelDate,today:fuelFollowsToday,source:"photo"};
-  draft.stage="preparing"; draft.error="";
+  if(foodDraft?.saving||["loading","preparing"].includes(foodDraft?.stage))return;
+  if(retake&&(!currentFoodDraft(retake)||retake.source!=="photo"||!["photo","error","review"].includes(retake.stage)))return;
+  const previous=currentFoodDraft(foodDraft)?foodDraft:null;
+  const stage=previous?.stage;
+  const draft=previous||{day:fuelDate,today:fuelFollowsToday,source:"photo"};
+  draft.stage="preparing";draft.error="";
   foodDraft=draft;renderFoodDraft();
   try{
     if(!file.size||file.size>25*1024*1024)throw Error("Choose a nonempty meal photo up to 25 MB.");
@@ -6323,18 +6325,24 @@ async function prepareFoodPhoto(file,retake=null){
     if(!blob)throw Error("Photo unavailable");
     const preview=URL.createObjectURL(blob);
     if(draft.url)URL.revokeObjectURL(draft.url);
-    draft.photo=blob;draft.url=preview;draft.attempted=false;draft.stage="photo";
+    Object.assign(draft,{source:"photo",photo:blob,url:preview,attempted:false,stage:"photo",
+      details:retake?draft.details:null,rows:null,text:null,ambiguous:"",notes:""});
   }catch(error){
     if(!currentFoodDraft(draft))return;
-    draft.stage="error";
     const reason=error.message==="Choose a nonempty meal photo up to 25 MB."?error.message:"Couldn’t open that photo. Try another JPEG or PNG, or enter the meal manually.";
-    draft.error=retake?.photo?reason+" Your previous photo is still here.":reason;
+    if(stage==="review"){
+      draft.stage="review";
+      draft.error=reason+" Your reviewed estimate and edits are still here.";
+    }else{
+      draft.stage="error";
+      draft.error=draft.photo?reason+" Your previous photo is still here.":reason;
+    }
   }
   renderFoodDraft();
 }
 async function estimateFoodDraft(draft){
   if(!currentFoodDraft(draft)||draft.saving||draft.stage==="loading"||(!draft.photo&&!draft.text))return;
-  draft.stage="loading";
+  draft.stage="loading";draft.error="";
   const controller=new AbortController();
   draft.controller=controller;
   renderFoodDraft();
