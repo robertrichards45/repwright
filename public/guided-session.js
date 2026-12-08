@@ -1073,6 +1073,8 @@ window.RWGuidedSession = (() => {
           converted = ` (you said ${said} ${command.basis})`;
         }
         if (load === null || (load !== "" && !Number.isFinite(load))) return reply("What weight did you use? Say the reps and weight together, or say bodyweight.");
+        if(command.load==null&&!command.bodyweight&&RWGuided.exceedsEquipmentLoadLimit(n.e,load,unit))
+          return say("The saved weight is above today’s equipment limit. Tell me the weight you actually used.",true,false,true);
         const amount = load === "" ? " at bodyweight" : ` at ${load} ${unit === "kg" ? "kilograms" : "pounds"}${n.e.loadBasis === "each" ? " each" : n.e.loadBasis === "total" ? " total" : ""}`;
         const usingHistory = command.load === null && !command.bodyweight && z.w === "";
         return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE), values:{w:String(load), r:String(command.reps), u:unit}},
