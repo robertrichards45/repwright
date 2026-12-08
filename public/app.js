@@ -6285,7 +6285,7 @@ VIEWS.coach = () => {
     <p class="small mute" style="margin:0">${cname} is an AI coach. Replies can be wrong and aren’t medical advice; workout commands run on this phone.</p>
     <div><button class="btn sm ghost" data-act="coachFeedback">Give ${esc(cname)} feedback</button></div>
     <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
-    <div class="fp-row"><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
+    <div class="fp-row"><button type="button" class="fp-btn sm" data-act="workoutEditPicker">Edit a workout</button><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
   </section>
   ${CHAT.length ? "" : `<div class="fp-section-hd"><h3>Quick coaching</h3></div><div class="fp-quick">${quick.map(([i, t, q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b><span>${esc(q)}</span></button>`).join("")}</div>`}
   <details class="fp-card stack" aria-label="On-device Coach shortcuts">
@@ -6736,11 +6736,14 @@ async function askCloudCoach(q) {
 function openWorkoutEditor(preferred="choose"){
   const options=[
     ["current","Train",ACTIVE?"Edit the workout in progress":"Open Train","Adjust only the workout you are doing now, without changing your plan."],
-    ["history","History","Open a completed workout","Review the saved workout and correct supported details such as set feedback or cardio distance labels."],
+    ["history","History","Open a completed workout","Review a saved workout and correct supported details such as weight, reps, set feedback or cardio readings."],
     ["plan","Plan","Edit a planned workout","Pick a week and workout in Plan. You can choose a one-week edit or edit the whole phase."]
   ];
-  if(preferred!=="choose")options.sort((a,b)=>Number(b[0]===preferred)-Number(a[0]===preferred));
-  return sheet(`<h3>Choose a workout to edit</h3><p>No workout or plan has changed.</p>
+  const first=preferred==="last"?"history":preferred;
+  if(first!=="choose")options.sort((a,b)=>Number(b[0]===first)-Number(a[0]===first));
+  const originalRoute=location.hash;
+  const dialog=sheet(`<h3>Choose a workout to edit</h3><p>No workout or plan has changed.</p>
+    ${preferred==="last"?'<div class="list" id="lastWorkoutEditChoice"><p class="small mute" role="status">Checking your last saved workout…</p></div>':""}
     <div class="list">${options.map(([scope,section,label,detail])=>{
       const labelHtml=`<span class="grow"><b>${label}</b><span class="small mute">${detail}</span></span>›`;
       return scope==="current"&&ACTIVE
@@ -6748,7 +6751,46 @@ function openWorkoutEditor(preferred="choose"){
         : `<a class="li" href="#${section.toLowerCase()}" data-act="close">${labelHtml}</a>`;
     }).join("")}</div>
     <button type="button" class="btn" data-act="close">Cancel</button>`);
+  if(preferred!=="last")return dialog;
+  const slot=$("#lastWorkoutEditChoice",dialog);
+  const isCurrent=()=>dialog.isConnected&&location.hash===originalRoute;
+  void (async()=>{
+    try{
+      const {workout}=await RWDB.readWorkoutForCoach(true,Date.now());
+      if(!isCurrent())return;
+      if(typeof workout?.id!=="string"||!workout.id){
+        slot.innerHTML='<p class="small mute" role="status">No completed workout found on this device.</p>';
+        return;
+      }
+      const label=typeof workout.name==="string"&&workout.name.trim()?workout.name:"Saved workout";
+      slot.innerHTML=`<button type="button" class="li"><span class="grow"><b>Open last completed workout</b>
+        <span class="small mute">${esc(label)} · ${esc(fmtDate(workout.start))}</span></span>›</button>`;
+      const open=slot.querySelector("button");
+      open.onclick=async()=>{
+        if(!isCurrent()||open.disabled)return;
+        open.disabled=true;
+        try{
+          const exact=await RWDB.get("sessions",workout.id);
+          if(!isCurrent())return;
+          if(!exact||exact.id!==workout.id){
+            slot.innerHTML='<p class="small mute" role="status">That workout is no longer saved. Open History to choose another.</p>';
+            return;
+          }
+          // Opening the named record is read-only. The existing editors verify the
+          // saved row before accepting any edits, even if another tab updates it.
+          SESS=[...SESS.filter(item=>item.id!==exact.id),exact].sort((a,b)=>b.start-a.start);
+          closeSheet();go("session/"+encodeURIComponent(exact.id));
+        }catch{
+          if(isCurrent())toast("Couldn’t open that workout. Try again or open History.");
+        }finally{open.disabled=false;}
+      };
+    }catch{
+      if(isCurrent())slot.innerHTML='<p class="small mute" role="status">Couldn’t check your last workout. Open History to choose one.</p>';
+    }
+  })();
+  return dialog;
 }
+
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
@@ -7578,6 +7620,7 @@ document.addEventListener("click", async e => {
     case "phaseSkip": await changeWorkoutPhase(b.dataset.phase,"skipped"); break;
     case "phaseUndo": await changeWorkoutPhase(b.dataset.phase,"undo"); break;
     case "close": closeSheet(); break;
+    case "workoutEditPicker": openWorkoutEditor(); break;
     case "coachEditActive":
       closeSheet();
       go("train");
