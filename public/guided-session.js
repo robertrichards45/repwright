@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout} = api;
+    const {state, currentSet, lastLoggedSet, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
@@ -91,11 +91,19 @@ window.RWGuidedSession = (() => {
       };
       release.pending = () => ownsPanel() && scope.pending?.expiry > Date.now()
         ? scope.pending.description : "";
+      const isEffortReply = text => {
+        const value = text.trim();
+        if (!value || value.includes("?")) return false;
+        const description = /^(?:it|that|the set|the exercise|this set) felt\b|^(?:i )?(?:struggled|had to stop|stopped|couldn['’]t finish|felt pain)\b/i;
+        const rating = /^(?:(?:too |very |really |pretty )?(?:easy|hard|tough|comfortable|manageable|good|fine)|(?:about|just) right)(?:[.!]*$|[,;]|\s+(?:but|because|though|until|overall)\b)/i;
+        return description.test(value) || rating.test(value);
+      };
       const feedback = () => ownsPanel() && !scope.quiet && !document.hidden && validPromptTarget(scope.deferredPrompt)
         ? scope.deferredPrompt : null;
       release.feedback = () => {
         const target = feedback();
         return target ? {key:target, question:target.question, kind:target.type, name:target.exercise?.name,
+          matches:text => target.type === "effort" && RWGuided.parse(text).type === "question" && isEffortReply(text),
           handsFree:scope.spoken && canListen() && !micMuted()} : null;
       };
       release.speakFeedback = (key,signal) => {
@@ -107,7 +115,7 @@ window.RWGuidedSession = (() => {
       release.observeFeedback = listener => { token.refreshFeedback = listener; };
       release.answerFeedback = async (key,text,signal) => {
         const deferred = feedback();
-        if (!deferred || deferred !== key || signal.aborted) return {text:"That check-in expired. Check for a new prompt."};
+        if (!deferred || deferred !== key || signal.aborted) return {text:"That check-in expired. Your answer wasn’t saved."};
         const command = RWGuided.parse(text).type;
         if (command === "mute_coach_mic" || command === "pause_coach") return release.command(text,signal);
         if (scope.localTurn || scope.applying) return {text:"Coach is finishing your last command."};
@@ -116,7 +124,7 @@ window.RWGuidedSession = (() => {
         const target = prompted = {...deferred, controller:new AbortController()};
         try {
           await answerPrompt(text,target);
-          return {text:turn.text || "Check the workout for the result."};
+          return {text:turn.text || "No feedback was saved. Try again on the exercise card."};
         } finally {
           if (prompted === target) {
             clearPrompt();
@@ -363,11 +371,12 @@ window.RWGuidedSession = (() => {
     function askSetEffort(exercise, set) {
       const rest = state().restEnd;
       if (!session.askEffort || !rest || rest - Date.now() < 10000 || set.feedback) return;
-      return askPrompt({type:"effort", exercise, set, valid:() => set.done && state().restEnd === rest && Date.now() < rest,
+      const loggedAt = set.at;
+      return askPrompt({type:"effort", exercise, set, valid:() => set.done && set.at === loggedAt && !set.feedback && lastLoggedSet(state().ACTIVE)?.set === set,
         question:"How did that set feel? Too easy, about right, too hard, or say skip."});
     }
     async function answerPrompt(text, target = prompted) {
-      if (!currentPrompt(target)) return;
+      if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
       if (target.type === "heartRate") return logHeartRate(text,target);
       if (/^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim())) {
         status("Feedback skipped.");
@@ -382,14 +391,16 @@ window.RWGuidedSession = (() => {
         return status("I didn’t hear confirm or cancel. Use the buttons or check in again.");
       }
       const parsed = RWGuided.parseFeedback(text);
-      if (!parsed.effort && !parsed.stoppedEarly && !parsed.actualMinutes && !/^(?:i |it felt |my )/i.test(parsed.note)) {
+      if (!parsed.effort && !parsed.stoppedEarly && !parsed.actualMinutes && !/^(?:i |(?:it|that|the set|the exercise|this set) felt |my )/i.test(parsed.note)) {
         return status("Say how it felt, tell me why you stopped, or say skip.");
       }
       if (await persistPromptAnswer(target,parsed.note)) {
         if (prompted !== target) return;
         endPrompt(target);
         render();
-        return say(parsed.effort === "pain" ? "I saved that. Stop the movement if it hurts." : "Got it. I saved how that felt for your next workout.");
+        const location = target.set ? target.exercise.name + ", set " + setNumber(target.exercise,target.exercise.sets.indexOf(target.set)) : target.exercise.name;
+        const receipt = (target.set ? "Saved feedback for " : "I saved how that felt for ") + location + ".";
+        return say(receipt + (parsed.effort === "pain" ? " Stop the movement if it hurts." : ""), false, false, true);
       }
     }
     async function persistPromptAnswer(target,value) {
@@ -448,7 +459,14 @@ window.RWGuidedSession = (() => {
         session.conversation.refreshFeedback?.();
         return;
       }
-      if (rest && prompted?.type === "effort") clearPrompt();
+      if (rest && prompted?.type === "effort") {
+        if (!currentPrompt()) clearPrompt();
+        else {
+          // The countdown is independent of the answer. Do not cut off speech recognition.
+          if (!session.listening) status("Rest is over. You can still answer the check-in or log the next set.");
+          return;
+        }
+      }
       if (currentPrompt()) return;
       const n = currentSet();
       const phase = phaseCue(n);
@@ -459,6 +477,8 @@ window.RWGuidedSession = (() => {
     }
     function afterSet(set, exercise) {
       if (!enabled()) return;
+      delete session.deferredPrompt;
+      session.conversation?.refreshFeedback?.();
       const finished = exercise && exercise.sets.every(z => z.done);
       if (exercise?.kind === "cardio" && heartRateOn() && !set.hr) {
         void askHeartRate(exercise, set, () => set.done, finished ? () => exerciseDone(exercise) : undefined);
@@ -615,7 +635,7 @@ window.RWGuidedSession = (() => {
         return;
       }
       if (prompt && event.detail.text) {
-        if (["pause_coach","resume_coach","mute_coach_mic"].includes(RWGuided.parse(event.detail.text).type)) void submit(event.detail.text);
+        if (prompt.type === "effort" || ["pause_coach","resume_coach","mute_coach_mic"].includes(RWGuided.parse(event.detail.text).type)) void submit(event.detail.text, prompt);
         else void answerPrompt(event.detail.text, prompt);
       }
       else if (!prompt && event.detail.text && target === targetKey(currentSet())) void submit(event.detail.text);
@@ -632,7 +652,8 @@ window.RWGuidedSession = (() => {
     });
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden || !session) return;
-      clearPrompt();
+      if (prompted?.type === "effort" && validPromptTarget(prompted)) prompted.controller.abort();
+      else clearPrompt();
       clearTimeout(listenTimer);
       session.listening = null;
       silence();
@@ -738,7 +759,7 @@ window.RWGuidedSession = (() => {
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
       return say(text);
     }
-    async function submit(text) {
+    async function submit(text, expectedPrompt) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       const {ACTIVE,S} = state();
       const reply = message => say(message,true);
@@ -763,7 +784,8 @@ window.RWGuidedSession = (() => {
         render();
         return reply(session.quiet ? "Coach is quiet. Ask me to resume coaching when you’re ready." : "Coach is ready.",true);
       }
-      if (currentPrompt()) return answerPrompt(text);
+      if (expectedPrompt && !currentPrompt(expectedPrompt)) return status("That check-in expired. Your answer wasn’t saved.");
+      if (currentPrompt() && (prompted.type !== "effort" || ["question","skip","cancel"].includes(command.type))) return answerPrompt(text);
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restEnd ? "You’re still resting. " + describeStep(n) : describeStep(n),true);

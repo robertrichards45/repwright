@@ -1,0 +1,121 @@
+"""An interrupted set check-in can be retried after rest, without a provider call."""
+import asyncio
+import os
+
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        requests = []
+        async def route(r):
+            url = r.request.url
+            if not url.startswith(BASE + "/"):
+                return await r.abort()
+            if url.split("?")[0].endswith("/api/health"):
+                return await r.fulfill(json={"ok": True, "ai": False})
+            if "/api/" in url:
+                requests.append(url)
+                return await r.abort()
+            return await r.continue_()
+        await ctx.route("**/*", route)
+        await ctx.add_init_script("""window.__mic = []; window.RW_NATIVE = {guidedCoach:true};
+          window.ReactNativeWebView = {postMessage:m=>window.__mic.push(JSON.parse(m))};""")
+        page = await ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.clock.install()
+        await page.goto(BASE)
+        await page.get_by_role("button", name="Start blank workout", exact=True).wait_for()
+        await page.evaluate("""async () => {
+          const s = window.__rw.state.S;
+          s.settings.restDefault = 12;
+          s.settings.automaticWorkoutReviews = false;
+          await RWDB.put('kv','state',s);
+        }""")
+        await page.reload()
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        await page.get_by_role("button", name="Add exercise", exact=True).click()
+        await page.locator("#pickSafe").uncheck()
+        await page.locator("#pickQ").fill("Barbell bench press")
+        await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.locator("#guideEffort").check()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideStart").click()
+
+        def done(n):
+            return page.locator(f'[data-act=doneSet][data-ei="0"][data-si="{n}"]')
+
+        for col, value in [("w","135"),("r","8")]:
+            await page.locator(f'input[data-in="{col}"][data-ei="0"][data-si="0"]').fill(value)
+        await done(0).click()
+        await page.get_by_role("button", name="Talk to Coach").first.click()
+        question = page.locator("#liveCoachFeedbackQuestion")
+        status = page.locator("#liveCoachStatus")
+        await expect(question).to_contain_text("How did that set feel")
+        await page.locator("#liveCoachFeedbackSpeak").click()
+        await page.evaluate("""() => { const {id} = __mic.findLast(m => m.type === 'guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id, notice:'Voice interrupted.'}})); }""")
+        await expect(status).to_contain_text("No feedback was saved")
+        assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0].feedback || null")
+        await page.clock.fast_forward(13000)
+        await expect(status).to_contain_text("Rest is over")
+        await expect(question).to_contain_text("How did that set feel")
+
+        await page.locator("#liveCoachText").fill("Good morning")
+        await page.locator("#liveCoachSend").click()
+        await expect(status).to_contain_text("General questions need an internet connection")
+        assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0].feedback || null")
+        await page.locator("#liveCoachText").fill("It felt about right, but the last rep was slow.")
+        await page.locator("#liveCoachSend").click()
+        await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+        saved = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets")
+        assert saved[0]["feedback"]["effort"] == "right" and "last rep was slow" in saved[0]["feedback"]["note"]
+        assert not saved[1].get("feedback")
+        assert not requests, requests
+        await page.locator("#liveCoachClose").click()
+        await expect(page.locator("[data-set-feedback]")).to_contain_text("last rep was slow")
+        await page.reload()
+        await expect(page.locator("[data-set-feedback]")).to_contain_text("last rep was slow")
+
+        # A failed local save cannot claim success, and the same check-in remains retryable.
+        for col, value in [("w","135"),("r","7")]:
+            await page.locator(f'input[data-in="{col}"][data-ei="0"][data-si="1"]').fill(value)
+        await done(1).click()
+        await page.get_by_role("button", name="Talk to Coach").first.click()
+        await expect(question).to_contain_text("How did that set feel")
+        await page.evaluate("() => { window.__putActive = RWDB.compareAndPutActive; RWDB.compareAndPutActive = async () => { throw Error('test write failure'); }; }")
+        await page.locator("#liveCoachFeedbackText").fill("Too hard")
+        await page.locator("#liveCoachFeedbackSave").click()
+        await expect(status).to_contain_text("Couldn’t save your feedback")
+        assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[1].feedback || null")
+        await page.evaluate("() => { RWDB.compareAndPutActive = window.__putActive; }")
+        await expect(question).to_contain_text("How did that set feel")
+        await page.locator("#liveCoachFeedbackText").fill("Too hard")
+        await page.locator("#liveCoachFeedbackSave").click()
+        await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 2.")
+        assert not requests, requests
+        await page.locator("#liveCoachClose").click()
+        await page.clock.fast_forward(13000)
+        await page.get_by_role("button", name="How the set felt", exact=True).click()
+        await expect(page.locator("#exerciseFeedbackForm textarea")).to_have_value("Too hard")
+        await page.locator("#exerciseFeedbackForm textarea").fill("Too hard after rep six")
+        await page.get_by_role("button", name="Save feedback", exact=True).click()
+        await expect(page.locator("[data-set-feedback]").nth(1)).to_contain_text("after rep six")
+        await page.locator('[data-act=finishW]').first.click()
+        await page.wait_for_function("async () => (await RWDB.all('sessions')).some(s=>s[1].exercises?.[0]?.sets[1]?.feedback?.effort === 'hard')")
+        sid = await page.evaluate("async () => (await RWDB.all('sessions')).find(s=>s[1].exercises?.[0]?.sets[1]?.feedback?.effort === 'hard')[1].id")
+        await page.goto(BASE + "/#session/" + sid)
+        await expect(page.locator("[data-set-feedback]").first).to_contain_text("last rep was slow")
+        await expect(page.locator("[data-set-feedback]").nth(1)).to_contain_text("Too hard")
+        assert not errors, errors
+        assert not requests, requests
+        await browser.close()
+    print("PASS Coach: interrupted local voice, late feedback after rest, failed save and retry, reload and workout History; no AI requests.")
+
+asyncio.run(main())

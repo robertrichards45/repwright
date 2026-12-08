@@ -23,7 +23,8 @@ window.RWLiveCoach = (() => {
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
       ${previewOnly ? "" : `<p class="small mute" id="liveCoachLimitNotice" role="status" hidden></p>`}
-      ${feedback ? `<div class="stack" id="liveCoachFeedback" hidden>
+      ${feedback ? `<p id="liveCoachFeedbackHold" class="small mute" hidden>Workout check-in waiting. End live voice to save an answer directly to the workout.</p>
+      <div class="stack" id="liveCoachFeedback" hidden>
         <p id="liveCoachFeedbackQuestion" role="status"></p>
         <form id="liveCoachFeedbackForm" class="row coach-entry">
           <input id="liveCoachFeedbackText" aria-label="Workout feedback" maxlength="400" autocomplete="off">
@@ -74,6 +75,7 @@ window.RWLiveCoach = (() => {
     const confirmButton = pending && dialog.querySelector("#liveCoachConfirm");
     const cancelButton = pending && dialog.querySelector("#liveCoachCancel");
     const feedbackCard = feedback && dialog.querySelector("#liveCoachFeedback");
+    const feedbackHold = feedback && dialog.querySelector("#liveCoachFeedbackHold");
     const feedbackQuestion = feedbackCard && dialog.querySelector("#liveCoachFeedbackQuestion");
     const feedbackForm = feedbackCard && dialog.querySelector("#liveCoachFeedbackForm");
     const feedbackText = feedbackCard && dialog.querySelector("#liveCoachFeedbackText");
@@ -132,6 +134,7 @@ window.RWLiveCoach = (() => {
       }
       if (feedbackCard) {
         feedbackCard.hidden = !target || !!call;
+        feedbackHold.hidden = !target || !call;
         if (target?.key !== shownFeedback?.key) feedbackText.value = "";
         shownFeedback = target;
         const question = target ? [target.name,target.question].filter(Boolean).join(" · ") : "";
@@ -238,7 +241,7 @@ window.RWLiveCoach = (() => {
       if (!onDeviceCheckIn || locallyMuted || speech || call || document.hidden) return;
       if (feedbackKey) attemptedFeedback = feedbackKey;
       stopPlayback();
-      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, automatic, id:`voice-${Date.now()}-${Math.random()}`};
+      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, id:`voice-${Date.now()}-${Math.random()}`};
       controls();
       status.textContent = feedbackKey ? "Listening for your feedback…" : "Listening for one check-in…";
       current.timeout = setTimeout(() => {
@@ -252,13 +255,15 @@ window.RWLiveCoach = (() => {
       try {
         if (!words) { status.textContent = "No check-in heard. Tap to try again."; return; }
         const isCurrent = () => current === speech && !document.hidden && dialog.isConnected;
-        const local = current.feedbackKey ? await feedback.answer(current.feedbackKey,words,current.controller.signal) :
+        const target = spoken ? current.feedbackCandidate : feedback?.get();
+        const key = current.feedbackKey || (target?.matches?.(words) ? target.key : null);
+        const local = key ? await feedback.answer(key,words,current.controller.signal) :
           await commandTurn?.(words,current.controller.signal,{installedVoicePrivateReadback:true});
         if (!isCurrent()) return;
-        if (current.feedbackKey || local) {
+        if (key || local) {
           status.textContent = local?.text || "Check for a new feedback prompt.";
           locallyMuted ||= !!local?.muted;
-          if (spoken && !local?.muted && !local?.quiet) await speak(status.textContent,selection(),!!current.feedbackKey || deviceRoutineReadback,local?.privateRead === true);
+          if (spoken && !local?.muted && !local?.quiet) await speak(status.textContent,selection(),!!key || deviceRoutineReadback,local?.privateRead === true);
           return;
         }
         if (!speechTurn) {
@@ -284,7 +289,7 @@ window.RWLiveCoach = (() => {
       clearTimeout(current.timeout);
       current.listening = false;
       if (!event.detail.text && event.detail.notice) {
-        status.textContent = event.detail.notice;
+        status.textContent = current.feedbackKey ? event.detail.notice + " No feedback was saved. Tap to answer again or type it." : event.detail.notice;
         speech = null;
         controls();
         return;
@@ -345,7 +350,8 @@ window.RWLiveCoach = (() => {
       stopPlayback();
       mute.hidden = end.hidden = true;
       controls();
-      status.textContent = message;
+      status.textContent = feedback?.get() && /voice connection (?:dropped|closed|timed out)/i.test(message)
+        ? message + " Your workout check-in still needs an answer below." : message;
     }
 
     function startIdleCountdown(current) {
