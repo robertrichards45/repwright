@@ -1,0 +1,80 @@
+"""Manual set completion must not mark the set or start rest before a write."""
+import asyncio
+import os
+from playwright.async_api import async_playwright, expect
+
+BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+CHROMIUM=os.environ.get("REPWRIGHT_CHROMIUM")
+
+async def main():
+    async with async_playwright() as p:
+        browser=await p.chromium.launch(executable_path=CHROMIUM)
+        ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True)
+        calls=[]
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/"): return await r.abort()
+            if r.request.method=="POST":
+                calls.append(r.request.url);return await r.abort()
+            await r.continue_()
+        await ctx.route("**/*",route)
+        await ctx.add_init_script("""window.__calls=[];window.RW_NATIVE={guidedCoach:true};
+          window.ReactNativeWebView={postMessage:m=>__calls.push(JSON.parse(m))};""")
+        page=await ctx.new_page()
+        errors=[]
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        await page.goto(BASE+"/#today")
+        await page.get_by_role("button",name="Start blank workout",exact=True).click()
+        await page.get_by_role("button",name="Add exercise",exact=True).click()
+        await page.locator("#pickSafe").uncheck()
+        await page.locator("#pickQ").fill("Barbell bench press")
+        await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+
+        async def fault():
+            await page.evaluate("""()=>{
+              const before=RWDB.compareAndPutActive, put=RWDB.put;
+              const fail=()=>Promise.reject(Error('fixture write failure'));
+              window.__restoreWrite=()=>{RWDB.compareAndPutActive=before; RWDB.put=put;};
+              RWDB.compareAndPutActive=fail;
+              RWDB.put=(store,key,data)=>store==='kv'&&key==='active' ? fail() : put(store,key,data);
+            }""")
+        async def no_commit(idx, prior_rests):
+            assert not await page.evaluate("async idx => (await RWDB.get('kv','active')).exercises[0].sets[idx].done",idx)
+            assert await page.evaluate("()=>__calls.filter(x=>x.type==='restStart').length")==prior_rests
+
+        reps=page.locator('input[data-ei="0"][data-si="0"][data-in="r"]')
+        await reps.fill("8")
+        await reps.blur()
+        await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].r==='8'")
+        button=page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]')
+        await fault()
+        await button.click()
+        await expect(page.get_by_text("Couldn’t save this set. Try again.",exact=True)).to_be_visible()
+        await expect(button).to_have_attribute("aria-pressed","false")
+        await no_commit(0,0)
+        await page.evaluate("()=>__restoreWrite()")
+        await button.click()
+        await expect(page.get_by_text("Barbell bench press: set 1 logged",exact=True)).to_be_visible()
+        await expect(button).to_have_attribute("aria-pressed","true")
+        assert await page.evaluate("()=>__calls.filter(x=>x.type==='restStart').length")==1
+        skip=page.get_by_role("button",name="Skip",exact=True)
+        if await skip.is_visible(): await skip.click()
+
+        await page.get_by_role("button",name="Log set",exact=True).click()
+        quick=page.locator("#quickSet")
+        await quick.locator('input[name="reps"]').fill("7")
+        await fault()
+        await quick.get_by_role("button",name="Complete set",exact=True).click()
+        await expect(quick.locator('input[name="reps"]')).to_have_value("7")
+        await expect(page.get_by_text("Couldn’t save this set. Try again.",exact=True)).to_be_visible()
+        await no_commit(1,1)
+        await page.evaluate("()=>__restoreWrite()")
+        await quick.get_by_role("button",name="Complete set",exact=True).click()
+        await expect(quick).to_have_count(0)
+        await expect(page.get_by_text("Barbell bench press: set 2 logged",exact=True)).to_be_visible()
+        row=await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1]")
+        assert row["done"] and row["r"]=="7",row
+        assert not calls and not errors,(calls,errors)
+        await browser.close()
+    print("PASS manual set grid and quick entry: failed write starts no rest, preserves draft, confirms only durable retry.")
+
+asyncio.run(main())
