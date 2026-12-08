@@ -154,13 +154,14 @@ function applyAppearance() {
 const TEXT_SIZES = Object.freeze([["standard","Standard",1],["iphone","Follow iPhone text size",null],["larger","Larger",1.15],["largest","Largest",1.3]]);
 function deviceTextScale() {
   try {
+    // Only Apple WebKit understands -apple-system-body (iOS Dynamic Type); everywhere else stay at Standard.
+    if (!window.CSS?.supports?.("font", "-apple-system-body")) return 1;
     const probe = document.createElement("span");
     probe.style.cssText = "font:-apple-system-body;position:absolute;visibility:hidden";
     document.body.appendChild(probe);
-    const family = getComputedStyle(probe).fontFamily, size = parseFloat(getComputedStyle(probe).fontSize);
+    const size = parseFloat(getComputedStyle(probe).fontSize);
     probe.remove();
-    // Only Apple WebKit understands -apple-system-body; elsewhere the declaration is ignored.
-    if (!/apple|system-ui|-apple-system|SF Pro/i.test(family) || !(size > 0)) return 1;
+    if (!(size > 0)) return 1;
     return Math.min(1.6, Math.max(0.85, size / 17));   // 17px is iOS "Large", the default
   } catch { return 1; }
 }
@@ -168,6 +169,7 @@ function applyTextSize() {
   const pick = TEXT_SIZES.find(x => x[0] === S.settings.textSize) || TEXT_SIZES[0];
   const scale = pick[2] ?? deviceTextScale();
   document.documentElement?.style?.setProperty?.("--ts", String(Math.round(scale * 100) / 100));
+  document.documentElement?.toggleAttribute?.("data-ts-large", scale >= 1.25);
 }
 document.addEventListener?.("visibilitychange", () => { if (!document.hidden && S.settings.textSize === "iphone") applyTextSize(); });
 function warnSave(e) { console.error(e); toast("Couldn't save to this device's storage. Free up space or check private browsing."); }

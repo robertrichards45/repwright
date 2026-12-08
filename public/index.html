@@ -50,6 +50,13 @@ main{padding:16px max(16px,env(safe-area-inset-right)) calc(96px + env(safe-area
 nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(5,1fr);padding:6px 6px calc(6px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(16px);border-top:1px solid var(--line)}
 nav.tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;min-height:48px;color:var(--mute);text-decoration:none;font:600 calc(11px * var(--ts,1))/1.1 var(--ft);border-radius:12px}
 nav.tabs a svg{width:24px;height:24px}
+/* Large text: tab labels grow a little less (icons carry them), and rows wrap instead of squeezing buttons. */
+:root[data-ts-large] nav.tabs a{font-size:calc(11px * min(var(--ts,1), 1.2));letter-spacing:-.01em}
+:root[data-ts-large] .btn,:root[data-ts-large] .fp-btn,:root[data-ts-large] .fp-pill{line-height:1.25;height:auto;white-space:normal}
+:root[data-ts-large] .chip{line-height:1.25;white-space:nowrap}
+:root[data-ts-large] .fp-pill{padding-block:6px}
+:root[data-ts-large] main .row.between{flex-wrap:wrap;row-gap:8px}
+:root[data-ts-large] main .row.between>.btn{flex-shrink:0;max-width:100%}
 nav.tabs a.on{color:var(--acc)}
 @media(min-width:900px){
  .app{grid-template-columns:96px 1fr;grid-template-rows:auto 1fr}
@@ -218,7 +225,9 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 .thumbbar{display:grid;gap:6px}
 .thumbbar .tb-main{flex-wrap:nowrap}
 .thumbbar .tb-info{flex:1;min-width:0;display:grid;line-height:1.2}
-.thumbbar .tb-info b{overflow-wrap:anywhere}
+.thumbbar .tb-info b{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* Large text (Text size Largest or big iPhone sizes): name gets the full width, buttons get their own row. */
+:root[data-ts-large] .thumbbar .tb-main{flex-wrap:wrap}:root[data-ts-large] .thumbbar .tb-info{flex:1 1 100%}:root[data-ts-large] .thumbbar .tb-main .btn{flex:1 1 0;padding-inline:8px}
 .thumbbar .btn{flex-shrink:0;min-height:44px}
 @media(min-width:900px){.thumbbar{left:96px;bottom:0}}
 .thumbbar .timer{position:static;transform:none;width:auto;box-shadow:none}
