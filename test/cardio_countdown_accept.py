@@ -211,7 +211,7 @@ async def main():
           await RWDB.put('kv','state',state);
           await RWDB.put('kv','active',{id:'browser-bpm',name:'Browser intervals',start:Date.now(),swaps:[],
             exercises:[{uid:'bpm-bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
-              target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'bpm-1',t:'n'},{id:'bpm-2',t:'n'}]}]});
+              target:{sets:3,reps:'30 s hard',rest:60},sets:[{id:'bpm-1',t:'n'},{id:'bpm-2',t:'n'},{id:'bpm-3',t:'n'}]}]});
         }""")
         await page.reload()
         assert not await page.evaluate("()=>!!window.RW_NATIVE?.guidedCoach")
@@ -229,7 +229,7 @@ async def main():
         await entry.fill("146")
         # The dialog stays bound to Round 1 even when Round 2 is underway.
         await page.clock.fast_forward(60500)
-        await expect(page.get_by_text("Go hard · Round 2 of 2",exact=True)).to_be_visible()
+        await expect(page.get_by_text("Go hard · Round 2 of 3",exact=True)).to_be_visible()
         save_hr=heart_sheet.get_by_role("button",name="Save heart rate",exact=True)
         await page.evaluate("()=>{window.__restoreRoundHR=RWDB.compareAndPutActive;RWDB.compareAndPutActive=async()=>{throw Error('fixture failure')}}")
         await save_hr.click()
@@ -243,16 +243,35 @@ async def main():
         before_second=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
         assert before_second[0]["done"] and before_second[0]["hr"]=="146" and not before_second[1].get("hr")
         await page.clock.fast_forward(30000)
-        await expect(page.get_by_text("Recover · Round 2 of 2",exact=True)).to_be_visible()
+        await expect(page.get_by_text("Recover · Round 2 of 3",exact=True)).to_be_visible()
         await expect(page.get_by_role("button",name="Heart rate",exact=True)).to_be_visible()
         await page.get_by_role("button",name="Heart rate",exact=True).click()
         await page.get_by_label("Average heart rate (bpm)",exact=True).fill("154")
         await page.get_by_role("button",name="Save heart rate",exact=True).click()
         await expect(page.locator("#intervalHeartStatus")).to_contain_text("Saved 154 bpm")
         await page.clock.fast_forward(61000)
+        await expect(page.get_by_text("Go hard · Round 3 of 3",exact=True)).to_be_visible()
+        await page.clock.fast_forward(92000)
         await expect(page.locator("#intervalTimer")).to_have_count(0)
+        # A round missed while busy is offered for review without guessing a value.
+        missed=page.get_by_role("button",name="Add heart rate for interval set 3",exact=True)
+        await expect(missed).to_be_visible()
+        await missed.click()
+        await expect(heart_sheet).to_contain_text("Interval set 3 · Spin bike")
+        assert not await entry.input_value()
+        await entry.fill("162")
+        await page.evaluate("()=>{window.__restoreRoundHR=RWDB.compareAndPutActive;RWDB.compareAndPutActive=async()=>{throw Error('fixture failure')}}")
+        await save_hr.click()
+        await expect(heart_sheet.get_by_role("status")).to_contain_text("Heart rate wasn’t saved")
+        await expect(entry).to_have_value("162")
+        await page.evaluate("()=>{RWDB.compareAndPutActive=window.__restoreRoundHR}")
+        await save_hr.click()
+        await expect(heart_sheet).to_have_count(0)
+        await expect(missed).to_have_count(0)
+        await page.reload()
+        await expect(page.locator('[data-in="hr"][data-si="2"]')).to_have_value("162")
         bpm=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
-        assert [z["hr"] for z in bpm]==["146","154"] and all(z["done"] for z in bpm)
+        assert [z["hr"] for z in bpm]==["146","154","162"] and all(z["done"] for z in bpm)
         assert not any("heart rate" in cue.lower() for cue in await page.evaluate("()=>window.__said"))
         assert not errors, errors
         await browser.close()

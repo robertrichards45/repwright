@@ -752,8 +752,23 @@ window.RWGuidedSession = (() => {
       }
       const target=prompted;
       if (!currentPrompt(target) || target.type !== "heartRate" || (set && target.set !== set)) return;
-      const canDictate=canListen()&&!micMuted();
-      const roundName=roundCheckIn ? `Round ${roundCheckIn.round} · ${exercise.name}` : "";
+      return heartRateEditor(target,roundCheckIn && {
+        valid:roundCheckIn.completed,
+        label:`Round ${roundCheckIn.round} · ${exercise.name}`,
+        receipt:bpm=>`Saved ${bpm} bpm for round ${roundCheckIn.round}.`,
+      },true);
+    }
+    function openMissedIntervalHeartRate(target,label) {
+      if (!target.valid()) return;
+      return heartRateEditor(target,{
+        valid:target.valid,
+        label:`Interval set ${label} · ${target.exercise.name}`,
+        receipt:bpm=>`Saved ${bpm} bpm for interval set ${label}.`,
+      },false);
+    }
+    function heartRateEditor(target,followUp,allowVoice) {
+      const canDictate=allowVoice&&canListen()&&!micMuted();
+      const roundName=followUp?.label || "";
       const dialog=sheet(`<h3>Log heart rate</h3>${roundName ? `<p class="small mute">${esc(roundName)}</p>` : ""}<form class="stack">
         <label class="f">Average heart rate (bpm)<input name="bpm" inputmode="numeric" maxlength="3" autocomplete="off"></label>
         <p class="small" role="status"></p><div class="row"><button class="btn pri">Save heart rate</button>
@@ -771,7 +786,7 @@ window.RWGuidedSession = (() => {
         if(button.disabled)return;
         const bpm = /^\d{1,3}$/.test(value) && RWGuided.parseHeartRate(value);
         if (!bpm) {notice.textContent="Enter your recorded heart rate in BPM.";return;}
-        if (!currentPrompt(target) && !roundCheckIn?.completed()) {
+        if (!currentPrompt(target) && !followUp?.valid()) {
           notice.textContent="This round isn’t ready for this reading or has changed. Check the workout log.";
           return;
         }
@@ -784,7 +799,7 @@ window.RWGuidedSession = (() => {
           }
           // A typed value belongs to the round named on this sheet, not whichever
           // prompt is active now. This never extends a microphone session.
-          const result = await savePromptAnswer({...target,valid:roundCheckIn.completed},String(bpm));
+          const result = await savePromptAnswer({...target,valid:followUp.valid},String(bpm));
           if (!dialog.isConnected) return;
           if (!result.ok) {
             notice.textContent = result.reason === "changed"
@@ -793,7 +808,7 @@ window.RWGuidedSession = (() => {
           }
           closeSheet();
           render();
-          toast(`Saved ${bpm} bpm for round ${roundCheckIn.round}.`);
+          toast(followUp.receipt(bpm));
         } finally {button.disabled=false;}
       };
     }
@@ -1253,7 +1268,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
   }
   return {install};
 })();
