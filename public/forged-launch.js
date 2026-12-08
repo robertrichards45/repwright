@@ -60,12 +60,31 @@
     }
     return svg;
   }
-  const canPlayAutomatically = () => navigator.audioSession?.type === "ambient";
+  // In auto mode an AudioContext is classified as ambient by the browser.
+  // Do not change the session type, take over an active non-ambient session,
+  // or attempt to override an interrupted audio session.
+  const canPlayAutomatically = (starting = false) => {
+    const session = navigator.audioSession;
+    return !!session && session.state !== "interrupted" &&
+      (session.type === "ambient" || (session.type === "auto" && (!starting || session.state !== "active")));
+  };
+  function soundStatus(status) {
+    try { localStorage.setItem("br-forged-launch-audio-result-v1", status); } catch (_) {}
+    const message = document.getElementById("forged-audio-result");
+    if (message) message.textContent = ({
+      played: "Audio playback started. If you heard nothing, check your device volume and silent mode.",
+      blocked: "Your browser did not permit sound. Try the preview again with your device volume on.",
+      busy: "Sound was skipped to protect other audio.",
+      muted: "Intro sound is disabled in Appearance settings.",
+      unavailable: "Audio playback is unavailable on this device."
+    })[status] || "";
+  }
   async function strike(impactAt, ambientOnly) {
     stopAudio();
-    if (document.hidden || !overlay || (ambientOnly && !canPlayAutomatically())) return;
+    if (document.hidden || !overlay) return;
+    if (ambientOnly && !canPlayAutomatically(true)) { soundStatus("busy"); return; }
     const Context = window.AudioContext || window.webkitAudioContext;
-    if (!Context) return;
+    if (!Context) { soundStatus("unavailable"); return; }
     let ctx;
     const token = generation;
     try {
@@ -75,8 +94,9 @@
       }
       // The browser can change audio mode while resuming. Do not let an
       // automatic intro take over a now non-ambient session.
-      if (ctx.state !== "running" || token !== generation || ctx !== audio || document.hidden ||
-          (ambientOnly && !canPlayAutomatically())) {
+      if (token !== generation || ctx !== audio || document.hidden) { if (ctx === audio) stopAudio(); return; }
+      if (ctx.state !== "running" || (ambientOnly && !canPlayAutomatically())) {
+        soundStatus(ctx.state !== "running" ? "blocked" : "busy");
         if (ctx === audio) stopAudio(); return;
       }
       // Original local sound: heavy descending impact, broad crunch, dark
@@ -86,17 +106,19 @@
       const buffer = ctx.createBuffer(1, length, rate), samples = buffer.getChannelData(0);
       const modes = [[137,.18,7],[218,.12,6],[347,.10,8],[527,.07,10],[863,.055,14],[1297,.035,18],[2071,.022,25]];
       let seed = 3211, low = 0, mid = 0, peak = 0;
+      const lowAlpha = 1-Math.exp(-2*Math.PI*360/rate), midAlpha = 1-Math.exp(-2*Math.PI*2800/rate);
+      const debris = [[.035,.19],[.074,.13],[.128,.085],[.21,.045]];
       for (let i = 0; i < length; i++) {
         const t = i / rate;
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
         const noise = seed / 2147483648 - 1;
-        low += (noise-low) * (1-Math.exp(-2*Math.PI*360/rate));
-        mid += (noise-mid) * (1-Math.exp(-2*Math.PI*2800/rate));
+        low += (noise-low) * lowAlpha;
+        mid += (noise-mid) * midAlpha;
         const phase = 2*Math.PI*(52*t+96*(1-Math.exp(-t*19))/19);
         let v = (.56*Math.sin(phase)+.22*Math.sin(2*phase)+.10*Math.sin(3*phase))*Math.exp(-t*8);
         v += (low*.95+(mid-low)*.75+(noise-mid)*.22)*Math.exp(-t*29);
         for (const [hz, amp, decay] of modes) v += amp*Math.sin(2*Math.PI*hz*t)*Math.exp(-t*decay);
-        for (const [delay,amp] of [[.035,.19],[.074,.13],[.128,.085],[.21,.045]]) {
+        for (const [delay,amp] of debris) {
           const d=t-delay;
           if(d>=0) v += amp*((mid-low)*1.3+Math.sin(2*Math.PI*680*d)*.35)*Math.exp(-d*65);
         }
@@ -112,9 +134,13 @@
       // The visual collision occurs at 2.5% of the four-second sequence.
       // If platform audio permission arrives late, do not replay a delayed impact.
       const remaining = (impactAt - performance.now()) / 1000;
-      if (remaining < -.16) { stopAudio(); return; }
+      if (remaining < -.16) { soundStatus("blocked"); stopAudio(); return; }
       src.start(ctx.currentTime + Math.max(0, remaining));
-    } catch (_) { if (ctx && audio === ctx) stopAudio(); }
+      soundStatus("played");
+    } catch (_) {
+      if (token === generation && overlay && !document.hidden) soundStatus("blocked");
+      if (ctx && audio === ctx) stopAudio();
+    }
   }
   function show(withSound) {
     close();
@@ -131,10 +157,11 @@
     document.body.append(overlay);
     const impactAt = performance.now() + (reduced ? 0 : 100);
     timer = setTimeout(close, reduced ? 900 : 4000);
-    // Automatic playback honors Settings and is attempted only in an already ambient audio session.
+    // Automatic playback honors Settings and uses ambient/default Web Audio only.
     // Do not change the system audio session or interfere with music, navigation or Coach.
     if (withSound && soundEnabled) void strike(impactAt, false);
     else if (soundEnabled && !reduced) void strike(impactAt, true);
+    else if (!soundEnabled) soundStatus("muted");
   }
   document.addEventListener("pointerdown", e => { if (overlay && !overlay.contains(e.target)) close(); }, true);
   if (!preview) document.addEventListener("focusin", e => {
