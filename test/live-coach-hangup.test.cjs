@@ -1,0 +1,102 @@
+// BR3-26: a live voice call must hang up (mic released, peer and data channel closed, no timers left)
+// on every way of leaving it, so an unattended call can't keep billing.
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const {readFileSync} = require("node:fs");
+const {runInNewContext} = require("node:vm");
+
+const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
+const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
+const source = readFileSync(require.resolve("../public/live-coach.js"), "utf8");
+
+function harness() {
+  const nodes = new Map(), winListeners = new Map(), docListeners = new Map(), timers = new Map();
+  let time = 0, nextTimer = 0, sheetClosed = 0, disposed = 0;
+  const schedule = (callback, delay) => { const id = ++nextTimer; timers.set(id, {callback, deadline:time + delay}); return id; };
+  const advance = ms => {
+    const until = time + ms;
+    for (let next; (next = [...timers].sort((a, b) => a[1].deadline - b[1].deadline)[0]) && next[1].deadline <= until;) {
+      timers.delete(next[0]); time = next[1].deadline; next[1].callback();
+    }
+    time = until;
+  };
+  const track = {enabled:true, stop() { this.stopped = true; }};
+  const stream = {getAudioTracks:() => [track], getTracks:() => [track]};
+  const channel = {send() {}, close() { this.closed = true; }};
+  const peer = {};
+  class Peer {
+    createDataChannel() { return channel; }
+    addTrack() {}
+    async createOffer() { return {sdp:offer}; }
+    async setLocalDescription(local) { this.localDescription = local; }
+    async setRemoteDescription() { channel.onopen(); }
+    close() { peer.closed = true; }
+  }
+  const dialog = {isConnected:true, querySelector(selector) {
+    if (!nodes.has(selector)) nodes.set(selector, {value:"marin", pause() {}, async play() {}, setAttribute() {}});
+    return nodes.get(selector);
+  }};
+  const document = {body:{}, hidden:false,
+    addEventListener:(e, h) => docListeners.set(e, h), removeEventListener:e => docListeners.delete(e)};
+  const window = {RTCPeerConnection:Peer,
+    addEventListener:(e, h) => winListeners.set(e, h), removeEventListener:e => winListeners.delete(e)};
+  runInNewContext(source, {
+    window, document, RTCPeerConnection:Peer, AbortController, setTimeout:schedule, clearTimeout:id => timers.delete(id),
+    MutationObserver:class { observe() {} disconnect() {} },
+    navigator:{mediaDevices:{getUserMedia:async () => stream}},
+    fetch:async () => new Response(answer),
+  });
+  window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "",
+    closeSheet:() => { sheetClosed++; dialog.isConnected = false; }, onDispose:() => { disposed++; }});
+  const start = () => nodes.get("#liveCoachStart").onclick();
+  const hungUp = () => track.stopped === true && peer.closed === true && channel.closed === true && timers.size === 0;
+  return {nodes, winListeners, docListeners, advance, track, start, hungUp, channel,
+    get sheetClosed() { return sheetClosed; }, get disposed() { return disposed; }};
+}
+
+test("navigating away mid-call hangs up and stops listening for page events", async () => {
+  const h = harness();
+  await h.start();
+  assert.equal(h.hungUp(), false, "call is live");
+  h.winListeners.get("hashchange")();
+  assert.ok(h.hungUp(), "mic, peer, channel and timers all released");
+  assert.equal(h.sheetClosed, 1);
+  assert.equal(h.disposed, 1);
+  assert.equal(h.winListeners.size, 0, "no hashchange/pagehide listeners left behind");
+  assert.equal(h.docListeners.size, 0, "no visibilitychange listener left behind");
+});
+
+test("closing or unloading the page mid-call hangs up", async () => {
+  const h = harness();
+  await h.start();
+  h.winListeners.get("pagehide")();
+  assert.ok(h.hungUp());
+  assert.equal(h.disposed, 1);
+});
+
+test("a muted mic does not keep the call open: it ends after the idle minute", async () => {
+  const h = harness();
+  await h.start();
+  h.nodes.get("#liveCoachMute").onclick();
+  assert.equal(h.track.enabled, false);
+  h.advance(59000);
+  assert.equal(h.hungUp(), false);
+  h.advance(1000);
+  assert.ok(h.hungUp());
+  assert.match(h.nodes.get("#liveCoachStatus").textContent, /minute without conversation/);
+});
+
+test("constant background noise can't hold a call open past the 12-minute cap", async () => {
+  const h = harness();
+  await h.start();
+  const noise = () => h.channel.onmessage({data:JSON.stringify({type:"input_audio_buffer.speech_started"})});
+  // Gym noise: the provider hears "speech" every 20 seconds, which keeps resetting the idle minute.
+  let elapsed = 0;
+  while (!h.hungUp() && elapsed < 20 * 60000) {
+    h.advance(20000); elapsed += 20000;
+    if (!h.hungUp()) noise();
+  }
+  assert.ok(h.hungUp(), "call ended");
+  assert.ok(elapsed >= 11 * 60000 && elapsed <= 12 * 60000, `ended at ${elapsed / 60000} min`);
+  assert.match(h.nodes.get("#liveCoachStatus").textContent, /conversation limit/);
+});

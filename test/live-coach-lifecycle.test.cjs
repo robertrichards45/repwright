@@ -1,102 +1,125 @@
-// BR3-26: a live voice call must hang up (mic released, peer and data channel closed, no timers left)
-// on every way of leaving it, so an unattended call can't keep billing.
+// RW-34.02: Live Coach lifecycle — provider-side closure, dropped connection (offline), service error,
+// microphone refusal and a double tap all release the microphone, clear timers and allow a clean restart.
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {readFileSync} = require("node:fs");
 const {runInNewContext} = require("node:vm");
-
 const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
-const source = readFileSync(require.resolve("../public/live-coach.js"), "utf8");
 
-function harness() {
-  const nodes = new Map(), winListeners = new Map(), docListeners = new Map(), timers = new Map();
-  let time = 0, nextTimer = 0, sheetClosed = 0, disposed = 0;
-  const schedule = (callback, delay) => { const id = ++nextTimer; timers.set(id, {callback, deadline:time + delay}); return id; };
-  const advance = ms => {
-    const until = time + ms;
-    for (let next; (next = [...timers].sort((a, b) => a[1].deadline - b[1].deadline)[0]) && next[1].deadline <= until;) {
-      timers.delete(next[0]); time = next[1].deadline; next[1].callback();
-    }
-    time = until;
-  };
-  const track = {enabled:true, stop() { this.stopped = true; }};
-  const stream = {getAudioTracks:() => [track], getTracks:() => [track]};
-  const channel = {send() {}, close() { this.closed = true; }};
-  const peer = {};
+function harness({micDenied = false} = {}) {
+  const nodes = new Map(), timers = new Map(), durations = new Map(), peers = [], tracks = [];
+  let nextTimer = 0, fetches = 0, lastBody = null;
+  const dialog = {isConnected:true, querySelector(sel) {
+    if (!nodes.has(sel)) nodes.set(sel, {value:"marin", pause() {}, async play() {}, setAttribute() {}});
+    return nodes.get(sel);
+  }};
   class Peer {
-    createDataChannel() { return channel; }
+    constructor() { this.channel = {send() {}, close() { this.closed = true; }}; peers.push(this); }
+    createDataChannel() { return this.channel; }
     addTrack() {}
     async createOffer() { return {sdp:offer}; }
-    async setLocalDescription(local) { this.localDescription = local; }
-    async setRemoteDescription() { channel.onopen(); }
-    close() { peer.closed = true; }
+    async setLocalDescription(l) { this.localDescription = l; }
+    async setRemoteDescription() { this.channel.onopen(); }
+    close() { this.closed = true; }
   }
-  const dialog = {isConnected:true, querySelector(selector) {
-    if (!nodes.has(selector)) nodes.set(selector, {value:"marin", pause() {}, async play() {}, setAttribute() {}});
-    return nodes.get(selector);
-  }};
-  const document = {body:{}, hidden:false,
-    addEventListener:(e, h) => docListeners.set(e, h), removeEventListener:e => docListeners.delete(e)};
-  const window = {RTCPeerConnection:Peer,
-    addEventListener:(e, h) => winListeners.set(e, h), removeEventListener:e => winListeners.delete(e)};
-  runInNewContext(source, {
-    window, document, RTCPeerConnection:Peer, AbortController, setTimeout:schedule, clearTimeout:id => timers.delete(id),
-    MutationObserver:class { observe() {} disconnect() {} },
-    navigator:{mediaDevices:{getUserMedia:async () => stream}},
-    fetch:async () => new Response(answer),
+  const window = {RTCPeerConnection:Peer, addEventListener() {}};
+  runInNewContext(readFileSync(require.resolve("../public/live-coach.js"), "utf8"), {
+    window, document:{body:{}, hidden:false, addEventListener() {}}, RTCPeerConnection:Peer, AbortController,
+    setTimeout:(cb, ms) => { const id = ++nextTimer; durations.set(id, ms); timers.set(id, cb); return id; },
+    clearTimeout:id => { durations.delete(id); timers.delete(id); },
+    MutationObserver:class { observe() {} },
+    navigator:{mediaDevices:{getUserMedia:async () => {
+      if (micDenied) throw Object.assign(new Error("denied"), {name:"NotAllowedError"});
+      const track = {enabled:true, stop() { this.stopped = true; }}; tracks.push(track);
+      return {getAudioTracks:() => [track], getTracks:() => [track]};
+    }}},
+    fetch:async (url, req) => { fetches++; lastBody = JSON.parse(req.body); return new Response(answer); },
   });
-  window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "",
-    closeSheet:() => { sheetClosed++; dialog.isConnected = false; }, onDispose:() => { disposed++; }});
-  const start = () => nodes.get("#liveCoachStart").onclick();
-  const hungUp = () => track.stopped === true && peer.closed === true && channel.closed === true && timers.size === 0;
-  return {nodes, winListeners, docListeners, advance, track, start, hungUp, channel,
-    get sheetClosed() { return sheetClosed; }, get disposed() { return disposed; }};
+  window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx"});
+  return {nodes, timers, durations, peers, tracks, start:() => nodes.get("#liveCoachStart").onclick(),
+    status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches, lastBody:() => lastBody};
 }
+const released = h => { const p = h.peers.at(-1), t = h.tracks.at(-1); return p.closed && p.channel.closed && t.stopped && h.timers.size === 0; };
 
-test("navigating away mid-call hangs up and stops listening for page events", async () => {
+test("provider-side closure releases everything with a plain message, and a new call works", async () => {
   const h = harness();
   await h.start();
-  assert.equal(h.hungUp(), false, "call is live");
-  h.winListeners.get("hashchange")();
-  assert.ok(h.hungUp(), "mic, peer, channel and timers all released");
-  assert.equal(h.sheetClosed, 1);
-  assert.equal(h.disposed, 1);
-  assert.equal(h.winListeners.size, 0, "no hashchange/pagehide listeners left behind");
-  assert.equal(h.docListeners.size, 0, "no visibilitychange listener left behind");
+  h.peers[0].channel.onclose();
+  assert.ok(released(h)); assert.match(h.status(), /connection closed/);
+  await h.start();
+  assert.strictEqual(h.peers.length, 2); assert.strictEqual(h.tracks.at(-1).stopped, undefined);
+  assert.match(h.status(), /Connected/);
 });
 
-test("closing or unloading the page mid-call hangs up", async () => {
+test("a dropped connection (offline) and a service error both release the microphone", async () => {
   const h = harness();
   await h.start();
-  h.winListeners.get("pagehide")();
-  assert.ok(h.hungUp());
-  assert.equal(h.disposed, 1);
+  h.peers[0].connectionState = "failed"; h.peers[0].onconnectionstatechange();
+  assert.ok(released(h)); assert.match(h.status(), /dropped/);
+  await h.start();
+  h.peers[1].channel.onmessage({data:JSON.stringify({type:"error", error:{message:"internal"}})});
+  assert.ok(released(h)); assert.match(h.status(), /ended the conversation/); assert.doesNotMatch(h.status(), /internal/);
+  // Late events from an old call are ignored.
+  h.peers[0].channel.onmessage({data:JSON.stringify({type:"output_audio_buffer.started"})});
+  assert.match(h.status(), /ended the conversation/);
 });
 
-test("a muted mic does not keep the call open: it ends after the idle minute", async () => {
+test("brief connection interruptions recover; persistent ones release the mic without another provider request", async () => {
   const h = harness();
   await h.start();
-  h.nodes.get("#liveCoachMute").onclick();
-  assert.equal(h.track.enabled, false);
-  h.advance(59000);
-  assert.equal(h.hungUp(), false);
-  h.advance(1000);
-  assert.ok(h.hungUp());
-  assert.match(h.nodes.get("#liveCoachStatus").textContent, /minute without conversation/);
+  const peer = h.peers[0];
+  peer.connectionState = "disconnected";
+  peer.onconnectionstatechange();
+  peer.onconnectionstatechange();
+  assert.match(h.status(), /trying to recover/i);
+  assert.equal([...h.durations.values()].filter(ms=>ms===8000).length, 1);
+  assert.equal(h.tracks[0].stopped, undefined);
+  peer.connectionState = "connected";
+  peer.onconnectionstatechange();
+  assert.match(h.status(), /connection restored/i);
+  assert.ok(![...h.durations.values()].includes(8000));
+  assert.equal(h.fetches(), 1);
+  peer.connectionState = "disconnected";
+  peer.onconnectionstatechange();
+  const id = [...h.durations.entries()].find(([,ms])=>ms===8000)[0];
+  h.timers.get(id)();
+  assert.ok(released(h));
+  assert.match(h.status(), /tap start to reconnect/i);
+  assert.equal(h.fetches(),1);
 });
 
-test("constant background noise can't hold a call open past the 12-minute cap", async () => {
+test("a refused microphone leaves no connection behind", async () => {
+  const h = harness({micDenied:true});
+  await h.start();
+  assert.strictEqual(h.peers.length, 0); assert.strictEqual(h.fetches(), 0); assert.strictEqual(h.timers.size, 0);
+  assert.match(h.status(), /microphone|Microphone|allow/i);
+});
+
+test("a double tap on Start opens one call", async () => {
+  const h = harness();
+  await Promise.all([h.start(), h.start()]);
+  assert.strictEqual(h.fetches(), 1);
+  assert.strictEqual(h.tracks.filter(t => !t.stopped).length, 1);
+});
+
+// RW-35.03: measured heart rate is labelled as Apple Health, typed or spoken values as entered.
+test("heart-rate source is shown wherever heart rate is shared", () => {
+  const src = readFileSync(require.resolve("../public/app.js"), "utf8");
+  assert.match(src, /row\.hrSource="health"/);
+  assert.match(src, /\(Apple Health\)" : " \(entered\)"/);
+  assert.match(src, /dataset\.in === "hr"\) \{[^}]*delete z\.hrSource/);
+});
+
+// RW-09.02: after a drop, the next call sends what the coach already said and skips the greeting.
+test("a reconnect keeps the conversation and does not greet again", async () => {
   const h = harness();
   await h.start();
-  const noise = () => h.channel.onmessage({data:JSON.stringify({type:"input_audio_buffer.speech_started"})});
-  // Gym noise: the provider hears "speech" every 20 seconds, which keeps resetting the idle minute.
-  let elapsed = 0;
-  while (!h.hungUp() && elapsed < 20 * 60000) {
-    h.advance(20000); elapsed += 20000;
-    if (!h.hungUp()) noise();
-  }
-  assert.ok(h.hungUp(), "call ended");
-  assert.ok(elapsed >= 11 * 60000 && elapsed <= 12 * 60000, `ended at ${elapsed / 60000} min`);
-  assert.match(h.nodes.get("#liveCoachStatus").textContent, /conversation limit/);
+  h.peers[0].channel.onmessage({data:JSON.stringify({type:"response.output_audio_transcript.done", transcript:"Rest two minutes, then go again."})});
+  h.peers[0].channel.onclose();
+  assert.match(h.status(), /reconnect/);
+  await h.start();
+  assert.strictEqual(h.peers.length, 2);
+  assert.deepStrictEqual(h.lastBody().recent, [{role:"assistant", content:"Rest two minutes, then go again."}]);
+  assert.strictEqual(h.lastBody().greet, false);
 });
