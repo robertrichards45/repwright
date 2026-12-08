@@ -878,13 +878,17 @@ window.RWPremium = (() => {
         <fieldset class="fs"><legend>Exclude allergens or grains</legend><div class="checks">${mealAllergens.map(a=>`<label><input type="checkbox" data-mp-exclude value="${a}" ${prefs.exclusions?.includes(a) ? "checked" : ""}> ${a}</label>`).join("")}</div></fieldset>
         <label class="f">Other foods to exclude (separate with commas)<input id="mpAvoid" maxlength="180" value="${esc(prefs.avoid)}"></label>
         <label class="f">Food preferences or prep needs (optional)<input id="mpNeeds" maxlength="180" placeholder="Quick lunches, inexpensive staples" value="${esc(prefs.needs)}"></label>
+        <details><summary>Find meal ideas with what I have</summary>
+        <label class="f">Ingredients on hand (separate with commas)<input id="mpPantry" maxlength="240" placeholder="Chicken, eggs, rice, cheese"></label>
+        <p class="small mute">Checks this device’s recipe list against your food choices. Shows what matches and what else a meal needs. This list isn’t saved or sent to AI.</p>
+        <button type="button" class="btn" id="mpPantryIdeas">Find pantry ideas offline</button></details>
         <p class="small mute">Check <a href="https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies" rel="noreferrer">ingredient labels and cross-contact for allergies</a>. Use a clinician’s targets if you follow a prescribed diet.</p>
         <div class="row"><button class="btn" id="mpOffline">Build offline</button><a class="btn" href="#profile" data-act="close">Fitness profile</a>${aiReady() ? '<button class="btn pri" id="mpAI">Build with AI</button>' : ""}${Array.isArray(state().S.mealOutline) ? '<button class="btn" id="mpSaved">View saved outline</button>' : ""}</div><div id="mpPreview" class="stack" aria-live="polite"></div>`);
       const preview = $("#mpPreview", dialog);
       let choicesVersion=0;
       const invalidateChoices=()=>{
         choicesVersion++;
-        if(preview.querySelector("#mpSaveOutline, ol"))preview.textContent="Your choices changed. Refresh the saved outline or build a new one.";
+        if(preview.querySelector("#mpSaveOutline, ol, [data-pantry-result]"))preview.textContent="Your choices changed. Refresh the saved outline or build a new one.";
       };
       dialog.addEventListener("change",event=>{
         if(event.target.id==="mpCount"){
@@ -897,11 +901,25 @@ window.RWPremium = (() => {
         if(event.target.matches?.("input,select"))invalidateChoices();
       });
       dialog.addEventListener("input",event=>{
-        if(event.target.matches?.("#mpAvoid,#mpNeeds,[data-mp-time]"))invalidateChoices();
+        if(event.target.matches?.("#mpAvoid,#mpNeeds,#mpPantry,[data-mp-time]"))invalidateChoices();
       });
       const currentCandidates=()=>mealCandidates($("#mpDiet",dialog).value,
         $$("[data-mp-exclude]:checked",dialog).map(x=>x.value),
         $("#mpAvoid",dialog).value.toLowerCase().split(",").map(x=>x.trim()).filter(Boolean));
+      $("#mpPantryIdeas",dialog).onclick=()=>{
+        const pantry=$("#mpPantry",dialog).value.trim();
+        if(!pantry){preview.textContent="Enter the ingredients you have first.";return;}
+        const ideas=window.RWNutritionReview?.pantryMealIdeas?.(currentCandidates(),pantry)??[];
+        if(!ideas.length){
+          preview.textContent="No meal ideas match those ingredients and your current food choices. Your exclusions haven’t changed.";
+          return;
+        }
+        preview.innerHTML=`<section class="stack" aria-label="Pantry meal ideas" data-pantry-result><p class="small mute">Check package labels, amounts and cross-contact before cooking.</p>
+          ${ideas.map(idea=>`<div class="card stack"><h4>${esc(idea.name)}</h4>
+            <p>On your list: ${esc(idea.have.join(", "))}.</p>
+            <p>${idea.missing.length?"Also needs: "+esc(idea.missing.join(", "))+".":"All listed ingredients match. Check amounts."}</p>
+          </div>`).join("")}</section>`;
+      };
       const saved = $("#mpSaved",dialog);
       if(saved)saved.onclick=()=>{
         const outline=state().S.mealOutline;

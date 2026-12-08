@@ -93,9 +93,28 @@ async def main():
         await expect(panel.get_by_label("Meal 1 time",exact=True)).to_have_value("")
         await panel.get_by_role("button",name="View saved outline").click()
         await expect(preview.locator("time")).to_have_count(0)
+
+        before_pantry=await page.evaluate("()=>RWDB.get('kv','state')")
+        await panel.locator("#mpDiet").select_option("any")
+        await panel.locator('[data-mp-exclude][value="eggs"]').check()
+        await panel.get_by_text("Find meal ideas with what I have",exact=True).click()
+        pantry=panel.get_by_label("Ingredients on hand (separate with commas)")
+        await pantry.fill("chicken breast, eggs, rice, cheese")
+        await panel.get_by_role("button",name="Find pantry ideas offline").click()
+        ideas=preview.get_by_role("region",name="Pantry meal ideas")
+        await expect(ideas).to_contain_text("Chicken, quinoa and vegetables")
+        await expect(ideas).to_contain_text("Also needs:")
+        await expect(ideas).not_to_contain_text("eggs")
+        await expect(panel.get_by_role("button",name="Save this meal outline")).to_have_count(0)
+        await panel.locator("#mpDiet").select_option("vegan")
+        await expect(ideas).to_have_count(0)
+        await pantry.fill("chicken breast")
+        await panel.get_by_role("button",name="Find pantry ideas offline").click()
+        await expect(preview).to_contain_text("No meal ideas match")
+        assert await page.evaluate("()=>RWDB.get('kv','state')")==before_pantry
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: varied offline muscle-gain outline with vegan and allergen exclusions, save, 4–6 meal schedules, overnight times, and no stale draft after exclusions")
+    print("PASS Chromium: varied offline muscle-gain outline with vegan and allergen exclusions, save, 4–6 meal schedules, overnight times, offline pantry ideas and current exclusions")
 
 
 asyncio.run(main())
