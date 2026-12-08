@@ -106,6 +106,52 @@ async def main():
         await page.reload()
         assert (await pattern.input_value()).split(", ").count("rest")==121
         await expect(config.get_by_text("126 days saved in this cycle.",exact=False)).to_be_visible()
+        profiles=config.get_by_text("Saved reminder schedules",exact=True)
+        await profiles.click()
+        saved_name=config.get_by_label("Name for this schedule")
+        saved_pick=config.get_by_role("combobox",name="Saved schedule",exact=True)
+        await saved_name.fill("Night rotation")
+        await config.get_by_role("button",name="Save draft as preset").click()
+        await expect(saved_pick.locator("option").last).to_have_text("Night rotation")
+        # Save a different draft without substituting the active overnight rotation.
+        await config.locator("#workoutReminderStart").fill("08:00")
+        await config.locator("#workoutReminderEnd").fill("11:00")
+        await saved_name.fill("Day rotation")
+        await config.get_by_role("button",name="Save draft as preset").click()
+        await expect(saved_pick.locator("option").last).to_have_text("Day rotation")
+        lookup=lambda:page.evaluate("()=>RWDB.get('kv','workoutReminders')")
+        saved_state=await lookup()
+        saved_presets=lambda:page.evaluate("()=>RWDB.get('kv','workoutReminderPresets')")
+        original_presets=await saved_presets()
+        assert [p['name'] for p in original_presets['presets']]==['Night rotation','Day rotation']
+        assert (saved_state["settings"]["start"],saved_state["settings"]["end"])==("22:00","02:00")
+        await page.reload()
+        await profiles.click()
+        await saved_pick.select_option("Day rotation")
+        await config.get_by_role("button",name="Load into draft").click()
+        await expect(config.locator("#workoutReminderStart")).to_have_value("08:00")
+        assert await lookup()==saved_state and await saved_presets()==original_presets
+        # Only the normal Save action activates a loaded draft. The preset lists survive schedule writes.
+        await config.get_by_role("button",name="Save workout reminders").click()
+        await expect(page.locator(".toast")).to_contain_text("settings saved")
+        assert (await lookup())["settings"]["start"]=="08:00" and await saved_presets()==original_presets
+        await saved_pick.select_option("Night rotation")
+        await config.get_by_role("button",name="Load into draft").click()
+        await config.get_by_role("button",name="Save workout reminders").click()
+        await expect(page.locator(".toast")).to_contain_text("settings saved")
+        assert await lookup()==saved_state and await saved_presets()==original_presets
+        await saved_pick.select_option("Day rotation")
+        # Deleting a selected copy requires confirmation and preserves the current schedule.
+        await config.get_by_role("button",name="Delete saved schedule").click()
+        remove=page.get_by_role("dialog")
+        await expect(remove).to_contain_text("Day rotation")
+        await remove.get_by_role("button",name="Cancel",exact=True).click()
+        assert await lookup()==saved_state and await saved_presets()==original_presets
+        await config.get_by_role("button",name="Delete saved schedule").click()
+        await remove.get_by_role("button",name="Delete preset",exact=True).click()
+        await expect(saved_pick.get_by_text("Day rotation",exact=True)).to_have_count(0)
+        assert (await lookup())["settings"]==saved_state["settings"]
+        assert [p['name'] for p in (await saved_presets())['presets']]==['Night rotation']
         await page.goto(BASE+"/#today")
         origin=datetime(2026,12,8,22,15,tzinfo=timezone.utc)
         for offset,visible in [(4,False),(124,False),(125,True),(126,True)]:

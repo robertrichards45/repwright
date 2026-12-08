@@ -77,7 +77,7 @@ const RELEASE_NOTES=Object.freeze({
 const RELEASE_SEEN_KEY="whatsNewSeen:"+RELEASE_NOTES.id;
 let releaseNoticeSeen=false, releaseNoticeSaving=false;
 let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
-let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null, workoutReminders = null;
+let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 // RW-P53.05: experimental features the server has switched off (RW_DISABLED_FEATURES).
 const featureOff = name => Array.isArray(SERVER.disabled) && SERVER.disabled.includes(name);
@@ -156,6 +156,7 @@ async function load() {
   CHAT = (await RWDB.get("kv", "chat")) || [];
   bodyReminder = (await RWDB.get("kv", "bodyReminder")) ?? null;
   workoutReminders=(await RWDB.get("kv","workoutReminders"))??null;
+  workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
   releaseNoticeSeen=await RWDB.get("kv",RELEASE_SEEN_KEY)===true;
   // One-time recalculation of stored volume so past and new dumbbell work both count two hands.
   // Logged weights, reps and records are not changed.
@@ -725,7 +726,71 @@ function workoutReminderSettings(){
     <label class="f">Maximum snoozes per window<select id="workoutReminderMax">${[0,1,2,3,4].map(n=>opt(n,n,c.maxSnoozes)).join("")}</select></label></div>
     <label class="f">Pause workout reminders through (optional)<input type="date" id="workoutReminderPauseThrough" min="2000-01-01" max="2099-12-31" value="${esc(c.pauseThrough||"")}"></label>
     <p class="small mute">Good for vacation or a break. Reminders skip windows starting on or before that date and then resume on your normal schedule.</p>
-    <button class="btn sm" data-act="saveWorkoutReminders">Save workout reminders</button></section>`;
+    <button class="btn sm" data-act="saveWorkoutReminders">Save workout reminders</button>
+    ${RWWorkoutReminders.presets && RWDB.compareAndPutWorkoutReminderPresets ? `<details class="stack" id="reminderPresets"><summary>Saved reminder schedules</summary>
+      <p class="small mute">Save up to eight schedules on this device. Loading a copy only fills in your draft. Save workout reminders to activate it. Your tone, vacation pause and on/off choice don’t change.</p>
+      <label class="f">Name for this schedule<input type="text" id="reminderPresetName" maxlength="40" autocomplete="off" placeholder="Night shift"></label>
+      <button class="btn sm" data-act="saveReminderPreset">Save draft as preset</button>
+      <label class="f">Saved schedule<select id="reminderPresetPick"><option value="">Choose a saved schedule</option>${RWWorkoutReminders.presets(workoutReminderPresets).map(({name})=>opt(name,name,"")).join("")}</select></label>
+      <div class="row wrap"><button class="btn sm" data-act="loadReminderPreset">Load into draft</button><button class="btn sm ghost" data-act="deleteReminderPreset">Delete saved schedule</button></div>
+    </details>` : ""}</section>`;
+}
+function readReminderScheduleForm(){
+  const value=id=>$(id)?.value;
+  return {mode:value("#workoutReminderMode"),days:$$("[data-workout-reminder-day]:checked").map(el=>Number(el.dataset.workoutReminderDay)),
+    rotation:{anchor:value("#workoutReminderRotationAnchor"),pattern:value("#workoutReminderRotationPattern")},
+    start:value("#workoutReminderStart"),end:value("#workoutReminderEnd"),quietFrom:value("#workoutReminderQuietFrom"),quietUntil:value("#workoutReminderQuietUntil")};
+}
+function loadReminderPreset(){
+  if(route()!=="settings")return;
+  const entry=RWWorkoutReminders.findPreset?.(workoutReminderPresets,$("#reminderPresetPick")?.value);
+  if(!entry)return toast("Choose a saved schedule first.");
+  const c=entry.schedule;
+  const values={workoutReminderMode:c.mode,workoutReminderStart:c.start,workoutReminderEnd:c.end,workoutReminderQuietFrom:c.quietFrom,
+    workoutReminderQuietUntil:c.quietUntil,workoutReminderRotationAnchor:c.rotation?.anchor||"",workoutReminderRotationPattern:c.rotation?.pattern||""};
+  for(const [id,value] of Object.entries(values)){
+    const field=document.getElementById(id);
+    if(field)field.value=value;
+  }
+  for(const field of $$("[data-workout-reminder-day]"))field.checked=c.days.includes(Number(field.dataset.workoutReminderDay));
+  if($("#workoutReminderRotation"))$("#workoutReminderRotation").open=c.mode==="rotation";
+  toast("Loaded into the draft. Save workout reminders to use it.");
+}
+async function changeReminderPreset(action,expected){
+  if(route()!=="settings"||workoutReminderSaving||!RWWorkoutReminders.savePreset)return false;
+  if(expected&&workoutReminderPresets!==expected.state){toast("Workout reminder settings changed. Choose the preset again.");return false;}
+  workoutReminderSaving=true;
+  try{
+    const before=workoutReminderPresets;
+    const next=action==="save"?RWWorkoutReminders.savePreset(before,$("#reminderPresetName")?.value,readReminderScheduleForm())
+      :RWWorkoutReminders.removePreset(before,expected.name);
+    if(!await RWDB.compareAndPutWorkoutReminderPresets(JSON.stringify(before),next)){
+      workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
+      closeSheet();render();toast("Saved schedules changed in another tab. Review and try again.");return false;
+    }
+    workoutReminderPresets=next;
+    const pick=route()==="settings"?$("#reminderPresetPick"):null;
+    if(pick){
+      pick.replaceChildren(new Option("Choose a saved schedule",""),...RWWorkoutReminders.presets(next).map(({name})=>new Option(name,name)));
+      if(action==="save"){
+        pick.value=next.presets.at(-1).name;
+        const input=$("#reminderPresetName");
+        if(input)input.value="";
+      }
+    }
+    toast(action==="save"?"Schedule preset saved. Your current reminders didn’t change.":"Preset deleted. Your current reminders didn’t change.");
+    return true;
+  }catch(e){toast(e.message||"Could not update the saved schedule.");return false;}
+  finally{workoutReminderSaving=false;}
+}
+function confirmRemoveReminderPreset(){
+  if(route()!=="settings")return;
+  const entry=RWWorkoutReminders.findPreset?.(workoutReminderPresets,$("#reminderPresetPick")?.value);
+  if(!entry)return toast("Choose a saved schedule first.");
+  const expected={state:workoutReminderPresets,name:entry.name};
+  const dialog=sheet(`<h3>Delete saved schedule?</h3><p>Delete the preset <b>${esc(entry.name)}</b>? Your current reminders will not change.</p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="deleteReminderPresetConfirmed">Delete preset</button></div>`);
+  const button=dialog.querySelector("#deleteReminderPresetConfirmed");
+  button.onclick=async()=>{button.disabled=true;if(await changeReminderPreset("delete",expected)){if(dialog.isConnected)closeSheet();}else button.disabled=false;};
 }
 async function changeWorkoutReminder(action){
   if(workoutReminderSaving||typeof RWWorkoutReminders==="undefined")return;
@@ -736,12 +801,9 @@ async function changeWorkoutReminder(action){
     if(action==="save"){
       if(route()!=="settings")return;
       const value=id=>$(id)?.value;
-      const settings=RWWorkoutReminders.normalize({enabled:!!$("#workoutReminderEnabled")?.checked,mode:value("#workoutReminderMode"),tone:value("#workoutReminderTone"),
-        days:$$("[data-workout-reminder-day]:checked").map(el=>Number(el.dataset.workoutReminderDay)),
-        rotation:{anchor:value("#workoutReminderRotationAnchor"),pattern:value("#workoutReminderRotationPattern")},
-        pauseThrough:value("#workoutReminderPauseThrough"),
-        start:value("#workoutReminderStart"),end:value("#workoutReminderEnd"),quietFrom:value("#workoutReminderQuietFrom"),
-        quietUntil:value("#workoutReminderQuietUntil"),snoozeMinutes:Number(value("#workoutReminderSnooze")),maxSnoozes:Number(value("#workoutReminderMax"))});
+      const settings=RWWorkoutReminders.normalize({...readReminderScheduleForm(),enabled:!!$("#workoutReminderEnabled")?.checked,
+        tone:value("#workoutReminderTone"),pauseThrough:value("#workoutReminderPauseThrough"),
+        snoozeMinutes:Number(value("#workoutReminderSnooze")),maxSnoozes:Number(value("#workoutReminderMax"))});
       next=RWWorkoutReminders.updateSettings?.(before,settings)??{settings,action:null};
     }else{
       if(route()!=="today")return;
@@ -6821,6 +6883,9 @@ document.addEventListener("click", async e => {
     case "saveQuickBody": await saveQuickBody();break;
     case "cancelQuickBody": quickBodyReview=null;render();break;
     case "dismissReleaseNotice": await dismissReleaseNotice();break;
+    case "saveReminderPreset": await changeReminderPreset("save");break;
+    case "loadReminderPreset": loadReminderPreset();break;
+    case "deleteReminderPreset": confirmRemoveReminderPreset();break;
     case "saveWorkoutReminders": await changeWorkoutReminder("save");break;
     case "snoozeWorkoutReminder": await changeWorkoutReminder("snooze");break;
     case "skipWorkoutReminder": await changeWorkoutReminder("skip");break;

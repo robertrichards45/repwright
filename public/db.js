@@ -105,6 +105,15 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
     })),
+    compareAndPutWorkoutReminderPresets: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get("workoutReminderPresets");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        if(JSON.stringify(read.result??null)!==expected)return resolve(false);
+        const write=store.put(next,"workoutReminderPresets");
+        write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
+      };
+    })),
     compareAndPutWorkoutReminders: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("workoutReminders");
       read.onerror=()=>reject(read.error);

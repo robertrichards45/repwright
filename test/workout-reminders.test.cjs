@@ -119,3 +119,27 @@ test('a complete 18-week train/rest rotation accepts bounded shorthand, crosses 
  for(const pattern of ['train x127, rest','train x0, rest','train x1.5, rest','train x1000, rest','train x4,, rest','train x126','train, rest x126'])
    assert.throws(()=>R.normalize({...state.settings,rotation:{anchor:'2026-12-08',pattern}}),/2 to 126|using both/);
 });
+
+test('named drafts keep active reminder settings, skips and snoozes until independently saved',()=>{
+ const state=selected();
+ state.action={date:'2026-12-07',used:1,skipped:false,until:123};
+ const day={...state.settings,start:'09:00',end:'12:00',tone:'direct',pauseThrough:'2026-12-08'};
+ const active=structuredClone(state);
+ let next=R.savePreset(null,' Day shift ',day);
+ assert.deepEqual(state,active);
+ assert.deepEqual(Object.keys(next),['presets']);
+ assert.equal(next.presets[0].name,'Day shift');
+ const stored=R.findPreset(next,'Day shift');
+ assert.equal(stored.schedule.start,'09:00');
+ for(const k of ['enabled','tone','pauseThrough','maxSnoozes','snoozeMinutes','action'])assert.ok(!Object.hasOwn(stored.schedule,k),k);
+ assert.throws(()=>R.savePreset(next,'day SHIFT',day),/already saved/);
+ next=R.savePreset(next,'Night shift',{...day,start:'22:00',end:'02:00'});
+ assert.equal(R.findPreset(next,'Night shift').schedule.end,'02:00');
+ assert.equal(R.updateSettings(state,{...day,tone:'gentle'}).presets,undefined);
+ assert.equal(R.act(state,{scheduled:'2026-12-07',used:0,canSnooze:true,snoozeMinutes:15},at(2026,12,7,23),true).presets,undefined);
+ const removed=R.removePreset(next,'Night shift');
+ assert.deepEqual(state,active);
+ assert.deepEqual(removed.presets.map(p=>p.name),['Day shift']);
+ assert.throws(()=>R.removePreset(next,'Missing'),/not found/);
+ assert.throws(()=>R.savePreset(next,'Bad preset',{...day,days:[]}),/at least one/);
+});
