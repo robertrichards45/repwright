@@ -12,6 +12,11 @@ async def main():
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         normal = await browser.new_context(viewport={"width": 390, "height": 844})
         await normal.route("**/*", lambda r:r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        await normal.add_init_script("""window.timerDiagnosticTones=[]; const AC=window.AudioContext;
+          if(AC)window.AudioContext=class extends AC {
+            createOscillator(){const o=super.createOscillator(),start=o.start.bind(o);
+              o.start=(...args)=>{window.timerDiagnosticTones.push(o.frequency.value);return start(...args);};return o;}
+          };""")
         web = await normal.new_page()
         web_requests=[]
         web.on("request",lambda request:web_requests.append(request.url))
@@ -31,9 +36,12 @@ async def main():
         await web.clock.fast_forward(4500)
         await expect(web.locator("#deviceTimerStatus")).to_contain_text("Timer check finished. No workout was started.")
         await expect(timer).to_be_enabled()
+        await web.wait_for_function("()=>window.timerDiagnosticTones.length===2",timeout=5000)
         await timer.click()
         await web.get_by_role("button",name="Cancel timer check").click()
         await expect(web.locator("#deviceTimerStatus")).to_contain_text("Timer check cancelled")
+        await web.clock.fast_forward(11000)
+        assert len(await web.evaluate("()=>window.timerDiagnosticTones"))==2
         assert expected==await web.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
         assert not any(path in url for url in web_requests for path in ("/api/ai","/api/voice","/api/guided-voice","/api/live-coach"))
         await normal.set_offline(False)

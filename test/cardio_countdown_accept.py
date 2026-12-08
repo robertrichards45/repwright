@@ -122,6 +122,31 @@ async def main():
         await graph.get_by_role("link").click()
         await expect(page.get_by_role("heading",name="Distance pm2")).to_be_visible()
         assert (await page.evaluate("()=>RWDB.get('sessions','pm2')"))["exercises"][0]["sets"][0]["dist"]=="3.5"
+        async def steady():
+            await page.evaluate("""async()=>{
+              await RWDB.put('kv','active',{id:'steady-audio',name:'Steady cardio',start:Date.now(),swaps:[],
+                exercises:[{uid:'steady-bike', exId:'spin-bike-steady',name:'Spin bike — steady',kind:'cardio',
+                  target:{sets:1,reps:'1 min',rest:0},sets:[{id:'steady-set',t:'n'}]}]});
+            }""")
+            await page.goto(BASE+"/#train")
+            await page.reload()
+            await page.locator('[data-act=startIntervals]').first.click()
+            await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.steady")
+            assert await page.evaluate("()=>window.cardioTones")==[880]
+        await steady()
+        await page.clock.fast_forward(60000+1000)
+        await expect(page.locator("#intervalLeft")).to_have_count(0)
+        await page.wait_for_function("()=>window.cardioTones.length===2&&window.cardioTones[1]===880",timeout=5000)
+        done=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert done["exercises"][0]["sets"][0]["min"]=="1.00"
+        await page.clock.fast_forward(2000)
+        assert await page.evaluate("()=>window.cardioTones")==[880,880]
+        await steady()
+        await page.clock.fast_forward(7000)
+        await page.locator('[data-act=stopIntervals]').first.click()
+        await expect(page.locator("#intervalLeft")).to_have_count(0)
+        await page.clock.fast_forward(61000)
+        assert await page.evaluate("()=>window.cardioTones")==[880]
         assert not errors, errors
         await browser.close()
     print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart only comparable machine distances")

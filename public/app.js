@@ -1996,7 +1996,10 @@ function tickIntervals(now, stop = false) {
       set.at = Math.min(now,timer.end);
       set.done = true;
       if (seconds < timer.work) exercise.feedback = {...exercise.feedback, stoppedEarly:true};
-      if (!document.hidden) guide.afterSet(set,exercise);
+      if (!document.hidden) {
+        if (!stop&&now>=timer.end) { haptic("success"); timerSignal(880); }
+        void guide.afterSet(set,exercise);
+      }
       toast("Cardio logged");
     }
     void saveActive();
@@ -2063,7 +2066,7 @@ function tickIntervals(now, stop = false) {
     if (display) display.textContent = runClock(Math.ceil((timer.end - now) / 1000));
   }
 }
-function timerHtml() { const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
+function timerHtml() { const left = Math.max(0, Math.ceil((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
 let lastPhaseCue=null;
 let reminderMinute=-1;
 function tickFn() {
@@ -3863,7 +3866,11 @@ function stopDeviceTimerCheck(message=""){
 }
 function tickDeviceTimerCheck(){
   if(route()!=="help"){stopDeviceTimerCheck();return;}
-  if(deviceTimerEnd&&Date.now()>=deviceTimerEnd){stopDeviceTimerCheck("Timer check finished. No workout was started.");return;}
+  if(deviceTimerEnd&&Date.now()>=deviceTimerEnd){
+    stopDeviceTimerCheck("Timer check finished. No workout was started.");
+    timerSignal(660);
+    return;
+  }
   drawDeviceTimerCheck();
 }
 function startDeviceTimerCheck(){
