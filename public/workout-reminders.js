@@ -71,6 +71,42 @@
     const windowKey=({tone,...window})=>JSON.stringify(window);
     return {settings,action:prior&&windowKey(prior)===windowKey(settings)?before.action??null:null};
   }
+  const MAX_PRESETS=8;
+  function presetName(value){
+    const name=typeof value==='string'?value.trim().replace(/\s+/g,' '):'';
+    if(!name||name.length>40||/[\u0000-\u001f\u007f]/.test(name))throw Error('Enter a schedule name up to 40 characters.');
+    return name;
+  }
+  function presetSchedule(value){
+    if(!value||typeof value!=='object')throw Error('Choose a schedule first.');
+    const {mode,days,start,end,quietFrom,quietUntil,rotation}=value;
+    const c=normalize({...defaults,enabled:true,mode,days,start,end,quietFrom,quietUntil,rotation});
+    return {mode:c.mode,days:c.days,start:c.start,end:c.end,quietFrom:c.quietFrom,quietUntil:c.quietUntil,
+      ...(c.rotation?{rotation:c.rotation}:{})};
+  }
+  function presets(state){
+    const result=[],names=new Set();
+    for(const entry of (Array.isArray(state?.presets)?state.presets:[]).slice(0,MAX_PRESETS)){
+      try{
+        const name=presetName(entry?.name),key=name.toLowerCase();
+        if(names.has(key))continue;
+        result.push({name,schedule:presetSchedule(entry.schedule)});names.add(key);
+      }catch{}
+    }
+    return result;
+  }
+  function findPreset(state,name){return presets(state).find(entry=>entry.name===name)||null;}
+  function savePreset(state,value,draft){
+    const name=presetName(value),list=presets(state);
+    if(list.some(x=>x.name.toLowerCase()===name.toLowerCase()))throw Error('That schedule name is already saved. Choose a different name.');
+    if(list.length>=MAX_PRESETS)throw Error('Delete an unused preset before saving another.');
+    return {presets:[...list,{name,schedule:presetSchedule(draft)}]};
+  }
+  function removePreset(state,name){
+    const list=presets(state);
+    if(!list.some(x=>x.name===name))throw Error('The saved schedule was not found.');
+    return {presets:list.filter(x=>x.name!==name)};
+  }
   function scheduleDate(c,now){
     const opened=new Date(now),end=minutes(c.end);
     if(minutes(c.start)>end&&localMinutes(now)<end) opened.setDate(opened.getDate()-1);
@@ -99,6 +135,6 @@
     if(!skip&&!due.canSnooze)throw Error('The snooze limit has been reached for this window.');
     return {settings:state.settings,action:{date:due.scheduled,used:due.used+(skip?0:1),skipped:skip===true,until:skip?null:now.getTime()+due.snoozeMinutes*60000}};
   }
-  const api={defaults,toneOptions,message,normalize,updateSettings,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
+  const api={defaults,toneOptions,message,normalize,updateSettings,presets,findPreset,savePreset,removePreset,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutReminders=api;
 })(typeof window==='undefined'?globalThis:window);
