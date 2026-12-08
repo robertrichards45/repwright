@@ -83,11 +83,21 @@ async def main():
         assert await page.evaluate("localStorage.getItem('br-forged-launch-sound-v1')") == "0"
         await quiet.close()
 
+        default_audio = await context_for(browser)
+        page = await default_audio.new_page()
+        await page.add_init_script("navigator.audioSession.type='auto'; navigator.audioSession.state='inactive';")
+        await page.goto(BASE)
+        await page.wait_for_function("introAudio.made === 1")
+        await page.evaluate("releaseIntroAudio()")
+        await page.wait_for_function("introAudio.played === 1")
+        assert await page.evaluate("navigator.audioSession.type") == "auto"
+        await default_audio.close()
+
         preview = await context_for(browser)
         page = await preview.new_page()
         await page.goto(BASE+"/forged-intro.html")
         assert await page.evaluate("introAudio.made") == 0
-        await page.get_by_role("button",name="Preview intro").click()
+        await page.get_by_role("button",name="Play intro").click()
         await expect(page.locator(".br-launch")).to_be_visible()
         await expect(page.locator(".br-launch-cracks path")).to_have_count(24)
         await expect(page.locator(".br-launch")).to_have_css("animation-duration","4s")
@@ -97,6 +107,7 @@ async def main():
         await page.get_by_role("button",name="Skip",exact=True).click()
         assert await page.locator(".br-launch").count() == 0
         assert await page.evaluate("introAudio.closed") == 1
+        await expect(page.locator("#forged-audio-result")).to_contain_text("Audio playback started")
         await browser.close()
     print("PASS forged launch: cold deep links skip splash, navigation and keyboard dismiss it, automatic audio yields to non-ambient mode, explicit preview still plays.")
 

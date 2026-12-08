@@ -80,7 +80,7 @@ test('a timer-check chime never replaces an actual workout alarm, but an alarm c
 });
 
 const launch=readFileSync(require.resolve('../public/forged-launch.js'),'utf8');
-function launchFixture({stored=null,preview=false,ambient=true,hash="",hidden=false,reduced=false}={}){
+function launchFixture({stored=null,preview=false,ambient=true,audioType=null,audioState="inactive",hash="",hidden=false,reduced=false}={}){
   const nodes=[],listeners={},track={starts:0,closes:0,samples:null,gain:null},timers=[];
   function el(tag){
     return {tag,children:[],attrs:{},append(...items){this.children.push(...items);},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,fn){this[k]=fn;},remove(){this.removed=true;},contains(){return false;}};
@@ -96,7 +96,7 @@ function launchFixture({stored=null,preview=false,ambient=true,hash="",hidden=fa
     createGain(){return {gain:{set value(v){track.gain=v;}},connect(){}};}
   }
   const window={AudioContext,addEventListener(){}};
-  const ctx={document:doc,window,location:{hash},navigator:{audioSession:{type:ambient?'ambient':'playback'}},performance:{getEntriesByType:()=>[],now:()=>0},
+  const ctx={document:doc,window,location:{hash},navigator:{audioSession:{type:audioType || (ambient?'ambient':'playback'),state:audioState}},performance:{getEntriesByType:()=>[],now:()=>0},
     sessionStorage:{getItem:()=>null,setItem(){}},localStorage:{getItem:()=>stored},matchMedia:()=>({matches:reduced}),Image:function(){return el('img');},
     setTimeout(fn,ms){timers.push({fn,ms});return timers.length;},clearTimeout(){}};
   runInNewContext(launch,ctx);
@@ -129,4 +129,12 @@ test('new local impact has bounded samples, strong attack and decaying tail; no 
   assert.equal(launchFixture({reduced:true}).track.starts,0);
   const muted=launchFixture({stored:'0',preview:true});
   muted.replay.click();assert.equal(muted.track.starts,0);
+});
+
+test('default audio mode permits safe launch audio without changing its mode; active and interrupted sessions are protected',()=>{
+  assert.equal(launchFixture({audioType:'auto'}).track.starts,1);
+  assert.equal(launchFixture({audioType:'auto',audioState:'active'}).track.starts,0);
+  assert.equal(launchFixture({audioType:'auto',audioState:'interrupted'}).track.starts,0);
+  assert.equal(launchFixture({audioType:'play-and-record'}).track.starts,0);
+  assert.equal(launchFixture({audioType:'auto',stored:'0'}).track.starts,0);
 });
