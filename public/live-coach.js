@@ -5,7 +5,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -353,10 +353,15 @@ window.RWLiveCoach = (() => {
       feedback.observe(controls);
     }
 
-    function stop(message) {
+    // BR3-20: why the call ended goes to the incident journal; deliberate endings are classified as such there.
+    function stop(message, reason = "user-end", evidence = {}) {
       const previous = call;
       const usedAudio=!!(call||speech?.listening||playback||readingFeedback);
       call = null;
+      if (previous && onEnd) {
+        try { onEnd({reason, ...evidence, duration:Date.now() - (previous.startedAt || Date.now()), connected:!!previous.connected,
+          online:navigator.onLine !== false, wentOffline:!!previous.wentOffline, audioRouteChanged:Date.now() - (previous.routeChangedAt || 0) < 8000}); } catch {}
+      }
       stopSpeech();
       stopPlayback();
       if (previous) {
@@ -401,7 +406,7 @@ window.RWLiveCoach = (() => {
     function startIdleCountdown(current) {
       clearTimeout(current.idleTimer);
       current.idleTimer = setTimeout(() => {
-        if (call === current) stop("Live voice ended after a minute without conversation. Start it again when you’re ready.");
+        if (call === current) stop("Live voice ended after a minute without conversation. Start it again when you’re ready.", "idle");
       }, LIVE_IDLE_SECONDS * 1000);
     }
 
@@ -418,10 +423,14 @@ window.RWLiveCoach = (() => {
       if (call || speech || blocked || locallyMuted || previewOnly || !mayStart() || document.hidden || !dialog.isConnected) return;
       stopPlayback();
       const selected = selection();
-      const current = {abort:new AbortController(), greet:!greeted};
+      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now()};
+      const offline = () => { current.wentOffline = true; }, route = () => { current.routeChangedAt = Date.now(); };
+      window.addEventListener?.("offline", offline);
+      navigator.mediaDevices?.addEventListener?.("devicechange", route);
+      current.abort.signal.addEventListener?.("abort", () => { window.removeEventListener?.("offline", offline); navigator.mediaDevices?.removeEventListener?.("devicechange", route); });
       call = current;
       current.timeout = setTimeout(() => {
-        if (call === current) stop("The voice connection timed out. Try again.");
+        if (call === current) stop("The voice connection timed out. Try again.", "connect-timeout");
       }, 30000);
       controls();
       end.hidden = false;
@@ -447,14 +456,14 @@ window.RWLiveCoach = (() => {
         peer.onconnectionstatechange = () => {
           if (call !== current) return;
           if (peer.connectionState === "failed" || peer.connectionState === "closed") {
-            stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.");
+            stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "peer-failed");
             return;
           }
           if (peer.connectionState === "disconnected" && current.reconnectTimer == null) {
             status.textContent = "Voice connection interrupted. Trying to recover…";
             current.reconnectTimer = setTimeout(() => {
               if (call === current && peer.connectionState !== "connected")
-                stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.");
+                stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "peer-failed");
               current.reconnectTimer = null;
             },LIVE_RECONNECT_GRACE_MS);
           } else if (peer.connectionState === "connected" && current.reconnectTimer != null) {
@@ -464,10 +473,11 @@ window.RWLiveCoach = (() => {
           }
         };
         events.onclose = () => {
-          if (call === current) stop("The voice connection closed. Tap Start to reconnect. Repeat anything Coach didn’t answer.");
+          if (call === current) stop("The voice connection closed. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "channel-closed");
         };
         events.onopen = () => {
           if (call !== current) return;
+          current.connected = true;
           clearTimeout(current.timeout);
           startIdleCountdown(current);
           if (limitNotice) current.limitWarning = setTimeout(() => {
@@ -476,7 +486,7 @@ window.RWLiveCoach = (() => {
             limitNotice.textContent = "Live voice reaches its call limit in about a minute.";
           }, (LIVE_LIMIT_MINUTES - 1) * 60000);
           current.limitTimer = setTimeout(() => {
-            if (call === current) stop("Live voice reached its conversation limit. Start it again when you’re ready.");
+            if (call === current) stop("Live voice reached its conversation limit. Start it again when you’re ready.", "limit");
           }, LIVE_LIMIT_MINUTES * 60000);
           mute.hidden = false;
           mute.textContent = "Mute mic";
@@ -499,14 +509,14 @@ window.RWLiveCoach = (() => {
               remember("assistant", data.transcript); break;
             // Coach-modification directive: the model passes words back; the app validates, proposes and saves.
             case "response.function_call_arguments.done": void runChangeTool(current, data); break;
-            case "error": stop("The voice service ended the conversation. Try again."); break;
+            case "error": stop("The voice service ended the conversation. Try again.", "provider-error", {providerCode:typeof data.error?.code === "string" ? data.error.code.slice(0, 40) : ""}); break;
           }
         };
         stream.getAudioTracks().forEach(track => peer.addTrack(track, stream));
         const offer = await peer.createOffer();
         await peer.setLocalDescription(offer);
         if (call !== current) return;
-        if (!mayStart() || !dialog.isConnected || document.hidden) { stop("Live voice is no longer allowed."); return; }
+        if (!mayStart() || !dialog.isConnected || document.hidden) { stop("Live voice is no longer allowed.", "paused"); return; }
         const response = await fetch("/api/live-coach", {
           method:"POST",
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
@@ -516,16 +526,16 @@ window.RWLiveCoach = (() => {
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));
-          if (call === current) stop(failure.error || "Live Coach is unavailable. Try again.");
+          if (call === current) stop(failure.error || "Live Coach is unavailable. Try again.", "provider-error", {providerStatus:response.status});
           return;
         }
         const sdp = await response.text();
         if (call === current) await peer.setRemoteDescription({type:"answer", sdp});
       } catch (error) {
         if (call !== current) return;
-        stop(error.name === "NotAllowedError" || error.name === "SecurityError"
-          ? "Microphone access was blocked. Allow it for BeyondRep and try again."
-          : "Could not connect to Live Coach. Check your connection and microphone, then retry.");
+        const denied = error.name === "NotAllowedError" || error.name === "SecurityError";
+        stop(denied ? "Microphone access was blocked. Allow it for BeyondRep and try again."
+          : "Could not connect to Live Coach. Check your connection and microphone, then retry.", denied ? "permission" : "network", {detail:String(error?.name || "Error").slice(0, 40)});
       }
     }
 
@@ -573,7 +583,7 @@ window.RWLiveCoach = (() => {
     dialog.querySelector("#liveCoachClose").onclick = closeSheet;
     if(useText && !previewOnly)dialog.querySelector("#liveCoachUseText").onclick = useText;
     const background = () => {
-      if (document.hidden && (call || speech || playback || readingFeedback)) stop("Voice stopped when BeyondRep left the foreground.");
+      if (document.hidden && (call || speech || playback || readingFeedback)) stop("Voice stopped when BeyondRep left the foreground.", "background", {hidden:true});
       else if (feedbackCard) controls();
     };
     const observer = new MutationObserver(() => { if (!dialog.isConnected) dispose(); });
@@ -585,7 +595,7 @@ window.RWLiveCoach = (() => {
     function dispose() {
       if (disposed) return;
       disposed = true;
-      stop("Conversation ended.");
+      stop("Conversation ended.", "sheet-closed");
       observer.disconnect();
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);

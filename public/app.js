@@ -172,7 +172,7 @@ function applyTextSize() {
   document.documentElement?.toggleAttribute?.("data-ts-large", scale >= 1.25);
 }
 document.addEventListener?.("visibilitychange", () => { if (!document.hidden && S.settings.textSize === "iphone") applyTextSize(); });
-function warnSave(e) { console.error(e); toast("Couldn't save to this device's storage. Free up space or check private browsing."); }
+function warnSave(e) { console.error(e); noteIncident("save.failed", {detail:`${e?.name || "Error"}: ${e?.message || ""}`}); toast("Couldn't save to this device's storage. Free up space or check private browsing."); }
 async function load() {
   const st = await RWDB.get("kv", "state");
   if (st) S = Object.assign(S, st, {settings:{...SETTINGS0, ...(st.settings || {})}, profile:{...S.profile, ...st.profile}});
@@ -216,7 +216,7 @@ async function checkServer() {
     if (!r.ok) throw new Error("BeyondRep is unavailable");
     const j = await r.json();
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-    SERVER = {ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
+    SERVER = {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
       disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : []};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
       S.settings.aiConsent = false;
@@ -272,6 +272,7 @@ async function requestAi(body,provider,signal) {
   const limit = AbortSignal.timeout ? AbortSignal.timeout(window.__rwAiTimeoutMs || AI_TIMEOUT_MS) : null;
   const both = signal && limit && AbortSignal.any ? AbortSignal.any([signal, limit]) : signal || limit || undefined;
   let r;
+  const startedAt = Date.now(), task = String(body?.task || "ai").replace(/[^\w-]/g, "").slice(0, 30);
   try {
     r = await fetch("/api/ai", {
       method:"POST", signal:both,
@@ -280,9 +281,13 @@ async function requestAi(body,provider,signal) {
     });
   } catch (error) {
     if (signal?.aborted) throw error;
+    if (limit?.aborted) noteIncident("ai.stalled", {op:task, duration:Date.now() - startedAt, outcome:"timeout", cause:navigator.onLine === false ? "connectivity" : "provider", confidence:"low", alternatives:["connectivity", "provider"]});
     throw Object.assign(new Error(limit?.aborted ? AI_TROUBLE.timeout : AI_TROUBLE.offline), {status:0, retryable:true});
   }
   const j = await r.json().catch(() => ({}));
+  if (!r.ok && (r.status === 429 || r.status >= 500))
+    noteIncident("ai.provider", {op:task, duration:Date.now() - startedAt, outcome:`http-${r.status}`, cause:"provider", confidence:r.status === 429 ? "high" : "medium",
+      alternatives:r.status >= 500 ? ["code", "connectivity"] : [], detail:String(j.reason || "").replace(/[^\w-]/g, "").slice(0, 40)});
   if (!r.ok) {
     const fallback = r.status === 429 ? (j.reason === "server_daily_limit" ? "This server has reached today’s AI request limit. Manual workouts and logging still work." : AI_TROUBLE.busy) : r.status >= 500 ? AI_TROUBLE.down : "AI request failed (" + r.status + ")";
     throw Object.assign(new Error(typeof j.error === "string" && j.error ? j.error : fallback), {status:r.status, retryable:r.status === 429 || r.status >= 500});
@@ -4794,8 +4799,50 @@ VIEWS.profile.after = () => {
 };
 // ---- Problem reports and service status (RW-P53.01/02/04/06) ----
 let lastErrorCode = null;
-window.addEventListener("error", e => { const where = String(e.filename || "").split("/").pop().replace(/[^\w.-]/g, ""); lastErrorCode = `${e.error?.name || "Error"} ${where}:${e.lineno || 0}`.slice(0, 80); });
-window.addEventListener("unhandledrejection", e => { lastErrorCode = (e.reason?.name || "Rejection").replace(/[^\w]/g, "").slice(0, 40); });
+window.addEventListener("error", e => { const where = String(e.filename || "").split("/").pop().replace(/[^\w.-]/g, ""); lastErrorCode = `${e.error?.name || "Error"} ${where}:${e.lineno || 0}`.slice(0, 80);
+  noteIncident("app.error", {where:`${where}:${e.lineno || 0}`, detail:`${e.error?.name || "Error"}: ${e.message || ""}`}); });
+window.addEventListener("unhandledrejection", e => { lastErrorCode = (e.reason?.name || "Rejection").replace(/[^\w]/g, "").slice(0, 40);
+  noteIncident("app.rejection", {where:String(e.reason?.stack || "").split("\n")[1]?.match(/([\w.-]+\.js):(\d+)/)?.slice(1).join(":") || "", detail:`${e.reason?.name || "Rejection"}: ${e.reason?.message || ""}`}); });
+// ---- BR3-20 incident journal: device-local, bounded, redacted (public/incidents.js) ----
+const INCIDENT_SESSION = Math.random().toString(36).slice(2, 10);
+let incidentWrite = Promise.resolve(), incidentLast = {key:"", at:0}, incidentListeners = [];
+function noteIncident(code, info = {}) {
+  try {
+    if (!window.RWIncidents || !window.RWDB) return;
+    const key = code + "|" + (info.detail || "") + "|" + (info.reason || "");
+    if (key === incidentLast.key && Date.now() - incidentLast.at < 2000) return;      // a storm of identical events
+    incidentLast = {key, at:Date.now()};
+    const event = {code, session:INCIDENT_SESSION, build:SERVER.commit ? `${WEB_BUILD}+${SERVER.commit}` : String(WEB_BUILD), platform:RWReport.platformOf(navigator.userAgent, window.RW_NATIVE),
+      os:String(window.RW_NATIVE?.os || "").slice(0, 30), screen:routeName(), online:navigator.onLine !== false,
+      network:String(navigator.connection?.effectiveType || ""), ...info};
+    incidentWrite = incidentWrite.then(async () => {
+      let raw = null;
+      try { raw = await RWDB.get("kv", "incidents"); } catch { return; }
+      let journal;
+      try { journal = RWIncidents.normalize(raw); }
+      catch { journal = RWIncidents.add(RWIncidents.empty(), {...event, code:"journal.reset", detail:"stored journal unreadable"}).journal; }
+      journal = RWIncidents.add(journal, event).journal;
+      try { await RWDB.put("kv", "incidents", journal); } catch { return; }       // never recurse into warnSave
+      incidentListeners.forEach(fn => { try { fn(journal); } catch {} });
+    }).catch(() => {});
+  } catch {}
+}
+// Deterministic integrity check, once per launch: a stored volume that disagrees with the logged sets. Tolerant of the
+// small rounding differences between the finish and correction paths; records a count, never which workouts.
+function checkStoredTotals() {
+  try {
+    const recent = SESS.filter(s => s?.source === "repwright" && !s.completionOnly && Number.isFinite(s.volumeLb)).slice(0, 60);
+    const off = recent.filter(s => { const v = strengthVolumeLb(s.exercises || []); return Math.abs(v - s.volumeLb) > Math.max(5, v * 0.01); });
+    if (off.length) noteIncident("data.invariant", {op:"stored-volume", outcome:"mismatch", detail:`${off.length} of ${recent.length} recent workouts have a stored volume that doesn't match their sets`});
+  } catch {}
+}
+// Live Coach endings: deliberate ones are skipped; failures get a likely cause with its confidence and alternatives.
+function noteVoiceEnd(evidence) {
+  const cause = RWIncidents?.classifyCutoff({...evidence, jsError:!!lastErrorCode && Date.now() - incidentLast.at < 5000 && incidentLast.key.startsWith("app.")});
+  if (!cause) return;
+  noteIncident("voice.cutoff", {...cause, reason:evidence.reason, duration:evidence.duration, outcome:evidence.reason,
+    route:evidence.audioRouteChanged ? "changed" : "", detail:[evidence.reason, evidence.providerStatus, evidence.providerCode, evidence.detail].filter(Boolean).join(" ")});
+}
 function backupStatus() {
   const b = S.lastBackup, since = b ? SESS.filter(s => s.start > b.at || (s.end || 0) > b.at).length : SESS.length;
   const days = b ? Math.floor((Date.now() - b.at) / 864e5) : null;
@@ -4996,11 +5043,64 @@ VIEWS.help = () => {
     <li><b>App looks out of date:</b> Settings → Reload app update.</li>
     <li><b>Data looks wrong or missing:</b> don’t delete anything. Save a backup from Settings → Your data, then report it below.</li>
     <li><b>Cancellation or restore:</b> BeyondRep has no paid subscription yet. To move to a new phone, save a backup and restore it there.</li></ul></div>
+  <div class="card row between"><span><b>Detected problems</b><span class="small mute"> Errors, failed saves and voice cut-offs this phone noticed on its own. Stays on this device.</span></span><a class="btn" href="#diagnostics">Open</a></div>
   <div class="card stack"><div class="row between"><h3>Problem reports</h3><button class="btn sm pri" data-act="reportProblem" data-screen="help">Report a problem</button></div>
     ${outbox.length ? `<div class="list">${outbox.map(x => `<div class="li"><span class="grow"><b>${esc(RWReport.CATEGORIES[x.report.category])}</b><span class="small mute">${esc(label[x.status] || x.status)} · ${esc(new Date(x.at).toLocaleString())}${x.report.description ? " · " + esc(x.report.description.slice(0,60)) : ""}</span></span>
       ${x.status === "sent" ? "" : `<button class="btn sm" data-act="reportRetry" data-id="${esc(x.report.id)}">Send</button><button class="btn sm ghost" data-act="reportShare" data-id="${esc(x.report.id)}">Share</button>`}<button class="btn sm ghost" data-act="reportDelete" data-id="${esc(x.report.id)}" aria-label="Delete report">Delete</button></div>`).join("")}</div>`
       : `<p class="small mute" style="margin:0">No reports yet.</p>`}</div></div>`;
 };
+// BR3-20: owner view of the incident journal. Nothing leaves the phone unless the owner copies, shares or downloads it.
+let diagFilter = {area:"", status:"", q:""};
+VIEWS.diagnostics = () => `<div class="stack"><h1>Detected problems</h1>
+  <p class="small mute">BeyondRep records errors, failed saves, AI stalls and Coach voice cut-offs it can detect, with a likely cause. It stays on this phone,
+    keeps at most 80 problems for 90 days, and leaves out workouts, meals, health data, what you said, audio, photos, location and passcodes. It can’t catch every wrong AI answer or crash.</p>
+  <div class="card stack"><div class="row wrap">
+    <label class="f grow">Area<select id="diagArea"><option value="">All</option>${["app","data","coach","voice","ai"].map(a => `<option value="${a}" ${diagFilter.area === a ? "selected" : ""}>${a === "ai" ? "AI" : a[0].toUpperCase() + a.slice(1)}</option>`).join("")}</select></label>
+    <label class="f grow">Status<select id="diagStatus"><option value="">Any</option>${(window.RWIncidents?.STATUSES || []).map(x => `<option ${diagFilter.status === x ? "selected" : ""}>${x}</option>`).join("")}</select></label></div>
+    <label class="f">Search<input id="diagQ" value="${esc(diagFilter.q)}" maxlength="60" placeholder="For example: voice, save"></label>
+    <div class="row wrap"><button class="btn sm" data-act="diagCopy">Copy report</button><button class="btn sm" data-act="diagShare">Share report</button><button class="btn sm" data-act="diagJson">Download JSON</button><button class="btn sm ghost" data-act="diagClear">Delete all</button></div></div>
+  <div id="diagList" class="stack"><p class="small mute">Loading…</p></div></div>`;
+async function readIncidents() {
+  try { return RWIncidents.normalize(await RWDB.get("kv", "incidents")); } catch { return RWIncidents.empty(); }
+}
+VIEWS.diagnostics.after = async () => {
+  const box = $("#diagList");
+  const sync = () => { diagFilter = {area:$("#diagArea").value, status:$("#diagStatus").value, q:$("#diagQ").value.trim()}; void draw(); };
+  $("#diagArea").onchange = $("#diagStatus").onchange = sync; $("#diagQ").oninput = sync;
+  async function draw() {
+    const journal = await readIncidents(), rows = RWIncidents.list(journal, diagFilter);
+    if (!box.isConnected) return;
+    box.innerHTML = rows.length ? rows.map(g => { const last = g.samples.at(-1) || {};
+      return `<div class="card stack" data-fp="${esc(g.fp)}" style="gap:6px"><div class="row between"><b>${esc(g.label)}</b><span class="tag ${g.severity === "critical" ? "" : "gold"}">${esc(g.severity)}</span></div>
+        <span class="small mute">${g.count}× · first ${esc(new Date(g.firstSeen).toLocaleString())} · last ${esc(new Date(g.lastSeen).toLocaleString())} · ${esc(g.status)}</span>
+        ${last.cause ? `<span class="small">Likely cause: <b>${esc(last.cause)}</b> (${esc(last.confidence)} confidence)${last.alternatives?.length ? `; also possible: ${esc(last.alternatives.join(", "))}` : ""}. ${esc(last.why || "")}</span>` : ""}
+        ${last.detail ? `<span class="small mute">Detail: ${esc(last.detail)}</span>` : ""}
+        <details><summary class="small">Update status</summary><div class="stack" style="gap:6px">
+          <label class="f">Status<select data-diag="status">${RWIncidents.STATUSES.filter(x => x !== "reopened").map(x => `<option ${g.status === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+          <label class="f">Note<input data-diag="note" maxlength="300" value="${esc(g.note || "")}"></label>
+          <label class="f">Fix commit or version<input data-diag="fix" maxlength="40" value="${esc(g.fix || "")}"></label>
+          <label class="f">Regression evidence<input data-diag="regression" maxlength="200" value="${esc(g.regression || "")}" placeholder="Test or check that proves the fix"></label>
+          <button class="btn sm" data-act="diagSave">Save status</button><p class="small" role="status"></p></div></details></div>`; }).join("")
+      : `<p class="small mute">${Object.keys(journal.groups).length ? "No problems match these filters." : "No problems detected on this phone."}</p>`;
+  }
+  await draw();
+  box.onclick = async event => {
+    const button = event.target.closest("[data-act=diagSave]"); if (!button) return;
+    event.stopPropagation();
+    const card = button.closest("[data-fp]"), fp = card.dataset.fp, out = card.querySelector('[role="status"]'), v = k => card.querySelector(`[data-diag=${k}]`).value;
+    try {
+      const raw = await RWDB.get("kv", "incidents"), next = RWIncidents.setStatus(RWIncidents.normalize(raw), fp, v("status"), {note:v("note"), fix:v("fix"), regression:v("regression")});
+      await RWDB.put("kv", "incidents", next); out.textContent = "Saved."; setTimeout(() => void draw(), 400);
+    } catch (error) { out.textContent = error.message || "Couldn’t save."; }
+  };
+};
+async function diagnosticsExport(kind) {
+  const journal = await readIncidents(), meta = {build:SERVER.commit ? `${WEB_BUILD}+${SERVER.commit}` : String(WEB_BUILD)};
+  if (kind === "json") return download(`beyondrep-incidents-${ymd()}.json`, RWIncidents.exportJSON(journal, meta), "application/json");
+  const text = RWIncidents.exportMarkdown(journal, meta);
+  if (kind === "share" && navigator.share) { try { await navigator.share({title:"BeyondRep incident report", text}); return; } catch { return; } }
+  try { await navigator.clipboard.writeText(text); toast("Incident report copied. Paste it to Codex or Claude."); } catch { download(`beyondrep-incidents-${ymd()}.md`, text); }
+}
 VIEWS.help.after = () => { if (!SERVER.healthAt || Date.now() - SERVER.healthAt > 30000) refreshHealth().then(() => { if (routeName() === "help") render(); }); };
 
 // RW-P50.03: one page listing what Coach uses, where each item came from, and how to change or remove it.
@@ -6607,6 +6707,7 @@ function liveCoach(previewOnly = false) {
       return commandEnabled?releaseGuidance.command?.(words,signal,options):null;
     } : undefined,
     changeTurn:previewOnly || !canAsk ? null : coachVoiceChange,
+    onEnd:previewOnly ? null : noteVoiceEnd,
     pendingCommand:!previewOnly ? () => {
       const pending=pendingCoachChange();
       return pending?.cardioSection?pending.title:releaseGuidance.pending?.();
@@ -7251,6 +7352,9 @@ async function confirmCoachChange(id) {
     await coachPost(null, result.message);
     result.after?.();
   } else {
+    // A changed record (stale) is normal concurrency, not a defect; a failed or unverified write is.
+    if (!result?.stale) noteIncident(/couldn’t confirm/.test(result?.message || "") ? "save.unverified" : "coach.change_failed",
+      {op:"coach-change", detail:String(result?.message || "no result").slice(0, 120)});
     message.change.status = result?.stale ? "stale" : "pending";
     if (result?.stale) coachChangeHandlers.delete(id);
     await coachPost(null, "Nothing was saved. " + (result?.message || "Try again."));
@@ -9383,6 +9487,12 @@ document.addEventListener("click", async e => {
     case "guideForget": if (A?.exercises[ei]) guide.forgetLoad(A.exercises[ei]); closeSheet(); break;
     case "ask": ask(b.dataset.q); break;
     case "coachChoice": ask(b.dataset.q); break;
+    case "diagCopy": await diagnosticsExport("copy"); break;
+    case "diagShare": await diagnosticsExport("share"); break;
+    case "diagJson": await diagnosticsExport("json"); break;
+    case "diagClear":
+      if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Tap again to delete everything"; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "Delete all"; } }, 5000); break; }
+      await RWDB.put("kv", "incidents", RWIncidents.empty()); render(); toast("Detected problems deleted."); break;
     case "coachChangeConfirm": await confirmCoachChange(b.dataset.id); break;
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
@@ -9596,6 +9706,9 @@ const premiumBridge=RWPremium.install({
 (async () => {
   try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; return; }
   appLoaded = true;
+  setTimeout(checkStoredTotals, 5000);
+  // BR3-20: the native wrapper may report that the previous run ended in a crash. Only recorded when it says so.
+  if (window.RW_NATIVE?.previousExit === "crash") noteIncident("native.crash", {detail:String(window.RW_NATIVE.previousExitReason || "").slice(0, 80)});
   guide.pruneSetFeedbackDrafts?.();
   restoreSavedRestClock(ACTIVE);
   if(ACTIVE?.phaseTimer&&window.RWWorkoutPhases)lastPhaseCue=RWWorkoutPhases.timerReached(ACTIVE,RWWorkoutPhases.timerView(ACTIVE))?.key??null;
@@ -9621,5 +9734,5 @@ const premiumBridge=RWPremium.install({
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
-window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor, coachVoiceChange, nextOpen:() => { const n = nextOpenSet(); return n ? {exId:n.e.exId, name:n.e.name} : null; }};
+window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor, coachVoiceChange, noteIncident, noteVoiceEnd, incidentsIdle:() => incidentWrite, nextOpen:() => { const n = nextOpenSet(); return n ? {exId:n.e.exId, name:n.e.name} : null; }};
 }
