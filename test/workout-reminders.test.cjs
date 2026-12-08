@@ -81,3 +81,23 @@ test('a reminder-only pause is inclusive for overnight windows and then naturall
   assert.throws(()=>selected({pauseThrough:'2026-02-30'}),/pause-through date/);
   assert.ok(!Object.hasOwn(R.normalize(R.defaults),'pauseThrough'));
 });
+
+test('reminders match the selected Coach by default and have bounded text overrides',()=>{
+  assert.match(R.message(undefined,'calm'),/if you feel ready/);
+  assert.match(R.message('coach','drill'),/Start when you’re ready/);
+  assert.match(R.message('coach','trainer'),/on the schedule/);
+  assert.match(R.message('coach','gymBro'),/^Hey,/);
+  assert.match(R.message('gentle','drill'),/if you feel ready/);
+  assert.match(R.message('coach','constructor'),/Ready to move/);
+  assert.throws(()=>R.normalize({...R.defaults,tone:"unsupported"}),/supported reminder tone/);
+});
+test('wording-only edits keep snooze and skip actions; schedule changes do not',()=>{
+  const state=selected();
+  state.action={date:'2026-12-07',used:1,skipped:false,until:123};
+  const value={...state.settings,tone:"gentle"};
+  assert.deepEqual(R.updateSettings(state,value),{settings:{...value},action:state.action});
+  const previous={...state,action:{date:'2026-12-07',used:1,skipped:true,until:null}};
+  assert.deepEqual(R.updateSettings(previous,value).action,previous.action);
+  assert.equal(R.updateSettings(state,{...value,start:"21:30"}).action,null);
+  assert.equal(R.updateSettings(null,value).action,null);
+});

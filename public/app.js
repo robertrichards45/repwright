@@ -687,7 +687,8 @@ function workoutReminderDue(now=new Date()){
 }
 function workoutReminderCard(due){
   if(!due)return "";
-  return `<section class="fp-card stack" aria-label="Workout reminder"><h3>Your workout reminder</h3><p class="small mute">Train when it fits. Taking a rest day is okay.</p>
+  const message=RWWorkoutReminders.message?.(workoutReminders?.settings?.tone,S.voiceStyle)||"Train when it fits.";
+  return `<section class="fp-card stack" aria-label="Workout reminder"><h3>Your workout reminder</h3><p class="small mute">${esc(message)} Taking a rest day is okay.</p>
     <div class="row wrap"><a class="btn sm" href="#train">Open Train</a>
     ${due.canSnooze?`<button class="btn sm" data-act="snoozeWorkoutReminder">Snooze ${due.snoozeMinutes} min</button>`:""}
     <button class="btn sm" data-act="skipWorkoutReminder">Skip this window</button></div></section>`;
@@ -695,7 +696,7 @@ function workoutReminderCard(due){
 function refreshWorkoutReminder(){
   const host=$("#workoutReminderHost");
   if(!host||document.hidden)return;
-  const due=workoutReminderDue(),tag=due?JSON.stringify(due):"";
+  const due=workoutReminderDue(),tag=due?JSON.stringify([due,workoutReminders?.settings?.tone,S.voiceStyle]):"";
   if(host.dataset&&host.dataset.rendered!==tag){host.dataset.rendered=tag;host.innerHTML=workoutReminderCard(due);}
 }
 function workoutReminderSettings(){
@@ -706,6 +707,8 @@ function workoutReminderSettings(){
   return `<section class="card stack" aria-label="Workout reminder settings"><h3>Workout reminders</h3>
     <p class="small mute">Optional card on Today only. It never sends background alerts or makes up missed workouts. Use local time; a cutoff earlier than the start runs into the next morning.</p>
     <label class="switch"><input type="checkbox" id="workoutReminderEnabled"${c.enabled?" checked":""}> Show workout reminders on this device</label>
+    ${RWWorkoutReminders.toneOptions ? `<label class="f">Reminder tone<select id="workoutReminderTone">${Object.entries(RWWorkoutReminders.toneOptions).map(([v,n])=>opt(v,n,c.tone||"coach")).join("")}</select></label>
+    <p class="small mute" id="workoutReminderTonePreview" aria-live="polite">${esc(RWWorkoutReminders.message(c.tone,S.voiceStyle))}</p>` : ""}
     <label class="f">Schedule<select id="workoutReminderMode">${opt("program","Planned workout days",c.mode)}${opt("custom","Selected weekdays",c.mode)}${opt("rotation","Repeating rotation",c.mode)}</select></label>
     <fieldset><legend>Selected weekdays (custom schedule)</legend><div class="checks">${DOWL.map((d,i)=>`<label><input type="checkbox" data-workout-reminder-day="${i}"${c.days.includes(i)?" checked":""}> ${esc(d)}</label>`).join("")}</div></fieldset>
     <details class="stack" id="workoutReminderRotation"${c.mode==="rotation"?" open":""}><summary>Repeating rotation details</summary>
@@ -732,13 +735,13 @@ async function changeWorkoutReminder(action){
     if(action==="save"){
       if(route()!=="settings")return;
       const value=id=>$(id)?.value;
-      const settings=RWWorkoutReminders.normalize({enabled:!!$("#workoutReminderEnabled")?.checked,mode:value("#workoutReminderMode"),
+      const settings=RWWorkoutReminders.normalize({enabled:!!$("#workoutReminderEnabled")?.checked,mode:value("#workoutReminderMode"),tone:value("#workoutReminderTone"),
         days:$$("[data-workout-reminder-day]:checked").map(el=>Number(el.dataset.workoutReminderDay)),
         rotation:{anchor:value("#workoutReminderRotationAnchor"),pattern:value("#workoutReminderRotationPattern")},
         pauseThrough:value("#workoutReminderPauseThrough"),
         start:value("#workoutReminderStart"),end:value("#workoutReminderEnd"),quietFrom:value("#workoutReminderQuietFrom"),
         quietUntil:value("#workoutReminderQuietUntil"),snoozeMinutes:Number(value("#workoutReminderSnooze")),maxSnoozes:Number(value("#workoutReminderMax"))});
-      next={settings,action:null};
+      next=RWWorkoutReminders.updateSettings?.(before,settings)??{settings,action:null};
     }else{
       if(route()!=="today")return;
       next=RWWorkoutReminders.act(before,workoutReminderDue(now),now,action==="skip");
@@ -3928,6 +3931,10 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
 VIEWS.settings.after = () => {
+  const reminderTone=$("#workoutReminderTone"), reminderTonePreview=$("#workoutReminderTonePreview");
+  if(reminderTone&&reminderTonePreview) reminderTone.onchange=() => {
+    reminderTonePreview.textContent=RWWorkoutReminders.message(reminderTone.value,S.voiceStyle);
+  };
   const reminderMode=$("#workoutReminderMode"), rotation=$("#workoutReminderRotation");
   if(reminderMode&&rotation) reminderMode.onchange=()=>{rotation.open=reminderMode.value==="rotation";};
   for(const [key,units] of [["profileHeightUnit",["","in","cm"]],["profileWeightUnit",["","lb","kg"]]]){
