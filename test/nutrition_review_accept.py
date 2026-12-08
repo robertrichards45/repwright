@@ -192,6 +192,11 @@ async def main():
         assert estimated==[]
         details=draft.get_by_label("Portion or ingredients (optional)")
         await details.fill("Half the sandwich; dressing on the side")
+        await page.locator("#mealPhoto").set_input_files({"name":"bad.png","mimeType":"image/png","buffer":b"invalid photo"})
+        await expect(draft.get_by_role("status")).to_contain_text("Your previous photo is still here.")
+        await expect(preview).to_have_attribute("src",original)
+        await expect(details).to_have_value("Half the sandwich; dressing on the side")
+        assert estimated==[]
         async with page.expect_file_chooser() as retake:
             await draft.get_by_role("button",name="Retake meal photo").click()
         await (await retake.value).set_files({"name":"bad.png","mimeType":"image/png","buffer":b"invalid photo"})
@@ -248,6 +253,14 @@ async def main():
         await expect(draft.get_by_text("Confirm a calorie value",exact=False)).to_be_visible()
         await draft.get_by_label("Food & portion").fill("Edited sandwich (half)")
         await calories.fill("215")
+        async with page.expect_file_chooser() as retake:
+            await draft.get_by_role("button",name="Retake meal photo").click()
+        await (await retake.value).set_files({"name":"bad.png","mimeType":"image/png","buffer":b"invalid photo"})
+        await expect(draft.get_by_role("status")).to_contain_text("Your reviewed estimate and edits are still here.")
+        await expect(draft.get_by_label("Food & portion")).to_have_value("Edited sandwich (half)")
+        await expect(calories).to_have_value("215")
+        assert len(estimated)==1
+        assert (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==logged
         await page.evaluate("()=>window.dispatchEvent(new Event('offline'))")
         await expect(draft.get_by_label("Food & portion")).to_have_value("Edited sandwich (half)")
         await expect(calories).to_have_value("215")
@@ -278,6 +291,11 @@ async def main():
         await page.get_by_role("button",name="Estimate",exact=True).click()
         await expect(draft.get_by_text("The filling was not visible.",exact=True)).to_be_visible()
         assert len(estimated)==3 and "images" not in estimated[2]
+        await page.locator("#mealPhotoCamera").set_input_files(selected)
+        await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
+        await expect(draft.get_by_role("button",name="Save 1 item")).to_have_count(0)
+        await expect(details).to_have_value("")
+        assert len(estimated)==3
         await draft.get_by_role("button",name="Discard estimate").click()
         assert (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==saved
         # When every entry omits a nutrient, there is no known zero or goal progress.
