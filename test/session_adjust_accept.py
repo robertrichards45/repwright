@@ -26,7 +26,7 @@ async def main():
             {exId:'lying-leg-curl', kind:'acc', sets:3, reps:'12', rest:60},
             {exId:'standing-calf-raise', kind:'acc', sets:3, reps:'12', rest:60}]}]}]});
           const s = await window.RWDB.get('kv','state');
-          await window.RWDB.put('kv','state', {...s, imported:true, activeProgramId:id, startDate:new Date().toISOString().slice(0,10)});
+          await window.RWDB.put('kv','state', {...s, imported:true, activeProgramId:id, startDate:new Date(Date.now() - new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)});
         }""", DOW)
         await page.reload()
 

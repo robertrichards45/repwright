@@ -52,3 +52,4 @@ async def main():
         ok(not errs, "no errors "+" | ".join(errs[:3]))
         await b.close()
 asyncio.run(main()); print("\n".join(res))
+import sys; sys.exit(1 if any(r.startswith("FAIL") for r in res) else 0)  # fail CI on any failed check

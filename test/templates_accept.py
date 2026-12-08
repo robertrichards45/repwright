@@ -13,7 +13,7 @@ SEED = """async () => { const dow = new Date().getDay(), t = Date.now() - 2 * 86
       sets:[{id:'a', t:'n', w:'135', u:'lb', r:'8', done:true}, {id:'b', t:'n', w:'135', u:'lb', r:'7', done:true}]}]});
   const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
   const d = new Date(); d.setDate(d.getDate() - (d.getDay() + 6) % 7);
-  await RWDB.put('kv','state', {...st, imported:true, activeProgramId:'tpl', startDate:d.toISOString().slice(0,10), welcomeDismissed:true});
+  await RWDB.put('kv','state', {...st, imported:true, activeProgramId:'tpl', startDate:new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10), welcomeDismissed:true});
   return dow; }"""
 async def main():
     async with async_playwright() as p:

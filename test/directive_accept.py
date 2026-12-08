@@ -321,7 +321,7 @@ async def main():
               {exId:'spin-bike-intervals',ex:'Spin bike — intervals',kind:'cardio',sets:6,reps:'30 seconds hard',rest:60},
             ]}]}]});
           const state = await window.RWDB.get('kv','state');
-          await window.RWDB.put('kv','state',{...state,activeProgramId:programId,startDate:new Date(now).toISOString().slice(0,10)});
+          await window.RWDB.put('kv','state',{...state,activeProgramId:programId,startDate:new Date(now - new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)});
           for (const day of [1,4]) {
             const id = 'weekly-' + day, start = now-day*86400000;
             await window.RWDB.put('sessions',id,{id,programId,wk:1,dow:1,name:'Weekly bench ' + day,start,end:start+3600000,

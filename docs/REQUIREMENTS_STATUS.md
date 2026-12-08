@@ -137,6 +137,9 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-42.03 (cross-tab review after a correction) | yes | yes | — | n/a | yes | [82] |
 | RW-08.01 (code part: self-echo and duplicate guard; real-audio measurement is a device check) | yes | yes | — | n/a | yes | [83] |
 | RW-P53.05 (part: feature kill switches; beta channel and crash trends need accounts) | yes | yes | — | n/a | yes | [83] |
+| RW-41.01 (full rerun after audit) | yes | yes | — | n/a | yes | [84] |
+| RW-37.02 (hostile-text crawl across all screens and buttons) | yes | yes | — | n/a | yes | [84] |
+| RW-38.01 (installed offline relaunch) | yes | yes | — | n/a | yes | [84] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)
