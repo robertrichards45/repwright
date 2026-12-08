@@ -101,7 +101,7 @@
     const term=String(value??"").trim().toLowerCase().replace(/\s+/g," ");
     return Object.hasOwn(pantryAliases,term)?pantryAliases[term]:term;
   }
-  function pantryMealIdeas(checkedOptions,pantry){
+  function pantryMealIdeas(checkedOptions,pantry,{onlyOnHand=false}={}){
     if(!Array.isArray(checkedOptions)||typeof pantry!=="string"||pantry.length>240)return [];
     const ingredients=new Set(pantry.split(",").map(pantryTerm).filter(Boolean).slice(0,24));
     if(!ingredients.size)return [];
@@ -110,7 +110,7 @@
       const recipe=row[2].split(",").map(entry=>entry.trim()).filter(Boolean);
       const have=recipe.filter(entry=>ingredients.has(pantryTerm(entry)));
       const missing=recipe.filter(entry=>!ingredients.has(pantryTerm(entry)));
-      return have.length?[{name:row[1],have,missing}]:[];
+      return have.length&&(!onlyOnHand||!missing.length)?[{name:row[1],have,missing}]:[];
     }).sort((a,b)=>a.missing.length-b.missing.length||b.have.length-a.have.length).slice(0,3);
   }
   const api={daysBefore,dayFacts,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;

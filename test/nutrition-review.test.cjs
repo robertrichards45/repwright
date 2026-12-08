@@ -45,4 +45,7 @@ test("pantry ideas distinguish exact ingredients from things still needed",()=>{
   assert.deepEqual(ideas[1],{name:"Vegetables and rice",have:["rice"],missing:["spinach"]});
   assert.equal(ideas.some(row=>row.name.includes("nut")),false);
   assert.deepEqual(pantryMealIdeas(allowed,"chicken sausage"),[]);
+  assert.deepEqual(pantryMealIdeas(allowed,"chicken breast, rice",{onlyOnHand:true}),[]);
+  assert.deepEqual(pantryMealIdeas(allowed,"rice, spinach",{onlyOnHand:true}),
+    [{name:"Vegetables and rice",have:["rice","spinach"],missing:[]}]);
 });

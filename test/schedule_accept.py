@@ -3,15 +3,17 @@ import asyncio, datetime, os
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
-TODAY = (datetime.date.today().weekday() + 1) % 7
+FIXED_NOW = datetime.datetime(2026, 12, 7, 12, tzinfo=datetime.timezone.utc)
+TODAY = (FIXED_NOW.date().weekday() + 1) % 7
 TOMORROW = (TODAY + 1) % 7
 
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
-        context = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        context = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, timezone_id="UTC", locale="en-US")
         await context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         page = await context.new_page(); page.set_default_timeout(8000)
+        await page.clock.set_fixed_time(FIXED_NOW)
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE)
         await page.evaluate("""async ([today, tomorrow]) => {
@@ -28,7 +30,7 @@ async def main():
         await page.locator("[data-act=moveTomorrow]").click()
         sheet = page.locator("#sheet")
         await expect(sheet).to_contain_text("Move today’s workout?")
-        tomorrow_iso = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+        tomorrow_iso = (FIXED_NOW.date() + datetime.timedelta(days=1)).isoformat()
         options = await sheet.locator("select option").evaluate_all("o => o.map(x => x.value)")
         assert options and tomorrow_iso not in options, f"an already planned day was offered: {options}"
         await sheet.get_by_role("button", name="Move this workout", exact=True).click()

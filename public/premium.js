@@ -881,6 +881,7 @@ window.RWPremium = (() => {
         <details><summary>Find meal ideas with what I have</summary>
         <label class="f">Ingredients on hand (separate with commas)<input id="mpPantry" maxlength="240" placeholder="Chicken, eggs, rice, cheese"></label>
         <p class="small mute">Checks this device’s recipe list against your food choices. Shows what matches and what else a meal needs. This list isn’t saved or sent to AI.</p>
+        <label class="switch"><input type="checkbox" id="mpPantryOnly">Only show meals with all ingredients on my list</label>
         <button type="button" class="btn" id="mpPantryIdeas">Find pantry ideas offline</button></details>
         <p class="small mute">Check <a href="https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies" rel="noreferrer">ingredient labels and cross-contact for allergies</a>. Use a clinician’s targets if you follow a prescribed diet.</p>
         <div class="row"><button class="btn" id="mpOffline">Build offline</button><a class="btn" href="#profile" data-act="close">Fitness profile</a>${aiReady() ? '<button class="btn pri" id="mpAI">Build with AI</button>' : ""}${Array.isArray(state().S.mealOutline) ? '<button class="btn" id="mpSaved">View saved outline</button>' : ""}</div><div id="mpPreview" class="stack" aria-live="polite"></div>`);
@@ -909,9 +910,12 @@ window.RWPremium = (() => {
       $("#mpPantryIdeas",dialog).onclick=()=>{
         const pantry=$("#mpPantry",dialog).value.trim();
         if(!pantry){preview.textContent="Enter the ingredients you have first.";return;}
-        const ideas=window.RWNutritionReview?.pantryMealIdeas?.(currentCandidates(),pantry)??[];
+        const onlyOnHand=$("#mpPantryOnly",dialog).checked;
+        const ideas=window.RWNutritionReview?.pantryMealIdeas?.(currentCandidates(),pantry,{onlyOnHand})??[];
         if(!ideas.length){
-          preview.textContent="No meal ideas match those ingredients and your current food choices. Your exclusions haven’t changed.";
+          preview.textContent=onlyOnHand
+            ?"No meals use only those ingredients within your current food choices. Add ingredients you have or turn off the all-ingredients filter. Your exclusions haven’t changed."
+            :"No meal ideas match those ingredients and your current food choices. Your exclusions haven’t changed.";
           return;
         }
         preview.innerHTML=`<section class="stack" aria-label="Pantry meal ideas" data-pantry-result><p class="small mute">Check package labels, amounts and cross-contact before cooking.</p>
