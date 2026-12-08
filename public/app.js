@@ -7499,6 +7499,11 @@ document.addEventListener("click", async e => {
       const busy=()=>workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout;
       if(busy()){toast("Finish the current save first.");break;}
       if(unsafe()){toast("Stop and review the reported symptoms before adding warm-up sets.");break;}
+      const working=exercise.sets.find(z=>!z.done&&z.t==="n");
+      if(working&&RWGuided.exceedsEquipmentLoadLimit(exercise,working.w,working.u)){
+        toast("The working weight exceeds the equipment limit. Review it before generating warm-up sets.");
+        break;
+      }
       const setup=()=>JSON.stringify([S.settings.bar,S.settings.plates]);
       const ramp=phases.barbellRamp(exercise,exOf(exercise.exId).e,S.settings.bar,S.settings.plates);
       if(!ramp.sets.length){
@@ -7506,7 +7511,6 @@ document.addEventListener("click", async e => {
         toast(messages[ramp.reason]||"No suitable automatic warm-up sets.");break;
       }
       const expected=JSON.stringify(workout), expectedSetup=setup();
-      const working=exercise.sets.find(z=>!z.done&&z.t==="n");
       const dialog=sheet(`<h3>Confirm today’s working weight</h3><p>Use <b>${esc(working.w)} ${esc(working.u)}</b> for ${esc(exercise.name)}? This may be a saved weight. Confirm it only if it is your planned load for this workout.</p>
         <ul>${ramp.sets.map(z=>`<li>${z.w} ${z.u} × ${z.r}</li>`).join("")}</ul><p class="small mute">Optional warm-up sets. Check that you have enough plates, and skip any load that does not feel appropriate.</p>
         <div class="row"><button class="btn pri" id="confirmWarmupRamp">Confirm and add warm-up sets</button><button class="btn" data-act="close">Cancel</button></div>`);
