@@ -138,10 +138,11 @@
       const unitWord = spoken ? (/(kg|kilograms?)$/.test(text) ? "kg" : /(pounds?|lbs?)$/.test(text) ? "lb" : null) : logFor[2] ? (/^k/.test(logFor[2]) ? "kg" : "lb") : null;
       if (Number.isInteger(reps) && reps > 0 && reps <= 100 && load >= 0 && load <= 2000) return {type:"set", reps, load, unit:unitWord, bodyweight:false};
     }
-    const edit=/^(?:edit|open the editor for) (?:(?:my|the) )?(?:(current|active|today's|this|past|completed|last logged|last|latest|next|future|saved) )?(workout|session|plan|program)$/.exec(text);
+    const edit=/^(?:edit|open the editor for) (?:(?:my|the) )?(?:(current|active|today's|this|past|completed|last logged|last|latest|next scheduled|next|future|saved) )?(workout|session|plan|program)$/.exec(text);
     if(edit){
       const qualifier=edit[1];
-      const editScope=["next","future","saved"].includes(qualifier)||["plan","program"].includes(edit[2])?"plan":
+      const editScope=["future","saved"].includes(qualifier)||["plan","program"].includes(edit[2])?"plan":
+        ["next","next scheduled"].includes(qualifier)?"next":
         ["last","last logged","latest"].includes(qualifier)?"last":
         ["past","completed"].includes(qualifier)?"history":qualifier?"current":"choose";
       return {type:"workout_editor",scope:editScope};

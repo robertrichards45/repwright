@@ -147,6 +147,43 @@ async def main():
         await offline(True)
         await ask("Do I have a workout scheduled today?", "There isn’t an uncompleted workout scheduled for today")
         await ask("When is my next scheduled workout?", "Monday plan on Tuesday, Dec 8")
+        original=await snapshot()
+        async def pick_next():
+            field=page.get_by_role("textbox",name="Message")
+            await field.fill("Edit my next scheduled workout")
+            await field.press("Enter")
+            return page.get_by_role("dialog",name="Choose a workout to edit")
+        picker=await pick_next()
+        next_edit=picker.get_by_role("button",name="Open next scheduled workout",exact=False)
+        await expect(next_edit).to_contain_text("Monday plan · Tue, Dec 8 · Week 1")
+        await expect(next_edit).to_contain_text("Moved workout")
+        # A changed saved schedule cannot silently open a different day.
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          await RWDB.put('kv','state',{...s,dayOverrides:{}});
+        }""")
+        await next_edit.click()
+        await expect(picker.get_by_role("status")).to_contain_text("The schedule changed")
+        await expect(page).to_have_url(BASE+"/#coach")
+        await picker.get_by_role("button",name="Cancel",exact=True).click()
+        await page.evaluate("(state)=>RWDB.put('kv','state',state)",original[3])
+        await page.reload()
+        picker=await pick_next()
+        await picker.get_by_role("button",name="Open next scheduled workout",exact=False).click()
+        await expect(page).to_have_url(BASE+"/#edit/1:1:week:schedule-fixture")
+        await expect(page.get_by_label("Apply changes to")).to_have_value("week")
+        await page.reload()
+        await expect(page.get_by_label("Apply changes to")).to_have_value("week")
+        assert await snapshot()==original and not sent
+        await page.get_by_label("Name",exact=True).fill("Monday edit for week one")
+        await page.get_by_role("button",name="Save changes",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Saved for week 1 only")
+        changed=await snapshot()
+        assert changed[1:]==original[1:]
+        assert [block["weeks"] for block in changed[0]["blocks"]]==[[1],[2]]
+        assert [block["days"][0]["name"] for block in changed[0]["blocks"]]==["Monday edit for week one","Monday plan"]
+        assert not sent
+        await page.goto(BASE+"/#coach")
         await offline(False)
         await page.evaluate("""async()=>{
           const s=await RWDB.get('kv','state');
