@@ -120,8 +120,17 @@ export function mountCoach(root, ctx) {
   }
   async function countdown(vid) {
     cancelAnimationFrame(raf);
+    const button=root.querySelector("#startSet"), activeStream=stream;
+    if(!button||button.disabled||!activeStream)return;
+    button.disabled=true;
     const big = root.querySelector("#big"); big.hidden = false;
-    for (let i = 5; i >= 1; i--) { big.textContent = i; say(String(i), opt.voice); await new Promise(r => setTimeout(r, 1000)); if (!stream) return; }
+    for (let i = 5; i >= 1; i--) {
+      big.textContent = i;
+      say(String(i), opt.voice);
+      await new Promise(r => setTimeout(r, 1000));
+      if (!root.isConnected||stream!==activeStream) return;
+    }
+    ctx.countdownChime?.(880);
     big.textContent = "Go"; say("Go", opt.voice); setTimeout(() => { big.hidden = true; }, 600);
     track(vid);
   }
