@@ -2261,6 +2261,7 @@ async function dispatchGuidedAction(action) {
     return applyWorkoutProposal({...proposal,expectedWorkout:action.target},true);
   }
   if(action.type==="workout_phase_read"&&window.RWWorkoutPhases){
+    if(action.mode==="saved")return {ok:true,message:coachWorkoutSavedNote(workout)};
     return {ok:true,message:RWWorkoutPhases.coachStatus(workout,action.phase,action.mode,phaseCategory(workout),trainingProfile().limits||[])};
   }
   if((action.type==="preview_workout_phase"||action.type==="workout_phase")&&window.RWWorkoutPhases){
@@ -5211,7 +5212,7 @@ function liveCoach(previewOnly = false) {
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
     unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
-    deviceRoutineReadback:S.settings.deviceRoutineReadback===true, speechTurn,
+    deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
     autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true,
     mayStart:()=>!featureOff("live-voice")&&hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
     onVoiceConsent:()=>{ if(hasAiConsent("openai")&&S.settings.liveVoiceConsent!==true){S.settings.liveVoiceConsent=true;void saveState();} },
@@ -5647,7 +5648,7 @@ async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
     const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
-      window.RWNutritionReview?.mealTimeAnswer?.(q,S)??coachLocalEquipment(q);
+      window.RWNutritionReview?.mealTimeAnswer?.(q,S)??coachLocalEquipment(q)??coachLocalSavedWarmup(q);
     if(onDevice!==null){
       coachBusy=true;
       try {
@@ -5910,6 +5911,17 @@ function coachEquipmentReadback(scope,workout){
   return "No equipment has been confirmed for this workout. "+
     (saved.length?`${source} lists ${saved.join(", ")}, but that isn’t a confirmation for this gym. `:"")+
     "To confirm the equipment here, open Train → Adjust today.";
+}
+function coachLocalSavedWarmup(question){
+  if(!window.RWWorkoutPhases) return null;
+  const action=RWGuided.parse(question);
+  if(action?.type!=="workout_phase_read"||action.mode!=="saved") return null;
+  return coachWorkoutSavedNote(ACTIVE);
+}
+function coachWorkoutSavedNote(workout){
+  if(!workout) return "Start your planned workout to read its saved warm-up note.";
+  return window.RWWorkoutPhases?.savedWarmupStatus?.(workout,phaseCategory(workout),trainingProfile().limits||[])
+    ?? "Open the warm-up card in Train to see the saved note.";
 }
 function coachLocalEquipment(question){
   if(typeof question!=="string"||question.length>120)return null;

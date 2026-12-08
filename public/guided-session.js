@@ -126,8 +126,12 @@ window.RWGuidedSession = (() => {
           token.refreshFeedback?.();
         }
       };
-      release.command = async (text, signal) => {
+      release.command = async (text, signal, capabilities) => {
         const parsed = RWGuided.parse(text);
+        // An older cached panel might send returned text to cloud speech.
+        // Do not hand it a private note unless it explicitly supports installed-only playback.
+        if (parsed.type === "workout_phase_read" && parsed.mode === "saved" && capabilities?.installedVoicePrivateReadback !== true)
+          return {text:"Open the warm-up card in Train to see the saved note.",quiet:true};
         // A bare "yes"/"no" with nothing pending is a reply to the coach: the conversation keeps it.
         if (parsed.type === "question" || (parsed.casual && !scope.pending)) return null;
         // RW-08.03: filler or a bare wake word: shown, never spoken (spoken replies can use paid voice).
@@ -137,7 +141,7 @@ window.RWGuidedSession = (() => {
         const turn = scope.localTurn = {signal,text:""};
         try {
           await submit(text);
-          return {text:turn.text || "Check the workout screen for the result.", muted:micMuted()};
+          return {text:turn.text || "Check the workout screen for the result.", muted:micMuted(), privateRead:turn.privateRead};
         } finally { scope.localTurn = null; }
       };
       return release;
@@ -224,12 +228,12 @@ window.RWGuidedSession = (() => {
       if (blob.size > (blob.type === "audio/wav" ? 2200000 : 1000000)) throw new Error("Voice cue is too large.");
       return blob;
     }
-    async function say(text, explicit = false, localPhaseFallback = false) {
+    async function say(text, explicit = false, localPhaseFallback = false, privateRead = false) {
       if (!available()) return;
       status(text);
       if (session.conversation || (!explicit && session.quiet) || !session.spoken || session.listening || document.hidden) return;
-      const cloudReady = audioReady();
-      if (!cloudReady && (!localPhaseFallback || state().S.settings.deviceVoiceFallback === false)) return;
+      const cloudReady = !privateRead && audioReady();
+      if (!cloudReady && (!(localPhaseFallback || privateRead) || state().S.settings.deviceVoiceFallback === false)) return;
       silence();
       const scope = session;
       const controller = request = new AbortController();
@@ -800,8 +804,15 @@ window.RWGuidedSession = (() => {
       if (command.type === "workout_phase_invalid") return reply(command.mode === "start"
         ? "Choose a phase timer between one and fifteen whole minutes." : "Say how many minutes you actually completed, up to sixty.");
       if (command.type === "workout_phase_read") {
+        const scope = session;
         const result = await dispatchAction(command);
-        return reply(result.message || "That phase is unavailable.");
+        if (!available() || session !== scope || state().ACTIVE !== ACTIVE) return;
+        const message = result.message || "That phase is unavailable.";
+        if (command.mode === "saved") {
+          if (scope.localTurn) scope.localTurn.privateRead = true;
+          return say(message,true,false,true);
+        }
+        return reply(message);
       }
       if (command.type === "workout_phase") {
         const scope=session, target=workoutTarget(ACTIVE);
