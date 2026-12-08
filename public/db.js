@@ -346,7 +346,10 @@ window.RWDB = (() => {
 
       const db = await open();
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(Object.keys(changes), "readwrite");
+        const importedActive = (changes.kv || []).find(([key])=>key==="active")?.[1];
+        const stores = new Set(Object.keys(changes));
+        if (importedActive) stores.add("sessions");
+        const tx = db.transaction([...stores], "readwrite");
         let bodyResult, conflict;
         tx.oncomplete = ()=>{ resolve(bodyResult); announce("kv"); };
         tx.onerror = tx.onabort = () => reject(conflict||tx.error);
@@ -385,8 +388,19 @@ window.RWDB = (() => {
             onMatch();
           }catch(error){tx.abort();reject(error);}};
         };
+        const checkActive=()=>{
+          if(!importedActive)return mergeAndWrite();
+          // Guard the existing active slot and matching finished record inside the very
+          // same restore transaction: another tab can finish or start after preview.
+          const active=tx.objectStore("kv").get("active");
+          const completed=tx.objectStore("sessions").get(importedActive.id);
+          completed.onsuccess=()=>{try{
+            if(active.result!=null||completed.result!=null)throw Error("Backup records changed during restore");
+            mergeAndWrite();
+          }catch(error){conflict=error;tx.abort();}};
+        };
         const checkExtras=index=>{
-          if(index>=extraMerges.length)return mergeAndWrite();
+          if(index>=extraMerges.length)return checkActive();
           const extra=extraMerges[index];
           return check(extra.key,extra,"Backup records changed during restore",()=>checkExtras(index+1));
         };

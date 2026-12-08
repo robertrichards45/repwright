@@ -71,8 +71,33 @@ async def main():
         preview = await restore(c, path)
         assert "Workout in progress: 0 to add · 1 already here" in preview, preview
         assert (await c.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].name")) == "Barbell curl"
+        # A separate write arriving immediately before the restore transaction may
+        # leave a newer workout open OR already finish the workout kept in the backup.
+        for variant in ("opened", "finished"):
+            nearly = await phone(browser, errors)
+            await nearly.goto(BASE + "/#settings")
+            await nearly.locator("#restore").set_input_files(path)
+            await expect(nearly.locator("#restoreConfirm")).to_be_visible()
+            assert "Workout in progress: 1 to add" in await nearly.locator("[aria-label='Backup restore counts']").inner_text()
+            await nearly.evaluate("""variant => {
+              const putBackup=RWDB.putBackup;
+              RWDB.putBackup=async (changes,...args)=>{
+                const pending=changes.kv.find(([key])=>key==='active')[1];
+                if(variant==='opened') await RWDB.put('kv','active',{...pending,id:'local-new',name:'New local workout'});
+                else await RWDB.put('sessions',pending.id,{...pending,end:Date.now(),name:'Already finished locally'});
+                return putBackup(changes,...args);
+              };
+            }""", variant)
+            await nearly.locator("#restoreConfirm").click()
+            await expect(nearly.get_by_text("Local records changed. Nothing from the backup was saved.",exact=False)).to_be_visible()
+            state=await nearly.evaluate("async()=>({active:await RWDB.get('kv','active')||null,sessions:(await RWDB.all('sessions')).map(x=>x[1]),meals:await RWDB.all('meals')})")
+            assert not state["meals"], "the conflict should prevent all backup writes"
+            if variant=="opened":
+                assert state["active"]["id"]=="local-new" and not state["sessions"]
+            else:
+                assert not state["active"] and [s["name"] for s in state["sessions"]]==["Already finished locally"]
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: mid-workout backup restores the open workout (with logged set) on a new phone, verified by checksum; a phone with its own open workout keeps it and the preview says so")
+    print("PASS Chromium: mid-workout backup restores the open workout (with logged set) on a new phone, verified by checksum; existing or just-saved local workouts are kept, and conflicts leave no partial restore")
 
 asyncio.run(main())
