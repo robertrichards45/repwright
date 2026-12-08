@@ -79,6 +79,7 @@ jobs:
           python test/nutrition_accept.py
           python test/premium.py
           python test/problem_report_accept.py
+          python test/private_feedback_csv_accept.py
           python test/progression_validation_accept.py
           python test/records_accept.py
           python test/schedule_accept.py
