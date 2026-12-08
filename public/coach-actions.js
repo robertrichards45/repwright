@@ -557,7 +557,7 @@
   }
   const CARDIO_MACHINE = [
     [/\b(?:treadmill)\b/, "treadmill"], [/\b(?:bike|cycling|bicycle)\b/, "bike"],
-    [/\b(?:elliptical)\b/, "elliptical"], [/\b(?:rower|rowing)\b/, "rowing"],
+    [/\b(?:elliptical)\b/, "elliptical"], [/\b(?:rower|rowing|row machine)\b/, "rowing"],
     [/\b(?:stairs?|stairmaster|stair climber|stepmill)\b/, "stairs"],
   ];
   function cardioMachine(text) {
@@ -599,6 +599,71 @@
     const timingText=t.replace(/\b(?:on|for)?\s*(?:today|tomorrow|this workout|this session)\b/g,"");
     const timing=cardioSectionTiming(timingText.replace(/^.*?\b(?:to|for|at)\s+(?=(?:\d|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b|fifteen\b|twenty\b|thirty\b|forty\b|fifty\b|sixty\b))/,""));
     return {scope:scope||"current",machine,index:ordinal?ORD[ordinal[1]]:indexed?Number(indexed[1]):null,timing};
+  }
+
+  const CARDIO_SPLIT_NAMES = [
+    [/^(?:the )?(?:elliptical)(?: steady)?$/, "elliptical-steady"],
+    [/^(?:the )?(?:(?:spin|stationary|exercise) )?(?:bike|cycling)(?: steady)?$/, "spin-bike-steady"],
+    [/^(?:the )?(?:row|rower|row machine|rowing|rowing machine)(?: steady)?$/, "rowing-machine-steady"],
+    [/^(?:the )?(?:stair climber|stairmaster|stairs)$/, "stair-climber"],
+    [/^(?:the )?(?:incline treadmill walk|treadmill walk)$/, "incline-treadmill-walk"],
+    [/^(?:the )?treadmill run$/, "treadmill-run"],
+  ];
+  function parseCardioSplit(text) {
+    const raw=String(text||"").normalize("NFKC"), t=normalize(raw);
+    if(ADVICE.test(t))return null;
+    const split=/\b(?:split|break(?:\s+up)?)\s+(.+?)\s+(?:up\s+)?into\s+(.+)$/i.exec(raw);
+    const m=split||/\b(?:replace|swap)\s+(?:out\s+)?(.+?)\s+(?:with|for)\s+(.+)$/i.exec(raw);
+    if(!m)return null;
+    const source=normalize(m[1]), machine=cardioMachine(source);
+    if(!machine&&!/\b(?:cardio|intervals?|block|it|that)\b/.test(source))return null;
+    const rawScope=scopeOf(t);
+    if(rawScope==="history")return null;
+    const splitScope=/\b(?:going forward|moving forward|from now on|future workouts|every time|permanently)\b/.test(t)?"future":
+      /\b(?:today only|just today|this workout only|just this workout|tomorrow only)\b/.test(t)?"once":null;
+    const details=m[2].trim().replace(/[?!]+$/,"")
+      .replace(/^(?:(?:a few |some )?different exercises|a mix of)\s*(?:(?:like|such as)\s+)?/i,"")
+      .replace(/\s+(?:(?:just |for )?today(?: only)?|tomorrow(?: only)?|for (?:this workout only|future workouts)|this workout only|going forward|moving forward|from now on|permanently)$/i,"");
+    const pieces=details.split(/\s*[,;]+\s*(?:and\s+)?|\s+(?:and|plus|then)\s+/i).map(x=>x.trim()).filter(Boolean);
+    if(!split&&pieces.length<2)return null; // The existing single-movement swap still handles this.
+    const machineList=(name)=>{
+      const words=name.split(/\s+/);
+      if(words.length>12)return null;
+      const rows=[];
+      for(let start=0;start<words.length;){
+        let found;
+        for(let end=Math.min(start+4,words.length);end>start;end--){
+          const id=CARDIO_SPLIT_NAMES.find(([re])=>re.test(words.slice(start,end).join(" ")))?.[1];
+          if(id){found={id,end};break;}
+        }
+        if(!found)return null;
+        rows.push({exId:found.id,seconds:null});start=found.end;
+      }
+      return rows.length?rows:null;
+    };
+    const segments=pieces.flatMap(piece=>{
+      const clean=normalize(piece.replace(/(\d)[-–](?=(?:min|sec))/gi,"$1 "));
+      const timing=cardioSectionTiming(clean);
+      const hasTiming=new RegExp(cardioDuration,"i").test(clean);
+      if(hasTiming&&(!timing||timing.invalid||timing.rest))return null;
+      const name=clean.replace(new RegExp(cardioDuration,"gi")," ").replace(/\bfor\b/g," ").trim().replace(/\s+/g," ");
+      const exId=CARDIO_SPLIT_NAMES.find(([re])=>re.test(name))?.[1];
+      return exId?{exId,seconds:timing?.work??null}:!hasTiming?machineList(name):null;
+    });
+    const ordinal=/\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final) (?:cardio|elliptical|bike|treadmill|rower|rowing|stair)/.exec(source);
+    const error=segments.length<2||segments.length>4||segments.some(x=>!x)?"Name 2 to 4 supported cardio exercises, such as elliptical, spin bike and rowing machine.":
+      new Set(segments.map(x=>x.exId)).size!==segments.length?"Give a different cardio exercise for each part.":
+      segments.some(x=>x.seconds!=null)&&segments.some(x=>x.seconds==null)?"Give a time for each exercise, or leave all the times out to divide the original time.":"";
+    return {scope:rawScope==="tomorrow"?"tomorrow":rawScope==="date"?"date":"current",machine,index:ordinal?ORD[ordinal[1]]:null,
+      splitScope,split:{segments,error}};
+  }
+  function allocateCardioSplit(total, segments) {
+    if(!Number.isInteger(total)||total<=0||!Array.isArray(segments)||segments.length<2||segments.length>4)return null;
+    if(segments.every(x=>Number.isInteger(x.seconds)&&x.seconds>=60))
+      return segments.reduce((sum,x)=>sum+x.seconds,0)<=10800?segments.map(x=>({...x})):null;
+    if(segments.some(x=>x.seconds!=null))return null;
+    const unit=total%60===0?60:1, ticks=total/unit, base=Math.floor(ticks/segments.length), remainder=ticks%segments.length;
+    return base*unit>=60?segments.map((x,i)=>({...x,seconds:(base+Number(i<remainder))*unit})):null;
   }
 
   function parseTime(text) {
@@ -693,6 +758,6 @@
 
   const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,
     planEquipmentCap, planShorten, planDays, planPrescription, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
