@@ -2028,6 +2028,7 @@ function exCard(e, ei) {
       <td><button class="ck" data-act="doneSet" data-ei="${ei}" data-si="${si}" aria-label="${z.done ? "Undo" : "Complete"} set ${lab}" aria-pressed="${z.done}">${ic("check",20)}</button></td></tr>`; }).join("")}
     </tbody></table>
     ${e.sets.map((set,i) => set.done ? setFeedbackSummary(set,labs[i]) : "").join("")}
+    ${e.kind === "cardio" && !ACTIVE.interval ? missedIntervalHeartRateFields(e,labs) : ""}
     ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
     <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Pair" : "Set"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
@@ -2233,6 +2234,19 @@ function trackRun(exercise, foreground = false) {
       save.textContent="Retry saving activity";save.disabled=false;
     }
   };
+}
+function canFillIntervalHeartRate(workout,exercise,set) {
+  return ACTIVE===workout && !workout?.interval && S.settings.guideHeartRate===true && !S.settings.guideQuiet &&
+    exercise?.kind==="cardio" && !exercise.skipped && workout.exercises.includes(exercise) &&
+    !!set?.id && set.done===true && !set.hr && Number.isFinite(set.at) && set.interval?.work>0 &&
+    exercise.sets.includes(set);
+}
+function missedIntervalHeartRateFields(exercise,labels) {
+  const workout=ACTIVE;
+  const choices=exercise.sets.flatMap((set,index)=>canFillIntervalHeartRate(workout,exercise,set) ?
+    [`<button type="button" class="btn sm" data-act="addMissedIntervalHeartRate" data-workout="${esc(workout.id)}"
+      data-exercise="${esc(exercise.uid)}" data-set="${esc(set.id)}" data-at="${esc(set.at)}">Add heart rate for interval set ${esc(labels[index])}</button>`] : []);
+  return choices.length ? `<div class="stack"><p class="small mute">Missed a heart-rate check-in? Enter a recorded reading if you have one. You can leave it blank.</p><div class="row">${choices.join("")}</div></div>` : "";
 }
 function intervalHtml(timer) {
   const exercise = ACTIVE.exercises.find(e => e.uid === timer.exercise);
@@ -8130,6 +8144,17 @@ document.addEventListener("click", async e => {
     case "guideStart": guide.open(); break;
     case "guideListen": guide.listen(); break;
     case "guideMicToggle": guide.setMicMuted(!S.settings.coachMicMuted); break;
+    case "addMissedIntervalHeartRate": {
+      if(A?.id!==b.dataset.workout)break;
+      const exercise=A.exercises.find(row=>row.uid===b.dataset.exercise);
+      const set=exercise?.sets.find(row=>row.id===b.dataset.set && String(row.at)===b.dataset.at);
+      if(!canFillIntervalHeartRate(A,exercise,set))return toast("This interval set changed. Check the workout log.");
+      const completedAt=set.at, interval=JSON.stringify(set.interval);
+      const valid=()=>canFillIntervalHeartRate(A,exercise,set)&&set.at===completedAt&&JSON.stringify(set.interval)===interval;
+      const label=setLabelSeq(exercise)[exercise.sets.indexOf(set)];
+      guide.openMissedIntervalHeartRate({type:"heartRate",workout:A,exercise,set,valid},label);
+      break;
+    }
     case "guideHeartListen": {
       const timer=A?.interval, exercise=A?.exercises.find(row=>row.uid===timer?.exercise);
       const set=timer?.phase==="recovery"&&exercise?.sets.find(row=>row.id===timer.sets[timer.index]);
