@@ -42,6 +42,36 @@ async def main():
         await d.get_by_role("button",name="Load saved gear").click()
         await expect(d.locator('[data-confirmed-equip="db"]')).to_be_checked()
         assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("equipmentToday")
+        await d.get_by_role("button",name="Cancel",exact=True).click()
+        original=await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','state'),RWDB.all('programs'),RWDB.get('kv','gymProfiles')])")
+        await page.goto(BASE+"/#build")
+        await page.get_by_label("What do you want to accomplish?").fill("Keep my draft goal")
+        await page.get_by_text("Use a saved gym preset",exact=True).click()
+        picker=page.get_by_label("Gym preset for this draft")
+        await picker.select_option(label="Work gym")
+        await page.evaluate("""async()=>{
+          const current=await RWDB.get('kv','gymProfiles');
+          await RWDB.put('kv','gymProfiles',[{...current[0],equipment:['bb']}]);
+        }""")
+        gear_before=await page.locator("[data-rw-gear]:checked").evaluate_all("nodes=>nodes.map(node=>node.value)")
+        await page.get_by_role("button",name="Use this gym’s equipment").click()
+        await expect(page.locator("#rwBuildGymStatus")).to_contain_text("Your draft is unchanged")
+        assert await page.locator("[data-rw-gear]:checked").evaluate_all("nodes=>nodes.map(node=>node.value)")==gear_before
+        await page.evaluate("(presets)=>RWDB.put('kv','gymProfiles',presets)",original[3])
+        await page.get_by_text("Use a saved gym preset",exact=True).click()
+        await expect(picker).to_be_hidden()
+        await page.get_by_text("Use a saved gym preset",exact=True).click()
+        await expect(page.locator("#rwBuildGymStatus")).to_contain_text("Choose a gym, then apply its gear")
+        await picker.select_option(label="Work gym")
+        await page.get_by_role("button",name="Use this gym’s equipment").click()
+        await expect(page.locator("#rwBuildGymStatus")).to_contain_text("Gear from Work gym copied to this draft only")
+        assert await page.locator("[data-rw-gear]:checked").evaluate_all("nodes=>nodes.map(node=>node.value)")==["db"]
+        await expect(page.get_by_label("What do you want to accomplish?")).to_have_value("Keep my draft goal")
+        assert await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','state'),RWDB.all('programs')])")==original[:3]
+        await page.goto(BASE+"/#train")
+        await open_presets()
+        await d.get_by_label("Gym preset").select_option(label="Work gym")
+        await d.get_by_role("button",name="Load saved gear").click()
         await d.get_by_role("button",name="Remove selected preset").click()
         await expect(status).to_contain_text("Confirm removal")
         assert len(await page.evaluate("()=>RWDB.get('kv','gymProfiles')"))==1
@@ -51,7 +81,7 @@ async def main():
         await expect(d.locator('[data-confirmed-equip="db"]')).to_be_checked()
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: offline named gym save, reload, unsaved gear load, and explicit removal")
+    print("PASS Chromium: offline named gym save, reload, unsaved gear load in Train and Builder, stale preset protection, and explicit removal")
 
 if __name__=="__main__":
     asyncio.run(main())

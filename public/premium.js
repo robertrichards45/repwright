@@ -501,7 +501,13 @@ window.RWPremium = (() => {
           <label class="f">Tell Coach what you like or avoid<input id="rwBuildActivities" maxlength="320" placeholder="I enjoy cycling, interval workouts, and bands. I don’t like lifting weights." value="${esc(cfg.activityNotes)}"></label>
         </fieldset>
         <fieldset class="fs"><legend>Available days</legend><div class="checks">${weekdays.map((name, i) => `<label><input type="checkbox" data-rw-weekday value="${i}" ${days.includes(i) ? "checked" : ""}> ${name}</label>`).join("")}</div></fieldset>
-        <fieldset class="fs"><legend>Equipment to use</legend><div class="checks">${availableGear.filter(g => RW.EQUIP[g]).map(g => `<label><input type="checkbox" data-rw-gear value="${g}" ${cfg.gear.includes(g) ? "checked" : ""}> ${esc(RW.EQUIP[g])}</label>`).join("")}</div></fieldset>
+        <fieldset class="fs"><legend>Equipment to use</legend><div class="checks">${availableGear.filter(g => RW.EQUIP[g]).map(g => `<label><input type="checkbox" data-rw-gear value="${g}" ${cfg.gear.includes(g) ? "checked" : ""}> ${esc(RW.EQUIP[g])}</label>`).join("")}</div>
+          <details id="rwBuildGymDetails"><summary>Use a saved gym preset</summary>
+            <p class="small mute">Copies equipment into this draft only. Your fitness profile, saved programs, and current workout stay unchanged. Rebuild any old preview after changing gear.</p>
+            <label class="f">Gym preset for this draft<select id="rwBuildGymChoice" disabled><option value="">Choose a saved gym</option></select></label>
+            <button type="button" id="rwBuildGymUse" class="btn sm" disabled>Use this gym’s equipment</button>
+            <p class="small mute" id="rwBuildGymStatus" role="status"></p>
+          </details></fieldset>
         <fieldset class="fs"><legend>Movement exclusions</legend><div class="checks">${Object.entries(baseFilters).map(([k,v]) => `<label><input type="checkbox" data-rw-limit value="${k}" ${cfg.limits.includes(k) ? "checked" : ""}> ${v}</label>`).join("")}
           <label><input type="checkbox" id="rwNoBodyweight" ${cfg.noBodyweight ? "checked" : ""}> Exclude bodyweight strength exercises</label></div>
           <label class="f">Avoid these exercise names (comma separated)<input id="rwBuildAvoid" type="text" maxlength="220" value="${esc(cfg.avoid)}"></label>
@@ -554,14 +560,69 @@ window.RWPremium = (() => {
       if (isDayCount) form.weekdays = plansByDay[Number(form.days)];
       return form;
     }
+    function mountBuilderGymPresets(){
+      const details=$("#rwBuildGymDetails"), picker=$("#rwBuildGymChoice"), use=$("#rwBuildGymUse"), status=$("#rwBuildGymStatus");
+      if(!details||!picker||!use||!status||!window.RWNamedGyms)return;
+      let rows=[],busy=false;
+      const active=()=>details.isConnected&&route()==="build";
+      const chosen=()=>rows.find(row=>row.id===picker.value);
+      const buttons=()=>{picker.disabled=busy||!rows.length;use.disabled=busy||!chosen();};
+      const read=async()=>RWNamedGyms.normalize(await RWDB.get("kv","gymProfiles"),availableGear);
+      function showRows(next,selected=""){
+        rows=next;
+        picker.innerHTML='<option value="">Choose a saved gym</option>'+
+          rows.map(row=>`<option value="${esc(row.id)}">${esc(row.label)}</option>`).join("");
+        picker.value=selected;
+        buttons();
+      }
+      details.addEventListener("toggle",async()=>{
+        if(!details.open||busy||!active())return;
+        busy=true;buttons();status.textContent="Reading saved gym presets…";
+        try{
+          const next=await read();
+          if(!active())return;
+          showRows(next);
+          status.textContent=next.length?"Choose a gym, then apply its gear to this draft.":"No gym presets on this device. Save one from Adjust today in Train.";
+        }catch{
+          if(active())status.textContent="Your saved gym presets could not be read. Use the equipment checkboxes instead.";
+        }finally{busy=false;if(active())buttons();}
+      });
+      picker.onchange=buttons;
+      use.onclick=async()=>{
+        const preset=chosen();
+        if(!preset||busy||!active())return;
+        busy=true;buttons();
+        try{
+          const current=await read();
+          if(!active()||!details.open||picker.value!==preset.id)return;
+          const fresh=current.find(row=>row.id===preset.id);
+          if(JSON.stringify(fresh)!==JSON.stringify(preset)){
+            showRows(current);
+            status.textContent="That gym preset changed. Review it and choose it again. Your draft is unchanged.";
+            return;
+          }
+          const gear=new Set(fresh.equipment);
+          for(const box of $$("[data-rw-gear]"))box.checked=gear.has(box.value);
+          builder=readBuilder();
+          if(planDraft){
+            planDraft=null;draftPhaseValues={};
+            $("[data-premium=applyPlan]")?.closest(".card")?.remove();
+          }
+          status.textContent=`Gear from ${fresh.label} copied to this draft only. Check what's available before building.`;
+        }catch{
+          if(active())status.textContent="The gym preset could not be checked. Your draft is unchanged.";
+        }finally{busy=false;if(active())buttons();}
+      };
+    }
     VIEWS.build.after = () => {
+      mountBuilderGymPresets();
       $("#rwBuildDays").onchange = () => { builder = readBuilder(true); manualDays = null; planDraft = null; render(); };
       for (const input of $$("[data-manual-name], [data-manual-key]")) input.addEventListener("input", () => {
         if (input.dataset.manualName != null) manualDays[+input.dataset.manualName].name = input.value;
         else manualDays[+input.dataset.manualDay].items[+input.dataset.manualItem][input.dataset.manualKey] = input.value;
       });
       for (const input of $$("#view input, #view select")) input.addEventListener("input", () => {
-        if(input.id==="rwPlanName")return;
+        if(input.id==="rwPlanName"||input.id==="rwBuildGymChoice")return;
         if(input.dataset.rwPhaseContext==="builder"){draftPhaseValues[input.dataset.rwPhaseTarget]=input.value;return;}
         draftPhaseValues={};
         builder = readBuilder(input.id === "rwBuildDays");
