@@ -298,6 +298,26 @@ async def main():
         await phase_page.get_by_role("button",name="Send",exact=True).click()
         await expect(phase_page.locator("#chat .a").last).to_contain_text("Your saved warm-up note says: Private fixture warm-up movements")
         assert not cloud_requests
+        before_edit=await phase_page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','active'))")
+        await phase_page.locator("#coachIn").fill("Edit my workout")
+        await phase_page.get_by_role("button",name="Send",exact=True).click()
+        edit_picker=phase_page.get_by_role("dialog",name="Choose a workout to edit")
+        await expect(edit_picker.get_by_role("link",name="Edit the workout in progress",exact=False)).to_be_visible()
+        await expect(edit_picker.get_by_role("link",name="Open a completed workout",exact=False)).to_have_attribute("href","#history")
+        await expect(edit_picker.get_by_role("link",name="Edit a planned workout",exact=False)).to_have_attribute("href","#plan")
+        await edit_picker.get_by_role("button",name="Cancel",exact=True).click()
+        await phase_page.goto(BASE+"/#train")
+        await phase_page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await phase_page.evaluate("""()=>{
+          const msg=window.bridgeMessages.findLast(m=>m.type==="guidedListen");
+          dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:msg.id,text:"Hey Coach, edit my past workout"}}));
+        }""")
+        await expect(edit_picker.get_by_role("link").first).to_contain_text("Open a completed workout")
+        await edit_picker.get_by_role("link").first.click()
+        await expect(phase_page.get_by_role("heading",name="History",exact=True)).to_be_visible()
+        assert before_edit==await phase_page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','active'))")
+        assert not cloud_requests
+        await phase_page.goto(BASE+"/#coach")
         await phase_page.locator("#coachIn").fill("Which workouts have I been doing lately?")
         await phase_page.get_by_role("button",name="Send",exact=True).click()
         await expect(phase_page.get_by_text("Mock general answer.",exact=True)).to_be_visible()

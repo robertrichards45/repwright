@@ -1,13 +1,13 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
     const available = () => enabled() && (!session.conversation || !!session.localTurn);
     const canListen = () => !!window.RW_NATIVE?.guidedCoach;
     const micMuted = () => !!state().S.settings.coachMicMuted;
-    const heartRateOn = () => enabled() && session.askHeartRate && canListen() && !micMuted();
+    const heartRateOn = () => enabled() && session.askHeartRate && !session.quiet;
     const audioReady = () => {
       const {S,SERVER} = state();
       return SERVER.online && SERVER.ai && SERVER.provider === "openai" && !(SERVER.disabled || []).includes("cloud-voice") && S.settings.aiConsent === true &&
@@ -361,7 +361,7 @@ window.RWGuidedSession = (() => {
       const target = prompted = {...options, workout:state().ACTIVE, controller:new AbortController()};
       const signal = target.controller.signal;
       status(target.question);
-      if (options.textOnly || !canListen() || scope.listening || micMuted()) return true;
+      if (options.textOnly || !scope.spoken || !canListen() || scope.listening || micMuted()) return true;
       silence();
       const spoken = await speakPrompt(target.question, scope, signal, () => currentPrompt(target));
       if (currentPrompt(target) && !signal.aborted) {
@@ -475,6 +475,8 @@ window.RWGuidedSession = (() => {
         const input = document.querySelector(`input[data-in="hr"][data-ei="${ei}"][data-si="${si}"]`);
         if (input && target.set.hr === value) input.value = value;
       }
+      render();
+      return true;
     }
     function describe(n) {
       if (!n) return "All planned sets are logged.";
@@ -565,7 +567,7 @@ window.RWGuidedSession = (() => {
       const {ACTIVE,S} = state();
       if (!ACTIVE || ACTIVE.guidanceOff || enabled() || !autoStartEnabled()) return;
       beginGuidance(ACTIVE, {spoken:!!S.settings.guideSpoken, cardio:S.settings.guideCardio !== false,
-        askEffort:S.settings.guideEffort === true, askHeartRate:canListen() && !!S.settings.guideHeartRate,
+        askEffort:S.settings.guideEffort === true, askHeartRate:!!S.settings.guideHeartRate,
         followUp:canListen() && !!S.settings.guideConfirmationMic});
     }
     function open() {
@@ -580,8 +582,8 @@ window.RWGuidedSession = (() => {
         <p class="small mute">When enabled, feedback prompts carry into future workouts.</p>
         ${canListen() ? `<label class="switch"><input type="checkbox" id="guideConfirmationMic" ${S.settings.guideConfirmationMic ? "checked" : ""}> Listen briefly after Coach asks for confirmation</label>
           <p class="small mute">Opens an on-device listening window after a spoken confirmation prompt. Only confirm or cancel is accepted in that window.</p>` : ""}
-        <label class="switch"><input type="checkbox" id="guideHeartRate" ${S.settings.guideHeartRate && canListen() ? "checked" : ""} ${canListen() ? "" : "disabled"}> Ask for my heart rate during cardio</label>
-        <p class="small mute">${canListen() ? "After a hard interval or a completed cardio set, the coach asks for your BPM and briefly listens for your answer. Say skip if you don’t have a reading." : "Voice heart-rate entry is available in the iPhone app with on-device dictation."}</p>
+        <label class="switch"><input type="checkbox" id="guideHeartRate" ${S.settings.guideHeartRate ? "checked" : ""}> Ask for my heart rate during cardio</label>
+        <p class="small mute">${canListen() ? "After a hard interval or a completed cardio set, enter BPM or use the brief on-device listening window when voice is enabled." : "Enter BPM when Coach prompts you. Voice entry needs the iPhone app with on-device dictation."}</p>
         <p class="small mute">${audioReady() ? "Music can keep playing during spoken cues in the updated iPhone app." : "Text cues work offline. Warm-up and cool-down cues can use an installed device voice if enabled."}</p>
         <div class="row"><button class="btn pri" id="guideStart">Start guided workout</button><button class="btn" data-act="close">Cancel</button></div>`);
       const startButton = settings.querySelector("#guideStart");
@@ -590,7 +592,7 @@ window.RWGuidedSession = (() => {
         if (!A) { closeSheet(); return; }
         const options = {spoken:settings.querySelector("#guideSpoken").checked, cardio:settings.querySelector("#guideCardio").checked,
           askEffort:settings.querySelector("#guideEffort")?.checked ?? false,
-          askHeartRate:canListen() && settings.querySelector("#guideHeartRate").checked,
+          askHeartRate:settings.querySelector("#guideHeartRate").checked,
           followUp:canListen() && !!settings.querySelector("#guideConfirmationMic")?.checked};
         startButton.disabled = true;
         if (Object.hasOwn(A,"guidanceOff") && !await enableGuidanceForWorkout(A)) {
@@ -599,10 +601,8 @@ window.RWGuidedSession = (() => {
           return;
         }
         if (settings.isConnected === false || state().ACTIVE !== A) return;
-        if (canListen()) {
-          S.settings.guideHeartRate = options.askHeartRate;
-          S.settings.guideConfirmationMic = options.followUp;
-        }
+        S.settings.guideHeartRate = options.askHeartRate;
+        if (canListen()) S.settings.guideConfirmationMic = options.followUp;
         S.settings.guideEffort = options.askEffort;
         S.settings.guideSpoken = options.spoken;
         S.settings.guideCardio = options.cardio;
@@ -666,8 +666,36 @@ window.RWGuidedSession = (() => {
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
       }, 18000);
     }
-    function listenForHeartRate() {
-      if (currentPrompt() && prompted.type === "heartRate") listen();
+    async function listenForHeartRate(exercise,set,valid) {
+      if ((!currentPrompt() || prompted.type !== "heartRate" || (set && prompted.set !== set)) &&
+          heartRateOn() && exercise && set && !set.hr && valid()){
+        await askPrompt({type:"heartRate",exercise,set,valid:()=>!set.hr&&valid(),question:heartQuestion,textOnly:true});
+      }
+      const target=prompted;
+      if (!currentPrompt(target) || target.type !== "heartRate" || (set && target.set !== set)) return;
+      const canDictate=canListen()&&!micMuted();
+      const dialog=sheet(`<h3>Log heart rate</h3><form class="stack">
+        <label class="f">Average heart rate (bpm)<input name="bpm" inputmode="numeric" maxlength="3" autocomplete="off"></label>
+        <p class="small" role="status"></p><div class="row"><button class="btn pri">Save heart rate</button>
+        ${canDictate?'<button class="btn" id="voiceHeartRate" type="button">Answer by voice</button>':""}
+        <button class="btn" type="button" data-act="close">Cancel</button></div></form>`);
+      const form=dialog.querySelector("form"), voice=form.querySelector("#voiceHeartRate");
+      if(voice)voice.onclick=()=>{
+        if(!currentPrompt(target))return;
+        closeSheet();listen();
+      };
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const value=String(new FormData(form).get("bpm")||"").trim();
+        const notice=form.querySelector('[role="status"]'), button=form.querySelector("button");
+        if(button.disabled)return;
+        if (!currentPrompt(target)) {notice.textContent="This check-in ended. Edit the round in your workout log.";return;}
+        if (!/^\d{1,3}$/.test(value) || !RWGuided.parseHeartRate(value)) {notice.textContent="Enter your recorded heart rate in BPM.";return;}
+        button.disabled=true;
+        try { if(await logHeartRate(value,target) && dialog.isConnected)closeSheet();
+          else if(dialog.isConnected)notice.textContent="Heart rate wasn’t saved. Check the current round and retry."; }
+        finally {button.disabled=false;}
+      };
     }
     const targetKey = n => n?.e.sets[n.si]?.id;
     window.addEventListener("rw-guided-result", event => {
@@ -816,6 +844,13 @@ window.RWGuidedSession = (() => {
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
       // A bare "yes"/"no" answers a pending change; otherwise it is a reply to the coach's own question.
       if (command.casual && !session.pending) command = {type:"question", text:text.trim()};
+      if(command.type==="workout_editor"){
+        if(session.localTurn || !openWorkoutEditor){
+          return status("For today, open Train. For an earlier workout, open History. For a future workout, open Plan. Nothing changed.");
+        }
+        status("Choose which workout you want to edit. Nothing changed.");
+        return openWorkoutEditor(command.scope);
+      }
       if(command.type==="workout_scope_review")return reply(RWGuided.workoutScopeNotice(command.scope));
       // "I don't have that machine" goes straight to the existing ranked substitution (RW-P49.01/02).
       if (command.type === "equipment_missing") command.type = "suggest_exercise_substitution";

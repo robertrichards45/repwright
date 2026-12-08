@@ -203,6 +203,42 @@ async def main():
         assert settled["exercises"][0]["sets"][0]["interval"]=={"work":30,"recovery":60}
         assert not settled["exercises"][0]["sets"][1].get("done")
         assert await page.evaluate("()=>window.cardioTones")==tones
+        # A browser/PWA without the native dictation bridge still offers the
+        # opted-in average-BPM prompt and saves it to exactly the current round.
+        await page.evaluate("""async()=>{
+          const state=await RWDB.get('kv','state');
+          Object.assign(state.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,guideEffort:false,guideSpoken:false});
+          await RWDB.put('kv','state',state);
+          await RWDB.put('kv','active',{id:'browser-bpm',name:'Browser intervals',start:Date.now(),swaps:[],
+            exercises:[{uid:'bpm-bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+              target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'bpm-1',t:'n'},{id:'bpm-2',t:'n'}]}]});
+        }""")
+        await page.reload()
+        assert not await page.evaluate("()=>!!window.RW_NATIVE?.guidedCoach")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.locator('[data-act=startIntervals]').first.click()
+        await page.clock.fast_forward(30500)
+        await expect(page.locator("#intervalHeartStatus")).to_contain_text("average heart rate")
+        await page.get_by_role("button",name="Heart rate",exact=True).click()
+        await page.get_by_label("Average heart rate (bpm)",exact=True).fill("146")
+        await page.get_by_role("button",name="Save heart rate",exact=True).click()
+        await expect(page.locator("#intervalHeartStatus")).to_contain_text("Saved 146 bpm")
+        await expect(page.get_by_role("button",name="Heart rate",exact=True)).to_have_count(0)
+        await page.clock.fast_forward(90000)
+        await expect(page.get_by_text("Recover · Round 2 of 2",exact=True)).to_be_visible()
+        await expect(page.get_by_role("button",name="Heart rate",exact=True)).to_be_visible()
+        await page.get_by_role("button",name="Heart rate",exact=True).click()
+        await page.get_by_label("Average heart rate (bpm)",exact=True).fill("154")
+        await page.get_by_role("button",name="Save heart rate",exact=True).click()
+        await expect(page.locator("#intervalHeartStatus")).to_contain_text("Saved 154 bpm")
+        await page.clock.fast_forward(61000)
+        await expect(page.locator("#intervalTimer")).to_have_count(0)
+        bpm=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
+        assert [z["hr"] for z in bpm]==["146","154"] and all(z["done"] for z in bpm)
+        assert not any("heart rate" in cue.lower() for cue in await page.evaluate("()=>window.__said"))
         assert not errors, errors
         await browser.close()
     print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart only comparable machine distances")

@@ -1984,11 +1984,13 @@ function intervalHtml(timer) {
   const saving = pendingSteadySave?.timer === timer || pendingIntervalSave?.timer === timer;
   const steadyRetry = steadySaveIssue?.timer === timer;
   const retry = steadyRetry || intervalSaveIssue?.timer === timer;
+  const heartSet=timer.phase==="recovery"&&exercise?.sets.find(set=>set.id===timer.sets[timer.index]);
+  const showHeart=!!heartSet&&guide.heartRateOn?.();
   return `<div class="timer" id="intervalTimer" role="timer"><div class="t-wrap">
     <span class="small">${timer.steady ? "Cardio" : `${timer.phase === "work" ? (/\bbrisk\b/i.test(exercise?.target?.reps) ? "Brisk effort" : "Go hard") : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}`}</span>
     <span class="t" id="intervalLeft">${runClock(steadyRetry ? steadySaveIssue.seconds : retry ? 0 : left)}</span><span class="small">${esc(exercise?.name || "Cardio")}${retry ? (steadyRetry ? " · elapsed time held for retry" : " · timer paused; round progress held for retry") : ""}</span>
-    ${timer.phase === "recovery" && guide.heartRateOn?.() ? '<span class="small" id="intervalHeartStatus" role="status"></span>' : ""}</div>
-    ${timer.phase === "recovery" && guide.heartRateOn?.() ? '<button data-act="guideHeartListen">Heart rate</button>' : ""}
+    ${showHeart ? `<span class="small" id="intervalHeartStatus" role="status">${heartSet.hr?`Saved ${esc(heartSet.hr)} bpm.`:"Enter your average heart rate for this round."}</span>` : ""}</div>
+    ${showHeart&&!heartSet.hr&&!saving&&!retry ? '<button data-act="guideHeartListen">Heart rate</button>' : ""}
     <button data-act="stopIntervals" ${saving ? "disabled" : ""}>${saving ? "Saving cardio…" : retry ? "Retry saving cardio" : timer.steady ? "Finish cardio" : "Stop"}</button></div>`;
 }
 function startIntervals(exercise) {
@@ -2990,14 +2992,6 @@ function workoutNotesEditor(workout) {
 }
 const reviewsInFlight = new Set();
 const automaticWorkoutReviewsEnabled=()=>S.settings.automaticWorkoutReviews!==false;
-async function saveReviewableWorkoutEdit(session) {
-  const provider = SERVER.provider || S.settings.aiConsentProvider;
-  if (automaticWorkoutReviewsEnabled()&&hasAiConsent(provider)) session.coachReview = {status:"pending",provider};
-  else delete session.coachReview;
-  try { await RWDB.put("sessions",session.id,session); }
-  catch (error) { warnSave(error); return; }
-  if (session.coachReview?.status === "pending") void reviewWorkout(session,true,true);
-}
 function workoutReviewEvidence(exercise) {
   const sets = exercise.sets.filter(set => set.done && ["n","a"].includes(set.t || "n") && set.side !== "R");
   const planned = Number(exercise.target?.sets);
@@ -3220,10 +3214,12 @@ async function performWorkoutReview(session, automatic, onRevised) {
     }
     const removed = !current || !SESS.includes(current);
     refreshWorkoutReview(current || session,removed);
-    if (onRevised && !removed && JSON.stringify(current) !== expected &&
-      current.coachReview?.status === "pending" && current.coachReview.provider === provider && !current.coachReview.retryOnline) {
-      onRevised(current);
-    }
+    const reviewNow=current?.coachReview;
+    const pendingReview=reviewNow?.status==="pending"&&reviewNow.provider===provider&&!reviewNow.retryOnline;
+    // An already requested manual review may follow one corrected version.
+    // Merely changing a distance label must not schedule a new AI request.
+    const manualCorrection=!automatic&&reviewNow?.status==="stale"&&(!reviewNow.provider||reviewNow.provider===provider);
+    if(onRevised&&!removed&&JSON.stringify(current)!==expected&&(pendingReview||manualCorrection))onRevised(current);
   }
 }
 function resumeWorkoutReviews() {
@@ -6209,6 +6205,18 @@ async function askCloudCoach(q) {
     if (restoreDraft && route()==="coach" && $("#coachIn")) $("#coachIn").value = q;
   }
 }
+function openWorkoutEditor(preferred="choose"){
+  const options=[
+    ["current","Train",ACTIVE?"Edit the workout in progress":"Open Train","Adjust only the workout you are doing now, without changing your plan."],
+    ["history","History","Open a completed workout","Review the saved workout and correct supported details such as set feedback or cardio distance labels."],
+    ["plan","Plan","Edit a planned workout","Pick a week and workout in Plan. You can choose a one-week edit or edit the whole phase."]
+  ];
+  if(preferred!=="choose")options.sort((a,b)=>Number(b[0]===preferred)-Number(a[0]===preferred));
+  return sheet(`<h3>Choose a workout to edit</h3><p>No workout or plan has changed.</p>
+    <div class="list">${options.map(([scope,section,label,detail])=>
+      `<a class="li" href="#${section.toLowerCase()}" data-act="close"><span class="grow"><b>${label}</b><span class="small mute">${detail}</span></span>›</a>`).join("")}</div>
+    <button type="button" class="btn" data-act="close">Cancel</button>`);
+}
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
@@ -6242,6 +6250,7 @@ async function ask(q) {
     const draft=RWGuided.parseNewPlanIntent?.(q);
     if(draft){reviewCoachBuilder(draft);return;}
     const command=RWGuided.parse(q);
+    if(command.type==="workout_editor"){openWorkoutEditor(command.scope);return;}
     if(coachTextRest.has(command.type) && /\brest\b/i.test(q)){reviewCoachRest(command,q);return;}
     if(ACTIVE && (command.type==="get_current_workout" || command.type==="get_exercise_history")){
       coachBusy=true;
@@ -7401,7 +7410,13 @@ document.addEventListener("click", async e => {
     case "guideStart": guide.open(); break;
     case "guideListen": guide.listen(); break;
     case "guideMicToggle": guide.setMicMuted(!S.settings.coachMicMuted); break;
-    case "guideHeartListen": guide.listenForHeartRate(); break;
+    case "guideHeartListen": {
+      const timer=A?.interval, exercise=A?.exercises.find(row=>row.uid===timer?.exercise);
+      const set=timer?.phase==="recovery"&&exercise?.sets.find(row=>row.id===timer.sets[timer.index]);
+      if(set)await guide.listenForHeartRate(exercise,set,()=>ACTIVE===A&&A.interval===timer&&
+        timer.phase==="recovery"&&timer.sets[timer.index]===set.id&&Date.now()<timer.end);
+      break;
+    }
     case "guideType": guide.type(); break;
     case "guideHard": await guide.submit("too hard"); break;
     case "guideRight": await guide.submit("about right"); break;
@@ -7475,19 +7490,57 @@ document.addEventListener("submit", async event => {
 document.addEventListener("change", async e => {
   const t = e.target;
   if (t.dataset.distanceField) {
-    const session = t.dataset.session ? SESS.find(s => s.id === t.dataset.session) : ACTIVE;
-    const exercise = session?.exercises[Number(t.dataset.distanceExercise)];
-    if (!exercise || !["distanceMode","distanceUnit"].includes(t.dataset.distanceField)) return;
-    exercise[t.dataset.distanceField] = t.value;
-    if (session === ACTIVE) await saveActive();
-    else await saveReviewableWorkoutEdit(session);
-    const wasOpen = t.closest("details")?.open;
-    render();
-    if (wasOpen) {
-      const updated = $$("[data-distance-field]").find(node => node.dataset.session === t.dataset.session &&
-        node.dataset.distanceExercise === t.dataset.distanceExercise && node.dataset.distanceField === t.dataset.distanceField);
-      if (updated?.closest("details")) updated.closest("details").open = true;
-      updated?.focus();
+    const id=t.dataset.session, index=Number(t.dataset.distanceExercise), field=t.dataset.distanceField;
+    const historical=!!id, workout=historical?SESS.find(row=>row.id===id):ACTIVE;
+    const exercise=workout?.exercises[index], value=t.value;
+    const options=field==="distanceMode"?["cumulative","round","unknown"]:
+      field==="distanceUnit"?["","mi","km","m","yd"]:[];
+    if(exercise?.kind!=="cardio"||!options.includes(value))return;
+    const previous=field==="distanceMode"?cardioDistanceMode(exercise):exercise.distanceUnit||"";
+    if(value===previous)return;
+    if(!historical&&(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout||pendingIntervalSave||pendingSteadySave)){
+      t.value=previous;return toast("Finish the current save before changing distance settings.");
+    }
+    const details=t.closest("details"), wasOpen=details?.open;
+    const controls=$$("[data-distance-field]").filter(node=>node.dataset.session===id&&node.dataset.distanceExercise===String(index));
+    controls.forEach(node=>{node.disabled=true;});
+    if(!historical)guidedWrite=true;
+    try{
+      if(!historical)await waitForLocalActiveWrites();
+      if(historical?!SESS.includes(workout):ACTIVE!==workout){
+        t.value=previous;return toast("The workout changed. Reopen it before changing distance settings.");
+      }
+      const expected=JSON.stringify(workout), next=JSON.parse(expected);
+      next.exercises[index][field]=value;
+      // Distance labels change the evidence, not the recorded readings. Keep
+      // the previous review marked outdated and never start a provider call.
+      if(historical)next.coachReview={...next.coachReview,status:"stale"};
+      const saved=historical?await RWDB.compareAndPutCardioSession(id,expected,next):await RWDB.compareAndPutActive(expected,next);
+      if(!saved){
+        t.value=previous;queueOtherWindowRefresh();
+        return toast("The workout changed. Reopen it before changing distance settings.");
+      }
+      if(historical&&SESS.includes(workout)&&JSON.stringify(workout)===expected)SESS[SESS.indexOf(workout)]=next;
+      else if(!historical&&ACTIVE===workout&&JSON.stringify(workout)===expected)exercise[field]=value;
+      else {
+        if(!historical&&ACTIVE===workout)activeSyncBase??=expected;
+        queueOtherWindowRefresh();
+      }
+      if(t.isConnected){
+        render();
+        if(wasOpen){
+          const updated=$$("[data-distance-field]").find(node=>node.dataset.session===id&&
+            node.dataset.distanceExercise===String(index)&&node.dataset.distanceField===field);
+          if(updated?.closest("details"))updated.closest("details").open=true;
+          updated?.focus();
+        }
+      }
+      toast(field==="distanceUnit"?"Distance unit saved.":"Distance reading type saved.");
+    }catch(error){
+      t.value=previous;warnSave(error);
+    }finally{
+      if(!historical)guidedWrite=false;
+      controls.forEach(node=>{node.disabled=false;});
     }
     return;
   }
@@ -7542,7 +7595,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
