@@ -107,6 +107,14 @@
     if (/^(?:that was |it was )?(?:way )?too (heavy|light)$/.test(text)) return {type:"effort", easy:text.endsWith("light")};
     if (/^(?:be quiet|quiet|stop talking|sh+)$/.test(text)) return {type:"pause_coach"};
     if (/^(?:mute|mute coach)$/.test(text)) return {type:"mute_coach_mic"};
+    const weightLimit=/^(?:set (?:this (?:exercise|machine)'s |today's |the )?(?:equipment |machine )?(?:load )?(?:limit|max(?:imum)?) to |this machine (?:maxes out at|only goes up to)|this (?:exercise|machine)'s (?:equipment |load )?(?:limit|max(?:imum)?) is)\s*(.+)$/.exec(text);
+    if(weightLimit){
+      const reading=/^(.+?)\s*(pounds?|lbs?|kg|kilograms?)$/.exec(weightLimit[1].replace(/ (?:today|for this workout)$/,""));
+      const amount=reading?readWorkoutNumber(reading[1].trim()):NaN;
+      return Number.isFinite(amount)&&amount>0&&amount<=2000
+        ? {type:"workout_load_limit",weight:amount,unit:/^k/.test(reading[2])?"kg":"lb"}
+        : {type:"invalid_workout_load_limit"};
+    }
     const more = /^(?:give me )?(\d+|[a-z]+) more (seconds?|minutes?)(?: (?:of )?rest)?$/.exec(text);
     if (more && readNumber(more[1]) > 0) {
       const seconds = readNumber(more[1]) * (more[2].startsWith("minute") ? 60 : 1);
@@ -312,6 +320,18 @@
 
   // RW-P54.04: `customStep` is the person's own smallest jump for this exercise (same unit as the set); it may be
   // up to 20% of the load, since a machine stack's jump is often larger than a barbell's.
+  function equipmentLoadLimit(exercise) {
+    const limit=exercise?.workoutLoadLimit;
+    return limit&&Number.isFinite(limit.weight)&&limit.weight>0&&limit.weight<=2000&&["lb","kg"].includes(limit.unit)
+      ? {weight:limit.weight,unit:limit.unit}:null;
+  }
+  function exceedsEquipmentLoadLimit(exercise,weight,unit) {
+    const limit=equipmentLoadLimit(exercise);
+    if(!limit||!["lb","kg"].includes(unit)||!Number.isFinite(Number(weight)))return false;
+    const toKg=(w,u)=>Number(w)*(u==="lb"?.45359237:1);
+    return toKg(weight,unit)>toKg(limit.weight,limit.unit)+.00001;
+  }
+
   function loadProposal(set, easy, camera, customStep) {
     const current = Number(set?.w);
     const reps = Number(set?.r);
@@ -374,7 +394,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {equipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

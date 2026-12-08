@@ -103,6 +103,51 @@ async def main():
         await expect(targets).not_to_contain_text("Two sessions this week")
         await expect(targets).to_contain_text("Eight sessions this month")
         assert await page.evaluate("async()=>JSON.stringify(await RWDB.all('sessions'))")==baseline
+        await page.evaluate("""async()=>{
+          const now=Date.now(), exerciseId="leg-press-standard-stance";
+          const exercise=makeExercise({exId:exerciseId,sets:2,reps:'6–8',rest:60,kind:'main'});
+          for(let days=1;days<=2;days++){
+            const id='leg-press-limit-'+days,start=now-days*86400000;
+            const old={...exercise,feedback:{effort:'easy'},sets:exercise.sets.map(z=>({...z,done:true,w:'250',u:'lb',r:'8',rpe:'7'}))};
+            await RWDB.put('sessions',id,{id,start,end:start+60000,name:'Fixture load evidence',source:'repwright',exercises:[old]});
+          }
+          const settings=(await RWDB.get('kv','state'))||window.__rw.state.S;
+          Object.assign(settings.settings,{guideAutoStart:false,guideSpoken:false,guideEffort:false});
+          await RWDB.put('kv','state',settings);
+          await RWDB.put('kv','active',{id:'leg-press-today',name:'Current fixture',start:now,exercises:[exercise],swaps:[]});
+        }""")
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        target=page.get_by_role("button",name="Review target",exact=True)
+        await expect(target).to_be_visible()
+        await page.get_by_role("button",name="Set equipment limit",exact=True).click()
+        await page.get_by_label("Maximum load (lb)",exact=True).fill("250")
+        await page.get_by_role("button",name="Save equipment limit",exact=True).click()
+        await expect(page.get_by_text("Equipment limit today: 250 lb.",exact=True)).to_be_visible()
+        await expect(target).to_have_count(0)
+        await page.reload()
+        await expect(page.get_by_text("Equipment limit today: 250 lb.",exact=True)).to_be_visible()
+        await page.locator('[data-in="w"][data-ei="0"][data-si="0"]').fill("260")
+        await expect(page.get_by_text("A working weight is above the equipment limit. Review it before your next set.",exact=True)).to_be_visible()
+        active=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert active["exercises"][0]["sets"][0]["w"]=="260"
+        assert not active["exercises"][0]["sets"][0]["done"]
+        await page.locator('[data-in="w"][data-ei="0"][data-si="0"]').fill("")
+        await page.get_by_role("button",name="Edit equipment limit",exact=True).click()
+        await page.get_by_label("Maximum load (lb)",exact=True).fill("")
+        await page.get_by_role("button",name="Save equipment limit",exact=True).click()
+        await expect(target).to_be_visible()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("This machine maxes out at two hundred fifty pounds")
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("equipment limit to 250 lb")
+        assert not (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0].get("workoutLoadLimit")
+        await page.get_by_role("button",name="Confirm",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Equipment limit saved")
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["workoutLoadLimit"]=={"weight":250,"unit":"lb"}
+        await expect(target).to_have_count(0)
         assert not errors, errors
         assert not writes, writes
         await b.close()

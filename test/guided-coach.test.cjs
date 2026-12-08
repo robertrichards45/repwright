@@ -515,3 +515,21 @@ test("explicit edit workout commands open a scope choice instead of mutating",()
   }
   assert.notEqual(RWGuided.parse("Edit my workout to add a set.").type,"workout_editor");
 });
+
+test("today's equipment ceiling compares actual load units and does not assume a missing limit",()=>{
+  const e={workoutLoadLimit:{weight:250,unit:"lb"}};
+  assert.equal(RWGuided.exceedsEquipmentLoadLimit(e,251,"lb"),true);
+  assert.equal(RWGuided.exceedsEquipmentLoadLimit(e,250,"lb"),false);
+  assert.equal(RWGuided.exceedsEquipmentLoadLimit(e,114,"kg"),true);
+  assert.equal(RWGuided.exceedsEquipmentLoadLimit(e,113,"kg"),false);
+  assert.equal(RWGuided.exceedsEquipmentLoadLimit({},260,"lb"),false);
+  assert.equal(RWGuided.equipmentLoadLimit({workoutLoadLimit:{weight:250,unit:"unknown"}}),null);
+});
+
+test("spoken equipment limit needs explicit units and stays scoped to the current movement",()=>{
+  assert.deepEqual(RWGuided.parse("This machine maxes out at two hundred fifty pounds"),
+    {type:"workout_load_limit",weight:250,unit:"lb"});
+  assert.deepEqual(RWGuided.parse("set the equipment limit to 100 kg for this workout"),{type:"workout_load_limit",weight:100,unit:"kg"});
+  assert.equal(RWGuided.parse("This machine only goes up to 250").type,"invalid_workout_load_limit");
+  assert.notEqual(RWGuided.parse("I did six at 250 pounds").type,"workout_load_limit");
+});
