@@ -71,7 +71,7 @@ async def main():
             };
         }""")
         await frame.click()
-        await page.wait_for_function("typeof window.deliverOldGymFrame === 'function'")
+        await page.wait_for_function("() => typeof window.deliverOldGymFrame === 'function'")
         await page.evaluate("""()=>new Promise(resolve=>{
             const video=document.querySelector('#gymClipVideo');
             video.addEventListener('seeked',resolve,{once:true});
