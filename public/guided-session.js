@@ -2,6 +2,23 @@ window.RWGuidedSession = (() => {
   function install(api) {
     const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
+    // Recognized but uncommitted set notes stay only in memory, never in Coach history.
+    const setFeedbackDrafts = new WeakMap();
+    function unsavedSetFeedback(exercise,set) {
+      if (!set) return "";
+      const saved=setFeedbackDrafts.get(set), active=state().ACTIVE;
+      if (!saved) return "";
+      if (active!==saved.workout || exercise!==saved.exercise || !active?.exercises.includes(exercise) ||
+          exercise.skipped || !exercise.sets.includes(set) || !set.done || set.at!==saved.loggedAt || set.feedback) {
+        setFeedbackDrafts.delete(set);
+        return "";
+      }
+      return saved.note;
+    }
+    function discardSetFeedback(exercise,set) {
+      if (unsavedSetFeedback(exercise,set)) setFeedbackDrafts.delete(set);
+      if (prompted?.set===set && set) delete prompted.retryText;
+    }
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
     const available = () => enabled() && (!session.conversation || !!session.localTurn);
@@ -103,6 +120,7 @@ window.RWGuidedSession = (() => {
       release.feedback = () => {
         const target = feedback();
         return target ? {key:target, question:target.question, kind:target.type, name:target.exercise?.name,
+          draft:target.type==="effort" ? unsavedSetFeedback(target.exercise,target.set) : "",
           matches:text => {
             if (target.type !== "effort") return false;
             const command=RWGuided.parse(text).type;
@@ -366,6 +384,12 @@ window.RWGuidedSession = (() => {
       const scope = session;
       const target = prompted = {...options, workout:state().ACTIVE, controller:new AbortController()};
       const signal = target.controller.signal;
+      const retryDraft=target.type==="effort" && unsavedSetFeedback(target.exercise,target.set);
+      if (retryDraft) {
+        target.retryText=retryDraft;
+        status("Your set feedback wasn’t saved. Open Type check-in or How the set felt to review it.");
+        return true;
+      }
       status(target.question);
       if (options.textOnly || !scope.spoken || !canListen() || scope.listening || micMuted()) return true;
       silence();
@@ -421,6 +445,7 @@ window.RWGuidedSession = (() => {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
       if (target.type === "heartRate") return logHeartRate(text,target);
       if (/^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim())) {
+        discardSetFeedback(target.exercise,target.set);
         status("Feedback skipped.");
         endPrompt(target);
         return;
@@ -446,10 +471,20 @@ window.RWGuidedSession = (() => {
       }
     }
     async function persistPromptAnswer(target,value) {
+      const set = target.type === "effort" ? target.set : null, loggedAt=set?.at;
       let result;
       try { result = await savePromptAnswer(target,value); }
       catch { result = {ok:false,reason:"storage"}; }
-      if (result.ok) return true;
+      if (result.ok) {
+        if(set) setFeedbackDrafts.delete(set);
+        return true;
+      }
+      // The exact set can remain valid even if its voice dialog or prompt went away.
+      // Stale/cross-tab writes must not create a new retry draft.
+      if (set && ["storage","busy"].includes(result.reason) && target.workout===state().ACTIVE &&
+          set.at===loggedAt && validPromptTarget(target)) {
+        setFeedbackDrafts.set(set,{workout:target.workout,exercise:target.exercise,loggedAt,note:value.slice(0,400)});
+      }
       if (prompted !== target) return false;
       if (result.reason === "changed") {
         clearPrompt();
@@ -1162,7 +1197,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, cardioStarted, autoStart, autoStartEnabled};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, cardioStarted, autoStart, autoStartEnabled};
   }
   return {install};
 })();

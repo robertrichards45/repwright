@@ -143,9 +143,9 @@ window.RWLiveCoach = (() => {
       if (feedbackCard) {
         feedbackCard.hidden = !target || !!call;
         feedbackHold.hidden = !target || !call;
-        if (target?.key !== shownFeedback?.key) feedbackText.value = "";
+        if (target?.key !== shownFeedback?.key) feedbackText.value = target?.draft || "";
         shownFeedback = target;
-        const question = target ? [target.name,target.question].filter(Boolean).join(" · ") : "";
+        const question = target ? [target.name,target.question,target.draft ? "Unsaved answer. Review it before saving." : ""].filter(Boolean).join(" · ") : "";
         if (feedbackQuestion.textContent !== question) feedbackQuestion.textContent = question;
         feedbackText.placeholder = target?.kind === "heartRate" ? "Heart rate (bpm)" : "How it felt";
         feedbackText.inputMode = target?.kind === "heartRate" ? "numeric" : "text";
@@ -153,7 +153,7 @@ window.RWLiveCoach = (() => {
         feedbackSpeak.hidden = !onDeviceCheckIn || locallyMuted;
         feedbackStop.hidden = !readingFeedback && !(speech?.automatic && speech.listening);
         feedbackStop.textContent = readingFeedback ? "Stop feedback prompt" : "Stop feedback mic";
-        if (onDeviceCheckIn && target?.handsFree && feedback.speak && target.key !== attemptedFeedback && !busy &&
+        if (onDeviceCheckIn && target?.handsFree && !target.draft && feedback.speak && target.key !== attemptedFeedback && !busy &&
             !playback && !readingFeedback && !locallyMuted && !pendingCommand?.()) {
           void Promise.resolve().then(() => promptForFeedback(target.key));
         }
@@ -167,7 +167,7 @@ window.RWLiveCoach = (() => {
     }
     async function promptForFeedback(key) {
       const target = feedback.get();
-      if (!onDeviceCheckIn || !dialog.isConnected || document.hidden || !target?.handsFree || target.key !== key ||
+      if (!onDeviceCheckIn || !dialog.isConnected || document.hidden || !target?.handsFree || target.draft || target.key !== key ||
           attemptedFeedback === key || call || speech || playback || readingFeedback || locallyMuted || pendingCommand?.()) return;
       attemptedFeedback = key;
       const current = readingFeedback = {key,controller:new AbortController()};

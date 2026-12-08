@@ -3227,19 +3227,27 @@ function feedbackEditor(session, exercise, set) {
   const originalSession = historical ? JSON.stringify(session) : null;
   const originalSetTime = set?.at;
   const voiceRetry = session === ACTIVE && set && guide.canRetrySetFeedback?.(exercise,set);
+  const unsaved = session === ACTIVE && !originalFeedback && set ? guide.unsavedSetFeedback?.(exercise,set) : "";
   const setLabel = set && setLabelSeq(exercise)[exercise.sets.indexOf(set)];
   const cardio = !set && exercise.kind === "cardio" && exercise.sets.length === 1 && !cardioInterval(exercise.target);
   const originalCardioSet = cardio ? exercise.sets[0] : null;
   const initialMinutes = cardio ? Number(originalCardioSet.min) : 0;
   const dialog = sheet(`<h3>${esc(exercise.name)} · ${set ? `Set ${esc(setLabel)} feedback` : "Exercise feedback"}</h3>
     <form class="stack" id="exerciseFeedbackForm">
+      ${unsaved ? '<p class="small" role="status">Coach heard this answer, but it wasn’t saved. Review it and save when ready.</p>' : ""}
       <label class="f">How did it feel?<select name="effort"><option value="">Choose below or leave a note</option>${Object.entries(EFFORTS).map(([key,label]) => `<option value="${key}" ${key === old.effort ? "selected" : ""}>${label}</option>`).join("")}</select></label>
       ${set ? "" : `<label class="f">Would you do this exercise again?<select name="enjoyment"><option value="">No preference</option>${Object.entries(ENJOYMENT).map(([key,label])=>`<option value="${key}" ${old.enjoyment === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>`}
       ${cardio ? `<label class="f">Minutes you completed<input name="minutes" type="number" min="0.01" max="300" step="any" inputmode="decimal" value="${esc(exercise.sets[0].min || "")}"></label>` : ""}
       <label class="switch"><input type="checkbox" name="stopped" ${old.stoppedEarly ? "checked" : ""}> I stopped early</label>
-      <label class="f">What happened?<textarea name="note" rows="3" maxlength="400" placeholder="I stopped four minutes early because it felt too hard.">${esc(old.note || "")}</textarea></label>
-      <div class="row"><button class="btn pri">Save feedback</button>${session === ACTIVE && !set && guide.enabled() ? `<button type="button" class="btn" data-act="voiceExerciseFeedback" data-ei="${session.exercises.indexOf(exercise)}">Tell the coach</button>` : ""}${voiceRetry ? `<button type="button" class="btn" data-act="voiceSetFeedback" data-id="${esc(session.id)}" data-set="${esc(set.id)}" data-at="${esc(set.at)}" data-ei="${session.exercises.indexOf(exercise)}" data-si="${exercise.sets.indexOf(set)}">Answer by voice</button>` : ""}<button type="button" class="btn" data-act="close">Cancel</button></div>
+      <label class="f">What happened?<textarea name="note" rows="3" maxlength="400" placeholder="I stopped four minutes early because it felt too hard.">${esc(old.note || unsaved || "")}</textarea></label>
+      <div class="row"><button class="btn pri">Save feedback</button>${session === ACTIVE && !set && guide.enabled() ? `<button type="button" class="btn" data-act="voiceExerciseFeedback" data-ei="${session.exercises.indexOf(exercise)}">Tell the coach</button>` : ""}${voiceRetry ? `<button type="button" class="btn" data-act="voiceSetFeedback" data-id="${esc(session.id)}" data-set="${esc(set.id)}" data-at="${esc(set.at)}" data-ei="${session.exercises.indexOf(exercise)}" data-si="${exercise.sets.indexOf(set)}">Answer by voice</button>` : ""}${unsaved ? '<button type="button" class="btn ghost" id="discardSetFeedbackDraft">Discard unsaved answer</button>' : ""}<button type="button" class="btn" data-act="close">Cancel</button></div>
     </form>`);
+  const discard=dialog.querySelector("#discardSetFeedbackDraft");
+  if(discard)discard.onclick=()=>{
+    guide.discardSetFeedback?.(exercise,set);
+    closeSheet();
+    toast("Unsaved answer discarded");
+  };
   dialog.querySelector("#exerciseFeedbackForm").onsubmit = async event => {
     event.preventDefault();
     if (session !== ACTIVE && !SESS.includes(session)) return;
@@ -3260,6 +3268,7 @@ function feedbackEditor(session, exercise, set) {
     if (!result.ok) return toast(result.reason === "invalid" ? "Choose how it felt, enter your time, or leave a note."
       : result.reason === "changed" ? (set ? "The set changed. Your feedback wasn’t saved." : "The workout changed. Your feedback wasn’t saved.")
       : "Couldn’t save your feedback. Try again.");
+    if (session===ACTIVE && set)guide.discardSetFeedback?.(exercise,set);
     if (!dialog.isConnected) return;
     closeSheet();
     if (historical && !set) go("session/" + session.id);
