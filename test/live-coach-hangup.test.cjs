@@ -9,7 +9,7 @@ const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 const source = readFileSync(require.resolve("../public/live-coach.js"), "utf8");
 
-function harness() {
+function harness({feedback = null, native = () => {}} = {}) {
   const nodes = new Map(), winListeners = new Map(), docListeners = new Map(), timers = new Map();
   let time = 0, nextTimer = 0, sheetClosed = 0, disposed = 0, audioReleased = 0;
   const schedule = (callback, delay) => { const id = ++nextTimer; timers.set(id, {callback, deadline:time + delay}); return id; };
@@ -47,7 +47,7 @@ function harness() {
     navigator:{mediaDevices:{getUserMedia:async () => stream}},
     fetch:async () => new Response(answer),
   });
-  window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "",
+  window.RWLiveCoach.open({feedback, native, onDeviceCheckIn:!!feedback, sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "",
     closeSheet:() => { sheetClosed++; dialog.isConnected = false; }, onDispose:() => { disposed++; },onAudioReleased:()=>{audioReleased++;} });
   const start = () => nodes.get("#liveCoachStart").onclick();
   const hungUp = () => track.stopped === true && peer.closed === true && channel.closed === true && timers.size === 0;
@@ -117,4 +117,47 @@ test("ending a call resets its own remote playback and notifies idle audio clean
   h.winListeners.get("pagehide")();
   assert.equal(audio.loads,1);
   assert.equal(h.audioReleased,1);
+});
+
+test("ending live voice leaves a waiting workout check-in accessible but does not restart audio", async () => {
+  let current, update, reads = 0;
+  const messages = [];
+  const h = harness({feedback:{
+    get:() => current, observe:listener => { update = listener; },
+    speak:async () => { reads++; return true; }
+  }, native:message => messages.push(message.type)});
+  await h.start();
+  current = {key:"set-1", name:"Row", question:"How did that set feel?", handsFree:true};
+  update();
+  assert.equal(h.nodes.get("#liveCoachFeedbackHold").hidden,false);
+  h.nodes.get("#liveCoachEnd").onclick();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.ok(h.hungUp());
+  assert.equal(h.nodes.get("#liveCoachFeedback").hidden,false);
+  assert.equal(reads,0,"ending the call must not start a spoken check-in");
+  assert.deepEqual(messages,[]);
+  h.nodes.get("#liveCoachFeedbackSpeak").onclick();
+  assert.deepEqual(messages,["guidedListen"],"the user can still explicitly answer by voice");
+  h.winListeners.get("hashchange")();
+  assert.deepEqual(messages,["guidedListen","guidedStop"]);
+});
+
+test("a later workout check-in can still read hands-free after a conversation ends", async () => {
+  let current, update;
+  const reads = [];
+  const h = harness({feedback:{
+    get:() => current, observe:listener => { update = listener; },
+    speak:async key => { reads.push(key); return false; }
+  }});
+  await h.start();
+  current = {key:"set-1", question:"How did it feel?", handsFree:true};
+  update();
+  h.nodes.get("#liveCoachEnd").onclick();
+  await Promise.resolve();
+  await Promise.resolve();
+  current = {key:"set-2", question:"How did it feel?", handsFree:true};
+  update();
+  await Promise.resolve();
+  assert.deepEqual(reads,["set-2"]);
 });

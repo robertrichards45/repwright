@@ -356,6 +356,10 @@ window.RWLiveCoach = (() => {
     // BR3-20: why the call ended goes to the incident journal; deliberate endings are classified as such there.
     function stop(message, reason = "user-end", evidence = {}) {
       const previous = call;
+      const checkIn = previous && feedback?.get();
+      // Let a hangup relinquish audio instead of handing it straight to a
+      // waiting check-in. Keep this check-in available for an explicit answer.
+      if (checkIn) attemptedFeedback = checkIn.key;
       const usedAudio=!!(call||speech?.listening||playback||readingFeedback);
       call = null;
       if (previous && onEnd) {
@@ -379,7 +383,6 @@ window.RWLiveCoach = (() => {
       if (limitNotice) { limitNotice.hidden = true; limitNotice.textContent = ""; }
       mute.hidden = end.hidden = true;
       controls();
-      const checkIn = previous && feedback?.get();
       status.textContent = checkIn ? message + " Your workout check-in still needs an answer below." : message;
     }
 
