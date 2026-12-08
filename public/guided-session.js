@@ -166,7 +166,8 @@ window.RWGuidedSession = (() => {
         const turn = scope.localTurn = {signal,text:""};
         try {
           await submit(text);
-          return {text:turn.text || "Check the workout screen for the result.", muted:micMuted(), privateRead:turn.privateRead};
+          return {text:turn.text || "Check the workout screen for the result.", muted:micMuted(), privateRead:turn.privateRead,
+            quiet:!!turn.privateRead&&capabilities?.installedVoicePrivateReadback!==true};
         } finally { scope.localTurn = null; }
       };
       return release;
@@ -367,7 +368,9 @@ window.RWGuidedSession = (() => {
       status(target.question);
       if (options.textOnly || !scope.spoken || !canListen() || scope.listening || micMuted()) return true;
       silence();
-      const spoken = await speakPrompt(target.question, scope, signal, () => currentPrompt(target));
+      const spoken = target.privateRead
+        ? await speakOnDevice(target.question,signal,scope.style,true)
+        : await speakPrompt(target.question, scope, signal, () => currentPrompt(target));
       if (currentPrompt(target) && !signal.aborted) {
         if (spoken) listen();
         else if (target.followUp) endPrompt(target);
@@ -486,6 +489,8 @@ window.RWGuidedSession = (() => {
       if (!n) return "All planned sets are logged.";
       const {e, si} = n, z = e.sets[si];
       if (e.kind === "cardio") return `Next up, ${e.name}.${e.target?.reps ? " Target: " + e.target.reps + "." : ""}`;
+      const cap=RWGuided.equipmentLoadLimit(e), overCap=cap&&RWGuided.exceedsEquipmentLoadLimit(e,z.w,z.u);
+      if(overCap)return `Next up, ${e.name}, set ${setNumber(e,si)}. The entered target exceeds today’s equipment limit of ${cap.weight} ${cap.unit}. Review it first.`;
       return `Next up, ${e.name}, set ${setNumber(e, si)}.${z.r || e.target?.reps ? " Aim for " + (z.r || e.target.reps) + " reps." : ""}${z.w !== "" ? " Load " + z.w + " " + (z.u === "kg" ? "kilograms" : "pounds") + "." : ""}`;
     }
     const phaseCue = next => window.RWWorkoutPhases?.nextGuidedCue(state().ACTIVE,next);
@@ -747,10 +752,10 @@ window.RWGuidedSession = (() => {
       render();
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
-        return askPrompt({type:"confirmation", question:text,
+        return askPrompt({type:"confirmation", question:text, privateRead:change.privateRead===true,
           valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry});
       }
-      return say(text,true);
+      return say(text,true,false,change.privateRead===true);
     }
     async function confirm() {
       const old = session.pending;
@@ -767,12 +772,13 @@ window.RWGuidedSession = (() => {
         render();
         const failure = result.reason === "storage" ? "I couldn’t save that. Try the command again."
           : "The workout or timer changed, or that action is unavailable.";
-        if (!result.ok) return say(result.message || failure,true);
+        if (!result.ok) return say(result.message || failure,true,false,old.privateRead===true);
         if (old.command.type === "workout_phase") {
           const advanced = old.command.phase === "warmup" && ["performed","skipped"].includes(old.command.mode) && !session.quiet;
           return say(advanced ? result.message + " " + describeStep(currentSet()) : result.message,true);
         }
         if (old.command.type === "workout_equipment") return say(result.message,true);
+        if (old.command.type === "workout_load_limit") return say(result.message,true,false,true);
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
         if (old.command.type === "defer_exercise") return say(`Moved ${result.exercise} to the end.${result.next ? ` Next up: ${result.next}.` : ""}`,true);
         if (old.command.type === "undo_last_set") return say(`Unmarked your last set of ${result.exercise}.`,true);
@@ -804,6 +810,8 @@ window.RWGuidedSession = (() => {
         if (!target || (old.target != null && old.target !== workoutTarget(ACTIVE)) || !target.sets.some(z => z.id === old.set && z.done)) {
           render(); return say("That completed set has changed. No load was saved.");
         }
+        if(RWGuided.exceedsEquipmentLoadLimit(target,old.weight,old.unit))
+          return say("That suggested weight is above today’s equipment limit. Nothing changed.");
         const scope = ACTIVE.programId || "__custom__";
         S.guidedLoads ||= {};
         S.guidedLoads[scope] ||= {};
@@ -879,7 +887,19 @@ window.RWGuidedSession = (() => {
         if (session===scope && available() && !document.hidden) return say(answer,true,false,true);
         return;
       }
-      if (currentPrompt() && (prompted.type !== "effort" || ["effort","question","skip","cancel"].includes(command.type))) return answerPrompt(text);
+      if(command.type==="invalid_workout_load_limit")return say("Give the equipment maximum in pounds or kilograms.",true,false,true);
+      if(command.type==="workout_load_limit"){
+        const exercise=n?.e;
+        if(!exercise||exercise.kind!=="strength"||exercise.assisted||exercise.timed||ACTIVE.interval||ACTIVE.outdoorRun)
+          return say("Open the lifting exercise you mean in Train first.",true,false,true);
+        const target=workoutTarget?.(ACTIVE);
+        if(!target)return;
+        const basis=exercise.loadBasis==="each"?" per hand":exercise.loadBasis==="total"?" total":"";
+        return propose({kind:"action",privateRead:true,command:{...command,exercise:exercise.uid,target}},
+          `Set ${exercise.name}’s equipment limit to ${command.weight} ${command.unit}${basis} for today only? Confirm or cancel.`);
+      }
+      const confirmingPrivate=command.type==="confirm"&&session.pending?.privateRead;
+      if (currentPrompt() && !confirmingPrivate && (prompted.type !== "effort" || ["effort","question","skip","cancel"].includes(command.type))) return answerPrompt(text);
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restEnd ? "You’re still resting. " + describeStep(n) : describeStep(n),true);
@@ -1052,18 +1072,26 @@ window.RWGuidedSession = (() => {
           return reply("Complete the filmed set in your workout log before checking in.");
         const camera = filmed ? session.camera.evidence : null;
         if (session.camera) { session.camera = null; render(); }
-        if (command.easy === null) return reply("Keep the current weight.");
         const last = filmed || ACTIVE.exercises.flatMap(e => e.kind === "strength" && !e.skipped
           ? e.sets.filter(z => z.done && z.t === "n" && z.at).map(z => ({e,z})) : [])
           .sort((a,b) => b.z.at - a.z.at)[0];
         if (last?.z.feedback?.effort === "pain" || last?.e.feedback?.effort === "pain") {
           return reply("You recorded pain for that exercise. Stop the movement if it hurts.");
         }
+        if(command.easy===null){
+          if(last&&RWGuided.exceedsEquipmentLoadLimit(last.e,last.z.w,last.z.u))
+            return reply("That weight is above today’s equipment limit. Review the target for this setup.");
+          return reply("Keep the current weight.");
+        }
         const targetReps = Number(String(last?.e.target?.reps || "").match(/^(\d+)/)?.[1]);
         const hitTarget = targetReps > 0 && Number(last?.z.r) >= targetReps;
         const result = last && (!command.easy || (hitTarget && supportsIncrease?.(last.e,last.z,ACTIVE))) &&
           RWGuided.loadProposal(last.z, command.easy, camera, api.stepFor?.(last.e.exId, last.z.u));
         if (!result) return reply("Keep the current weight for now. I don’t have enough clear evidence to suggest a change.");
+        if(RWGuided.exceedsEquipmentLoadLimit(last.e,result.weight,result.unit)){
+          const limit=RWGuided.equipmentLoadLimit(last.e);
+          return reply(`That change would exceed today’s equipment limit of ${limit.weight} ${limit.unit}. I won’t suggest a load above that limit.`);
+        }
         const units = result.unit === "kg" ? "kilograms" : "pounds";
         return propose({kind:"load", exercise:last.e.uid, set:last.z.id, target:workoutTarget?.(ACTIVE), ...result},
           `${last.e.name} felt ${command.easy ? "easy" : "hard"}. Consider going ${command.easy ? "up" : "down"} ${result.step} ${units}, to ${result.weight}. Confirm to save it for a future workout, or cancel.`);
