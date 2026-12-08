@@ -147,6 +147,31 @@ async def main():
         await expect(page.locator("#intervalLeft")).to_have_count(0)
         await page.clock.fast_forward(61000)
         assert await page.evaluate("()=>window.cardioTones")==[880]
+
+        # The finish chime can signal elapsed time, but must not imply the
+        # set was saved. Failed storage retains the exact duration for retry.
+        await steady()
+        await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.interval?.steady")
+        await page.evaluate("""()=>{
+          const write=RWDB.compareAndPutActive,put=RWDB.put;
+          window.__restoreCardioWrite=()=>{RWDB.compareAndPutActive=write; RWDB.put=put;};
+          const fail=()=>Promise.reject(Error('fixture disk unavailable'));
+          RWDB.compareAndPutActive=fail;
+          RWDB.put=(store,key,data)=>store==='kv'&&key==='active'?fail():put(store,key,data);
+        }""")
+        await page.clock.fast_forward(61000)
+        await expect(page.get_by_role("button",name="Retry saving cardio",exact=True)).to_be_visible()
+        await expect(page.locator("#intervalLeft")).to_have_text("1:00")
+        still=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert still["interval"]["steady"] and not still["exercises"][0]["sets"][0].get("done"),still
+        assert await page.evaluate("()=>window.cardioTones")==[880,880]
+        await page.clock.fast_forward(10000)
+        await page.evaluate("()=>__restoreCardioWrite()")
+        await page.get_by_role("button",name="Retry saving cardio",exact=True).click()
+        await expect(page.get_by_text("Cardio logged",exact=True)).to_be_visible()
+        await expect(page.locator("#intervalLeft")).to_have_count(0)
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"][0]["min"]=="1.00"
+        assert await page.evaluate("()=>window.cardioTones")==[880,880]
         assert not errors, errors
         await browser.close()
     print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart only comparable machine distances")
