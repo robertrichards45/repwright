@@ -210,3 +210,21 @@ test("nutrition targets: set, adjust, avoid foods; unsafe or impossible targets 
   assert.equal(C.parseNutrition("Should I eat more protein?", ex), null);
   assert.equal(JSON.stringify(prefs), JSON.stringify({calories:2500, protein:150, exclusions:[], avoid:""}), "input not mutated");
 });
+
+test("recognizes one cardio block without turning the request into a whole-workout edit",()=>{
+  assert.deepEqual(C.parseCardioSection("Make my second cardio section 15 minutes today"),
+    {scope:"current",machine:null,index:2,timing:{work:900,rest:0}});
+  assert.deepEqual(C.parseCardioSection("Change the treadmill to 20 minutes tomorrow"),
+    {scope:"tomorrow",machine:"treadmill",index:null,timing:{work:1200,rest:0}});
+  assert.deepEqual(C.parseCardioSection("Set my bike to 30 seconds hard and 60 seconds easy").timing,{work:30,rest:60});
+  assert.deepEqual(C.cardioSectionTiming("60 seconds recovery and 30 seconds hard"),{work:30,rest:60});
+  assert.equal(C.parseCardioSection("Can you change up the cardio for one section?").timing,null);
+  assert.equal(C.parseCardioSection("Set my treadmill to 15 to 20 minutes").timing,null);
+  assert.equal(C.parseCardioSection("Set my treadmill to 2 miles in 20 minutes").timing,null);
+  assert.deepEqual(C.parseCardioSection("I only have 20 minutes for the elliptical").timing,{work:1200,rest:0});
+  assert.deepEqual(C.cardioSectionTiming("twenty five minutes"),{work:1500,rest:0});
+  assert.equal(C.cardioSectionTiming("one hundred and five minutes"),null);
+  assert.equal(C.parseCardioSection("Make my whole workout cardio"),null);
+  assert.equal(C.parseCardioSection("Should I change my cardio to 20 minutes?"),null);
+  assert.equal(C.parseCardioSection("Change the treadmill workout I logged yesterday to 20 minutes"),null);
+});

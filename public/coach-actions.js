@@ -555,6 +555,52 @@
     const to = num(m[2] || m[3] || m[4] || m[5]), from = m[1] ? num(m[1]) : null;
     return Number.isInteger(to) && to >= 1 && to <= 7 ? {days:to, from} : null;
   }
+  const CARDIO_MACHINE = [
+    [/\b(?:treadmill)\b/, "treadmill"], [/\b(?:bike|cycling|bicycle)\b/, "bike"],
+    [/\b(?:elliptical)\b/, "elliptical"], [/\b(?:rower|rowing)\b/, "rowing"],
+    [/\b(?:stairs?|stairmaster|stair climber|stepmill)\b/, "stairs"],
+  ];
+  function cardioMachine(text) {
+    const t = normalize(text);
+    const hits = CARDIO_MACHINE.filter(([re]) => re.test(t));
+    return hits.length === 1 ? hits[0][1] : null;
+  }
+  const cardioTens={twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+  const cardioDuration=String.raw`(\d+(?:\.\d+)?|(?:${Object.keys(cardioTens).join("|")})[ -](?:one|two|three|four|five|six|seven|eight|nine)|${[...new Set([...Object.keys(NUM),...Object.keys(cardioTens)])].join("|")})\s*(min(?:ute)?s?|sec(?:ond)?s?)\b`;
+  function cardioSecondsFrom(amount,unit){
+    const parts=amount.split(/[ -]/), n=parts.length===2 ? (cardioTens[parts[0]]??NaN)+num(parts[1]) : cardioTens[amount]??num(amount);
+    return n*(unit.startsWith("min")?60:1);
+  }
+  function cardioSectionTiming(text) {
+    const t=normalize(text);
+    if(/\b\d+(?:\.\d+)?\s*(?:-|–|to)\s*\d+(?:\.\d+)?\s*(?:min|sec)|\b\d+(?:\.\d+)?\s*(?:mi|miles?|km|kilomet(?:er|re)s?|watts?|rpm|rounds?)\b|\b(?:hundred|thousand|longer by|shorter by)\b/.test(t))return null;
+    const values=[...t.matchAll(new RegExp(String.raw`\b`+cardioDuration,"g"))].map(m=>cardioSecondsFrom(m[1],m[2]));
+    if(values.length===2){
+      const phases=[...t.matchAll(new RegExp(String.raw`\b`+cardioDuration+String.raw`\s+(hard|work|fast|on|easy|rest|recovery|off)\b`,"g"))];
+      const recovery=phase=>/^(?:easy|rest|recovery|off)$/.test(phase?.[3]);
+      if(phases.length!==2||recovery(phases[0])===recovery(phases[1]))return null;
+      const [work,rest]=recovery(phases[0])?[values[1],values[0]]:values;
+      return [work,rest].every(n=>Number.isInteger(n)&&n>=5&&n<=600)?{work,rest}:{invalid:true};
+    }
+    if(values.length===1 && !/\b(?:intervals?|rest|recovery|rounds?)\b/.test(t))
+      return Number.isInteger(values[0])&&values[0]>=60&&values[0]<=10800 ? {work:values[0],rest:0} : {invalid:true};
+    return null;
+  }
+  function parseCardioSection(text) {
+    const t=normalize(text),machine=cardioMachine(t);
+    if (ADVICE.test(t) || !/\b(?:change|edit|adjust|make|set|shorten|lengthen|tweak|update|cut|increase|reduce|only (?:have|got))\b/.test(t)) return null;
+    if (!machine && !/\b(?:cardio|intervals?)\b/.test(t)) return null;
+    if (/\b(?:entire|whole) (?:workout|session|day)\b|\b(?:workout|day) (?:to|into) (?:all )?cardio\b/.test(t)) return null;
+    const scope=scopeOf(t);
+    if(scope==="history")return null;
+    const ordinal=/\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final) (?:cardio|interval|treadmill|bike|elliptical|rowing|rower|stair)/.exec(t)
+      || /\b(?:cardio|interval)(?: block| section)? (first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final)\b/.exec(t);
+    const indexed=/\bcardio (?:block|section) (\d+)(?!\d|[.,]|\s*(?:min|sec))/.exec(t);
+    const timingText=t.replace(/\b(?:on|for)?\s*(?:today|tomorrow|this workout|this session)\b/g,"");
+    const timing=cardioSectionTiming(timingText.replace(/^.*?\b(?:to|for|at)\s+(?=(?:\d|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b|fifteen\b|twenty\b|thirty\b|forty\b|fifty\b|sixty\b))/,""));
+    return {scope:scope||"current",machine,index:ordinal?ORD[ordinal[1]]:indexed?Number(indexed[1]):null,timing};
+  }
+
   function parseTime(text) {
     const t = normalize(text);
     if (!/\b(?:only (?:have|got)|i(?:'ve| have) (?:only )?got|have (?:only )?got|only)\b.*\b(?:min|minutes?|hour)|\b(?:shorter|too long|take too long|takes too long)\b/.test(t)) return null;
@@ -647,6 +693,6 @@
 
   const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,
     planEquipmentCap, planShorten, planDays, planPrescription, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
