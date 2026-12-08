@@ -920,7 +920,7 @@ VIEWS.today = () => {
   const firstName = (S.profile.firstName || "").trim();
   const weekSess = SESS.filter(s => s.start >= wkStart && !s.completionOnly);
   const weekSets = weekSess.reduce((a, s) => a + (s.setCount || 0), 0);
-  const weekVol = Math.round(weekSess.reduce((a, s) => a + (s.volumeLb || 0), 0) * (S.settings.units === "kg" ? KG : 1));
+  const weekVol = Math.round(weekSess.reduce((a, s) => a + sessionVolumeLb(s), 0) * (S.settings.units === "kg" ? KG : 1));
   const pct = planned ? Math.min(100, Math.round(done / planned * 1000) / 10) : 0;
   const cname = (S.settings.coachName || "").trim() || "Coach";
   const photo = c => c && FP_PHOTOS[c] && !fpLowData() ? ` style="--photo:${FP_PHOTOS[c]}"` : "";
@@ -931,7 +931,7 @@ VIEWS.today = () => {
     ${planned ? `<div class="fp-prog-row"><div class="fp-ring" style="--p:${pct}" role="img" aria-label="${done} of ${planned} workouts, ${pctTxt}%"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pct} 100${pct ? "" : ";opacity:0"}"/></svg><b>${pctTxt}%</b></div>
     <div class="fp-prog-txt"><b>Workout Goal</b><span>${done} of ${planned} workouts</span><div class="fp-bar"><i style="width:${pct}%"></i></div></div></div>`
       : `<p class="fp-sub">${done} workout${done === 1 ? "" : "s"} logged this week. Choose a program to track a weekly goal.</p>`}</section>
-  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${done}</b><span>Workouts</span></div><div class="fp-tile">${ic("sets",20)}<b>${weekSets}</b><span>Sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${weekVol.toLocaleString()}${weekVol ? `<small> ${esc(S.settings.units)}</small>` : ""}</b><span>Total Volume</span></div></div>`;
+  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${done}</b><span>Workouts</span></div><div class="fp-tile">${ic("sets",20)}<b>${weekSets}</b><span>Sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${weekVol.toLocaleString()}${weekVol ? `<small> ${esc(S.settings.units)}</small>` : ""}</b><span>Total Volume</span></div></div>${volumeBreakdown(weekSess)}`;
   const lbl = ACTIVE ? `In progress · ${fmtDur(Date.now() - ACTIVE.start)}` : ns ? (when === "Today" ? `Today's Workout · Week ${nx.wk}` : `${when} · Week ${nx.wk}`) : p ? "No session scheduled" : "No program yet";
   const cat = ACTIVE ? workoutCategory({items:ACTIVE.exercises.map(e => ({ex:e.id || e.name, kind:e.kind}))}) : ns ? workoutCategory(ns) : p ? "recovery" : null;
   const work = `<section class="hero fp-work" data-cat="${cat || "none"}"${photo(cat)} aria-label="Next session">
@@ -1294,7 +1294,9 @@ function defaultLoadBasis(x) {
 }
 function loadBasisFor(x) { return S.loadBasis?.[x.id] || defaultLoadBasis(x); }
 // Owner decision (Dec 6, 2026): a logged dumbbell weight is per hand, and volume counts both hands.
-const handsFor = e => (e.loadBasis || (e.loadBasis === undefined ? loadBasisFor(exOf(e.exId)) : null)) === "each" ? 2 : 1;
+// Explicit left/right rows already represent a single limb. Never multiply them again.
+const handsFor = (e, z) => z?.side === "L" || z?.side === "R" ? 1
+  : (e.loadBasis || (e.loadBasis === undefined ? defaultLoadBasis(exOf(e.exId)) : null)) === "each" ? 2 : 1;
 /* RW-P54.01 set types. AMRAP (t:"a") is a working set. Per-side exercises log L/R rows (a pair is one set; volume counts both sides).
    Timed sets log seconds (z.sec) and assisted sets log assistance in the weight field; neither adds weight volume or estimated 1RM. */
 const SET_TYPE_NAMES = {n:"working", w:"warmup", d:"drop", a:"amrap"};
@@ -1342,12 +1344,31 @@ function showTour(i) {
   box.querySelector("#tourSkip").onclick = () => closeSheet();
   const back = box.querySelector("#tourBack"); if (back) back.onclick = () => showTour(i - 1);
 }
+function weightedSetVolumeLb(e,z) {
+  if (!loadCounts(e,z) || z.done === false || !["lb","kg",undefined].includes(z.u)) return 0;
+  const w=Number(z.w), reps=Number(z.r);
+  if (!Number.isFinite(w) || w<=0 || !Number.isSafeInteger(reps) || reps<=0) return 0;
+  return toLb(w,z.u)*reps*handsFor(e,z);
+}
 function strengthVolumeLb(exercises) {
   let vol = 0;
-  for (const e of exercises) if (e.kind === "strength" && !e.skipped) for (const z of e.sets) {
-    if (loadCounts(e, z) && z.done !== false && ["lb","kg",undefined,""].includes(z.u)) vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0) * handsFor(e);
-  }
+  for (const e of exercises || []) for (const z of e.sets || []) vol += weightedSetVolumeLb(e,z);
   return Math.round(vol);
+}
+// Recalculate detailed history for display without rewriting the customer's
+// logged weights, reps, load convention, or stored summary-only imports.
+function sessionVolumeLb(session) {
+  if (session.completionOnly) return 0;
+  return session.exercises?.some(e=>e.sets?.length) ? strengthVolumeLb(session.exercises)
+    : Math.max(0,Number(session.volumeLb)||0);
+}
+function volumeBreakdown(sessions) {
+  const unit = S.settings.units, factor = unit === "kg" ? KG : 1;
+  const fmt = lb=>Math.round(lb*factor).toLocaleString();
+  const rows = sessions.flatMap(s => s.exercises?.some(e=>e.sets?.length)
+    ? s.exercises.map(e=>({name:e.name||exOf(e.exId).n,volume:strengthVolumeLb([e])})).filter(e=>e.volume>0)
+    : sessionVolumeLb(s)>0 ? [{name:s.name||"Workout",volume:sessionVolumeLb(s),summary:true}] : []);
+  return `<details class="fp-card stack" aria-label="Weekly strength volume breakdown"><summary>How total volume is calculated</summary><p class="small mute">Completed strength sets: logged weight × repetitions. Two dumbbells logged per hand count both; separately logged left/right rows count once each. Warm-ups, timed sets and assistance are excluded. This is cumulative training load, not a single lift.</p>${rows.length ? `<div class="list">${rows.map(e=>`<div class="li"><span class="grow">${esc(e.name)}${e.summary?" (saved summary)":""}</span><b>${fmt(e.volume)} ${esc(unit)}</b></div>`).join("")}</div>` : '<p class="small mute">No weighted strength sets recorded this week.</p>'}<a class="btn sm" href="#history">Review logged sets</a></details>`;
 }
 const CARDIO_DISTANCE_UNITS=Object.freeze([["","Choose each time"],["mi","Miles"],["km","Kilometers"],["m","Meters"],["yd","Yards"]]);
 const CARDIO_MACHINE_GEAR=new Set(["tm","el","bk","rw","ab","sk","st"]);
@@ -1357,7 +1378,7 @@ function newMachineDistanceUnit(exercise,unit){
 function makeExercise(item) {
   const x = exOf(item.exId || item.ex); const k = item.kind === "cardio" ? "cardio" : kindOf(x);
   const n = typeof item.sets === "number" ? item.sets : 3;
-  const out = {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || ""}, planned:item.exId || x.id, loadBasis:k === "strength" ? loadBasisFor(x) || undefined : undefined,
+  const out = {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || ""}, planned:item.exId || x.id, loadBasis:k === "strength" ? loadBasisFor(x) || null : undefined,
     sets:Array.from({length:Math.max(1, n)}, () => ({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}))};
   if(k==="cardio"){
     const unit=newMachineDistanceUnit(x,S.settings.cardioDistanceDefault);
@@ -3802,7 +3823,7 @@ function workoutReviewData(session) {
   return {
     name:String(session.name).slice(0,120), durationSeconds:session.end > session.start ? Math.round((session.end - session.start) / 1000) : undefined,
     completionOnly:!!session.completionOnly,
-    workingSets:session.setCount, volumeLb:session.volumeLb, goals:S.profile.goals, programGoal:profile.goals?.[0], avoidanceRules:profile.limits,
+    workingSets:session.setCount, volumeLb:sessionVolumeLb(session), goals:S.profile.goals, programGoal:profile.goals?.[0], avoidanceRules:profile.limits,
     limitations:profile.limitNotes, workoutNote:session.workoutNote, workoutCountsNewestWeekFirst:workoutCounts,
     unloggedExercises:session.unloggedExercises,
     ...(window.RWWorkoutPhases?.summary(session).length?{prePostActivities:RWWorkoutPhases.summary(session)}:{}),
@@ -3948,7 +3969,7 @@ async function finishWorkout(expected) {
   for (const e of kept) {
     if (e.kind !== "strength") { sets += e.sets.filter(countsAsSet).length; continue; }
     const prev = bestOf(e.exId, A.start); let now = {e1:0};
-    for (const z of e.sets) if (z.t !== "w") { if (countsAsSet(z)) sets++; if (!loadCounts(e, z)) continue; const lb = toLb(+z.w || 0, z.u); vol += lb * (+z.r || 0) * handsFor(e); const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
+    for (const z of e.sets) if (z.t !== "w") { if (countsAsSet(z)) sets++; if (!loadCounts(e, z)) continue; const lb = toLb(+z.w || 0, z.u); vol += weightedSetVolumeLb(e,z); const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
     // RW-P52.02: load, reps-at-load and estimated-1RM records against comparable history only.
     for (const record of window.RWRecords?.find(SESS, e, A.start) || []) prs.push({exId:e.exId, name:e.name, type:record.type, text:RWRecords.describe(record, S.settings.units)});
   }
@@ -4055,7 +4076,7 @@ let progEx = null, calMonth = null;
 // RW-P52.01/.03/.04/.05: recovery-friendly milestones with opt-in sharing of a single record.
 function milestonesCard() {
   if (!window.RWRecords || !SESS.some(s => !s.completionOnly)) return "";
-  const m = RWRecords.milestones(SESS);
+  const m = RWRecords.milestones(SESS.map(s=>({...s,volumeLb:sessionVolumeLb(s)})));
   const diff = (a, b, unit) => b ? `${a > b ? "up" : a < b ? "down" : "level"} from ${b}${unit}` : "";
   const vol = lb => Math.round(S.settings.units === "kg" ? lb * KG : lb).toLocaleString();
   const weekLine = m.thisWeek.workouts
@@ -4183,7 +4204,7 @@ VIEWS.progress.after = () => {
     void writeWorkoutTarget({id:uid(),name:fields.get("name"),start:fields.get("start"),end:fields.get("end"),count:Number(fields.get("count"))});
   };
   const wk0 = mondayOf(new Date()).getTime(); const weeks = [];
-  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => x.start >= s && x.start < e); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + (x.volumeLb || 0), 0) * (S.settings.units === "kg" ? KG : 1))]); }
+  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => x.start >= s && x.start < e); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + sessionVolumeLb(x), 0) * (S.settings.units === "kg" ? KG : 1))]); }
   barChart($("#consFig"), weeks.map(w => [w[0], w[1]]), {unit:" workouts"}); barChart($("#volFig"), weeks.map(w => [w[0], w[2]]), {color:"var(--chart2)", unit:" " + S.settings.units});
   const machine=$("#progMachineDistance");
   if(machine){
@@ -4200,7 +4221,7 @@ VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
   const sc = sessionCategory(s);
   return `<div class="stack"><div class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></div>
-  ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div><div class="fp-tile">${ic("sets",20)}<b>${s.setCount || 0}</b><span>Working sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
+  ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div><div class="fp-tile">${ic("sets",20)}<b>${s.setCount || 0}</b><span>Working sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${Math.round(sessionVolumeLb(s) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${(window.RWWorkoutPhases?.historySummary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.historySummary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}
@@ -5825,7 +5846,7 @@ function strongSessionTotals(input,unit) {
   for (const e of s.exercises) {
     for (const z of e.sets) {
       if(z.t==="w"||e.kind!=="strength")continue;
-      vol+=toLb(+z.w||0,z.u)*(parseInt(z.r)||0)*handsFor(e);
+      vol+=weightedSetVolumeLb(e,z);
       count++;
     }
   }
@@ -6175,7 +6196,7 @@ function buildPastSession(draft) {
   const exercises = draft.exercises.length ? draft.exercises.map(exercise => pastExercise(exercise,!!draft.screenshotHash)).filter(Boolean)
     : day ? day.items.filter(i => i.kind !== "warmup").map(i => pastExercise({name:i.ex || exOf(i.exId).n, kind:i.kind})).filter(Boolean) : [];
   const sets = exercises.flatMap(e => e.sets.filter(z => z.t !== "w").map(z => ({e, z})));
-  const volume = sets.reduce((total, {e, z}) => total + (e.kind === "strength" && ["lb","kg"].includes(z.u) ? toLb(+z.w || 0,z.u) * (+z.r || 0) * handsFor(e) : 0), 0);
+  const volume = strengthVolumeLb(exercises);
   return {id:"past-" + uid(), name, start:+date, ...(draft.durationSeconds > 0 ? {end:+date + draft.durationSeconds * 1000} : {}),
     source:"past-workout", dateOnly:!draft.time,
     ...(draft.screenshotHash ? {screenshotHash:draft.screenshotHash,screenshotTotal:draft.screenshotTotal, ...(draft.screenshotVisualHash ? {screenshotVisualHash:draft.screenshotVisualHash} : {})} : {}), ...(draft.inputId ? {importId:draft.inputId} : {}), ...(day ? {programId:plan.p.id,wk:plan.wk,dow:day.dow} : {}),
