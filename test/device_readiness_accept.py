@@ -14,6 +14,11 @@ async def main():
         await normal.route("**/*", lambda r:r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await normal.add_init_script("""window.timerDiagnosticTones=[]; const AC=window.AudioContext;
           if(AC)window.AudioContext=class extends AC {
+            get state(){return window.timerResumePaused?"suspended":super.state;}
+            resume(){
+              if(!window.timerResumePaused)return super.resume();
+              return new Promise(resolve=>{window.finishTimerResume=()=>{window.timerResumePaused=false;resolve();};});
+            }
             createOscillator(){if(window.timerToneBlocked)throw Error('unavailable');const o=super.createOscillator(),start=o.start.bind(o);
               o.start=(...args)=>{window.timerDiagnosticTones.push(o.frequency.value);return start(...args);};return o;}
           };
@@ -85,6 +90,37 @@ async def main():
         await expect(web.locator("#deviceTimerStatus")).to_contain_text("didn’t play while BeyondRep was away or paused")
         assert len(await web.evaluate("()=>window.timerDiagnosticTones"))==2
         assert await web.evaluate("()=>window.timerMediaStarts.length")==1
+        # A suspended audio engine can hang, not just reject. The actual Help
+        # countdown should try the local media player promptly in that case.
+        await timer.click()
+        await web.evaluate("()=>{window.timerResumePaused=true;window.timerToneBlocked=false;}")
+        await web.clock.fast_forward(10100)
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("Timer check finished")
+        await web.clock.run_for(550)
+        status=await web.locator("#deviceTimerStatus").inner_text()
+        assert "alternate audio player" in status,status
+        assert await web.evaluate("()=>window.timerMediaStarts.length")==2
+        await web.evaluate("()=>window.finishTimerResume()")
+        await web.clock.run_for(800)
+        assert await web.evaluate("()=>window.timerMediaStarts.length")==2
+        assert len(await web.evaluate("()=>window.timerDiagnosticTones"))==2
+        # Include a hide-and-show while primary resume is still stuck; neither
+        # player should subsequently produce a stale foreground chime.
+        await timer.click()
+        await web.evaluate("()=>{window.timerResumePaused=true;}")
+        await web.clock.fast_forward(10100)
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("Timer check finished")
+        await web.evaluate("""()=>{
+            Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+            document.dispatchEvent(new Event('visibilitychange'));
+            delete document.hidden;
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        await web.clock.run_for(550)
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("didn’t play while BeyondRep was away or paused")
+        await web.evaluate("()=>window.finishTimerResume()")
+        assert await web.evaluate("()=>window.timerMediaStarts.length")==2
+        assert len(await web.evaluate("()=>window.timerDiagnosticTones"))==2
         assert expected==await web.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
         assert not any(path in url for url in web_requests for path in ("/api/ai","/api/voice","/api/guided-voice","/api/live-coach"))
         await normal.set_offline(False)
