@@ -11,7 +11,7 @@ const source = readFileSync(require.resolve("../public/live-coach.js"), "utf8");
 
 function harness() {
   const nodes = new Map(), winListeners = new Map(), docListeners = new Map(), timers = new Map();
-  let time = 0, nextTimer = 0, sheetClosed = 0, disposed = 0;
+  let time = 0, nextTimer = 0, sheetClosed = 0, disposed = 0, audioReleased = 0;
   const schedule = (callback, delay) => { const id = ++nextTimer; timers.set(id, {callback, deadline:time + delay}); return id; };
   const advance = ms => {
     const until = time + ms;
@@ -25,6 +25,7 @@ function harness() {
   const channel = {send() {}, close() { this.closed = true; }};
   const peer = {};
   class Peer {
+    constructor(){peer.connection=this;}
     createDataChannel() { return channel; }
     addTrack() {}
     async createOffer() { return {sdp:offer}; }
@@ -33,7 +34,7 @@ function harness() {
     close() { peer.closed = true; }
   }
   const dialog = {isConnected:true, querySelector(selector) {
-    if (!nodes.has(selector)) nodes.set(selector, {value:"marin", pause() {}, async play() {}, setAttribute() {}});
+    if (!nodes.has(selector)) nodes.set(selector, {value:"marin", loads:0,pause() {},async play() {},load(){this.loads++;},setAttribute() {}});
     return nodes.get(selector);
   }};
   const document = {body:{}, hidden:false,
@@ -47,10 +48,11 @@ function harness() {
     fetch:async () => new Response(answer),
   });
   window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "",
-    closeSheet:() => { sheetClosed++; dialog.isConnected = false; }, onDispose:() => { disposed++; }});
+    closeSheet:() => { sheetClosed++; dialog.isConnected = false; }, onDispose:() => { disposed++; },onAudioReleased:()=>{audioReleased++;} });
   const start = () => nodes.get("#liveCoachStart").onclick();
   const hungUp = () => track.stopped === true && peer.closed === true && channel.closed === true && timers.size === 0;
-  return {nodes, winListeners, docListeners, advance, track, start, hungUp, channel,
+  return {nodes, winListeners, docListeners, advance, track, start, hungUp, channel,peer,
+    get audioReleased() {return audioReleased;},
     get sheetClosed() { return sheetClosed; }, get disposed() { return disposed; }};
 }
 
@@ -99,4 +101,20 @@ test("constant background noise can't hold a call open past the 12-minute cap", 
   assert.ok(h.hungUp(), "call ended");
   assert.ok(elapsed >= 11 * 60000 && elapsed <= 12 * 60000, `ended at ${elapsed / 60000} min`);
   assert.match(h.nodes.get("#liveCoachStatus").textContent, /conversation limit/);
+});
+
+test("ending a call resets its own remote playback and notifies idle audio cleanup once",async()=>{
+  const h=harness();
+  await h.start();
+  const audio=h.nodes.get("#liveCoachAudio"),remote={};
+  h.peer.connection.ontrack({track:{},streams:[remote]});
+  assert.equal(audio.srcObject,remote);
+  h.nodes.get("#liveCoachEnd").onclick();
+  assert.ok(h.hungUp());
+  assert.equal(audio.srcObject,null);
+  assert.equal(audio.loads,1);
+  assert.equal(h.audioReleased,1);
+  h.winListeners.get("pagehide")();
+  assert.equal(audio.loads,1);
+  assert.equal(h.audioReleased,1);
 });

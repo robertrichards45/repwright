@@ -13,7 +13,10 @@ async def main():
         normal = await browser.new_context(viewport={"width": 390, "height": 844})
         await normal.route("**/*", lambda r:r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await normal.add_init_script("""window.timerDiagnosticTones=[]; const AC=window.AudioContext;
+          window.timerContexts={created:0,closed:0};
           if(AC)window.AudioContext=class extends AC {
+            constructor(...args){super(...args);window.timerContexts.created++;}
+            close(){window.timerContexts.closed++;return super.close();}
             get state(){return window.timerResumePaused?"suspended":super.state;}
             resume(){
               if(!window.timerResumePaused)return super.resume();
@@ -124,6 +127,14 @@ async def main():
         assert expected==await web.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
         assert not any(path in url for url in web_requests for path in ("/api/ai","/api/voice","/api/guided-voice","/api/live-coach"))
         await normal.set_offline(False)
+        before_audio=await web.evaluate("()=>({...window.timerContexts})")
+        await web.evaluate("()=>location.hash='coach'")
+        await web.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await expect(web.locator("#liveCoachAudio")).to_have_count(1)
+        assert await web.evaluate("()=>({...window.timerContexts})")=={"created":before_audio["created"],"closed":before_audio["closed"]+1}
+        await web.locator("#liveCoachClose").click()
+        await expect(web.locator("#liveCoachAudio")).to_have_count(0)
+        assert await web.evaluate("()=>window.timerContexts.created")==before_audio["created"]
         await web.goto(BASE + "/#connect")
         await expect(web.locator("main")).to_contain_text("Needs the native iPhone app")
 

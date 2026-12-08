@@ -5,7 +5,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -20,7 +20,7 @@ window.RWLiveCoach = (() => {
         <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button><button class="btn ghost" id="liveCoachPreviewStop">Stop</button></div>
         <p class="small mute">Each style reads the same line so you can compare its delivery.</p>` : `<p class="small mute" id="liveCoachDelivery" data-style="${savedStyle}">Delivery: ${styles[savedStyle]}</p>`}
       ${previewOnly ? "" : `<p>${commandTurn ? "Log a set, change your rest, or ask a workout question." : "Start a two-way conversation about your workout."}</p>
-      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. It doesn’t save workout entries. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
+      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. It doesn’t save workout entries. Don’t use live Coach while driving. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
       ${previewOnly ? "" : `<p class="small mute" id="liveCoachLimitNotice" role="status" hidden></p>`}
@@ -188,14 +188,20 @@ window.RWLiveCoach = (() => {
     }
     function stopPlayback() {
       cancelFeedbackReading();
-      playback?.controller.abort();
-      if (playback?.url) URL.revokeObjectURL(playback.url);
-      if (playback?.device) window.speechSynthesis.cancel();
-      playback = null;
+      const previous=playback;
+      playback=null;
+      previous?.controller.abort();
+      if (previous?.device) window.speechSynthesis?.cancel();
+      const hadSource=audio.srcObject||audio.getAttribute?.("src")||previous?.url;
+      audio.onended=null;
       audio.pause();
-      audio.srcObject = null;
-      if (audio.getAttribute?.("src")) audio.removeAttribute("src");
-      sound.hidden = true;
+      audio.srcObject=null;
+      if(audio.getAttribute?.("src"))audio.removeAttribute("src");
+      // Reset only this element, not the system media player. Detaching a
+      // source alone can leave its audio pipeline alive in a WebView.
+      if(hadSource)try{audio.load?.();}catch{}
+      if(previous?.url)URL.revokeObjectURL(previous.url);
+      sound.hidden=true;
     }
     async function speak(message, settings, deviceOnly = false, installedOnly = false) {
       stopPlayback();
@@ -349,7 +355,10 @@ window.RWLiveCoach = (() => {
 
     function stop(message) {
       const previous = call;
+      const usedAudio=!!(call||speech?.listening||playback||readingFeedback);
       call = null;
+      stopSpeech();
+      stopPlayback();
       if (previous) {
         clearTimeout(previous.timeout);
         clearTimeout(previous.idleTimer);
@@ -357,13 +366,12 @@ window.RWLiveCoach = (() => {
         clearTimeout(previous.limitWarning);
         clearTimeout(previous.reconnectTimer);
         previous.abort.abort();
-        previous.stream?.getTracks().forEach(track => track.stop());
-        previous.events?.close();
-        previous.peer?.close();
+        previous.stream?.getTracks().forEach(track => {try{track.stop();}catch{}});
+        try{previous.events?.close();}catch{}
+        try{previous.peer?.close();}catch{}
       }
+      if(usedAudio)onAudioReleased?.();
       if (limitNotice) { limitNotice.hidden = true; limitNotice.textContent = ""; }
-      stopSpeech();
-      stopPlayback();
       mute.hidden = end.hidden = true;
       controls();
       const checkIn = previous && feedback?.get();
