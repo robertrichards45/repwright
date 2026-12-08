@@ -2178,7 +2178,7 @@ function intervalCountdown(timer, now, stop) {
   if (cue) { try { synth.speak(cue); return; } catch {} }
   if (S.settings.sound) playLocalTimerTone(actx,660,.2,.13);
 }
-function timerSignal(frequency) {
+function playCountdownChime(frequency=880) {
   if(S.settings.sound&&!document.hidden&&actx&&!playLocalTimerTone(actx,frequency)){
     const issued=Date.now();
     // Safari may suspend audio again after an interruption. Don't replay an old alert on a later tap.
@@ -2186,6 +2186,9 @@ function timerSignal(frequency) {
       if(context===actx&&S.settings.sound&&!document.hidden&&Date.now()-issued<=1250)playLocalTimerTone(context,frequency);
     });
   }
+}
+function timerSignal(frequency) {
+  playCountdownChime(frequency);
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
 }
 function restDone() {
@@ -3847,7 +3850,7 @@ let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus
 let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="";
 function deviceTimerCheckMarkup(){
   return `<div class="stack"><h4>Local timer check</h4>
-    <p class="small mute">Try a 10-second timer without starting a workout or using AI. This check has no sound or notification.</p>
+    <p class="small mute">Try a 10-second countdown without starting a workout or using AI. It chimes if Timer chimes are on, and does not send a notification.</p>
     <div class="row wrap"><button class="btn sm" data-act="startDeviceTimerCheck" ${deviceTimerEnd?"disabled":""}>Start 10-second timer check</button>
     <button class="btn sm" data-act="cancelDeviceTimerCheck" ${deviceTimerEnd?"":"disabled"}>Cancel timer check</button></div>
     <p id="deviceTimerCount" aria-hidden="true" class="num">${deviceTimerEnd?esc(runClock(Math.max(0,Math.ceil((deviceTimerEnd-Date.now())/1000)))):""}</p>
@@ -4045,7 +4048,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Rest timer sound")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">Rest-over notifications are on (the iPhone app sends them even when your phone is locked).</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
@@ -5912,7 +5915,7 @@ VIEWS.camera.after = async () => {
         await audio.play();
       } catch {}
     }
-    m.mountCoach(root, {settings:S.settings, exercise:routeArg(), hasActive:!!ACTIVE, speakCue, stopCue,
+    m.mountCoach(root, {settings:S.settings, exercise:routeArg(), hasActive:!!ACTIVE, speakCue, stopCue, countdownChime:playCountdownChime,
       onUseReps:async (reps, exerciseId, summary) => {
         if (!ACTIVE) return toast(`${reps} reps counted`);
         let e = ACTIVE.exercises.find(x => x.exId === exerciseId && !x.skipped);
@@ -7144,7 +7147,7 @@ const premiumBridge=RWPremium.install({
   VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
   prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
-  completeSet, saveActive, cardioDistance, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
+  completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
 
 /* ================= boot ================= */

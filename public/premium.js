@@ -3,7 +3,7 @@ window.RWPremium = (() => {
     const {
       VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
       sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, state
+      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, countdownChime, state
     } = api;
     const copy = value => JSON.parse(JSON.stringify(value));
     const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`;
@@ -130,6 +130,8 @@ window.RWPremium = (() => {
         timer = setInterval(() => {
           if (--seconds > 0) { status.textContent = `Photo in ${seconds} seconds`; return; }
           clearInterval(timer);
+          if (!dialog.isConnected) return;
+          countdownChime?.(880);
           const frame = document.createElement("canvas");
           frame.width = video.videoWidth; frame.height = video.videoHeight;
           if (!frame.width || !frame.height) { start.disabled = false; status.textContent = "No camera frame was available. Try again."; return; }
