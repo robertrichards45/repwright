@@ -48,6 +48,22 @@ async def main():
         active = await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].feedback")
         assert active["effort"]=="right" and active["note"]=="It felt comfortable"
 
+        await page.get_by_role("button",name="Workout notes",exact=True).click()
+        await page.locator("#workoutNotesForm textarea").fill("Focus on a slow descent next time")
+        await page.evaluate("""()=>{
+          const put=RWDB.compareAndPutActive;
+          window.__restoreNoteWrite=()=>{RWDB.compareAndPutActive=put;};
+          RWDB.compareAndPutActive=()=>Promise.reject(Error('fixture disk unavailable'));
+        }""")
+        await page.get_by_role("button",name="Save notes",exact=True).click()
+        await expect(page.get_by_text("Couldn’t save your workout notes. Try again.",exact=True)).to_be_visible()
+        await expect(page.locator("#workoutNotesForm textarea")).to_have_value("Focus on a slow descent next time")
+        assert await page.evaluate("async()=> !(await RWDB.get('kv','active')).workoutNote")
+        await page.evaluate("()=>__restoreNoteWrite()")
+        await page.get_by_role("button",name="Save notes",exact=True).click()
+        await expect(page.get_by_text("Workout notes saved",exact=True)).to_be_visible()
+        assert await page.evaluate("async()=> (await RWDB.get('kv','active')).workoutNote") == "Focus on a slow descent next time"
+
         await page.evaluate("""async()=>{
           const now=Date.now()-120000, w=await RWDB.get('kv','active');
           const e=w.exercises[0]; delete e.feedback;

@@ -2783,16 +2783,37 @@ function exerciseFeedbackButton(session, exercise, index) {
 }
 function workoutNotesEditor(workout) {
   if (!workout) return;
+  const original = workout.workoutNote;
   const dialog = sheet(`<h3>Workout notes</h3><form class="stack" id="workoutNotesForm">
     <label class="f">What should the coach know?<textarea name="note" rows="5" maxlength="1000" placeholder="What went well, what felt difficult, or what you want to change.">${esc(workout.workoutNote || "")}</textarea></label>
     <div class="row"><button class="btn pri">Save notes</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
   dialog.querySelector("#workoutNotesForm").onsubmit = async event => {
     event.preventDefault();
-    if (ACTIVE !== workout) return;
-    workout.workoutNote = String(new FormData(event.currentTarget).get("note") || "").trim().slice(0,1000);
-    await saveActive();
-    closeSheet();
-    render();
+    if (ACTIVE !== workout || workout.workoutNote !== original) return toast("The workout changed. Your notes weren’t saved.");
+    const button=event.currentTarget.querySelector('button:not([type])');
+    if(button.disabled)return;
+    if(guidedWrite||workoutPhaseWrite||finishingWorkout||localActiveWrites)
+      return toast("Another workout update is saving. Try again in a moment.");
+    const note=String(new FormData(event.currentTarget).get("note")||"").trim().slice(0,1000);
+    const expected=guidedWorkoutKey(workout),next=JSON.parse(expected);
+    next.workoutNote=note;
+    button.disabled=true;
+    guidedWrite=true;
+    try {
+      if(!await RWDB.compareAndPutActive(expected,next))
+        return toast("The workout changed. Your notes weren’t saved.");
+      if(ACTIVE===workout&&guidedWorkoutKey(workout)===expected)workout.workoutNote=note;
+      else queueOtherWindowRefresh();
+      if(!dialog.isConnected)return;
+      closeSheet();
+      render();
+      toast("Workout notes saved");
+    } catch {
+      toast("Couldn’t save your workout notes. Try again.");
+    } finally {
+      guidedWrite=false;
+      button.disabled=false;
+    }
   };
 }
 const reviewsInFlight = new Set();
