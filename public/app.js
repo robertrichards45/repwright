@@ -5197,6 +5197,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label class="switch"><input type="checkbox" id="forgedIntroSound" checked> Launch intro sound</label>
+    <p class="small mute" id="forgedIntroSoundStatus" style="margin:0">Plays when your device permits audio without interrupting other apps. <a href="forged-intro.html">Preview intro</a></p>
     <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="switch"><input type="checkbox" id="launchSoundSetting" ${(() => { try { return localStorage.getItem("br-forged-launch-sound-v1") !== "0" ? "checked" : ""; } catch (_) { return ""; } })()}> Intro impact sound</label>
     <p class="small mute" style="margin:0">Plays when your device permits it without interrupting other audio. Separate from workout timer chimes.</p>
@@ -5343,6 +5345,14 @@ VIEWS.settings.after = () => {
   $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
   $("#appearanceSetting").onchange = e => { S.settings.appearance = e.target.value; applyAppearance(); void saveState(); render(); };
   $("#launchSoundSetting").onchange = e => { try { localStorage.setItem("br-forged-launch-sound-v1", e.target.checked ? "1" : "0"); } catch (_) { e.target.checked = !e.target.checked; alert("Intro sound preference could not be saved on this device."); } };
+  // Launch sound is a device-local preference used before the app database loads.
+  const introSound = $("#forgedIntroSound"), introSoundStatus = $("#forgedIntroSoundStatus");
+  try { introSound.checked = localStorage.getItem("br-forged-launch-sound-v1") !== "0"; }
+  catch (_) { introSound.disabled = true; introSoundStatus.textContent = "Intro sound setting unavailable on this device."; }
+  introSound.onchange = () => {
+    try { localStorage.setItem("br-forged-launch-sound-v1", introSound.checked ? "1" : "0"); }
+    catch (_) { introSound.checked = !introSound.checked; introSoundStatus.textContent = "Unable to save the intro sound setting."; }
+  };
   $("#textSizeSetting").onchange = e => { S.settings.textSize = e.target.value; applyTextSize(); void saveState(); render(); };
   $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
