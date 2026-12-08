@@ -6566,13 +6566,23 @@ function liveCoach(previewOnly = false) {
     mayStart:()=>!featureOff("live-voice")&&hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
     onVoiceConsent:()=>{ if(hasAiConsent("openai")&&S.settings.liveVoiceConsent!==true){S.settings.liveVoiceConsent=true;void saveState();} },
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
-    commandTurn:commandEnabled && releaseGuidance.command ? async (words,signal,options) => {
-      // An answer to a proposed change goes to the shared engine before workout commands.
-      if (pendingCoachChange() || coachChangeQuestion) { const r = await coachVoiceChange(words); if (r) return {text:r.text}; }
-      return releaseGuidance.command(words,signal,options);
+    commandTurn:!previewOnly ? async (words,signal,options) => {
+      if(signal.aborted)return null;
+      const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSection(words);
+      // Scoped cardio edits work locally even when there is no paid Coach
+      // connection or Guided Coach is not currently listening.
+      if(cardio||pending?.cardioSection||coachChangeQuestion?.kind?.startsWith("cardioSection")||
+         (commandEnabled&&(pending||coachChangeQuestion))) {
+        const r=await coachVoiceChange(words);
+        if(r)return {text:r.text,quiet:true};
+      }
+      return commandEnabled?releaseGuidance.command?.(words,signal,options):null;
     } : undefined,
     changeTurn:previewOnly || !canAsk ? null : coachVoiceChange,
-    pendingCommand:commandEnabled ? releaseGuidance.pending : undefined,
+    pendingCommand:!previewOnly ? () => {
+      const pending=pendingCoachChange();
+      return pending?.cardioSection?pending.title:releaseGuidance.pending?.();
+    } : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
       observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback,notice:releaseGuidance.notice} : undefined,
     onDeviceCheckIn:canDictate,native,
@@ -7192,7 +7202,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
   coachChangeHandlers.set(id, {apply});
   coachChangeQuestion = null;
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, 8), reason:proposal.reason || "",
-    scope:proposal.scopeLabel || "", major:!!proposal.major};
+    scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change});
 }
 async function confirmCoachChange(id) {
@@ -7497,6 +7507,10 @@ async function coachChangeTurn(q, stage = "all") {
       asked.choices?.find(([value]) => value === C.scopeOf(q) || (value === "current" && /\b(?:today|just this|this workout|this time)\b/.test(text)) ||
         (value === "program" && /\b(?:all|every|future|permanent|going forward|from now on|whole)\b/.test(text)));
     if (choice) { coachChangeQuestion = null; return (await coachResume(q, asked, choice[0])) !== false; }
+    if (asked.kind === "cardioSectionTiming" && /^(?:make (?:it|that)|to|for)?\s*(?:\d|[a-z]+(?:[- ][a-z]+)?\s+(?:min|sec))/.test(text)) {
+      const timing=C.cardioSectionTiming(text);
+      if(timing){coachChangeQuestion=null;await coachCardioSection(q,{...asked.request,timing},{key:asked.key,i:asked.i});return true;}
+    }
     if (asked.kind === "history" && asked.request) {
       const set = /\b(first|second|third|fourth|fifth|sixth|last|1st|2nd|3rd|4th|5th|6th)\b/.exec(text) || /\bset (\d+)\b/.exec(text);
       if (set) { coachChangeQuestion = null; return coachHistory(q, {...asked.request, set:({first:1,"1st":1,second:2,"2nd":2,third:3,"3rd":3,fourth:4,"4th":4,fifth:5,"5th":5,sixth:6,"6th":6,last:-1})[set[1]] ?? Number(set[1])}).then(() => true); }
@@ -7518,6 +7532,8 @@ async function coachChangeTurn(q, stage = "all") {
   }
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
+  const cardio = C.parseCardioSection(q);
+  if (cardio) { await coachCardioSection(q, cardio); return true; }
   const replace = C.parseReplace(q);
   if (replace) { await coachReplace(q, replace, replace.scope); return true; }
   const remaining = ACTIVE && C.parseRemaining(q);
@@ -7544,6 +7560,7 @@ async function coachChangeTurn(q, stage = "all") {
   return false; // goal changes and redesigns go to the cloud Coach, which can return a structured proposal.
 }
 async function coachResume(q, asked, scope) {
+  if (asked.kind === "cardioSectionPick") return coachCardioSection(q,asked.request,{key:asked.key,i:Number(scope.slice(7))});
   if (asked.kind === "replace") return coachReplace(q, asked.request, scope);
   if (asked.kind === "swapScope") return coachSwapScoped(q, asked, scope);
   if (asked.kind === "substitute") {
@@ -7631,6 +7648,77 @@ async function coachSwapScoped(q, asked, scope) {
   if (!exercise || !to) return coachPost(q, "That workout changed. Ask me again.");
   if (scope === "current") return offerActiveSwap(q, exercise, to, "You said you don’t like it today.");
   return coachReplace(q, {from:exercise.name, to:to.n}, "program");
+}
+function coachCardioDay(program,date,settings,history,active){
+  if(!program||!settings?.startDate||settings.pause||ymd(date)<settings.startDate)return null;
+  const week=programWeekAt(date,settings.startDate), dow=date.getDay(), override=settings.dayOverrides?.[ymd(date)];
+  if(week<1||week>program.weeksTotal||override?.type==="rest")return null;
+  const possible=override?.type==="moved" ? [[override.wk,override.dow],[week,dow]] : [[week,dow]];
+  const rows=possible.filter(([w,d],i)=>w>=1&&w<=program.weeksTotal&&possible.findIndex(a=>a[0]===w&&a[1]===d)===i)
+    .map(([w,d])=>({week:w,dow:d,day:dayFor(program,w,d)}))
+    .filter(x=>x.day&&!(active&&matchesPlanDay(active,program,x.week,x.dow))&&!history.some(y=>matchesPlanDay(y,program,x.week,x.dow)));
+  return rows.length===1?rows[0]:null;
+}
+function coachCardioTimingText(target){
+  const work=cardioSeconds(target?.reps), recovery=Number(target?.rest)||0;
+  return work ? (recovery ? `${work} sec work / ${recovery} sec recovery` : `${runClock(work)} steady`) : String(target?.reps||"No timed target");
+}
+async function coachCardioSection(q,request,selection=null){
+  const C=RWCoachActions;
+  if(!["current","tomorrow"].includes(request.scope))
+    return coachPost(q,"I won’t change the whole plan. Tell me which cardio block for today or tomorrow, or open the specific day in Plan.");
+  const active=request.scope==="current"?ACTIVE:null;
+  const date=request.scope==="tomorrow"?addDays(new Date(),1):new Date();
+  const p=active?null:prog(), planned=active?null:coachCardioDay(p,date,S,SESS,ACTIVE);
+  if(!active&&!planned)return coachPost(q,`I couldn’t identify one scheduled workout for ${request.scope==="tomorrow"?"tomorrow":"today"}. Open the exact day in Plan. Nothing changed.`);
+  const key=JSON.stringify(active?[active.id,active.exercises]:[p.id,ymd(date),planned.week,planned.dow,planned.day.items]);
+  if(selection&&selection.key!==key)return coachPost(q,"That workout changed while we were talking. Ask me again for the exact cardio block.");
+  const exercises=active?active.exercises:planned.day.items;
+  const all=exercises.map((e,i)=>({e,i,name:e.name||e.ex||exOf(e.exId).n}))
+    .filter(x=>x.e.kind==="cardio"&&!x.e.skipped);
+  if(!all.length)return coachPost(q,"There’s no cardio section in that workout. I didn’t change anything.");
+  const ordinal=request.index===-1?all.length:request.index;
+  const candidates=all.filter((x,n)=>(selection?x.i===selection.i:ordinal==null||ordinal===n+1)&&
+    (!request.machine||C.cardioMachine(x.name)===request.machine));
+  if(!candidates.length)return coachPost(q,`That cardio block doesn’t match this workout. It has ${all.map(x=>x.name).join(", ")}. Nothing changed.`);
+  if(candidates.length!==1)return coachAsk(q,"Which cardio block should change? The other sections will stay as they are.",
+    {kind:"cardioSectionPick",request,key},candidates.map(x=>[`cardio-${x.i}`,`Cardio ${all.indexOf(x)+1}: ${x.name}`]));
+  const {e,i,name}=candidates[0], old=active?e.target:e, timing=request.timing;
+  if(!timing||timing.invalid)return coachAsk(q,`For ${name} only, give a steady time like “15 minutes”, or both interval times like “30 seconds hard, 60 seconds easy”. Nothing has changed.`,
+    {kind:"cardioSectionTiming",request,key,i});
+  if(active&&(active.interval||active.outdoorRun))return coachPost(q,"Finish the running cardio timer before changing that block. Nothing changed.");
+  if(active&&e.sets.some(z=>recordedSet(e,z)))return coachPost(q,`${name} already has logged work. I won’t rewrite its targets or sets. You can edit an unstarted cardio block instead.`);
+  if(!timing.rest&&((active?e.sets.length:Number(e.sets))!==1||cardioInterval(old)))
+    return coachPost(q,`${name} uses rounds. Tell me both times, for example “set the ${name} to 30 seconds hard, 60 seconds easy”. I won’t turn your rounds into one long block.`);
+  const reps=timing.rest?`${timing.work} sec${/\bbrisk\b/i.test(old?.reps)?" brisk":" hard"}`:
+    timing.work%60===0?`${timing.work/60} min`:`${runClock(timing.work)}`;
+  const updated={...old,reps,rest:timing.rest};
+  const priorText=coachCardioTimingText(old), afterText=coachCardioTimingText(updated);
+  if(old?.reps===reps&&Number(old?.rest||0)===timing.rest)return coachPost(q,`${name} already has that timing. Nothing changed.`);
+  const title=`Change only ${name}`, reason="Other exercises and completed records stay unchanged.";
+  if(active){
+    const after=cloneEx(active.exercises);after[i].target=updated;
+    const P={title,after,diff:[`${name}: ${priorText} → ${afterText}`],expectedWorkout:JSON.stringify(active)};
+    return offerCoachChange(q,{title,reason,cardioSection:true,scopeLabel:"This workout only",rows:[{label:name,before:priorText,after:afterText}],
+      confirm:`Change only ${name} to ${afterText}? The rest of this workout and your saved plan stay as they are.`},
+      async()=>{const r=await coachActiveWrite(P);return r.ok?{...r,message:`Saved ${name}: ${afterText}. Nothing else in the workout changed.`}:r;});
+  }
+  const blocks=C.isolateWeeks(p,planned.week,planned.week);
+  const day=blocks.find(x=>x._target)?.days.find(x=>x.dow===planned.dow);
+  if(!day||JSON.stringify(day.items[i])!==JSON.stringify(e))return coachPost(q,"That plan changed. Ask again before editing its cardio.");
+  day.items[i]=updated;
+  const next=blocks.map(({_target,...x})=>x), expected=JSON.stringify(p), dateLabel=fmtDate(date);
+  return offerCoachChange(q,{title,reason,cardioSection:true,scopeLabel:`${planned.day.name} · ${dateLabel} only`, rows:[{label:name,before:priorText,after:afterText}],
+    confirm:`Change only ${name} to ${afterText} in ${planned.day.name} on ${dateLabel}? Other days and exercises stay unchanged.`},
+    async()=>{
+      const [settings,rows,workout]=await Promise.all([RWDB.get("kv","state"),RWDB.all("sessions"),RWDB.get("kv","active")]);
+      const latest=settings?.activeProgramId===p.id?coachCardioDay(p,date,settings,rows.map(([,row])=>row),workout):null;
+      if(!latest||latest.week!==planned.week||latest.dow!==planned.dow)
+        return {ok:false,stale:true,message:"The schedule changed. Ask again for the exact day."};
+      const r=await coachProgramWrite(p.id,expected,next,`Coach: ${title}`);
+      return r.ok?{ok:true,message:`Saved ${name}: ${afterText} for ${dateLabel} only. Other exercises and days are unchanged.`,
+        undo:{type:"program",programId:p.id,after:JSON.stringify(r.stored),at:r.stored.revisions[0].at}}:r;
+    });
 }
 async function coachRemaining(q, request) {
   const exercise = coachActiveExercise(request.exercise);
@@ -7836,6 +7924,7 @@ async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
     if(await coachChangeTurn(q,"answers"))return;
+    if(RWCoachActions.parseCardioSection(q)&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
     const onDevice=equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??

@@ -2,7 +2,7 @@
 Synthetic records, mocked AI, simulated voice (the same entry point live and guided voice use), paid providers blocked.
 Numbers in comments refer to the private directive's acceptance list."""
 import asyncio, json, os, sys
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
 SEED = """async () => {
@@ -266,6 +266,72 @@ async def main():
 
         await page.reload(); await page.wait_for_timeout(600)
         check(await page.locator(".cc-card").count() > 0 and await page.locator("[data-act=coachChangeConfirm]").count() == 0, "22 after reopening, old proposals can't be applied")
+        print("A single cardio block, never the whole workout")
+        await page.evaluate("""async()=>{
+          const st=(await RWDB.get('kv','state'));st.dayOverrides={};st.pause=null;
+          Object.assign(st.settings,{guideAutoStart:false,guideQuiet:false});
+          await RWDB.put('kv','state',st);
+          const tomorrow=new Date();tomorrow.setDate(tomorrow.getDate()+1);
+          const plan=await RWDB.get('programs','cp');
+          const items=[
+            {exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',sets:2,reps:'6',rest:90},
+            {exId:'treadmill-run',ex:'Treadmill run',kind:'cardio',sets:1,reps:'20 min',rest:0,note:'Easy pace'},
+            {exId:'spin-bike-steady',ex:'Spin bike',kind:'cardio',sets:1,reps:'10 min',rest:0,note:'Stay seated'}];
+          const days=[{dow:tomorrow.getDay(),name:'Tomorrow mixed workout',items}];
+          plan.blocks=[{name:'Block',weeks:Array.from({length:plan.weeksTotal},(_,i)=>i+1),days}];
+          await RWDB.put('programs','cp',plan);
+          const exercises=items.map((it,i)=>({uid:'section'+i,exId:it.exId,name:it.ex,kind:i?'cardio':'strength',
+            target:{sets:it.sets,reps:it.reps,rest:it.rest,...(it.note?{note:it.note}:{})},sets:[{id:'section-set-'+i,t:'n',...(i?{}:{w:'125',r:'6',u:'lb',done:true,at:Date.now()-120000,feedback:{note:'Good form'}})}]}));
+          await RWDB.put('kv','active',{id:'section-workout',name:'Today’s mixed workout',start:Date.now()-120000,swaps:[],exercises});
+        }""")
+        await page.reload()
+        await page.locator("#coachIn").wait_for()
+        scope_calls=len(ai)
+        original=await db("return await RWDB.get('kv','active')")
+        plan_original=await prog()
+        r=await say("Can you change up the cardio for one section?")
+        check("Which cardio block" in r, "ambiguous change asks which cardio block, not the event")
+        check((await page.locator("[data-act=coachChoice]").count())==2, "only the two actual cardio blocks are offered")
+        await page.get_by_role("button",name="Cardio 2: Spin bike",exact=True).click()
+        await page.get_by_text("For Spin bike only",exact=False).wait_for()
+        r=await say("15 minutes")
+        check("Change only Spin bike" in r and "15:00" in r, "follow-up timing applies only to selected cardio")
+        check(await db("return await RWDB.get('kv','active')")==original, "preview does not change today's workout")
+        r=await tap("coachChangeConfirm")
+        active_after=await db("return await RWDB.get('kv','active')")
+        check(active_after["exercises"][:2]==original["exercises"][:2] and active_after["exercises"][2]["target"]["reps"]=="15 min",
+              f"only selected cardio changed, preserving strength feedback and first cardio ({r})")
+        check(active_after["exercises"][2]["target"]["note"]=="Stay seated" and await prog()==plan_original, "active edit kept instructions and plan")
+        await tap("coachChangeUndo")
+        check(await db("return await RWDB.get('kv','active')")==original, "undo returns exact active workout")
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideStart").click()
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await page.locator("#liveCoachText").fill("Change the first cardio section to 30 seconds hard and 60 seconds easy")
+        await page.locator("#liveCoachSend").click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Change only Treadmill run")
+        await page.locator("#liveCoachConfirm").click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Saved Treadmill run")
+        active_after=await db("return await RWDB.get('kv','active')")
+        check(active_after["exercises"][1]["target"]["reps"]=="30 sec hard" and active_after["exercises"][1]["target"]["rest"]==60
+              and active_after["exercises"][0]==original["exercises"][0] and active_after["exercises"][2]==original["exercises"][2],
+              "local live-panel text changes only the selected interval target")
+        await page.locator("#liveCoachClose").click()
+        await page.goto(BASE+"/#coach")
+        r=await say("Change the bike to 18 minutes tomorrow")
+        check("Change only Spin bike" in r and "Tomorrow mixed workout" in r, "tomorrow preview names the exact planned cardio block")
+        await tap("coachChangeConfirm")
+        plan_after=await prog()
+        original_items=plan_original["blocks"][0]["days"][0]["items"]
+        edited=[bl for bl in plan_after["blocks"] if bl["days"][0]["items"][2]["reps"]=="18 min"]
+        check(len(edited)==1 and len(edited[0]["weeks"])==1 and edited[0]["days"][0]["items"][:2]==original_items[:2],
+              "single planned block in one week changes; all other exercises stay")
+        check(all(bl["days"][0]["items"]==original_items for bl in plan_after["blocks"] if bl not in edited),
+              "other weeks retain the original planned cardio")
+        check(await db("return await RWDB.get('kv','active')")==active_after, "tomorrow edit doesn't touch active workout")
+        check(len(ai)==scope_calls, "section edits and follow-up questions used no provider")
         check(not errors, f"no page errors {errors}")
         await browser.close()
     print("coach_change_accept: PASS")
