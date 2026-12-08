@@ -4,7 +4,7 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -19,7 +19,7 @@ window.RWLiveCoach = (() => {
         <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button><button class="btn ghost" id="liveCoachPreviewStop">Stop</button></div>
         <p class="small mute">Each style reads the same line so you can compare its delivery.</p>` : `<p class="small mute" id="liveCoachDelivery" data-style="${savedStyle}">Delivery: ${styles[savedStyle]}</p>`}
       ${previewOnly ? "" : `<p>${commandTurn ? "Log a set, change your rest, or ask a workout question." : "Start a two-way conversation about your workout."}</p>
-      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
+      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. It doesn’t save workout entries. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
       ${previewOnly ? "" : `<p class="small mute" id="liveCoachLimitNotice" role="status" hidden></p>`}
@@ -47,6 +47,7 @@ window.RWLiveCoach = (() => {
         <button class="btn" id="liveCoachSound" hidden>Enable speaker</button>
         <button class="btn" id="liveCoachMute" aria-pressed="false" hidden>Mute mic</button>
         <button class="btn" id="liveCoachEnd" hidden>End conversation</button>
+        ${lastSetFeedback ? '<button class="btn" id="liveCoachLastSetFeedback" hidden>Log last set feedback</button>' : ""}
         ${!previewOnly && useText ? '<button class="btn ghost" id="liveCoachUseText">Use text</button>' : ""}
         <button class="btn ghost" id="liveCoachClose">Close</button></div>`);
     const audio = dialog.querySelector("#liveCoachAudio");
@@ -74,6 +75,7 @@ window.RWLiveCoach = (() => {
     const pendingText = pending && dialog.querySelector("#liveCoachPendingText");
     const confirmButton = pending && dialog.querySelector("#liveCoachConfirm");
     const cancelButton = pending && dialog.querySelector("#liveCoachCancel");
+    const lastFeedback = lastSetFeedback && dialog.querySelector("#liveCoachLastSetFeedback");
     const feedbackCard = feedback && dialog.querySelector("#liveCoachFeedback");
     const feedbackHold = feedback && dialog.querySelector("#liveCoachFeedbackHold");
     const feedbackQuestion = feedbackCard && dialog.querySelector("#liveCoachFeedbackQuestion");
@@ -114,6 +116,11 @@ window.RWLiveCoach = (() => {
         status.textContent = "Feedback mic off.";
       }
       const busy = !!(call || speech);
+      if (lastFeedback) {
+        lastFeedback.hidden = (!call && !!target) || !lastSetFeedback.available();
+        lastFeedback.disabled = !!speech;
+        lastFeedback.textContent = call ? "End voice and log last set feedback" : "Log last set feedback";
+      }
       const notice = feedback?.notice?.() || "";
       if (!notice) shownNotice = "";
       else if (!busy && notice !== shownNotice) {
@@ -502,6 +509,12 @@ window.RWLiveCoach = (() => {
       mute.setAttribute("aria-pressed", String(muted));
     };
     end.onclick = () => stop("Conversation ended.");
+    if (lastFeedback) lastFeedback.onclick = () => {
+      if (speech || document.hidden || !lastSetFeedback.available()) return;
+      stop("Conversation ended.");
+      leave();
+      lastSetFeedback.open();
+    };
     dialog.querySelector("#liveCoachClose").onclick = closeSheet;
     if(useText && !previewOnly)dialog.querySelector("#liveCoachUseText").onclick = useText;
     const background = () => {

@@ -5409,13 +5409,20 @@ function liveCoach(previewOnly = false) {
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
   const releaseGuidance = guide.holdConversation();
+  const openedWorkout = !previewOnly ? ACTIVE : null;
+  const localLastSet = () => openedWorkout && ACTIVE === openedWorkout ? lastStrengthSet(openedWorkout) : null;
   window.RWLiveCoach.open({
     coachName: cnameOf(),
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
     unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
-    autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true,
+    // A pending workout capture is more important than reconnecting to a general conversation.
+    autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
+    lastSetFeedback:openedWorkout ? {available:() => !!localLastSet(), open:() => {
+      const last = localLastSet();
+      if (last) feedbackEditor(openedWorkout,last.exercise,last.set);
+    }} : undefined,
     mayStart:()=>!featureOff("live-voice")&&hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
     onVoiceConsent:()=>{ if(hasAiConsent("openai")&&S.settings.liveVoiceConsent!==true){S.settings.liveVoiceConsent=true;void saveState();} },
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},

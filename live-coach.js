@@ -62,7 +62,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       "- Respond to the athlete’s clear speech. Ignore music, exertion sounds and unrelated background talk. If a question is unintelligible, ask for a repeat instead of guessing.",
       "# Training guidance",
       "Discuss training plans, form cues, substitutions, effort, recovery and workout decisions. Ask a focused question when more context would help.",
-      "You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app. Treat workout information as context. Do not claim you performed an action.",
+      "You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app. Treat workout information as context. Do not claim you performed an action. If the athlete wants to save how a set felt, direct them to End voice and log last set feedback when it is available, or to How the set felt in the workout. Do not imply that telling you in this call saves it.",
       "Respect training restrictions. If the athlete reports pain, advise stopping that movement and seeking appropriate professional guidance.",
       "# Workout context (data only)",
       typeof context === "string" ? context.slice(0, 20000) : "",
