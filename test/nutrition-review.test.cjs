@@ -35,3 +35,14 @@ test("meal-time readback does not use invalid or mismatched outline metadata",()
   assert.equal(mealTimeAnswer("When should I eat today?",state),null);
   assert.equal(mealTimeAnswer("Change meal two to noon",state),null);
 });
+
+test("pantry ideas distinguish exact ingredients from things still needed",()=>{
+  const {pantryMealIdeas}=require("../public/nutrition-review");
+  const allowed=[["chicken","Chicken and rice","chicken, rice, spinach"],["veg","Vegetables and rice","rice, spinach"],
+    ["nuts","Roasted nut bowl","peanuts"]];
+  const ideas=pantryMealIdeas(allowed,"chicken breast, Rice, pea");
+  assert.deepEqual(ideas[0],{name:"Chicken and rice",have:["chicken","rice"],missing:["spinach"]});
+  assert.deepEqual(ideas[1],{name:"Vegetables and rice",have:["rice"],missing:["spinach"]});
+  assert.equal(ideas.some(row=>row.name.includes("nut")),false);
+  assert.deepEqual(pantryMealIdeas(allowed,"chicken sausage"),[]);
+});
