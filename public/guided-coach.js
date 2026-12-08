@@ -96,6 +96,7 @@
     const days=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
     return {weekday:days.indexOf(match[1]),tomorrow:match[1]==="tomorrow"};
   }
+  const remainingTarget = new RegExp("^(?:set|change) (?:the )?remaining (?:working )?sets (?:to|at) ("+workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?) (?:for|and) ("+workoutNumber+") reps?(?: today)?$");
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
@@ -107,6 +108,13 @@
     if (/^(?:that was |it was )?(?:way )?too (heavy|light)$/.test(text)) return {type:"effort", easy:text.endsWith("light")};
     if (/^(?:be quiet|quiet|stop talking|sh+)$/.test(text)) return {type:"pause_coach"};
     if (/^(?:mute|mute coach)$/.test(text)) return {type:"mute_coach_mic"};
+    const remaining=remainingTarget.exec(text);
+    if(remaining){
+      const weight=readWorkoutNumber(remaining[1]),reps=readWorkoutNumber(remaining[3]);
+      if(weight>0&&weight<=2000&&Number.isInteger(reps)&&reps>0&&reps<=200)
+        return {type:"under_limit_targets",weight,unit:/^k/.test(remaining[2])?"kg":"lb",reps};
+      return {type:"invalid_under_limit_targets"};
+    }
     const weightLimit=/^(?:set (?:this (?:exercise|machine)'s |today's |the )?(?:equipment |machine )?(?:load )?(?:limit|max(?:imum)?) to |this machine (?:maxes out at|only goes up to)|this (?:exercise|machine)'s (?:equipment |load )?(?:limit|max(?:imum)?) is)\s*(.+)$/.exec(text);
     if(weightLimit){
       const reading=/^(.+?)\s*(pounds?|lbs?|kg|kilograms?)$/.exec(weightLimit[1].replace(/ (?:today|for this workout)$/,""));
