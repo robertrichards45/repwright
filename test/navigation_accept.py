@@ -4,9 +4,9 @@ import asyncio, os
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
-LINKS = """() => [...new Set([...document.querySelectorAll('nav.tabs a[href^="#"], main a[href^="#"], header a[href^="#"], header button[onclick*="hash"]')]
+LINKS = """() => [...new Set([...document.querySelectorAll('nav.tabs a[href^="#"], main a[href^="#"], header a[href^="#"], header [data-nav]')]
   .filter(a => a.getBoundingClientRect().width && !a.closest('[hidden]'))
-  .map(a => (a.getAttribute('href') || (a.getAttribute('onclick').match(/hash\\s*=\\s*'([^']+)'/) || [,''])[1]).replace(/^#/, '').split('/')[0]).filter(Boolean))]"""
+  .map(a => (a.getAttribute('href') || a.dataset.nav || '').replace(/^#/, '').split('/')[0]).filter(Boolean))]"""
 TARGETS = {"train": 1, "coach": 1, "history": 2, "checkin": 2, "fuel": 2, "tools": 2, "connect": 2, "library": 1, "progress": 1, "plan": 2, "settings": 2, "body": 2}
 
 async def main():
