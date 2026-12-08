@@ -137,8 +137,12 @@ window.RWGuidedSession = (() => {
       release.command = async (text, signal, capabilities) => {
         if (!ownsPanel() || signal.aborted) return {text:"The workout changed."};
         const feedbackStatus = setFeedbackStatus?.(text);
-        if (feedbackStatus) return capabilities?.installedVoicePrivateReadback === true
-          ? {text:feedbackStatus,privateRead:true} : {text:"Check Train or History to see set feedback.",quiet:true};
+        if (feedbackStatus) {
+          const answer=await feedbackStatus;
+          if(!ownsPanel()||signal.aborted)return {text:"The workout changed.",quiet:true};
+          return capabilities?.installedVoicePrivateReadback === true
+            ? {text:answer,privateRead:true} : {text:"Check Train or History to see set feedback.",quiet:true};
+        }
         const parsed = RWGuided.parse(text);
         // An older cached panel might send returned text to cloud speech.
         // Do not hand it a private note unless it explicitly supports installed-only playback.
@@ -807,7 +811,11 @@ window.RWGuidedSession = (() => {
       }
       if (expectedPrompt && !currentPrompt(expectedPrompt)) return status("That check-in expired. Your answer wasn’t saved.");
       const feedbackStatus = setFeedbackStatus?.(text);
-      if (feedbackStatus) return say(feedbackStatus,true,false,true);
+      if (feedbackStatus) {
+        const scope=session, answer=await feedbackStatus;
+        if (session===scope && available() && !document.hidden) return say(answer,true,false,true);
+        return;
+      }
       if (currentPrompt() && (prompted.type !== "effort" || ["question","skip","cancel"].includes(command.type))) return answerPrompt(text);
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }

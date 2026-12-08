@@ -77,6 +77,19 @@ async def main():
         await page.locator("#liveCoachText").fill("Last set feedback from my last workout")
         await page.locator("#liveCoachSend").click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Too hard; written note saved")
+        await page.locator("#liveCoachClose").click()
+        await page.goto(BASE+"/#coach")
+        # The persisted note is newer than this view. The Coach should trust the store,
+        # not the prior in-memory copy, without waiting for a cross-tab refresh message.
+        await page.evaluate("""async()=>{
+          const saved=await RWDB.get('kv','active');
+          saved.exercises[0].sets[1].feedback={effort:'right',note:'Saved elsewhere, not copied into chat'};
+          await RWDB.put('kv','active',saved);
+          if(window.__rw.state.ACTIVE.exercises[0].sets[1].feedback)throw Error('fixture no longer has a stale view');
+        }""")
+        await ask("Did Coach save my last set feedback?", "About right; written note saved")
+        chat=await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
+        assert "Saved elsewhere, not copied into chat" not in chat
         assert not requests and not errors, (requests,errors)
         await browser.close()
     print("PASS typed Coach and mocked device voice check exact latest feedback, preserve notes, and work offline.")
