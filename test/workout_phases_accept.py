@@ -132,8 +132,11 @@ async def main():
         await page.evaluate("()=>{window.__rw.state.S.settings.sound=false;window.timerTones=[];window.blockWorkoutAudio=false}")
         # Restore the original one-set scenario before testing workout summaries.
         await page.locator(f'[data-act=doneSet][data-ei="0"][data-si="{next_index}"]').click()
+        await expect(page.get_by_role("button",name="Complete set 2",exact=True)).to_be_visible()
         await g.locator("#phaseTarget_cooldown").fill("1")
         await g.get_by_role("button",name="Start cool-down timer").click()
+        await expect(g.locator("#phaseClock")).to_be_visible()
+        assert await page.evaluate("()=>window.__rw.state.ACTIVE.phaseTimer.target") == 60
         await page.clock.fast_forward(61000)
         await expect(g.locator("#phaseReached")).to_contain_text("Cool-down time reached")
         assert (await page.evaluate("()=>window.timerTones"))==[]
