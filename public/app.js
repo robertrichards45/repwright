@@ -2699,11 +2699,34 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
     return {ok:false,reason:"storage"};
   } finally { guidedWrite = false; }
 }
+function savedSetFeedbackAllowed(session, exercise, set) {
+  return ["repwright","past-workout"].includes(session?.source) && !!set?.done && exercise?.sets.includes(set);
+}
+async function saveHistoricalSetFeedback(session, exercise, set, input, options, expected) {
+  if (!SESS.includes(session) || !savedSetFeedbackAllowed(session,exercise,set) || JSON.stringify(session) !== expected)
+    return {ok:false,reason:"changed"};
+  const ei = session.exercises.indexOf(exercise), si = exercise.sets.indexOf(set);
+  if (ei < 0 || si < 0) return {ok:false,reason:"changed"};
+  const updated = JSON.parse(expected);
+  if (!applyExerciseFeedback(updated.exercises[ei],updated.exercises[ei].sets[si],input,options))
+    return {ok:false,reason:"invalid"};
+  // Old advice did not consider the corrected feedback. Leave a new AI review optional.
+  if (updated.coachReview) updated.coachReview.status = "stale";
+  try {
+    if (!await RWDB.compareAndPutCardioSession(session.id,expected,updated)) return {ok:false,reason:"changed"};
+    const index = SESS.indexOf(session);
+    if (index >= 0 && JSON.stringify(session) === expected) SESS[index] = updated;
+    return {ok:true};
+  } catch (error) { warnSave(error); return {ok:false,reason:"storage"}; }
+}
 function feedbackEditor(session, exercise, set) {
   if (!session || !exercise) return;
   const old = (set || exercise).feedback || {};
+  const historicalSet = session !== ACTIVE && !!set;
+  const originalSession = historicalSet ? JSON.stringify(session) : null;
+  const setLabel = set && setLabelSeq(exercise)[exercise.sets.indexOf(set)];
   const cardio = !set && exercise.kind === "cardio" && exercise.sets.length === 1 && !cardioInterval(exercise.target);
-  const dialog = sheet(`<h3>${esc(exercise.name)} · ${set ? "Set feedback" : "Exercise feedback"}</h3>
+  const dialog = sheet(`<h3>${esc(exercise.name)} · ${set ? `Set ${esc(setLabel)} feedback` : "Exercise feedback"}</h3>
     <form class="stack" id="exerciseFeedbackForm">
       <label class="f">How did it feel?<select name="effort"><option value="">Choose below or leave a note</option>${Object.entries(EFFORTS).map(([key,label]) => `<option value="${key}" ${key === old.effort ? "selected" : ""}>${label}</option>`).join("")}</select></label>
       ${set ? "" : `<label class="f">Would you do this exercise again?<select name="enjoyment"><option value="">No preference</option>${Object.entries(ENJOYMENT).map(([key,label])=>`<option value="${key}" ${old.enjoyment === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>`}
@@ -2718,15 +2741,16 @@ function feedbackEditor(session, exercise, set) {
     const values = new FormData(event.currentTarget);
     const actual = Number(values.get("minutes"));
     const previous = cardio ? Number(exercise.sets[0].min) : 0;
-    if (session === ACTIVE && set) {
+    if (set && (session === ACTIVE || historicalSet)) {
       const button = event.currentTarget.querySelector('button:not([type])');
       if (button.disabled) return;
       button.disabled = true;
       const at = set.at;
       const original = set.feedback;
-      const result = await saveGuidedPromptAnswer({type:"effort",workout:session,exercise,set,
-        valid:() => set.done && set.at === at && set.feedback === original},
-        values.get("note"),{effort:values.get("effort"),stoppedEarly:values.has("stopped")});
+      const options = {effort:values.get("effort"),stoppedEarly:values.has("stopped")};
+      const result = historicalSet ? await saveHistoricalSetFeedback(session,exercise,set,values.get("note"),options,originalSession)
+        : await saveGuidedPromptAnswer({type:"effort",workout:session,exercise,set,
+          valid:() => set.done && set.at === at && set.feedback === original},values.get("note"),options);
       button.disabled = false;
       if (!result.ok) return toast(result.reason === "invalid" ? "Choose how it felt or leave a note."
         : result.reason === "changed" ? "The set changed. Your feedback wasn’t saved." : "Couldn’t save your feedback. Try again.");
@@ -2735,7 +2759,8 @@ function feedbackEditor(session, exercise, set) {
       return toast("Choose how it felt, enter your time, or leave a note.");
     }
     closeSheet();
-    if (session !== ACTIVE) go("session/" + session.id);
+    if (historicalSet) render();
+    else if (session !== ACTIVE) go("session/" + session.id);
     else render();
     toast("Feedback saved");
   };
@@ -2893,13 +2918,17 @@ function workoutReviewData(session) {
 function canReviewWorkout() {
   return aiReady() && hasAiConsent(SERVER.provider) && (!SERVER.passcode || !!S.settings.aiPass);
 }
-function workoutReviewContent(session) {
-  const review = session.coachReview;
-  if (review?.status === "ready") return `<p>${esc(review.summary)}</p>
+function savedWorkoutReviewContent(review) {
+  return `<p>${esc(review.summary)}</p>
     ${Array.isArray(review.highlights) && review.highlights.length ? `<ul>${review.highlights.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
     ${Array.isArray(review.nextTime) && review.nextTime.length ? `<h4>Next workout</h4><ul>${review.nextTime.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
     <p class="small mute" style="margin:0">Written by AI from this workout’s log. It can be wrong and isn’t medical advice.</p>`;
-  const recap = workoutLogRecap(session);
+}
+function workoutReviewContent(session) {
+  const review = session.coachReview;
+  if (review?.status === "ready") return savedWorkoutReviewContent(review);
+  const recap = workoutLogRecap(session) + (review?.status === "stale" && review.summary
+    ? `<details><summary>Previous AI review, before feedback was edited</summary>${savedWorkoutReviewContent(review)}</details>` : "");
   if (reviewsInFlight.has(session.id)) return recap + `<p class="mute" role="status">Coach is preparing more feedback…</p>`;
   if (!S.settings.aiConsent || (SERVER.provider && !hasAiConsent(SERVER.provider)) || (SERVER.passcode && !S.settings.aiPass)) {
     return recap + `<p class="mute">Enable AI features in <a href="#settings" data-act="close">Settings</a> for a deeper review.</p>`;
@@ -3242,7 +3271,11 @@ VIEWS.session = () => {
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
-    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,setLabelSeq(e)[i])).join("")}</div>`).join("")}
+    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,setLabelSeq(e)[i])).join("")}
+  ${e.sets.some(set=>savedSetFeedbackAllowed(s,e,set)) ? `<details><summary>Log or edit set feedback</summary><div class="row">${e.sets.map((set,si) => {
+      const label = setLabelSeq(e)[si];
+      return savedSetFeedbackAllowed(s,e,set) ? `<button class="btn sm" data-act="historySetFeedback" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="${esc(e.name)}, set ${esc(label)} feedback">Set ${esc(label)} feedback</button>` : "";
+    }).join("")}</div></details>` : ""}</div>`).join("")}
   ${s.exercises.some(e => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run)) ? `<details class="card"><summary>Cardio distance settings</summary>${s.exercises.map((e,i) => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run) ? `<div class="stack"><b>${esc(e.name)}</b>${cardioDistanceFields(e,i,s.id)}</div>` : "").join("")}</details>` : ""}
   ${s.source === "repwright" ? `<div class="card stack"><h3>Exercise feedback</h3>${s.exercises.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(s,e,i)}</div>`).join("")}</div>` : ""}
   <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Share workout</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
@@ -6814,6 +6847,11 @@ document.addEventListener("click", async e => {
     case "exerciseFeedback": {
       const session = b.dataset.id ? SESS.find(s => s.id === b.dataset.id) : A;
       feedbackEditor(session, session?.exercises[ei]);
+      break;
+    }
+    case "historySetFeedback": {
+      const session = SESS.find(s=>s.id===b.dataset.id), exercise = session?.exercises[ei], set = exercise?.sets[si];
+      if (savedSetFeedbackAllowed(session,exercise,set)) feedbackEditor(session,exercise,set);
       break;
     }
     case "workoutNotes": workoutNotesEditor(A); break;
