@@ -6,7 +6,10 @@
   const nav = performance.getEntriesByType("navigation")[0];
   let seen = false, soundEnabled = false;
   try { seen = sessionStorage.getItem(key) === "1"; soundEnabled = localStorage.getItem(soundKey) === "1"; } catch (_) {}
-  if (!preview && (seen || document.hidden || (nav && nav.type !== "navigate"))) return;
+  // A link to an existing workout or Coach is a request to go there, not
+  // a new home-screen launch. Do not show a splash or acquire ambient audio.
+  const homeEntry = !location.hash || location.hash === "#" || location.hash === "#today";
+  if (!preview && (!homeEntry || seen || document.hidden || (nav && nav.type !== "navigate"))) return;
   if (!preview) { try { sessionStorage.setItem(key, "1"); } catch (_) {} }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const css = document.createElement("style");
@@ -51,9 +54,10 @@
     }
     return svg;
   }
-  async function strike(impactAt) {
+  const canPlayAutomatically = () => navigator.audioSession?.type === "ambient";
+  async function strike(impactAt, ambientOnly) {
     stopAudio();
-    if (document.hidden || !overlay) return;
+    if (document.hidden || !overlay || (ambientOnly && !canPlayAutomatically())) return;
     const Context = window.AudioContext || window.webkitAudioContext;
     if (!Context) return;
     let ctx;
@@ -63,7 +67,10 @@
       if (ctx.state !== "running") {
         await Promise.race([ctx.resume(), new Promise((_, reject) => setTimeout(() => reject(Error("audio not permitted")), 180))]);
       }
-      if (ctx.state !== "running" || token !== generation || ctx !== audio || document.hidden) {
+      // The browser can change audio mode while resuming. Do not let an
+      // automatic intro take over a now non-ambient session.
+      if (ctx.state !== "running" || token !== generation || ctx !== audio || document.hidden ||
+          (ambientOnly && !canPlayAutomatically())) {
         if (ctx === audio) stopAudio(); return;
       }
       const duration = 1.25, rate = ctx.sampleRate, length = Math.floor(duration * rate);
@@ -112,10 +119,15 @@
     timer = setTimeout(close, reduced ? 900 : 4000);
     // Automatic playback is opt-in and attempted only in an already ambient audio session.
     // Do not change the system audio session or interfere with music, navigation or Coach.
-    if (withSound || (soundEnabled && !reduced && navigator.audioSession && navigator.audioSession.type === "ambient")) void strike(impactAt);
+    if (withSound) void strike(impactAt, false);
+    else if (soundEnabled && !reduced) void strike(impactAt, true);
   }
   document.addEventListener("pointerdown", e => { if (overlay && !overlay.contains(e.target)) close(); }, true);
+  if (!preview) document.addEventListener("focusin", e => {
+    if (overlay && !overlay.contains(e.target)) close();
+  });
   document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+  window.addEventListener("hashchange", close);
   document.addEventListener("visibilitychange", () => { if (document.hidden) close(); });
   window.addEventListener("pagehide", close);
   if (preview) {
