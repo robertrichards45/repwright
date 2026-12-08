@@ -265,7 +265,8 @@ window.RWLiveCoach = (() => {
         const isCurrent = () => current === speech && !document.hidden && dialog.isConnected;
         const target = spoken ? current.feedbackCandidate : feedback?.get();
         const key = current.feedbackKey || (target?.matches?.(words) ? target.key : null);
-        const local = key ? await feedback.answer(key,words,current.controller.signal) :
+        const local = key ? await feedback.answer(key,words,current.controller.signal,
+          current.feedbackKey ? (spoken ? "spoken" : "typed") : undefined) :
           await commandTurn?.(words,current.controller.signal,{installedVoicePrivateReadback:true});
         if (!isCurrent()) return;
         if (key || local) {
