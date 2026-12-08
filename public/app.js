@@ -7043,30 +7043,33 @@ document.addEventListener("click", async e => {
       break;
     }
     case "backup": {
-      const settings = {...S.settings};
-      delete settings.aiPass;
-      delete settings.aiConsent;
-      delete settings.aiConsentProvider;
-      delete settings.liveVoiceConsent;
-      const backup = {app:"Repwright", version:1, exported:new Date().toISOString(), state:{...S, settings}, programs:Object.values(PROGS), sessions:SESS, meals:FOOD, ...(ACTIVE ? {active:JSON.parse(JSON.stringify(ACTIVE))} : {})};
+      if (b.disabled) break;
+      b.disabled = true;
+      const at=Date.now();
+      let backup;
       try {
-        const raw=await RWDB.get("kv","fitnessTests");
-        if(raw!=null)backup.fitnessTests=(await RWFitnessTests.prepareBackupMerge(undefined,raw)).next;
-        const gyms=await RWDB.get("kv","gymProfiles");
-        if(gyms!=null)backup.gymProfiles=RWNamedGyms.normalize(gyms,Object.keys(RW.EQUIP));
-        const targets=await RWDB.get("kv","workoutTargets");
-        if(targets!=null)backup.workoutTargets=RWWorkoutTargets.mergeBackup(null,targets).next;
-        const presets=await RWDB.get("kv","workoutReminderPresets");
-        if(presets!=null)backup.workoutReminderPresets=RWWorkoutReminders.mergePresetBackup(null,presets).next;
-      } catch(error) { toast("Could not include saved fitness records. No backup was created; review storage and try again."); break; }
-      let verified;
-      try{
-        verified=window.crypto?.subtle?.digest?await RWBackupIntegrity.add(backup):backup;
-      }catch(error){toast("Could not verify the backup file. No backup was created; try again.");break;}
-      download(`beyondrep-backup-${ymd()}.json`, JSON.stringify(verified, null, 1), "application/json");
-      // RW-P56.02: the app can only confirm it created the file, not where the athlete saved it.
-      S.lastBackup = {at:Date.now(), sessions:SESS.length, programs:Object.keys(PROGS).length};
-      await saveState(); render();
+        const saved=await RWDB.readBackup();
+        const state=saved.state??JSON.parse(JSON.stringify(S));
+        const settings={...state.settings};
+        for(const key of ["aiPass","aiConsent","aiConsentProvider","liveVoiceConsent"])delete settings[key];
+        backup={app:"Repwright",version:1,exported:new Date(at).toISOString(),state:{...state,settings},
+          programs:saved.programs,sessions:saved.sessions.sort((a,b)=>b.start-a.start),meals:saved.meals,
+          ...(saved.active ? {active:saved.active} : {})};
+        if(saved.fitnessTests!=null)backup.fitnessTests=(await RWFitnessTests.prepareBackupMerge(undefined,saved.fitnessTests)).next;
+        if(saved.gymProfiles!=null)backup.gymProfiles=RWNamedGyms.normalize(saved.gymProfiles,Object.keys(RW.EQUIP));
+        if(saved.workoutTargets!=null)backup.workoutTargets=RWWorkoutTargets.mergeBackup(null,saved.workoutTargets).next;
+        if(saved.workoutReminderPresets!=null)backup.workoutReminderPresets=RWWorkoutReminders.mergePresetBackup(null,saved.workoutReminderPresets).next;
+        if(window.crypto?.subtle?.digest)backup=await RWBackupIntegrity.add(backup);
+      } catch(error) {
+        toast("Couldn’t read or verify the saved workout records. No backup was created.");
+        b.disabled=false;
+        break;
+      }
+      download(`beyondrep-backup-${ymd()}.json`, JSON.stringify(backup, null, 1), "application/json");
+      // Count records in the actual downloaded snapshot, not any newer edits in view.
+      try { S.lastBackup = await RWDB.markBackupCreated({at,sessions:backup.sessions.length,programs:backup.programs.length}); }
+      catch { toast("Backup created, but the backup date couldn’t be updated on this device."); }
+      b.disabled=false; render();
       break;
     }
     case "wipe": sheet(`<h3>Delete all BeyondRep data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;

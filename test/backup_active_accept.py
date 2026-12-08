@@ -37,9 +37,20 @@ async def main():
         await a.locator('input[data-ei="0"][data-si="0"][data-in="r"]').fill("8")
         await a.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click(); await a.wait_for_timeout(300)
         await a.goto(BASE + "/#settings"); await a.wait_for_timeout(300)
+        # Storage may have a more recent set correction or food entry than the open tab.
+        await a.evaluate("""async () => {
+          const active=await RWDB.get('kv','active');
+          active.exercises[0].sets[0].feedback={effort:'hard',note:'Last rep slowed'};
+          await RWDB.put('kv','active',active);
+          await RWDB.put('meals','2026-12-07',[{id:'saved-snapshot-meal',name:'Saved meal',kcal:220}]);
+          const state=(await RWDB.get('kv','state'))||window.__rw.state.S;
+          await RWDB.put('kv','state',{...state,profile:{...state.profile,firstName:'Latest profile'}});
+        }""")
         async with a.expect_download() as dl:
             await a.locator("[data-act=backup]").first.click()
         path = await (await dl.value).path()
+        await a.wait_for_function("async()=>!!(await RWDB.get('kv','state')).lastBackup?.at")
+        assert await a.evaluate("async()=> (await RWDB.get('kv','state')).profile.firstName") == "Latest profile"
 
         # New phone: the in-progress workout comes back with its logged set, and the checksum still verifies.
         b = await phone(browser, errors)
@@ -48,8 +59,11 @@ async def main():
         active = await b.evaluate("async () => await RWDB.get('kv','active')")
         assert active and active["exercises"][0]["name"] == "Barbell bench press", active
         assert [s["w"], s["r"], s["done"]] == ["135", "8", True] if (s := active["exercises"][0]["sets"][0]) else False
+        assert s["feedback"] == {"effort":"hard","note":"Last rep slowed"}
+        assert (await b.evaluate("async () => (await RWDB.get('meals','2026-12-07'))[0].id")) == "saved-snapshot-meal"
         await b.goto(BASE + "/#train"); await b.wait_for_timeout(300)
         assert await b.locator("[data-act=finishW]").count() >= 1
+        await expect(b.locator("[data-set-feedback]").first).to_contain_text("Last rep slowed")
 
         # A phone with its own open workout keeps it.
         c = await phone(browser, errors)
