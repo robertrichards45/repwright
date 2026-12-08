@@ -98,7 +98,7 @@ function launchFixture({stored=null,preview=false,ambient=true,audioType=null,au
   const window={AudioContext,addEventListener(){}};
   const ctx={document:doc,window,location:{hash},navigator:{audioSession:{type:audioType || (ambient?'ambient':'playback'),state:audioState}},performance:{getEntriesByType:()=>[],now:()=>0},
     sessionStorage:{getItem:()=>null,setItem(){}},localStorage:{getItem:()=>stored},matchMedia:()=>({matches:reduced}),Image:function(){return el('img');},
-    setTimeout(fn,ms){timers.push({fn,ms});return timers.length;},clearTimeout(){}};
+    atob, setTimeout(fn,ms){timers.push({fn,ms});return timers.length;},clearTimeout(){}};
   runInNewContext(launch,ctx);
   return {body,replay,track,timers,listeners};
 }
@@ -107,9 +107,14 @@ test('intro contains only Skip, retains four-second timing and has layered fine 
   assert.equal(overlay.children[1].children.length,1);
   assert.equal(overlay.children[1].children[0].textContent,'Skip');
   assert.equal(f.timers[0].ms,4000);
-  const fractures=overlay.children[0].children[0].children;
-  assert.equal(fractures.length,24);
-  assert.equal(fractures.filter(p=>p.attrs.class==='br-crack-hairline').length,8);
+  const svg=overlay.children[0].children[0], fractures=svg.children.filter(p=>p.tag==='path');
+  assert.equal(fractures.length,8);
+  for (const klass of ['br-crack-cavity','br-crack-wall-lit','br-crack-wall-dark','br-crack-facet','br-crack-rim','br-crack-dust']) {
+    const part=fractures.find(p=>p.attrs.class===klass);
+    assert.ok(part && part.attrs.d.length>100 && part.attrs.d.includes('Z'),klass);
+  }
+  assert.ok(svg.children.some(p=>p.tag==='defs'));
+  assert.ok(svg.children.some(p=>p.attrs.class==='br-impact-recess'));
   assert.equal(f.track.starts,0);
   assert.match(app,/id="launchSoundSetting"/);
   assert.match(app,/localStorage.setItem\("br-forged-launch-sound-v1", e.target.checked \? "1" : "0"\)/);
@@ -118,12 +123,12 @@ test('new local impact has bounded samples, strong attack and decaying tail; no 
   const f=launchFixture({stored:'1'});
   assert.equal(f.track.starts,1);
   const samples=f.track.samples;
-  assert.ok(samples.length>=44000);
+  assert.equal(samples.length,45600);
   let peak=0,energy=0,tail=0;
   for(let i=0;i<samples.length;i++){assert.ok(Number.isFinite(samples[i]));peak=Math.max(peak,Math.abs(samples[i]));if(i<2400)energy+=samples[i]**2;if(i>=samples.length-2400)tail+=samples[i]**2;}
-  assert.ok(peak>.8&&peak<.83);
+  assert.ok(peak>.89&&peak<.901);
   assert.ok(energy>tail*100);
-  assert.ok(peak*f.track.gain<.75);
+  assert.ok(peak*f.track.gain<.84);
   assert.equal(launchFixture({ambient:false}).track.starts,0);
   assert.equal(launchFixture({hash:'#train'}).body.children.length,0);
   assert.equal(launchFixture({reduced:true}).track.starts,0);
@@ -137,4 +142,14 @@ test('default audio mode permits safe launch audio without changing its mode; ac
   assert.equal(launchFixture({audioType:'auto',audioState:'interrupted'}).track.starts,0);
   assert.equal(launchFixture({audioType:'play-and-record'}).track.starts,0);
   assert.equal(launchFixture({audioType:'auto',stored:'0'}).track.starts,0);
+});
+
+test('launch is preloaded and starts before the ordered deferred app modules',()=>{
+  const html=readFileSync(require.resolve('../public/index.html'),'utf8');
+  assert.ok(html.indexOf('<script src="forged-launch.js"></script>') < html.indexOf('<script src="db.js" defer></script>'));
+  assert.ok(html.includes('<link rel="preload" href="forged-launch.js" as="script">'));
+  assert.ok(html.includes('<link rel="preload" href="brand/fp/shield-216.webp" as="image">'));
+  assert.ok(html.includes('<script src="app.js" defer></script>'));
+  assert.equal((html.match(/<script src="forged-launch.js"/g)||[]).length,1);
+  assert.ok(launch.includes('const IMPACT_MS = 280, LAUNCH_MS = 4000'));
 });
