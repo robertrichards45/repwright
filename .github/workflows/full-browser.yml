@@ -72,6 +72,7 @@ jobs:
           python test/journey_accept.py
           python test/library_accept.py
           python test/memory_injection_accept.py
+          python test/manual_set_commit_accept.py
           python test/mic_mute_accept.py
           python test/multiwindow_accept.py
           python test/navigation_accept.py

@@ -384,6 +384,7 @@ test('explicitly unmarking a cardio set keeps it out of the finished workout', a
   const app = logger();
   app.setup();
   app.heartRate('146');
+  await app.persist();
   await app.click('doneSet', {si:'0'});
   await app.click('doneSet', {si:'0'});
   app.heartRate('153', 1);

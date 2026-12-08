@@ -116,6 +116,9 @@ function mergeEdits(base, mine, theirs) {
   return mine;
 }
 let activeSyncBase = null, localActiveWrites = 0;
+const activeWriteWaiters = [];
+const waitForLocalActiveWrites = () => localActiveWrites
+  ? new Promise(resolve => activeWriteWaiters.push(resolve)) : Promise.resolve();
 const saveActive = async () => {
   localActiveWrites++;
   try {
@@ -131,7 +134,10 @@ const saveActive = async () => {
     }
     await RWDB.put("kv", "active", ACTIVE && JSON.parse(JSON.stringify(ACTIVE)));
   } catch (error) { warnSave(error); }
-  finally { localActiveWrites--; }
+  finally {
+    localActiveWrites--;
+    if (!localActiveWrites) activeWriteWaiters.splice(0).forEach(resolve=>resolve());
+  }
 };
 const saveFood = d => RWDB.put("meals", d, FOOD[d] || []).catch(warnSave);
 function applyAppearance() {
@@ -1700,9 +1706,14 @@ function quickLog(ei, si) {
       closeSheet(); return toast("The next set changed. Open it again.");
     }
     const fields = new FormData(form);
-    Object.assign(set, {w:fields.get("weight"), u:units, r:fields.get("reps"), rpe:fields.get("rpe")});
-    closeSheet();
-    await completeSet(ei, si, {usePlaceholders:false});
+    const button=form.querySelector('button:not([type])');
+    if(button.disabled)return;
+    button.disabled=true;
+    try {
+      const committed=await completeManualSet(ei,si,{usePlaceholders:false,
+        values:{w:fields.get("weight"),u:units,r:fields.get("reps"),rpe:fields.get("rpe")}});
+      if(committed&&dialog.isConnected)closeSheet();
+    } finally {button.disabled=false;}
   };
 }
 function cardioDistanceFields(exercise, ei, id = "", draft = false) {
@@ -2284,6 +2295,34 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     await saveActive();
     render();
   });
+}
+async function completeManualSet(ei,si,{usePlaceholders=true,values}={}) {
+  const workout=ACTIVE,exercise=workout?.exercises[ei],set=exercise?.sets[si];
+  if(!set||exercise.skipped)return false;
+  const marker=[set.done,set.at];
+  // A field's change event can start an IndexedDB write immediately before the tap.
+  await waitForLocalActiveWrites();
+  if(ACTIVE!==workout||workout.exercises[ei]!==exercise||exercise.sets[si]!==set||
+     set.done!==marker[0]||set.at!==marker[1]){
+    toast("The workout changed. This set wasn’t updated.");
+    return false;
+  }
+  if(guidedWrite||workoutPhaseWrite||finishingWorkout){
+    toast("Another workout update is saving. Try again in a moment.");return false;
+  }
+  const expected=guidedWorkoutKey(workout);
+  guidedWrite=true;
+  try {
+    await completeSet(ei,si,{usePlaceholders,strict:true,values,expected});
+    return true;
+  } catch(error) {
+    if(error.message==="guided_stale"){
+      queueOtherWindowRefresh();
+      toast("The workout changed. This set wasn’t updated.");
+    } else if(workout.interval)toast("Stop the interval timer or finish the rounds before logging another set.");
+    else toast("Couldn’t save this set. Try again.");
+    return false;
+  } finally {guidedWrite=false;}
 }
 function guidedSetKey(workout, next) {
   const set = next?.e.sets[next.si];
@@ -7005,7 +7044,7 @@ document.addEventListener("click", async e => {
     }
     case "startIntervals": startIntervals(A?.exercises[ei]); break;
     case "stopIntervals": tickIntervals(Date.now(), true); break;
-    case "doneSet": completeSet(ei, si); break;
+    case "doneSet": await completeManualSet(ei, si); break;
     case "addSet": { const e2 = A.exercises[ei], ss = e2.sets; const l = ss[ss.length - 1] || {}; if (e2.sides) { ss.push(blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"L"}), blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"R"})); } else ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
     case "setOptions": { const e2 = A.exercises[ei]; if (e2) setOptionsSheet(e2); break; }
     case "rest": if (b.dataset.d === "skip") { restEnd = 0; A && (A.restEnd = 0); const t = $("#timer"); if (t) t.remove(); native({type:"restCancel"}); if (guide.enabled()) void guide.nextCue(); } else { restEnd += +b.dataset.d * 1000; A && (A.restEnd = restEnd); native({type:"restStart", seconds:Math.max(0, (restEnd - Date.now()) / 1000), title:restFor}); } if (A) saveActive(); tickFn(); break;
