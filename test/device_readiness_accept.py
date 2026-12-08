@@ -149,6 +149,17 @@ async def main():
         await expect(web.locator("#deviceTimerStatus")).to_have_count(0)
         assert await web.evaluate("()=>window.timerMediaPauses")>pauses
         await web.evaluate("()=>location.hash='help'")
+        # An actual workout fallback already owns the media element. The
+        # diagnostic should leave it alone and report that the alarm took priority.
+        await web.evaluate("()=>{window.timerToneBlocked=true;window.timerMediaHangs=true;}")
+        await timer.click()
+        await web.clock.fast_forward(9950)
+        await web.evaluate("()=>{ void playTimerMedia(880); }")
+        real_pauses=await web.evaluate("()=>window.timerMediaPauses")
+        await web.clock.run_for(250)
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("A workout alarm took priority")
+        assert await web.evaluate("()=>window.timerMediaPauses")==real_pauses
+        await web.clock.run_for(800)
         await web.evaluate("()=>{window.timerToneBlocked=false;window.timerMediaHangs=false;}")
         assert expected==await web.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
         assert not any(path in url for url in web_requests for path in ("/api/ai","/api/voice","/api/guided-voice","/api/live-coach"))

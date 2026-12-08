@@ -2696,33 +2696,39 @@ function localTimerWave(frequency) {
   }
   return new Blob([bytes],{type:"audio/wav"});
 }
-let stopTimerMedia=null;
-function playTimerMedia(frequency,signal) {
+let timerMedia=null;
+function playTimerMedia(frequency,diagnosticSignal) {
+  const signal=diagnosticSignal;
+  const diagnostic=!!diagnosticSignal;
   if(signal?.aborted||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
     return Promise.resolve(false);
-  stopTimerMedia?.();
+  // The abortable Help check must never steal the fallback player from
+  // an actual workout timer. A real alarm can replace a diagnostic instead.
+  if(diagnostic && timerMedia && !timerMedia.diagnostic)return Promise.resolve("busy");
+  timerMedia?.dispose(!diagnostic && timerMedia.diagnostic ? "busy" : false);
   return new Promise(resolve=>{
     let player,url,deadline,disposed=false;
     const visibility=()=>{if(document.hidden)dispose();};
-    function dispose(){
+    const cancel=()=>dispose();
+    function dispose(result=false){
       if(disposed)return;
       disposed=true;
       clearTimeout(deadline);
       document.removeEventListener("visibilitychange",visibility);
-      signal?.removeEventListener("abort",dispose);
-      if(stopTimerMedia===dispose)stopTimerMedia=null;
+      signal?.removeEventListener("abort",cancel);
+      if(timerMedia?.dispose===dispose)timerMedia=null;
       try{player?.pause();if(player)player.src="";}catch{}
       if(url)URL.revokeObjectURL(url);
-      resolve(false);
+      resolve(result);
     }
     try{
       url=URL.createObjectURL(localTimerWave(frequency));
       player=new window.Audio(url);
-      stopTimerMedia=dispose;
-      player.addEventListener("ended",dispose,{once:true});
-      player.addEventListener("error",dispose,{once:true});
+      timerMedia={diagnostic,dispose};
+      player.addEventListener("ended",cancel,{once:true});
+      player.addEventListener("error",cancel,{once:true});
       document.addEventListener("visibilitychange",visibility);
-      signal?.addEventListener("abort",dispose,{once:true});
+      signal?.addEventListener("abort",cancel,{once:true});
       deadline=setTimeout(dispose,650);
       void Promise.resolve(player.play()).then(()=>{
         if(disposed)return;
@@ -2730,7 +2736,7 @@ function playTimerMedia(frequency,signal) {
         clearTimeout(deadline);
         deadline=setTimeout(dispose,1100);
         resolve(true);
-      },dispose);
+      },cancel);
     }catch{dispose();}
   });
 }
@@ -2752,7 +2758,9 @@ async function playCountdownChime(frequency=880,signal) {
     if(performance.now()-issued>1250)return "unavailable";
     if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal))return "started";
   }
-  if(await playTimerMedia(frequency,signal))return "media";
+  const result=await playTimerMedia(frequency,signal);
+  if(result==="busy")return "busy";
+  if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
 }
 function timerSignal(frequency,signal) {
@@ -4965,7 +4973,8 @@ function tickDeviceTimerCheck(){
         media:"BeyondRep started the chime with its alternate audio player. If you didn’t hear it, check your media volume and audio output.",
         disabled:"Timer chimes are turned off in Settings → Logger.",
         hidden:"The chime didn’t play while BeyondRep was away or paused. Keep this screen open and try again.",
-        unavailable:"BeyondRep couldn’t start the chime. Tap Play a short audio test, then retry the timer."
+        unavailable:"BeyondRep couldn’t start the chime. Tap Play a short audio test, then retry the timer.",
+        busy:"A workout alarm took priority. Try the check again after the alarm finishes."
       }[outcome];
       deviceTimerMessage=resultPrefix+" "+detail;
       drawDeviceTimerCheck();
@@ -6683,7 +6692,7 @@ function liveCoach(previewOnly = false) {
       "Coach questions", {interactive:false,signal});
     // A structured proposal in a spoken reply becomes a change card; only the plain words are spoken.
     const offered = typeof response.text === "string" ? coachCloudChange(response.text) : {content:""};
-    if (offered.change) { CHAT.push({role:"assistant",content:offered.content,local:true,change:offered.change}); try { await RWDB.put("kv","chat",CHAT); } catch {} }
+    if (offered.change) await chatAppend({role:"assistant",content:offered.content,local:true,change:offered.change});
     const reply = offered.content.trim() + (offered.change ? " Say yes to save it, or no to leave your plan as it is." : "");
     if (!reply) throw new Error("The coach didn’t return a reply. Tap to speak again.");
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
@@ -6910,8 +6919,7 @@ function reviewCoachRest(command,question) {
       if (dialog.isConnected) closeSheet();
       if (!result.ok) return toast("Your workout or timer changed. Nothing was applied.");
       const text = result.seconds > 0 ? `Rest is running with ${result.seconds} seconds left.` : "The rest timer has ended.";
-      CHAT.push({role:"user",content:question,local:true},{role:"assistant",content:text,local:true});
-      await RWDB.put("kv","chat",CHAT);
+      await chatAppend({role:"user",content:question,local:true},{role:"assistant",content:text,local:true});
     } catch (error) { warnSave(error); }
     finally { coachBusy=false; render(); }
   };
@@ -6952,8 +6960,7 @@ function reviewCoachSet(question) {
       const result = await dispatchGuidedAction({type:"log_set",target,workoutTarget,values:{w:weight,r:reps,u:unit}});
       if (dialog.isConnected) closeSheet();
       if (!result.ok) return toast(result.reason === "storage" ? "The set couldn’t be saved. Check Train and try again." : "The workout changed. No set was logged.");
-      CHAT.push({role:"user",content:question,local:true},{role:"assistant",content:`Logged ${showSet}: ${reps} reps at ${amount}.`,local:true});
-      await RWDB.put("kv","chat",CHAT);
+      await chatAppend({role:"user",content:question,local:true},{role:"assistant",content:`Logged ${showSet}: ${reps} reps at ${amount}.`,local:true});
     } catch (error) { warnSave(error); }
     finally { coachBusy=false; render(); }
   };
@@ -7317,6 +7324,31 @@ function pendingCoachChange() {
   const change = latestCoachChange();
   return change?.status === "pending" && coachChangeHandlers.has(change.id) ? change : null;
 }
+// BR3-02: chat writes merge instead of overwriting, so two open windows (or text and voice at once) never erase
+// each other's messages. Only this window's unsaved messages are added; card status changes carry over; a chat
+// cleared elsewhere isn't resurrected.
+let chatUnsaved = [], chatSaving = Promise.resolve();
+function chatAppend(...messages) {
+  for (const m of messages) { m.mid ||= coachChangeId(); CHAT.push(m); chatUnsaved.push(m); }
+  return persistCoachChat();
+}
+function persistCoachChat() {
+  chatSaving = chatSaving.then(async () => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const raw = await RWDB.get("kv", "chat"), stored = Array.isArray(raw) ? raw : [];
+      const local = new Map(CHAT.filter(m => m.change?.id).map(m => [m.change.id, m.change]));
+      const merged = stored.map(m => m.change?.id && local.has(m.change.id) ? {...m, change:local.get(m.change.id)} : m);
+      // Identity, not text: the same question can rightly get the same answer twice.
+      const has = new Set(merged.map(m => m.mid).filter(Boolean));
+      for (const m of chatUnsaved) if (!has.has(m.mid)) merged.push(m);
+      const next = merged.slice(-200);
+      const result = await RWDB.compareAndPutCoachChat(JSON.stringify(stored), next);
+      if (result.saved) { chatUnsaved = []; CHAT.splice(0, CHAT.length, ...next); return true; }
+    }
+    return false;
+  }).catch(error => { warnSave(error); return false; });
+  return chatSaving;
+}
 function coachChangeCard(c) {
   const live = c.status === "pending" && coachChangeHandlers.has(c.id);
   const status = {saving:"Saving…", saved:"Saved", cancelled:"Cancelled — nothing changed", undone:"Undone", stale:"Not saved — the records changed", pending:live ? "" : "Expired — ask again"}[c.status] || "";
@@ -7328,10 +7360,14 @@ function coachChangeCard(c) {
       : `<p class="small cc-status" role="status">${esc(status)}</p>`}
     ${c.status === "saved" && c.undo ? `<button type="button" class="btn sm ghost" data-act="coachChangeUndo" data-id="${esc(c.id)}">Undo</button>` : ""}</div>`;
 }
+let coachReplay = false;
 async function coachPost(q, content, extra = null) {
-  if (q != null) CHAT.push({role:"user", content:q, local:true});
-  if (content) CHAT.push({role:"assistant", content, local:true, ...(extra || {})});
-  try { await RWDB.put("kv", "chat", CHAT); } catch (error) { warnSave(error); }
+  if (coachReplay) q = null;      // re-checking an earlier request: don't repeat the athlete's words
+  if (content && coachCapture) coachCapture.said.push(content);
+  const add = [];
+  if (q != null) add.push({role:"user", content:q, local:true});
+  if (content) add.push({role:"assistant", content, local:true, ...(extra || {})});
+  await chatAppend(...add);
   if (route() === "coach") render();
   window.dispatchEvent(new CustomEvent("rw-coach-change", {detail:{content, change:extra?.change || null}}));
 }
@@ -7341,7 +7377,7 @@ function coachAsk(q, question, state, choices = null) {
 }
 function offerCoachChange(q, proposal, apply, say = null) {
   const id = coachChangeId();
-  coachChangeHandlers.set(id, {apply});
+  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q});
   coachChangeQuestion = null;
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{})};
@@ -7360,6 +7396,7 @@ async function confirmCoachChange(id) {
   finally { coachChangeBusy = false; }
   if (result?.ok) {
     message.change.status = "saved";
+    if (coachCapture) coachCapture.saved = true;
     if (result.undo) message.change.undo = result.undo;
     coachChangeHandlers.delete(id);
     await coachPost(null, result.message);
@@ -7370,6 +7407,15 @@ async function confirmCoachChange(id) {
       {op:"coach-change", detail:String(result?.message || "no result").slice(0, 120)});
     message.change.status = result?.stale ? "stale" : "pending";
     if (result?.stale) coachChangeHandlers.delete(id);
+    // Something else saved first. Re-check the same request against the latest records (once) instead of making the
+    // athlete repeat it; the new proposal still needs a fresh yes.
+    if (result?.stale && handler.q && route() !== "plan") {
+      await coachPost(null, "Nothing was saved because the records changed. I checked again with the latest version:");
+      coachReplay = true;
+      try { if (!await coachChangeTurn(handler.q, "requests")) await coachPost(null, "That change no longer applies."); }
+      finally { coachReplay = false; }
+      return result;
+    }
     await coachPost(null, "Nothing was saved. " + (result?.message || "Try again."));
   }
   return result || {ok:false};
@@ -7447,6 +7493,10 @@ async function coachHistorySetWrite(sessionId, ei, si, weight, reps, expected) {
 }
 async function coachActiveWrite(P) {
   if (!ACTIVE) return {ok:false, stale:true, message:"There’s no workout in progress any more."};
+  // Another workout write is in flight (a set being logged, a phase change): not stale, so the proposal stays and a
+  // second "yes" a moment later works.
+  if (equipmentTodayWrite || guidedWrite || workoutPhaseWrite || finishingWorkout)
+    return {ok:false, message:"Another workout update was saving. Say yes again in a moment."};
   const result = await applyWorkoutProposal(P, true);
   if (!result?.ok) return {ok:false, stale:result?.reason !== "storage", message:result?.message || "The workout changed. Ask me again."};
   const stored = await RWDB.get("kv", "active");
@@ -7585,7 +7635,15 @@ function offerActiveP(q, P, say, label = "This workout only") {
 
 // Voice (guided and live) uses the same engine. Returns what to say, or null when it isn't a change request.
 // A tool call can only confirm when the athlete's own words say yes.
-async function coachVoiceChange(words, {confirm = false} = {}) {
+// Voice turns run one at a time and collect their own replies, so two near-simultaneous answers can't both claim
+// a save or read each other's text (the merged chat list is rewritten underneath them).
+let coachVoiceQueue = Promise.resolve(), coachCapture = null;
+function coachVoiceChange(words, options = {}) {
+  const run = coachVoiceQueue.then(() => coachVoiceTurn(words, options));
+  coachVoiceQueue = run.catch(() => null);
+  return run;
+}
+async function coachVoiceTurn(words, {confirm = false} = {}) {
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
   const t = RWCoachActions.normalize(words), parsed = RWGuided.parse(words);
   const yes = parsed.type === "confirm" || /^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(t);
@@ -7593,11 +7651,12 @@ async function coachVoiceChange(words, {confirm = false} = {}) {
   const pending = pendingCoachChange();
   if (confirm && !pending && !coachChangeQuestion) return {text:"There’s no change waiting for an answer.", saved:false};
   if (confirm && pending && !yes && !no) return {text:"Say yes to make the change, or no to leave everything as it is.", pending:true};
-  const before = CHAT.length, statuses = new Map(CHAT.filter(m => m.change).map(m => [m.change.id, m.change.status]));
-  if (!await coachChangeTurn(words, "all")) return null;
-  const said = CHAT.slice(before).filter(m => m.role === "assistant").map(m => m.content).join(" ");
-  const saved = CHAT.some(m => m.change && m.change.status === "saved" && statuses.get(m.change.id) !== "saved");
-  return {text:said.replace(/\s+/g, " ").slice(0, 600), saved, pending:!!pendingCoachChange() || !!coachChangeQuestion};
+  const capture = {said:[], saved:false};
+  coachCapture = capture;
+  let handled;
+  try { handled = await coachChangeTurn(words, "all"); } finally { coachCapture = null; }
+  if (!handled) return null;
+  return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:capture.saved, pending:!!pendingCoachChange() || !!coachChangeQuestion};
 }
 // Guided Coach picks up the updated workout; a running rest timer is left alone and the cue waits for it.
 function coachResumeGuided() {
@@ -7636,12 +7695,12 @@ async function coachChangeTurn(q, stage = "all") {
   // 1. Answers to a pending suggestion, by voice or text.
   const pending = stage === "requests" ? null : pendingCoachChange();
   if (pending && (parsed.type === "confirm" || /^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(text))) {
-    CHAT.push({role:"user", content:q, local:true});
+    await chatAppend({role:"user", content:q, local:true});
     await confirmCoachChange(pending.id);
     return true;
   }
   if (pending && (parsed.type === "cancel" || /^(?:no|nope|cancel|never ?mind|don't|leave it|stop)\b/.test(text))) {
-    CHAT.push({role:"user", content:q, local:true});
+    await chatAppend({role:"user", content:q, local:true});
     await cancelCoachChange(pending.id);
     return true;
   }
@@ -8174,8 +8233,7 @@ async function ask(q) {
       coachBusy=true;
       try {
         const answer=await onDevice;
-        CHAT.push({role:"user",content:q,local:true},{role:"assistant",content:answer,local:true});
-        await RWDB.put("kv","chat",CHAT);
+        await chatAppend({role:"user",content:q,local:true},{role:"assistant",content:answer,local:true});
       } catch(error) { warnSave(error); }
       finally {coachBusy=false;render();}
       return;
@@ -8216,8 +8274,7 @@ async function ask(q) {
       coachBusy=true;
       try {
         const result = await dispatchGuidedAction(command);
-        CHAT.push({role:"user",content:q,local:true},{role:"assistant",content:coachLocalRead(command,result),local:true});
-        await RWDB.put("kv","chat",CHAT);
+        await chatAppend({role:"user",content:q,local:true},{role:"assistant",content:coachLocalRead(command,result),local:true});
       } catch(error) { warnSave(error); }
       finally { coachBusy=false; render(); }
       return;
@@ -9509,7 +9566,7 @@ document.addEventListener("click", async e => {
     case "coachChangeConfirm": await confirmCoachChange(b.dataset.id); break;
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
-    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; CHAT = []; RWDB.put("kv", "chat", CHAT); render(); break;
+    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; CHAT = []; chatUnsaved = []; RWDB.put("kv", "chat", CHAT); render(); break;
     case "reviewQuickBody": if(!quickBodyListen)reviewQuickBody($("#quickBodyText")?.value);break;
     case "listenQuickBody": listenQuickBody();break;
     case "saveQuickBody": await saveQuickBody();break;
