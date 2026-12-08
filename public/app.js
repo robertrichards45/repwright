@@ -1239,7 +1239,7 @@ VIEWS.revisions = () => {
 };
 
 /* ================= TRAIN / LOGGER ================= */
-let restEnd = 0, restFor = "", tick = null, restCompletion = null;
+let restEnd = 0, restFor = "", tick = null, restCompletion = null, restControlWrite = false;
 function prevSetsFor(exId) { for (const s of SESS) { const e = s.exercises.find(x => x.exId === exId && !x.skipped); if (e) return {s, e, sets:e.sets.filter(z => z.t !== "w" && z.done)}; } return null; }
 function bestOf(exId, before = Infinity) {
   let best = {e1:0};
@@ -2463,7 +2463,49 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
   if(route()==="train")render();
   return promise;
 }
-function timerHtml() { const left = Math.max(0, Math.ceil((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
+function timerHtml() { const left = Math.max(0, Math.ceil((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" data-until="${restEnd}" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
+async function changeRestTimer(workout,deadline,change) {
+  if (!workout || ACTIVE!==workout || workout.interval || !["-15","15","skip"].includes(change)) return;
+  await waitForLocalActiveWrites();
+  if (ACTIVE!==workout || workout.interval || !deadline || restEnd!==deadline || workout.restEnd!==deadline)
+    return toast("The rest timer changed. Try the current timer instead.");
+  if (guidedWrite || workoutPhaseWrite || equipmentTodayWrite || finishingWorkout) return;
+  const now=Date.now();
+  if (deadline<=now) {tickFn();return;}
+  const proposed=change==="skip" ? 0 : deadline+Number(change)*1000;
+  const nextEnd=proposed>now ? proposed : 0;
+  const expected=guidedWorkoutKey(workout), draft=JSON.parse(expected);
+  const title=restFor;
+  draft.restEnd=nextEnd;
+  if(!nextEnd)draft.restFor="";
+  guidedWrite=restControlWrite=true;
+  let saved;
+  try {
+    saved=await RWDB.compareAndPutActive(expected,draft);
+  } catch {
+    toast("Couldn’t save the rest timer change. Try again.");
+    return;
+  } finally {guidedWrite=restControlWrite=false;}
+  if (!saved || ACTIVE!==workout || guidedWorkoutKey(workout)!==expected) {
+    if (saved && ACTIVE===workout)activeSyncBase??=expected;
+    queueOtherWindowRefresh();
+    return toast("The rest timer changed. Review it in Train.");
+  }
+  restEnd=workout.restEnd=nextEnd;
+  if (nextEnd) {
+    const remaining=Math.ceil((nextEnd-Date.now())/1000);
+    if(remaining>0)native({type:"restStart",seconds:remaining,title});
+    else native({type:"restCancel"});
+    render();
+    tickFn();
+    return;
+  }
+  restFor=workout.restFor="";
+  native({type:"restCancel"});
+  render();
+  if(change==="skip"){if(guide.enabled())void guide.nextCue();}
+  else {haptic("success");restDone();}
+}
 let lastPhaseCue=null;
 let reminderMinute=-1;
 function tickFn() {
@@ -2484,7 +2526,7 @@ function tickFn() {
   const el = $("#elapsed"); if (el && ACTIVE) el.textContent = workoutDuration(Date.now() - ACTIVE.start);
   if (ACTIVE?.interval) { tickIntervals(Date.now()); return; }
   guide.cardioTick(Date.now());
-  if (!restEnd) return;
+  if (!restEnd || restControlWrite) return;
   const left = Math.ceil((restEnd - Date.now()) / 1000); let t = $("#timer");
   if (left <= 0) {
     if (t) t.remove();
@@ -7934,7 +7976,7 @@ document.addEventListener("click", async e => {
     case "doneSet": await completeManualSet(ei, si); break;
     case "addSet": { const e2 = A.exercises[ei], ss = e2.sets; const l = ss[ss.length - 1] || {}; if (e2.sides) { ss.push(blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"L"}), blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"R"})); } else ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
     case "setOptions": { const e2 = A.exercises[ei]; if (e2) setOptionsSheet(e2); break; }
-    case "rest": if (b.dataset.d === "skip") { restEnd = 0; A && (A.restEnd = 0); const t = $("#timer"); if (t) t.remove(); native({type:"restCancel"}); if (guide.enabled()) void guide.nextCue(); } else { restEnd += +b.dataset.d * 1000; A && (A.restEnd = restEnd); native({type:"restStart", seconds:Math.max(0, (restEnd - Date.now()) / 1000), title:restFor}); } if (A) saveActive(); tickFn(); break;
+    case "rest": await changeRestTimer(A,Number(b.closest("#timer")?.dataset.until),b.dataset.d); break;
     case "warmups": {
       const workout=A, exercise=workout?.exercises[ei], phases=window.RWWorkoutPhases;
       if(!exercise||!phases)break;
