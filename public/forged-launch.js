@@ -15,9 +15,9 @@
   if (!preview) { try { sessionStorage.setItem(key, "1"); } catch (_) {} }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const css = document.createElement("style");
-  css.textContent = ".br-launch{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;pointer-events:none;color:#f1f1f3;background:radial-gradient(ellipse at 50% 45%,#351019 0%,#111114 38%,#080809 73%);font-family:system-ui,sans-serif;animation:brLaunchOut 4s linear both}.br-launch-scene{position:relative;display:grid;justify-items:center;gap:20px;width:min(82vw,480px);text-align:center}.br-launch-shield{width:min(36vw,180px);height:auto;animation:brLaunchStrike 2.1s cubic-bezier(.2,.7,.2,1) both;filter:drop-shadow(0 0 22px #a60d2977)}.br-launch-word{width:min(75vw,420px);height:auto;animation:brLaunchWord 2.2s ease-out both}.br-launch-beam{position:absolute;top:47%;height:2px;left:0;right:0;background:linear-gradient(90deg,transparent,#b11130,#e8e8e8,#b11130,transparent);animation:brLaunchBeam 1.6s ease-out both}.br-launch-controls{position:absolute;bottom:max(20px,env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:center;max-width:95vw;flex-wrap:wrap;pointer-events:auto}.br-launch-controls button{min-height:44px;border:1px solid #ffffff48;background:#1b1b1e;color:#eee;border-radius:12px;padding:8px 15px;font:500 14px system-ui;cursor:pointer}.br-launch-controls button:focus-visible{outline:3px solid #fff}.br-launch-controls button[aria-pressed=true]{border-color:#ed5269}@keyframes brLaunchStrike{0%{opacity:0;transform:scale(1.36) translateY(-12px);filter:blur(5px)}24%{opacity:1;transform:scale(.96);filter:drop-shadow(0 0 30px #de153b)}40%,100%{opacity:1;transform:scale(1);filter:drop-shadow(0 0 17px #a60d2988)}}@keyframes brLaunchWord{0%,20%{opacity:0;transform:translateY(10px)}45%,100%{opacity:1;transform:translateY(0)}}@keyframes brLaunchBeam{0%,16%{opacity:0;transform:scaleX(.1)}17.5%{opacity:.9;transform:scaleX(1)}75%,100%{opacity:0;transform:scaleX(1)}}@keyframes brLaunchOut{0%,82%{opacity:1}100%{opacity:0}}@media(prefers-reduced-motion:reduce){.br-launch,.br-launch-shield,.br-launch-word,.br-launch-beam{animation:none!important}.br-launch-beam{display:none}}";
+  css.textContent = ".br-launch{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;pointer-events:none;color:#f1f1f3;background:radial-gradient(ellipse at 50% 44%,#302629 0%,#19191b 36%,#09090a 76%);font-family:system-ui,sans-serif;animation:brLaunchOut 4s linear both}.br-launch-scene{position:relative;display:grid;justify-items:center;gap:20px;width:min(82vw,480px);text-align:center}.br-launch-shield{width:min(36vw,180px);height:auto;animation:brLaunchStrike 2.1s cubic-bezier(.2,.7,.2,1) both;filter:drop-shadow(0 0 22px #a60d2977)}.br-launch-word{width:min(75vw,420px);height:auto;animation:brLaunchWord 2.2s ease-out both}.br-launch-beam{position:absolute;top:47%;height:2px;left:0;right:0;background:linear-gradient(90deg,transparent,#b11130,#e8e8e8,#b11130,transparent);animation:brLaunchBeam 1.6s ease-out both}.br-launch-controls{position:absolute;bottom:max(20px,env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:center;max-width:95vw;flex-wrap:wrap;pointer-events:auto}.br-launch-controls button{min-height:44px;border:1px solid #ffffff48;background:#1b1b1e;color:#eee;border-radius:12px;padding:8px 15px;font:500 14px system-ui;cursor:pointer}.br-launch-controls button:focus-visible{outline:3px solid #fff}.br-launch-controls button[aria-pressed=true]{border-color:#ed5269}@keyframes brLaunchStrike{0%{opacity:0;transform:scale(1.36) translateY(-12px);filter:blur(5px)}24%{opacity:1;transform:scale(.96);filter:drop-shadow(0 0 30px #de153b)}40%,100%{opacity:1;transform:scale(1);filter:drop-shadow(0 0 17px #a60d2988)}}@keyframes brLaunchWord{0%,20%{opacity:0;transform:translateY(10px)}45%,100%{opacity:1;transform:translateY(0)}}@keyframes brLaunchBeam{0%,16%{opacity:0;transform:scaleX(.1)}17.5%{opacity:.9;transform:scaleX(1)}75%,100%{opacity:0;transform:scaleX(1)}}@keyframes brLaunchOut{0%,82%{opacity:1}100%{opacity:0}}@media(prefers-reduced-motion:reduce){.br-launch,.br-launch-shield,.br-launch-word,.br-launch-beam{animation:none!important}.br-launch-beam{display:none}}";
   // Impact effects use the approved artwork, not a redrawn logo.
-  css.textContent += ".br-launch{overflow:hidden}.br-launch-shield{position:relative;z-index:1;animation:brHeavyStrike 4s linear both;will-change:transform}.br-launch-word{position:relative;z-index:1}.br-launch-beam{z-index:2;pointer-events:none}.br-launch-cracks{position:absolute;z-index:0;left:50%;top:min(18vw,90px);width:min(145vw,760px);height:auto;transform:translate(-50%,-50%);pointer-events:none;overflow:visible;animation:brCrackReveal 4s linear both}.br-launch-cracks path{fill:none;stroke-linecap:round;stroke-linejoin:round}.br-launch-cracks .br-crack-depth{stroke:#030304;stroke-width:2.2;opacity:.85}.br-launch-cracks .br-crack-edge{stroke:#c2b4b7;stroke-width:.7;opacity:.68}.br-launch-cracks .br-crack-hairline{stroke:#aaa0a3;stroke-width:.5;opacity:.44}.br-launch-controls{z-index:3}@keyframes brHeavyStrike{0%{opacity:1;transform:scale(2.65) translateY(-12px)}7%{opacity:1;transform:scale(.91)}8.2%{transform:scale(1.045) rotate(-.65deg)}9.6%{transform:scale(.99) rotate(.3deg)}13%,100%{transform:scale(1) rotate(0)}}@keyframes brCrackReveal{0%,2.4%{opacity:0;clip-path:circle(0% at 50% 50%)}2.5%{opacity:.9;clip-path:circle(15% at 50% 50%)}6.5%{opacity:.9;clip-path:circle(75% at 50% 50%)}10.5%,82%{opacity:.76;clip-path:circle(75% at 50% 50%)}100%{opacity:0;clip-path:circle(75% at 50% 50%)}}@media(prefers-reduced-motion:reduce){.br-launch-cracks{display:none}.br-launch-shield{transform:none;will-change:auto}}";
+  css.textContent += ".br-launch{overflow:hidden}.br-launch-shield{position:relative;z-index:1;animation:brHeavyStrike 4s linear both;will-change:transform}.br-launch-word{position:relative;z-index:1}.br-launch-beam{z-index:2;pointer-events:none}.br-launch-cracks{position:absolute;z-index:0;left:50%;top:min(18vw,90px);width:min(145vw,760px);height:auto;transform:translate(-50%,-50%);pointer-events:none;overflow:visible;animation:brCrackReveal 4s linear both}.br-launch-cracks .br-crack-cavity{fill:#030304}.br-launch-cracks .br-crack-wall-lit{fill:url(#br-concrete-lit)}.br-launch-cracks .br-crack-wall-dark{fill:url(#br-concrete-shadow)}.br-launch-cracks .br-crack-rim{fill:#b4aca6;opacity:.23}.br-launch-cracks .br-crack-facet{fill:url(#br-concrete-chip)}.br-launch-cracks .br-crack-dust{fill:#a59a92;opacity:.28}.br-launch-cracks .br-crack-hairline{fill:#09090a;opacity:.72}.br-launch-cracks .br-impact-recess{fill:url(#br-concrete-recess)}.br-launch-cracks .br-impact-grain{fill:#c2b3a9;opacity:.09}.br-launch-controls{z-index:3}@keyframes brHeavyStrike{0%{opacity:1;transform:scale(2.65) translateY(-12px)}7%{opacity:1;transform:scale(.91)}8.2%{transform:scale(1.045) rotate(-.65deg)}9.6%{transform:scale(.99) rotate(.3deg)}13%,100%{transform:scale(1) rotate(0)}}@keyframes brCrackReveal{0%,6.9%{opacity:0;clip-path:circle(0% at 50% 50%)}7%{opacity:1;clip-path:circle(17% at 50% 50%)}12.5%{opacity:1;clip-path:circle(75% at 50% 50%)}17%,82%{opacity:.96;clip-path:circle(75% at 50% 50%)}100%{opacity:0;clip-path:circle(75% at 50% 50%)}}@media(prefers-reduced-motion:reduce){.br-launch-cracks{display:none}.br-launch-shield{transform:none;will-change:auto}}";
   document.head.append(css);
   let overlay, timer, audio, generation = 0;
   function stopAudio() {
@@ -51,15 +51,74 @@
       ["M300 300 280 287 252 289 229 277 204 284 181 268 155 270 137 251 111 250 91 231 64 236 42 214 13 211", "M204 284 193 300 168 301 M137 251 146 229 136 207 144 188 M64 236 55 259 32 270"],
       ["M301 301 313 285 331 282 338 263 354 256 361 236 379 227", "M338 263 349 275 369 271 M361 236 346 225"]
     ];
-    for (const [main, branches] of paths) {
-      for (const [kind, d] of [["depth",main],["edge",main],["hairline",branches]]) {
-        const path = document.createElementNS(ns, "path");
-        path.setAttribute("class", "br-crack-" + kind);
-        path.setAttribute("d", d);
-        if (kind === "edge") path.setAttribute("transform", "translate(.55 -.45)");
-        svg.append(path);
+    // Cross-sections of a broken surface: asymmetric dark cavities,
+    // sloped mineral faces, fractured raised rims, and loose concrete chips.
+    // Build compact filled paths once instead of running texture filters each frame.
+    function node(tag, attrs, parent = svg) {
+      const el = document.createElementNS(ns, tag);
+      for (const [k,v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      parent.append(el); return el;
+    }
+    const defs = node("defs", {});
+    for (const [id, colors] of [
+      ["br-concrete-lit", ["#a39b94", "#625c58", "#211f20"]],
+      ["br-concrete-shadow", ["#282627", "#131214", "#030304"]],
+      ["br-concrete-chip", ["#aaa098", "#555150", "#211f20"]]
+    ]) {
+      const grad = node("linearGradient", {id, x1:"15%",y1:"0%",x2:"85%",y2:"100%"}, defs);
+      colors.forEach((color,i)=>node("stop",{offset:[0,.42,1][i],"stop-color":color},grad));
+    }
+    const recess=node("radialGradient",{id:"br-concrete-recess"},defs);
+    for(const [offset,color,opacity] of [[0,"#000",.96],[.48,"#050405",.80],[.78,"#161415",.48],[1,"#171617",0]])
+      node("stop",{offset,"stop-color":color,"stop-opacity":opacity},recess);
+    node("ellipse",{class:"br-impact-recess",cx:300,cy:300,rx:155,ry:133});
+    let seed=78131;
+    const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+    const fmt=p=>p.map(v=>Math.round(v*10)/10).join(" ");
+    const polygon=points=>"M"+points.map(fmt).join("L")+"Z";
+    const batches={cavity:[],lit:[],dark:[],rim:[],facet:[],dust:[],hairline:[],grain:[]};
+    function breakSurface(d, primary) {
+      for(const segment of d.split(/M/).filter(Boolean)){
+        const v=segment.match(/-?\d+(?:\.\d+)?/g).map(Number),pts=[];
+        for(let i=0;i<v.length;i+=2)pts.push([v[i],v[i+1]]);
+        if(pts.length<2)continue;
+        const L=[],R=[],CL=[],CR=[];
+        for(let i=0;i<pts.length;i++){
+          const p=pts[i],before=pts[Math.max(0,i-1)],after=pts[Math.min(pts.length-1,i+1)];
+          const dx=after[0]-before[0],dy=after[1]-before[1],length=Math.hypot(dx,dy)||1;
+          const nx=-dy/length,ny=dx/length;
+          const taper=Math.pow(1-i/(pts.length-1),.7);
+          const w=(primary?13:5.1)*taper*(.53+rand()*.94)+.28;
+          const l=w*(.55+rand()*.6),rr=w*(.4+rand()*.75);
+          const at=(v)=>[p[0]+nx*v,p[1]+ny*v];
+          L.push(at(l));R.push(at(-rr));CL.push(at(l*.44));CR.push(at(-rr*.38));
+          if(primary&&i>0&&i<pts.length-2){
+            const chipW=w*(.7+rand()*1.1),side=rand()>.5?1:-1,dist=w*(1.3+rand()*2.2);
+            const center=at(side*dist),tx=dx/length,ty=dy/length;
+            const q=(u,z)=>[center[0]+tx*u+nx*z,center[1]+ty*u+ny*z];
+            batches.facet.push(polygon([q(-chipW*.8,0),q(-chipW*.18,-chipW*.48),q(chipW*.57,-chipW*.18),q(chipW*.38,chipW*.4),q(-chipW*.24,chipW*.29)]));
+            batches.rim.push(polygon([q(-chipW*.8,0),q(-chipW*.18,-chipW*.48),q(chipW*.57,-chipW*.18),q(-chipW*.12,-chipW*.26)]));
+          }
+        }
+        batches.cavity.push(polygon(L.concat([...R].reverse())));
+        batches.lit.push(polygon(L.concat([...CL].reverse())));
+        batches.dark.push(polygon(R.concat([...CR].reverse())));
+        if(!primary)batches.hairline.push(polygon(CL.concat([...CR].reverse())));
       }
     }
+    for(const [main,branches] of paths){breakSurface(main,true);breakSurface(branches,false);}
+    // Fine aggregate and randomly placed rubble, densest around the point of impact.
+    for(let i=0;i<175;i++){
+      const angle=rand()*Math.PI*2,radius=35+Math.pow(rand(),1.8)*225;
+      const x=300+Math.cos(angle)*radius,y=300+Math.sin(angle)*radius*.87,size=.45+rand()*1.65;
+      batches.grain.push(polygon([[x-size,y],[x,y-size*.7],[x+size,y+.2],[x+.2,y+size*.5]]));
+      if(i<43){
+        const z=.9+rand()*3.3;
+        batches.dust.push(polygon([[x-z,y],[x+z*.3,y-z*.6],[x+z,y+z*.24],[x-.2,y+z*.48]]));
+      }
+    }
+    for(const [kind,klass] of [["grain","br-impact-grain"],["cavity","br-crack-cavity"],["dark","br-crack-wall-dark"],["lit","br-crack-wall-lit"],["hairline","br-crack-hairline"],["facet","br-crack-facet"],["rim","br-crack-rim"],["dust","br-crack-dust"]])
+      node("path",{class:klass,d:batches[kind].join("")});
     return svg;
   }
   // In auto mode an AudioContext is classified as ambient by the browser.
