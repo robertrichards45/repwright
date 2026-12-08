@@ -16,6 +16,17 @@ async def main():
           if(AC)window.AudioContext=class extends AC {
             createOscillator(){if(window.timerToneBlocked)throw Error('unavailable');const o=super.createOscillator(),start=o.start.bind(o);
               o.start=(...args)=>{window.timerDiagnosticTones.push(o.frequency.value);return start(...args);};return o;}
+          };
+          window.timerMediaStarts=[];window.timerMediaPauses=0;
+          window.Audio=class extends EventTarget {
+            constructor(src){super();this.src=src;}
+            play(){
+              if(window.timerMediaHangs) return new Promise(()=>{});
+              if(!window.timerMediaAvailable)return Promise.reject(Error("playback blocked"));
+              window.timerMediaStarts.push(this.src);
+              return Promise.resolve();
+            }
+            pause(){window.timerMediaPauses++;}
           };""")
         web = await normal.new_page()
         web_requests=[]
@@ -53,12 +64,27 @@ async def main():
         await web.clock.fast_forward(10500)
         await expect(web.locator("#deviceTimerStatus")).to_contain_text("couldn’t start the chime")
         assert len(await web.evaluate("()=>window.timerDiagnosticTones"))==2
+        await web.evaluate("()=>{window.timerMediaAvailable=true;}")
+        await timer.click()
+        await web.clock.fast_forward(10500)
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("alternate audio player")
+        assert await web.evaluate("()=>window.timerMediaStarts.length")==1
+        assert (await web.evaluate("()=>window.timerMediaStarts[0]")).startswith("blob:")
+        assert len(await web.evaluate("()=>window.timerDiagnosticTones"))==2
+        await web.evaluate("()=>{window.timerMediaHangs=true;window.timerMediaPauses=0;}")
+        await timer.click()
+        await web.clock.fast_forward(10500)
+        await web.clock.run_for(750)
+        await expect(web.locator("#deviceTimerStatus")).to_contain_text("couldn’t start the chime")
+        assert await web.evaluate("()=>window.timerMediaPauses>=1")
+        await web.evaluate("()=>{window.timerMediaHangs=false;}")
         await timer.click()
         await web.evaluate("()=>Object.defineProperty(document,'hidden',{configurable:true,get:()=>true})")
         await web.clock.fast_forward(10500)
         await web.evaluate("()=>delete document.hidden")
         await expect(web.locator("#deviceTimerStatus")).to_contain_text("didn’t play while BeyondRep was away or paused")
         assert len(await web.evaluate("()=>window.timerDiagnosticTones"))==2
+        assert await web.evaluate("()=>window.timerMediaStarts.length")==1
         assert expected==await web.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
         assert not any(path in url for url in web_requests for path in ("/api/ai","/api/voice","/api/guided-voice","/api/live-coach"))
         await normal.set_offline(False)

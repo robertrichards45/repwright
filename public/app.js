@@ -2624,18 +2624,72 @@ function intervalCountdown(timer, now, stop) {
   if (cue) { try { synth.speak(cue); return; } catch {} }
   if (S.settings.sound) playLocalTimerTone(actx,660,.2,.13);
 }
+// Same-device playback only: a short local PCM tone for browsers that can't
+// start the oscillator. No recording, external media request, or AI call.
+function localTimerWave(frequency) {
+  const rate=16000,count=rate*.45, bytes=new ArrayBuffer(44+count*2),v=new DataView(bytes);
+  const tag=(offset,value)=>{for(let n=0;n<value.length;n++)v.setUint8(offset+n,value.charCodeAt(n));};
+  tag(0,"RIFF");v.setUint32(4,bytes.byteLength-8,true);tag(8,"WAVE");tag(12,"fmt ");
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
+  tag(36,"data");v.setUint32(40,count*2,true);
+  for(let n=0;n<count;n++){
+    const envelope=Math.min(n/96,1)*Math.pow(1-n/count,2);
+    v.setInt16(44+n*2,Math.round(9500*envelope*Math.sin(2*Math.PI*frequency*n/rate)),true);
+  }
+  return new Blob([bytes],{type:"audio/wav"});
+}
+let stopTimerMedia=null;
+function playTimerMedia(frequency) {
+  if(document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
+    return Promise.resolve(false);
+  stopTimerMedia?.();
+  return new Promise(resolve=>{
+    let player,url,deadline,disposed=false;
+    const visibility=()=>{if(document.hidden)dispose();};
+    function dispose(){
+      if(disposed)return;
+      disposed=true;
+      clearTimeout(deadline);
+      document.removeEventListener("visibilitychange",visibility);
+      if(stopTimerMedia===dispose)stopTimerMedia=null;
+      try{player?.pause();if(player)player.src="";}catch{}
+      if(url)URL.revokeObjectURL(url);
+      resolve(false);
+    }
+    try{
+      url=URL.createObjectURL(localTimerWave(frequency));
+      player=new window.Audio(url);
+      stopTimerMedia=dispose;
+      player.addEventListener("ended",dispose,{once:true});
+      player.addEventListener("error",dispose,{once:true});
+      document.addEventListener("visibilitychange",visibility);
+      deadline=setTimeout(dispose,650);
+      void Promise.resolve(player.play()).then(()=>{
+        if(disposed)return;
+        if(document.hidden||!S.settings.sound){dispose();return;}
+        clearTimeout(deadline);
+        deadline=setTimeout(dispose,1100);
+        resolve(true);
+      },dispose);
+    }catch{dispose();}
+  });
+}
 async function playCountdownChime(frequency=880) {
   if(!S.settings.sound)return "disabled";
   if(document.hidden)return "hidden";
-  if(!actx)return "unavailable";
   if(playLocalTimerTone(actx,frequency))return "started";
   const issued=Date.now();
   // Safari may suspend audio again after an interruption. Don't replay an old alert on a later tap.
-  const context=await Promise.race([armWorkoutAudio(),new Promise(resolve=>setTimeout(()=>resolve(null),1250))]);
-  if(!S.settings.sound)return "disabled";
-  if(document.hidden)return "hidden";
-  return context && context===actx && Date.now()-issued<=1250 && playLocalTimerTone(context,frequency)
-    ? "started" : "unavailable";
+  if(actx && actx.state!=="running"){
+    const context=await Promise.race([armWorkoutAudio(),new Promise(resolve=>setTimeout(()=>resolve(null),1250))]);
+    if(!S.settings.sound)return "disabled";
+    if(document.hidden)return "hidden";
+    if(Date.now()-issued>1250)return "unavailable";
+    if(context && context===actx && playLocalTimerTone(context,frequency))return "started";
+  }
+  if(await playTimerMedia(frequency))return "media";
+  return document.hidden ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
 }
 function timerSignal(frequency) {
   const chime=playCountdownChime(frequency);
@@ -4760,6 +4814,7 @@ function tickDeviceTimerCheck(){
       if(generation!==deviceTimerGeneration||route()!=="help")return;
       const detail={
         started:"BeyondRep started the chime. If you didn’t hear it, check your media volume and audio output.",
+        media:"BeyondRep started the chime with its alternate audio player. If you didn’t hear it, check your media volume and audio output.",
         disabled:"Timer chimes are turned off in Settings → Logger.",
         hidden:"The chime didn’t play while BeyondRep was away or paused. Keep this screen open and try again.",
         unavailable:"BeyondRep couldn’t start the chime. Tap Play a short audio test, then retry the timer."
