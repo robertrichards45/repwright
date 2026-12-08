@@ -103,6 +103,29 @@ async def main():
         await page.locator("#liveCoachFeedbackSave").click()
         await expect(status).to_contain_text("Your answer is still here to edit or retry")
         await expect(draft).to_have_value("Last two reps slowed down near lockout.")
+        # Leaving the foreground shuts down listening, not the exact recognized retry draft.
+        await page.evaluate("""() => {
+            Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        await expect(draft).to_be_hidden()
+        await page.evaluate("""() => {
+            delete document.hidden;
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        await expect(draft).to_have_value("Last two reps slowed down near lockout.")
+        await expect(question).to_contain_text("Unsaved answer")
+        # A closed panel is recoverable from the set card or by opening Coach again.
+        await page.locator("#liveCoachClose").click()
+        await page.clock.fast_forward(13000)
+        latest = page.get_by_role("button",name="How the set felt",exact=True)
+        await latest.click()
+        editor=page.locator("#exerciseFeedbackForm")
+        await expect(editor.get_by_role("status")).to_contain_text("it wasn’t saved")
+        await expect(editor.locator("textarea")).to_have_value("Last two reps slowed down near lockout.")
+        await editor.get_by_role("button",name="Cancel",exact=True).click()
+        await page.get_by_role("button", name="Talk to Coach").first.click()
+        await expect(draft).to_have_value("Last two reps slowed down near lockout.")
         await page.evaluate("() => { RWDB.compareAndPutActive = window.__putActive; }")
         await expect(question).to_contain_text("How did that set feel")
         await page.locator("#liveCoachFeedbackSave").click()
@@ -114,6 +137,7 @@ async def main():
         await page.clock.fast_forward(13000)
         await page.get_by_role("button", name="How the set felt", exact=True).click()
         await expect(page.locator("#exerciseFeedbackForm textarea")).to_have_value("Last two reps slowed down near lockout.")
+        await expect(page.locator("#discardSetFeedbackDraft")).to_have_count(0)
         await page.locator("#exerciseFeedbackForm textarea").fill("Too hard after rep six")
         await page.get_by_role("button", name="Save feedback", exact=True).click()
         await expect(page.locator("[data-set-feedback]").nth(1)).to_contain_text("after rep six")
