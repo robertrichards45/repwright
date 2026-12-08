@@ -540,3 +540,11 @@ test("spoken remaining-set targets require explicit weight and reps",()=>{
   assert.notEqual(RWGuided.parse("I did nine reps at 230 pounds").type,"under_limit_targets");
   assert.notEqual(RWGuided.parse("Set the remaining sets to nine reps").type,"under_limit_targets");
 });
+
+test("a workout equipment-limit readback is not a suggested lift",()=>{
+  assert.deepEqual(RWGuided.parse("Hey Coach, what's my equipment limit?"),{type:"get_workout_load_limit"});
+  assert.deepEqual(RWGuided.parse("what's this machine's maximum"),{type:"get_workout_load_limit"});
+  assert.match(RWGuided.describeEquipmentLoadLimit({name:"Dumbbell curl",loadBasis:"each",workoutLoadLimit:{weight:35,unit:"lb"}}),/35 lb per hand.*not a suggested weight/);
+  assert.match(RWGuided.describeEquipmentLoadLimit({name:"Leg press"}),/No equipment load limit/);
+  assert.notEqual(RWGuided.parse("How much should I lift?").type,"get_workout_load_limit");
+});

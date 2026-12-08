@@ -29,3 +29,19 @@ test('backup merge preserves local IDs and same-name presets and keeps capacity 
   assert.equal(mergeBackup(packed,[incoming[1]],known).full,1);
   assert.throws(()=>mergeBackup(local,[{...incoming[1],equipment:['wrong']}],known),/recognize/);
 });
+
+test("remembered equipment limits are exact to exercise, gym and load convention",()=>{
+  const G=require("../public/gym-profiles");
+  const gear=["db","bb"], home={id:"home",label:"Home",equipment:["db"]},away={id:"away",label:"Away",equipment:["bb"]};
+  const entry={exerciseId:"dumbbell-curl",basis:"each",weight:35,unit:"lb"};
+  const rows=G.rememberLoadLimit([home,away],"home",entry,gear);
+  assert.deepEqual(G.loadLimit(rows[0],"dumbbell-curl","each"),entry);
+  assert.equal(G.loadLimit(rows[0],"dumbbell-curl","total"),null);
+  assert.equal(G.loadLimit(rows[1],"dumbbell-curl","each"),null);
+  assert.deepEqual(G.save(rows,{...home,label:"Usual gym"},gear)[0].loadLimits,[entry]);
+  assert.deepEqual(G.mergeBackup([],rows,gear).next[0].loadLimits,[entry]);
+  assert.deepEqual(G.mergeBackup(rows,[{...home,loadLimits:[{...entry,weight:45}]}],gear).next[0].loadLimits,[entry]);
+  assert.throws(()=>G.rememberLoadLimit(rows,"nowhere",entry,gear));
+  assert.throws(()=>G.rememberLoadLimit(rows,"home",{...entry,unit:"stone"},gear));
+  assert.deepEqual(G.forgetLoadLimit(rows,"home","dumbbell-curl","each",gear),[home,away]);
+});
