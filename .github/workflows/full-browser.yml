@@ -68,6 +68,7 @@ jobs:
           python test/exercise_feedback_commit_accept.py
           python test/false_activation_accept.py
           python test/feature_switches_accept.py
+          python test/forged_launch_accept.py
           python test/handsfree_panel_accept.py
           python test/history_set_feedback_accept.py
           python test/instructions_accept.py

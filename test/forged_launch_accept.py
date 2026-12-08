@@ -1,0 +1,79 @@
+"""Forged launch only covers a normal home entry and never follows users into another screen."""
+import asyncio
+import os
+
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+
+FIXTURE = """() => {
+  window.introAudio = {made:0, played:0, closed:0};
+  Object.defineProperty(navigator,"audioSession",{configurable:true,value:{type:"ambient"}});
+  window.AudioContext = class {
+    constructor(){window.introAudio.made++;this.state="suspended";this.sampleRate=8000;this.destination={};}
+    resume(){return new Promise(resolve=>{window.releaseIntroAudio=()=>{this.state="running";resolve()}});}
+    close(){window.introAudio.closed++;this.state="closed";return Promise.resolve();}
+    createBuffer(channel,n){return {getChannelData:()=>new Float32Array(n)};}
+    createBufferSource(){return {connect(){},start(){window.introAudio.played++;}};}
+    createGain(){return {connect(){},gain:{}};}
+  };
+}"""
+
+async def context_for(browser):
+    context = await browser.new_context(viewport={"width":390,"height":844},is_mobile=True)
+    await context.route("**/*",lambda r: r.continue_() if r.request.url.startswith(BASE+"/") and
+                        r.request.method=="GET" else r.abort())
+    await context.add_init_script(f"({FIXTURE})();")
+    return context
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        for destination in ("#train","#coach","#history"):
+            deep = await context_for(browser)
+            page = await deep.new_page()
+            await page.add_init_script("localStorage.setItem('br-forged-launch-sound-v1','1')")
+            await page.goto(BASE+"/"+destination)
+            assert await page.locator(".br-launch").count() == 0, destination
+            assert await page.evaluate("introAudio.made") == 0, destination
+            await deep.close()
+
+        home = await context_for(browser)
+        page = await home.new_page()
+        await page.add_init_script("localStorage.setItem('br-forged-launch-sound-v1','1')")
+        await page.goto(BASE+"/#today")
+        await expect(page.locator(".br-launch")).to_be_visible()
+        await page.wait_for_function("introAudio.made === 1")
+        await page.evaluate("location.hash='coach'")
+        await expect(page.get_by_role("button",name="Talk to Coach",exact=True).first).to_be_visible()
+        assert await page.locator(".br-launch").count() == 0
+        await page.evaluate("releaseIntroAudio()")
+        assert await page.evaluate("introAudio") == {"made":1,"played":0,"closed":1}
+        assert await page.evaluate("localStorage.getItem('br-forged-launch-sound-v1')") == "1"
+        await home.close()
+
+        quiet = await context_for(browser)
+        page = await quiet.new_page()
+        await page.goto(BASE)
+        await expect(page.locator(".br-launch")).to_be_visible()
+        assert await page.evaluate("introAudio.made") == 0
+        # As soon as the keyboard focuses the app underneath, the splash goes away.
+        await page.get_by_role("button",name="Start blank workout",exact=True).focus()
+        assert await page.locator(".br-launch").count() == 0
+        await quiet.close()
+
+        preview = await context_for(browser)
+        page = await preview.new_page()
+        await page.goto(BASE+"/forged-intro.html")
+        assert await page.evaluate("introAudio.made") == 0
+        await page.get_by_role("button",name="Play intro with sound").click()
+        await expect(page.locator(".br-launch")).to_be_visible()
+        await page.evaluate("releaseIntroAudio()")
+        await page.wait_for_function("introAudio.played === 1")
+        await page.get_by_role("button",name="Skip",exact=True).click()
+        assert await page.locator(".br-launch").count() == 0
+        assert await page.evaluate("introAudio.closed") == 1
+        await browser.close()
+    print("PASS forged launch: cold deep links skip splash, navigation and keyboard dismiss it, explicit preview still plays local audio.")
+
+asyncio.run(main())
