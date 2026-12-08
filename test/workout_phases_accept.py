@@ -10,7 +10,7 @@ async def main():
         await ctx.add_init_script("""window.timerTones=[];window.audioResumeCount=0;
         window.AudioContext=class {
           constructor(){this.state="suspended";this.currentTime=0;this.destination={};window.mockWorkoutAudio=this;}
-          resume(){window.audioResumeCount++;this.state="running";return Promise.resolve();}
+          resume(){window.audioResumeCount++;if(window.blockWorkoutAudio)return Promise.reject(Error("simulated audio interruption"));this.state="running";return Promise.resolve();}
           createGain(){return {connect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}}};}
           createOscillator(){const ctx=this;return {frequency:{},connect(){},disconnect(){},
             start(){if(ctx.state==="running")window.timerTones.push(this.frequency.value);},
@@ -115,9 +115,28 @@ async def main():
         await page.clock.fast_forward(rest_end+1000)
         await expect(page.locator("#timer")).to_have_count(0)
         await page.wait_for_function("()=>window.timerTones.length===1&&window.timerTones[0]===880")
-        await page.evaluate("()=>{window.__rw.state.S.settings.sound=false;window.timerTones=[]}")
+        receipt=page.locator("#restCompletion")
+        await expect(receipt).to_have_text("Rest is over.")
+        await page.goto(BASE+"/#today")
+        await page.goto(BASE+"/#train")
+        await expect(receipt).to_have_text("Rest is over.")
+        next_index=await page.evaluate("()=>window.__rw.state.ACTIVE.exercises[0].sets.findIndex(z=>z.t==='n'&&!z.done)")
+        await page.locator(f'[data-act=doneSet][data-ei="0"][data-si="{next_index}"]').click()
+        await expect(page.locator("#timer")).to_be_visible()
+        await expect(receipt).to_be_hidden()
+        await page.evaluate("()=>{window.timerTones=[];window.mockWorkoutAudio.state='suspended';window.blockWorkoutAudio=true}")
+        rest_end=await page.evaluate("()=>window.__rw.state.ACTIVE.restEnd-Date.now()")
+        await page.clock.fast_forward(rest_end+1000)
+        await expect(receipt).to_have_text("Rest is over. BeyondRep couldn’t start the chime.")
+        assert (await page.evaluate("()=>window.timerTones"))==[]
+        await page.evaluate("()=>{window.__rw.state.S.settings.sound=false;window.timerTones=[];window.blockWorkoutAudio=false}")
+        # Restore the original one-set scenario before testing workout summaries.
+        await page.locator(f'[data-act=doneSet][data-ei="0"][data-si="{next_index}"]').click()
+        await expect(page.get_by_role("button",name="Complete set 2",exact=True)).to_be_visible()
         await g.locator("#phaseTarget_cooldown").fill("1")
         await g.get_by_role("button",name="Start cool-down timer").click()
+        await expect(g.locator("#phaseClock")).to_be_visible()
+        assert await page.evaluate("()=>window.__rw.state.ACTIVE.phaseTimer.target") == 60
         await page.clock.fast_forward(61000)
         await expect(g.locator("#phaseReached")).to_contain_text("Cool-down time reached")
         assert (await page.evaluate("()=>window.timerTones"))==[]
