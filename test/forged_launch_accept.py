@@ -8,10 +8,12 @@ BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 FIXTURE = """() => {
   window.introAudio = {made:0, played:0, closed:0};
+  const realTimeout = window.setTimeout.bind(window);
+  window.setTimeout = (fn, ms, ...args) => realTimeout(fn, ms === 180 ? 10000 : ms, ...args);
   Object.defineProperty(navigator,"audioSession",{configurable:true,value:{type:"ambient"}});
   window.AudioContext = class {
     constructor(){window.introAudio.made++;this.state="suspended";this.sampleRate=8000;this.currentTime=0;this.destination={};}
-    resume(){return new Promise(resolve=>{window.releaseIntroAudio=()=>{this.state="running";resolve()}});}
+    resume(){if(window.introResumeImmediately){this.state="running";return Promise.resolve();} return new Promise(resolve=>{window.releaseIntroAudio=()=>{this.state="running";resolve()}});}
     close(){window.introAudio.closed++;this.state="closed";return Promise.resolve();}
     createBuffer(channel,n){return {getChannelData:()=>new Float32Array(n)};}
     createBufferSource(){return {connect(){},start(at){if (!Number.isFinite(at)) throw new TypeError("Invalid impact time");window.introAudio.played++;}};}
@@ -37,6 +39,28 @@ async def main():
             assert await page.locator(".br-launch").count() == 0, destination
             assert await page.evaluate("introAudio.made") == 0, destination
             await deep.close()
+
+        early = await context_for(browser)
+        page = await early.new_page()
+        release_app = asyncio.Event()
+        requested_app = asyncio.Event()
+        async def hold_app(route):
+            requested_app.set()
+            await release_app.wait()
+            await route.continue_()
+        await page.route("**/app.js", hold_app)
+        await page.add_init_script("localStorage.setItem('br-forged-launch-sound-v1','0')")
+        try:
+            await page.goto(BASE, wait_until="commit")
+            await expect(page.locator(".br-launch")).to_be_visible(timeout=3000)
+            await asyncio.wait_for(requested_app.wait(), timeout=3)
+            assert not release_app.is_set()
+            await page.get_by_role("button",name="Skip",exact=True).click()
+            assert await page.locator(".br-launch").count() == 0
+        finally:
+            release_app.set()
+        await page.wait_for_load_state("domcontentloaded")
+        await early.close()
 
         home = await context_for(browser)
         page = await home.new_page()
@@ -85,24 +109,27 @@ async def main():
 
         default_audio = await context_for(browser)
         page = await default_audio.new_page()
-        await page.add_init_script("navigator.audioSession.type='auto'; navigator.audioSession.state='inactive';")
+        await page.add_init_script("navigator.audioSession.type='auto'; navigator.audioSession.state='inactive'; window.introResumeImmediately=true;")
         await page.goto(BASE)
         await page.wait_for_function("introAudio.made === 1")
-        await page.evaluate("releaseIntroAudio()")
         await page.wait_for_function("introAudio.played === 1")
         assert await page.evaluate("navigator.audioSession.type") == "auto"
         await default_audio.close()
 
         preview = await context_for(browser)
         page = await preview.new_page()
+        await page.add_init_script("window.introResumeImmediately=true")
         await page.goto(BASE+"/forged-intro.html")
         assert await page.evaluate("introAudio.made") == 0
         await page.get_by_role("button",name="Play intro").click()
         await expect(page.locator(".br-launch")).to_be_visible()
-        await expect(page.locator(".br-launch-cracks path")).to_have_count(24)
+        await expect(page.locator(".br-launch-cracks path")).to_have_count(8)
+        await expect(page.locator(".br-launch-cracks .br-crack-cavity")).to_have_count(1)
+        await expect(page.locator(".br-launch-cracks .br-crack-wall-lit")).to_have_count(1)
+        await expect(page.locator(".br-launch-cracks .br-crack-wall-dark")).to_have_count(1)
+        await expect(page.locator(".br-launch-cracks .br-crack-facet")).to_have_count(1)
         await expect(page.locator(".br-launch")).to_have_css("animation-duration","4s")
         await expect(page.locator(".br-launch-controls button")).to_have_count(1)
-        await page.evaluate("releaseIntroAudio()")
         await page.wait_for_function("introAudio.played === 1")
         await page.get_by_role("button",name="Skip",exact=True).click()
         assert await page.locator(".br-launch").count() == 0
