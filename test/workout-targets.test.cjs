@@ -39,3 +39,17 @@ test('Coach reads exact names and counts without changing targets or guessing a 
  assert.equal(G.readback("How do I set more ambitious workout targets?",state,sessions,now),null);
  assert.deepEqual(state,before);
 });
+
+test('target backup merge retains local conflicts, bounds capacity and rejects malformed payloads',()=>{
+ const now=at(12,7),local=G.add(null,raw,[],now);
+ const other=G.add(null,{...raw,id:'goal-other',name:'An added target'},[],now);
+ const before=structuredClone(local);
+ const merge=G.mergeBackup(local,{targets:[{...local.targets[0],count:10},...other.targets]});
+ assert.deepEqual({added:merge.added,kept:merge.kept,full:merge.full},{added:1,kept:1,full:0});
+ assert.deepEqual(merge.next.targets,[...local.targets,...other.targets]);
+ assert.deepEqual(local,before);
+ let full=local;for(let i=1;i<8;i++)full=G.add(full,{...raw,id:'local-'+i},[],now);
+ assert.equal(G.mergeBackup(full,other).full,1);
+ assert.throws(()=>G.mergeBackup(local,{targets:[{...other.targets[0],count:-5}]}),/Invalid workout targets/);
+ assert.throws(()=>G.mergeBackup(local,null),/Invalid workout targets/);
+});

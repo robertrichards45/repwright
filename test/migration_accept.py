@@ -71,6 +71,16 @@ async def main():
         await page.evaluate("""()=>RWDB.put('kv','gymProfiles',[
           {id:'gym-one',label:'Usual gym',equipment:['db']},{id:'gym-two',label:'Travel',equipment:['bk']}])""")
 
+        await page.evaluate("""async()=>{
+          const now=new Date(2026,11,7,12),base={start:"2026-12-07",end:"2026-12-28",count:4};
+          let targets=RWWorkoutTargets.add(null,{...base,id:"fixture-goal",name:"Original goal"},[],now);
+          targets=RWWorkoutTargets.add(targets,{...base,id:"other-goal",name:"Another goal"},[],now);
+          await RWDB.put("kv","workoutTargets",targets);
+          const schedule={...RWWorkoutReminders.defaults,mode:"custom",days:[1],start:"22:00",end:"02:00"};
+          let presets=RWWorkoutReminders.savePreset(null,"Night shift",schedule);
+          presets=RWWorkoutReminders.savePreset(presets,"Weekend",{...schedule,days:[6,0]});
+          await RWDB.put("kv","workoutReminderPresets",presets);
+        }""")
         # Backup round trip into a fresh install.
         await page.goto(BASE + "/#settings"); await page.wait_for_timeout(400)
         async with page.expect_download() as dl:
@@ -82,6 +92,10 @@ async def main():
         assert backup["integrity"]["algorithm"]=="SHA-256"
         assert len(backup["integrity"]["value"])==64
         assert [x["id"] for x in backup["gymProfiles"]] == ["gym-one","gym-two"]
+        assert [x["id"] for x in backup["workoutTargets"]["targets"]] == ["fixture-goal","other-goal"]
+        assert [x["name"] for x in backup["workoutReminderPresets"]["presets"]] == ["Night shift","Weekend"]
+        assert "workoutReminders" not in backup
+
 
         fresh = await browser.new_context(viewport={"width": 390, "height": 844})
         await fresh.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
@@ -98,8 +112,18 @@ async def main():
         assert (await snapshot(p2))["sessions"]=={}
         await p2.evaluate("""()=>RWDB.put('kv','gymProfiles',[
           {id:'own-device',label:'Usual gym',equipment:['bn']}])""")
+        await p2.evaluate("""async()=>{
+          const schedule={...RWWorkoutReminders.defaults,mode:"custom",days:[2],start:"19:00",end:"21:00"};
+          await RWDB.put("kv","workoutReminderPresets",RWWorkoutReminders.savePreset(null,"NIGHT SHIFT",schedule));
+          await RWDB.put("kv","workoutReminders",{settings:RWWorkoutReminders.normalize({...schedule,enabled:false}),action:null});
+          const targets=RWWorkoutTargets.add(null,{id:"fixture-goal",name:"Keep local goal",start:"2026-12-07",end:"2026-12-28",count:2},[],new Date(2026,11,7,12));
+          await RWDB.put("kv","workoutTargets",targets);
+        }""")
+        reminder_before=await p2.evaluate("()=>RWDB.get('kv','workoutReminders')")
         await p2.locator("#restore").set_input_files(path)
         await expect(p2.get_by_role("dialog",name="Restore backup")).to_contain_text("Backup checksum matches.")
+        await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Workout targets: 1 to add · 1 already here")
+        await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Reminder presets: 1 to add · 1 already here")
         await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Gym presets: 1 to add · 1 already here")
         await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Workouts: 2 to add · 0 already here")
         await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Meal log days: 1 to add · 0 already here")
@@ -111,6 +135,13 @@ async def main():
             {"id":"own-device","label":"Usual gym","equipment":["bn"]},
             {"id":"gym-two","label":"Travel","equipment":["bk"]},
         ]
+        targets=await p2.evaluate("()=>RWDB.get('kv','workoutTargets')")
+        assert [x["name"] for x in targets["targets"]]==["Keep local goal","Another goal"]
+        assert targets["targets"][0]["count"]==2
+        presets=await p2.evaluate("()=>RWDB.get('kv','workoutReminderPresets')")
+        assert [x["name"] for x in presets["presets"]]==["NIGHT SHIFT","Weekend"]
+        assert presets["presets"][0]["schedule"]["start"]=="19:00"
+        assert await p2.evaluate("()=>RWDB.get('kv','workoutReminders')")==reminder_before
         for sid, s in after["sessions"].items():
             assert restored["sessions"][sid] == s, sid
         assert restored["meals"] == after["meals"]
@@ -121,6 +152,35 @@ async def main():
         await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Workouts: 0 to add · 2 already here")
         await p2.locator("#restoreConfirm").click(); await p2.wait_for_timeout(600)
         assert len((await snapshot(p2))["sessions"]) == 2
+
+        # A saved target revised after destructive-transaction preparation must abort every restore write.
+        target_race={
+            "app":"Repwright","version":1,"programs":[],
+            "sessions":[{"id":"target-race-workout","start":1796641200000,"name":"Must not be imported","exercises":[]}],
+            "workoutTargets":{"targets":[{**backup["workoutTargets"]["targets"][0],"id":"target-race-import"}]}
+        }
+        await p2.locator("#restore").set_input_files({
+            "name":"target-race.json","mimeType":"application/json","buffer":json.dumps(target_race).encode()
+        })
+        await expect(p2.get_by_role("list",name="Backup restore counts")).to_contain_text("Workout targets: 1 to add")
+        await p2.evaluate("""()=>{
+          const original=RWDB.putBackup;
+          RWDB.putBackup=async (...args)=>{
+            RWDB.putBackup=original;
+            const local=await RWDB.get("kv","workoutTargets");
+            local.targets[0].name="Newer local goal";
+            await RWDB.put("kv","workoutTargets",local);
+            return original(...args);
+          };
+        }""")
+        await p2.locator("#restoreConfirm").click()
+        await expect(p2.locator(".toast")).to_contain_text("Local records changed. Nothing from the backup was saved.")
+        assert "target-race-workout" not in (await snapshot(p2))["sessions"]
+        local=await p2.evaluate("()=>RWDB.get('kv','workoutTargets')")
+        assert local["targets"][0]["name"]=="Newer local goal"
+        assert all(x["id"]!="target-race-import" for x in local["targets"])
+        if await p2.get_by_role("button",name="Cancel",exact=True).count():
+            await p2.get_by_role("button",name="Cancel",exact=True).click()
 
         # A second tab saves a local workout after the restore preview. The transaction must
         # preserve the local record, and it must not silently import any of the other data.

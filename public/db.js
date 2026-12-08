@@ -315,7 +315,12 @@ window.RWDB = (() => {
       });
     }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
-    putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null,gymMerge=null) => {
+    putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null,gymMerge=null,extraMerges=[]) => {
+      const keys=new Set(["workoutTargets","workoutReminderPresets"]);
+      if(!Array.isArray(extraMerges)||extraMerges.length>2||
+          extraMerges.some(x=>!keys.has(x?.key))||new Set(extraMerges.map(x=>x.key)).size!==extraMerges.length)
+        throw Error("Invalid local backup records.");
+
       const db = await open();
       return new Promise((resolve, reject) => {
         const tx = db.transaction(Object.keys(changes), "readwrite");
@@ -325,6 +330,7 @@ window.RWDB = (() => {
         const writeAll=()=>{
           if(fitnessMerge)tx.objectStore("kv").put(fitnessMerge.next,"fitnessTests");
           if(gymMerge)tx.objectStore("kv").put(gymMerge.next,"gymProfiles");
+          for(const extra of extraMerges)tx.objectStore("kv").put(extra.next,extra.key);
           for (const [store, entries] of Object.entries(changes)) {
             for (const [key, value] of entries) {
               const target=tx.objectStore(store);
@@ -351,14 +357,19 @@ window.RWDB = (() => {
           const read=tx.objectStore("kv").get(key);
           read.onerror=()=>reject(read.error);
           read.onsuccess=()=>{try{
-            const value=key==="gymProfiles"?read.result??null:read.result;
+            const value=key==="gymProfiles"||keys.has(key)?read.result??null:read.result;
             if(JSON.stringify(value)!==guard.expected)throw Error(message);
             onMatch();
           }catch(error){tx.abort();reject(error);}};
         };
+        const checkExtras=index=>{
+          if(index>=extraMerges.length)return mergeAndWrite();
+          const extra=extraMerges[index];
+          return check(extra.key,extra,"Backup records changed during restore",()=>checkExtras(index+1));
+        };
         try{
           check("fitnessTests",fitnessMerge,"Fitness tests changed during backup restore",()=>
-            check("gymProfiles",gymMerge,"Backup records changed during restore",mergeAndWrite));
+            check("gymProfiles",gymMerge,"Backup records changed during restore",()=>checkExtras(0)));
         }catch(error){tx.abort();reject(error);}
       });
     },

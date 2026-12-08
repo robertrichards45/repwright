@@ -155,3 +155,17 @@ test('Coach can list saved reminder drafts without claiming they are active',()=
  assert.equal(R.presetReadback('Change my saved reminder schedule',state),null);
  assert.deepEqual(state,before);
 });
+
+test('preset backup merges only valid named schedules and preserves local names and window details',()=>{
+ const schedule=selected().settings;
+ const local=R.savePreset(null,'Night shift',schedule);
+ let other=R.savePreset(null,'NIGHT SHIFT',{...schedule,start:'09:00',end:'11:00'});
+ other=R.savePreset(other,'Weekend',{...schedule,days:[0,6]});
+ const merge=R.mergePresetBackup(local,other);
+ assert.deepEqual({added:merge.added,kept:merge.kept,full:merge.full},{added:1,kept:1,full:0});
+ assert.deepEqual(merge.next.presets,[local.presets[0],other.presets[1]]);
+ const invalid={presets:[{name:'Broken',schedule:{...schedule,mode:'unknown'}}]};
+ assert.throws(()=>R.mergePresetBackup(local,invalid),/Invalid reminder presets/);
+ let full=local;for(let i=1;i<8;i++)full=R.savePreset(full,'Local '+i,schedule);
+ assert.equal(R.mergePresetBackup(full,other).full,1);
+});

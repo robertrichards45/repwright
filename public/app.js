@@ -4148,6 +4148,20 @@ VIEWS.settings.after = () => {
     } catch (error) { toast(error.message); }
   };
 };
+async function backupLocalLists(backup){
+  const types=[
+    ["workoutTargets","Workout targets",window.RWWorkoutTargets?.mergeBackup],
+    ["workoutReminderPresets","Reminder presets",window.RWWorkoutReminders?.mergePresetBackup]
+  ];
+  const result=[];
+  for(const [key,label,merge] of types){
+    if(!Object.hasOwn(backup,key))continue;
+    if(!merge)throw Error("Reload BeyondRep before restoring these saved targets or schedules.");
+    const local=(await RWDB.get("kv",key))??null;
+    result.push({key,label,...merge(local,backup[key]),expected:JSON.stringify(local)});
+  }
+  return result;
+}
 async function backupRestorePreview(backup){
   const current=await Promise.all(["programs","sessions","meals"].map(store=>RWDB.keys(store)));
   const compare=(keys,here)=>{
@@ -4166,11 +4180,13 @@ async function backupRestorePreview(backup){
     const merged=RWNamedGyms.mergeBackup(await RWDB.get("kv","gymProfiles"),backup.gymProfiles,Object.keys(RW.EQUIP));
     rows.push(["Gym presets",merged]);
   }
+  for(const result of await backupLocalLists(backup))rows.push([result.label,result]);
   return rows;
 }
 async function restoreBackup(d, preferences) {
   const persisted=await RWDB.get("kv","state");
   const local={...S,...persisted,settings:{...S.settings,...persisted?.settings},profile:{...S.profile,...persisted?.profile}};
+  const localLists=await backupLocalLists(d);
   const fitnessMerge=Object.hasOwn(d,"fitnessTests")?await RWFitnessTests.prepareBackupMerge(await RWDB.get("kv","fitnessTests"),d.fitnessTests):null;
   let gymMerge=null;
   if(Object.hasOwn(d,"gymProfiles")){
@@ -4203,7 +4219,11 @@ async function restoreBackup(d, preferences) {
   }
   const openHere = await RWDB.get("kv","active");
   const active = d.active && !openHere && !existingSessions.has(d.active.id) && !sessions.has(d.active.id) ? d.active : null;
-  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next], ...(active ? [["active",active]] : [])]}, body=>RWBody.mergeBackup(body??local.body,d.state?.body),fitnessMerge,{expected:JSON.stringify(persisted)},gymMerge);
+  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next], ...(active ? [["active",active]] : [])]}, body=>RWBody.mergeBackup(body??local.body,d.state?.body),fitnessMerge,{expected:JSON.stringify(persisted)},gymMerge,localLists);
+  for(const item of localLists){
+    if(item.key==="workoutTargets")workoutTargets=item.next;
+    if(item.key==="workoutReminderPresets")workoutReminderPresets=item.next;
+  }
   next.body = bodyResult.records;
   Object.assign(S,next);
   for (const [id,program] of programs) PROGS[id] = program;
@@ -6898,7 +6918,11 @@ document.addEventListener("click", async e => {
         if(raw!=null)backup.fitnessTests=(await RWFitnessTests.prepareBackupMerge(undefined,raw)).next;
         const gyms=await RWDB.get("kv","gymProfiles");
         if(gyms!=null)backup.gymProfiles=RWNamedGyms.normalize(gyms,Object.keys(RW.EQUIP));
-      } catch(error) { toast("Could not include saved tests or gym presets. No backup was created; review storage and try again."); break; }
+        const targets=await RWDB.get("kv","workoutTargets");
+        if(targets!=null)backup.workoutTargets=RWWorkoutTargets.mergeBackup(null,targets).next;
+        const presets=await RWDB.get("kv","workoutReminderPresets");
+        if(presets!=null)backup.workoutReminderPresets=RWWorkoutReminders.mergePresetBackup(null,presets).next;
+      } catch(error) { toast("Could not include saved fitness records. No backup was created; review storage and try again."); break; }
       let verified;
       try{
         verified=window.crypto?.subtle?.digest?await RWBackupIntegrity.add(backup):backup;
