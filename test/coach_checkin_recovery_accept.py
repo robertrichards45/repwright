@@ -206,9 +206,58 @@ async def main():
         await expect(page.locator("[data-set-feedback]").first).to_contain_text("About right")
         await expect(page.locator("[data-set-feedback]").nth(1)).to_contain_text("Too hard after rep six")
         await expect(page.locator("[data-set-feedback]").nth(2)).to_contain_text("Grip slipped on the last rep")
+        # Muting during recognition must stop the mic but leave the exact
+        # question available for an explicit typed answer, including free text.
+        await page.evaluate("""async () => {
+            const s = window.__rw.state.S;
+            Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,coachMicMuted:false,restDefault:60});
+            await RWDB.put('kv','state',s);
+            await RWDB.put('kv','active',{id:'mute-fixture',name:'Muted check-in',start:Date.now(),swaps:[],
+              exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                target:{sets:2,reps:8,rest:60},sets:[{id:'one',t:'n'},{id:'two',t:'n'}]}]});
+        }""")
+        await page.goto(BASE + "/#train")
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideEffort").check()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideStart").click()
+        for col,value in [("w","115"),("r","8")]:
+            await page.locator(f'input[data-in="{col}"][data-ei="0"][data-si="0"]').fill(value)
+        await done(0).click()
+        guided=page.locator("#guidedStatus")
+        await expect(guided).to_contain_text("How did that set feel")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await expect(guided).to_contain_text("Listening for your feedback")
+        await page.get_by_role("button",name="Mute microphone",exact=True).click()
+        assert (await page.evaluate("()=>__mic.at(-1).type"))=="guidedStop"
+        await expect(page.get_by_role("button",name="Voice check-in",exact=True)).to_have_count(0)
+        await page.evaluate("""() => {const {id}=__mic.findLast(m=>m.type==='guidedListen');
+            dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Too easy'}}));
+            dispatchEvent(new Event('rw-guided-wake'));
+        }""")
+        assert not (await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets[0].feedback"))
+        assert (await page.evaluate("()=>__mic.filter(m=>m.type==='guidedListen').length"))==1
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        sheet=page.locator("#sheet")
+        await expect(sheet).to_contain_text("Barbell bench press · Set 1")
+        await sheet.get_by_role("button",name="Enter a command instead").click()
+        await sheet.get_by_label("Command or question",exact=True).fill("What’s next?")
+        await sheet.get_by_role("button",name="Send",exact=True).click()
+        await expect(guided).to_contain_text("Next up")
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await expect(sheet).to_contain_text("Barbell bench press · Set 1")
+        await sheet.get_by_label("Workout feedback",exact=True).fill("Grip shifted on the last rep.")
+        await sheet.get_by_role("button",name="Save check-in",exact=True).click()
+        await expect(guided).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+        sets=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
+        assert sets[0]["feedback"]["note"]=="Grip shifted on the last rep." and not sets[1].get("feedback"),sets
+        assert (await page.evaluate("()=>__mic.filter(m=>m.type==='guidedListen').length"))==1
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await expect(sheet.get_by_label("Command or question",exact=True)).to_be_visible()
         assert not errors, errors
         assert not requests, requests
         await browser.close()
-    print("PASS Coach: interrupted local voice, late feedback after rest, failed save and retry, reload and workout History; no AI requests.")
+    print("PASS Coach: interrupted local voice, late feedback after rest, failed save and retry, reload and workout History, and a muted mic preserves an exact typed set check-in; no AI requests.")
 
 asyncio.run(main())
