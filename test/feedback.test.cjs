@@ -50,7 +50,8 @@ test('the store is off by default, refuses public paths and de-duplicates retrie
 });
 
 async function serve(env) {
-  const port = 3400 + Math.floor(Math.random() * 500);
+  // Disjoint test range, outside Fetch’s blocked ports and typical ephemeral ports.
+  const port = 18500 + Math.floor(Math.random() * 500);
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {env:{PATH:process.env.PATH, PORT:String(port), ...env}, stdio:'ignore'});
   for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${port}/api/health`); break; } catch { await new Promise(r => setTimeout(r, 100)); } }
   return {port, stop:() => child.kill()};
