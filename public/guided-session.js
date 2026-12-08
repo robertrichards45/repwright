@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
@@ -135,6 +135,10 @@ window.RWGuidedSession = (() => {
         }
       };
       release.command = async (text, signal, capabilities) => {
+        if (!ownsPanel() || signal.aborted) return {text:"The workout changed."};
+        const feedbackStatus = setFeedbackStatus?.(text);
+        if (feedbackStatus) return capabilities?.installedVoicePrivateReadback === true
+          ? {text:feedbackStatus,privateRead:true} : {text:"Check Train or History to see set feedback.",quiet:true};
         const parsed = RWGuided.parse(text);
         // An older cached panel might send returned text to cloud speech.
         // Do not hand it a private note unless it explicitly supports installed-only playback.
@@ -785,6 +789,8 @@ window.RWGuidedSession = (() => {
         return reply(session.quiet ? "Coach is quiet. Ask me to resume coaching when you’re ready." : "Coach is ready.",true);
       }
       if (expectedPrompt && !currentPrompt(expectedPrompt)) return status("That check-in expired. Your answer wasn’t saved.");
+      const feedbackStatus = setFeedbackStatus?.(text);
+      if (feedbackStatus) return say(feedbackStatus,true,false,true);
       if (currentPrompt() && (prompted.type !== "effort" || ["question","skip","cancel"].includes(command.type))) return answerPrompt(text);
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }

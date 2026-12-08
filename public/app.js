@@ -5501,6 +5501,7 @@ VIEWS.coach = () => {
     <div class="row wrap">
       <button type="button" class="btn sm ghost" data-act="ask" data-q="Which workouts did I log today?">Today’s workout log</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What was my last logged workout?">Last logged workout</button>
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="Did Coach save my last set feedback?">Check last set feedback</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="Workout reminder status">Workout reminders</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What are my saved meal times?">Saved meal times</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What equipment is confirmed for this workout?">Confirmed workout equipment</button>
@@ -5756,6 +5757,32 @@ function coachLocalReference(question) {
   }
   return null;
 }
+function coachLocalSetFeedbackStatus(question) {
+  if (question.length > 120) return null;
+  const q = question.trim().toLowerCase().replace(/\s+/g," ").replace(/[?!.]$/,"");
+  const request = /^(?:(?:show|read) (?:me )?|did (?:you|coach) (?:save|log) )?(?:(?:my|the) )?last set feedback(?: (?:in|from) (?:my|the) last workout)?$/.test(q) ||
+    /^(?:is|was) (?:my|the) last set feedback (?:saved|logged)(?: (?:in|from) (?:my|the) last workout)?$/.test(q) ||
+    /^(?:did (?:you|coach) (?:save|log)|what did i log for) (?:my |the )?feedback (?:on|for) (?:my |the )?last set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
+  if (!request) return null;
+  const previous = /last workout$/.test(q) || !ACTIVE;
+  const now = Date.now();
+  const workout = previous ? SESS.filter(w => Number.isFinite(w.start) && w.start <= now && (!w.end || w.end <= now))
+    .reduce((found,w) => !found || w.start > found.start ? w : found,null) : ACTIVE;
+  const where = previous ? "History" : "Train";
+  if (!workout) return "I couldn’t find a completed workout on this device.";
+  const rows = workout.exercises.flatMap(exercise => exercise.sets.flatMap((set,si) => set.done ? [{exercise,set,si}] : []));
+  if (!rows.length) return previous ? "No completed sets were recorded in the last workout." : "No sets have been completed in the active workout yet.";
+  const latest = rows.length === 1 ? rows[0] : rows.every(row => Number.isFinite(row.set.at)) ? lastLoggedSet(workout) : null;
+  if (!latest) return `The log doesn’t show the order those sets were completed. Open ${where} to check the feedback for a specific set.`;
+  const {exercise,set,si} = latest, label = setLabelSeq(exercise)[si];
+  const location = `${exercise.name}, set ${label}${previous ? ` (${fmtDate(workout.start)})` : ""}`;
+  const feedback = set.feedback;
+  const effort = Object.hasOwn(EFFORTS,feedback?.effort) ? EFFORTS[feedback.effort] : "";
+  const details = [effort, feedback?.stoppedEarly === true ? "stopped early" : "", typeof feedback?.note === "string" && feedback.note.trim() ? "written note saved" : ""].filter(Boolean);
+  if (!details.length) return `No feedback is saved for ${location}. You can check the set in ${where}.`;
+  // Report whether a note exists, but don't make a second copy of its contents in chat.
+  return `Feedback saved for ${location}: ${details.join("; ")}. Open ${where} to see the set.`;
+}
 // Use the same calendar and one-time overrides as Today. Interpret only exact read-only questions.
 function coachLocalSchedule(question) {
   if (question.length > 100) return null;
@@ -5900,7 +5927,7 @@ async function askCloudCoach(q) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
-    const onDevice=coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
+    const onDevice=coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
       window.RWNutritionReview?.mealTimeAnswer?.(q,S)??coachLocalEquipment(q)??coachLocalSavedWarmup(q)??
       window.RWWorkoutTargets?.readback?.(q,workoutTargets,SESS,new Date())??
       window.RWWorkoutReminders?.presetReadback?.(q,workoutReminderPresets)??null;
@@ -7207,7 +7234,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

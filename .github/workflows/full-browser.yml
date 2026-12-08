@@ -53,6 +53,7 @@ jobs:
           python test/cardio_countdown_accept.py
           python test/checkin_outcomes_accept.py
           python test/coach_feedback_accept.py
+          python test/coach_set_feedback_status_accept.py
           python test/coach_checkin_recovery_accept.py
           python test/coach_live_handoff_accept.py
           python test/coach_memory_accept.py
