@@ -85,3 +85,23 @@ test("exports explain what, when, likely cause and evidence, with private conten
   assert.equal(I.list(j, {area:"data"}).length, 1);
   assert.equal(I.list(j, {q:"mid-conversation"}).length, 1);
 });
+
+test("automatic incidents never store or export arbitrary exception or provider text", () => {
+  const phrase = "My knee was sore after rowing";
+  let j = I.add(I.empty(), {code:"app.error",screen:"train",detail:"TypeError: "+phrase},T0).journal;
+  j = I.add(j,{code:"save.failed",screen:"train",detail:"QuotaExceededError: "+phrase},T0+1).journal;
+  j = I.add(j,{code:"ai.provider",screen:"train",detail:phrase,outcome:"http-502"},T0+2).journal;
+  j = I.add(j,{code:"voice.cutoff",screen:"train",detail:"provider-error 429 "+phrase},T0+3).journal;
+  const groups = Object.values(j.groups);
+  assert.equal(groups.find(g=>g.code==="voice.cutoff").samples[0].detail,"Voice provider HTTP 429");
+  assert.equal(groups.find(g=>g.code==="app.error").samples[0].detail,"TypeError");
+  assert.equal(groups.find(g=>g.code==="save.failed").samples[0].detail,"QuotaExceededError");
+  assert.equal(groups.find(g=>g.code==="ai.provider").samples[0].detail,"");
+  assert.ok(!JSON.stringify(j).includes(phrase));
+  const legacy = structuredClone(j);
+  Object.values(legacy.groups).find(g=>g.code==="app.error").samples[0].detail = "TypeError: "+phrase;
+  assert.ok(!JSON.stringify(I.normalize(legacy)).includes(phrase));
+  assert.ok(!I.exportJSON(legacy,{now:T0}).includes(phrase));
+  assert.ok(!I.exportMarkdown(legacy,{now:T0}).includes(phrase));
+  assert.match(I.exportMarkdown(legacy,{now:T0}),/TypeError/);
+});

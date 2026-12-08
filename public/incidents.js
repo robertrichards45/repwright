@@ -38,6 +38,23 @@
   }
   const token = (v, re, max = 60) => typeof v === "string" && re.test(v) && v.length <= max ? v : "";
 
+  // Error messages can contain private records without quotation marks. Keep
+  // known technical labels only; the cause, outcome and duration are structured.
+  function automaticDetail(code, raw) {
+    if (typeof raw !== "string") return "";
+    if (["app.error","app.rejection","save.failed"].includes(code)) {
+      const name = raw.split(":",1)[0];
+      return /^(?:Error|DOMException|EvalError|RangeError|ReferenceError|SyntaxError|TypeError|URIError|AggregateError|AbortError|ConstraintError|DataCloneError|DataError|InvalidStateError|NetworkError|NotAllowedError|NotFoundError|QuotaExceededError|ReadOnlyError|SecurityError|TimeoutError|TransactionInactiveError|UnknownError|VersionError)$/.test(name) ? name : "";
+    }
+    if (code === "voice.cutoff") {
+      const status = /^provider-error ([45]\d{2})(?:\s|$)/.exec(raw)?.[1];
+      return status ? "Voice provider HTTP " + status : /^Voice provider HTTP [45]\d{2}$/.test(raw) ? raw : "";
+    }
+    if (code === "data.invariant" && /^\d{1,2} of \d{1,2} recent workouts have a stored volume that doesn't match their sets$/.test(raw)) return raw;
+    if (code === "journal.reset" && raw === "stored journal unreadable") return raw;
+    return "";
+  }
+
   // Why a Coach conversation ended. Deliberate endings are not incidents (returns null). Otherwise a likely cause,
   // a confidence and the alternatives that the evidence doesn't rule out; never "confirmed".
   function classifyCutoff(e = {}) {
@@ -72,7 +89,7 @@
     const groups = {};
     for (const [fp, g] of Object.entries(raw.groups).slice(0, MAX_GROUPS * 2)) {
       if (!g || typeof g !== "object" || !CODES[g.code] || !STATUSES.includes(g.status) || !Number.isFinite(g.firstSeen) || !Number.isFinite(g.lastSeen) || !Number.isInteger(g.count)) throw Error("unreadable incident");
-      groups[fp] = {...g, samples:Array.isArray(g.samples) ? g.samples.slice(-MAX_SAMPLES) : [], history:Array.isArray(g.history) ? g.history.slice(-30) : [], versions:Array.isArray(g.versions) ? g.versions.slice(-10) : []};
+      groups[fp] = {...g, samples:Array.isArray(g.samples) ? g.samples.slice(-MAX_SAMPLES).map(s => ({...s, detail:automaticDetail(g.code,s?.detail)})) : [], history:Array.isArray(g.history) ? g.history.slice(-30) : [], versions:Array.isArray(g.versions) ? g.versions.slice(-10) : []};
     }
     return {version:VERSION, groups};
   }
@@ -100,7 +117,7 @@
       outcome:token(event.outcome, /^[\w.-]+$/, 30), retry:Number.isInteger(event.retry) ? event.retry : null,
       cause:CAUSES.includes(event.cause) ? event.cause : null, confidence:["high", "medium", "low"].includes(event.confidence) ? event.confidence : null,
       alternatives:Array.isArray(event.alternatives) ? event.alternatives.filter(c => CAUSES.includes(c)).slice(0, 3) : [],
-      why:redact(event.why, 160), detail:redact(event.detail)};
+      why:redact(event.why, 160), detail:automaticDetail(code,event.detail)};
     let g, reopened = false;
     if (old) {
       reopened = old.status === "resolved";
@@ -134,10 +151,10 @@
   const iso = t => new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
   function exportJSON(journal, meta = {}) {
     return JSON.stringify({kind:"beyondrep-incidents", version:VERSION, exportedAt:iso(meta.now || Date.now()), build:token(meta.build, /^[\w.+-]+$/, 40),
-      groups:list(journal)}, null, 2);
+      groups:list(normalize(journal))}, null, 2);
   }
   function exportMarkdown(journal, meta = {}) {
-    const rows = list(journal);
+    const rows = list(normalize(journal));
     const out = [`# BeyondRep incident report`, ``, `Exported ${iso(meta.now || Date.now())} · build ${token(meta.build, /^[\w.+-]+$/, 40) || "unknown"} · ${rows.length} incident ${rows.length === 1 ? "group" : "groups"}`,
       ``, `Device-local, redacted: no workout, meal, health, transcript, audio, photo, location or credential content.`, ``];
     for (const g of rows) {
