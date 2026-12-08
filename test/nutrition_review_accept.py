@@ -241,6 +241,12 @@ async def main():
         saved=await page.evaluate("d=>RWDB.get('meals',d)",target_day)
         assert saved[:-1]==logged and saved[-1]["name"]=="Edited sandwich (half)" and saved[-1]["cal"]==215
         assert "protein" not in saved[-1] and len(estimated)==1
+        sandwich = page.locator(".li").filter(has_text="Edited sandwich (half)")
+        await expect(sandwich).to_contain_text("Protein not recorded")
+        await expect(sandwich).to_contain_text("20C")
+        await expect(page.locator(".li").filter(has_text="Already logged")).to_contain_text("0P")
+        await expect(page.locator(".fp-macros").filter(has_text="Protein").first).to_contain_text("Protein · recorded only")
+        await expect(page.get_by_text("Some foods are missing nutrition values. Totals include only recorded amounts.",exact=True)).to_be_visible()
         assert estimated[0]["images"][0].startswith("/9j/")
         async with page.expect_response(lambda response: response.url.endswith("/api/health")):
             await page.evaluate("()=>window.dispatchEvent(new Event('online'))")
@@ -259,6 +265,16 @@ async def main():
         assert len(estimated)==3 and "images" not in estimated[2]
         await draft.get_by_role("button",name="Discard estimate").click()
         assert (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==saved
+        # When every entry omits a nutrient, there is no known zero or goal progress.
+        await page.evaluate("""async d=>await RWDB.put('meals',d,[{id:'only-calories',name:'Only calories',cal:215}])""",target_day)
+        await ctx.set_offline(True)
+        await page.reload()
+        macros=page.locator(".fp-macros").filter(has_text="Protein").first
+        await expect(macros).to_contain_text("Not recorded")
+        await expect(macros).to_contain_text("Carbs not recorded")
+        await expect(macros).to_contain_text("Fat not recorded")
+        await expect(macros.get_by_role("img",name=re.compile("^Protein"))).to_have_count(0)
+        await expect(macros.get_by_role("img",name=re.compile("^Calories"))).to_be_visible()
         assert not errors,errors
         await b.close()
     print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty and stale-day protection")

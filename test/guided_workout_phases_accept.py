@@ -142,6 +142,78 @@ async def main():
         assert saved["setCount"] == 1 and saved["volumeLb"] == 1080
         assert saved["prePost"]["warmup"]["minutes"] == 1 and saved["prePost"]["cooldown"]["status"] == "skipped"
         assert "phaseTimer" not in saved and not errors, errors
+        offline = await browser.new_context(viewport={"width":390,"height":844})
+        await offline.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+        await offline.add_init_script("""(() => {
+          window.phaseSpeech = [];
+          window.onlyRemoteVoice = false;
+          const local = {name:"Installed test voice", lang:"en-US", localService:true};
+          const remote = {name:"Remote test voice", lang:"en-US", localService:false, default:true};
+          Object.defineProperty(window,"SpeechSynthesisUtterance",{value:class {constructor(text){this.text=text;}}, configurable:true});
+          Object.defineProperty(window,"speechSynthesis",{value:{
+            getVoices:()=>window.onlyRemoteVoice ? [remote] : [remote,local],
+            speak:cue=>{window.phaseSpeech.push({text:cue.text,voice:cue.voice?.name||""});queueMicrotask(()=>cue.onend?.());},
+            cancel:()=>{}
+          }, configurable:true});
+        })()""")
+        phase_page=await offline.new_page()
+        outbound=[]
+        phase_page.on("request",lambda r: outbound.append(r.url) if "/api/ai" in r.url else None)
+        await phase_page.goto(BASE)
+        await phase_page.evaluate("()=>navigator.serviceWorker.ready")
+        await phase_page.reload()
+        await phase_page.get_by_role("button",name="Start blank workout",exact=True).click()
+        await phase_page.get_by_role("button",name="Add exercise",exact=True).click()
+        await phase_page.locator("#pickSafe").uncheck()
+        await phase_page.locator("#pickQ").fill("Barbell bench press")
+        await phase_page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await phase_page.evaluate("""async()=>{
+          const {ACTIVE,S}=window.__rw.state;
+          ACTIVE.phaseTargets={version:1,warmup:3,cooldown:null};
+          ACTIVE.warmupNote="Private fixture warm-up movements";
+          S.settings.guideEffort=false;
+          S.settings.deviceVoiceFallback=true;
+          await RWDB.put("kv","active",ACTIVE);
+          await RWDB.put("kv","state",S);
+        }""")
+        await offline.set_offline(True)
+        await phase_page.reload()
+        async def start_prescribed_voice(expected="planned warm-up"):
+            await phase_page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await phase_page.locator("#guideSpoken").check()
+            await phase_page.locator("#guideEffort").uncheck()
+            await phase_page.locator("#guideStart").click()
+            await expect(phase_page.locator("#guidedStatus")).to_contain_text(expected)
+        await start_prescribed_voice()
+        played=await phase_page.evaluate("window.phaseSpeech")
+        assert len(played)==1 and played[0]["voice"]=="Installed test voice", played
+        assert "optional target is 3 minutes" in played[0]["text"] and "Private fixture" not in played[0]["text"], played
+        state=await phase_page.evaluate("()=>RWDB.get('kv','active')")
+        assert not state.get("phaseTimer") and not state.get("prePost")
+        await phase_page.get_by_role("button",name="End guidance").click()
+        await phase_page.evaluate("()=>{window.phaseSpeech=[];window.onlyRemoteVoice=true}")
+        await start_prescribed_voice()
+        assert not await phase_page.evaluate("window.phaseSpeech")
+        await phase_page.get_by_role("button",name="End guidance").click()
+        await phase_page.evaluate("()=>{window.onlyRemoteVoice=false;window.__rw.state.S.settings.deviceVoiceFallback=false}")
+        await start_prescribed_voice()
+        assert not await phase_page.evaluate("window.phaseSpeech")
+        await phase_page.get_by_role("button",name="End guidance").click()
+        await phase_page.evaluate("""async()=>{
+          const {ACTIVE,S}=window.__rw.state;
+          S.settings.deviceVoiceFallback=true;
+          ACTIVE.phaseTargets.cooldown=4;
+          for(const exercise of ACTIVE.exercises) for(const set of exercise.sets) set.done=true;
+          await RWDB.put("kv","active",ACTIVE);
+          await RWDB.put("kv","state",S);
+        }""")
+        await phase_page.reload()
+        await start_prescribed_voice("planned cool-down")
+        played=await phase_page.evaluate("window.phaseSpeech")
+        assert len(played)==1 and played[0]["voice"]=="Installed test voice", played
+        assert "optional target is 4 minutes" in played[0]["text"]
+        assert not await phase_page.evaluate("()=>window.__rw.state.ACTIVE.phaseTimer")
+        assert not outbound,outbound
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 
