@@ -43,6 +43,7 @@ async def main():
         await d.select_option("5")
         await page.get_by_role("button",name="Save changes").click()
         await expect(page.locator(".toast")).to_contain_text("Saved")
+        await page.wait_for_function("""async()=> (await RWDB.get('programs','fixture-plan'))?.blocks[0].days[0].dow===5""")
         after=await get()
         assert after["name"]=="Newer name from another tab"
         assert [x["dow"] for x in after["blocks"][0]["days"]]==[5,3]
@@ -81,6 +82,7 @@ async def main():
         await page.get_by_label("Day of week").select_option("5")
         await page.get_by_role("button",name="Save changes").click()
         await expect(page.locator(".toast")).to_contain_text("Saved for week 2 only")
+        await page.wait_for_function("""async()=> (await RWDB.get('programs','fixture-plan'))?.blocks[1]?.weeks?.length===1""")
         single=await get()
         assert [x["weeks"] for x in single["blocks"]]==[[1],[2],[3]]
         assert [x["dow"] for x in single["blocks"][0]["days"]]==[1,3]

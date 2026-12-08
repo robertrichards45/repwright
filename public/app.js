@@ -5767,10 +5767,13 @@ function coachLocalSetFeedbackStatus(question) {
     /^(?:did (?:you|coach) (?:save|log)|what did i log for) (?:my |the )?feedback (?:on|for) (?:my |the )?last set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
   const record = /^(?:(?:what did i log (?:for|on)|did (?:you|coach) (?:save|log)|show(?: me)?) (?:my |the )?last (?:logged )?set|last logged set)(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
   if (!request && !record) return null;
-  const previous = /last workout$/.test(q) || !ACTIVE;
-  const now = Date.now();
-  const workout = previous ? SESS.filter(w => Number.isFinite(w.start) && w.start <= now && (!w.end || w.end <= now))
-    .reduce((found,w) => !found || w.start > found.start ? w : found,null) : ACTIVE;
+  return readCommittedSetStatus(record,/last workout$/.test(q));
+}
+async function readCommittedSetStatus(record, requestedHistory) {
+  let result;
+  try { result=await RWDB.readWorkoutForCoach(requestedHistory,Date.now()); }
+  catch { return "I couldn’t check saved workout records on this device. Open Train or History to check the set."; }
+  const {workout,previous}=result;
   const where = previous ? "History" : "Train";
   if (!workout) return "I couldn’t find a completed workout on this device.";
   const rows = workout.exercises.flatMap(exercise => exercise.sets.flatMap((set,si) => set.done ? [{exercise,set,si}] : []));
@@ -5948,7 +5951,8 @@ async function ask(q) {
     if(onDevice!==null){
       coachBusy=true;
       try {
-        CHAT.push({role:"user",content:q,local:true},{role:"assistant",content:onDevice,local:true});
+        const answer=await onDevice;
+        CHAT.push({role:"user",content:q,local:true},{role:"assistant",content:answer,local:true});
         await RWDB.put("kv","chat",CHAT);
       } catch(error) { warnSave(error); }
       finally {coachBusy=false;render();}

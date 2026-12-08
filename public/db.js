@@ -315,6 +315,34 @@ window.RWDB = (() => {
       });
     }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
+    readWorkoutForCoach: async (previous, now) => {
+      const db = await open();
+      return new Promise((resolve,reject)=>{
+        const t=db.transaction(["kv","sessions"],"readonly");
+        let workout=null, fromHistory=true;
+        t.oncomplete=()=>resolve({workout,previous:fromHistory});
+        t.onerror=t.onabort=()=>reject(t.error || new Error("Could not check workout storage."));
+        const readHistory=()=>{
+          const read=t.objectStore("sessions").openCursor();
+          read.onsuccess=()=>{
+            const cursor=read.result;
+            if(!cursor)return;
+            const saved=cursor.value;
+            if(Number.isFinite(saved?.start)&&saved.start<=now&&(!saved.end||saved.end<=now)&&
+               (!workout||saved.start>workout.start))workout=saved;
+            cursor.continue();
+          };
+        };
+        if(previous)readHistory();
+        else {
+          const active=t.objectStore("kv").get("active");
+          active.onsuccess=()=>{
+            if(active.result){workout=active.result;fromHistory=false;}
+            else readHistory();
+          };
+        }
+      });
+    },
     readBackup: async () => {
       const db = await open();
       return new Promise((resolve, reject) => {
