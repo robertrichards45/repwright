@@ -8,6 +8,8 @@ async def main():
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         await ctx.add_init_script("""window.timerTones=[];window.audioResumeCount=0;
+        // Deliberately block the alternate player in this failure-path fixture.
+        window.Audio=class extends EventTarget {play(){return Promise.reject(Error("media blocked"));}pause(){}};
         window.AudioContext=class {
           constructor(){this.state="suspended";this.currentTime=0;this.destination={};window.mockWorkoutAudio=this;}
           resume(){window.audioResumeCount++;if(window.blockWorkoutAudio)return Promise.reject(Error("simulated audio interruption"));this.state="running";return Promise.resolve();}
