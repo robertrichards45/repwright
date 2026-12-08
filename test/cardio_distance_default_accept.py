@@ -76,6 +76,31 @@ async def main():
         assert after["coachReview"]=={"status":"stale","provider":"openai","summary":"Earlier review"}
         shared=await page.evaluate("()=>sessionText(window.__rw.state.SESS.find(w=>w.id==='legacy-distance'))")
         assert "0.36 mi" in shared and "unit unrecorded" not in shared
+        await page.get_by_text("Log or edit cardio distance",exact=True).click()
+        await page.get_by_role("button",name="Edit distance for Spin bike, set 1",exact=True).click()
+        await expect(page.get_by_text("running total shown on the machine",exact=False)).to_be_visible()
+        amount=page.get_by_label("Recorded distance",exact=True)
+        measure=page.get_by_role("combobox",name="Unit for this reading",exact=True)
+        await expect(amount).to_have_value("0.36")
+        await expect(measure).to_have_value("mi")
+        save=page.get_by_role("button",name="Save distance reading",exact=True)
+        await measure.select_option("")
+        await save.click()
+        await expect(page.get_by_text("Enter the distance shown and choose its recorded unit.",exact=True)).to_be_visible()
+        await measure.select_option("mi")
+        await amount.fill("0.42")
+        await save.click()
+        await expect(page.get_by_text("Distance reading saved in History.",exact=True)).to_be_visible()
+        await expect(page.get_by_text("Final logged cumulative distance: 0.42 mi",exact=False)).to_be_visible()
+        updated=await page.evaluate("()=>RWDB.get('sessions','legacy-distance')")
+        assert updated["workoutNote"]=="Keep the newer note"
+        assert updated["exercises"][0]["sets"][0]["min"]=="1.50"
+        assert updated["exercises"][0]["sets"][0]["dist"]=="0.42 mi"
+        assert updated["exercises"][0]["distanceUnit"]=="mi"
+        await page.reload()
+        await expect(page.get_by_text("Final logged cumulative distance: 0.42 mi",exact=False)).to_be_visible()
+        shared=await page.evaluate("()=>sessionText(window.__rw.state.SESS.find(w=>w.id==='legacy-distance'))")
+        assert "0.42 mi" in shared and "unit unrecorded" not in shared
         assert not errors, errors
         await b.close()
     print("PASS Chromium: offline cardio default, independent lifting units and no relabeling of existing/outdoor workouts")

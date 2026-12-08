@@ -3206,6 +3206,59 @@ function historyCardioHeartRateAllowed(session,exercise,set) {
   return ["repwright","past-workout"].includes(session?.source)&&!session.completionOnly&&
     exercise?.kind==="cardio"&&!exercise.skipped&&set?.done===true&&exercise.sets.includes(set);
 }
+async function commitHistoryCardioReading(session,expected,mutate) {
+  if(!SESS.includes(session)||JSON.stringify(session)!==expected)return false;
+  const next=JSON.parse(expected);
+  mutate(next);
+  if(next.coachReview)next.coachReview.status="stale";
+  if(!await RWDB.compareAndPutCardioSession(session.id,expected,next)){otherWindowChanged=true;return false;}
+  const index=SESS.indexOf(session);
+  if(index>=0&&JSON.stringify(session)===expected)SESS[index]=next;
+  else queueOtherWindowRefresh();
+  return true;
+}
+function historyCardioDistanceAllowed(session,exercise,set) {
+  return historyCardioHeartRateAllowed(session,exercise,set)&&!set.run&&
+    !["outdoor-run","brisk-walk-outdoors"].includes(exercise.exId);
+}
+function openHistoryCardioDistance(session,exercise,set) {
+  if(!historyCardioDistanceAllowed(session,exercise,set))return;
+  const ei=session.exercises.indexOf(exercise),si=exercise.sets.indexOf(set);
+  if(ei<0||si<0)return;
+  const expected=JSON.stringify(session),label=setLabelSeq(exercise)[si],mode=cardioDistanceMode(exercise);
+  const shown=cardioDistance(exercise,set)?.value||"",reading=parseMachineReading(shown);
+  const old=String(set.dist??"").trim(),amount=reading?.reading??(/^(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)$/.test(old)?old:"");
+  const scope=mode==="cumulative"?"Enter the running total shown on the machine at the end of this round, not the distance for this effort."
+    :mode==="round"?"Enter the distance for this effort, not the running machine total."
+    :"The scope is unrecorded. This edit won’t decide whether the reading is a running total or an effort distance.";
+  const dialog=sheet(`<h3>Edit recorded cardio distance</h3>
+    <p class="small">${esc(exercise.name)} · Set ${esc(label)} · ${esc(fmtDate(session.start))}</p>
+    <p class="small mute">${esc(scope)} Only this reading changes. Changing its unit does not convert the amount.</p>
+    ${shown?`<p class="small mute">Current reading: ${esc(shown)}</p>`:""}
+    <form class="stack" id="historyDistanceEditor">
+      <label class="f">Recorded distance<input name="amount" type="text" inputmode="decimal" maxlength="15" value="${esc(amount)}"></label>
+      <label class="f">Unit for this reading<select name="unit">${CARDIO_DISTANCE_UNITS.map(([unit,label])=>`<option value="${esc(unit)}" ${unit===(reading?.unit||"")?"selected":""}>${esc(unit?label:"Choose a recorded unit")}</option>`).join("")}</select></label>
+      <p class="small" role="status"></p><div class="row"><button class="btn pri">Save distance reading</button><button class="btn" type="button" data-act="close">Cancel</button></div>
+    </form>`);
+  const form=dialog.querySelector("form"),button=form.querySelector("button"),notice=form.querySelector('[role="status"]');
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(button.disabled)return;
+    const fields=new FormData(form),unit=String(fields.get("unit")||""),entered=String(fields.get("amount")||"").trim();
+    const value=["mi","km","m","yd"].includes(unit)?normalizedOdometerStart(entered+" "+unit):null;
+    if(!value){notice.textContent="Enter the distance shown and choose its recorded unit.";return;}
+    if(reading&&value===`${reading.reading} ${reading.unit}`){notice.textContent="That is already the saved reading.";return;}
+    button.disabled=true;
+    try{
+      const saved=await commitHistoryCardioReading(session,expected,next=>{next.exercises[ei].sets[si].dist=value;});
+      if(!saved){notice.textContent="This workout changed. Reopen History before saving distance.";return;}
+      if(dialog.isConnected)closeSheet();
+      toast("Distance reading saved in History.");
+      render();
+    }catch{notice.textContent="Couldn’t save distance. Your reading is still here to retry.";}
+    finally{button.disabled=false;}
+  };
+}
 function openHistoryCardioHeartRate(session,exercise,set) {
   if(!historyCardioHeartRateAllowed(session,exercise,set))return;
   const ei=session.exercises.indexOf(exercise),si=exercise.sets.indexOf(set);
@@ -3226,17 +3279,14 @@ function openHistoryCardioHeartRate(session,exercise,set) {
     if(!/^\d{1,3}$/.test(text)||bpm<1||bpm>300){notice.textContent="Enter a recorded average from 1 to 300 bpm.";return;}
     if(bpm===Number(set.hr)){notice.textContent="That is already the saved reading.";return;}
     const changed=()=>{notice.textContent="This workout changed. Reopen History before saving heart rate.";};
-    if(!SESS.includes(session)||JSON.stringify(session)!==expected){changed();return;}
-    const draft=JSON.parse(expected),updated=draft.exercises[ei].sets[si];
-    updated.hr=String(bpm);
-    delete updated.hrSource;
-    if(draft.coachReview)draft.coachReview.status="stale";
     button.disabled=true;
     try{
-      if(!await RWDB.compareAndPutCardioSession(session.id,expected,draft)){otherWindowChanged=true;changed();return;}
-      const index=SESS.indexOf(session);
-      if(index>=0&&JSON.stringify(session)===expected)SESS[index]=draft;
-      else queueOtherWindowRefresh();
+      const saved=await commitHistoryCardioReading(session,expected,next=>{
+        const updated=next.exercises[ei].sets[si];
+        updated.hr=String(bpm);
+        delete updated.hrSource;
+      });
+      if(!saved){changed();return;}
       if(dialog.isConnected)closeSheet();
       toast(`Saved ${bpm} bpm in History.`);
       render();
@@ -3876,6 +3926,10 @@ VIEWS.session = () => {
   ${e.sets.some(set=>historyStrengthSetAllowed(s,e,set)) ? `<details><summary>Correct logged weight or reps</summary><div class="row">${e.sets.map((set,si)=>{
     const label=setLabelSeq(e)[si];
     return historyStrengthSetAllowed(s,e,set)?`<button class="btn sm" data-act="historyStrengthCorrection" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="Correct ${esc(e.name)}, set ${esc(label)}">Correct set ${esc(label)}</button>`:"";
+  }).join("")}</div></details>`:""}
+  ${e.sets.some(set=>historyCardioDistanceAllowed(s,e,set)) ? `<details><summary>Log or edit cardio distance</summary><div class="row">${e.sets.map((set,si)=>{
+    const label=setLabelSeq(e)[si];
+    return historyCardioDistanceAllowed(s,e,set)?`<button class="btn sm" data-act="historyCardioReading" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="Edit distance for ${esc(e.name)}, set ${esc(label)}">Set ${esc(label)} distance</button>`:"";
   }).join("")}</div></details>`:""}
   ${e.sets.some(set=>historyCardioHeartRateAllowed(s,e,set)) ? `<details><summary>Log or edit cardio heart rate</summary><div class="row">${e.sets.map((set,si)=>{
     const label=setLabelSeq(e)[si];
@@ -7632,6 +7686,11 @@ document.addEventListener("click", async e => {
     case "historyStrengthCorrection": {
       const session=SESS.find(row=>row.id===b.dataset.id), exercise=session?.exercises[ei], set=exercise?.sets[si];
       if(historyStrengthSetAllowed(session,exercise,set))openHistoryStrengthCorrection(session,exercise,set);
+      break;
+    }
+    case "historyCardioReading": {
+      const session=SESS.find(row=>row.id===b.dataset.id),exercise=session?.exercises[ei],set=exercise?.sets[si];
+      openHistoryCardioDistance(session,exercise,set);
       break;
     }
     case "historyCardioHeartRate": {
