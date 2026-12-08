@@ -8006,8 +8006,13 @@ document.addEventListener("click", async e => {
     case "guideHeartListen": {
       const timer=A?.interval, exercise=A?.exercises.find(row=>row.uid===timer?.exercise);
       const set=timer?.phase==="recovery"&&exercise?.sets.find(row=>row.id===timer.sets[timer.index]);
-      if(set)await guide.listenForHeartRate(exercise,set,()=>ACTIVE===A&&A.interval===timer&&
-        timer.phase==="recovery"&&timer.sets[timer.index]===set.id&&Date.now()<timer.end);
+      if(set){
+        const round = timer.index + 1, deadline = timer.end, work = timer.work, recovery = timer.recovery;
+        await guide.listenForHeartRate(exercise,set,()=>ACTIVE===A&&A.interval===timer&&
+          timer.phase==="recovery"&&timer.sets[timer.index]===set.id&&Date.now()<timer.end,
+          {round,completed:()=>ACTIVE===A&&A.exercises.includes(exercise)&&!exercise.skipped&&exercise.sets.includes(set)&&
+            set.done&&set.at===deadline&&set.interval?.work===work&&set.interval?.recovery===recovery&&!set.hr});
+      }
       break;
     }
     case "guideType": guide.type(); break;
