@@ -2716,7 +2716,6 @@ function playTimerMedia(frequency) {
   });
 }
 let timerAudioVisit=0;
-document.addEventListener("visibilitychange",()=>{timerAudioVisit++;});
 async function playCountdownChime(frequency=880) {
   if(!S.settings.sound)return "disabled";
   if(document.hidden)return "hidden";
@@ -9248,7 +9247,10 @@ function resumeWorkoutTimers() {
   tickFn();
   void syncHeartRate();
 }
-document.addEventListener("visibilitychange", () => { if(!document.hidden)resumeWorkoutTimers(); });
+document.addEventListener("visibilitychange", () => {
+  timerAudioVisit++;
+  if(!document.hidden)resumeWorkoutTimers();
+});
 window.addEventListener("rw-health-resume",resumeWorkoutTimers);
 window.addEventListener("rw-native", () => { if (["settings","help","connect"].includes(route())) render(); });
 
