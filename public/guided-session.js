@@ -372,12 +372,29 @@ window.RWGuidedSession = (() => {
       return askPrompt({type:"effort", exercise, valid:() => true,
         question:"How did that exercise feel overall? Tell me what went well or why you stopped, or say skip."});
     }
+    function setEffortPrompt(exercise, set, textOnly = false) {
+      const loggedAt = set.at;
+      return {type:"effort", exercise, set, textOnly,
+        valid:() => set.done && set.at === loggedAt && !set.feedback && lastLoggedSet(state().ACTIVE)?.set === set,
+        question:"How did that set feel? Too easy, about right, too hard, or say skip."};
+    }
     function askSetEffort(exercise, set) {
       const rest = state().restEnd;
       if (!session.askEffort || !rest || rest - Date.now() < 10000 || set.feedback) return;
-      const loggedAt = set.at;
-      return askPrompt({type:"effort", exercise, set, valid:() => set.done && set.at === loggedAt && !set.feedback && lastLoggedSet(state().ACTIVE)?.set === set,
-        question:"How did that set feel? Too easy, about right, too hard, or say skip."});
+      return askPrompt(setEffortPrompt(exercise,set));
+    }
+    function canRetrySetFeedback(exercise,set) {
+      const last = lastLoggedSet?.(state().ACTIVE);
+      return available() && !session.quiet && !session.listening && !session.applying && !document.hidden && canListen()
+        && !micMuted() && last?.exercise === exercise && last?.set === set && !set?.feedback && !exercise?.skipped;
+    }
+    async function retrySetFeedback(exercise,set) {
+      if (!canRetrySetFeedback(exercise,set)) return false;
+      // The athlete explicitly tapped to speak. Don't generate a paid prompt before listening.
+      const opened = await askPrompt(setEffortPrompt(exercise,set,true));
+      if (!opened || !currentPrompt() || prompted.set !== set || !canRetrySetFeedback(exercise,set)) return false;
+      listen();
+      return true;
     }
     async function answerPrompt(text, target = prompted) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
@@ -1030,7 +1047,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, cardioStarted, autoStart, autoStartEnabled};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, cardioStarted, autoStart, autoStartEnabled};
   }
   return {install};
 })();

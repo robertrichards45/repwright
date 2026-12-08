@@ -2735,6 +2735,7 @@ function feedbackEditor(session, exercise, set) {
   const old = (set || exercise).feedback || {};
   const historicalSet = session !== ACTIVE && !!set;
   const originalSession = historicalSet ? JSON.stringify(session) : null;
+  const voiceRetry = session === ACTIVE && set && guide.canRetrySetFeedback?.(exercise,set);
   const setLabel = set && setLabelSeq(exercise)[exercise.sets.indexOf(set)];
   const cardio = !set && exercise.kind === "cardio" && exercise.sets.length === 1 && !cardioInterval(exercise.target);
   const dialog = sheet(`<h3>${esc(exercise.name)} · ${set ? `Set ${esc(setLabel)} feedback` : "Exercise feedback"}</h3>
@@ -2744,7 +2745,7 @@ function feedbackEditor(session, exercise, set) {
       ${cardio ? `<label class="f">Minutes you completed<input name="minutes" type="number" min="0.01" max="300" step="any" inputmode="decimal" value="${esc(exercise.sets[0].min || "")}"></label>` : ""}
       <label class="switch"><input type="checkbox" name="stopped" ${old.stoppedEarly ? "checked" : ""}> I stopped early</label>
       <label class="f">What happened?<textarea name="note" rows="3" maxlength="400" placeholder="I stopped four minutes early because it felt too hard.">${esc(old.note || "")}</textarea></label>
-      <div class="row"><button class="btn pri">Save feedback</button>${session === ACTIVE && !set && guide.enabled() ? `<button type="button" class="btn" data-act="voiceExerciseFeedback" data-ei="${session.exercises.indexOf(exercise)}">Tell the coach</button>` : ""}<button type="button" class="btn" data-act="close">Cancel</button></div>
+      <div class="row"><button class="btn pri">Save feedback</button>${session === ACTIVE && !set && guide.enabled() ? `<button type="button" class="btn" data-act="voiceExerciseFeedback" data-ei="${session.exercises.indexOf(exercise)}">Tell the coach</button>` : ""}${voiceRetry ? `<button type="button" class="btn" data-act="voiceSetFeedback" data-id="${esc(session.id)}" data-set="${esc(set.id)}" data-at="${esc(set.at)}" data-ei="${session.exercises.indexOf(exercise)}" data-si="${exercise.sets.indexOf(set)}">Answer by voice</button>` : ""}<button type="button" class="btn" data-act="close">Cancel</button></div>
     </form>`);
   dialog.querySelector("#exerciseFeedbackForm").onsubmit = async event => {
     event.preventDefault();
@@ -6895,6 +6896,16 @@ document.addEventListener("click", async e => {
     case "workoutNotes": workoutNotesEditor(A); break;
     case "voiceExerciseFeedback": {
       if (A?.exercises[ei]) { closeSheet(); void guide.exerciseDone?.(A.exercises[ei], true); }
+      break;
+    }
+    case "voiceSetFeedback": {
+      const exercise=A?.exercises[ei], set=exercise?.sets[si];
+      if (!set || A.id!==b.dataset.id || set.id!==b.dataset.set || String(set.at)!==b.dataset.at ||
+          !guide.canRetrySetFeedback?.(exercise,set)) {
+        toast("That set or microphone changed. You can still type your feedback."); break;
+      }
+      closeSheet();
+      if (!await guide.retrySetFeedback?.(exercise,set)) toast("Voice check-in isn’t available. You can type your feedback instead.");
       break;
     }
     case "restFeedback": {
