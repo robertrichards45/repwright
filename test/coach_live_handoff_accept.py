@@ -1,0 +1,82 @@
+"""Live audio is mocked; a real local save works without sending the feedback to AI."""
+import asyncio
+import os
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=CHROMIUM)
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
+        handshakes, other_calls = [], []
+        async def route(r):
+            u = r.request.url.split("?")[0]
+            if not u.startswith(BASE + "/"):
+                return await r.abort()
+            if u.endswith("/api/health"):
+                return await r.fulfill(json={"ok": True, "ai": True, "provider": "openai"})
+            if u.endswith("/api/live-coach"):
+                handshakes.append(r.request.post_data)
+                return await r.fulfill(body="mock-answer")
+            if r.request.method == "POST":
+                other_calls.append(u)
+                return await r.abort()
+            await r.continue_()
+        await ctx.route("**/*", route)
+        await ctx.add_init_script("""window.fixtureMicOpened=0; window.fixtureMicStopped=0;
+          const track={enabled:true,stop(){window.fixtureMicStopped++;}};
+          Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{window.fixtureMicOpened++;
+            return {getTracks:()=>[track],getAudioTracks:()=>[track]};}});
+          window.RTCPeerConnection=class{
+            createDataChannel(){return this.events={send(){},close(){}};}
+            addTrack(){}
+            createOffer(){return {sdp:'mock-offer'};}
+            setLocalDescription(offer){this.localDescription=offer;}
+            setRemoteDescription(){this.events.onopen();}
+            close(){}
+          };""")
+        page = await ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE)
+        await page.get_by_role("button", name="Start blank workout", exact=True).wait_for()
+        await page.evaluate("""async () => {
+          const s = window.__rw.state.S;
+          Object.assign(s.settings,{aiConsent:true, aiConsentProvider:'openai', liveVoiceConsent:true,restDefault:30});
+          await RWDB.put('kv','state',s);
+        }""")
+        await page.reload()
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        await page.get_by_role("button", name="Add exercise", exact=True).click()
+        await page.locator("#pickSafe").uncheck()
+        await page.locator("#pickQ").fill("Barbell bench press")
+        await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button", name="Guided Coach", exact=True).click()
+        await page.locator("#guideEffort").check()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideStart").click()
+        await page.locator('input[data-in="r"][data-ei="0"][data-si="0"]').fill("8")
+        await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+        await page.get_by_role("button", name="Talk to Coach").first.click()
+        await expect(page.locator("#liveCoachFeedbackQuestion")).to_contain_text("How did that set feel")
+        assert await page.evaluate("fixtureMicOpened") == 0 and not handshakes
+
+        await page.get_by_role("button", name="Start live voice").click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
+        await page.get_by_role("button", name="End voice and log last set feedback").click()
+        assert await page.evaluate("fixtureMicStopped") == 1
+        assert await page.evaluate("fixtureMicOpened") == 1 and len(handshakes) == 1
+        assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0].feedback || null")
+        await page.locator("#exerciseFeedbackForm textarea").fill("Too hard after the sixth rep")
+        await page.get_by_role("button", name="Save feedback", exact=True).click()
+        await expect(page.locator("[data-set-feedback]")).to_contain_text("sixth rep")
+        row = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0]")
+        assert row["feedback"]["note"] == "Too hard after the sixth rep"
+        assert not other_calls, other_calls
+        assert not errors, errors
+        await browser.close()
+    print("PASS Live Voice handoff: pending check-in prevents auto-connect, mock mic stops, and feedback saves only to the workout.")
+
+asyncio.run(main())
