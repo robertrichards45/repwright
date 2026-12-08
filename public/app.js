@@ -5042,10 +5042,90 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   <label class="switch"><input type="checkbox" id="automaticWorkoutReviews" ${automaticWorkoutReviewsEnabled()?"checked":""}> Automatically request AI workout reviews</label>
   <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI review sends logged sets, including recorded cardio metrics, past sets, exercise feedback, goals, and limitations when AI access is available.</p>
-  ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}</div>
+  ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}
+  ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
   <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
+// Owner model check: hear and read the current OpenAI models next to their replacements before the shutdowns.
+let MODEL_CHECK = null;
+const modelCheckPicks = () => (S.modelCheck && typeof S.modelCheck === "object" ? S.modelCheck : (S.modelCheck = {voice:{}, text:{}}));
+async function modelCheckRequest(body) {
+  return fetch("/api/model-check", {method:"POST", signal:AbortSignal.timeout(body.kind === "text" ? 60000 : 30000),
+    headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":"openai"}, body:JSON.stringify(body)});
+}
+VIEWS.modelcheck = () => {
+  if (!SERVER.ai || SERVER.provider !== "openai") return `<div class="stack"><h1>Model check</h1><div class="card empty"><p>The model check needs OpenAI set up on the server.</p><a class="btn" href="#settings">Back to Settings</a></div></div>`;
+  if (!MODEL_CHECK) return `<div class="stack"><h1>Model check</h1><p class="mute" id="mcLoading">Loading…</p></div>`;
+  const c = MODEL_CHECK, picks = modelCheckPicks();
+  const date = d => new Date(d + "T12:00:00").toLocaleDateString(undefined, {month:"short", day:"numeric", year:"numeric"});
+  const pick = (kind, i) => `<div class="seg" role="radiogroup" aria-label="Which was better?">${[["current","Current"],["replacement","Replacement"],["same","No difference"]].map(([v,l]) =>
+    `<button class="${picks[kind][i] === v ? "on" : ""}" role="radio" aria-checked="${picks[kind][i] === v}" data-act="mcPick" data-kind="${kind}" data-i="${i}" data-v="${v}">${l}</button>`).join("")}</div>`;
+  const tally = kind => { const v = Object.values(picks[kind]); return {current:v.filter(x => x === "current").length, replacement:v.filter(x => x === "replacement").length, same:v.filter(x => x === "same").length}; };
+  const tv = tally("voice"), tt = tally("text");
+  return `<div class="stack"><h1>Model check</h1>
+    <div class="card stack"><p style="margin:0">OpenAI is retiring two models BeyondRep uses. Compare each one with its replacement, then tell Claude which to use.</p>
+      <ul class="small" style="margin:0"><li><b>Coach voice</b> · ${esc(c.speech.current)} stops ${date(c.shutdowns.speech)} → ${esc(c.speech.replacement)}</li>
+      <li><b>Coach answers</b> · ${esc(c.text.current)} stops ${date(c.shutdowns.text)} → ${esc(c.text.replacement)}</li></ul>
+      <p class="small mute" style="margin:0">Uses your coach voice and style. Each play or answer is one paid OpenAI request (usually well under a cent). Nothing here changes the app until you decide.</p></div>
+    <section class="card stack" aria-label="Voice comparison"><h2>Coach voice</h2>
+      ${c.voiceLines.map((line, i) => `<div class="stack" style="gap:6px"><p style="margin:0">“${esc(line)}”</p>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" data-act="mcPlay" data-i="${i}" data-engine="current">▶ Current</button><button class="btn" data-act="mcPlay" data-i="${i}" data-engine="replacement">▶ Replacement</button></div>
+        <p class="small mute" id="mcVoice${i}" aria-live="polite" style="margin:0"></p>${pick("voice", i)}</div>`).join("<hr>")}</section>
+    <section class="card stack" aria-label="Coach answer comparison"><h2>Coach answers</h2>
+      ${c.textQuestions.map((q, i) => `<div class="stack" style="gap:6px"><p style="margin:0"><b>Q${i + 1}.</b> ${esc(q)}</p>
+        <button class="btn" data-act="mcAsk" data-i="${i}">Get both answers</button>
+        <div id="mcText${i}" class="stack" style="gap:6px" aria-live="polite"></div>${pick("text", i)}</div>`).join("<hr>")}</section>
+    <div class="card stack"><h3>Your picks so far</h3>
+      <p class="small" style="margin:0">Voice: current ${tv.current} · replacement ${tv.replacement} · no difference ${tv.same}<br>Answers: current ${tt.current} · replacement ${tt.replacement} · no difference ${tt.same}</p>
+      <button class="btn" data-act="mcCopy">Copy summary to send Claude</button></div></div>`;
+};
+VIEWS.modelcheck.after = async () => {
+  if (!MODEL_CHECK && SERVER.ai && SERVER.provider === "openai") {
+    try {
+      const r = await modelCheckRequest({kind:"catalog"});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "The model check isn’t available.");
+      MODEL_CHECK = j;
+      if (route() === "modelcheck") render();
+    } catch (e) { const el = $("#mcLoading"); if (el) el.textContent = e.message || "The model check isn’t available right now."; }
+  }
+};
+let modelCheckAudio = null;
+async function modelCheckPlay(i, engine) {
+  const note = $("#mcVoice" + i);
+  if (note) note.textContent = `Getting the ${engine} voice…`;
+  try {
+    const r = await modelCheckRequest({kind:"voice", engine, index:i, voice:RWGuided.preferredVoice(S), style:S.voiceStyle || "motivational"});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "No audio came back.");
+    const blob = await r.blob(), ms = r.headers.get("x-rw-ms");
+    modelCheckAudio?.pause();
+    modelCheckAudio = new Audio(URL.createObjectURL(blob));
+    await modelCheckAudio.play();
+    if (note) note.textContent = `${engine === "current" ? "Current" : "Replacement"} (${r.headers.get("x-rw-model") || ""})${ms ? ` · ready in ${(ms / 1000).toFixed(1)} s` : ""}`;
+  } catch (e) { if (note) note.textContent = e.message || "That didn’t play. Try again."; }
+}
+async function modelCheckAsk(i) {
+  const box = $("#mcText" + i); if (!box) return;
+  box.innerHTML = `<p class="small mute" style="margin:0">Asking both models…</p>`;
+  const one = async engine => {
+    try {
+      const r = await modelCheckRequest({kind:"text", engine, index:i});
+      const j = await r.json().catch(() => ({}));
+      return r.ok ? {ok:true, ...j} : {ok:false, error:j.error || "No answer came back."};
+    } catch { return {ok:false, error:"No answer came back. Try again."}; }
+  };
+  const [cur, rep] = await Promise.all([one("current"), one("replacement")]);
+  const card = (label, x) => `<div class="card" style="margin:0"><p class="small mute" style="margin:0 0 4px">${label}${x.ok ? ` · ${esc(x.model)} · ${(x.ms / 1000).toFixed(1)} s` : ""}</p>
+    <p style="margin:0;white-space:pre-wrap">${esc(x.ok ? x.text : x.error)}</p></div>`;
+  box.innerHTML = card("Current", cur) + card("Replacement", rep);
+}
+function modelCheckSummary() {
+  const c = MODEL_CHECK, picks = modelCheckPicks(), name = v => v === "same" ? "no difference" : v || "not rated";
+  return [`BeyondRep model check (${new Date().toLocaleDateString()})`,
+    `Voice: ${c.speech.current} vs ${c.speech.replacement}`, ...c.voiceLines.map((l, i) => `  ${i + 1}. ${name(picks.voice[i])}`),
+    `Answers: ${c.text.current} vs ${c.text.replacement}`, ...c.textQuestions.map((q, i) => `  Q${i + 1}. ${name(picks.text[i])}`)].join("\n");
+}
 VIEWS.settings.after = () => {
   const reminderTone=$("#workoutReminderTone"), reminderTonePreview=$("#workoutReminderTonePreview");
   if(reminderTone&&reminderTonePreview) reminderTone.onchange=() => {
@@ -8210,6 +8290,22 @@ document.addEventListener("click", async e => {
     case "shareRecord": { const r = RWRecords.milestones(SESS).recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
     case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); go("history"); toast("Session deleted", async () => { SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
+    case "mcPlay": void modelCheckPlay(+b.dataset.i, b.dataset.engine === "replacement" ? "replacement" : "current"); break;
+    case "mcAsk": void modelCheckAsk(+b.dataset.i); break;
+    case "mcPick": {
+      const picks = modelCheckPicks(), kind = b.dataset.kind === "text" ? "text" : "voice";
+      picks[kind][+b.dataset.i] = picks[kind][+b.dataset.i] === b.dataset.v ? undefined : b.dataset.v;
+      await saveState();
+      // Re-render only the picks; keep answers and audio notes on screen.
+      b.parentElement.querySelectorAll("button").forEach(x => { const on = x.dataset.v === picks[kind][+b.dataset.i]; x.classList.toggle("on", on); x.setAttribute("aria-checked", on); });
+      break;
+    }
+    case "mcCopy": {
+      const text = modelCheckSummary();
+      try { await navigator.clipboard.writeText(text); toast("Summary copied — paste it to Claude."); }
+      catch { shareTextSheet("Model check summary", text); }
+      break;
+    }
     case "reloadBuild": {
       if (ACTIVE) { toast("Finish your active workout before reloading the app."); break; }
       location.reload();

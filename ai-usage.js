@@ -3,7 +3,7 @@ const path = require("node:path");
 const fs = require("node:fs/promises");
 const { constants } = require("node:fs");
 const { randomUUID } = require("node:crypto");
-const features = new Set(["dialogue","training-plan","structured","vision","workout-screenshot","text","voice-preview","guided-speech","realtime-connect"]);
+const features = new Set(["dialogue","training-plan","structured","vision","workout-screenshot","text","voice-preview","guided-speech","realtime-connect","model-check"]);
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
 
 function tokenUsage(provider, raw) {

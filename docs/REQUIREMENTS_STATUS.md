@@ -140,6 +140,8 @@ Columns: **Impl** = code on `codex/repwright-directive-v2-1`; **Fixture** = auto
 | RW-41.01 (full rerun after audit) | yes | yes | — | n/a | yes | [84] |
 | RW-37.02 (hostile-text crawl across all screens and buttons) | yes | yes | — | n/a | yes | [84] |
 | RW-38.01 (installed offline relaunch) | yes | yes | — | n/a | yes | [84] |
+| RW-28.03 (owner model comparison before the shutdowns) | yes | yes | — | n/a | yes | [85] |
+| RW-VOICE.26 (replacement listening check ready; Node 24 for realtime speech) | yes | yes | — | n/a | yes | [85] |
 | RW-41.01/02 (legacy suites) | yes | yes | n/a | n/a | — | accept 28, stage2 13, premium 3 passing |
 
 ## Next actionable (no owner action needed)

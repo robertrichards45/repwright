@@ -13,6 +13,7 @@ if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:
 const { lookup, barcodeValid } = require("./barcode");
 const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
+const MODEL_CHECK = require("./model-compare");
 const SWITCHES = require("./feature-switches").featureSwitches();
 if (SWITCHES.unknown.length) console.warn("Ignored unknown RW_DISABLED_FEATURES:", SWITCHES.unknown.join(", "));
 const { createResearchLookup, publicResearch } = require("./training-research");
@@ -199,7 +200,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, product);
       } catch { return send(res, 502, {error:"The food database is unavailable. Enter the label values manually."}); }
     }
-    if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice"].includes(p) && req.method === "POST") {
+    if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice", "/api/model-check"].includes(p) && req.method === "POST") {
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
       if (!PROVIDER || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
@@ -216,6 +217,11 @@ const server = http.createServer(async (req, res) => {
       if (!body || typeof body !== "object" || Array.isArray(body)) return send(res, 400, {error:"Invalid AI request."});
       const switchedOff = SWITCHES.blocks(p, body);
       if (switchedOff) return send(res, 503, {error:SWITCHES.message(switchedOff), reason:"disabled", feature:switchedOff});
+      // Owner model check: the fixed lines and questions and which models are compared (no provider call).
+      if (p === "/api/model-check" && body.kind === "catalog") {
+        if (PROVIDER.name !== "openai") return send(res, 503, {error:"The model check needs OpenAI."});
+        return send(res, 200, MODEL_CHECK.catalog(PROVIDER), "application/json", {"Cache-Control":"no-store"});
+      }
       if(p==="/api/guided-voice"&&body.cacheOnly===true){
         if(PROVIDER.name!=="openai")return send(res,404,{error:"No cached cue."});
         const spec=recurringCueSpec(body,speechModel());
@@ -230,6 +236,34 @@ const server = http.createServer(async (req, res) => {
         return send(res, 429, {error:lease.code === "daily" ? "This server has reached today's AI request limit. Manual workouts and logging still work." : "AI is busy on this server. Try again in a moment.",reason:lease.code === "daily" ? "server_daily_limit" : "server_concurrency"}, undefined, {"Retry-After":String(lease.retryAfter)});
       }
       try {
+        if (p === "/api/model-check") {
+          if (PROVIDER.name !== "openai") return send(res, 503, {error:"The model check needs OpenAI."});
+          const check = MODEL_CHECK.parseRequest(body);
+          if (check.error) return send(res, 400, {error:check.error});
+          const started = Date.now();
+          try {
+            if (check.kind === "voice") {
+              const model = MODEL_CHECK.speechModels()[check.engine];
+              const audio = await voiceAttempt("model-check", model,
+                onUsage => guidedSpeech(PROVIDER, check.style, check.voice, check.text, fetch, {model, onUsage}));
+              const mime = audio.subarray(0,4).toString() === "RIFF" ? "audio/wav" : "audio/mpeg";
+              return send(res, 200, audio, mime, {"Cache-Control":"no-store", "X-RW-Model":model, "X-RW-Ms":String(Date.now() - started)});
+            }
+            // Text: call the chosen model directly — no silent fallback to the main model.
+            const model = MODEL_CHECK.textModels(PROVIDER)[check.engine];
+            const text = await requestCompletion({...PROVIDER, model}, {system:MODEL_CHECK.TEXT_SYSTEM,
+              messages:[{role:"user", content:check.question}], maxTokens:300,
+              onUsage:process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature:"model-check", provider:PROVIDER.name, imageCount:0}) : undefined});
+            return send(res, 200, {text, model, ms:Date.now() - started}, "application/json", {"Cache-Control":"no-store"});
+          } catch (e) {
+            const status = e && e.status;
+            console.warn(`Model check failed: ${check.kind} ${check.engine} ${status || ""}`);
+            const rejected = [400, 403, 404].includes(status) || /rejected/i.test(String(e && e.message));
+            return send(res, 502, {error:status === 429 ? "OpenAI is rate-limiting or out of quota. Try again later."
+              : rejected ? "OpenAI rejected this model — it may not be available on your account yet."
+              : "The model didn't answer. Try again in a moment."});
+          }
+        }
         if (p === "/api/live-coach") {
           const sdp = await voiceAttempt("realtime-connect", process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
             () => startCoachCall(PROVIDER,body));
