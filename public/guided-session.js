@@ -88,7 +88,12 @@ window.RWGuidedSession = (() => {
       const {S} = state();
       S.settings.coachMicMuted = muted;
       if (muted) {
-        clearPrompt();
+        const checkIn = currentPrompt() && ["effort","heartRate"].includes(prompted.type) ? prompted : null;
+        if (checkIn) {
+          // Cancel both the outgoing voice and the current recognition turn,
+          // without discarding the exact workout question or any in-flight save.
+          checkIn.controller.abort();
+        } else clearPrompt();
         clearTimeout(listenTimer);
         if (session) {
           session.listening = null;
@@ -96,7 +101,8 @@ window.RWGuidedSession = (() => {
         }
         silence();
         native({type:"guidedStop"});
-        status("Coach’s microphone is muted. Type check-ins or unmute it with the button.");
+        status(checkIn ? "Microphone muted. Open Type check-in to answer the current question."
+          : "Coach’s microphone is muted. Type check-ins or unmute it with the button.");
       } else status("Coach’s microphone is available for check-ins.");
       void saveState();
       render();
@@ -725,21 +731,30 @@ window.RWGuidedSession = (() => {
         ${session.pending ? '<button class="btn sm" data-act="guideConfirm">Confirm</button><button class="btn sm" data-act="guideCancel">Cancel</button>' : ''}
         <button class="btn sm ghost" data-act="guideStop">End guidance</button></div></div>`;
     }
-    function type() {
+    function type(commandOnly = false) {
       if (!enabled()) return;
-      const draft = currentPrompt() && prompted.type === "effort" && prompted.retryText ? prompted : null;
+      const target = !commandOnly && currentPrompt() && ["effort","heartRate"].includes(prompted.type) &&
+        (micMuted() || (prompted.type === "effort" && prompted.retryText)) ? prompted : null;
+      const draft = target?.retryText;
+      const label = target?.type === "heartRate" ? "Heart rate (BPM)" : target ? "Workout feedback" : "Command or question";
+      const targetLabel = target?.exercise ? [
+        target.exercise.name, target.set ? "Set " + setNumber(target.exercise,target.exercise.sets.indexOf(target.set)) : "Overall exercise"
+      ].join(" · ") : "";
       const help = draft ? "Your answer isn’t saved yet. Edit it here, then try saving again."
+        : target ? target.question
         : "Try “I did six at 135 pounds”, “start warm-up for five minutes”, or “guide me through cool-down”.";
-      const view = sheet(`<h3>Coach check-in</h3><p class="small mute">${help}</p>
-        <form id="guideForm" class="stack"><label class="f">${draft ? "Unsaved workout feedback" : "Command or question"}<input id="guideInput" maxlength="${draft ? 400 : 160}" autocomplete="off"></label><button class="btn pri">${draft ? "Retry save" : "Send"}</button></form>`);
+      const view = sheet(`<h3>Coach check-in</h3>${targetLabel ? `<p class="small">${esc(targetLabel)}</p>` : ""}<p class="small mute">${esc(help)}</p>
+        <form id="guideForm" class="stack"><label class="f">${draft ? "Unsaved workout feedback" : label}<input id="guideInput" maxlength="${target?.type === "effort" ? 400 : 160}" autocomplete="off"></label><button class="btn pri">${draft ? "Retry save" : target ? "Save check-in" : "Send"}</button></form>
+        ${target ? '<button type="button" id="guideTypeCommand" class="btn sm ghost">Enter a command instead</button>' : ""}`);
+      view.querySelector("#guideTypeCommand")?.addEventListener("click",()=>type(true));
       const input = view.querySelector("#guideInput");
-      if (draft) input.value = draft.retryText;
+      if (draft) input.value = draft;
       view.querySelector("#guideForm").onsubmit = event => {
         event.preventDefault();
         const text = input.value.trim();
         if (!text) return;
         closeSheet();
-        if (draft) void answerPrompt(text,draft,true);
+        if (target) void answerPrompt(text,target,true);
         else void submit(text);
       };
     }
