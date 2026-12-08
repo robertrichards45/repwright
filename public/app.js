@@ -646,8 +646,9 @@ const VIEWS = {};
 const route = () => (location.hash || "#today").slice(1).split("/")[0] || "today";
 const routeArg = () => decodeURIComponent((location.hash || "").split("/").slice(1).join("/"));
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); }
-let lastRoute = null;
+let lastRoute = null, appLoaded = false;
 function render() {
+  if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
   const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
@@ -8321,6 +8322,8 @@ const premiumBridge=RWPremium.install({
 /* ================= boot ================= */
 (async () => {
   try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; return; }
+  appLoaded = true;
+  guide.pruneSetFeedbackDrafts?.();
   if (ACTIVE && ACTIVE.restEnd > Date.now()) { restEnd = ACTIVE.restEnd; restFor = ACTIVE.restFor || ""; }
   if(ACTIVE?.phaseTimer&&window.RWWorkoutPhases)lastPhaseCue=RWWorkoutPhases.timerReached(ACTIVE,RWWorkoutPhases.timerView(ACTIVE))?.key??null;
   guide.autoStart?.();

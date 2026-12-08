@@ -2,27 +2,51 @@ window.RWGuidedSession = (() => {
   function install(api) {
     const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
-    // Recognized but uncommitted set notes stay only in memory, never in Coach history.
-    const setFeedbackDrafts = new WeakMap();
-    function unsavedSetFeedback(exercise,set) {
-      if (!set) return "";
-      const saved=setFeedbackDrafts.get(set), active=state().ACTIVE;
-      if (!saved) return "";
-      if (active!==saved.workout || exercise!==saved.exercise || !active?.exercises.includes(exercise) ||
-          exercise.skipped || !exercise.sets.includes(set) || !set.done || set.at!==saved.loggedAt || set.feedback) {
-        setFeedbackDrafts.delete(set);
-        return "";
+    // A failed save can be retried after a reload in this tab. Never include retry
+    // drafts in the workout, exports, Coach history, or requests to any provider.
+    const feedbackDraftStorage = "beyondrep.set-feedback-retry.v1", setFeedbackDrafts = new Map();
+    try {
+      const entries = JSON.parse(window.sessionStorage.getItem(feedbackDraftStorage) || "[]");
+      if (Array.isArray(entries)) for (const [key,note] of entries) {
+        if (typeof key === "string" && typeof note === "string" && note.trim())
+          setFeedbackDrafts.set(key,note.slice(0,400));
       }
-      return saved.note;
+    } catch {} // Storage can be disabled; the in-memory retry still works.
+    function syncSetFeedbackDrafts() {
+      try {
+        if (setFeedbackDrafts.size) window.sessionStorage.setItem(feedbackDraftStorage,JSON.stringify([...setFeedbackDrafts]));
+        else window.sessionStorage.removeItem(feedbackDraftStorage);
+      } catch {}
+    }
+    function setFeedbackDraftKey(exercise,set) {
+      const active=state().ACTIVE;
+      if (!active?.id || !exercise?.uid || !set?.id || !set.at || !active.exercises.includes(exercise) ||
+          !exercise.sets.includes(set)) return null;
+      return JSON.stringify([active.id,exercise.uid,set.id,set.at]);
+    }
+    function unsavedSetFeedback(exercise,set) {
+      const key=setFeedbackDraftKey(exercise,set);
+      if (!key || exercise.skipped || !set.done || set.feedback) return "";
+      return setFeedbackDrafts.get(key) || "";
     }
     function discardSetFeedback(exercise,set) {
-      if (set && setFeedbackDrafts.delete(set)) refreshSetFeedbackDrafts?.();
+      if (setFeedbackDrafts.delete(setFeedbackDraftKey(exercise,set))) {
+        syncSetFeedbackDrafts();
+        refreshSetFeedbackDrafts?.();
+      }
       if (prompted?.set===set && set) delete prompted.retryText;
     }
     function pendingSetFeedbackDrafts() {
       const active = state().ACTIVE;
       return (active?.exercises || []).flatMap((exercise,ei) => exercise.skipped ? [] :
         exercise.sets.flatMap((set,si) => unsavedSetFeedback(exercise,set) ? [{exercise,set,ei,si}] : []));
+    }
+    function pruneSetFeedbackDrafts() {
+      if (!setFeedbackDrafts.size) return;
+      const valid = new Set(pendingSetFeedbackDrafts().map(({exercise,set})=>setFeedbackDraftKey(exercise,set)));
+      if (valid.size === setFeedbackDrafts.size) return;
+      for (const key of setFeedbackDrafts.keys()) if (!valid.has(key)) setFeedbackDrafts.delete(key);
+      syncSetFeedbackDrafts();
     }
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
     const enabled = () => session && state().ACTIVE?.id === session.workout;
@@ -488,8 +512,12 @@ window.RWGuidedSession = (() => {
       // Stale/cross-tab writes must not create a new retry draft.
       if (set && ["storage","busy"].includes(result.reason) && target.workout===state().ACTIVE &&
           set.at===loggedAt && validPromptTarget(target)) {
-        setFeedbackDrafts.set(set,{workout:target.workout,exercise:target.exercise,loggedAt,note:value.slice(0,400)});
-        refreshSetFeedbackDrafts?.();
+        const key=setFeedbackDraftKey(target.exercise,set);
+        if (key) {
+          setFeedbackDrafts.set(key,value.slice(0,400));
+          syncSetFeedbackDrafts();
+          refreshSetFeedbackDrafts?.();
+        }
       }
       if (prompted !== target) return false;
       if (result.reason === "changed") {
@@ -1225,7 +1253,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
   }
   return {install};
 })();
