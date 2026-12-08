@@ -712,9 +712,10 @@ function workoutReminderSettings(){
     <label class="f">Schedule<select id="workoutReminderMode">${opt("program","Planned workout days",c.mode)}${opt("custom","Selected weekdays",c.mode)}${opt("rotation","Repeating rotation",c.mode)}</select></label>
     <fieldset><legend>Selected weekdays (custom schedule)</legend><div class="checks">${DOWL.map((d,i)=>`<label><input type="checkbox" data-workout-reminder-day="${i}"${c.days.includes(i)?" checked":""}> ${esc(d)}</label>`).join("")}</div></fieldset>
     <details class="stack" id="workoutReminderRotation"${c.mode==="rotation"?" open":""}><summary>Repeating rotation details</summary>
-      <p class="small mute">Start with the first day of your cycle. Use commas to list each day as train or rest, for example: train, train, rest. This only changes reminders; your training plan and history stay the same.</p>
+      <p class="small mute">Start on the first day of your cycle. List train and rest days, or group consecutive days as “train x4, rest x3.” This only changes reminders; your training plan and history stay the same.</p>
       <label class="f">First day of the rotation<input type="date" id="workoutReminderRotationAnchor" min="2000-01-01" max="2099-12-31" value="${esc(c.rotation?.anchor||"")}"></label>
-      <label class="f">Rotation pattern<input type="text" id="workoutReminderRotationPattern" maxlength="320" autocomplete="off" placeholder="train, train, rest" value="${esc(c.rotation?.pattern||"")}"></label>
+      <label class="f">Rotation pattern<textarea id="workoutReminderRotationPattern" rows="2" maxlength="${RWWorkoutReminders.maxRotationInput || 320}" autocomplete="off" placeholder="train x4, rest x3">${esc(c.rotation?.pattern||"")}</textarea></label>
+      <p class="small mute">${c.rotation ? esc(c.rotation.pattern.split(", ").length)+" days saved in this cycle. " : ""}Up to ${RWWorkoutReminders.maxRotationDays || 42} days.</p>
     </details>
     <div class="grid2"><label class="f">Start time<input type="time" id="workoutReminderStart" value="${esc(c.start)}"></label>
     <label class="f">Cutoff time<input type="time" id="workoutReminderEnd" value="${esc(c.end)}"></label>

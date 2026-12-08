@@ -27,13 +27,21 @@
     const [y,m,d]=value.split('-').map(Number),date=new Date(Date.UTC(y,m-1,d));
     return date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d?date.getTime()/86400000:null;
   }
+  const MAX_ROTATION_DAYS=126, MAX_ROTATION_INPUT=1024;
   function readRotation(value){
     if(!value||calendarDay(value.anchor)===null)throw Error('Choose a valid first calendar date for the rotation.');
     const input=value.pattern;
-    if(typeof input!=='string'||input.length>320)throw Error('Enter a short rotation of train and rest days.');
-    const days=input.split(',').map(day=>day.trim().toLowerCase());
-    if(days.length<2||days.length>42||!days.includes('train')||!days.includes('rest')||
-        days.some(day=>day!=='train'&&day!=='rest'))throw Error('Enter 2 to 42 days separated by commas, using both train and rest.');
+    const invalid=()=>Error('Enter 2 to 126 days using both train and rest, separated by commas. Try train x4, rest x3.');
+    if(typeof input!=='string'||input.length>MAX_ROTATION_INPUT)throw invalid();
+    const days=[];
+    for(const part of input.split(',')){
+      const row=/^(train|rest)(?:\s*[x×]\s*([1-9]\d{0,2}))?$/i.exec(part.trim());
+      if(!row)throw invalid();
+      const count=Number(row[2]||1);
+      if(days.length+count>MAX_ROTATION_DAYS)throw invalid();
+      for(let i=0;i<count;i++)days.push(row[1].toLowerCase());
+    }
+    if(days.length<2||!days.includes('train')||!days.includes('rest'))throw invalid();
     return {anchor:value.anchor,pattern:days.join(', ')};
   }
   function rotatesOn(rotation,date){
@@ -91,6 +99,6 @@
     if(!skip&&!due.canSnooze)throw Error('The snooze limit has been reached for this window.');
     return {settings:state.settings,action:{date:due.scheduled,used:due.used+(skip?0:1),skipped:skip===true,until:skip?null:now.getTime()+due.snoozeMinutes*60000}};
   }
-  const api={defaults,toneOptions,message,normalize,updateSettings,decide,act,scheduleDate};
+  const api={defaults,toneOptions,message,normalize,updateSettings,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutReminders=api;
 })(typeof window==='undefined'?globalThis:window);

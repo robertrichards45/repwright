@@ -1,6 +1,6 @@
 """Opt-in foreground reminders, overnight windows and persisted snooze, without scheduling push."""
 import asyncio, os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from playwright.async_api import async_playwright, expect
 
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
@@ -97,6 +97,22 @@ async def main():
                 await expect(card).to_be_visible()
             else:
                 await expect(card).to_have_count(0)
+        # A full 18-week cycle can be entered with compact blocks and reopens without truncation.
+        await page.goto(BASE+"/#settings")
+        await config.get_by_label("Pause workout reminders through").fill("")
+        await pattern.fill("train x4, rest x121, train")
+        await config.get_by_role("button",name="Save workout reminders").click()
+        await expect(page.locator(".toast")).to_contain_text("settings saved")
+        await page.reload()
+        assert (await pattern.input_value()).split(", ").count("rest")==121
+        await expect(config.get_by_text("126 days saved in this cycle.",exact=False)).to_be_visible()
+        await page.goto(BASE+"/#today")
+        origin=datetime(2026,12,8,22,15,tzinfo=timezone.utc)
+        for offset,visible in [(4,False),(124,False),(125,True),(126,True)]:
+            await page.clock.set_fixed_time(origin+timedelta(days=offset))
+            await page.reload()
+            if visible: await expect(card).to_be_visible()
+            else: await expect(card).to_have_count(0)
         assert before==await page.evaluate("async()=>[await RWDB.all('programs'),await RWDB.get('kv','state')]")
         assert await page.evaluate("()=>RWDB.all('sessions')")==[]
         assert not errors, errors
