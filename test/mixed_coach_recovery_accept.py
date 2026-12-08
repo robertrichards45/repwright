@@ -24,7 +24,9 @@ async def scenario(pw,width):
     await context.add_init_script("""window.bridge=[]; window.mic=false;
       window.RW_NATIVE={guidedCoach:true};
       window.ReactNativeWebView={postMessage:x=>bridge.push(JSON.parse(x))};
-      const track={enabled:true,stop(){window.mic=false}};
+      const track=new EventTarget();
+          Object.assign(track,{enabled:true,readyState:'live',stop(){window.mic=false;this.readyState='ended'}});
+          window.fixtureTrack=track;
       Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
         window.mic=true; return {getTracks:()=>[track], getAudioTracks:()=>[track]};
       }});
@@ -85,8 +87,13 @@ async def scenario(pw,width):
     await expect(panel.locator("#liveCoachFeedbackQuestion")).to_contain_text("How did")
     await panel.get_by_role("button",name="Start live voice").click()
     await expect(panel.locator("#liveCoachStatus")).to_contain_text("Connected")
-    await page.evaluate("()=>{mockPeer.connectionState='failed';mockPeer.onconnectionstatechange()}")
-    await expect(panel.locator("#liveCoachStatus")).to_contain_text("voice connection dropped")
+    if width==390:
+        await page.evaluate("()=>{mockPeer.connectionState='failed';mockPeer.onconnectionstatechange()}")
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("voice connection dropped")
+    else:
+        await page.evaluate("""()=>{mockPeer.connectionState='connected';fixtureTrack.readyState='ended';
+          fixtureTrack.dispatchEvent(new Event('ended'));}""")
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("microphone stopped")
     assert not await page.evaluate("mic")
     assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).exercises[0].sets[0].feedback")
     await panel.get_by_role("textbox",name="Workout feedback").fill("My grip slipped on the last rep")
