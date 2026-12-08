@@ -127,7 +127,7 @@ const saveActive = async () => {
     if (activeSyncBase !== null) {
       const base = JSON.parse(activeSyncBase), disk = (await RWDB.get("kv", "active")) || null;
       activeSyncBase = null;
-      if (base && !disk) { ACTIVE = null; restEnd = 0; restFor = ""; render(); toast("This workout was finished or discarded in another window."); return; }
+      if (base && !disk) { ACTIVE = null; restEnd = 0; restFor = ""; invalidateRestCompletion(); render(); toast("This workout was finished or discarded in another window."); return; }
       if (!sameJson(disk, base)) {
         ACTIVE = mergeEdits(base, JSON.parse(JSON.stringify(ACTIVE)), disk);
         otherWindowChanged = false;
@@ -2314,7 +2314,7 @@ function startIntervals(exercise) {
   guide.clearHeartRate?.();
   restEnd = workout.restEnd = 0;
   delete workout.restSource;
-  restCompletion = null;
+  invalidateRestCompletion();
   native({type:"restCancel"});
   workout.interval = {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work", end:Date.now() + duration.work * 1000};
   void actx?.resume().catch(() => {});
@@ -2705,9 +2705,7 @@ function localTimerWave(frequency) {
   return new Blob([bytes],{type:"audio/wav"});
 }
 let timerMedia=null;
-function playTimerMedia(frequency,diagnosticSignal) {
-  const signal=diagnosticSignal;
-  const diagnostic=!!diagnosticSignal;
+function playTimerMedia(frequency,signal,diagnostic=false) {
   if(signal?.aborted||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
     return Promise.resolve(false);
   // The abortable Help check must never steal the fallback player from
@@ -2749,7 +2747,7 @@ function playTimerMedia(frequency,diagnosticSignal) {
   });
 }
 let timerAudioVisit=0;
-async function playCountdownChime(frequency=880,signal) {
+async function playCountdownChime(frequency=880,signal,diagnostic=false) {
   if(!S.settings.sound)return "disabled";
   if(signal?.aborted||document.hidden)return "hidden";
   if(playLocalTimerTone(actx,frequency,undefined,undefined,signal))return "started";
@@ -2766,17 +2764,22 @@ async function playCountdownChime(frequency=880,signal) {
     if(performance.now()-issued>1250)return "unavailable";
     if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal))return "started";
   }
-  const result=await playTimerMedia(frequency,signal);
+  const result=await playTimerMedia(frequency,signal,diagnostic);
   if(result==="busy")return "busy";
   if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
 }
-function timerSignal(frequency,signal) {
-  const chime=playCountdownChime(frequency,signal);
+function timerSignal(frequency,signal,diagnostic=false) {
+  const chime=playCountdownChime(frequency,signal,diagnostic);
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
   return chime;
 }
+function invalidateRestCompletion() {
+  restCompletion?.controller?.abort();
+  restCompletion=null;
+}
 function restoreSavedRestClock(workout) {
+  invalidateRestCompletion();
   const deadline=workout?.restEnd;
   const restored=Number.isFinite(deadline)&&deadline>0;
   restEnd=restored&&deadline>Date.now() ? deadline : 0;
@@ -2804,15 +2807,22 @@ function drawRestCompletion() {
   status.hidden = !message;
 }
 function restDone(inApp=true) {
-  const receipt = restCompletion = {workout:ACTIVE,outcome:inApp?null:"hidden"};
+  invalidateRestCompletion();
+  const controller=inApp?new AbortController():null;
+  const receipt = restCompletion = {workout:ACTIVE,outcome:inApp?null:"hidden",controller};
   drawRestCompletion();
   if (guide.enabled()) void guide.nextCue(true);
-  if(inApp)void timerSignal(880).then(outcome=>{
+  if(controller)void timerSignal(880,controller.signal).then(outcome=>{
     if (restCompletion !== receipt || ACTIVE !== receipt.workout) return;
     receipt.outcome = outcome;
     drawRestCompletion();
   });
-  if (S.settings.notify && document.hidden && "Notification" in window && Notification.permission === "granted") navigator.serviceWorker?.ready.then(r => r.showNotification("Rest's over", {body:"Time for your next set.", tag:"rest", silent:false})).catch(() => {});
+  if (S.settings.notify && document.hidden && "Notification" in window && Notification.permission === "granted") {
+    navigator.serviceWorker?.ready.then(r=>{
+      if(restCompletion!==receipt||ACTIVE!==receipt.workout||!document.hidden||!S.settings.notify||Notification.permission!=="granted")return;
+      return r.showNotification("Rest's over", {body:"Time for your next set.", tag:"rest", silent:false});
+    }).catch(()=>{});
+  }
 }
 function restBelongsToSet(workout,exercise,set) {
   const source=workout.restSource;
@@ -2892,10 +2902,10 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     }
   } else await saveActive();
   if(cancelCurrentRest&&ACTIVE===workout&&!restEnd){
-    restCompletion=null;
+    invalidateRestCompletion();
     native({type:"restCancel"});
   }
-  if (restEnd && restEnd !== previousRest.restEnd) restCompletion = null;
+  if (restEnd && restEnd !== previousRest.restEnd) invalidateRestCompletion();
   render();
   if (z.done) guide.afterSet(z, e);
   const committedSet=JSON.stringify(z);
@@ -3224,7 +3234,7 @@ async function dispatchGuidedAction(action) {
     if (!await RWDB.compareAndPutActive(expected,draft) || ACTIVE !== workout) return {ok:false, reason:"changed"};
     if (guidedWorkoutKey(workout) !== expected) return {ok:false, reason:"changed"};
     if (action.type === "extend_rest_timer" || action.type === "start_rest_timer") {
-      restCompletion = null;
+      invalidateRestCompletion();
       restEnd = workout.restEnd = draft.restEnd;
       restFor = workout.restFor = draft.restFor;
       if(action.type==="start_rest_timer")delete workout.restSource;
@@ -3967,7 +3977,7 @@ async function finishWorkout(expected) {
   } catch {}
   SESS.unshift(sess);
   void syncHeartRate();
-  ACTIVE = null; restEnd = 0; guide.stop(); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
+  ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
   S.recent = [...new Set(kept.map(e => e.exId).concat(S.recent))].slice(0, 20); saveState();
   const swaps = (A.swaps || []).filter(s => s.from !== s.to);
   const swapPlan=A.programId&&PROGS[A.programId];
@@ -5003,7 +5013,7 @@ function tickDeviceTimerCheck(){
     stopDeviceTimerCheck(resultPrefix);
     const generation=deviceTimerGeneration;
     if(!late)deviceTimerAudio=new AbortController();
-    const signal=late?Promise.resolve("hidden"):timerSignal(660,deviceTimerAudio.signal);
+    const signal=late?Promise.resolve("hidden"):timerSignal(660,deviceTimerAudio.signal,true);
     void signal.then(outcome=>{
       if(generation!==deviceTimerGeneration||route()!=="help")return;
       const detail={
@@ -5550,7 +5560,7 @@ async function restoreBackup(d, preferences) {
   SESS.push(...sessions.values());
   SESS.sort((a,b) => b.start - a.start);
   for (const [date,items] of meals) FOOD[date] = items;
-  if (active) { ACTIVE = active; restEnd = 0; restFor = ""; }
+  if (active) { ACTIVE = active; restEnd = 0; restFor = ""; invalidateRestCompletion(); }
   planWeek = null;
   return {...bodyResult,fitnessConflicts:fitnessMerge?.conflicts||0,gymFull:gymMerge?.full||0};
 }
@@ -9465,7 +9475,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "cancelW": if(equipmentTodayWrite){toast("Finish the current save first.");break;} if (A.outdoorRun) { toast("Discard the outdoor run from its tracker first."); break; } sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
-    case "discardActive": if(equipmentTodayWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
+    case "discardActive": if(equipmentTodayWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex,activeWrittenGuideContext(b)); break;
     case "returnWrittenGuide": returnFromWrittenGuide(b); break;
     case "fav": { const id=b.dataset.ex, original=b.closest("#sheet"), returnContext=activeWrittenGuideContext(b); S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id]; await saveState(); if(original?.isConnected)exDetail(id,returnContext); break; }

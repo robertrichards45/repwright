@@ -60,16 +60,16 @@ function mediaFixture(){
 }
 test('a timer-check chime never replaces an actual workout alarm, but an alarm can replace the check', async()=>{
   const f=mediaFixture();
-  const alarm=f.play(880);
+  const alarm=f.play(880,new AbortController().signal);
   const diagnostic=new AbortController();
-  const check=f.play(660,diagnostic.signal);
+  const check=f.play(660,diagnostic.signal,true);
   assert.equal(f.players.length,1,"no diagnostic player while a known workout alarm is pending");
   assert.equal(f.players[0].paused,undefined);
   assert.equal(await check,"busy");
   f.players[0].started();
   assert.equal(await alarm,true);
   f.players[0].dispatchEvent(new Event('ended'));
-  const testRun=f.play(660,diagnostic.signal);
+  const testRun=f.play(660,diagnostic.signal,true);
   assert.equal(f.players.length,2);
   const realRun=f.play(880);
   assert.equal(f.players.length,3);
@@ -77,6 +77,64 @@ test('a timer-check chime never replaces an actual workout alarm, but an alarm c
   assert.equal(await testRun,"busy");
   f.players[2].started();
   assert.equal(await realRun,true);
+});
+
+const alarmSource=app.slice(app.indexOf("let timerMedia="),app.indexOf("function restBelongsToSet("));
+function restAlarmFixture(mode){
+  const tracks={oscillators:0,players:[],notifications:0};
+  const document=Object.assign(new EventTarget(),{hidden:mode==="notification"});
+  const Audio=class extends EventTarget{
+    constructor(src){super();this.src=src;tracks.players.push(this);}
+    play(){return new Promise(resolve=>{this.didPlay=resolve;});}
+    pause(){this.paused=true;}
+  };
+  const actx=mode==="oscillator"?{state:"suspended"}:null;
+  let resume, ready;
+  const arm=()=>new Promise(resolve=>{resume=()=>{actx.state="running";resolve(actx);};});
+  const navigator={serviceWorker:{ready:new Promise(resolve=>{ready=()=>resolve({showNotification(){tracks.notifications++;}});})}};
+  const fixture=runInNewContext(alarmSource+
+    "\n({end(inApp){restEnd=0;restDone(inApp);}, replace(next){ACTIVE=next;restoreSavedRestClock(ACTIVE);}})",{
+    ACTIVE:{id:"workout-1"},restEnd:0,restFor:"",restCompletion:null,$:()=>null,S:{settings:{sound:true,notify:true}},
+    document,window:{Audio,Notification:{}},Notification:{permission:"granted"},navigator,
+    actx,armWorkoutAudio:arm,localTimerWave:()=>null,URL:{createObjectURL:()=>"blob:test",revokeObjectURL(){}},
+    setTimeout:()=>1,clearTimeout(){},AbortController,performance:{now:()=>0},
+    playLocalTimerTone(ctx,frequency,volume,duration,signal){
+      if(ctx?.state!=="running"||signal?.aborted)return false;
+      tracks.oscillators++;return true;
+    },guide:{enabled:()=>false}
+  });
+  return {fixture,tracks,resume:()=>resume(),ready:()=>ready()};
+}
+const flushAlarm=()=>new Promise(resolve=>setImmediate(resolve));
+test("rearming or leaving a workout invalidates its old pending oscillator",async()=>{
+  const f=restAlarmFixture("oscillator");
+  f.fixture.end();
+  f.fixture.replace({id:"workout-1",restEnd:Date.now()+60000});
+  f.resume();await flushAlarm();
+  assert.equal(f.tracks.oscillators,0);
+  f.fixture.end();await flushAlarm();
+  assert.equal(f.tracks.oscillators,1,"a later valid alarm still plays");
+});
+test("a pending backup media player is stopped when a new rest takes over",async()=>{
+  const f=restAlarmFixture("media");
+  f.fixture.end();
+  assert.equal(f.tracks.players.length,1);
+  const previous=f.tracks.players[0];
+  f.fixture.replace({id:"workout-1",restEnd:Date.now()+60000});
+  assert.equal(previous.paused,true);
+  previous.didPlay();await flushAlarm();
+  assert.equal(previous.src,"");
+  f.fixture.end();
+  assert.equal(f.tracks.players.length,2,"a later valid alarm still gets a backup player");
+});
+test("a deferred browser rest notification cannot outlive the expired workout",async()=>{
+  const f=restAlarmFixture("notification");
+  f.fixture.end(false);
+  f.fixture.replace({id:"workout-2",restEnd:Date.now()+60000});
+  f.ready();await flushAlarm();
+  assert.equal(f.tracks.notifications,0);
+  f.fixture.end(false);await flushAlarm();
+  assert.equal(f.tracks.notifications,1,"a still-current completion may notify");
 });
 
 const launch=readFileSync(require.resolve('../public/forged-launch.js'),'utf8');
