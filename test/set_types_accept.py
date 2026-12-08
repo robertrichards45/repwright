@@ -53,9 +53,15 @@ async def main():
             await page.locator(f'input[data-ei="{ei}"][data-si="{si}"][data-in="w"]').fill(w)
             await page.locator(f'input[data-ei="{ei}"][data-si="{si}"][data-in="{key}"]').fill(second)
             await page.locator(f'[data-act=doneSet][data-ei="{ei}"][data-si="{si}"]').click()
-            await page.wait_for_timeout(120)
-            skip = page.get_by_role("button", name="Skip", exact=True)
-            if await skip.count(): await skip.first.click()
+            await expect(page.locator(f'[data-act=doneSet][data-ei="{ei}"][data-si="{si}"]')).to_have_attribute("aria-pressed","true")
+            await page.wait_for_function("""([ei,si,w,key,second]) => {
+                const row=window.__rw.state.ACTIVE?.exercises[ei]?.sets[si];
+                return row?.done && Number(row.w)===Number(w) && Number(row[key])===Number(second);
+            }""",arg=[ei,si,w,key,second])
+            skip = page.locator('#timer').get_by_role("button", name="Skip", exact=True)
+            if await skip.count():
+                await skip.click()
+                await expect(page.locator('#timer')).to_have_count(0)
         await log(0, 0, "50", "10"); await log(0, 1, "50", "10")      # one L/R pair
         await log(1, 0, "40", "8")                                     # assisted
         await log(2, 0, "25", "45", key="sec")                         # timed
