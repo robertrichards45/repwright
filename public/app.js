@@ -1123,7 +1123,8 @@ VIEWS.edit = () => {
   if (!d) return `<div class="card empty">That day isn't in the plan.</div>`;
   if (!editBuf || editBuf.key !== routeArg() || editBuf.programId !== p.id) editBuf = {key:routeArg(), programId:p.id, expectedProgram:JSON.stringify(p), day:JSON.parse(JSON.stringify(d))};
   const D = editBuf.day;
-  return `<div class="stack"><div><span class="tag">${esc(b.name)}</span><h1 style="margin-top:8px">Edit ${esc(d.name)}</h1><p class="small mute">Changes apply to this phase. The original plan and every earlier version stay in Edit history.</p></div>
+  return `<div class="stack"><div><span class="tag">${esc(b.name)}</span><h1 style="margin-top:8px">Edit ${esc(d.name)}</h1><p class="small mute">Saved workouts and your active session don’t change. The original plan and earlier versions stay in Edit history.</p></div>
+  ${b.weeks.length>1 ? `<label class="f">Apply changes to<select id="edScope"><option value="phase" ${editBuf.scope!=="week" ? "selected" : ""}>All weeks in this phase</option><option value="week" ${editBuf.scope==="week" ? "selected" : ""}>Week ${wk} only</option></select></label>` : ""}
   <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   ${window.RWWorkoutPhases?.targetFields("edit",editBuf.phaseTargetValues||RWWorkoutPhases.scheduledTargets(D)||{})||""}
   ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
@@ -1141,7 +1142,17 @@ async function persistDayEdit(copy=false) {
   if(!Number.isInteger(wk)||wk<1||wk>p.weeksTotal||!Number.isInteger(dow)||dow<0||dow>6)
     return toast("That workout day is no longer available.");
   const next=JSON.parse(edit.expectedProgram),block=blockFor(next,wk),index=block.days.findIndex(day=>day.dow===dow);
-  if(index<0)return toast("That workout day is no longer available.");
+  if(index<0||!block.weeks.includes(wk))return toast("That workout day is no longer available.");
+  const onlyWeek=edit.scope==="week"&&block.weeks.length>1;
+  function editBlock(){
+    if(!onlyWeek)return block;
+    // Keep all other weeks in the same phase with exactly their existing workout templates.
+    const before=block.weeks.filter(w=>w<wk),after=block.weeks.filter(w=>w>wk);
+    const part=weeks=>({...JSON.parse(JSON.stringify(block)),weeks});
+    const chosen=part([wk]),replacement=[...(before.length?[part(before)]:[]),chosen,...(after.length?[part(after)]:[])];
+    next.blocks.splice(next.blocks.indexOf(block),1,...replacement);
+    return chosen;
+  }
   const draft=JSON.parse(JSON.stringify(edit.day));
   if(window.RWWorkoutPhases){
     try {
@@ -1152,8 +1163,8 @@ async function persistDayEdit(copy=false) {
   if(copy){
     const free=[0,1,2,3,4,5,6].find(day=>!block.days.some(x=>x.dow===day));
     if(free==null)return toast("Every day already has a session.");
-    snapshot(next,`duplicate ${draft.name}`);
-    draft.dow=free;draft.name+=" (copy)";block.days.push(draft);
+    snapshot(next,`duplicate ${draft.name}${onlyWeek ? " · week "+wk : ""}`);
+    draft.dow=free;draft.name+=" (copy)";editBlock().days.push(draft);
   }else{
     const requested=$("#ed_dow")?.value;
     if(!/^[0-6]$/.test(requested||""))return toast("Choose a valid day of the week.");
@@ -1164,8 +1175,8 @@ async function persistDayEdit(copy=false) {
       if(typeof item.rest==="string")item.rest=+item.rest||0;
       if(/^\d+$/.test(String(item.sets)))item.sets=+item.sets;
     });
-    snapshot(next,`edit ${block.name} · ${DOWL[dow]} ${block.days[index].name}`);
-    block.days[index]=draft;
+    snapshot(next,`edit ${block.name} · ${DOWL[dow]} ${block.days[index].name}${onlyWeek ? " · week "+wk : ""}`);
+    editBlock().days[index]=draft;
   }
   planEditSaving=true;
   try{
@@ -1173,7 +1184,7 @@ async function persistDayEdit(copy=false) {
       return toast("Your plan changed in another tab. Reload before saving this edit.");
     PROGS[p.id]=next;
     if(editBuf===edit)editBuf=null;
-    toast(copy?`Copied to ${DOWL[draft.dow]}`:"Saved — undo any time in Edit history");
+    toast(copy?`Copied to ${DOWL[draft.dow]}${onlyWeek ? " in week "+wk+" only" : ""}`:onlyWeek?`Saved for week ${wk} only. Undo in Edit history.`:"Saved — undo any time in Edit history");
     if(route()==="edit")go("plan");else render();
   }catch(error){warnSave(error);}
   finally{planEditSaving=false;}
@@ -7161,6 +7172,7 @@ document.addEventListener("change", async e => {
   if (t.dataset.setv) { const k = t.dataset.setv; S.settings[k] = ["bar","restDefault"].includes(k) ? +t.value || 0 : t.value; await saveState(); render(); if (k === "aiPass") resumeWorkoutReviews(); }
   if (t.dataset.travel) { S.equipProfiles = S.equipProfiles || {}; const cur = equipFor("travel"); S.equipProfiles.travel = t.checked ? [...new Set([...cur, t.dataset.travel])] : cur.filter(k => k !== t.dataset.travel); await saveState(); }
   if (t.dataset.plate) { const p = +t.dataset.plate; S.settings.plates = t.checked ? [...new Set([...S.settings.plates, p])].sort((a, b) => b - a) : S.settings.plates.filter(x => x !== p); await saveState(); }
+  if (t.id==="edScope"&&editBuf) { editBuf.scope=t.value==="week"?"week":"phase"; return; }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; }
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickFn(); void syncHeartRate(); } });
