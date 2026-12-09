@@ -4756,7 +4756,8 @@ async function dispatchGuidedAction(action) {
           next.e.group||set.t!=="n"||set.feedback||window.RWWorkoutPhases?.timer(workout)))
         return {ok:false,reason:"invalid"};
       const savedValues=feedback?{...values,feedback,...(withRir?{rir:action.setRir}:{})}:values;
-      await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values:savedValues,expected});
+      await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values:savedValues,expected,
+        notifyGuide:!(action.typedAssistance===true&&next.e.assisted===true)});
       if(!feedback)return {ok:ACTIVE === workout, reason:"changed"};
       const committed=await RWDB.get("kv","active").catch(()=>null), row=committed?.exercises?.[next.ei]?.sets?.[next.si];
       if(committed?.id!==workout.id||committed?.start!==workout.start||committed?.exercises?.[next.ei]?.uid!==next.e.uid||
@@ -9435,6 +9436,45 @@ function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
 }
 const incompleteNumberedSetHelp="Give the actual reps and weight with a unit (lb or kg), or say bodyweight. Nothing was logged.";
+function liveCoachTypedAssistanceDraft(workout,words,{authorized,blocked}){
+  const request=RWGuided.parseAssistedSetResult?.(words);
+  if(!request)return null;
+  const no=text=>({text:text+" Nothing was logged."});
+  if(!authorized||blocked)return no("Use the typed form after the current check-in or review is closed.");
+  if(!request.values)return no("Give one set number, actual reps and a positive amount of assistance with units.");
+  const {ordinal,values}=request;
+  if(values.u!==S.settings.units)return no(`Use the workout’s current units (${S.settings.units}) for assistance.`);
+  const exact=()=>{
+    if(!workout||ACTIVE!==workout||workout.interval||workout.outdoorRun||workout.phaseTimer||
+       pausedLiftingRestMs(workout)||workout.restEnd>Date.now()||restEnd>Date.now())return null;
+    const next=nextOpenSet(),lift=next?.e,row=lift?.sets[next.si];
+    if(lift?.kind!=="strength"||lift.assisted!==true||lift.skipped||lift.timed||lift.sides||lift.group||
+       row?.done!==false||row.t!=="n"||row.side!=null||typeof lift.uid!=="string"||!lift.uid||
+       workout.exercises.filter(e=>e?.uid===lift.uid).length!==1||typeof row.id!=="string"||!row.id||
+       lift.sets.filter(set=>set?.id===row.id).length!==1)return null;
+    const labels=setLabelSeq(lift),label=String(ordinal);
+    return labels[next.si]===label&&labels.filter(value=>value===label).length===1?{next,lift,row}:null;
+  };
+  const candidate=exact();
+  if(!candidate)return no("That number isn’t the next unfinished assisted set, or a timer is active. Check Train.");
+  const {next,lift,row}=candidate,workoutTarget=guidedWorkoutKey(workout),target=guidedSetKey(workout,next);
+  const path=location.hash,foreground=timerAudioVisit,expires=Date.now()+45000;
+  const visible=()=>location.hash===path&&foreground===timerAudioVisit&&!document.hidden;
+  const canSave=()=>visible()&&Date.now()<expires&&guidedWorkoutKey(workout)===workoutTarget&&
+    exact()?.row===row&&values.u===S.settings.units;
+  const summary=`${lift.name}, set ${ordinal}: ${values.r} reps with ${values.w} ${values.u} of assistance.`;
+  const uncertain={text:"I couldn’t verify the assisted set. Check Train before trying again."};
+  return {kind:"typed-assistance",summary,text:"Tap Confirm set to save the exact assistance. Nothing was logged yet.",commit:async()=>{
+    if(!canSave())return no("That assisted set review changed or expired.");
+    const result=await dispatchGuidedAction({type:"log_set",target,workoutTarget,values,typedAssistance:true});
+    if(!result?.ok)return result?.reason==="storage"?uncertain:no("That assisted set changed.");
+    const saved=await RWDB.get("kv","active").catch(()=>null),exercise=saved?.exercises?.[next.ei],observed=exercise?.sets?.[next.si];
+    if(saved?.id!==workout.id||saved?.start!==workout.start||exercise?.uid!==lift.uid||exercise.assisted!==true||
+       observed?.id!==row.id||observed.done!==true||!Number.isFinite(observed.at)||
+       observed.w!==values.w||observed.r!==values.r||observed.u!==values.u)return uncertain;
+    return {text:"Logged "+summary,saved:true};
+  }};
+}
 function liveCoachSetDraft(workout,words) {
   const parsed=RWGuided.parse(words), explicitKind=parsed.type;
   if(setWithRestIntent(explicitKind))return {text:parsed.separateActions?separateSetRestHint:setWithRestHint};
@@ -9702,6 +9742,7 @@ function liveCoach(previewOnly = false) {
       scopedReadOnlyAt=Date.now();
       return spoken?combinedRestFoodHint:coachRestFoodReadback(request);
     }:undefined,
+    typedAssistanceForm:openedWorkout?(words,options)=>liveCoachTypedAssistanceDraft(openedWorkout,words,options):undefined,
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
       if(isExactSidedHistoryLead(words))return {text:exactSidedHistoryTextHint,saved:false};
@@ -10448,6 +10489,41 @@ function coachWorkoutRecapRequest(words) {
   if(/^(?:how did (?:my |the )?(?:last|most recent) (?:saved )?workout go|how did i do (?:in|on|during) (?:my |the )?(?:last|most recent) (?:saved )?workout|(?:show|give) (?:me )?(?:my |the )?(?:last workout recap|recap of (?:my |the )?last workout))$/.test(q))return "last";
   if(/^(?:how am i doing so far|how (?:did i do|am i doing) (?:in|on|during) (?:this|my current|the current) workout)$/.test(q))return "current";
   return /^(?:how did i do|how did my workout go)$/.test(q)?"auto":null;
+}
+// Dated recaps are an explicit typed History lookup, not a different
+// meaning for "last workout" or a reason to expand the context sent to AI.
+function coachDatedWorkoutRecapRequest(words){
+  if(typeof words!=="string")return null;
+  const q=words.normalize("NFKC").trim().replace(/[“”]/g,'"')
+    .replace(/^(?:(?:hey |ok |okay )?coach[:,.:]? +)?(?:please +)?/i,"");
+  const lead=/^how did (?:my |the )?workout +(?:"|on\b|yesterday\b|today\b)/i;
+  if(!lead.test(q))return null;
+  if(q.length>175||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(words))return {};
+  const match=/^how did (?:my |the )?workout(?: +"([^"]{1,100})")? +on +(\d{4}-\d{2}-\d{2}) +go[?.!]?$/i.exec(q);
+  if(!match||ymd(parseYmd(match[2]))!==match[2]||match[1]&&!match[1].trim())return {};
+  return {day:match[2],name:match[1]?.trim()??null};
+}
+async function coachExactDatedWorkoutRecap(request){
+  if(!request.day)return 'Include a valid date in YYYY-MM-DD. For example: How did my workout on 2026-12-08 go? Add the exact workout name in quotes if needed.';
+  const key=name=>typeof name==="string"?name.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase():"";
+  const unavailable="No saved workout matches that date and name. Choose the exact session in History or check the date.";
+  try{
+    const records=(await RWDB.all("sessions")).map(([,session])=>session),now=Date.now();
+    // History displays workout start dates, even if an overnight workout
+    // actually finished the next morning.
+    const matches=records.filter(session=>Number.isFinite(session?.start)&&session.start<=now&&
+      ymd(new Date(session.start))===request.day&&(!request.name||key(session.name)===key(request.name)));
+    if(matches.length>1)return "More than one saved workout matches. Use the exact workout name in quotes with the date, or choose the exact session in History.";
+    const session=matches[0];
+    if(!session||typeof session.id!=="string"||!session.id||!Array.isArray(session.exercises))return unavailable;
+    const completed=Number.isFinite(session.end)&&session.end>=session.start&&session.end<=now;
+    const dated=["past-workout","strong"].includes(session.source)&&(session.dateOnly===true||session.end==null)&&
+      (!Number.isFinite(session.end)||session.end<=now);
+    if(!completed&&!dated)return unavailable;
+    const {summary,unfinished,bullets}=workoutLogRecapFacts(session,[session]);
+    return [`Saved workout: ${workoutRecapName(session.name,"Workout")} (${request.day}). ${summary}`,
+      ...bullets,unfinished?workoutRecapUnfinished:"","Based only on what you logged."].filter(Boolean).join(" ");
+  }catch{return "I couldn’t check that saved workout on this device. Open History to choose it.";}
 }
 function coachLocalWorkoutRecap(words) {
   const scope=coachWorkoutRecapRequest(words);
@@ -13325,6 +13401,21 @@ async function ask(q,{typedHere=false}={}) {
   if(route()==="coach"){
     if(RWCoachActions.isExactSidedHistoryLead(q)){
       await reviewExactSidedHistoryCommand(q,typedHere);
+      return;
+    }
+    const datedRecap=typedHere&&coachDatedWorkoutRecapRequest(q);
+    if(datedRecap){
+      const visit=exactSidedHistoryVisit,foreground=timerAudioVisit;
+      const visible=()=>route()==="coach"&&!document.hidden&&visit===exactSidedHistoryVisit&&foreground===timerAudioVisit;
+      coachBusy=true;movementReadPending++;
+      coachChangeQuestion=null;
+      try{
+        const answer=await coachExactDatedWorkoutRecap(datedRecap);
+        if(visible())await coachPost(q,answer,{movementNoWriteAt:Date.now()});
+      }finally{
+        movementReadPending--;coachBusy=false;
+        if(route()==="coach")render();
+      }
       return;
     }
     const restFollowing=typedHere&&RWGuided.restFollowingRead?.(q);

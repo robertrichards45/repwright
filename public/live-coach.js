@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -90,7 +90,7 @@ window.RWLiveCoach = (() => {
     const setSummary=setReview&&dialog.querySelector("#liveCoachSetSummary");
     const setSave=setReview&&dialog.querySelector("#liveCoachSetSave");
     const setCancel=setReview&&dialog.querySelector("#liveCoachSetCancel");
-    let setDraft=null,setSaving=false,setRetryTimer;
+    let setDraft=null,setSaving=false,setRetryTimer,typedAssistanceTopic=false;
     const setReviewLifetime=45000;
     const freshReview=draft=>!!draft&&Date.now()-draft.reviewedAt>=0&&Date.now()-draft.reviewedAt<setReviewLifetime;
     const retainReviewOn=new Set(["peer-failed","channel-closed","provider-error","microphone-ended"]);
@@ -359,6 +359,9 @@ window.RWLiveCoach = (() => {
       if(!setCapture||setSaving||document.hidden||!dialog.isConnected)return null;
       const result=kind==="feedback"?(reviewWorkoutCheckIn(words)||setCapture.feedback?.(words)):setCapture.review(words);
       if(!result)return null;
+      return ownSetDraft(result);
+    }
+    function ownSetDraft(result){
       // Only this local screen owns the commit; tool output never includes it.
       clearSetDraft();
       setDraft=result.commit?{...result,reviewedAt:Date.now()}:null;
@@ -367,9 +370,13 @@ window.RWLiveCoach = (() => {
       return result;
     }
     if(setReview){
-      setSave.onclick=async()=>{
+      setSave.onclick=async event=>{
         const draft=setDraft;
         if(!draft||setSaving||document.hidden||!dialog.isConnected)return;
+        if(draft.kind==="typed-assistance"&&(!event.isTrusted||call||speech)){
+          status.textContent="Tap Confirm set while Live voice is closed. Nothing was logged.";
+          return;
+        }
         if(draft.retrying&&!canRetrySet(draft)){
           clearSetDraft();controls();status.textContent="That set review changed or expired. Nothing was logged.";return;
         }
@@ -513,6 +520,23 @@ window.RWLiveCoach = (() => {
       const words = textInput.value.trim();
       if (!words || speech || call || document.hidden) return;
       textInput.value = "";
+      if(typedAssistanceTopic&&/^(?:yes|yeah|yep|sure|okay|ok|confirm|do it|go ahead|apply it|save it|no|nope|cancel)(?:[, .!]+(?:please|go ahead|do it|save it))?[.!]*$/i.test(words)){
+        if(event.isTrusted&&/^(?:no|nope|cancel)[.!]*$/i.test(words)&&setDraft?.kind==="typed-assistance"){
+          clearSetDraft();controls();status.textContent="Canceled. Nothing was logged.";
+        }else status.textContent=setDraft?.kind==="typed-assistance"
+          ?"Tap Confirm set on the review. Nothing was logged.":"No assisted set is waiting for a save. Nothing was logged.";
+        return;
+      }
+      const assistance=typedAssistanceForm?.(words,{authorized:event.isTrusted&&dialog.isConnected,
+        blocked:!!(setSaving||feedback?.get?.()||pendingCommand?.()||setDraft&&setDraft.kind!=="typed-assistance")});
+      if(assistance){
+        typedAssistanceTopic=true;
+        if(event.isTrusted&&!setSaving&&(!setDraft||setDraft.kind==="typed-assistance"))ownSetDraft(assistance);
+        else status.textContent=assistance.text;
+        return;
+      }
+      typedAssistanceTopic=false;
+      if(setDraft?.kind==="typed-assistance"){clearSetDraft();controls();}
       // Only the deliberate general keyboard form can open a private food
       // review. Native recognition and model tools use different paths.
       if(event.isTrusted&&dialog.isConnected&&savedPortionForm){
@@ -710,6 +734,11 @@ window.RWLiveCoach = (() => {
         status.textContent = "You’re offline. Use the local workout controls, or tap Start when you’re back online.";
         return;
       }
+      if(setDraft?.kind==="typed-assistance"){
+        if(setSaving)return;
+        clearSetDraft();
+      }
+      typedAssistanceTopic=false;
       stopPlayback();
       audio.muted = false;
       const selected = selection();
