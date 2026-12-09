@@ -643,6 +643,145 @@ async def exact_same_gym_refresh(browser):
     print("  ok same named gym re-reviews exact saved cap or gear change, retaining every set and guarding stale approval/Undo")
 
 
+async def exact_named_swap_with_rest(browser):
+    """Named open-set swaps use the current inventory and never take over lifting rest."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    traffic=[]
+    async def loopback(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            traffic.append((r.request.method,r.request.url));return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",loopback)
+    await ctx.add_init_script("""window.__restSwapBridge=[];window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:m=>__restSwapBridge.push(JSON.parse(m))};""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async()=>{
+      const now=Date.now(), s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      s.activeProgramId='named-swap-guard';s.startDate='2026-12-07';
+      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      const move=(id,ex)=>({exId:id,ex,kind:'main',sets:2,reps:'8',rest:120});
+      await RWDB.put('programs','named-swap-guard',{id:'named-swap-guard',name:'Named swap plan',weeksTotal:1,
+        blocks:[{name:'Current',weeks:[1],days:[{dow:1,name:'Strength',items:[
+          move('barbell-bench-press','Barbell bench press'),move('barbell-back-squat','Barbell back squat')]}]}]});
+      await RWDB.put('kv','active',{id:'swap-rest-live',programId:'named-swap-guard',wk:1,dow:1,name:'Active exact rest',
+        start:now-180000,restEnd:now+90000,restFor:'Barbell bench press',restSource:{exercise:'bench',set:'recorded',at:now-30000},
+        swaps:[],equipmentToday:{version:1,gym:{id:'home',label:'Home'},available:['bb','bn','rk']},
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:'8',rest:120},sets:[
+            {id:'recorded',t:'n',done:true,r:'8',w:'135',u:'lb',at:now-30000,feedback:{note:'Confirmed exact effort',effort:'hard'}},
+            {id:'open',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
+    }""")
+    await page.reload()
+    async def say(text):
+        answers=page.locator("#chat .msg.a")
+        idx=await answers.count()
+        await field.fill(text)
+        await field.press("Enter")
+        await expect(answers.nth(idx)).to_be_visible()
+        return answers.nth(idx)
+    read=lambda:page.evaluate("""()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])""")
+    request="Replace Barbell bench press with Dumbbell bench press in this workout only"
+    refused_before=await read()
+    refused=await say(request)
+    await expect(refused).to_contain_text("needs equipment you don't have here")
+    await expect(refused.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+    assert await read()==refused_before
+    missing=await say("Replace Barbell back squat with Dumbbell bench press in this workout only")
+    await expect(missing).to_contain_text("one exact exercise in this workout")
+    await expect(missing.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+    assert await read()==refused_before
+    fuzzy=await say("Replace press with Dumbbell bench press in this workout only")
+    await expect(fuzzy).to_contain_text("one exact exercise in this workout")
+    await expect(fuzzy.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+    assert await read()==refused_before
+
+    for paused in (False,True):
+        base=copy.deepcopy(refused_before[0])
+        base["equipmentToday"]["available"].append("db")
+        if paused:
+            base["restEnd"]=0
+            base["restPausedMs"]=90000
+        await page.evaluate("w=>RWDB.put('kv','active',w)",base)
+        await page.reload()
+        snapshot=await read()
+        related_bridge="()=>window.__restSwapBridge.filter(row=>['restStart','restCancel','guidedListen'].includes(row.type))"
+        bridge=await page.evaluate(related_bridge)
+        preview=await say(request)
+        await expect(preview).to_contain_text("remaining set")
+        confirm=preview.get_by_role("button",name="Make this change",exact=True)
+        await expect(confirm).to_be_visible()
+        assert await read()==snapshot
+        await preview.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(preview).to_contain_text("Cancelled")
+        assert await read()==snapshot
+
+        card=await say(request)
+        confirm=card.get_by_role("button",name="Make this change",exact=True)
+        await expect(confirm).to_be_visible()
+        # A refused typed replacement explicitly retires the older active
+        # replacement instead of letting either its card or bare assent apply.
+        invalid=await say("Replace Barbell back squat with Dumbbell bench press in this workout only")
+        await expect(invalid).to_contain_text("one exact exercise in this workout")
+        await expect(confirm).to_have_count(0)
+        await say("yes")
+        assert await read()==snapshot
+
+        card=await say(request)
+        confirm=card.get_by_role("button",name="Make this change",exact=True)
+        await confirm.click()
+        undo=card.get_by_role("button",name="Undo",exact=True)
+        await expect(undo).to_be_visible()
+        after=await read()
+        assert after[1:]==snapshot[1:]
+        assert {k:v for k,v in after[0].items() if k not in ("exercises","adjustLog")}=={k:v for k,v in snapshot[0].items() if k!="exercises"}
+        source, replacement=after[0]["exercises"]
+        assert source=={**snapshot[0]["exercises"][0],"sets":snapshot[0]["exercises"][0]["sets"][:1]}
+        assert replacement["exId"]=="dumbbell-bench-press" and replacement["sets"][0]["id"]=="open"
+        assert not replacement["sets"][0]["done"] and not replacement["sets"][0]["w"]
+        assert await page.evaluate(related_bridge)==bridge
+        await undo.click()
+        await expect(undo).to_have_count(0)
+        assert await read()==snapshot
+    stale_card=await say(request)
+    stale_button=stale_card.get_by_role("button",name="Make this change",exact=True)
+    await expect(stale_button).to_be_visible()
+    # Exact persisted equipment can change while the in-memory review is open.
+    await page.evaluate("""async()=>{
+      const w=await RWDB.get('kv','active');
+      w.equipmentToday.available=w.equipmentToday.available.filter(key=>key!=='db');
+      await RWDB.put('kv','active',w);
+    }""")
+    changed_gear=await read()
+    await stale_button.click()
+    await expect(stale_card).to_contain_text("Not saved")
+    await expect(page.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+    assert await read()==changed_gear
+    await page.evaluate("""async()=>{
+      const w=await RWDB.get('kv','active');
+      w.equipmentToday.available.push('db');
+      w.phaseTimer={version:1,phase:'cooldown',target:120,elapsed:0,status:'running',startedAt:Date.now()};
+      await RWDB.put('kv','active',w);
+    }""")
+    await page.reload()
+    with_phase=await read()
+    blocked_phase=await say(request)
+    await expect(blocked_phase).to_contain_text("Finish or close the active cardio or phase timer")
+    await expect(blocked_phase.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+    assert await read()==with_phase
+    assert not traffic and not errors,(traffic,errors)
+    await ctx.close()
+    print("  ok checked named active replacement preserves exact running/paused rest, completed records, cancel and Undo")
+
+
 async def exact_cardio_split_source_duration(browser):
     """An explicit source duration is selection criteria, never an estimate or retarget."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block",timezone_id="UTC")
@@ -1818,6 +1957,7 @@ async def main():
         check(not errors, f"no page errors {errors}")
         await stale_gym_switch(browser)
         await exact_same_gym_refresh(browser)
+        await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)
         await browser.close()
     print("coach_change_accept: PASS")

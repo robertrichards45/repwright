@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -2158,7 +2158,7 @@ window.RWGuidedSession = (() => {
       return status(separateSetRestCopy);
     }
     async function showRestAndFollowingMovement(request){
-      const scope=session,visit=routeEpoch,workout=state().ACTIVE,expected=workoutTarget(workout);
+      const scope=session,visit=routeEpoch;
       const lease=scope.restFollowingLease={};
       const visible=()=>scope===session&&scope.restFollowingLease===lease&&available()&&visit===routeEpoch&&window.location?.hash==="#train"&&
         !document.hidden&&!scope.localTurn?.signal.aborted;
@@ -2169,27 +2169,8 @@ window.RWGuidedSession = (() => {
       if(hadPending)render();
       if(scope.localTurn)scope.localTurn.quiet=true;
       scope.movementReadAt=Date.now();
-      if(!request.movement)return status("I can read your lifting rest and the following movement together. Ask separately to change the timer. Nothing changed.");
-      const unavailable="I couldn’t verify the current lifting rest and following movement together. Check Train. Nothing changed.";
-      const same=()=>visible()&&state().ACTIVE===workout&&workoutTarget(workout)===expected;
-      let saved;
-      try{saved=await window.RWDB?.get("kv","active");}catch{}
-      if(!visible())return;
-      if(!same()||!saved||workoutTarget(saved)!==expected||saved.interval||saved.outdoorRun||saved.phaseTimer||
-         !Array.isArray(saved.exercises))return status(unavailable);
-      const owner=saved.restSource,owners=owner&&saved.exercises.filter(e=>e?.uid===owner.exercise),lift=owners?.[0];
-      const rows=Array.isArray(lift?.sets)?lift.sets.filter(set=>set?.id===owner.set):null;
-      if(owners?.length!==1||lift.kind!=="strength"||lift.skipped||rows?.length!==1||rows[0].done!==true||
-         !Number.isFinite(owner.at)||rows[0].at!==owner.at)return status(unavailable);
-      const paused=state().restPaused&&saved.restEnd===0&&Number.isInteger(saved.restPausedMs)&&saved.restPausedMs>0&&saved.restPausedMs<=900000;
-      const running=()=>Number.isFinite(saved.restEnd)&&saved.restEnd===state().restEnd&&saved.restEnd>Date.now()&&!state().restPaused;
-      if(!paused&&!running())return status(unavailable);
-      let movement;
-      try{movement=await briefTurn?.(request.movement);}catch{}
-      if(!visible())return;
-      if(!same()||!movement||(!paused&&!running()))return status(unavailable);
-      const seconds=Math.ceil((paused?saved.restPausedMs:saved.restEnd-Date.now())/1000);
-      return status(`Rest timer${paused?" paused":""}: ${seconds} second${seconds===1?"":"s"} remaining. ${movement}`);
+      const answer=await restFollowingTurn?.(request,visible);
+      if(answer&&visible())return status(answer);
     }
     async function submit(text, expectedPrompt, explicitFeedback = false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
