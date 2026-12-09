@@ -555,9 +555,115 @@ async def scenario(pw,width):
     await browser.close()
     nutrition=", offline food review and diary readback" if width==390 else ""
     print(f"PASS {width}px mixed guided recovery: exact set feedback, cardio, durable History{nutrition}; no provider call.")
+async def paired_private_feedback_handoff(browser):
+    """A recovered A1 answer stays with A1 after B1 becomes the latest set."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    forbidden=[]
+    async def local_only(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            forbidden.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.pairBridge=[];window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>pairBridge.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S, now=Date.now();
+      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,guideSpoken:false,
+        guideEffort:false,guideConfirmationMic:false,deviceRoutineReadback:false,guidedWarmupOffer:false,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      const row=id=>({id,t:'n',done:false,r:'',w:'',u:'lb'});
+      await RWDB.put('kv','active',{id:'paired-private-feedback-handoff',name:'Paired training recovery',start:now-180000,swaps:[],
+        exercises:[
+          {uid:'pair-a',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',group:'paired',
+            target:{sets:2,reps:'8',rest:20},sets:[{...row('a1'),done:true,at:now-30000,r:'8',w:'135'},row('a2')]},
+          {uid:'pair-b',exId:'barbell-bent-over-row',kind:'strength',name:'Barbell bent-over row',group:'paired',
+            target:{sets:2,reps:'8',rest:40},sets:[row('b1'),row('b2')]}
+        ]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await expect(status).to_contain_text("Barbell bent-over row")
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    before=await read()
+    note="Hard near lockout on the bench. Private paired-workout note."
+    await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+    panel=page.locator("#liveCoachText")
+    await panel.fill("Save my last set feedback: "+note)
+    await page.locator("#liveCoachSend").click()
+    review=page.get_by_role("region",name="Review set feedback")
+    await expect(review).to_contain_text("Barbell bench press, set 1")
+    await expect(review).to_contain_text(note)
+    assert await read()==before and not before[0].get("restEnd")
+    await page.evaluate("""()=>{
+      const writer=RWDB.compareAndPutActive;
+      RWDB.compareAndPutActive=async(expected,draft)=>{
+        if(draft?.exercises?.[0]?.sets?.[0]?.feedback)throw Error('fixture pre-commit write failure');
+        return writer(expected,draft);
+      };
+    }""")
+    await review.get_by_role("button",name="Save feedback",exact=True).click()
+    await expect(page.locator("#liveCoachStatus")).to_contain_text("This feedback isn’t saved yet")
+    assert await read()==before
+    assert await page.evaluate("()=>!pairBridge.some(m=>m.type==='restStart'||m.type==='guidedListen')")
+    await page.locator("#liveCoachClose").click()
+    await page.reload()
+    pending=page.get_by_role("button",name="Review Barbell bench press · Set 1",exact=True)
+    await expect(pending).to_be_visible()
+    await page.get_by_role("button",name="Resume Guided Coach",exact=True).click()
+    await expect(status).to_contain_text("Barbell bent-over row")
+    await page.get_by_role("button",name="Type check-in",exact=True).click()
+    checkin=page.get_by_role("dialog",name="Coach check-in")
+    await checkin.locator("#guideInput").fill("I did 8 reps at 95 pounds")
+    await checkin.get_by_role("button",name="Send",exact=True).click()
+    await expect(status).to_contain_text("Barbell bent-over row, set 1: 8 reps at 95 pounds")
+    assert await read()==before
+    await page.locator('[data-act="guideConfirm"]').click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[1].sets[0].done===true")
+    b_saved=await read()
+    b1=b_saved[0]["exercises"][1]["sets"][0]
+    assert b_saved[0]["restEnd"]==b1["at"]+40000
+    assert b_saved[0]["restSource"]=={"exercise":"pair-b","set":"b1","at":b1["at"]}
+    assert b_saved[0]["exercises"][0]==before[0]["exercises"][0]
+    await page.locator('[data-act="finishW"]').first.click()
+    editor=page.locator("#exerciseFeedbackForm")
+    await expect(editor.locator("textarea")).to_have_value(note)
+    assert await read()==b_saved
+    await editor.get_by_role("button",name="Save feedback",exact=True).click()
+    await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.exercises[0].sets[0].feedback")
+    after=await read()
+    saved_a1=after[0]["exercises"][0]["sets"][0]
+    expected=before[0]["exercises"][0]["sets"][0]
+    assert saved_a1["feedback"]["note"]==note
+    assert {key:value for key,value in saved_a1.items() if key!="feedback"}==expected
+    assert after[0]["exercises"][0]["sets"][1]==before[0]["exercises"][0]["sets"][1]
+    assert after[0]["exercises"][1]==b_saved[0]["exercises"][1] and after[1]==before[1]
+    assert after[0]["restEnd"]==b_saved[0]["restEnd"] and after[0]["restSource"]==b_saved[0]["restSource"]
+    assert await page.evaluate("()=>pairBridge.filter(m=>m.type==='restStart').map(m=>m.seconds)")==[40]
+    assert not await page.evaluate("()=>pairBridge.some(m=>m.type==='guidedListen')")
+    await expect(pending).to_have_count(0)
+    assert not forbidden and not errors,(forbidden,errors)
+    await ctx.close()
+    print("PASS offline pairing: recovering private A1 feedback after B1 leaves the exact pair rest and all other rows unchanged.")
+
 async def main():
     async with async_playwright() as pw:
         for width in (320, 390, 430):
             await scenario(pw,width)
+        browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        await paired_private_feedback_handoff(browser)
+        await browser.close()
 
 asyncio.run(main())

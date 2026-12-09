@@ -394,6 +394,8 @@ async def main():
         await ctx.close()
         await automatic_feedback(browser)
         await retry_local_set_with_effort(browser)
+        for mode in ("prewrite", "held", "false-success"):
+            await recover_explicit_live_set_feedback(browser,mode)
         await browser.close()
     print("PASS Live Voice handoff, local set retry and automatic effort guard (mock mic, no paid calls).")
 
@@ -523,6 +525,112 @@ async def retry_local_set_with_effort(browser):
         await page.reload()
         assert await read()==after
     assert not requests and not errors,(requests,errors)
+    await ctx.close()
+
+async def recover_explicit_live_set_feedback(browser,mode):
+    """Only explicitly accepted Live feedback is recoverable when its write remains unverified."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    attempts=[]
+    async def local_only(r):
+        url=r.request.url
+        if not url.startswith(BASE+"/") or r.request.method!="GET":
+            attempts.append((r.request.method,url))
+            return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true};
+      window.exactFeedbackBridge=[]; window.ReactNativeWebView={postMessage:raw=>exactFeedbackBridge.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S,now=Date.now();
+      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,guideSpoken:false,
+        guideEffort:false,deviceRoutineReadback:false,automaticWorkoutReviews:false,restDefault:0});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'standalone-live-feedback-recovery',name:'Live feedback recovery',start:now-120000,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:'8',rest:0},sets:[
+            {id:'saved-set',t:'n',done:true,at:now-45000,r:'8',w:'135',u:'lb'},
+            {id:'unrelated-set',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
+    }""")
+    await page.goto(BASE+"/#coach")
+    await page.reload()
+    await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    before=await read()
+    note="Hard after the seventh rep; private fixture note."
+    await page.locator("#liveCoachText").fill("Save my last set feedback: "+note)
+    await page.locator("#liveCoachSend").click()
+    review=page.get_by_role("region",name="Review set feedback")
+    await expect(review).to_contain_text(note)
+    private_draft=lambda:page.evaluate("()=>window.sessionStorage.getItem('beyondrep.set-feedback-retry.v1')")
+    assert await read()==before and await private_draft() is None
+    await page.evaluate("""mode=>{
+      window.explicitFeedbackWriteCount=0;
+      const writer=RWDB.compareAndPutActive;
+      RWDB.compareAndPutActive=async(expected,draft)=>{
+        if(draft?.exercises?.[0]?.sets?.[0]?.feedback){
+          explicitFeedbackWriteCount++;
+          if(mode==="held")await new Promise(()=>{window.explicitFeedbackHeld=true;});
+          if(mode==="false-success")return true;
+          throw Error('synthetic pre-commit failure');
+        }
+        return writer(expected,draft);
+      };
+    }""",mode)
+    await review.get_by_role("button",name="Save feedback",exact=True).click()
+    await page.wait_for_function("()=>explicitFeedbackWriteCount===1")
+    status=page.locator("#liveCoachStatus")
+    if mode=="held":
+        await page.wait_for_function("()=>window.explicitFeedbackHeld===true")
+    else:
+        await expect(status).to_contain_text("This feedback isn’t saved yet")
+    await expect(status).not_to_contain_text("Feedback saved for")
+    assert await read()==before and note in (await private_draft() or ""),mode
+    assert not await page.evaluate("()=>exactFeedbackBridge.some(m=>m.type==='guidedListen')")
+    await page.locator("#liveCoachClose").click()
+    await page.goto(BASE+"/#train")
+    if mode=="held":
+        # No synthetic callback or second Save can release the held writer.
+        # Reload abandons it; the explicitly staged private answer remains local.
+        await page.locator('[data-act="finishW"]').first.click()
+        await expect(page.locator(".toast")).to_contain_text("Finish the current save first.")
+        await expect(page.locator("#discardSetFeedbackDraft")).to_have_count(0)
+        assert await read()==before and note in (await private_draft() or "")
+        assert await page.evaluate("()=>explicitFeedbackWriteCount")==1
+    await page.reload()
+    pending=page.get_by_role("button",name="Review Barbell bench press · Set 1",exact=True)
+    await expect(pending).to_be_visible()
+    assert await read()==before
+    await page.locator('[data-act="finishW"]').first.click()
+    editor=page.locator("#exerciseFeedbackForm")
+    await expect(editor.locator("textarea")).to_have_value(note)
+    assert await read()==before
+    await page.evaluate("""()=>{
+      const writer=RWDB.compareAndPutActive;
+      window.confirmedTrainWrites=0;
+      RWDB.compareAndPutActive=async (expected,draft)=>{
+        if(draft?.exercises?.[0]?.sets?.[0]?.feedback)confirmedTrainWrites++;
+        return writer(expected,draft);
+      };
+    }""")
+    await editor.get_by_role("button",name="Save feedback",exact=True).click()
+    await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.exercises[0].sets[0].feedback")
+    after=await read()
+    assert after[0]["exercises"][0]["sets"][0]["feedback"]["note"]==note
+    assert after[0]["exercises"][0]["sets"][1]==before[0]["exercises"][0]["sets"][1]
+    assert await page.evaluate("()=>confirmedTrainWrites")==1
+    assert not await page.evaluate("()=>exactFeedbackBridge.some(m=>m.type==='guidedListen')")
+    assert after[1]==before[1] and attempts==[] and errors==[],(mode,attempts,errors)
+    await page.reload()
+    await expect(pending).to_have_count(0)
+    assert await read()==after
     await ctx.close()
 
 async def foreground_dismissal(page):
