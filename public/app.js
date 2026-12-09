@@ -1500,6 +1500,8 @@ function feedbackTargetEditor(workout, exercise) {
 async function startDay(wk, dow) {
   const p = prog(); const d = dayFor(p, wk, dow); if (!d) return;
   ACTIVE = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:window.RWWorkoutPhases?.listedWarmup?.(d) ?? ((d.items.find(i => i.kind === "warmup") || {}).note || ""), swaps:[]};
+  const authoredWarmup=window.RWWorkoutPhases?.scheduledWarmup?.(d);
+  if(authoredWarmup)ACTIVE.authoredWarmup=authoredWarmup;
   const planned=window.RWWorkoutPhases?.scheduledTargets(d);
   if(planned)ACTIVE.phaseTargets=planned;
   const activities=window.RWWorkoutPhases?.scheduledActivities(d);
@@ -1739,12 +1741,14 @@ function phaseWalkthrough(workout,phase){
   const initial=read();
   if(!initial?.steps.length){toast("This phase isn’t available right now. Check Train.");return false;}
   const label=phase==="warmup"?"Warm-up":"Cool-down", original=JSON.stringify(initial.steps);
-  const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
+  const authored=!!initial.authoredWarmup;
+  const sameGuide=info=>info&&!!info.authoredWarmup===authored&&JSON.stringify(info.steps)===original;
+  const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!authored&&!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
   const canonical=keys.map((_,index)=>index), stored=workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
   let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null, noticed=false;
   const ownerPath=location.hash, lease={};
   const clearStepTimer=()=>{stepAlarm?.abort();stepAlarm=null;stepTimer=null;noticed=false;};
-  const timerTarget=()=>location.hash===ownerPath&&dialog.isConnected&&
+  const timerTarget=()=>!authored&&location.hash===ownerPath&&dialog.isConnected&&
     restEnd<=Date.now()&&!workoutPhaseWrite&&!finishingWorkout&&!workout.interval&&!workout.outdoorRun&&
     engine.phaseStepTimerTarget(workout,{phase,lease,index:order[cursor],category:phaseCategory(workout),
       limits:trainingProfile().limits,canUseActivity:id=>phaseActivityFits(workout,id)});
@@ -1753,14 +1757,14 @@ function phaseWalkthrough(workout,phase){
   const draw=()=>{
     if(!dialog.isConnected)return;
     const current=read();
-    if(!current||JSON.stringify(current.steps)!==original){
+    if(!sameGuide(current)){
       host.innerHTML='<p role="status">The workout or its guidance changed. Close and reopen these steps. Nothing was recorded.</p>';
       return;
     }
     const sequence=engine.stepSequence(current.steps,order);
     if(cursor<0){
-      host.innerHTML=`<p class="small mute">${esc(current.note||"")} ${current.routine?"Your saved activities are in order. Edit the activity sequence in Train to change them.":"The easy opening stays first. You can reorder later suggestions for this guide or save them for this workout only."}</p>
-        <ol>${sequence.map((row,i)=>`<li><p>${esc(row.text)}</p>${!current.routine&&i>0&&sequence.length>2?`<div class="row wrap">
+      host.innerHTML=`<p class="small mute">${esc(current.note||"")} ${authored?"These are the steps saved in your plan. They stay in their planned order.":current.routine?"Your saved activities are in order. Edit the activity sequence in Train to change them.":"The easy opening stays first. You can reorder later suggestions for this guide or save them for this workout only."}</p>
+        <ol>${sequence.map((row,i)=>`<li><p>${esc(row.text)}</p>${!authored&&!current.routine&&i>0&&sequence.length>2?`<div class="row wrap">
         <button type="button" class="btn sm" data-step-move="-1" data-step-index="${i}" aria-label="Move step ${i+1} up" ${i<2?"disabled":""}>Move up</button>
         <button type="button" class="btn sm" data-step-move="1" data-step-index="${i}" aria-label="Move step ${i+1} down" ${i===sequence.length-1?"disabled":""}>Move down</button>
         </div>`:''}</li>`).join("")}</ol><div class="row wrap"><button type="button" class="btn pri" data-step-guide="begin">Start steps</button>
@@ -1815,7 +1819,7 @@ function phaseWalkthrough(workout,phase){
   const advance=action=>{
     if(!dialog.isConnected||saving)return "The phase guide isn’t available.";
     const current=read();
-    if(!current||JSON.stringify(current.steps)!==original){clearStepTimer();draw();return "The workout changed. Reopen these steps.";}
+    if(!sameGuide(current)){clearStepTimer();draw();return "The workout changed. Reopen these steps.";}
     if(action==="startTimer"){
       const target=timerTarget();
       if(document.hidden||!target)return "This step can’t be timed right now. Finish any other timer first.";
@@ -1841,6 +1845,9 @@ function phaseWalkthrough(workout,phase){
     draw();host.querySelector("button:not([disabled]):not([hidden])")?.focus();
     if(cursor<0)return "The phase steps are open for review.";
     if(cursor>=order.length)return "End of the guide. Nothing was recorded.";
+    // The written guide shows the author's instructions; speech and Coach chat
+    // get navigation status only, so a private note never becomes a reply cue.
+    if(authored)return `Step ${cursor+1} of ${order.length} is shown in the phase guide.`;
     return `Step ${cursor+1} of ${order.length}: ${current.steps[order[cursor]]}`;
   };
   phaseGuideController={dialog,advance,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,stopAlarm:()=>stepAlarm?.abort()};
@@ -1848,6 +1855,7 @@ function phaseWalkthrough(workout,phase){
     const target=event.target.closest("button");
     if(!target||target.disabled||saving||!dialog.isConnected)return;
     if(target.dataset.stepMove&&cursor<0){
+      if(authored)return;
       const i=Number(target.dataset.stepIndex), shifted=i+Number(target.dataset.stepMove);
       if(!Number.isInteger(i)||!Number.isInteger(shifted)||i<1||shifted<1||i>=order.length||shifted>=order.length)return;
       [order[i],order[shifted]]=[order[shifted],order[i]];
@@ -1858,13 +1866,13 @@ function phaseWalkthrough(workout,phase){
       if(!canSave())return;
       const current=read(), reset=action==="resetOrder";
       const nextOrder=engine.phaseStepOrder(keys,order.map(i=>keys[i]));
-      if(!current||JSON.stringify(current.steps)!==original||!nextOrder)return toast("The current steps changed. Reopen the phase to review them.");
+      if(!sameGuide(current)||!nextOrder)return toast("The current steps changed. Reopen the phase to review them.");
       const values={...(workout.phaseStepOrder?.version===1?workout.phaseStepOrder:{}),version:1};
       if(reset)delete values[phase];else values[phase]=nextOrder;
       const draft=JSON.parse(expected);
       if(values.warmup||values.cooldown)draft.phaseStepOrder=values;else delete draft.phaseStepOrder;
       saving=true;target.disabled=true;
-      const outcome=await commitActivePhaseSetting(workout,expected,draft,"phaseStepOrder",()=>canSave()&&JSON.stringify(read()?.steps)===original);
+      const outcome=await commitActivePhaseSetting(workout,expected,draft,"phaseStepOrder",()=>canSave()&&sameGuide(read()));
       if(!outcome.ok){saving=false;target.disabled=false;return toast(outcome.message);}
       if(dialog.isConnected)closeSheet();
       if(route()==="train"){render();guide.nextCue(false,true);}
@@ -7578,7 +7586,7 @@ function liveCoach(previewOnly = false) {
       const recap=coachLocalWorkoutRecap(words);
       if(recap){const text=await recap;return signal.aborted?null:{text,quiet:true};}
       if(coachWorkoutBriefRequested(words)||coachWorkoutRemainingRequested(words)){
-        const text=await coachLocalSchedule(words);
+        const text=await coachLocalSchedule(words,{includePlanNote:false});
         return signal.aborted?null:{text,quiet:true};
       }
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
@@ -8170,7 +8178,7 @@ async function coachWorkoutRemaining(){
     lines.push("Cool-down is optional and not logged.");
   return lines.join(" ");
 }
-function coachWorkoutBrief(workout,active){
+function coachWorkoutBrief(workout,active,{includePlanNote=true}={}){
   const engine=window.RWWorkoutPhases;
   const name=text=>String(text??"").replace(/\s+/g," ").trim();
   const safe=(text,n=95)=>name(text).slice(0,n);
@@ -8178,7 +8186,9 @@ function coachWorkoutBrief(workout,active){
   const lines=[`${active?"In progress":"Scheduled today"}: ${safe(workout.name)||"Workout"}.`];
   if(disabled)lines.push("Stop the painful activity or seek appropriate help for concerning symptoms. Don’t use this plan as clearance to keep training.");
   const timings=engine?.scheduledTargets(workout), activities=engine?.scheduledActivities(workout), actual=active?engine?.records(workout):null;
-  const prep=active?workout.warmupNote:engine?.listedWarmup(workout);
+  const authoredPrep=active?engine?.authoredWarmup?.(workout):engine?.scheduledWarmup?.(workout);
+  const privatePrep=authoredPrep&&!includePlanNote;
+  const prep=privatePrep?"":active?workout.warmupNote:engine?.listedWarmup(workout);
   function phase(which){
     const label=which==="warmup"?"Warm-up":"Cool-down", words=[];
     if(timings?.[which])words.push(`${timings[which]} min optional target`);
@@ -8187,7 +8197,12 @@ function coachWorkoutBrief(workout,active){
     const routine=(!active||!workout.readiness?.level||workout.readiness.level==="keep")&&engine?.phaseRoutine(workout,which);
     if(!disabled&&routine&&routine.every(({id})=>fit(id)))words.push("activity sequence: "+engine.routineText(routine));
     else if(!disabled&&opener&&fit(opener))words.push("opening activity: "+engine.activityLabel(opener));
-    if(!disabled&&which==="warmup"&&prep)words.push(safe(prep,180));
+    if(!disabled&&which==="warmup"){
+      // Leave established local typed summaries intact, but do not pass
+      // authored preparation text through any distinct voice readback.
+      if(privatePrep)words.push("open "+(active?"Train":"Plan")+" to review the warm-up guidance");
+      else if(prep)words.push(safe(prep,180));
+    }
     if(actual?.[which]?.status==="skipped")words.push("skipped in the log");
     if(actual?.[which]?.status==="performed")words.push(`${actual[which].minutes} min reported performed`);
     return label+": "+(words.length?words.join("; "):"no phase details saved")+".";
@@ -8214,7 +8229,7 @@ function coachWorkoutBrief(workout,active){
   return lines.join(" ");
 }
 // Use the same calendar and one-time overrides as Today. Interpret only exact read-only questions.
-function coachLocalSchedule(question) {
+function coachLocalSchedule(question,options) {
   if(coachWorkoutRemainingRequested(question))return coachWorkoutRemaining();
   if (question.length > 100) return null;
   const q = question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
@@ -8261,14 +8276,14 @@ function coachLocalSchedule(question) {
   const forToday = detailed||/^(?:what(?:'s| is) (?:today's (?:scheduled )?workout|my (?:scheduled )?workout today)|what workout (?:is scheduled|do i have) today|do i have a workout scheduled today)$/.test(q);
   const forNext = /^(?:what(?:'s| is) my next scheduled workout|when is my next scheduled workout|next scheduled workout)$/.test(q);
   if (!forToday && !forNext) return null;
-  if (ACTIVE&&detailed)return coachWorkoutBrief(ACTIVE,true);
+  if (ACTIVE&&detailed)return coachWorkoutBrief(ACTIVE,true,options);
   if (ACTIVE) return forToday ? `You already have a workout in progress: ${ACTIVE.name}. Open Train to continue.`
     : "You have a workout in progress. Open Today after you finish to see what’s next on your schedule.";
   const p = prog();
   if (!p) return "There isn’t an active program on this device. You can still start a blank workout in Train.";
   if (S.pause) return "Your program is paused. Open Today when you’re ready to resume.";
   const next = nextPlanned(p);
-  if (next?.inDays === 0) return detailed?coachWorkoutBrief(next.day,false):`Your next scheduled workout is today: ${next.day.name}.`;
+  if (next?.inDays === 0) return detailed?coachWorkoutBrief(next.day,false,options):`Your next scheduled workout is today: ${next.day.name}.`;
   if (forToday) return "There isn’t an uncompleted workout scheduled for today in your active program.";
   if (!next) return "No uncompleted workout is scheduled in the next two weeks of your active program.";
   const date = next.date.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"});
@@ -11107,7 +11122,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text):null),phaseGuideTurn:coachPhaseGuideTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text,{includePlanNote:false}):null),phaseGuideTurn:coachPhaseGuideTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

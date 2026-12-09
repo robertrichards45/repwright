@@ -3,25 +3,45 @@ Plan WITHOUT a warm-up item: the coach first offers an optional general warm-up 
 shows) instead of jumping to set 1; "skip warm-up" records a skip and the next cue is set 1; nothing is logged as
 performed. "start warm-up" starts a timer; "I already warmed up" asks for the actual minutes. The offer can be turned
 off. Plan WITH a warm-up item: the planned warm-up still comes first and its note opens."""
-import asyncio, os
+import asyncio, os, re
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 SEED = """async ([withWarm, offer]) => {
   const dow = new Date().getDay(), item = (exId, kind, sets, reps) => ({exId, kind, sets, reps, rest:90});
   const items = [];
-  if (withWarm) items.push({kind:'warmup', ex:'Warm-up', note:'5 min easy bike, then band pull-aparts'});
+  if (withWarm === 'legacy') items.push(
+    {kind:'warmup',ex:'Band pull-aparts',sets:2,reps:'12',load:'Light',note:'Slow tempo'},
+    {kind:'warmup',ex:'Easy spin bike',sets:1,reps:'3 min'});
+  else if (withWarm) items.push({kind:'warmup', ex:'Warm-up', note:'5 min easy bike, then band pull-aparts'});
   items.push(item('barbell-bench-press','main',2,'8'), item('treadmill-run','acc',1,'10 min'));
   await RWDB.put('programs','gw',{id:'gw', name:'Guided warm-up', weeksTotal:4, blocks:[{name:'B', weeks:[1,2,3,4], days:[{dow, name:'Push day', items}]}]});
   const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
   const d = new Date(); d.setDate(d.getDate() - ((d.getDay()+6)%7));
   Object.assign(st, {imported:true, activeProgramId:'gw', startDate:new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10), welcomeDismissed:true});
   if (offer === false) st.settings.guidedWarmupOffer = false;
+  if (withWarm === 'legacy') Object.assign(st.settings,{guideSpoken:false,guideAutoStart:false,
+    aiConsent:true,aiConsentProvider:'openai',automaticWorkoutReviews:false});
   await RWDB.put('kv','state', st); }"""
 
-async def start(browser, withWarm, offer=True):
+async def start(browser, withWarm, offer=True, posts=None):
     ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
-    await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
+    async def route(r):
+        if not r.request.url.startswith(BASE + "/"):
+            return await r.abort()
+        if posts is not None and r.request.url.split("?")[0].endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if posts is not None and r.request.method=="POST":
+            posts.append(r.request.url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    if withWarm == "legacy":
+        await ctx.add_init_script("""window.__authoredBridge=[]; window.__authoredPhoneVoice=[];
+          window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+          window.ReactNativeWebView={postMessage:msg=>__authoredBridge.push(JSON.parse(msg))};
+          if(window.speechSynthesis)window.speechSynthesis.speak=utterance=>__authoredPhoneVoice.push(utterance.text);
+        """)
     page = await ctx.new_page(); page.set_default_timeout(8000)
     errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
     await page.goto(BASE); await page.wait_for_timeout(300)
@@ -90,13 +110,63 @@ async def main():
         ctx, page, errors = await start(browser, False, offer=False)
         assert "Barbell bench press" in await status(page), await status(page)
         await ctx.close()
-        # Planned warm-up still comes first and its note opens.
+        # A note-only saved warm-up still appears before the working sets.
         ctx, page, errors = await start(browser, True)
-        assert "planned warm-up" in await status(page), await status(page)
+        assert re.search(r"planned warm-up|written warm-up steps",await status(page)), await status(page)
         await expect(page.get_by_text("band pull-aparts").first).to_be_visible()
         assert not errors, errors
         await ctx.close()
+        # A real saved plan can have multiple old-format warm-up rows. The
+        # guided walkthrough preserves both exact prescriptions and order.
+        posts=[]
+        ctx, page, errors = await start(browser, "legacy", posts=posts)
+        initial=await active(page)
+        assert [e["exId"] for e in initial["exercises"]]==["barbell-bench-press","treadmill-run"],initial
+        await expect(page.locator("#guidedStatus")).to_contain_text(re.compile(r"warm.up",re.I))
+        await expect(page.locator("#guidedStatus")).not_to_contain_text("Next up, Barbell bench press")
+        # A real short Guided voice check-in gets a generic Train pointer;
+        # the exact saved warm-up note belongs only in the written walker.
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await page.evaluate("""()=>{
+          const request=__authoredBridge.findLast(message=>message.type==='guidedListen');
+          if(!request)throw Error('Expected an explicit Guided listen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:request.id,text:'Show me my full workout for today'}}));
+        }""")
+        brief=page.locator("#guidedStatus")
+        await expect(brief).to_contain_text("open Train to review the warm-up guidance")
+        await expect(brief).to_contain_text("Barbell bench press")
+        recap_text=await brief.inner_text()
+        assert all(private not in recap_text for private in ("Slow tempo","Band pull-aparts","Easy spin bike")),recap_text
+        assert await page.evaluate("()=>!__authoredPhoneVoice.length&&!__authoredBridge.some(m=>m.type==='guidedCue')")
+        await page.get_by_role("button",name="Go through warm-up steps",exact=True).click()
+        dialog=page.get_by_role("dialog")
+        await expect(dialog.get_by_role("heading",name="Warm-up steps",exact=True)).to_be_visible()
+        ordered=dialog.locator("#phaseStepGuide ol > li")
+        await expect(ordered).to_have_count(2)
+        await expect(dialog.locator("[data-step-move]")).to_have_count(0)
+        await expect(ordered.nth(0)).to_contain_text("Band pull-aparts")
+        await expect(ordered.nth(0)).to_contain_text(re.compile(r"(?:2\s*[×x]\s*12|2\s+sets.*12)",re.I))
+        await expect(ordered.nth(0)).to_contain_text(re.compile(r"light",re.I))
+        await expect(ordered.nth(0)).to_contain_text("Slow tempo")
+        await expect(ordered.nth(1)).to_contain_text("Easy spin bike")
+        await expect(ordered.nth(1)).to_contain_text(re.compile(r"3\s*min",re.I))
+
+        await dialog.get_by_role("button",name="Start steps",exact=True).click()
+        await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
+        await expect(dialog.get_by_role("status")).to_contain_text("Band pull-aparts")
+        await dialog.get_by_role("button",name="Next step",exact=True).click()
+        await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 2")
+        await expect(dialog.get_by_role("status")).to_contain_text("Easy spin bike")
+        await expect(dialog.get_by_role("timer",name="Step time left")).to_have_count(0)
+        await dialog.get_by_role("button",name="Finish guide",exact=True).click()
+        await expect(dialog.get_by_role("status")).to_contain_text("Nothing was recorded.")
+        recorded=await active(page)
+        assert not recorded.get("phaseTimer") and not recorded.get("prePostTimer"),recorded
+        assert "warmup" not in (recorded.get("prePost") or {}),recorded
+        assert recorded["exercises"]==initial["exercises"],"reading a warm-up changed the working sets"
+        assert not posts and not errors,(posts,errors)
+        await ctx.close()
         await browser.close()
-    print("PASS Chromium 390px: no plan warm-up -> optional general warm-up offered first (not set 1); skip (confirmed with 'yes') records a skip and logs no work, then set 1; 'I already warmed up' asks for actual minutes; 'start warm-up' starts a timer; offer can be turned off; planned warm-up still first with its note open")
+    print("PASS Chromium 390px: no plan warm-up -> optional general warm-up offered first (not set 1); skip (confirmed with 'yes') records a skip and logs no work, then set 1; 'I already warmed up' asks for actual minutes; 'start warm-up' starts a timer; offer can be turned off; planned warm-up first, and ordered imported prescriptions never start a timer or log work")
 
 asyncio.run(main())
