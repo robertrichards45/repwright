@@ -865,8 +865,10 @@ window.RWGuidedSession = (() => {
     }
     function stationConfirmationHint(text){
       if(session?.pending||!currentStationChoice())return null;
-      const words=String(text||"").trim().toLowerCase().replace(/[.!]+$/,"");
-      if(!/^(?:confirm|cancel|yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good|no|nope)$/.test(words))return null;
+      const words=String(text||"").trim().toLowerCase().replaceAll("’","'");
+      const intent=RWGuided.parse(words).type;
+      const unscoped=/^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good|no|nope|never ?mind|don't|leave it)\b/.test(words);
+      if(intent!=="confirm"&&intent!=="cancel"&&!unscoped)return null;
       return "Use the occupied-station review buttons, or say ‘move the next exercise to the end’ or ‘keep the workout order.’ Nothing else changed.";
     }
     function stationChoiceMarkup() {

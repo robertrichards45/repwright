@@ -212,6 +212,9 @@ async def scenario(pw,width):
         await page.clock.fast_forward(2200)
         await one_command("confirm")
         await expect(page.get_by_text("Use the occupied-station review buttons",exact=False).first).to_be_visible()
+        await page.clock.fast_forward(2200)
+        await one_command("correct")
+        await expect(page.get_by_text("Use the occupied-station review buttons",exact=False).first).to_be_visible()
         assert await page.evaluate("()=>RWDB.get('kv','active')")==after_bundle
         assert await page.evaluate("()=>window.__rw.restEnd()")==rest_after_bundle
         await handoff.get_by_role("button",name="Keep workout order",exact=True).click()
