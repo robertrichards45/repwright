@@ -341,6 +341,25 @@ const timedRoutine = () => ({...workout(),phaseRoutines:{version:1,warmup:[
   cooldown:[{id:"rowing-machine-steady",minutes:4},{id:"elliptical-steady",minutes:2}]}});
 const localStep = (w,lease,index=0,options={}) => P.phaseStepTimerTarget(w,{phase:"warmup",lease,index,canUseActivity:()=>true,...options});
 
+test("a paused guide step preserves exact remaining time and cannot ring or transfer to another exact step",()=>{
+  const workout=timedRoutine(), lease=Symbol("open guide"), epoch=100000;
+  const target=localStep(workout,lease,1), original=P.startPhaseStepTimer(target,epoch);
+  const elapsed=15555, paused=P.changePhaseStepTimer(original,target,"pause",epoch+elapsed);
+  assert.equal(paused.pausedMs,180000-elapsed);
+  const later=epoch+240000;
+  assert.deepEqual(P.phaseStepTimerView(paused,target,later),{left:165,reached:false,paused:true});
+  assert.equal(P.phaseStepTimerReached(paused,target,later),false);
+  assert.equal(P.changePhaseStepTimer(paused,target,"pause",later),null);
+  assert.equal(P.changePhaseStepTimer(paused,localStep(workout,lease), "resume",later),null);
+  assert.equal(P.changePhaseStepTimer(paused,localStep({...workout},lease,1),"resume",later),null);
+  assert.equal(P.changePhaseStepTimer(original,target,"pause",epoch+180000),null);
+  const resumed=P.changePhaseStepTimer(paused,target,"resume",later);
+  assert.equal(resumed.deadline,later+180000-elapsed);
+  assert.equal(P.changePhaseStepTimer(resumed,target,"resume",later),null);
+  assert.equal(P.phaseStepTimerReached(resumed,target,resumed.deadline-1),false);
+  assert.equal(P.phaseStepTimerReached(resumed,target,resumed.deadline),true);
+});
+
 test("an opt-in guide countdown uses an absolute deadline on a usable saved step, without recording or advancing",()=>{
   const w=timedRoutine(), before=structuredClone(w), lease=Symbol("open guide");
   const target=localStep(w,lease,1);
