@@ -1189,6 +1189,13 @@ window.RWPremium = (() => {
         panel.replaceChildren();
         return version;
       };
+      const startReplacement=()=>{
+        const stamp=invalidate();
+        // An explicit replacement attempt owns the candidate, even if the
+        // new image is unreadable or access is denied. Never reuse old digits.
+        input.value="";
+        return stamp;
+      };
       input.oninput=invalidate;
       $("[data-act=close]",dialog).addEventListener("click",invalidate);
       const refresh=()=>{if(currentDay()) return true; if(dialog.isConnected)panel.textContent="The journal day changed. Reopen Scan barcode to continue.";return false;};
@@ -1217,7 +1224,7 @@ window.RWPremium = (() => {
         stopCameraButton.onclick=()=>{if(camera)finishCamera("Camera off. Use a photo or enter the barcode.");};
         startCamera.onclick=async()=>{
           if(!refresh()||document.hidden||camera)return;
-          const stamp=invalidate(),running=camera={stamp};
+          const stamp=startReplacement(),running=camera={stamp};
           const current=()=>camera===running&&version===stamp&&currentDay()&&!document.hidden;
           startCamera.disabled=true;stopCameraButton.hidden=false;reading=true;lookup.disabled=true;
           panel.textContent="Opening the camera…";
@@ -1289,7 +1296,7 @@ window.RWPremium = (() => {
       for (const key of ["#rwBarcodeCamera", "#rwBarcodeFile"]) $(key, dialog).onchange = async e => {
         const file = e.target.files?.[0];e.target.value="";
         if(!file||!refresh())return;
-        const stamp=invalidate();
+        const stamp=startReplacement();
         if(!file.size||file.size>sizeLimit){
           panel.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
           return;
