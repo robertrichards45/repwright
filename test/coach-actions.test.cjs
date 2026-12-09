@@ -797,3 +797,19 @@ test("exact early-stop duration is reserved for automatic cardio exercise feedba
  assert.equal(C.automaticEffortReply("I stopped because my grip slipped","cardio-exercise"),true);
  assert.equal(C.automaticCardioEarlyReply("I stopped because my grip slipped"),false);
 });
+
+test("an explicit reopen or resume names only the in-progress workout",()=>{
+ for(const words of ["Resume my workout","Continue my current workout","Take me back to my workout",
+   "Coach, reopen the active workout please.", "Hey Coach, please resume this workout!",
+   "Go back to my current workout now","Let's continue my in-progress workout"])
+   assert.equal(C.parseResumeActiveWorkout(words),true,words);
+ for(const words of ["Resume","Continue", "Start my workout today", "Resume my music", "Continue my cardio",
+   "Resume my rest timer", "Resume the cardio interval", "Resume my next workout", "Resume my scheduled workout today",
+   "Resume my last workout", "Continue tomorrow’s workout", "Continue my current workout after lunch",
+   "Can you resume my workout?", "Should I continue my workout?", "Resume my workout?",
+   "Resume my workout and skip rest", "Resume my workout. Log six reps", "Resume my workout\nCancel",
+   "Don't resume my workout", "Edit my current workout", "Confirm", null, {}])
+   assert.equal(C.parseResumeActiveWorkout(words),false,String(words));
+ assert.deepEqual(C.parseStartTodayWorkout("Start my workout today"),{guided:true});
+ assert.equal(C.parseStartTodayWorkout("Resume my workout"),null);
+});

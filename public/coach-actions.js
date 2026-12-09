@@ -41,6 +41,12 @@
     return /^(?:start|begin) (?:today's (?:(?:scheduled|guided) )?workout|(?:my|the) (?:(?:scheduled|guided) )?workout (?:for )?today|(?:my|the) scheduled workout|(?:my|the) (?:guided )?workout scheduled for today)$/.test(command)
       ? {guided:true} : null;
   }
+  // Reopen an already active workout; never interpret this as starting,
+  // restarting, or taking an action on any workout timer.
+  function parseResumeActiveWorkout(text) {
+    const command=workoutStartCommandWords(text)?.replace(/ now$/,"");
+    return /^(?:resume|continue|reopen|go back to|take me back to) (?:my (?:(?:current|active|in-progress) )?|this |the (?:current|active|in-progress) )workout$/.test(command);
+  }
   // Clearly intended launches that cannot be safely routed to Today's lane.
   // This is a no-write response, not a date resolver or a fuzzy start intent.
   const otherStartDay=String.raw`(?:tomorrow|yesterday|(?:next|last|this) (?:week|month)|(?:next |last |this )?(?:${DAYS.join("|")})|(?:the )?day (?:after tomorrow|before yesterday)|later today|(?:this|tomorrow|yesterday) (?:morning|afternoon|evening))`;
@@ -1193,7 +1199,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
