@@ -219,6 +219,8 @@ async def main():
             await r.continue_()
         await ctx.route("**/*", route)
         await ctx.add_init_script("""window.fixtureMicOpened=0; window.fixtureMicStopped=0;
+          window.fixtureCoachReadiness=false;
+          window.addEventListener("rw-coach-readiness",()=>{window.fixtureCoachReadiness=true;});
           const OriginalAudio=window.Audio;
           window.fixtureWorkoutPlayers=[];
           window.Audio=function(...args){
@@ -402,7 +404,7 @@ async def main():
         await page.reload()
         await page.goto(BASE+"/#coach")
         # This case exercises the existing ready-at-open auto-start path.
-        await page.wait_for_function("()=>typeof SERVER!=='undefined' && SERVER.checked && SERVER.ai")
+        await page.wait_for_function("()=>window.fixtureCoachReadiness===true")
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
         assert len(handshakes)==2 and json.loads(handshakes[-1])["setCapture"] is True
@@ -520,7 +522,7 @@ async def main():
         await page.reload()
         await page.goto(BASE+"/#coach")
         # This case exercises the existing ready-at-open auto-start path.
-        await page.wait_for_function("()=>typeof SERVER!=='undefined' && SERVER.checked && SERVER.ai")
+        await page.wait_for_function("()=>window.fixtureCoachReadiness===true")
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
         await tool("beyondrep_review_set","dropped-review","First set done: eight reps at 135 pounds, and it felt too light")
@@ -604,7 +606,7 @@ async def main():
         await page.reload()
         await page.goto(BASE+"/#coach")
         # This case exercises the existing ready-at-open auto-start path.
-        await page.wait_for_function("()=>typeof SERVER!=='undefined' && SERVER.checked && SERVER.ai")
+        await page.wait_for_function("()=>window.fixtureCoachReadiness===true")
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
         count=len(handshakes)
