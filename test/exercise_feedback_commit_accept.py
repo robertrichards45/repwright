@@ -48,12 +48,17 @@ async def anchored_automatic_effort(browser):
         ("exercise","This exercise felt good",True),
         ("exercise","I stopped four minutes early",False),
         ("final-pair","This exercise felt good",True),
+        ("exercise-draft-success","This exercise felt hard",True),
+        ("exercise-draft-interrupted","This exercise felt hard",True),
+        ("exercise-draft-stale","This exercise felt hard",True),
+        ("exercise-draft-discard","This exercise felt hard",True),
         ("final-skip","This exercise felt good",True),
         ("final-typed","This exercise felt good",True),
         ("final-reopened","This set felt too hard",False),
         ("cardio-hr","I stopped four minutes early",False),
         ("cardio","I stopped four minutes early to get home",False),
         ("cardio","I stopped four minutes early",True),
+        ("cardio-draft","I stopped four minutes early",True),
     ]:
         await page.evaluate("""async mode=>{
           const state=(await RWDB.get('kv','state'))??window.__rw.state.S;
@@ -131,13 +136,14 @@ async def anchored_automatic_effort(browser):
             assert not reopened["exercises"][0].get("feedback") and not reopened["exercises"][0]["sets"][0].get("feedback")
             assert await page.evaluate("()=>effortMic.filter(x=>x.type==='guidedListen').length")==1
             continue
-        if mode in ("exercise","final-pair","final-skip"):
+        if mode in ("exercise","final-pair","final-skip") or mode.startswith("exercise-draft-"):
             original=before
-            reply="This set felt too hard" if mode=="final-pair" else "skip"
+            pair=mode=="final-pair" or mode.startswith("exercise-draft-")
+            reply="This set felt too hard" if pair else "skip"
             await page.evaluate("([id,text])=>effortReply(id,text)",[token,reply])
             await page.wait_for_function("old=>{const m=effortMic.findLast(x=>x.type==='guidedListen');return !!m?.id&&m.id!==old}",arg=token)
             before=await read()
-            if mode=="final-pair":
+            if pair:
                 original["exercises"][0]["sets"][0]["feedback"]={
                     "note":reply,"effort":"hard","stoppedEarly":False}
             assert before==original, "final set answer or skip must never fill overall exercise feedback"
@@ -146,6 +152,91 @@ async def anchored_automatic_effort(browser):
             token=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen').id")
             await page.evaluate("([id,text])=>effortReply(id,text)",[old_token,"This exercise felt good"])
             assert await read()==before, "consumed final-set microphone cannot write into overall scope"
+        if mode=="cardio-draft":
+            history=await page.evaluate("()=>RWDB.all('sessions')")
+            await page.evaluate("""()=>{
+              const original=RWDB.compareAndPutActive;
+              RWDB.compareAndPutActive=async()=>{RWDB.compareAndPutActive=original;throw Error('fixture pre-commit reject');};
+            }""")
+            await page.evaluate("([id,text])=>effortReply(id,text)",[token,phrase])
+            banner=page.get_by_role("region",name="Unsaved exercise feedback",exact=True)
+            await expect(banner).to_be_visible()
+            assert await read()==before
+            await page.reload()
+            await expect(banner).to_be_visible()
+            await banner.get_by_role("button",name="Review Spin bike · Overall",exact=True).click()
+            editor=page.locator("#exerciseFeedbackForm")
+            await expect(editor.locator("textarea")).to_have_value(phrase)
+            await expect(editor.get_by_label("Minutes you completed")).to_have_value(measured["min"])
+            await editor.get_by_role("button",name="Save feedback",exact=True).click()
+            await expect(banner).not_to_be_visible()
+            accepted=await read()
+            assert accepted["exercises"][0]["sets"]==target["sets"],accepted["exercises"][0]
+            assert accepted["exercises"][0]["feedback"]["stoppedEarly"] and accepted["exercises"][0]["feedback"]["note"]==phrase
+            assert await page.evaluate("()=>RWDB.all('sessions')")==history
+            continue
+        if mode.startswith("exercise-draft-"):
+            history=await page.evaluate("()=>RWDB.all('sessions')")
+            assert target["sets"][0]["feedback"]["note"]=="This set felt too hard"
+            interrupted=mode=="exercise-draft-interrupted"
+            await page.evaluate("""interrupted=>{
+              window.overallWriteAttempts=0;const real=RWDB.compareAndPutActive;
+              RWDB.compareAndPutActive=async()=>{RWDB.compareAndPutActive=real;overallWriteAttempts++;
+                if(interrupted)return new Promise(()=>{});
+                throw Error('fixture pre-commit overall exercise rejection');};
+            }""",interrupted)
+            await page.evaluate("([id,text])=>effortReply(id,text)",[token,phrase])
+            await page.wait_for_function("()=>window.overallWriteAttempts===1")
+            banner=page.get_by_role("region",name="Unsaved exercise feedback",exact=True)
+            if interrupted:
+                # Finish recognizes recognized text even before the save
+                # attempt settles. Reload abandons the attempt, not the answer.
+                await page.locator('[data-act=finishW]').first.click()
+                await expect(page.locator(".toast")).to_contain_text("Finish the current save first.")
+            else:
+                await expect(banner).to_be_visible()
+                await expect(banner).not_to_contain_text(phrase)
+            assert await read()==before and await page.evaluate("()=>RWDB.all('sessions')")==history
+            await page.reload()
+            await expect(banner).to_be_visible()
+            await expect(page.locator("body")).not_to_contain_text(phrase)
+            await page.locator('[data-act=finishW]').first.click()
+            editor=page.locator("#exerciseFeedbackForm")
+            await expect(editor).to_be_visible()
+            original_draft=editor.locator("textarea")
+            await expect(original_draft).to_have_value(phrase)
+            assert await read()==before and await page.evaluate("()=>RWDB.all('sessions')")==history
+            if mode=="exercise-draft-discard":
+                await editor.get_by_role("button",name="Discard unsaved answer",exact=True).click()
+                await expect(banner).not_to_be_visible()
+                await page.reload()
+                await expect(banner).not_to_be_visible()
+                assert await read()==before
+            else:
+                await original_draft.fill("Too hard overall, but technique stayed steady")
+                save=editor.get_by_role("button",name="Save feedback",exact=True)
+                if mode=="exercise-draft-stale":
+                    newer=await page.evaluate("""async()=>{
+                      const w=await RWDB.get('kv','active');w.exercises[0].sets[0].done=false;
+                      await RWDB.put('kv','active',w);return w;
+                    }""")
+                    await save.click()
+                    await expect(page.locator(".toast")).to_contain_text(re.compile("changed|expired",re.I))
+                    assert await read()==newer and not (await read())["exercises"][0].get("feedback")
+                    await page.reload()
+                    await expect(banner).not_to_be_visible()
+                else:
+                    await save.click()
+                    await expect(banner).not_to_be_visible()
+                    expected={**before,"exercises":[
+                        {**target,"feedback":{"note":"Too hard overall, but technique stayed steady","effort":"hard","stoppedEarly":False}},
+                        *before["exercises"][1:]]}
+                    assert await read()==expected
+                    await page.reload()
+                    await expect(banner).not_to_be_visible()
+                    assert await read()==expected
+            assert await page.evaluate("()=>RWDB.all('sessions')")==history
+            continue
         await page.evaluate("([id,text])=>effortReply(id,text)",[token,phrase])
         if not should_save:
             await expect(status).to_contain_text("Say your heart rate as a number" if mode=="cardio-hr" else "Nothing was saved")

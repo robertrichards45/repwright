@@ -656,8 +656,30 @@
       reason:String(proposal?.reason || "").replace(/[\p{Cc}<>]/gu, "").slice(0, 300)};
   }
 
+  function parseSkipWorkingSet(words){
+    if(typeof words!=="string")return null;
+    const source=words.normalize("NFKC").replace(/^\s*(?:(?:hey|ok|okay)\s+)?coach[,:]\s*/i,"");
+    const t=normalize(source).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:please )?/,"");
+    if(!/^skip\b/.test(t)||!/\bsets?\b/.test(t))return null;
+    // Existing explicit bulk reduction without a named exercise keeps its
+    // separate path. This lane never trims a different lift's final row.
+    if(/^skip (?:the |my )?(?:last|final|remaining) (?:[2-9]|two|three) sets(?: today)?$/.test(t))return null;
+    const unsupported={scope:"unsupported"};
+    if(source.length>160||/[?;,\r\n]/.test(source)||/\b(?:yesterday|tomorrow|future|going forward|moving forward|from now on|next (?:workout|session|week)|last (?:workout|session|week)|saved (?:plan|program)|all workouts)\b/.test(t))
+      return unsupported;
+    const body=t.slice(5).replace(/ (?:(?:for |in )?this workout|today)(?: only)?$/,"");
+    if(/^(?:(?:my|the) )?next (?:working )?set(?: only)?$/.test(body))
+      return {scope:"current",mode:"next",ordinal:null,exercise:null};
+    const m=/^(?:(?:my|the) )?(?:set ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten)|(first|second|third|fourth|fifth|sixth|last|final) (?:working )?set) (?:of|for|on) (?:(?:my|the) )?([\p{L}][\p{L}\p{M}\p{N} '’()&–—-]*?)(?: only)?$/u.exec(body);
+    if(!m||m[3].length>90||/\b(?:and then|also|or|at once|rest timer)\b/.test(m[3]))return unsupported;
+    const ordinal=m[1]?num(m[1]):ORD[m[2]];
+    if(!Number.isInteger(ordinal)||! (ordinal===-1||ordinal>=1&&ordinal<=48))return unsupported;
+    return {scope:"current",mode:ordinal===-1?"final":"ordinal",ordinal:ordinal===-1?null:ordinal,exercise:m[3]};
+  }
+
   // During a workout: "change my remaining bench sets to 185", "add a set", "drop the last set".
   function parseRemaining(text) {
+    if(parseSkipWorkingSet(text))return null;
     const t = normalize(text);
     let m = /\b(?:change|make|set|drop|lower|raise|put) (?:my |the )?(?:remaining|rest of (?:my|the)|last|next) (?:(.+?) )?sets? (?:to|at|down to|up to) (\d+(?:\.\d+)?) ?(lb|kg)?(?: (?:for|x) (\d+|[a-z]+)(?: reps?)?)?\b/.exec(t);
     if (m) return {exercise:m[1] || null, weight:Number(m[2]), unit:m[3] || null, reps:m[4] ? num(m[4]) : null};
@@ -1276,7 +1298,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseCurrentNamedSetStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

@@ -1,10 +1,188 @@
 """Typed and deliberately spoken strength logging review and save only an exact current set."""
 import asyncio
+import csv
+import io
 import os
 import re
+from pathlib import Path
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+
+async def built_in_front_plank(browser):
+    """Use real picker and scheduled startup, not an already-timed fixture exercise."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                  service_workers="block",timezone_id="UTC")
+    posted=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.method=="POST":
+            posted.append(r.request.url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+    legacy=await page.evaluate("""async()=>{
+      const now=Date.now(), s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
+        readinessCheckIn:false,guidedWarmupOffer:false,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      const record={id:'legacy-time-plank',name:'Legacy plank workout',start:now-172800000,end:now-172740000,
+        source:'repwright',prs:[],setCount:1,volumeLb:0,
+        exercises:[{uid:'legacy-plank',exId:'front-plank',name:'Front plank',kind:'time',
+          sets:[{id:'legacy-set',t:'n',r:'30',min:'0.5',w:'',u:'lb',done:true,at:now-172770000}]}]};
+      await RWDB.put('sessions',record.id,record);
+      return record;
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    await page.get_by_role("button",name="Add exercise",exact=True).click()
+    await page.locator("#pickSafe").uncheck()
+    await page.locator("#pickQ").fill("Front plank")
+    await page.locator('#pickList [data-pick="front-plank"]').click()
+    sec=page.get_by_role("textbox",name="Actual seconds set 1",exact=True)
+    complete=page.get_by_role("button",name="Complete set 1",exact=True)
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    await expect(sec).to_have_value("")
+    await expect(page.get_by_role("textbox",name="REPS/TIME set 1",exact=True)).to_have_count(0)
+    assert not await sec.get_attribute("placeholder"),"do not suggest old reps as actual seconds"
+    original=await read()
+    await complete.click()
+    await expect(page.locator(".toast")).to_contain_text("Enter the actual hold time, 1 to 7200 whole seconds. Nothing was logged.")
+    assert await read()==original and not await page.evaluate("()=>window.__rw.restEnd()")
+
+    # Changing the visible set type must not bring back the placeholder-as-reps path.
+    await page.get_by_role("button",name="Set 1, tap to change type",exact=True).click()
+    await expect(page.get_by_role("textbox",name="Actual seconds set W",exact=True)).to_have_value("")
+    warm=await read()
+    await page.get_by_role("button",name="Complete set W",exact=True).click()
+    await expect(page.locator(".toast")).to_contain_text("Enter the actual hold time")
+    assert await read()==warm and not await page.evaluate("()=>window.__rw.restEnd()")
+    for label in ("Set W, tap to change type","Set D, tap to change type","Set A (AMRAP), tap to change type"):
+        await page.get_by_role("button",name=label,exact=True).click()
+    await expect(sec).to_have_value("")
+    await sec.fill("41")
+    await sec.press("Tab")
+    await complete.click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
+    manual=await read()
+    row=manual["exercises"][0]["sets"][0]
+    assert (row["sec"],row["done"])==("41",True) and not row.get("r"),row
+    await page.locator('[data-act="finishW"]').first.click()
+    await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+    saved_manual=await page.evaluate("id=>RWDB.get('sessions',id)",manual["id"])
+    assert saved_manual["exercises"][0]["sets"][0]==row
+
+    # Start a genuine saved Monday plan. Its target and the two previous
+    # entries must never substitute for an empty actual duration.
+    await page.evaluate("""async()=>{
+      const starter=RW.makeStarterProgram(), d=starter.blocks[0].days.find(day=>day.items.length);
+      const plan={...starter,id:'timed-plank-plan',name:'Plank plan',weeksTotal:1,revisions:[],
+        blocks:[{...starter.blocks[0],weeks:[1],days:[{...d,dow:1,name:'Scheduled Front plank',
+          items:[{exId:'front-plank',ex:'Front plank',kind:'acc',sets:1,reps:'30 sec',rest:30}]}]}]};
+      const s=await RWDB.get('kv','state');
+      Object.assign(s,{activeProgramId:plan.id,startDate:'2026-12-07'});
+      await RWDB.put('programs',plan.id,plan);
+      await RWDB.put('kv','state',s);
+    }""")
+    await page.goto(BASE+"/#today")
+    await page.reload()
+    await page.get_by_role("button",name="Start workout: Scheduled Front plank",exact=True).click()
+    await expect(page).to_have_url(BASE+"/#train")
+    await expect(page.get_by_text("Target 1 × 30 sec",exact=False)).to_be_visible()
+    await expect(sec).to_have_value("")
+    planned=await read()
+    assert planned["programId"]=="timed-plank-plan" and planned["exercises"][0]["target"]["reps"]=="30 sec"
+    await complete.click()
+    await expect(page.locator(".toast")).to_contain_text("Enter the actual hold time, 1 to 7200 whole seconds. Nothing was logged.")
+    assert await read()==planned and not await page.evaluate("()=>window.__rw.restEnd()")
+
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    before_review=await read()
+    await page.get_by_role("button",name="Type check-in",exact=True).click()
+    checkin=page.get_by_role("dialog",name="Coach check-in")
+    await expect(checkin).to_contain_text("Set 1 done: 45 seconds.")
+    await checkin.get_by_role("textbox",name="Command or question").fill("First set done: 45 seconds")
+    await checkin.get_by_role("button",name="Send",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await expect(status).to_contain_text("Front plank, set 1: 45 seconds")
+    confirm=page.locator('[data-act="guideConfirm"]')
+    await expect(confirm).to_be_visible()
+    assert await read()==before_review
+    await confirm.click()
+    await expect(status).to_have_text("Saved Front plank, set 1: 45 seconds.")
+    exact=(await read())["exercises"][0]["sets"][0]
+    assert (exact["sec"],exact["done"])==("45",True) and not exact.get("r"),exact
+    assert await page.evaluate("id=>RWDB.get('sessions',id)",manual["id"])==saved_manual
+    await page.goto(BASE+"/#coach")
+    await page.locator("#coachIn").fill("What did I log for set 1 of Front plank?")
+    await page.locator("#coachIn").press("Enter")
+    await expect(page.locator("#chat .msg.a").last).to_contain_text("Logged Front plank, set 1: 45 sec")
+    assert (await read())["exercises"][0]["sets"][0]==exact
+    await page.goto(BASE+"/#session/"+legacy["id"])
+    await expect(page.get_by_role("heading",name="Legacy plank workout",exact=True)).to_be_visible()
+    await expect(page.locator("main")).not_to_contain_text(re.compile(r"\b30\s*(?:s|sec|seconds)\b",re.I))
+    await expect(page.locator("main")).to_contain_text("seconds not verified")
+    assert await page.evaluate("id=>RWDB.get('sessions',id)",legacy["id"])==legacy
+    # The actual measured Guided session must be in History before export.
+    await page.goto(BASE+"/#train")
+    await page.locator('[data-act="finishW"]').first.click()
+    await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+    await page.keyboard.press("Escape")
+    await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_have_count(0)
+    await page.goto(BASE+"/#progress")
+
+    async def exported_csv(button):
+        async with page.expect_download() as download_info:
+            await page.get_by_role("button",name=button,exact=True).click()
+        download=await download_info.value
+        return Path(await download.path()).read_text(encoding="utf-8-sig")
+
+    native_csv=await exported_csv("Sets (CSV)")
+    strong_csv=await exported_csv("Strong-format CSV")
+    native={r["workout"]:r for r in csv.DictReader(io.StringIO(native_csv)) if r["exercise_id"]=="front-plank"}
+    strong={r["Workout Name"]:r for r in csv.DictReader(io.StringIO(strong_csv)) if r["Exercise Name"]=="Front plank"}
+    cases={legacy["name"]:"",saved_manual["name"]:"41",planned["name"]:"45"}
+    assert set(native)==set(strong)==set(cases),(native,strong)
+    for name,seconds in cases.items():
+        assert (native[name]["reps"],native[name]["minutes"],native[name]["seconds"])==("","",seconds),native[name]
+        assert (strong[name]["Reps"],strong[name]["Seconds"])==("",seconds),strong[name]
+
+    # Reimport the actual downloaded native file in a new local browser
+    # profile, not by seeding the reader's result or rewriting the export.
+    fresh=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                    service_workers="block",timezone_id="UTC")
+    await fresh.route("**/*",route)
+    imported_page=await fresh.new_page()
+    imported_page.on("pageerror",lambda error:errors.append(str(error)))
+    await imported_page.goto(BASE+"/#history")
+    await imported_page.get_by_role("button",name="Add past workout",exact=True).click()
+    await imported_page.locator("#pastFile").set_input_files({
+        "name":"beyondrep-sets.csv","mimeType":"text/csv","buffer":native_csv.encode()
+    })
+    await expect(imported_page.locator("#pastStatus")).to_contain_text("3 workouts found")
+    assert await imported_page.evaluate("()=>RWDB.all('sessions')")==[]
+    await imported_page.get_by_role("button",name="Save selected workouts",exact=True).click()
+    await imported_page.wait_for_function("async()=> (await RWDB.all('sessions')).length===3")
+    restored=await imported_page.evaluate("()=>RWDB.all('sessions')")
+    for _,workout in restored:
+        exercise,=workout["exercises"]
+        saved_set,=exercise["sets"]
+        assert exercise["exId"]=="front-plank" and exercise["kind"]=="time",exercise
+        assert saved_set.get("sec","")==cases[workout["name"]] and not saved_set.get("r") and not saved_set.get("min"),saved_set
+    assert await page.evaluate("id=>RWDB.get('sessions',id)",legacy["id"])==legacy
+    assert posted==[] and errors==[],(posted,errors)
+    await fresh.close()
+    await ctx.close()
 
 async def paired_cardio_metrics(browser):
     """One explicit review edits both metrics of the same last completed cardio set."""
@@ -659,6 +837,7 @@ async def timed_guided_review(browser):
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        await built_in_front_plank(browser)
         await timed_guided_review(browser)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         paid=[]

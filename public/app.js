@@ -1446,6 +1446,22 @@ const CARDIO_MACHINE_GEAR=new Set(["tm","el","bk","rw","ab","sk","st"]);
 function newMachineDistanceUnit(exercise,unit){
   return CARDIO_MACHINE_GEAR.has(exercise?.e)&&CARDIO_DISTANCE_UNITS.some(([value])=>value===unit)?unit:"";
 }
+const timedHoldSecondsRequired="Enter the actual hold time, 1 to 7200 whole seconds. Nothing was logged.";
+function builtInTimedHold(exercise,set){
+  return exercise?.exId==="front-plank"&&exercise.kind==="time"&&!exercise.assisted&&!exercise.sides&&
+    ["n","w","d","a"].includes(set?.t)&&!set.side;
+}
+function actualHoldSeconds(value){
+  if(typeof value!=="string"&&typeof value!=="number")return null;
+  const text=String(value).trim(),seconds=Number(text);
+  return /^\d{1,4}$/.test(text)&&Number.isSafeInteger(seconds)&&seconds>=1&&seconds<=7200?seconds:null;
+}
+const measuredTimedHold=(exercise,set)=>builtInTimedHold(exercise,set)&&actualHoldSeconds(set.sec)!==null;
+function timedHoldLogLabel(exercise,set,unit="s"){
+  if(measuredTimedHold(exercise,set))return `${actualHoldSeconds(set.sec)} ${unit}`;
+  const legacy=typeof set.r==="number"||typeof set.r==="string"?String(set.r).trim():"";
+  return `Legacy entry${legacy?": "+legacy:""} (seconds not verified)`;
+}
 function makeExercise(item) {
   const x = exOf(item.exId || item.ex); const k = item.kind === "cardio" ? "cardio" : kindOf(x);
   const n = typeof item.sets === "number" ? item.sets : 3;
@@ -1455,6 +1471,7 @@ function makeExercise(item) {
     const unit=newMachineDistanceUnit(x,S.settings.cardioDistanceDefault);
     if(unit)out.distanceUnit=unit;
   }
+  for(const set of out.sets)if(builtInTimedHold(out,set))set.sec="";
   if (k === "strength") { const m = setModesFor(x); if (m.timed) out.timed = true; if (m.assisted) out.assisted = true; if (m.sides) { out.sides = true; applySides(out, true); } }
   return out;
 }
@@ -2119,15 +2136,21 @@ async function changeWorkoutPhase(phase,action,mode){
 }
 function pendingSetFeedbackDrafts() { return guide.pendingSetFeedbackDrafts?.() || []; }
 function setFeedbackDraftNotice(workout) {
-  const pending = pendingSetFeedbackDrafts();
-  if (!pending.length) return "";
-  return `<section class="card stack" aria-labelledby="pendingSetFeedbackHeading">
+  const pending = pendingSetFeedbackDrafts(), overall=guide.pendingExerciseFeedbackDrafts?.()||[];
+  const setNotice=pending.length?`<section class="card stack" aria-labelledby="pendingSetFeedbackHeading">
     <h3 id="pendingSetFeedbackHeading">Unsaved set feedback</h3>
     <p class="small mute">Coach heard these answers but couldn’t save them. Review or discard each one before finishing.</p>
     ${pending.map(({exercise,set,ei,si}) =>
       `<button class="btn sm" data-act="reviewSetFeedbackDraft" data-id="${esc(workout.id)}" data-exercise="${esc(exercise.uid)}"
         data-set="${esc(set.id)}" data-at="${esc(set.at)}" data-ei="${ei}" data-si="${si}">Review ${esc(exercise.name)} · Set ${esc(setLabelSeq(exercise)[si])}</button>`).join("")}
-    </section>`;
+    </section>`:"";
+  const exerciseNotice=overall.length?`<section class="card stack" aria-labelledby="pendingExerciseFeedbackHeading">
+    <h3 id="pendingExerciseFeedbackHeading">Unsaved exercise feedback</h3>
+    <p class="small mute">Coach heard these overall answers but couldn’t save them. Review or discard them before finishing.</p>
+    ${overall.map(({exercise,ei})=>`<button class="btn sm" data-act="reviewExerciseFeedbackDraft" data-id="${esc(workout.id)}"
+      data-start="${esc(workout.start)}" data-exercise="${esc(exercise.uid)}" data-ei="${ei}">Review ${esc(exercise.name)} · Overall</button>`).join("")}
+    </section>`:"";
+  return setNotice+exerciseNotice;
 }
 function refreshSetFeedbackDrafts() {
   const region = $("#setFeedbackDraftRegion");
@@ -2571,7 +2594,8 @@ function exCard(e, ei) {
   const x = exOf(e.exId); const pv = prevSetsFor(e.exId); const labs = setLabelSeq(e); let n = 0;
   if (e.skipped) return `<div class="card exc skipped"><div class="row between"><div><b>${esc(e.name)}</b><div class="small mute">${e.skipped === "pain" ? "Stopped — pain reported" : "Skipped"}</div></div><button class="btn sm" data-act="unskip" data-ei="${ei}">Undo</button></div></div>`;
   const unitCol = (e.assisted ? "ASSIST " : "") + S.settings.units.toUpperCase();
-  const cols = e.kind === "cardio" ? ["MIN",cardioDistanceMode(e) === "cumulative" ? "TOTAL DIST" : "DIST"] : e.timed ? [unitCol,"SEC"] : e.kind === "carry" || e.kind === "time" ? [unitCol,"REPS/TIME"] : [unitCol,"REPS"];
+  const builtInHold=e.sets.some(z=>builtInTimedHold(e,z));
+  const cols = e.kind === "cardio" ? ["MIN",cardioDistanceMode(e) === "cumulative" ? "TOTAL DIST" : "DIST"] : e.timed || builtInHold ? [unitCol,"SEC"] : e.kind === "carry" || e.kind === "time" ? [unitCol,"REPS/TIME"] : [unitCol,"REPS"];
   const rpe = S.settings.showRpe && e.kind === "strength";
   const interval = cardioTiming(e);
   const planned = e.kind === "cardio" ? plannedCardio(e) : null;
@@ -2599,13 +2623,16 @@ function exCard(e, ei) {
     ${e.kind === "strength" && (e.sides || e.timed || e.assisted || e.sets.some(z => z.t === "a")) ? `<div class="row" style="gap:6px">${e.sides ? '<span class="tag">Per side · L/R</span>' : ""}${e.timed ? '<span class="tag">Timed · seconds</span>' : ""}${e.assisted ? '<span class="tag">Assisted · not in volume</span>' : ""}${e.sets.some(z => z.t === "a") ? '<span class="tag">A = as many reps as possible</span>' : ""}</div>` : ""}
     <table class="sets"><thead><tr><th>SET</th><th>PREVIOUS</th><th>${e.loadBasis ? `<button class="chip" style="padding:2px 6px;font-size:calc(11px * var(--ts,1))" data-act="loadBasis" data-ei="${ei}" aria-label="Weight is ${e.loadBasis === "each" ? "per dumbbell" : "total"}. Tap to change.">${cols[0]} ${e.loadBasis === "each" ? "EACH" : "TOTAL"}</button>` : cols[0]}</th><th>${cols[1]}</th>${rpe ? "<th>RPE</th>" : ""}<th><span class="sr">Done</span></th></tr></thead><tbody>
     ${e.sets.map((z, si) => { const lab = labs[si]; const p0 = z.t !== "w" && pv ? pv.sets[(++n) - 1] : null;
-      const pvTxt = p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? (e.assisted ? "−" : "") + fmtW(p0.w, p0.u) + "×" : ""}${e.timed ? (p0.sec ? p0.sec + "s" : "—") : p0.r}`) : "—";
+      const holdsSeconds=builtInTimedHold(e,z);
+      const legacyHold=holdsSeconds&&z.done&&!measuredTimedHold(e,z);
+      const pvTxt = holdsSeconds?(measuredTimedHold(e,p0)?`${p0.sec}s`:"—"):p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? (e.assisted ? "−" : "") + fmtW(p0.w, p0.u) + "×" : ""}${e.timed ? (p0.sec ? p0.sec + "s" : "—") : p0.r}`) : "—";
       const fill = planned && !z.done && si < Number(e.target?.sets);
-      const ph = e.kind === "cardio" ? ["min", e.distanceUnit || "distance"] : [p0 ? fmtW(p0.w, p0.u) : "", e.timed ? (p0?.sec || "30") : p0 ? p0.r : (tgtReps ? tgtReps[0] : "")];
+      const ph = holdsSeconds?["",""]:e.kind === "cardio" ? ["min", e.distanceUnit || "distance"] : [p0 ? fmtW(p0.w, p0.u) : "", e.timed ? (p0?.sec || "30") : p0 ? p0.r : (tgtReps ? tgtReps[0] : "")];
       return `<tr class="${z.done ? "done" : ""} ${z.t === "w" ? "warm" : ""}"><td><button class="typ ${z.t}${z.side ? " side" : ""}" data-act="setType" data-ei="${ei}" data-si="${si}" aria-label="Set ${lab}${z.t === "a" ? " (AMRAP)" : ""}${z.side ? `, ${z.side === "L" ? "left" : "right"} side` : ""}, tap to change type">${lab}</button></td>
-      <td><button class="pv" data-act="copyPrev" data-ei="${ei}" data-si="${si}" ${p0 ? "" : "disabled"} aria-label="Copy previous ${esc(pvTxt)}">${esc(pvTxt)}</button></td>
+      <td><button class="pv" data-act="copyPrev" data-ei="${ei}" data-si="${si}" ${p0&&!holdsSeconds ? "" : "disabled"} aria-label="${holdsSeconds?"Previous recorded hold":"Copy previous"} ${esc(pvTxt)}">${esc(pvTxt)}</button></td>
       <td><input inputmode="decimal" type="text" value="${esc(planned ? (z.min || (fill ? planned.min : "")) : fmtW(z.w, z.u))}" placeholder="${esc(ph[0])}" data-in="${e.kind === "cardio" ? "min" : "w"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[0]} set ${lab}"></td>
-      <td><input inputmode="${e.kind === "strength" ? "numeric" : "text"}" type="text" value="${esc(planned ? (z.dist || "") : e.timed ? (z.sec ?? "") : z.r)}" placeholder="${esc(ph[1])}" data-in="${e.kind === "cardio" ? "dist" : e.timed ? "sec" : "r"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[1]} set ${lab}"></td>
+      <td>${legacyHold?`<span class="small mute">${esc(timedHoldLogLabel(e,z))}</span>`:
+      `<input inputmode="${e.kind === "strength" || holdsSeconds ? "numeric" : "text"}" type="text" value="${esc(planned ? (z.dist || "") : e.timed || holdsSeconds ? (z.sec ?? "") : z.r)}" placeholder="${esc(ph[1])}" data-in="${e.kind === "cardio" ? "dist" : e.timed || holdsSeconds ? "sec" : "r"}" data-ei="${ei}" data-si="${si}" aria-label="${holdsSeconds?"Actual seconds":cols[1]} set ${lab}" ${holdsSeconds&&z.done?"readonly":""}>`}</td>
       ${rpe ? `<td><input inputmode="decimal" type="text" value="${esc(z.rpe)}" placeholder="8" data-in="rpe" data-ei="${ei}" data-si="${si}" aria-label="RPE set ${lab}" class="rpe"></td>` : ""}
       <td><button class="ck" data-act="doneSet" data-ei="${ei}" data-si="${si}" aria-label="${z.done ? "Undo" : "Complete"} set ${lab}" aria-pressed="${z.done}">${ic("check",20)}</button></td></tr>`; }).join("")}
     </tbody></table>
@@ -3724,13 +3751,20 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     Object.assign(z,original);
   };
   if (!z.done) {
+    const timedHold=builtInTimedHold(e,z);
+    const hold=timedHold?actualHoldSeconds(values&&Object.hasOwn(values,"sec")?values.sec:z.sec):null;
+    if(timedHold&&hold===null){
+      if(strict)throw Error("timed_hold_actual_required");
+      return toast(timedHoldSecondsRequired);
+    }
     delete z.rir;
     if (values) Object.assign(z,values);
+    if(timedHold)z.sec=String(hold);
     const row = $(`#ex-${e.uid} tbody tr:nth-child(${si + 1})`);
     if (usePlaceholders && e.kind === "cardio" && si < Number(e.target?.sets)) {
       const planned = plannedCardio(e);
       z.min ||= planned.min;
-    } else if (row && usePlaceholders && e.kind !== "cardio") {
+    } else if (row && usePlaceholders && e.kind !== "cardio" && !timedHold) {
       row.querySelectorAll("input[data-in]").forEach(inp => { if (!inp.value && inp.placeholder) z[inp.dataset.in] = inp.placeholder; });
     }
     if (e.kind === "strength" && z.w !== "" && z.u !== S.settings.units) z.u = S.settings.units;
@@ -3838,6 +3872,9 @@ async function completeManualSet(ei,si,{usePlaceholders=true,values}={}) {
     if(error.message==="guided_stale"){
       queueOtherWindowRefresh();
       toast("The workout changed. This set wasn’t updated.");
+    } else if(error.message==="timed_hold_actual_required"){
+      toast(timedHoldSecondsRequired);
+      $(`input[data-in="sec"][data-ei="${ei}"][data-si="${si}"]`)?.focus();
     } else if(workout.interval)toast("Stop the interval timer or finish the rounds before logging another set.");
     else toast("Couldn’t save this set. Try again.");
     return false;
@@ -4091,11 +4128,11 @@ function numberedTimedSetReview(workout,next,action) {
   if(workout?.interval||workout?.outdoorRun||workout?.phaseTimer||pausedLiftingRestMs(workout)||
      restEnd>Date.now()||workout?.restEnd>Date.now()||phaseGuideController?.dialog?.isConnected)
     return {ok:false,reason:"busy",message:"Finish the current timer or close the phase guide first. Nothing was logged."};
-  if(!workout?.id||!Number.isFinite(workout.start)||!e?.uid||!z?.id||e.kind!=="strength"||e.timed!==true||
+  if(!workout?.id||!Number.isFinite(workout.start)||!e?.uid||!z?.id||(!(e.kind==="strength"&&e.timed===true)&&!builtInTimedHold(e,z))||
      e.skipped||e.assisted||e.sides||e.group||z.side||z.done||z.t!=="n"||
      typeof e.name!=="string"||!e.name.trim()||workout.exercises.filter(row=>row.uid===e.uid).length!==1||
      e.sets.filter(row=>row.id===z.id).length!==1)
-    return {ok:false,reason:"invalid",message:"The next row isn’t a regular timed strength set. Use Train for this entry. Nothing was logged."};
+    return {ok:false,reason:"invalid",message:"The next row isn’t a regular timed set. Use Train for this entry. Nothing was logged."};
   const labels=setLabelSeq(e), label=String(ordinal);
   if(labels[next.si]!==label||labels.filter(value=>value===label).length!==1)
     return {ok:false,reason:"changed",message:"That set number doesn’t match the next unfinished timed set. Nothing was logged."};
@@ -4271,6 +4308,8 @@ async function dispatchGuidedAction(action) {
     if (action.target !== expected) return {ok:false, reason:"changed"};
     if (action.type === "finish_workout") {
       if (pendingSetFeedbackDrafts().length) return {ok:false,message:"There’s unsaved set feedback in Train. Review or discard it before finishing."};
+      if (guide.pendingExerciseFeedbackDrafts?.().length)
+        return {ok:false,message:"There’s unsaved exercise feedback in Train. Review or discard it before finishing."};
       if (window.RWWorkoutPhases?.timer(workout)) return {ok:false,message:"Review or discard the warm-up or cool-down timer before finishing."};
       if (finishingWorkout || !workout.exercises.some(exercise => exercise.sets.some(set => recordedSet(exercise,set)))) {
         return {ok:false, reason:"no_history"};
@@ -4671,7 +4710,7 @@ function overallExerciseFeedback(feedback) {
   const summary=exerciseFeedbackText(feedback);
   return summary ? `<p class="small mute" data-exercise-feedback><b>Overall exercise feedback:</b> ${esc(summary)}</p>` : "";
 }
-function applyExerciseFeedback(exercise, set, input, {effort, stoppedEarly, actualMinutes, enjoyment, at, cardioEarlyNote} = {}) {
+function applyExerciseFeedback(exercise, set, input, {effort, stoppedEarly, actualMinutes, enjoyment, at, cardioEarlyNote, preserveRecordedCardioTime} = {}) {
   const parsed = RWGuided.parseFeedback(input);
   const feedback = {effort:parsed.effort === "pain" ? "pain" : effort || parsed.effort, note:parsed.note, stoppedEarly:stoppedEarly ?? ((set || exercise).feedback?.stoppedEarly || parsed.stoppedEarly) };
   feedback.stoppedEarly ||= cardioEarlyNote === true || parsed.stoppedEarly;
@@ -4679,7 +4718,7 @@ function applyExerciseFeedback(exercise, set, input, {effort, stoppedEarly, actu
   if (!set && Object.hasOwn(ENJOYMENT,enjoyment ?? target.feedback?.enjoyment)) feedback.enjoyment = enjoyment ?? target.feedback.enjoyment;
   if (!feedback.effort && !feedback.note && !feedback.stoppedEarly && !feedback.enjoyment && !(actualMinutes > 0)) return false;
   target.feedback = feedback;
-  if (cardioEarlyNote !== true && !set && exercise.kind === "cardio" && exercise.sets.length === 1 && !cardioInterval(exercise.target)) {
+  if (cardioEarlyNote !== true && preserveRecordedCardioTime !== true && !set && exercise.kind === "cardio" && exercise.sets.length === 1 && !cardioInterval(exercise.target)) {
     const planned = cardioSeconds(exercise.target?.reps) / 60;
     const actual = Number(actualMinutes) || (parsed.earlyMinutes && planned > parsed.earlyMinutes ? planned - parsed.earlyMinutes : parsed.actualMinutes);
     if (actual > 0 && actual <= 300) {
@@ -4740,6 +4779,14 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
       }
       queueOtherWindowRefresh();
       return {ok:true};
+    }
+    if(type==="effort"&&!set){
+      const stored=await RWDB.get("kv","active").catch(()=>null);
+      if(stored?.id!==workout.id||stored.start!==workout.start||
+         !sameJson(stored.exercises?.[index],updated)){
+        queueOtherWindowRefresh();
+        return {ok:false,reason:"unverified"};
+      }
     }
     if (ACTIVE === workout && guidedWorkoutKey(workout) === expected) {
       const {sets,...fields} = updated;
@@ -4991,7 +5038,8 @@ function feedbackEditor(session, exercise, set) {
   const originalSession = historical ? JSON.stringify(session) : null;
   const originalSetTime = set?.at;
   const voiceRetry = session === ACTIVE && set && guide.canRetrySetFeedback?.(exercise,set);
-  const unsaved = session === ACTIVE && !originalFeedback && set ? guide.unsavedSetFeedback?.(exercise,set) : "";
+  const unsaved = historical ? "" : (set?
+    !originalFeedback&&guide.unsavedSetFeedback?.(exercise,set):guide.unsavedExerciseFeedback?.(exercise))||"";
   const setLabel = set && setLabelSeq(exercise)[exercise.sets.indexOf(set)];
   const cardio = !set && exercise.kind === "cardio" && exercise.sets.length === 1 && !cardioInterval(exercise.target);
   const originalCardioSet = cardio ? exercise.sets[0] : null;
@@ -5008,7 +5056,9 @@ function feedbackEditor(session, exercise, set) {
     </form>`);
   const discard=dialog.querySelector("#discardSetFeedbackDraft");
   if(discard)discard.onclick=()=>{
-    guide.discardSetFeedback?.(exercise,set);
+    if(set)guide.discardSetFeedback?.(exercise,set);
+    else if(!guide.discardExerciseFeedback?.(exercise))
+      return toast("That answer is saving or changed. Reopen Train to check it.");
     closeSheet();
     toast("Unsaved answer discarded");
   };
@@ -5021,18 +5071,24 @@ function feedbackEditor(session, exercise, set) {
     if (button.disabled) return;
     button.disabled = true;
     const options = {effort:values.get("effort"),stoppedEarly:values.has("stopped"),
-      actualMinutes:actual === initialMinutes ? 0 : actual,enjoyment:values.get("enjoyment")};
+      actualMinutes:actual === initialMinutes ? 0 : actual,enjoyment:values.get("enjoyment"),
+      preserveRecordedCardioTime:!!unsaved&&cardio&&Object.is(actual,initialMinutes)};
     const result = historical ? await saveHistoricalFeedback(session,exercise,set,values.get("note"),options,originalSession)
       : await saveGuidedPromptAnswer({type:"effort",workout:session,exercise,set,manual:true,
         valid:() => (set || exercise).feedback === originalFeedback &&
+          (!unsaved||!!set||guide.unsavedExerciseFeedback?.(exercise)===unsaved) &&
           (!set || (set.done && set.at === originalSetTime)) &&
           (!cardio || (exercise.sets.length === 1 && exercise.sets[0] === originalCardioSet &&
              !cardioInterval(exercise.target) && Object.is(Number(originalCardioSet.min),initialMinutes)))},values.get("note"),options);
     button.disabled = false;
     if (!result.ok) return toast(result.reason === "invalid" ? "Choose how it felt, enter your time, or leave a note."
       : result.reason === "changed" ? (set ? "The set changed. Your feedback wasn’t saved." : "The workout changed. Your feedback wasn’t saved.")
+      : result.reason==="unverified" ? "I couldn’t verify the feedback save. Check Train before trying again."
       : "Couldn’t save your feedback. Try again.");
-    if (session===ACTIVE && set)guide.discardSetFeedback?.(exercise,set);
+    if(session===ACTIVE){
+      if(set)guide.discardSetFeedback?.(exercise,set);
+      else if(unsaved)guide.pruneSetFeedbackDrafts?.();
+    }
     if (!dialog.isConnected) return;
     closeSheet();
     if (historical && !set) go("session/" + session.id);
@@ -5581,7 +5637,7 @@ function recordedSet(exercise, set) {
 let finishingWorkout = false;
 async function finishWorkout(expected) {
   const A = ACTIVE, end = Date.now();
-  if (!A || guidedWorkoutKey(A)!==expected) return false;
+  if (!A || guidedWorkoutKey(A)!==expected || guide.pendingExerciseFeedbackDrafts?.().length) return false;
   const kept = A.exercises.map(e => ({...e, sets:e.sets.filter(z => recordedSet(e, z))
     .map(z => z.done ? z : {...z, done:true})})).filter(e => e.sets.length || e.skipped || e.feedback);
   const prs = []; let vol = 0, sets = 0;
@@ -5851,7 +5907,7 @@ VIEWS.session = () => {
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
-    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,setLabelSeq(e)[i])).join("")}
+    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${builtInTimedHold(e,z) ? esc(timedHoldLogLabel(e,z)) : e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,setLabelSeq(e)[i])).join("")}
   ${e.sets.some(set=>historyStrengthSetAllowed(s,e,set)) ? `<details><summary>Correct logged weight or reps</summary><div class="row">${e.sets.map((set,si)=>{
     const label=setLabelSeq(e)[si];
     return historyStrengthSetAllowed(s,e,set)?`<button class="btn sm" data-act="historyStrengthCorrection" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="Correct ${esc(e.name)}, set ${esc(label)}">Correct set ${esc(label)}</button>`:"";
@@ -6009,12 +6065,13 @@ function exportSetsCsv() {
       const labels = setLabelSeq(exercise);
       exercise.sets.forEach((set,i) => {
         const distance = exercise.kind === "cardio" ? cardioDistance(exercise,set) : null;
+        const hold=builtInTimedHold(exercise,set);
         rows.push([ymd(date),time,workout.name,exercise.name,exercise.exId,labels[i],
-          SET_TYPE_NAMES[set.t] || "working",set.w ?? "",set.u || "",set.r ?? "",
-          set.rpe ?? "",set.min ?? "",set.dist ?? "",exercise.skipped ? "skipped:" + exercise.skipped : "",set.hr ?? "",
+          SET_TYPE_NAMES[set.t] || "working",set.w ?? "",set.u || "",hold?"":set.r ?? "",
+          set.rpe ?? "",hold?"":set.min ?? "",set.dist ?? "",exercise.skipped ? "skipped:" + exercise.skipped : "",set.hr ?? "",
           distance?.mode || "",exercise.distanceUnit || "",workout.id || "",index + 1,exercise.kind,duration,
           set.interval?.work ?? "",set.interval?.recovery ?? "",set.interval ? set.interval.effort ?? "hard" : "",
-          recordedSet(exercise,set) ? "yes" : "no",set.side || "",set.sec ?? "",exercise.assisted ? "yes" : "",
+          recordedSet(exercise,set) ? "yes" : "no",set.side || "",hold?(actualHoldSeconds(set.sec)??""):set.sec ?? "",exercise.assisted ? "yes" : "",
           distance?.mode==="cumulative"?normalizedOdometerStart(exercise.odometerStart)||"": ""]);
       });
     });
@@ -6068,7 +6125,7 @@ async function exportPrivateTrainingNotes(button) {
   } catch { toast("Couldn’t read saved workout notes. No file was downloaded."); }
   finally { button.disabled=false; }
 }
-function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { let n = 0; e.sets.forEach(z => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(++n), z.w && !e.assisted ? +z.w : 0, e.timed ? 0 : parseInt(z.r) || 0, z.dist || 0, z.sec ? +z.sec : z.min ? +z.min * 60 : 0, [z.side ? `side ${z.side}` : "", z.t === "a" ? "AMRAP" : "", e.assisted && z.w ? `assisted ${z.w} ${z.u || ""}` : ""].filter(Boolean).join("; "), "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
+function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { let n = 0; e.sets.forEach(z => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(++n), z.w && !e.assisted ? +z.w : 0, builtInTimedHold(e,z) ? "" : e.timed ? 0 : parseInt(z.r) || 0, z.dist || 0, builtInTimedHold(e,z) ? (actualHoldSeconds(z.sec) ?? "") : z.sec ? +z.sec : z.min ? +z.min * 60 : 0, [z.side ? `side ${z.side}` : "", z.t === "a" ? "AMRAP" : "", e.assisted && z.w ? `assisted ${z.w} ${z.u || ""}` : ""].filter(Boolean).join("; "), "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
 function planItemText(item) {
   const interval = (item.kind === "cardio" || kindOf(exOf(item.exId || item.ex)) === "cardio") && cardioInterval(item);
   if (interval) {
@@ -6207,7 +6264,7 @@ function sharedSetLines(exercise) {
     const effort = exercise.timed ? (set.sec != null && set.sec !== "" ? `${set.sec} s` : "") : set.r != null && set.r !== "" ? set.r + " reps" : "";
     const movement = exercise.kind === "strength"
       ? [weight, effort].filter(Boolean).join(" × ")
-      : [set.r, weight].filter(Boolean).join(" · ");
+      : [builtInTimedHold(exercise,set)?timedHoldLogLabel(exercise,set):set.r, weight].filter(Boolean).join(" · ");
     const details = exercise.kind === "cardio" ? cardioShareDetails(exercise,set,machine.changes.get(set)) : [movement];
     if (set.rpe) details.push(`RPE ${set.rpe}`);
     if (set.t === "w") details.push("Warm-up");
@@ -7557,23 +7614,25 @@ function pastExercise(raw, preserveMissingUnit = false) {
   const name = String(raw?.name || "").trim().slice(0, 160);
   if (!name) return null;
   const known = byName(name) || byName(RW.ALIASES?.[name.toLowerCase()]);
+  const knownHold=raw.exId==="front-plank"&&raw.kind==="time";
   const sets = (Array.isArray(raw.sets) ? raw.sets : []).slice(0, 150).filter(z => z && z.done !== false).map(z => {
     const reps = String(z.r ?? "").trim();
     const interval = z.interval && pastNumber(z.interval.work, 86400) > 0 && pastNumber(z.interval.recovery, 86400) !== ""
       ? {work:+z.interval.work, recovery:+z.interval.recovery,
         effort:["easy","hard","brisk"].includes(z.interval.effort) ? z.interval.effort : ""} : null;
     const minutes = pastNumber(z.min, 1440);
-    return {id:uid(), t:["w","d"].includes(z.t) ? z.t : "n", w:pastNumber(z.w), u:["kg","lb"].includes(z.u) ? z.u : z.u == null && !preserveMissingUnit ? "lb" : "",
+    const holdSeconds=knownHold?actualHoldSeconds(z.sec):null;
+    return {id:uid(), t:(knownHold?["w","d","a"]:["w","d"]).includes(z.t) ? z.t : "n", w:pastNumber(z.w), u:["kg","lb"].includes(z.u) ? z.u : z.u == null && !preserveMissingUnit ? "lb" : "",
       r:/^\d{1,5}s$/.test(reps) ? reps : pastNumber(reps, 100000), rpe:pastNumber(z.rpe, 10),
       min:minutes === "" && interval ? (interval.work + interval.recovery) / 60 : minutes,
-      dist:String(z.dist ?? "").trim().slice(0, 40), hr:pastNumber(z.hr, 300), ...(interval ? {interval} : {}), done:true};
+      dist:String(z.dist ?? "").trim().slice(0, 40), hr:pastNumber(z.hr, 300), ...(holdSeconds!==null?{sec:String(holdSeconds)}:{}), ...(interval ? {interval} : {}), done:true};
   });
   const kind = ["cardio","strength","time","carry"].includes(raw.kind) ? raw.kind
     : sets.some(z => z.hr || z.interval || z.min || z.dist) && !sets.some(z => z.w !== "") ? "cardio"
     : known ? kindOf(known) : "strength";
   return {uid:uid(), ...(kind === "cardio" ? {distanceMode:["cumulative","round","unknown"].includes(raw.distanceMode) ? raw.distanceMode : "unknown",
     distanceUnit:["mi","km","m","yd"].includes(raw.distanceUnit) ? raw.distanceUnit : "",
-    ...(raw.distanceMode==="cumulative"&&normalizedOdometerStart(raw.odometerStart)?{odometerStart:normalizedOdometerStart(raw.odometerStart)}:{})} : {}), exId:known?.id || "past-" + (slug(name) || uid()), name:known?.n || name, kind, sets};
+    ...(raw.distanceMode==="cumulative"&&normalizedOdometerStart(raw.odometerStart)?{odometerStart:normalizedOdometerStart(raw.odometerStart)}:{})} : {}), exId:knownHold?"front-plank":known?.id || "past-" + (slug(name) || uid()), name:knownHold?(EXI.get("front-plank")?.n||name):known?.n || name, kind, sets};
 }
 function pastDraft(raw, fromScreenshot = false) {
   const start = historicalDate(raw.start ?? raw.date), end = historicalDate(raw.end);
@@ -7597,7 +7656,7 @@ function pastCsv(content) {
     reps:key("reps","repetitions"), min:key("minutes","duration minutes"), sec:key("seconds","duration seconds"),
     hr:key("average heart rate bpm","heart rate","heart rate bpm","bpm"), rpe:key("rpe"),
     dist:key("distance","distance km","distance miles"), distanceMode:key("distance scope"), distanceUnit:key("distance unit"), startReading:key("machine start reading"), duration:key("duration","workout duration","workout duration seconds"),
-    id:key("workout id"), exerciseOrder:key("exercise order"), kind:key("exercise kind"), completed:key("completed"),
+    id:key("workout id"), exerciseOrder:key("exercise order"), kind:key("exercise kind"), exerciseId:key("exercise id"), completed:key("completed"),
     work:key("interval work seconds"), recovery:key("interval recovery seconds"), effort:key("interval effort"),
   };
   const workouts = new Map();
@@ -7620,8 +7679,9 @@ function pastCsv(content) {
     }
     const workout = workouts.get(id), nm = row[exercise].trim();
     const order = get("exerciseOrder");
-    let entry = workout.exercises.find(e => e.name === nm && e.order === order);
-    if (!entry) { entry = {name:nm, order, kind:get("kind"), sets:[]}; workout.exercises.push(entry); }
+    const hold=get("exerciseId")==="front-plank"&&get("kind")==="time";
+    let entry = workout.exercises.find(e => e.name === nm && e.order === order && (e.exId==="front-plank")===hold);
+    if (!entry) { entry = {name:nm, order, kind:get("kind"), ...(hold?{exId:"front-plank"}:{}), sets:[]}; workout.exercises.push(entry); }
     const seconds = pastNumber(get("sec"), 86400), type = get("type");
     if (!ds || get("completed").toLowerCase() === "no") continue;
     if (["cumulative","round","unknown"].includes(get("distanceMode"))) entry.distanceMode = get("distanceMode");
@@ -7634,10 +7694,12 @@ function pastCsv(content) {
     }
     const unit = get("unit") || headers[columns.weight] || "";
     const work = pastNumber(get("work"),86400), recovery = pastNumber(get("recovery"),86400);
-    entry.sets.push({t:/^w(arm|\d|$)/i.test(type) ? "w" : /^d/i.test(type) ? "d" : "n",
+    const holdSeconds=hold?actualHoldSeconds(get("sec")):null;
+    entry.sets.push({t:/^w(arm|\d|$)/i.test(type) ? "w" : /^d/i.test(type) ? "d" : hold&&/^a(?:mrap)?$/i.test(type)?"a":"n",
       w:get("weight"), u:/\bkg\b/i.test(unit) ? "kg" : /\blbs?\b/i.test(unit) || columns.unit < 0 ? "lb" : "",
-      r:get("reps") || (seconds > 0 ? seconds + "s" : ""), rpe:get("rpe"), hr:get("hr"),
-      min:get("min") || (seconds > 0 ? seconds / 60 : ""), dist:get("dist"),
+      r:get("reps") || (!hold&&seconds > 0 ? seconds + "s" : ""), rpe:get("rpe"), hr:get("hr"),
+      min:get("min") || (!hold&&seconds > 0 ? seconds / 60 : ""), dist:get("dist"),
+      ...(holdSeconds!==null?{sec:String(holdSeconds)}:{}),
       ...(work > 0 && recovery !== "" ? {interval:{work,recovery,effort:get("effort").toLowerCase()}} : {})});
   }
   return [...workouts.values()].map(pastDraft);
@@ -8899,6 +8961,11 @@ function liveCoach(previewOnly = false) {
         const text=await coachLocalSchedule(words,{includePlanNote:false});
         return signal.aborted?null:{text,quiet:true};
       }
+      if(recentWorkingSetSkipNoWrite(words)!==null)return {text:skipWorkingSetNoReview,quiet:true};
+      if(coachWorkingSetSkipRequest(words)||pendingCoachChange()?.singleWorkingSetSkip&&coachApprovalDirection(RWCoachActions.normalize(words),localIntent)){
+        const result=await coachVoiceChange(words);
+        return signal.aborted?null:{text:result?.text,quiet:true};
+      }
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,quiet:true};
       // Scoped cardio edits work locally even when there is no paid Coach
@@ -8930,6 +8997,8 @@ function liveCoach(previewOnly = false) {
         return {text:"Use the local cardio timer review in BeyondRep. Nothing was changed here.",saved:false};
       if(timerIntent==="get_rest_timer"||restTimerEditIntent(timerIntent)||pendingCoachChange()?.restTimer)
         return {text:"Use the written rest review in BeyondRep to control the timer. Nothing was changed here.",saved:false};
+      if(coachWorkingSetSkipRequest(words)||pendingCoachChange()?.singleWorkingSetSkip||recentWorkingSetSkipNoWrite(words)!==null)
+        return {text:"Use the exact on-screen set review in BeyondRep. Nothing was skipped here.",saved:false};
       const cardioScope=RWCoachActions.parseCardioSection(words)?.scope;
       if(cardioScope==="program"||cardioScope==="date"||pendingCoachChange()?.recurringCardioTiming||recentFutureCardioNoWrite(words)!==null)
         return {text:"Use the on-device cardio timing review in BeyondRep. Nothing was changed here.",saved:false};
@@ -9670,7 +9739,8 @@ async function readCommittedNamedSetStatus({number,exercise}) {
   if(matches.length!==1)return matches.length?"That exact exercise appears more than once in this workout. Open Train and select the set you mean."
     :"I couldn’t find that exact exercise in the current workout. Use the name shown in Train.";
   const e=matches[0];
-  if(e.kind!=="strength"||!Array.isArray(e.sets)||!e.sets.every(item=>item&&typeof item==="object"))
+  if(!Array.isArray(e.sets)||!e.sets.every(item=>item&&typeof item==="object")||
+     (e.kind!=="strength"&&!e.sets.some(set=>builtInTimedHold(e,set))))
     return "This look-up is for numbered lifting sets. Open Train to check this exercise.";
   const labels=setLabelSeq(e);
   const rows=e.sets.flatMap((set,si)=>set.t==="n"&&labels[si]===String(number)?[{exercise:e,set,si}]:[]);
@@ -9690,7 +9760,7 @@ function formatCommittedSetStatus({exercise,set,si},workout,where,mode,previous)
     const positive = value => ["string","number"].includes(typeof value) && Number.isFinite(Number(value)) && Number(value)>0;
     const metrics = exercise.kind === "cardio"
       ? [positive(set.min) ? `${Number(set.min)} min` : "", positive(set.hr) ? `average heart rate ${Number(set.hr)} BPM` : ""]
-      : [exercise.timed ? (positive(set.sec) ? `${Number(set.sec)} sec` : "") : (positive(set.r) ? `${Number(set.r)} reps` : ""),
+      : [builtInTimedHold(exercise,set) ? timedHoldLogLabel(exercise,set,"sec") : exercise.timed ? (positive(set.sec) ? `${Number(set.sec)} sec` : "") : (positive(set.r) ? `${Number(set.r)} reps` : ""),
         positive(set.w) && ["lb","kg"].includes(set.u) ? `${Number(set.w)} ${set.u}${exercise.assisted ? " assistance"
           : exercise.loadBasis === "each" ? " each" : exercise.loadBasis === "total" ? " total" : ""}` : "",
         positive(set.rpe) ? `RPE ${Number(set.rpe)}` : "",rir];
@@ -10181,7 +10251,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
-    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{})};
+    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change});
 }
 async function confirmCoachChange(id) {
@@ -10218,14 +10288,16 @@ async function confirmCoachChange(id) {
     if (needsReview) coachChangeHandlers.delete(id);
     // Something else saved first. Re-check the same request against the latest records (once) instead of making the
     // athlete repeat it; the new proposal still needs a fresh yes.
-    if (result?.stale && handler.q && route() !== "plan" && !message.change.recurringCardioTiming) {
+    if (result?.stale && handler.q && route() !== "plan" && !message.change.recurringCardioTiming&&!message.change.singleWorkingSetSkip) {
       await coachPost(null, "Nothing was saved because the records changed. I checked again with the latest version:");
       coachReplay = true;
       try { if (!await coachChangeTurn(handler.q, "requests")) await coachPost(null, "That change no longer applies."); }
       finally { coachReplay = false; }
       return result;
     }
-    await coachPost(null, "Nothing was saved. " + (result?.message || "Try again."));
+    const failure="Nothing was saved. "+(result?.message||"Try again.");
+    if(message.change.singleWorkingSetSkip&&needsReview)await workingSetSkipNoWrite(null,failure);
+    else await coachPost(null,failure);
   }
   return result || {ok:false};
 }
@@ -10234,7 +10306,8 @@ async function cancelCoachChange(id) {
   if (!message || message.change.status !== "pending") return;
   message.change.status = "cancelled";
   coachChangeHandlers.delete(id);
-  await coachPost(null, "OK, I didn’t change anything.");
+  if(message.change.singleWorkingSetSkip)await workingSetSkipNoWrite(null,"The set-skip review was canceled. Nothing was skipped.");
+  else await coachPost(null, "OK, I didn’t change anything.");
 }
 async function undoCoachChange(id) {
   const message = CHAT.find(m => m.change?.id === id), undo = message?.change?.undo;
@@ -10378,6 +10451,10 @@ const COACH_UNDO = {
     try {
       if (!await RWDB.compareAndPutActive(u.after, JSON.parse(u.before)) || JSON.stringify(ACTIVE) !== u.after)
         return {ok:false, message:"The workout changed in another window."};
+      if(u.verifyReadback&&(guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))!==u.before||guidedWorkoutKey(ACTIVE)!==u.after)){
+        queueOtherWindowRefresh();
+        return {ok:false,reason:"unverified",message:"I couldn’t verify Undo. Reopen Train to review the workout."};
+      }
       ACTIVE = JSON.parse(u.before);
       render();
       return {ok:true, message:"Your workout is back the way it was."};
@@ -10788,6 +10865,86 @@ async function coachActiveSetPair(q,parsed){
       return {...result,message:`Saved ${review.after} for the last set of ${review.exercise}. The rest timer and feedback stayed unchanged.`};
     },`Change the last logged set of ${review.exercise} to ${review.after}? Nothing changes until you confirm.`);
 }
+const skipWorkingSetUseButton="Use Make this change on that exact set review. Nothing was skipped.";
+const skipWorkingSetNoReview="There’s no skipped-set change waiting for confirmation. Use the button on any other review you mean.";
+function coachWorkingSetSkipRequest(words){
+  return window.RWCoachActions?.parseSkipWorkingSet?.(words)||null;
+}
+function workingSetSkipNoWrite(q,message,at=Date.now()){
+  return coachPost(q,message,{workingSetSkipNoWriteAt:at});
+}
+function recentWorkingSetSkipNoWrite(words){
+  if(!coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words)))return null;
+  const note=CHAT.findLast(row=>row.role==="assistant"),at=note?.workingSetSkipNoWriteAt, now=Date.now();
+  return note?.local===true&&Number.isFinite(at)&&now>=at&&now-at<90000?at:null;
+}
+function workingSetSkipClockClear(workout){
+  return !workout?.interval&&!workout?.outdoorRun&&!workout?.phaseTimer&&!phaseGuideController?.dialog?.isConnected&&
+    !pausedLiftingRestMs(workout)&&!(restEnd>Date.now())&&!(workout?.restEnd>Date.now());
+}
+function coachWorkingSetSkip(q,request){
+  const noChange=message=>workingSetSkipNoWrite(q,message+" Nothing was skipped.");
+  const workout=ACTIVE;
+  if(request.scope!=="current")return noChange("Name the exact lift and set number in this workout, or say ‘skip the next working set only.’");
+  if(!workout)return noChange("Start or reopen the workout in Train before skipping a set.");
+  if(!workingSetSkipClockClear(workout))return noChange("Finish, resume or dismiss the current timer before skipping a set.");
+  const exercises=workout.exercises;
+  if(!Array.isArray(exercises))return noChange("I couldn’t read the current workout.");
+  let exercise,target,ei,si;
+  if(request.mode==="next"){
+    const next=nextOpenSet();
+    exercise=next?.e;ei=next?.ei;si=next?.si;target=exercise?.sets[si];
+  }else if(["ordinal","final"].includes(request.mode)&&request.exercise){
+    const label=RWCoachActions.normalize(request.exercise);
+    const matches=exercises.filter(e=>e&&[e.name,EXI.get(e.exId)?.n].some(name=>name&&RWCoachActions.normalize(name)===label));
+    if(matches.length!==1)return noChange("I couldn’t verify one exact lift with that name in this workout.");
+    exercise=matches[0];ei=exercises.indexOf(exercise);
+    if(!Array.isArray(exercise.sets)||!exercise.sets.every(row=>row&&typeof row==="object"))
+      return noChange("I couldn’t read the sets for that lift.");
+    const labels=setLabelSeq(exercise);
+    const found=exercise.sets.flatMap((row,index)=>row.t==="n"&&
+      (request.mode==="final"||labels[index]===String(request.ordinal))?[index]:[]);
+    si=request.mode==="final"?found.at(-1):found.length===1?found[0]:null;
+    target=exercise.sets[si];
+  }
+  if(!exercise?.uid||exercise.kind!=="strength"||exercise.skipped||exercise.timed||exercise.sides||
+     exercise.group||exercise.assisted||target?.t!=="n"||!target.id||recordedSet(exercise,target)||target.feedback)
+    return noChange("That isn’t one unfinished regular working set. Already logged, warm-up, timed and paired sets stay as they are.");
+  if(exercise.sets.filter(row=>row.t==="n"&&!recordedSet(exercise,row)).length<2)
+    return noChange("That’s the last remaining working set. In Train, you can review the whole exercise instead.");
+  const expected=guidedWorkoutKey(workout),draft=JSON.parse(expected),copy=draft.exercises[ei];
+  const setId=target.id,number=setLabelSeq(exercise)[si],title=`Skip set ${number} of ${exercise.name}`;
+  if(exercises.filter(row=>row?.uid===exercise.uid).length!==1||exercise.sets.filter(row=>row.id===setId).length!==1)
+    return noChange("That set’s identity isn’t unique.");
+  const planned=copy.sets.filter(row=>row.t==="n").length;
+  copy.sets.splice(si,1);
+  if(copy.target&&Number(copy.target.sets)===planned)copy.target.sets=planned-1;
+  const expires=Date.now()+90000,applied=guidedWorkoutKey(draft);
+  return offerCoachChange(q,{title,singleWorkingSetSkip:true,scopeLabel:"This workout only",
+    rows:[{label:exercise.name,before:`Set ${number} planned`,after:"Skip only this set"}],
+    reason:"No set is marked complete. Following sets may be renumbered. Completed sets, other exercises and your saved plan stay unchanged."},async()=>{
+      const stale={ok:false,stale:true,message:"The workout, set or timer changed. Ask again before skipping it."};
+      const current=()=>ACTIVE===workout&&Date.now()<expires&&workingSetSkipClockClear(workout)&&guidedWorkoutKey(workout)===expected&&
+        workout.exercises[ei]===exercise&&exercise.sets[si]===target&&target.id===setId;
+      if(!current()||document.hidden)return stale;
+      if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout)
+        return {ok:false,message:"Another workout update is saving. Use the review button again in a moment."};
+      equipmentTodayWrite=true;
+      try{
+        if(!await RWDB.compareAndPutActive(expected,draft))return stale;
+        const saved=await RWDB.get("kv","active").catch(()=>null);
+        if(!current()||guidedWorkoutKey(saved)!==applied){
+          queueOtherWindowRefresh();
+          return {ok:false,reason:"unverified",message:"I couldn’t verify the exact skipped set. Check Train before trying again; Undo wasn’t offered."};
+        }
+        ACTIVE=draft;
+        return {ok:true,message:`Skipped set ${number} of ${exercise.name}. No set was logged.`,
+          undo:{type:"active",before:expected,after:applied,verifyReadback:true},
+          after:()=>{if(route()==="train")render();}};
+      }catch{return {ok:false,message:"I couldn’t save that skip. Check Train before trying again."};}
+      finally{equipmentTodayWrite=false;}
+    },`Skip only set ${number} of ${exercise.name} in this workout? Open its review and choose Make this change. Nothing has been skipped yet.`);
+}
 const movementUnrelatedReply="That was just a readback. To make a workout change, use the button on its review.";
 let movementReadPending=0;
 function recentMovementNoWriteReply(words,parsed=RWGuided.parse(words)){
@@ -10850,6 +11007,8 @@ async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
+  const skipRequest=coachWorkingSetSkipRequest(q);
+  if(skipRequest){await coachWorkingSetSkip(q,skipRequest);return true;}
   if(timedSetCheckInKind(parsed.type)){await coachPost(q,timedSetCheckInHint,{movementNoWriteAt:Date.now()});return true;}
   const rir=actualRirIntent(q);
   if(rir){await coachLocalSetRir(q,rir);return true;}
@@ -10874,6 +11033,8 @@ async function coachChangeTurn(q, stage = "all") {
   // 1. Answers to a pending suggestion, by voice or text.
   const pending = stage === "requests" ? null : pendingCoachChange();
   if(stage!=="requests"){
+    const skipNoWriteAt=recentWorkingSetSkipNoWrite(q);
+    if(skipNoWriteAt!==null){await workingSetSkipNoWrite(q,skipWorkingSetNoReview,skipNoWriteAt);return true;}
     const cardioNoWriteAt=recentFutureCardioNoWrite(q);
     if(cardioNoWriteAt!==null){await futureCardioNoWrite(q,futureCardioNoWriteCopy,cardioNoWriteAt);return true;}
     const phaseNoWriteAt=recentPairedPhaseNoWrite(text,parsed);
@@ -10887,6 +11048,10 @@ async function coachChangeTurn(q, stage = "all") {
     }
   }
   const approval=coachApprovalDirection(text,parsed);
+  if(pending?.singleWorkingSetSkip&&approval==="confirm"){
+    await coachPost(q,skipWorkingSetUseButton);
+    return true;
+  }
   if (pending && approval==="confirm") {
     await chatAppend({role:"user", content:q, local:true});
     await confirmCoachChange(pending.id);
@@ -12732,7 +12897,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "setType": { const z = A.exercises[ei].sets[si]; z.t = z.t === "n" ? "w" : z.t === "w" ? "d" : z.t === "d" ? "a" : "n"; await saveActive(); render(); break; }
-    case "copyPrev": { const e2 = A.exercises[ei]; const pv = prevSetsFor(e2.exId); const labs = setLabelSeq(e2); const idx = e2.sets.slice(0, si + 1).filter(z => z.t !== "w").length - 1; const p0 = pv && pv.sets[idx]; if (p0) { const z = e2.sets[si]; z.w = p0.w; z.u = p0.u; z.r = p0.r; z.min = p0.min || ""; if (e2.kind !== "cardio") z.dist = p0.dist || ""; await saveActive(); render(); } break; }
+    case "copyPrev": { const e2 = A.exercises[ei]; if(builtInTimedHold(e2,e2.sets[si]))break; const pv = prevSetsFor(e2.exId); const labs = setLabelSeq(e2); const idx = e2.sets.slice(0, si + 1).filter(z => z.t !== "w").length - 1; const p0 = pv && pv.sets[idx]; if (p0) { const z = e2.sets[si]; z.w = p0.w; z.u = p0.u; z.r = p0.r; z.min = p0.min || ""; if (e2.kind !== "cardio") z.dist = p0.dist || ""; await saveActive(); render(); } break; }
     case "reviewIncrease": {
       const program = prog();
       const change = program && weeklyProposals(program).find(x => x.id === b.dataset.ex);
@@ -12827,6 +12992,15 @@ document.addEventListener("click", async e => {
       feedbackEditor(A,exercise,set);
       break;
     }
+    case "reviewExerciseFeedbackDraft": {
+      const exercise=A?.exercises[ei];
+      if(!exercise||A.id!==b.dataset.id||String(A.start)!==b.dataset.start||
+         exercise.uid!==b.dataset.exercise||!guide.unsavedExerciseFeedback?.(exercise)){
+        toast("That answer is no longer available.");refreshSetFeedbackDrafts();break;
+      }
+      feedbackEditor(A,exercise,null);
+      break;
+    }
     case "restFeedback": {
       const last = A && lastStrengthSet(A);
       if (last) feedbackEditor(A, last.exercise, last.set);
@@ -12883,9 +13057,9 @@ document.addEventListener("click", async e => {
       finishingWorkout = true;
       try {
         await waitForLocalActiveWrites();
-        const pending = ACTIVE === A && pendingSetFeedbackDrafts()[0];
+        const pending = ACTIVE === A && (pendingSetFeedbackDrafts()[0] || guide.pendingExerciseFeedbackDrafts?.()[0]);
         if (pending) {
-          feedbackEditor(A,pending.exercise,pending.set);
+          feedbackEditor(A,pending.exercise,pending.set||null);
           break;
         }
         if (ACTIVE!==A || !await finishWorkout(guidedWorkoutKey(A))) {
@@ -13328,8 +13502,9 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
+  builtInTimedHold,
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
     const comparable = e.sets.slice(0,si).findLast(z => z.done && z.t === "n")

@@ -1026,6 +1026,87 @@ async def main():
               len(week_items(after,2))==len(week_items(before,2))+2,
               "the Tuesday before Friday's start stays untouched; the next week's Tuesday receives the edit")
         check(len(ai)==scope_calls,"start-date scheduling is local with no AI calls")
+        print("Skip one exact, named set without changing a different lift")
+        skip_named="Skip set 2 of Barbell bench press today"
+        skip_calls=len(ai)
+        read_skip=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+        confirm_skip=page.locator("[data-act=coachChangeConfirm]")
+        async def seed_skip(mode="ordinary"):
+            await page.evaluate("""async mode=>{
+              const now=Date.now(), at=now-12000;
+              const z=(id,done=false)=>({id,t:'n',done,w:done?'135':'140',r:'8',u:'lb',...(done?{at,feedback:{note:'Keep completed set',effort:'right'}}:{})});
+              const curl={uid:'current',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:2,reps:'8',rest:120},
+                sets:[z('curl-done',true),z('curl-next')]};
+              const bench={uid:'named',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:3,reps:'8',rest:120},
+                sets:[z('bench-done',true),z('bench-second'),...(mode==='sole'?[]:[z('bench-third')])]};
+              const duplicate={...bench,uid:'repeated',sets:[z('dupe-one'),z('dupe-two'),z('dupe-three')]};
+              await RWDB.put('kv','active',{id:'exact-skip-'+mode,name:'Exact named skip fixture',start:now-90000,swaps:[],programId:'cp',
+                ...(mode==='rest'?{restEnd:now+180000,restFor:curl.name,restSource:{exercise:curl.uid,set:'curl-done',at}}:{}),
+                exercises:[curl,bench,...(mode==='duplicate'?[duplicate]:[])]});
+            }""",mode)
+            await page.reload()
+            await page.locator("#coachIn").wait_for()
+            return await read_skip()
+        for mode,request in [("sole",skip_named),("duplicate",skip_named),("rest",skip_named),
+            ("ordinary","Skip set 2 of Barbell bench press in future workouts"),("ordinary","Skip set 2 of Incline barbell bench press")]:
+            before_skip=await seed_skip(mode)
+            reply_text=await say(request)
+            check(await confirm_skip.count()==0 and await read_skip()==before_skip and len(ai)==skip_calls,
+                  f"{mode}: unsupported or ambiguous skip never trims the default lift or calls a provider: {reply_text}")
+
+        before_skip=await seed_skip()
+        skip_preview=await say(skip_named)
+        check("Barbell bench press" in skip_preview and "set 2" in skip_preview.lower() and await confirm_skip.count()==1,skip_preview)
+        check(await read_skip()==before_skip and len(ai)==skip_calls,"skip preview writes no workout data")
+        await page.evaluate("""async()=>{
+          const latest=await RWDB.get('kv','active');
+          const target=latest.exercises[1].sets[1]; target.done=true;target.at=Date.now();target.w='145';
+          await RWDB.put('kv','active',latest);
+        }""")
+        winning=await read_skip()
+        prior_undo=await page.locator("[data-act=coachChangeUndo]").count()
+        await tap("coachChangeConfirm")
+        check(await read_skip()==winning and await page.locator("[data-act=coachChangeUndo]").count()==prior_undo,
+              "a set completed after review cannot be removed or given Undo")
+
+        for request,removed in [(skip_named,1),("Skip the final set of Barbell bench press",2)]:
+            before_skip=await seed_skip()
+            skip_preview=await say(request)
+            check("Barbell bench press" in skip_preview and f"set {removed+1}" in skip_preview.lower() and await confirm_skip.count()==1,skip_preview)
+            await say("yes")
+            check(await read_skip()==before_skip and await confirm_skip.count()==1,"a bare yes never applies exact removal")
+            await tap("coachChangeConfirm")
+            after_skip=await read_skip()
+            original_bench=before_skip[0]["exercises"][1]
+            expected_bench={**original_bench,"sets":[row for i,row in enumerate(original_bench["sets"]) if i!=removed],
+                "target":{**original_bench["target"],"sets":2}}
+            expected_workout={**before_skip[0],"exercises":[before_skip[0]["exercises"][0],expected_bench]}
+            check(after_skip==[expected_workout,*before_skip[1:]],
+                  "only the exact named open row is removed; completed rows, other lift, timers, History and plan are intact")
+            await tap("coachChangeUndo")
+            check(await read_skip()==before_skip and len(ai)==skip_calls,"Undo restores the exact row and order without a provider call")
+
+        await seed_skip()
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        before_guided=await read_skip()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill(skip_named)
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Open Coach for the on-screen review")
+        check(await read_skip()==before_guided and len(ai)==skip_calls,"Guided opens a local written review without skipping or asking AI")
+        await page.goto(BASE+"/#coach")
+        await expect(confirm_skip).to_have_count(1)
+        check("Barbell bench press" in await page.locator("#chat .msg.a").last.inner_text(),"the correct named lift keeps its own pending card")
+        await tap("coachChangeConfirm")
+        after_guided=await read_skip()
+        check([z["id"] for z in after_guided[0]["exercises"][1]["sets"]]==["bench-done","bench-third"] and
+              after_guided[0]["exercises"][0]==before_guided[0]["exercises"][0] and len(ai)==skip_calls,
+              "the Coach review skips the named row, not the next exercise")
+        await tap("coachChangeUndo")
+        check(await read_skip()==before_guided,"the exact guided-request skip can be undone")
         check(not errors, f"no page errors {errors}")
         await stale_gym_switch(browser)
         await browser.close()

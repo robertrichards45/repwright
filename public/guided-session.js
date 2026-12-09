@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -59,7 +59,65 @@ window.RWGuidedSession = (() => {
       return (active?.exercises || []).flatMap((exercise,ei) => exercise.skipped ? [] :
         exercise.sets.flatMap((set,si) => unsavedSetFeedback(exercise,set) ? [{exercise,set,ei,si}] : []));
     }
+    const exerciseDraftStorage="beyondrep.exercise-feedback-retry.v1";
+    const exerciseFeedbackDrafts=new Map(), pendingExerciseWrites=new Map();
+    try {
+      const entries=JSON.parse(window.sessionStorage.getItem(exerciseDraftStorage)||"[]");
+      if(Array.isArray(entries))for(const entry of entries){
+        if(!Array.isArray(entry))continue;
+        const [key,note]=entry;
+        if(typeof key==="string"&&typeof note==="string"&&note.trim())exerciseFeedbackDrafts.set(key,note.slice(0,400));
+      }
+    } catch {}
+    function syncExerciseFeedbackDrafts(){
+      try{
+        const entries=new Map(exerciseFeedbackDrafts);
+        for(const [key,{note}] of pendingExerciseWrites)entries.set(key,note);
+        if(entries.size)window.sessionStorage.setItem(exerciseDraftStorage,JSON.stringify([...entries]));
+        else window.sessionStorage.removeItem(exerciseDraftStorage);
+      }catch{}
+    }
+    function exerciseFeedbackDraftKey(exercise){
+      const workout=state().ACTIVE, rows=exercise?.sets, feedback=exercise?.feedback;
+      // The cardio timer's mechanical early-stop flag isn't a written or
+      // rated answer. Keep it intact while recovering the athlete's note.
+      const marker=exercise?.kind==="cardio"&&feedback&&Object.keys(feedback).length===1&&typeof feedback.stoppedEarly==="boolean";
+      if(!manualGuidanceKey(workout)||typeof exercise?.uid!=="string"||!exercise.uid||
+         typeof exercise.exId!=="string"||!exercise.exId||exercise.skipped||feedback!=null&&!marker||
+         !workout.exercises.includes(exercise)||workout.exercises.filter(row=>row?.uid===exercise.uid).length!==1||
+         !Array.isArray(rows)||!rows.some(row=>row?.done===true)||
+         rows.some(row=>typeof row?.id!=="string"||!row.id||row.done===true&&!Number.isFinite(row.at))||
+         new Set(rows.map(row=>row.id)).size!==rows.length)return null;
+      return JSON.stringify([workout.id,workout.start,exercise.uid,exercise.exId,marker?feedback.stoppedEarly:null,
+        rows.map(row=>[row.id,row.done===true,row.at??null,row.t??null,row.w??null,row.r??null,
+          row.u??null,row.sec??null,row.min??null,row.hr??null])]);
+    }
+    function unsavedExerciseFeedback(exercise){
+      const key=exerciseFeedbackDraftKey(exercise);
+      return key?(pendingExerciseWrites.get(key)?.note||exerciseFeedbackDrafts.get(key)||""):"";
+    }
+    function pendingExerciseFeedbackDrafts(){
+      return (state().ACTIVE?.exercises||[]).flatMap((exercise,ei)=>unsavedExerciseFeedback(exercise)?[{exercise,ei}]:[]);
+    }
+    function discardExerciseFeedback(exercise){
+      const key=exerciseFeedbackDraftKey(exercise);
+      if(!key||pendingExerciseWrites.has(key)||!exerciseFeedbackDrafts.delete(key))return false;
+      if(prompted?.exercise===exercise&&!prompted.set)delete prompted.retryText;
+      syncExerciseFeedbackDrafts();
+      refreshSetFeedbackDrafts?.();
+      return true;
+    }
+    function pruneExerciseFeedbackDrafts(){
+      if(!exerciseFeedbackDrafts.size&&!pendingExerciseWrites.size)return;
+      const keys=new Set((state().ACTIVE?.exercises||[]).map(exerciseFeedbackDraftKey));
+      let changed=false;
+      for(const entries of [exerciseFeedbackDrafts,pendingExerciseWrites]){
+        for(const key of entries.keys())if(!keys.has(key))changed=entries.delete(key)||changed;
+      }
+      if(changed)syncExerciseFeedbackDrafts();
+    }
     function pruneSetFeedbackDrafts() {
+      pruneExerciseFeedbackDrafts();
       if (!setFeedbackDrafts.size && !pendingFeedbackWrites.size) return;
       const valid=new Set((state().ACTIVE?.exercises||[]).flatMap(exercise=>exercise.skipped ? [] :
         exercise.sets.filter(set=>set.done&&!set.feedback).map(set=>setFeedbackDraftKey(exercise,set))));
@@ -672,6 +730,8 @@ window.RWGuidedSession = (() => {
       if(explicitScope&&(target.finalSetFollowUp||target.finalSetOverall)&&explicitScope!==effortScope(target))
         return status(target.set?"This check-in is for the last set. Give set feedback or say skip.":"This check-in is for the overall exercise. Give exercise feedback or say skip.");
       if (skipFeedbackReply(text)) {
+        if(!target.set&&unsavedExerciseFeedback(target.exercise))
+          return status("Open the exercise feedback editor in Train to review or explicitly discard your unsaved answer.");
         discardSetFeedback(target.exercise,target.set);
         status("Feedback skipped.");
         const advance=spokenSkip&&target.finalSetFollowUp;
@@ -757,6 +817,17 @@ window.RWGuidedSession = (() => {
     }
     async function persistPromptAnswer(target,value,options) {
       const set = target.type === "effort" ? target.set : null, loggedAt=set?.at;
+      const exercise=target.type==="effort"&&!set?target.exercise:null;
+      const overallKey=exercise&&validPromptTarget(target)?exerciseFeedbackDraftKey(exercise):null;
+      if(overallKey&&(exerciseFeedbackDrafts.has(overallKey)||pendingExerciseWrites.has(overallKey))){
+        status("Review or discard your unsaved exercise answer in the Train feedback editor.");
+        return false;
+      }
+      const overallDraft=overallKey?{note:value.slice(0,400)}:null;
+      if(overallDraft){
+        pendingExerciseWrites.set(overallKey,overallDraft);
+        syncExerciseFeedbackDrafts();
+      }
       const key = set && validPromptTarget(target) ? setFeedbackDraftKey(target.exercise,set) : null;
       const staged = key ? {note:value.slice(0,400)} : null;
       if (staged) {
@@ -766,6 +837,13 @@ window.RWGuidedSession = (() => {
       let result;
       try { result = await savePromptAnswer(target,value,options); }
       catch { result = {ok:false,reason:"storage"}; }
+      if(overallDraft&&pendingExerciseWrites.get(overallKey)===overallDraft){
+        pendingExerciseWrites.delete(overallKey);
+        if(!result.ok&&["storage","busy","unverified"].includes(result.reason)&&validPromptTarget(target)&&
+           exerciseFeedbackDraftKey(exercise)===overallKey)exerciseFeedbackDrafts.set(overallKey,overallDraft.note);
+        syncExerciseFeedbackDrafts();
+        refreshSetFeedbackDrafts?.();
+      }
       if (staged && pendingFeedbackWrites.get(key)===staged) pendingFeedbackWrites.delete(key);
       if (result.ok) {
         if (key) setFeedbackDrafts.delete(key);
@@ -784,6 +862,12 @@ window.RWGuidedSession = (() => {
       }
       if (staged) syncSetFeedbackDrafts();
       if (prompted !== target) return false;
+      if(overallKey&&exerciseFeedbackDrafts.has(overallKey)){
+        status(result.reason==="unverified"?
+          "I couldn’t confirm your exercise feedback was saved. Open the exercise feedback editor in Train to check it.":
+          "Couldn’t save your exercise feedback. Open the exercise feedback editor in Train to review or discard it.");
+        return false;
+      }
       if (result.reason === "changed") {
         clearPrompt();
         status("The workout changed. Your answer wasn’t saved. Reload before trying again.");
@@ -1143,10 +1227,11 @@ window.RWGuidedSession = (() => {
         target.exercise.name, target.set ? "Set " + setNumber(target.exercise,target.exercise.sets.indexOf(target.set)) : "Overall exercise"
       ].join(" · ") : "";
       const next = !target ? currentSet() : null, lift = next?.e, set = lift?.sets[next.si];
-      const regular = lift?.kind === "strength" && !lift.assisted && !lift.sides && !lift.group && set?.t === "n"&&!set.side;
+      const measuredHold=lift?.kind==="strength"&&lift?.timed===true||builtInTimedHold?.(lift,set)===true;
+      const regular = (lift?.kind==="strength"||measuredHold) && !lift.assisted && !lift.sides && !lift.group && set?.t==="n"&&!set.side;
       const number = regular ? String(setNumber(lift,next.si)) : "";
       const liftExample = /^[1-9]\d?$/.test(number)
-        ? lift.timed===true
+        ? measuredHold
           ? `For this timed set, enter your actual time. Example: “Set ${number} done: 45 seconds.” Review the entry and choose Confirm to log it. `
           : `For a finished lift, enter the reps and weight you actually used. Example: “Set ${number} done: eight reps at ${state().S.settings.units==="kg"?"60 kilograms":"135 pounds"}${lift.loadBasis==="each"?" each":""}.” Review the entry and choose Confirm to log it. `
         : "";
@@ -1198,7 +1283,9 @@ window.RWGuidedSession = (() => {
           }
         }
         const metricKind=RWGuided.parse(text).type;
-        if(privateSetStatusRequested?.(text)||actualRirIntent?.(text)){closeSheet();void submit(text,target||undefined,true);return;}
+        if(privateSetStatusRequested?.(text)||actualRirIntent?.(text)||workingSetSkipIntent?.(text)){
+          closeSheet();void submit(text,target||undefined,true);return;
+        }
         if(timedSetIntent(metricKind)||timedSetWrite(session.pending?.command?.type)&&["confirm","cancel"].includes(metricKind)){
           closeSheet();void submit(text);return;
         }
@@ -1440,7 +1527,7 @@ window.RWGuidedSession = (() => {
       }
       if (prompt && text) {
         const kind=RWGuided.parse(text).type;
-        const deliberateLocalCheckIn=explicitFeedback&&(timedSetIntent(kind)||RWGuided.machineDistanceQuestion(text)||privateSetStatusRequested?.(text)||!!actualRirIntent?.(text)||repeatSameLoadIntent?.(kind)||
+        const deliberateLocalCheckIn=explicitFeedback&&(workingSetSkipIntent?.(text)||timedSetIntent(kind)||RWGuided.machineDistanceQuestion(text)||privateSetStatusRequested?.(text)||!!actualRirIntent?.(text)||repeatSameLoadIntent?.(kind)||
           session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(kind)||cardioMetricPairIntent?.(kind)||
           privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(kind));
         if (prompt.type === "effort" || deliberateLocalCheckIn || localRestCommand(kind)||["pause_coach","resume_coach","mute_coach_mic"].includes(kind)) void submit(text, prompt, explicitFeedback);
@@ -1671,6 +1758,23 @@ window.RWGuidedSession = (() => {
       }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      if(workingSetSkipIntent?.(text)){
+        if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired. Nothing was skipped.");
+        const scope=session,visit=routeEpoch,workout=state().ACTIVE,hadPending=!!scope.pending;
+        if(scope.localTurn)scope.localTurn.quiet=true;
+        scope.pending=null;
+        if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+        if(hadPending)render();
+        scope.movementReadAt=Date.now();
+        if(currentPrompt()||expectedPrompt)
+          return status("Finish or skip the current check-in first. Nothing was skipped.");
+        let result;
+        try{result=await changeTurn?.(text);}
+        catch{}
+        if(scope===session&&available()&&workout===state().ACTIVE&&routeEpoch===visit&&!document.hidden&&!scope.localTurn?.signal.aborted)
+          return status((result?.text||"I couldn’t review that set. Nothing was skipped.")+(result?.pending?" Open Coach for the on-screen review.":""));
+        return;
+      }
       if(timedSetIntent(command.type)){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired. Nothing was logged.");
         const scope=session, path=window.location?.hash, hadPending=!!scope.pending, visit=routeEpoch;
@@ -2070,6 +2174,7 @@ window.RWGuidedSession = (() => {
       }
       if (command.type === "finish_workout") {
         if (pendingSetFeedbackDrafts().length) return reply("There’s unsaved set feedback in Train. Review or discard it before finishing.",true);
+        if (pendingExerciseFeedbackDrafts().length) return say("There’s unsaved exercise feedback in Train. Review or discard it before finishing.",true,false,true);
         if (ACTIVE.interval || ACTIVE.outdoorRun) return reply("Finish or stop the running tracker before ending the workout.",true);
         return propose({kind:"action",command:{...command,target:workoutTarget(ACTIVE)}},
           "Finish the workout and save your logged sets? Confirm or cancel.");
@@ -2208,7 +2313,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();
