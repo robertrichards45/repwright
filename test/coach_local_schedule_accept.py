@@ -354,6 +354,7 @@ async def resume_saved_workout_readback(browser):
     await reopen_train()
     await expect(end_guided).not_to_be_visible()
     await expect(resume_guided).to_be_visible()
+    await expect(start_guided).to_be_visible()  # reopening setup is still possible
     assert await expect_silent() and await read()==exercise and await prefs()==baseline_prefs
     await page.evaluate("""()=>{
       const get=RWDB.get;

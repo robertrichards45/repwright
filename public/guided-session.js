@@ -1058,7 +1058,7 @@ window.RWGuidedSession = (() => {
     }
     function controls() {
       if (!enabled()) return offersManualResume(state().ACTIVE)
-        ? '<button class="btn sm pri" data-act="guideResume">Resume Guided Coach</button>'
+        ? '<div class="row wrap"><button class="btn sm pri" data-act="guideResume">Resume Guided Coach</button><button class="btn sm" data-act="guideStart">Guided Coach</button></div>'
         : '<button class="btn sm pri" data-act="guideStart">Guided Coach</button>';
       return `<div class="card stack"><b>Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>
         <div class="row">${canListen() && !micMuted() ? '<button class="btn sm pri" data-act="guideListen">Voice check-in</button>' : ''}
