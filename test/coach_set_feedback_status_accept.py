@@ -6,6 +6,84 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
+async def unfinished_manual_row_revokes_its_live_feedback(browser):
+    """A failed unmark preserves the listening target; a committed unmark revokes only it."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                  service_workers="block",timezone_id="UTC")
+    forbidden=[]
+    async def local_only(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            forbidden.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.unmarkMic=[];window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:m=>unmarkMic.push(JSON.parse(m))};""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s.settings,{units:'lb',aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,
+        guideSpoken:false,guideEffort:true,guidedWarmupOffer:false,guideConfirmationMic:false,restDefault:90});
+      await RWDB.put('kv','state',s);
+      const set=id=>({id,t:'n',r:'8',w:'135',u:'lb',done:false});
+      await RWDB.put('kv','active',{id:'scoped-unmark-fixture',name:'Manual unmark fixture',start:Date.now()-120000,swaps:[],
+        exercises:[{uid:'unmark-bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:'8',rest:90},sets:[set('unmark-first'),set('unmark-next')]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await page.get_by_role("button",name="Complete set 1",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await expect(status).to_contain_text("How did that set feel?")
+    await page.get_by_role("button",name="Voice check-in",exact=True).click()
+    await expect(status).to_contain_text("Listening for your feedback")
+    listened=await page.evaluate("()=>unmarkMic.findLast(m=>m.type==='guidedListen').id")
+    stop_count=lambda:page.evaluate("()=>unmarkMic.filter(m=>m.type==='guidedStop').length")
+    before_stops=await stop_count()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    before=await read()
+    await page.evaluate("""()=>{
+      window.rejectUnmarkWriter=RWDB.compareAndPutActive;
+      RWDB.compareAndPutActive=async (expected,next)=>{
+        if(next?.exercises?.[0]?.sets?.[0]?.done===false)return false;
+        return rejectUnmarkWriter(expected,next);
+      };
+    }""")
+    undo=page.get_by_role("button",name="Undo set 1",exact=True)
+    await undo.click()
+    await expect(page.locator(".toast")).to_contain_text("The workout changed. This set wasn’t updated.")
+    await expect(undo).to_be_visible()
+    assert await read()==before and await stop_count()==before_stops
+    await expect(status).to_contain_text("Listening for your feedback")
+    await page.evaluate("()=>RWDB.compareAndPutActive=rejectUnmarkWriter")
+    await undo.click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done===false")
+    await page.wait_for_function("count=>unmarkMic.filter(m=>m.type==='guidedStop').length===count+1",arg=before_stops)
+    await expect(status).not_to_contain_text("Listening for your feedback")
+    after=await read()
+    assert not after[0]["restEnd"] and not after[0]["exercises"][0]["sets"][0].get("feedback")
+    assert after[0]["exercises"][0]["sets"][1]==before[0]["exercises"][0]["sets"][1] and after[1]==before[1]
+    await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',
+      {detail:{id,text:'This set felt too hard; stale mock answer'}}))""",listened)
+    await expect(page.get_by_role("button",name="Complete set 1",exact=True)).to_be_visible()
+    await expect(status).not_to_contain_text("Saved feedback")
+    assert await read()==after and await stop_count()==before_stops+1
+    assert not forbidden and not errors,(forbidden,errors)
+    await ctx.close()
+    print("PASS manual unmark closes only committed stale feedback listening; a failed CAS leaves it open.")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -150,6 +228,7 @@ async def main():
         await expect(note.locator("#coachSetNoteBody")).not_to_contain_text("Private old active note")
         await expect(note.locator("#coachSetNoteBody")).not_to_contain_text("Saved elsewhere")
         assert not requests and not errors, (requests,errors)
+        await unfinished_manual_row_revokes_its_live_feedback(browser)
         await browser.close()
     print("PASS typed Coach and mocked device voice check exact latest feedback, preserve notes, and work offline.")
 
