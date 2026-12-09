@@ -865,6 +865,36 @@
     if(!m||!m[1]&&!m[4]||/\b(?:going forward|moving forward|from now on|every week)\b/.test(m[3]))return null;
     return {phase:m[2].startsWith("warm")?"warmup":"cooldown",routine:phaseRoutineRows(m[3])};
   }
+  function parseActivePhaseRoutineBundle(words){
+    const raw=String(words||"").normalize("NFKC").trim();
+    if(raw.length>1000)return null;
+    // Retain list/command separators that generic normalize intentionally drops.
+    const text=raw.split(/([,;])/).map((part,index)=>index%2?part:normalize(part)).join("")
+      .replace(/^(?:(?:hey |ok |okay )?coach[:,]?\s*)?(?:(?:can|could|would) you )?(?:please )?/,"");
+    const headline=String.raw`(?:set|change|make) (?:my |the )?(today's )?(warm[ -]?up|cool[ -]?down) (?:activity )?sequence\b`;
+    const first=new RegExp("^"+headline).exec(text);
+    if(!first)return null;
+    const subsequent=new RegExp(String.raw`(?:\s*[,;]+\s*(?:and\s+)?|\s+and\s+)(?:please )?`+headline,"g");
+    const rest=text.slice(first[0].length), clauses=[...rest.matchAll(subsequent)];
+    if(!clauses.some(clause=>clause[2].startsWith("warm")!==first[2].startsWith("warm")))return null;
+    if(new RegExp(String.raw`\b(?:tomorrow|yesterday|last|next|future|past|permanent(?:ly)?|every|all workouts|all sessions|rest of|going forward|moving forward|from now on|\d{4}-\d{2}-\d{2}|`+DAYS.join("|")+String.raw`)\b`).test(text))return null;
+    const currentTail=/(?:\s|[,;])+(?:for )?(?:this workout only|today only)$/;
+    const current=currentTail.exec(rest);
+    if(!first[1]&&!current&&!clauses.some(clause=>clause[1]))return null;
+    const invalid={routines:null,invalid:true};
+    if(clauses.length!==1)return invalid;
+    const [second]=clauses;
+    const content=[rest.slice(0,second.index),rest.slice(second.index+second[0].length,current?.index)];
+    const routines={};
+    for(const [i,phase] of [first[2],second[2]].entries()){
+      const body=/^\s+(?:to|as)\s+(.+)$/.exec(content[i]);
+      if(!body)return invalid;
+      const rows=phaseRoutineRows(body[1]);
+      if(rows.some(row=>!row))return invalid;
+      routines[phase.startsWith("warm")?"warmup":"cooldown"]=rows;
+    }
+    return {routines};
+  }
   function parseFuturePhaseRoutine(words){
     const text=normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:(?:can|could|would) you )?(?:please )?/,"");
     const day="("+DAYS.join("|")+")";
@@ -1073,6 +1103,6 @@
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,planFuturePhaseTarget,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

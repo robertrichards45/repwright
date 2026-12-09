@@ -394,6 +394,124 @@ async def main():
         assert on(future["blocks"][1])["phaseRoutines"]["warmup"]==[{"id":"rowing-machine-steady","minutes":4},{"id":"spin-bike-steady","minutes":2}]
         assert on(future["blocks"][1])["phaseRoutines"]["cooldown"]==selected_routine["cooldown"]
         assert await page.evaluate("()=>RWDB.get('kv','active')")==voice_recipe
+        # One explicit review owns both changes. The preexisting warm-up
+        # sequence is replaced, and Undo restores it without touching the plan.
+        await page.evaluate("""async()=>{
+          const entry=await RWDB.get('kv','active');
+          entry.equipmentToday.available.push('el');
+          await RWDB.put('kv','active',entry);
+        }""")
+        await page.goto(BASE+"/#coach")
+        await page.reload()
+        async def ask_phase(words):
+            await page.locator("#coachIn").fill(words)
+            await page.locator("#coachForm").get_by_role("button",name="Send",exact=True).click()
+        async def phase_snapshot():
+            return await page.evaluate("""async()=>({
+              active:await RWDB.get('kv','active'), programs:await RWDB.all('programs'), history:await RWDB.all('sessions')
+            })""")
+        dual="Set today’s warm-up sequence to 4 minutes stationary bike, then 2 minutes elliptical; and set the cool-down sequence to 3 minutes rowing machine then 2 minutes stationary bike"
+        before_dual=await phase_snapshot()
+        await ask_phase(dual)
+        chat=page.locator("#chat")
+        card=chat.locator(".cc-card").filter(has_text="Warm-up and cool-down activity sequences").last
+        await expect(card.locator(".cc-after")).to_have_text([
+            "4 min stationary bike; 2 min elliptical",
+            "3 min rowing machine; 2 min stationary bike",
+        ])
+        await expect(chat.get_by_role("button",name="Make this change",exact=True)).to_have_count(1)
+        assert await phase_snapshot()==before_dual
+        await card.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(card.get_by_role("button",name="Make this change",exact=True)).to_have_count(0)
+        assert await phase_snapshot()==before_dual
+        await ask_phase(dual)
+        await card.get_by_role("button",name="Make this change",exact=True).click()
+        await expect(card.get_by_role("status")).to_have_text("Saved")
+        await expect(chat.locator(".msg.a").last).to_contain_text("Warm-up and cool-down activity sequences saved for this workout only.")
+        after_dual=await phase_snapshot()
+        expected={"version":1,"warmup":[{"id":"spin-bike-steady","minutes":4},{"id":"elliptical-steady","minutes":2}],
+                  "cooldown":[{"id":"rowing-machine-steady","minutes":3},{"id":"spin-bike-steady","minutes":2}]}
+        assert after_dual=={**before_dual,"active":{**before_dual["active"],"phaseRoutines":expected}}
+        await card.get_by_role("button",name="Undo",exact=True).click()
+        await page.wait_for_function("async()=>(await RWDB.get('kv','active')).phaseRoutines?.warmup?.[0]?.minutes===5")
+        assert await phase_snapshot()==before_dual
+
+        # Deliberately open the local Voice check-in twice: the first turn
+        # proposes both routines, and only the second turn confirms the pair.
+        await page.add_init_script("""window.RW_NATIVE={guidedCoach:true}; window.dualPhaseBridge=[];
+          window.ReactNativeWebView={postMessage:raw=>dualPhaseBridge.push(JSON.parse(raw))};""")
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        voice_checkin=page.get_by_role("button",name="Voice check-in",exact=True)
+        start_guided=page.get_by_role("button",name="Guided Coach",exact=True)
+        await expect(voice_checkin.or_(start_guided)).to_be_visible()
+        if await start_guided.is_visible():
+            await start_guided.click()
+            await page.locator("#guideSpoken").uncheck()
+            await page.locator("#guideStart").click()
+        async def phase_words(words):
+            n=await page.evaluate("()=>dualPhaseBridge.filter(m=>m.type==='guidedListen').length")
+            await voice_checkin.click()
+            await page.wait_for_function("n=>dualPhaseBridge.filter(m=>m.type==='guidedListen').length>n",arg=n)
+            await page.evaluate("""text=>{
+              const id=dualPhaseBridge.findLast(m=>m.type==='guidedListen').id;
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+            }""",words)
+        await phase_words(dual)
+        await expect(status).to_contain_text("4 min stationary bike; 2 min elliptical")
+        await expect(status).to_contain_text("3 min rowing machine; 2 min stationary bike")
+        assert await phase_snapshot()==before_dual
+        await phase_words("confirm")
+        await expect(status).to_contain_text("Warm-up and cool-down activity sequences saved for this workout only.")
+        assert await phase_snapshot()==after_dual
+        await page.goto(BASE+"/#coach")
+        await card.get_by_role("button",name="Undo",exact=True).click()
+        await page.wait_for_function("async()=>(await RWDB.get('kv','active')).phaseRoutines?.warmup?.[0]?.minutes===5")
+        assert await phase_snapshot()==before_dual
+
+        # An unavailable machine in either half blocks the entire review.
+        await page.evaluate("""async()=>{
+          const entry=await RWDB.get('kv','active');
+          entry.equipmentToday.available=entry.equipmentToday.available.filter(id=>id!=='el');
+          await RWDB.put('kv','active',entry);
+        }""")
+        await page.reload()
+        missing_elliptical=await phase_snapshot()
+        await ask_phase(dual)
+        await expect(chat.locator(".msg.a").last).to_contain_text("Choose an available machine")
+        await expect(chat.get_by_role("button",name="Make this change",exact=True)).to_have_count(0)
+        assert await phase_snapshot()==missing_elliptical
+        await page.evaluate("active=>RWDB.put('kv','active',active)",before_dual["active"])
+        await page.reload()
+
+        # With one phase already logged, neither phase is editable by a paired
+        # review, even though the cool-down itself has never been performed.
+        await page.goto(BASE+"/#train")
+        await phases.get_by_role("button",name="Start warm-up timer",exact=True).click()
+        await expect(phases.get_by_label("Phase timer",exact=True)).to_be_visible()
+        await page.goto(BASE+"/#coach")
+        await page.reload()
+        timing=await phase_snapshot()
+        assert timing["active"]["phaseTimer"]["phase"]=="warmup"
+        await ask_phase(dual)
+        await expect(chat.locator(".msg.a").last).to_contain_text("The warm-up can’t be edited right now, so I didn’t change either phase.")
+        await expect(chat.get_by_role("button",name="Make this change",exact=True)).to_have_count(0)
+        assert await phase_snapshot()==timing
+
+        await page.goto(BASE+"/#train")
+        await phases.get_by_role("button",name="Discard timer",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Timer discarded")
+        await phases.locator("#phaseMinutes_warmup").fill("2")
+        await phases.get_by_role("button",name="Log warm-up",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Warm-up saved")
+        await page.goto(BASE+"/#coach")
+        await page.reload()
+        completed_warmup=await phase_snapshot()
+        assert completed_warmup["active"]["prePost"]["warmup"]["status"]=="performed"
+        await ask_phase(dual)
+        await expect(chat.locator(".msg.a").last).to_contain_text("The warm-up can’t be edited right now, so I didn’t change either phase.")
+        await expect(chat.get_by_role("button",name="Make this change",exact=True)).to_have_count(0)
+        assert await phase_snapshot()==completed_warmup
         assert not any("/api/ai" in u for u in requests)
         assert not errors,errors
         await browser.close()
