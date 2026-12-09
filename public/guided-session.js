@@ -240,7 +240,11 @@ window.RWGuidedSession = (() => {
         if (parsed.type === "ignore") return {text:"I didn’t catch a question. Go ahead when you’re ready.", quiet:true};
         if (session !== scope || scope.conversation !== token || signal.aborted) return {text:"The workout changed."};
         if (scope.localTurn || scope.applying) return {text:"Coach is finishing your last command."};
-        const turn = scope.localTurn = {signal,text:""};
+        // A reviewed metric can survive moving from Train into the
+        // conversation panel. A deliberate spoken confirmation there
+        // must not send the private status to cloud speech.
+        const quiet=cardioMetricPairIntent?.(parsed.type)||scope.pending?.command?.type==="record_cardio_metric_pair";
+        const turn = scope.localTurn = {signal,text:"",quiet};
         try {
           await submit(text);
           return {text:turn.text || "Check the workout screen for the result.", muted:micMuted(), privateRead:turn.privateRead,

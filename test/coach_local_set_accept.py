@@ -136,6 +136,7 @@ async def paired_cardio_metrics(browser):
     for mode, phrase, distance, meaning in [
         ("round",ask,"0.3 mi","for this round"),
         ("cumulative",cumulative,"0.6 mi","as the machine total"),
+        ("handoff",ask,"0.3 mi","for this round"),
     ]:
         await seed(mode)
         await page.goto(BASE+"/#train")
@@ -151,6 +152,20 @@ async def paired_cardio_metrics(browser):
         assert await read()==before and not paid
         if mode=="cumulative":
             await dictate("confirm")
+        elif mode=="handoff":
+            await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+            panel=page.get_by_role("dialog")
+            await expect(panel.locator("#liveCoachPending")).to_contain_text("148 BPM and 0.3 mi")
+            tap=panel.get_by_role("button",name="Tap to speak",exact=True)
+            await tap.click()
+            await page.evaluate("""()=>{
+              const id=fixtureCardioMic.findLast(m=>m.type==='guidedListen').id;
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'confirm'}}));
+            }""")
+            await expect(panel.locator("#liveCoachStatus")).to_contain_text("Saved 148 BPM and 0.3 mi")
+            await expect(tap).to_be_enabled()
+            assert not paid,"a local spoken confirmation must not send its exact values to a provider"
+            await panel.get_by_role("button",name="Close",exact=True).click()
         else:
             await guide_confirm.click()
         await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1].hr==='148'")
