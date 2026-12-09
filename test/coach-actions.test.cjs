@@ -62,6 +62,38 @@ test("matches everyday exercise names, preferring what the person already does",
   assert.equal(C.matchExercise("qwerty flux", LIB), null);
 });
 
+test("History refuses unidentified or ambiguous Coach corrections without guessing a row", () => {
+  const session=bench("side",NOW-DAY,[[20,8],[25,8],[30,8],[35,8]]);
+  const e=session.exercises[0];
+  e.sides=true;
+  e.sets.forEach((row,i)=>Object.assign(row,{side:i%2?"R":"L",recordedPosition:{position:i+1,working:1+Math.floor(i/2),shared:1+Math.floor(i/2),csv:i+1}}));
+  const requests=[
+    "Yesterday on my first bench press set, I did 45 pounds for 8 reps.",
+    "Yesterday on my first bench press set, on the right side I did 45 pounds for 8 reps.",
+    "Yesterday on my second bench press set, I did 45 pounds for 8 reps."
+  ];
+  for(const words of requests){
+    const plan=C.planHistoryCorrection([session],C.parseHistoryCorrection(words),LIB,NOW);
+    assert.equal(plan.proposal,undefined,words);
+    assert.equal(plan.historyCorrectionNoWrite,true,words);
+  }
+  const sparse=structuredClone(session);
+  delete sparse.exercises[0].sides;
+  sparse.exercises[0].sets=sparse.exercises[0].sets.slice(1,2);
+  assert.equal(C.planHistoryCorrection([sparse],C.parseHistoryCorrection(requests[0]),LIB,NOW).historyCorrectionNoWrite,true);
+  assert.equal(C.planHistoryCorrection(SESSIONS,C.parseHistoryCorrection(requests[1]),LIB,NOW).historyCorrectionNoWrite,true,
+    "an unmatched side cannot fall back to a bilateral row either");
+  const whole=C.planHistoryCorrection([session],C.parseHistoryCorrection("Add a note to yesterday's bench press: I felt it on the right side"),LIB,NOW);
+  assert.equal(whole.proposal?.op,"history_feedback");
+  assert.equal(whole.proposal?.setIndex,null);
+  const unknown=C.parseHistoryCorrection("Yesterday on my first sparklestone set, I did 55 pounds for 8 reps.");
+  assert.equal(unknown.exercise,"sparklestone");
+  const refusal=C.planHistoryCorrection(SESSIONS,unknown,LIB,NOW);
+  assert.equal(refusal.proposal,undefined);
+  assert.equal(refusal.historyCorrectionNoWrite,true);
+  assert.match(refusal.invalid,/couldn’t match the exercise/);
+});
+
 test("corrects yesterday's second bench set: finds it, states the old and new values, never guesses", () => {
   const request = C.parseHistoryCorrection("Coach, yesterday on my second bench press set, I did 225 pounds for eight reps, not 205.");
   assert.deepEqual({d:request.daysAgo, set:request.set, w:request.weight, r:request.reps, u:request.unit, was:request.was},

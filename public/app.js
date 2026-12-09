@@ -2375,7 +2375,9 @@ VIEWS.train = () => {
   })).filter(x => x.evidence);
   return `<div class="stack logger">
   <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2></div>
-  <div class="row"><button class="btn sm" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button><a class="btn sm" href="#plan">Switch plan</a><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div></div>
+  ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}</div>
+  <div class="row">
+  <button class="btn sm" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button><a class="btn sm" href="#plan">Switch plan</a><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div>
   ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
   ${A.equipmentToday?.version===1 ? `<p class="small mute">Equipment confirmed for this workout: ${esc(confirmedEquipment(A.equipmentToday.available).map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only")}.</p>` : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
@@ -2384,7 +2386,6 @@ VIEWS.train = () => {
   ${guidedExerciseRampCard(A)}
   ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote(),id=>phaseActivityFits(A,id)) : ""}
   <details class="card"><summary>Workout audio</summary><div class="row">
-    ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
     <button class="btn sm" data-premium="voiceCoach">Voice set logging</button></div></details>
   ${progression.length ? `<details class="card"><summary><b>Progression suggestions</b></summary>
   ${progression.map(({exercise,evidence}) => `<p><b>${esc(exercise.name)}</b> · ${(() => { const step = stepFor(exercise.exId, evidence[0].unit);
@@ -9581,7 +9582,7 @@ function liveCoach(previewOnly = false) {
         return {text:"Use the on-device Coach check-in to read your saved reps-in-reserve rating.",saved:false};
       if(nextSetTargetRequest(words))
         return {text:"Use the on-device Coach check-in to read the next set’s planned targets.",saved:false};
-      if(namedSetStatusRequest(words)||namedRoundStatusRequest(words))
+      if(lastSetRecordRequested(words)||namedSetStatusRequest(words)||namedRoundStatusRequest(words))
         return {text:"Use the on-device Coach check-in to read your saved set or round details.",saved:false};
       const parsed=RWGuided.parse(words), timerIntent=parsed.type;
       if(timedSetCheckInKind(timerIntent))return {text:timedSetCheckInHint,saved:false};
@@ -10402,10 +10403,11 @@ function coachSetStatusRequest(question) {
   return record||request?{mode:record?"record":"feedback",history}:null;
 }
 const setRirStatusRequested=words=>coachSetStatusRequest(words)?.mode==="rir";
+const lastSetRecordRequested=words=>coachSetStatusRequest(words)?.mode==="record";
 const namedSetStatusRequest=words=>window.RWCoachActions?.parseCurrentNamedSetStatus?.(words);
 const namedRoundStatusRequest=words=>window.RWCoachActions?.parseCurrentNamedRoundStatus?.(words);
 const nextSetTargetRequest=words=>window.RWCoachActions?.parseNextSetTargets?.(words);
-const privateSetStatusRequested=words=>setRirStatusRequested(words)||!!namedSetStatusRequest(words)||!!namedRoundStatusRequest(words)||!!nextSetTargetRequest(words);
+const privateSetStatusRequested=words=>setRirStatusRequested(words)||lastSetRecordRequested(words)||!!namedSetStatusRequest(words)||!!namedRoundStatusRequest(words)||!!nextSetTargetRequest(words);
 function coachLocalSetFeedbackStatus(question){
   const target=nextSetTargetRequest(question);
   if(target)return readNextSetTarget(target.metric);
@@ -12201,6 +12203,10 @@ async function coachResume(q, asked, scope) {
 }
 async function coachHistory(q, request) {
   const plan = RWCoachActions.planHistoryCorrection(SESS, request, coachKnownExercises(), Date.now());
+  if (plan.historyCorrectionNoWrite) {
+    coachChangeQuestion=null;
+    return coachPost(null,plan.invalid,{movementNoWriteAt:Date.now()});
+  }
   if (plan.invalid) return coachPost(q, plan.invalid);
   if (plan.question) return coachAsk(q, plan.question, {kind:"history", request});
   const P = plan.proposal;

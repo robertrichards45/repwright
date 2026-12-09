@@ -6,6 +6,70 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
+async def fresh_small_phone_readback(browser,width,height):
+    """Real touch-only controls after the first manual set, with no AI configured."""
+    ctx=await browser.new_context(viewport={"width":width,"height":height},is_mobile=True,has_touch=True,service_workers="block")
+    external=[]
+    async def local(request):
+        if not request.request.url.startswith(BASE+"/") or request.request.method!="GET":
+            external.append(request.request.url)
+            return await request.abort()
+        if request.request.url.endswith("/api/health"):
+            return await request.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await request.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""(()=>{
+      window.fixtureMediaStarts=0;
+      if(navigator.mediaDevices)navigator.mediaDevices.getUserMedia=async()=>{
+        window.fixtureMediaStarts++;
+        throw new Error('Unexpected media access in a typed readback');
+      };
+    })()""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#today")
+    def button(name):return page.get_by_role("button",name=name,exact=True)
+    await button("Start blank workout").tap()
+    await button("Add exercise").tap()
+    await page.locator("#pickQ").fill("Barbell bench press")
+    bench=page.locator('[data-pick="barbell-bench-press"]')
+    if not await bench.count():await page.locator("#pickSafe").tap()
+    await bench.tap()
+    await button("Log set").tap()
+    await page.locator('#quickSet [name="weight"]').fill("135")
+    await page.locator('#quickSet [name="reps"]').fill("8")
+    await page.locator("#quickSet").get_by_role("button",name="Complete set",exact=True).tap()
+    await expect(button("Undo set 1")).to_be_visible()
+    await page.evaluate("""async()=>{
+      const workout=await RWDB.get('kv','active');
+      const row=workout.exercises[0].sets[0];
+      row.feedback={note:'Private fixture: one quiet sentinel'};
+      await RWDB.put('kv','active',workout);
+    }""")
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('meals')])")
+    before=await read()
+    assert before[0]["restEnd"]>0 and before[0]["exercises"][0]["sets"][0]["done"]
+    direct=button("Talk to Coach")
+    await expect(direct).to_be_visible()
+    await direct.tap()
+    panel=page.get_by_role("dialog")
+    field=panel.get_by_role("textbox",name="Command or question")
+    await field.fill("What did I log for my last set?")
+    await panel.locator("#liveCoachSend").tap()
+    status=panel.locator("#liveCoachStatus")
+    await expect(status).to_contain_text("Logged Barbell bench press, set 1: 8 reps, 135 lb.")
+    await expect(status).to_contain_text("Feedback is saved.")
+    assert "quiet sentinel" not in await status.inner_text()
+    await field.fill("How much rest is left?")
+    await panel.locator("#liveCoachSend").tap()
+    await expect(status).to_contain_text(re.compile(r"Rest timer: \d+ seconds? remaining"))
+    assert await read()==before and page.url.endswith("/#train")
+    assert external==[] and errors==[],(external,errors)
+    assert await page.evaluate("()=>fixtureMediaStarts") == 0
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -108,6 +172,9 @@ async def main():
         await ask("What does RPE mean for my knees?", "Fixture personalized answer.",local=False)
         assert len(sent)==1 and sent[0]["task"]=="coach" and errors==[]
         assert "Recorded protein today" not in str(sent[0]) and "PINCH OF CINNAMON" not in str(sent[0])
+        await ctx.close()
+        for dimensions in ((320,568),(375,667)):
+            await fresh_small_phone_readback(browser,*dimensions)
         await browser.close()
     print("PASS Chromium: exact workout terms and timer readbacks work offline without changing state; personalized questions keep normal Coach routing.")
 
