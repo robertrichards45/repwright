@@ -3937,11 +3937,18 @@ function reviewedCardioMetricPair(workout,action) {
 const validActualRir=value=>Number.isInteger(value)&&value>=0&&value<=10;
 const rirReviewHelp="Give one actual whole number from 0 to 10, like “three reps in reserve.” Nothing was saved.";
 const rirPairReviewHelp="Say one effort rating and an actual whole number of reps left from 0 to 10. Nothing was saved.";
+const completeSetRirHelp="Say one set’s actual reps and weight with units (or bodyweight), its effort, and 0 to 10 reps left. Nothing was logged.";
 const pairedRirLabels=Object.freeze({easy:"Easy effort",right:"About right",hard:"Hard effort"});
 function actualRirIntent(words) {
   const text=String(words??"").trim();
   const actual=text.replace(/^(?:(?:hey|ok|okay) coach[,.:]? )?(?:(?:log|record) (?:my )?)?/i,"");
   const paired=RWGuided.parseSetEffortRir?.(actual);
+  if(paired){
+    // A completion report belongs to its planned new set, never the last
+    // completed row merely because it happens to contain a rating as well.
+    const complete=RWGuided.parse(actual);
+    if(complete.type==="invalid_set_effort_rir"||complete.type==="set"&&Object.hasOwn(complete,"setRir"))return null;
+  }
   if(paired)return paired.invalid?{type:"invalid_set_rir",message:rirPairReviewHelp}:
     {type:"record_set_rir",value:paired.rir,effort:paired.effort};
   const value=RWGuided.parseRepsInReserve(actual);
@@ -4160,16 +4167,22 @@ async function dispatchGuidedAction(action) {
             !Number.isInteger(+values.r)) return {ok:false, reason:"invalid"};
       } else return {ok:false, reason:"invalid"};
       const feedback=action.setEffort===undefined?null:RWGuided.setEffortFeedback(action.setEffort);
+      const withRir=Object.hasOwn(action,"setRir");
+      if(withRir&&(!validActualRir(action.setRir)||!feedback||feedback.effort==="pain"||
+         action.workoutTarget!==expected||action.repeatSameLoad===true))
+        return {ok:false,reason:"invalid",message:completeSetRirHelp};
       if(action.setEffort!==undefined&&(!feedback||next.e.kind!=="strength"||next.e.assisted||next.e.timed||next.e.sides||
           next.e.group||set.t!=="n"||set.feedback||window.RWWorkoutPhases?.timer(workout)))
         return {ok:false,reason:"invalid"};
-      await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values:feedback?{...values,feedback}:values,expected});
+      const savedValues=feedback?{...values,feedback,...(withRir?{rir:action.setRir}:{})}:values;
+      await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values:savedValues,expected});
       if(!feedback)return {ok:ACTIVE === workout, reason:"changed"};
       const committed=await RWDB.get("kv","active").catch(()=>null), row=committed?.exercises?.[next.ei]?.sets?.[next.si];
-      if(committed?.id!==workout.id||committed?.exercises?.[next.ei]?.uid!==next.e.uid||
-         row?.id!==set.id||!row?.done||row.w!==values.w||row.r!==values.r||row.u!==values.u||!sameJson(row.feedback,feedback))
-        return {ok:false,reason:"unverified",message:"I couldn’t verify both the set and its feedback. Check Train before retrying."};
-      return {ok:true,feedbackSaved:true,pain:feedback.effort==="pain"};
+      if(committed?.id!==workout.id||committed?.start!==workout.start||committed?.exercises?.[next.ei]?.uid!==next.e.uid||
+         row?.id!==set.id||!row?.done||row.w!==values.w||row.r!==values.r||row.u!==values.u||
+         !sameJson(row.feedback,feedback)||(withRir&&row.rir!==action.setRir))
+        return {ok:false,reason:"unverified",message:"I couldn’t verify the set and its feedback. Check Train before retrying."};
+      return {ok:true,feedbackSaved:true,pain:feedback.effort==="pain",...(withRir?{rirSaved:row.rir}:{})};
     }
     if (action.target !== expected) return {ok:false, reason:"changed"};
     if (action.type === "finish_workout") {
@@ -8498,6 +8511,7 @@ function liveCoachSetDraft(workout,words) {
   const ordinals={first:1,second:2,third:3,fourth:4,fifth:5,sixth:6};
   const plain=words.replace(/^log\s+(?:(?:my|the|this)\s+)?set\s*[:.,-]?\s*/i,"log ");
   const command=RWGuided.parse(label?"I did "+label[3]:plain);
+  if(command.type==="invalid_set_effort_rir")return {text:completeSetRirHelp};
   if(command.type==="invalid_set_effort")return {text:"Give the exact reps and weight with units and one short rating, or take each step separately. Nothing was logged."};
   if(command.type!=="set")return null;
   if(ACTIVE!==workout||!workout)return {text:"Start or reopen the workout in Train before logging a set."};
@@ -8515,7 +8529,9 @@ function liveCoachSetDraft(workout,words) {
     return {text:basis==="each"?"Say the weight per hand and add “each.” Nothing was logged.":"Say the full weight, not the weight per hand. Nothing was logged."};
   const amount=command.bodyweight?"bodyweight":`${command.load} ${command.unit}${basis==="each"?" each":""}`;
   const feedback=command.setEffort?RWGuided.setEffortFeedback(command.setEffort):null;
-  const summary=`${e.name}, set ${number}: ${command.reps} reps at ${amount}.${feedback?" Feedback: "+feedback.note+".":""}`;
+  const withRir=Object.hasOwn(command,"setRir");
+  if(withRir&&(!validActualRir(command.setRir)||!feedback))return {text:completeSetRirHelp};
+  const summary=`${e.name}, set ${number}: ${command.reps} reps at ${amount}.${feedback?" Feedback: "+feedback.note+".":""}${withRir?" "+command.setRir+" reps in reserve.":""}`;
   const target=guidedSetKey(workout,next),workoutTarget=guidedWorkoutKey(workout),expires=Date.now()+45000, units=S.settings.units;
   const busy=command.nextStationBusy===true;
   const canRetry=()=>ACTIVE===workout&&!document.hidden&&Date.now()<expires&&S.settings.units===units&&
@@ -8524,7 +8540,7 @@ function liveCoachSetDraft(workout,words) {
   return {text:"The set is ready to review. Tap Confirm set in BeyondRep. Nothing was logged yet."+(busy?" The next station is a separate choice; confirming this set won’t change the order.":""),summary,canRetry,commit:async()=>{
     if(!canRetry())return {text:"That set review expired or the workout changed. Nothing was logged."};
     const result=await dispatchGuidedAction({type:"log_set",target,workoutTarget,
-      values:{w:command.bodyweight?"":String(command.load),r:String(command.reps),u:units},...(feedback?{setEffort:feedback.note}:{})});
+      values:{w:command.bodyweight?"":String(command.load),r:String(command.reps),u:units},...(feedback?{setEffort:feedback.note}:{}),...(withRir?{setRir:command.setRir}:{})});
     if(result.reason==="storage"&&!result.ok){
       // A transaction rejection by itself doesn't prove that a write never
       // landed. Retain the old review only while disk and the current workout
@@ -9166,6 +9182,28 @@ function reviewCoachRest(command,question) {
       await chatAppend({role:"user",content:question,local:true},{role:"assistant",content:text,local:true});
     } catch (error) { warnSave(error); }
     finally { coachBusy=false; render(); }
+  };
+}
+async function reviewCoachCompleteSet(question){
+  const workout=ACTIVE, draft=liveCoachSetDraft(workout,question);
+  if(!draft?.commit||!draft.summary)return coachPost(question,draft?.text||completeSetRirHelp,{movementNoWriteAt:Date.now()});
+  const dialog=sheet(`<h3>Review set to log</h3><p>${esc(draft.summary)}</p>
+    <p class="small mute">Only this unfinished set will change. Rest follows your existing workout settings.</p>
+    <p role="status" class="small mute" id="preciseSetNotice"></p>
+    <div class="row"><button class="btn pri" id="confirmCoachSet">Confirm set</button><button class="btn" data-act="close">Cancel</button></div>`);
+  const confirm=$("#confirmCoachSet",dialog), note=$("#preciseSetNotice",dialog);
+  confirm.onclick=async()=>{
+    if(confirm.disabled||coachBusy||!dialog.isConnected||route()!=="coach"||document.hidden)return;
+    confirm.disabled=true; coachBusy=true;
+    try{
+      const result=await draft.commit();
+      if(result?.retry&&dialog.isConnected&&route()==="coach"&&!document.hidden){
+        note.textContent=result.text; confirm.textContent="Retry saving set"; confirm.disabled=false; return;
+      }
+      if(dialog.isConnected)closeSheet();
+      if(result?.text)await coachPost(question,result.text,{movementNoWriteAt:Date.now()});
+    }catch{if(dialog.isConnected)note.textContent="Couldn’t verify the save. Check Train before trying again.";}
+    finally{coachBusy=false;}
   };
 }
 const coachTextSetLead = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set\b|\d+\s+reps?\b)/i;
@@ -11236,6 +11274,10 @@ async function ask(q) {
     const music=coachMusicTurn(q);
     if(music){const result=await music;if(result?.text)await coachPost(q,result.text);return;}
     const explicitCheckIn=RWGuided.parse(q);
+    if(explicitCheckIn.type==="invalid_set_effort_rir"){
+      await coachPost(q,completeSetRirHelp,{movementNoWriteAt:Date.now()});return;
+    }
+    if(explicitCheckIn.type==="set"&&Object.hasOwn(explicitCheckIn,"setRir")){await reviewCoachCompleteSet(q);return;}
     if(repeatSameLoadIntent(explicitCheckIn.type)){
       coachBusy=true;
       try { await reviewCoachSet(q,explicitCheckIn); }
@@ -12870,7 +12912,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

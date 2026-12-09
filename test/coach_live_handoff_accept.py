@@ -360,6 +360,36 @@ async def main():
         assert not other_calls, other_calls
         assert not errors, errors
         await foreground_dismissal(page)
+        await page.goto(BASE+"/#train")
+        await page.evaluate("""async()=>{
+          const now=Date.now(), s=await RWDB.get('kv','state');
+          Object.assign(s.settings,{guideAutoStart:false,guideEffort:false,restDefault:120});
+          await RWDB.put('kv','state',s);
+          await RWDB.put('kv','active',{id:'live-explicit-whole-set',name:'One exact review',start:now-10000,swaps:[],
+            exercises:[{uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',
+              target:{sets:2,reps:'8',rest:120},sets:[{id:'one',t:'n'},{id:'next',t:'n'}]}]});
+        }""")
+        await page.reload()
+        await page.goto(BASE+"/#coach")
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
+        count=len(handshakes)
+        before=await page.evaluate("()=>RWDB.get('kv','active')")
+        await tool("beyondrep_review_set","full-set-review",
+                   "First set done: eight reps at 135 pounds, this set felt hard, and I had two reps left")
+        await expect(review).to_contain_text("8 reps at 135 lb.")
+        await expect(review).to_contain_text("2 reps in reserve.")
+        await tool("beyondrep_confirm","full-set-model-confirm","yes","heard")
+        await page.wait_for_function("()=>fixtureCoachEvents.some(e=>e.item?.call_id==='full-set-model-confirm')")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        await review.get_by_role("button",name="Confirm set",exact=True).click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Logged Barbell bench press, set 1")
+        after=await page.evaluate("()=>RWDB.get('kv','active')")
+        one,neighbor=after["exercises"][0]["sets"]
+        assert (one["r"],one["w"],one["feedback"]["effort"],one["rir"])==("8","135","hard",2)
+        assert neighbor==before["exercises"][0]["sets"][1] and after["restSource"]["set"]=="one"
+        assert len(handshakes)==count
+        assert not await page.evaluate("()=>JSON.stringify(fixtureCoachEvents).includes('This set felt hard')")
         assert not other_calls and not errors,(other_calls,errors)
         await ctx.close()
         await automatic_feedback(browser)
