@@ -1,6 +1,7 @@
 import asyncio
 import os
 from base64 import b64decode
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from playwright.async_api import async_playwright, expect
@@ -14,6 +15,7 @@ async def main():
         errors = []
         p.on("pageerror", lambda error: errors.append(str(error)))
         base = "http://localhost:3123/"
+        await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(base) else r.abort())
 
         await p.goto(base + "#build")
         await p.locator("[data-premium=buildRules]").click()
@@ -107,9 +109,24 @@ async def main():
         await p.locator("[data-premium=savedMeals]").click()
         await p.locator("#rwMealName").fill("Lunch")
         await p.locator("[data-premium=saveMeal]").click()
+        await p.evaluate("""async()=>{
+          const [today,meals]=(await RWDB.all('meals')).find(([,entries])=>entries.some(meal=>meal.name==='Test food (50 g)'));
+          window.testMealDay=today;
+          await RWDB.put('meals',today,[...meals,{id:'elsewhere-meal',name:'Side saved elsewhere',cal:50,src:'manual'}]);
+        }""")
+        await p.locator("[data-premium=logSavedMeal]").evaluate("button=>{button.click();button.click();}")
+        await expect(p.get_by_text("Test food (50 g)",exact=True)).to_have_count(2)
+        await expect(p.get_by_text("Side saved elsewhere",exact=True)).to_be_visible()
+        saved_meals=await p.evaluate("async()=>(await RWDB.get('meals',window.testMealDay)).map(meal=>meal.name)")
+        assert saved_meals==["Test food (50 g)","Side saved elsewhere","Test food (50 g)"]
+        await p.locator("[data-premium=savedMeals]").click()
+        before_days=await p.evaluate("()=>RWDB.all('meals')")
+        original_time=datetime.fromtimestamp((await p.evaluate("()=>Date.now()"))/1000, timezone.utc)
+        await p.clock.set_fixed_time(original_time+timedelta(days=1))
         await p.locator("[data-premium=logSavedMeal]").click()
-        assert await p.get_by_text("Test food (50 g)", exact=True).count() == 2
-        print("PASS barcode nutrition scaling and reusable meals")
+        await expect(p.get_by_role("status").filter(has_text="The journal day changed. Reopen Saved meals.")).to_be_visible()
+        assert await p.evaluate("()=>RWDB.all('meals')")==before_days
+        print("PASS barcode nutrition scaling and reusable meals without duplicate taps or stale dates")
         assert not errors, errors
         await browser.close()
 

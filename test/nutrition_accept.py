@@ -95,8 +95,44 @@ async def main():
         await expect(page.get_by_role("status").filter(has_text="No food entries were imported")).to_be_visible()
         await page.evaluate("()=>{IDBObjectStore.prototype.put=window.putFoodFixture;}")
         assert await page.evaluate("()=>RWDB.all('meals')")==after
+
+        # The live journal can be older than the saved day. Manual add,
+        # remove and undo must not replace the rest of that day.
+        await page.goto(BASE + "/#fuel")
+        await expect(page.get_by_text("CSV eggs",exact=True)).to_be_visible()
+        async def saved_elsewhere(ref,label):
+            await page.evaluate("""async ([id,name])=>{
+              const current=await RWDB.get('meals','2026-12-10');
+              await RWDB.put('meals','2026-12-10',[...current,{id,name,cal:55,src:'manual'}]);
+            }""",[ref,label])
+        async def saved_names():
+            return await page.evaluate("async()=>(await RWDB.get('meals','2026-12-10')).map(meal=>meal.name)")
+        await saved_elsewhere("external-one","Banana from another view")
+        await manual(page,name="Juice",cal="100",protein="1",carbs="24",fat="0")
+        all_names=["Oats","CSV eggs","Banana from another view","Juice"]
+        assert await saved_names()==all_names
+        await saved_elsewhere("external-two","Yogurt from another view")
+        eggs=page.locator(".li").filter(has_text="CSV eggs")
+        await eggs.get_by_role("button",name="Remove",exact=True).click()
+        await expect(page.get_by_role("button",name="Undo",exact=True)).to_be_visible()
+        assert await saved_names()==["Oats","Banana from another view","Juice","Yogurt from another view"]
+        await saved_elsewhere("external-three","Salad from another view")
+        await page.get_by_role("button",name="Undo",exact=True).click()
+        await expect(eggs).to_be_visible()
+        assert await saved_names()==["Oats","CSV eggs","Banana from another view","Juice","Yogurt from another view","Salad from another view"]
+
+        # Clicking a stale row never deletes a newer version of that meal.
+        await page.evaluate("""async()=>{
+          const entries=await RWDB.get('meals','2026-12-10');
+          entries.find(entry=>entry.name==='CSV eggs').name='Corrected eggs';
+          await RWDB.put('meals','2026-12-10',entries);
+        }""")
+        await eggs.get_by_role("button",name="Remove",exact=True).click()
+        await expect(page.get_by_role("status").filter(has_text="That food entry changed")).to_be_visible()
+        await expect(page.get_by_text("Corrected eggs",exact=True)).to_be_visible()
+        assert "Corrected eggs" in await saved_names()
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium 390px: food amounts parse (1,200 kcal, negatives), calories from macros, carb/fat totals, delete undo, past-midnight logging goes to the new day, food CSV named BeyondRep, local dates, duplicate import and atomic rollback")
+    print("PASS Chromium 390px: food amounts parse (1,200 kcal, negatives), calories from macros, carb/fat totals, delete undo, past-midnight logging goes to the new day, food CSV named BeyondRep, local dates, duplicate import, atomic rollback, and cross-window edit safety")
 
 asyncio.run(main())

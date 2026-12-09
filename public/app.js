@@ -9689,11 +9689,24 @@ document.addEventListener("click", async e => {
     }
     case "manualFood": sheet(`<h3>Manual entry</h3><div class="grid2">${[["name","Food & amount","text"],["cal","Calories","decimal"],["protein","Protein g","decimal"],["carbs","Carbs g","decimal"],["fat","Fat g","decimal"]].map(([k, l, m]) => `<label class="f">${l}<input type="text" inputmode="${m}" id="mf_${k}"></label>`).join("")}</div><p class="small mute">Common foods:</p><div class="seg" style="flex-wrap:wrap">${RW.FOODS.slice(0, 16).map((f, i) => `<button data-act="pickFood" data-i="${i}">${esc(f[0])}</button>`).join("")}</div><button class="btn pri" style="margin-top:10px" data-act="saveManual">Save</button>`); break;
     case "pickFood": { const f = RW.FOODS[+b.dataset.i]; [["name", f[0]], ["cal", f[1]], ["protein", f[2]], ["carbs", f[3]], ["fat", f[4]]].forEach(([k, v]) => $("#mf_" + k).value = v); break; }
-    case "saveManual": { const g = k => $("#mf_" + k).value; if (!g("name").trim()) { toast("Add a food name"); break; }
-      const f = cleanFood({id:uid(), name:g("name"), cal:g("cal"), protein:g("protein"), carbs:g("carbs"), fat:g("fat"), src:"manual"});
-      if (!f.cal && macroCalories(f)) { f.cal = macroCalories(f); f.calFromMacros = true; }
-      if (f.cal > 5000 && !confirm(`Save ${f.cal.toLocaleString()} calories for one entry?`)) break;
-      (FOOD[fuelDate] = FOOD[fuelDate] || []).push(f); await saveFood(fuelDate); closeSheet(); render(); toast(f.calFromMacros ? `Saved — ${f.cal} calories worked out from the macros` : "Saved"); break; }
+    case "saveManual": {
+      if(b.disabled)break;
+      const day=fuelDate,dialog=$("#sheet"),g=k=>$("#mf_"+k).value;
+      if(!g("name").trim()){toast("Add a food name");break;}
+      const f=cleanFood({id:uid(),name:g("name"),cal:g("cal"),protein:g("protein"),carbs:g("carbs"),fat:g("fat"),src:"manual"});
+      if(!f.cal&&macroCalories(f)){f.cal=macroCalories(f);f.calFromMacros=true;}
+      if(f.cal>5000&&!confirm(`Save ${f.cal.toLocaleString()} calories for one entry?`))break;
+      b.disabled=true;
+      try {
+        FOOD[day]=await RWDB.appendFoodEntry(day,f);
+        if(dialog?.isConnected)closeSheet();
+        if(route()==="fuel")render();
+        toast(f.calFromMacros?"Saved — "+f.cal+" calories worked out from the macros":"Saved");
+      }catch {
+        toast("Couldn’t save this food. Try again.");
+      }finally{b.disabled=false;}
+      break;
+    }
     case "retakeFoodPhoto": if(currentFoodDraft(foodDraft)&&!foodDraft.saving){
       const retake=$("#mealPhotoRetake");
       if(retake){retake.retakeDraft=foodDraft;retake.click();}
@@ -9701,8 +9714,28 @@ document.addEventListener("click", async e => {
     case "estimateFoodDraft": void estimateFoodDraft(foodDraft); break;
     case "addPending": void saveFoodDraft(); break;
     case "clearPending": if(!foodDraft?.saving){clearFoodDraft();renderFoodDraft();} break;
-    case "delFood": { const day = fuelDate, i = +b.dataset.i, [gone] = FOOD[day].splice(i, 1); await saveFood(day); render();
-      if (gone) toast(`Removed ${gone.name}`, async () => { (FOOD[day] = FOOD[day] || []).splice(i, 0, gone); await saveFood(day); render(); }); break; }
+    case "delFood": {
+      const day=fuelDate,entry=FOOD[day]?.[+b.dataset.i];
+      if(!entry||b.disabled)break;
+      b.disabled=true;
+      try {
+        const {meals,removed,neighbors}=await RWDB.removeFoodEntry(day,entry);
+        FOOD[day]=meals;
+        if(route()==="fuel")render();
+        if(!removed){toast("That food entry changed. Check your journal.");break;}
+        const restore={...removed,id:removed.id||uid()};
+        const undo=async()=>{
+          try{
+            // Restore the removed row without replacing any newer entries.
+            FOOD[day]=await RWDB.restoreFoodEntry(day,restore,neighbors);
+            if(route()==="fuel")render();
+          }catch{toast("Couldn’t restore this food.",undo);}
+        };
+        toast(`Removed ${removed.name}`,undo);
+      }catch{toast("Couldn’t remove this food. Try again.");}
+      finally{b.disabled=false;}
+      break;
+    }
     case "liveCoach": liveCoach(); break;
     case "previewCoachVoice": if(route()==="settings"&&routeArg()==="coach")liveCoach(true); break;
     case "guideStart": guide.open(); break;
