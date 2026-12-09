@@ -9418,7 +9418,7 @@ function liveCoach(previewOnly = false) {
       if(commandEnabled&&!localIntent.casual&&["confirm","cancel"].includes(restIntent)&&releaseGuidance.privateApproval?.(
         Math.max(recentMovementNoWriteReply(words,localIntent)??0,recentRestNoWriteReply(words,localIntent)??0)))
         return releaseGuidance.command?.(words,signal,options);
-      if(restIntent==="get_rest_timer"||restTimerEditIntent(restIntent)||intervalEditIntent(restIntent)){
+      if(!nextSetTargetRequest(words)&&(restIntent==="get_rest_timer"||restTimerEditIntent(restIntent)||intervalEditIntent(restIntent))){
         releaseGuidance.revokePrivateReview?.();
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
@@ -9479,6 +9479,8 @@ function liveCoach(previewOnly = false) {
         return {text:"Use the on-device Coach check-in to read your saved machine distance.",saved:false};
       if(setRirStatusRequested(words))
         return {text:"Use the on-device Coach check-in to read your saved reps-in-reserve rating.",saved:false};
+      if(nextSetTargetRequest(words))
+        return {text:"Use the on-device Coach check-in to read the next set’s planned targets.",saved:false};
       if(namedSetStatusRequest(words)||namedRoundStatusRequest(words))
         return {text:"Use the on-device Coach check-in to read your saved set or round details.",saved:false};
       const parsed=RWGuided.parse(words), timerIntent=parsed.type;
@@ -10207,14 +10209,73 @@ function coachSetStatusRequest(question) {
 const setRirStatusRequested=words=>coachSetStatusRequest(words)?.mode==="rir";
 const namedSetStatusRequest=words=>window.RWCoachActions?.parseCurrentNamedSetStatus?.(words);
 const namedRoundStatusRequest=words=>window.RWCoachActions?.parseCurrentNamedRoundStatus?.(words);
-const privateSetStatusRequested=words=>setRirStatusRequested(words)||!!namedSetStatusRequest(words)||!!namedRoundStatusRequest(words);
+const nextSetTargetRequest=words=>window.RWCoachActions?.parseNextSetTargets?.(words);
+const privateSetStatusRequested=words=>setRirStatusRequested(words)||!!namedSetStatusRequest(words)||!!namedRoundStatusRequest(words)||!!nextSetTargetRequest(words);
 function coachLocalSetFeedbackStatus(question){
+  const target=nextSetTargetRequest(question);
+  if(target)return readNextSetTarget(target.metric);
   const round=namedRoundStatusRequest(question);
   if(round)return readCommittedNamedRoundStatus(round);
   const named=namedSetStatusRequest(question);
   if(named)return readCommittedNamedSetStatus(named);
   const request=coachSetStatusRequest(question);
   return request?readCommittedSetStatus(request.mode,request.history):null;
+}
+async function readNextSetTarget(metric) {
+  const active=ACTIVE, expected=guidedWorkoutKey(active);
+  if(!active)return "There isn’t an active workout. Open Train to see a next-set target.";
+  const saved=await RWDB.get("kv","active").catch(()=>null), rows=saved?.exercises;
+  const uncertain="I couldn’t verify the next planned set. Check the exact row in Train.";
+  if(ACTIVE!==active||guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected||!Array.isArray(rows)||
+     rows.some(e=>!e||typeof e.uid!=="string"||!e.uid||!Array.isArray(e.sets)||e.sets.some(z=>!z||typeof z!=="object"))||
+     new Set(rows.map(e=>e.uid)).size!==rows.length)return uncertain;
+  if(saved.readiness?.level==="urgent"||rows.some(exerciseReportedPain))return "Stop the painful movement if it hurts. Check Train before continuing.";
+  if(saved.phaseTimer)return "A warm-up or cool-down timer needs your attention first. The next set target is in Train.";
+  if(saved.interval||saved.outdoorRun)return "Cardio is active. Finish it or check Train before looking up the next lifting set.";
+  const paused=pausedLiftingRestMs(saved)>0, resting=paused||saved.restEnd>Date.now();
+  if(resting&&saved.restSource){
+    const owner=rows.find(e=>e.uid===saved.restSource.exercise);
+    const origin=owner?.sets.filter(z=>z.id===saved.restSource.set)??[];
+    if(owner?.skipped||origin.length!==1||origin[0].done!==true||!restBelongsToSet(saved,owner,origin[0]))return uncertain;
+  }
+  const pending=z=>z.t!=="w"&&z.done!==true&&!z.excludeFromWorkout;
+  let ei=rows.findIndex(e=>!e.skipped&&e.sets.some(pending));
+  if(ei<0)return "There are no unfinished working sets in this workout.";
+  let e=rows[ei],si=e.sets.findIndex(pending),betweenPair=false;
+  if(e.group){
+    const resolved=RWGuided.resolvePairedGuidedSet?.(rows,ei);
+    if(!resolved)return "I couldn’t verify the next set in this superset. Check Train’s exact paired rows.";
+    ({ei,si}=resolved);e=rows[ei];
+    betweenPair=rows.findLastIndex(item=>item.group===e.group)!==ei;
+    if(resting&&saved.restSource?.exercise&&rows.find(owner=>owner.uid===saved.restSource.exercise)?.group===e.group){
+      const stamps=rows.filter(item=>item.group===e.group).flatMap(item=>item.sets.filter(z=>z.done===true).map(z=>z.at));
+      if(saved.restSource.at!==Math.max(0,...stamps))return uncertain;
+    }
+  }
+  const z=e.sets[si];
+  if(e.kind==="cardio")return "The next scheduled movement is cardio, not a lifting set. Check Train for its duration or rounds.";
+  if(e.kind!=="strength"||!z||z.t!=="n"||z.side||e.sides||z.at!=null||typeof z.id!=="string"||!z.id||
+     rows.flatMap(item=>item.sets).filter(item=>item.id===z.id).length!==1)return uncertain;
+  const label=setLabelSeq(e)[si], name=typeof e.name==="string"?e.name.trim().slice(0,75):"";
+  if(!/^\d+$/.test(label)||!name)return uncertain;
+  if(!e.target||!Number.isInteger(e.target.sets)||Number(label)>e.target.sets)
+    return `${name}, set ${label}, has no planned prescriptions saved. Check Train.`;
+  const answer=[];
+  if(metric!=="rest"){
+    const planned=e.target.reps;
+    const reps=/^(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?$/.exec(["number","string"].includes(typeof planned)?String(planned).trim():"");
+    const count=reps&&+reps[1]>0&&(!reps[2]||+reps[2]>=+reps[1]);
+    answer.push((e.timed||builtInTimedHold(e,z))?`This is a timed hold, not a rep count. ${RWGuided.describeTimedStrengthTarget(e.target)}`:
+      count?`Prescribed reps: ${Number(reps[1])}${reps[2]?"–"+Number(reps[2]):""}.`:"No numeric rep target is saved.");
+  }
+  if(metric!=="reps"){
+    const seconds=e.target.rest;
+    answer.push(betweenPair?"No rest between these paired lifts. Rest follows the other lift.":
+      Number.isSafeInteger(seconds)&&seconds>0&&seconds<=3600?`Prescribed rest after this set: ${seconds} seconds.`:
+      "No exercise-specific rest duration is saved for after this set.");
+  }
+  if(resting)answer.push(`Your current rest timer is ${paused?"paused":"running"}; that’s separate from this target.`);
+  return `Next planned set: ${name}, set ${label}. ${answer.join(" ")}`;
 }
 async function readCommittedSetStatus(mode, requestedHistory) {
   let result;
@@ -11716,7 +11777,7 @@ async function coachChangeTurn(q, stage = "all") {
   if(cardioMetricPairIntent(parsed.type)){await coachActiveCardioMetricPair(q,parsed);return true;}
   if(intervalEditIntent(parsed.type)){await coachIntervalTimer(q,parsed.type);return true;}
   if(restTimerEditIntent(parsed.type)){await coachRestTimer(q,parsed.type);return true;}
-  if(parsed.type==="get_rest_timer"){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
+  if(parsed.type==="get_rest_timer"&&!nextSetTargetRequest(q)){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
   const privateSetRead=privateSetStatusRequested(q);
   if(RWGuided.nextMovementQuestion?.(q)||RWGuided.machineDistanceQuestion(q)||privateSetRead){
     movementReadPending++;

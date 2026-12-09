@@ -1269,6 +1269,25 @@
       ?{number,exercise:m[2],...(metricMatch?{metric:metricMatch[0]}:{})}:null;
   }
 
+  // Ask only about an existing prescription, never advice, a logged
+  // result, or the remaining time on an already running rest timer.
+  function parseNextSetTargets(question){
+    if(typeof question!=="string"||question.length>140||/[\u0000-\u001f\u007f-\u009f;]/.test(question))return null;
+    const raw=question.normalize("NFKC").trim().toLowerCase().replace(/[‘’]/g,"'")
+      .replace(/^(?:(?:hey|okay|ok) )?coach[:,]? +/,"").replace(/^please +/,"").replace(/[?!.]$/,"").replace(/ +/g," ");
+    const metrics=String.raw`(reps and rest(?: time)?|rest(?: time)? and reps|reps|rep(?:etition)? target|rest(?: time| duration)?)`;
+    const next=String.raw`(?:(?:my|the) )?next (?:working |lifting )?set`;
+    const prefix=new RegExp(String.raw`^what(?:'s| is| are) (?:(?:the|my) )?(?:prescribed|planned) ${metrics} (for|on|after) ${next}(?: in this workout)?$`);
+    const after=new RegExp(String.raw`^what ${metrics} (?:is|are) (?:prescribed|planned) (for|on|after) ${next}(?: in this workout)?$`);
+    const amount=new RegExp(String.raw`^how (?:many (reps)|much (rest(?: time)?)) (?:is|are) (?:prescribed|planned) (for|on|after) ${next}(?: in this workout)?$`);
+    const regular=prefix.exec(raw)||after.exec(raw), alternate=!regular&&amount.exec(raw);
+    const value=regular?.[1]||(alternate&&(alternate[1]||alternate[2]));
+    if(!value)return null;
+    const metric=value.includes(" and ")?"both":value.startsWith("rest")?"rest":"reps";
+    if((regular?.[2]||alternate?.[3])==="after"&&metric!=="rest")return null;
+    return {metric};
+  }
+
   // Explicitly read saved measurements for one named interval round, never
   // reinterpret a running counter or guess which machine/round the user meant.
   function parseCurrentNamedRoundStatus(words) {
@@ -1423,6 +1442,6 @@
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

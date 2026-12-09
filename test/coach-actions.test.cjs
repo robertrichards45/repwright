@@ -1095,3 +1095,22 @@ test("recorded reps, load, or reserve can be requested for one exact named activ
     "What load did I record for set 2 of Barbell bench press. Change it?",
   ])assert.equal(C.parseCurrentNamedSetStatus(text),null,text);
 });
+
+test("read the existing next-set prescription rather than a timer, result or advice",()=>{
+  for(const [text,metric] of [
+    ["What are the prescribed reps and rest for my next set?","both"],
+    ["Hey Coach, what rest time and reps are planned for my next working set?","both"],
+    ["What's my planned rest after the next set?","rest"],
+    ["How much rest is planned after my next lifting set in this workout?","rest"],
+    ["How many reps are prescribed for my next set?","reps"],
+    ["What is the prescribed rep target for the next working set?","reps"],
+  ])assert.deepEqual(C.parseNextSetTargets(text),{metric},text);
+  for(const text of [
+    "What's next?", "How much rest is left?", "What exercise comes after this one?",
+    "How many reps did I log in my next set?", "What reps should I do for my next set?",
+    "What rest would you suggest after my next set?", "What are the prescribed reps after my next set?",
+    "What was the prescribed rest for my last set?", "What is the prescribed rest for my next set tomorrow?",
+    "What is the prescribed rest for my next set, and start it?", "Set the planned rest for my next set to 90 seconds",
+    "What are the prescribed reps and rest for my next set? Make it longer.",
+  ])assert.equal(C.parseNextSetTargets(text),null,text);
+});

@@ -150,6 +150,13 @@ async def main():
         assert "17 reps" not in pending_metric
         unfinished=await ask_numbered("What did I log for set 2 of Barbell bench press?","hasn’t been logged")
         assert not any(fragment in unfinished for fragment in ("199 lb","17 reps","135 lb"))
+        planned_q="What are the prescribed reps and rest for my next set?"
+        target=await ask_numbered(planned_q,"Barbell bench press, set 2","Prescribed reps: 8","Prescribed rest after this set: 60 seconds")
+        assert "17" not in target and "199" not in target
+        rest=await ask_numbered("What's my planned rest after the next set?","Prescribed rest after this set: 60 seconds")
+        assert "Prescribed reps" not in rest
+        planned_reps=await ask_numbered("How many reps are prescribed for my next set?","Prescribed reps: 8")
+        assert "60 seconds" not in planned_reps
         assert await recorded_work()==exact and not paid
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
@@ -167,6 +174,10 @@ async def main():
         await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
         await expect(readback).to_contain_text("Logged 0 reps in reserve for Barbell bench press, set 1.")
         assert "135 lb" not in await readback.inner_text()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill(planned_q)
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(readback).to_contain_text("Barbell bench press, set 2. Prescribed reps: 8. Prescribed rest after this set: 60 seconds.")
         assert await recorded_work()==exact_guided and not paid
         await page.get_by_role("button",name="End guidance",exact=True).click()
         await page.goto(BASE+"/#coach")
@@ -177,6 +188,33 @@ async def main():
         ambiguous_metric=await ask_numbered(weight_q,"more than once")
         assert "135 lb" not in ambiguous_metric and "455 lb" not in ambiguous_metric
         assert await recorded_work()==exact and not paid
+        for mode,markers in (
+            ("first",("Bench press, set 1","Prescribed reps: 6–8","No rest between these paired lifts")),
+            ("second",("Dumbbell curl, set 1","Prescribed reps: 12","Prescribed rest after this set: 75 seconds","current rest timer is paused")),
+            ("broken",("couldn’t verify the next set in this superset",)),
+            ("phase",("A warm-up or cool-down timer needs your attention first",)),
+        ):
+            await ctx.set_offline(False)
+            await page.evaluate("""async mode=>{
+              const w=await RWDB.get('kv','active'), t=Date.now();
+              const e=(uid,exId,name,reps,rest,logged)=>({uid,exId,name,kind:'strength',group:'pair-fixture',
+                target:{sets:2,reps,rest},sets:[{id:uid+'1',t:'n',r:'24',u:'lb',done:logged,...(logged?{at:t-1500}:{})},
+                  {id:uid+'2',t:'n',r:'29',u:'lb'}]});
+              w.exercises=[e('bench-paired','barbell-bench-press','Bench press','6-8',25,mode==='second'),
+                e('curl-paired','dumbbell-curl','Dumbbell curl',12,75,mode==='broken')];
+              w.restEnd=0;w.restFor=mode==='second'?'Current manual timer':'';
+              delete w.restSource;delete w.restPausedMs;delete w.phaseTimer;
+              if(mode==='second')w.restPausedMs=27000;
+              if(mode==='phase')w.phaseTimer={phase:'warmup',end:t+300000};
+              await RWDB.put('kv','active',w);
+            }""",mode)
+            await page.reload()
+            await expect(field).to_be_visible()
+            await ctx.set_offline(True)
+            exact=await recorded_work()
+            answer=await ask_numbered(planned_q,*markers)
+            assert all(fragment not in answer for fragment in ('24 reps','29 reps','27 seconds','25 seconds'))
+            assert await recorded_work()==exact and not paid
         await number_seed("similar-only")
         exact=await recorded_work()
         missing=await ask_numbered(question,"couldn’t find that exact exercise")
