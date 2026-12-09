@@ -90,7 +90,7 @@ window.RWLiveCoach = (() => {
     const setSummary=setReview&&dialog.querySelector("#liveCoachSetSummary");
     const setSave=setReview&&dialog.querySelector("#liveCoachSetSave");
     const setCancel=setReview&&dialog.querySelector("#liveCoachSetCancel");
-    let setDraft=null,setSaving=false,setRetryTimer,typedAssistanceTopic=false;
+    let setDraft=null,setSaving=false,setRetryTimer,assistanceTopic=false;
     const setReviewLifetime=45000;
     const freshReview=draft=>!!draft&&Date.now()-draft.reviewedAt>=0&&Date.now()-draft.reviewedAt<setReviewLifetime;
     const retainReviewOn=new Set(["peer-failed","channel-closed","provider-error","microphone-ended"]);
@@ -307,11 +307,18 @@ window.RWLiveCoach = (() => {
       speech.controller.abort();
       speech = null;
     }
-    function listenOnce(feedbackKey, automatic = false) {
+    function listenOnce(feedbackKey, automatic = false, deliberate = false) {
       if (!onDeviceCheckIn || locallyMuted || speech || call || document.hidden) return;
       if (feedbackKey) attemptedFeedback = feedbackKey;
       stopPlayback();
       const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, id:`voice-${Date.now()}-${Math.random()}`};
+      // Only the trusted general Tap to speak can authorize one private
+      // assisted preview. Auto prompts and scoped feedback never carry it.
+      if(deliberate&&!automatic&&!feedbackKey&&!current.feedbackCandidate&&!setDraft&&!setSaving&&
+         !pendingCommand?.()&&dialog.isConnected&&typedAssistanceForm){
+        const started=Date.now();
+        current.assistanceLease={id:current.id,path:location.hash,started,expires:started+18000};
+      }
       controls();
       status.textContent = feedbackKey ? "Listening for your feedback…" : "Listening for one check-in…";
       current.timeout = setTimeout(() => {
@@ -402,10 +409,31 @@ window.RWLiveCoach = (() => {
         clearSetDraft();controls();status.textContent=response;
       }};
     }
-    async function runTurn(current, words, spoken) {
+    function assistanceAssent(words,typedTrusted=false){
+      if(!assistanceTopic||typeof words!=="string")return false;
+      const type=catalog?.parse?.(words)?.type;
+      if(!["confirm","cancel"].includes(type)&&
+         !/^(?:yes|yeah|yep|sure|okay|ok|confirm|do it|go ahead|apply it|save it|no|nope|cancel)(?:[, .!]+(?:please|go ahead|do it|save it))?[.!]*$/i.test(words))return false;
+      if(typedTrusted&&/^(?:no|nope|cancel)[.!]*$/i.test(words)&&setDraft?.kind==="typed-assistance"){
+        clearSetDraft();controls();status.textContent="Canceled. Nothing was logged.";
+      }else status.textContent=setDraft?.kind==="typed-assistance"
+        ?"Tap Confirm set on the review. Nothing was logged.":"No assisted set is waiting for a save. Nothing was logged.";
+      return true;
+    }
+    function stageAssistance(words,authorized){
+      const assistance=typedAssistanceForm?.(words,{authorized,
+        blocked:!!(setSaving||feedback?.get?.()||pendingCommand?.()||setDraft&&setDraft.kind!=="typed-assistance")});
+      if(!assistance)return false;
+      assistanceTopic=true;
+      if(authorized&&!setSaving&&(!setDraft||setDraft.kind==="typed-assistance"))ownSetDraft(assistance);
+      else status.textContent=assistance.text;
+      return true;
+    }
+    async function runTurn(current, words, spoken, assistanceLease) {
       try {
-        if (!words) { status.textContent = "No check-in heard. Tap to try again."; return; }
         const isCurrent = () => current === speech && !document.hidden && dialog.isConnected;
+        if(spoken&&(!isCurrent()||current.controller.signal.aborted||call))return;
+        if (!words) { status.textContent = "No check-in heard. Tap to try again."; return; }
         if (current.automatic) {
           if (!isCurrent() || current.controller.signal.aborted) return;
           // A short, automatic check-in is permission to hear a bounded answer
@@ -426,6 +454,14 @@ window.RWLiveCoach = (() => {
             status.textContent = "Nothing was saved. Tap to answer or type your feedback.";
             return;
           }
+        }
+        if(spoken){
+          if(!current.automatic&&!current.feedbackKey&&!current.feedbackCandidate&&!feedback?.get?.()&&assistanceAssent(words))return;
+          const now=Date.now(),authorized=!!assistanceLease&&!current.automatic&&!current.feedbackKey&&!current.feedbackCandidate&&
+            assistanceLease.id===current.id&&assistanceLease.path===location.hash&&now>=assistanceLease.started&&now<assistanceLease.expires;
+          // Even blocked assistance stays local; it must never become a
+          // general AI question or a scoped exercise-feedback note.
+          if(stageAssistance(words,authorized))return;
         }
         // A read-only mixed request stays separate from set reviews,
         // command recognition and the spoken/general provider path.
@@ -496,13 +532,15 @@ window.RWLiveCoach = (() => {
       if (!current?.listening || current.id !== event.detail?.id) return;
       clearTimeout(current.timeout);
       current.listening = false;
+      const assistanceLease=current.assistanceLease;
+      delete current.assistanceLease;
       if (!event.detail.text && event.detail.notice) {
         status.textContent = current.feedbackKey ? event.detail.notice + " No feedback was saved. Tap to answer again or type it." : event.detail.notice;
         speech = null;
         controls();
         return;
       }
-      await runTurn(current,event.detail.text,true);
+      await runTurn(current,event.detail.text,true,assistanceLease);
     }
     async function sendTyped(words, feedbackKey) {
       if (!words || speech || document.hidden) return;
@@ -520,22 +558,8 @@ window.RWLiveCoach = (() => {
       const words = textInput.value.trim();
       if (!words || speech || call || document.hidden) return;
       textInput.value = "";
-      if(typedAssistanceTopic&&/^(?:yes|yeah|yep|sure|okay|ok|confirm|do it|go ahead|apply it|save it|no|nope|cancel)(?:[, .!]+(?:please|go ahead|do it|save it))?[.!]*$/i.test(words)){
-        if(event.isTrusted&&/^(?:no|nope|cancel)[.!]*$/i.test(words)&&setDraft?.kind==="typed-assistance"){
-          clearSetDraft();controls();status.textContent="Canceled. Nothing was logged.";
-        }else status.textContent=setDraft?.kind==="typed-assistance"
-          ?"Tap Confirm set on the review. Nothing was logged.":"No assisted set is waiting for a save. Nothing was logged.";
-        return;
-      }
-      const assistance=typedAssistanceForm?.(words,{authorized:event.isTrusted&&dialog.isConnected,
-        blocked:!!(setSaving||feedback?.get?.()||pendingCommand?.()||setDraft&&setDraft.kind!=="typed-assistance")});
-      if(assistance){
-        typedAssistanceTopic=true;
-        if(event.isTrusted&&!setSaving&&(!setDraft||setDraft.kind==="typed-assistance"))ownSetDraft(assistance);
-        else status.textContent=assistance.text;
-        return;
-      }
-      typedAssistanceTopic=false;
+      if(assistanceAssent(words,event.isTrusted)||stageAssistance(words,event.isTrusted&&dialog.isConnected))return;
+      assistanceTopic=false;
       if(setDraft?.kind==="typed-assistance"){clearSetDraft();controls();}
       // Only the deliberate general keyboard form can open a private food
       // review. Native recognition and model tools use different paths.
@@ -738,7 +762,7 @@ window.RWLiveCoach = (() => {
         if(setSaving)return;
         clearSetDraft();
       }
-      typedAssistanceTopic=false;
+      assistanceTopic=false;
       stopPlayback();
       audio.muted = false;
       const selected = selection();
@@ -949,7 +973,7 @@ window.RWLiveCoach = (() => {
       if(liveStartBlocked()||!mayStart()||document.hidden||!dialog.isConnected||locallyMuted||call||speech)return;
       onVoiceConsent?.();return connect();
     };
-    turn.onclick = () => listenOnce();
+    turn.onclick = event => { if(event?.isTrusted===true)listenOnce(undefined,false,true); };
     // RW-VOICE.22: context samples use the exact style, voice and intensity selected.
     const sampleText = (kind, style) => kind === "rally" ? window.RWPersonalities?.get(style).prompts[0]
       : kind === "set" ? "Bench press, eight reps at one hundred thirty-five pounds. Logged."
