@@ -1245,3 +1245,25 @@ test("incomplete numbered working sets request local clarification only for expl
   assert.equal(RWGuided.parse("Second set done: seven reps at 135 pounds").type,"set");
   assert.equal(RWGuided.parse("Second set done: seven reps at 135, and it felt about right").type,"invalid_set_effort");
 });
+
+test("explicit paired cardio metrics keep BPM, distance units and measurement meaning local",()=>{
+  assert.deepEqual(RWGuided.parse("Record heart rate 148 BPM and round distance 0.3 miles"),
+    {type:"record_cardio_metric_pair",bpm:"148",distance:"0.3",unit:"mi",mode:"round"});
+  assert.deepEqual(RWGuided.parse("Hey Coach, log my heart rate one forty-eight beats per minute and cumulative distance one point zero three kilometers"),
+    {type:"record_cardio_metric_pair",bpm:"148",distance:"1.03",unit:"km",mode:"cumulative"});
+  assert.deepEqual(RWGuided.parse("Record heart rate 155 BPM, and total distance .45 km"),
+    {type:"record_cardio_metric_pair",bpm:"155",distance:"0.45",unit:"km",mode:"cumulative"});
+  for (const words of [
+    "Record heart rate 148 BPM and round distance 0.3",
+    "Record heart rate 148 BPM and distance 0.3 miles",
+    "Record heart rate 148 and round distance 0.3 miles",
+    "Record heart rate 301 BPM and round distance 0.3 miles",
+    "Record heart rate 148 BPM and round distance -0.3 miles",
+    "Record heart rate 148 BPM and round distance point fourteen miles",
+    "Record heart rate 148 BPM and round distance 0.3 miles tomorrow",
+    "Record heart rate 148 BPM and round distance 0.3 miles?"
+  ]) assert.deepEqual(RWGuided.parse(words),{type:"invalid_cardio_metric_pair"},words);
+  assert.deepEqual(RWGuided.parse("Record heart rate 148 BPM"),{type:"record_heart_rate",value:"148"});
+  assert.deepEqual(RWGuided.parse("Record total distance 0.3 miles"),
+    {type:"record_distance",value:"0.3",unit:"mi",mode:"cumulative"});
+});

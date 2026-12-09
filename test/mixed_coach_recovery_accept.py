@@ -258,6 +258,9 @@ async def scenario(pw,width):
     await expect(final_lift).to_have_attribute("aria-pressed","true")
     if width==390:
         await page.clock.fast_forward(31000)
+        await page.get_by_label("Starting machine reading (optional)").fill("0.1 mi")
+        await page.get_by_role("button",name="Save starting reading").click()
+        await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[1].odometerStart==='0.1 mi'")
         await page.locator('[data-act=startIntervals]').first.click()
         await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.interval")
         for round_no,bpm in [(1,"146"),(2,"154")]:
@@ -291,6 +294,36 @@ async def scenario(pw,width):
         reached=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[1].sets")
         assert [z.get("hr") for z in reached]==["146","154",None],reached
         assert not reached[2].get("done"),reached
+        first_distance=page.locator('input[data-ei="1"][data-si="0"][data-in="dist"]')
+        await first_distance.fill("0.3 mi")
+        await first_distance.press("Tab")
+        await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[1].sets[0].dist==='0.3 mi'")
+        before_metrics=await page.evaluate("()=>RWDB.get('kv','active')")
+        confirm_metrics=page.locator('[data-act="guideConfirm"]')
+        before_posts=posts.copy()
+        paired="Record heart rate 155 BPM and cumulative distance 0.6 miles"
+        await one_command(paired)
+        await expect(status).to_contain_text("Finish or skip the current check-in first")
+        await expect(confirm_metrics).to_have_count(0)
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before_metrics
+        await one_command("skip")
+        await expect(status).to_contain_text("Feedback skipped.")
+        await one_command(paired)
+        await expect(status).to_contain_text("155 BPM and 0.6 mi as the machine total")
+        await expect(status).to_contain_text("Confirm or cancel.")
+        await expect(confirm_metrics).to_have_count(1)
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before_metrics
+        assert posts==before_posts
+        await one_command("confirm")
+        await expect(status).to_contain_text("Saved 155 BPM and 0.6 mi as the machine total.")
+        await expect(confirm_metrics).to_have_count(0)
+        updated=await page.evaluate("()=>RWDB.get('kv','active')")
+        before_metrics["exercises"][1]["sets"][1].update(hr="155",dist="0.6 mi")
+        assert updated==before_metrics, "only the second completed round's two reviewed readings may change"
+        assert posts==before_posts
+        reached=updated["exercises"][1]["sets"]
+        assert [z.get("hr") for z in reached]==["146","155",None]
+        assert not reached[2].get("done") and not reached[2].get("dist")
         await one_command("What’s left in my workout?")
         await expect(status).to_contain_text("Not marked complete: 1 working set and 1 cardio round")
         assert await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[1].sets")==reached
@@ -324,7 +357,11 @@ async def scenario(pw,width):
     assert saved["setCount"]==(4 if width==390 else 3) and saved["volumeLb"]==2025 and saved["prePost"]["warmup"]["minutes"]==1
     if width==390:
         cardio=saved["exercises"][1]["sets"]
-        assert len(cardio)==2 and [z.get("hr") for z in cardio]==["146","154"]
+        assert len(cardio)==2 and [z.get("hr") for z in cardio]==["146","155"]
+        assert [z.get("dist") for z in cardio]==["0.3 mi","0.6 mi"]
+        await expect(page.get_by_text("Distance covered from starting reading: 0.5 mi",exact=True)).to_be_visible()
+        await expect(page.get_by_text("Avg. heart rate 146 bpm (entered)",exact=False)).to_be_visible()
+        await expect(page.get_by_text("Avg. heart rate 155 bpm (entered)",exact=False)).to_be_visible()
         assert all(z["interval"]=={"work":30,"recovery":60} for z in cardio),cardio
         assert saved["prePost"]["cooldown"]["minutes"]==2
         projections=await page.evaluate("""id=>{
@@ -332,7 +369,12 @@ async def scenario(pw,width):
           return [sessionText(saved),JSON.stringify(workoutReviewData(saved)),coachSystem('How was my workout?')];
         }""",workout_id)
         share=projections[0]
-        assert "146" in share and "154" in share and "Cool-down" in share,share
+        assert "Avg. heart rate 146 bpm (entered)" in share and "Avg. heart rate 155 bpm (entered)" in share,share
+        assert "Cumulative distance at this round 0.6 mi" in share and "Since previous round (work + recovery) 0.3 mi" in share,share
+        assert "Distance covered from starting reading: 0.5 mi" in share and "Cool-down" in share and "Round 3:" not in share,share
+        await page.get_by_role("button",name="Share workout",exact=True).click()
+        await expect(page.locator("#shareText")).to_have_value(share)
+        await page.locator("#sheet").get_by_role("button",name="Close",exact=True).click()
         assert all("Mixed route Turkey wrap" not in text and "coachIntake" not in text for text in [*projections,*live_payloads])
         assert await page.evaluate("day=>RWDB.get('meals',day)",today)==[food]
 
