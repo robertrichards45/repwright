@@ -12523,7 +12523,7 @@ async function coachReplace(q, request, scope) {
   const exactActive=activeOnly?ACTIVE?.exercises.filter(e=>e&&!e.skipped&&
     [e.name,EXI.get(e.exId)?.n].some(name=>name&&exactName(name)===exactName(request.from)))||[]:null;
   const from=activeOnly?EXI.get(exactActive[0]?.exId):RWCoachActions.matchExercise(request.from,lib,context);
-  const to=lib.find(candidate=>exactName(candidate.n)===exactName(request.to))||RWCoachActions.matchExercise(request.to,lib,context);
+  const to=RWCoachActions.matchExercise(request.to,lib,context);
   const activeMatches=activeOnly?exactActive:ACTIVE?.exercises.filter(e=>e?.exId===from?.id&&!e?.skipped)||[];
   const refuse=message=>typedCurrent?refusedNamedActiveReplacement(q,message):coachPost(q,message);
   if((activeOnly&&activeMatches.length!==1)||(typedCurrent&&activeMatches.length>1))
