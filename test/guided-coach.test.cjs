@@ -1154,3 +1154,24 @@ test("incomplete or multiple set-and-station reports never guess a load, effort 
     "I did 7 at 135 lb, it felt good; that station is busy"
   ])assert.equal(RWGuided.parse(text).nextStationBusy,undefined,text);
 });
+
+test("rest timer skip is an explicit scoped command, never a generic stop", () => {
+  for(const text of ["Skip rest","Skip this rest","End my rest now","Cancel my rest timer","Stop the current rest timer please",
+    "Hey Coach, could you please skip the rest timer?","Coach, end the rest period","Stop this rest timer"])
+    assert.deepEqual(RWGuided.parse(text),{type:"skip_rest_timer"},text);
+  for(const text of ["Stop","Cancel","Skip","Skip the rest","Skip the rest of my workout","Do not stop the rest timer",
+    "I didn't skip rest","If it's done, cancel the rest timer","Should I skip rest?","Skip rest and move to leg press",
+    "Stop the timer","Skip cardio recovery","End the cooldown timer","Finish workout","Skip the warm-up timer"])
+    assert.notEqual(RWGuided.parse(text).type,"skip_rest_timer",text);
+});
+
+test("rest timer readback stays separate from general clocks and other workout phases", () => {
+  for(const text of ["How much rest is left?","How much rest time do I have remaining?","How much time is left on the rest timer?",
+    "How long is my rest left?","What's left on my rest timer?","Okay Coach, check my rest timer please",
+    "How long left on the rest timer?","Show the current rest timer"])
+    assert.deepEqual(RWGuided.parse(text),{type:"get_rest_timer"},text);
+  for(const text of ["How much time is left?","How much time is left on the cool-down timer?","How much recovery is left in this interval?",
+    "How much is left on my timer?","Show my warm-up timer","If it's running, check my rest timer","Don't check my rest timer",
+    "How much rest should I take?","How much rest is left and cancel it"])
+    assert.notEqual(RWGuided.parse(text).type,"get_rest_timer",text);
+});

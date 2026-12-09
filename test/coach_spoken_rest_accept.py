@@ -1,0 +1,213 @@
+"""Explicit on-device Guided rest controls. Real IndexedDB, no paid APIs."""
+import asyncio
+import os
+import re
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", os.environ.get("RW_BASE", "http://127.0.0.1:3187")).rstrip("/")
+SPEECH = """
+  window.RW_NATIVE = {guidedCoach:true};
+  window.fixtureNative = [];
+  window.ReactNativeWebView = {postMessage(message){fixtureNative.push(JSON.parse(message));}};
+  window.SpeechSynthesisUtterance = class {constructor(text){this.text=text;}};
+  Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[];},cancel(){},
+    speak(u){setTimeout(()=>u.onend?.(),0);}
+  }});
+  window.fixtureSpeak = (id,text) => dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+"""
+SEED = """async mode=>{
+  const s=(await RWDB.get('kv','state'))||window.__rw.state.S;
+  Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideHeartRate:false,
+    guideEffort:false,guidedWarmupOffer:false,coachMicMuted:false,restDefault:120});
+  await RWDB.put('kv','state',s);
+  const now=Date.now(), workout={id:'rest-fixture-'+mode,name:'Session',start:now-15000,swaps:[],
+    exercises:[{uid:'bench',name:'Barbell bench press',exId:'barbell-bench-press',kind:'strength',
+      target:{sets:2,reps:8,rest:120},sets:[{id:'one',t:'n',done:true,at:now-5000,r:'8',w:'135',u:'lb',
+        feedback:{note:'Right on target',effort:'right'}},{id:'two',t:'n',done:false,r:'',w:'',u:'lb'}]}]};
+  if(mode==='rest'||mode==='stale'){
+    Object.assign(workout,{restEnd:now+120000,restFor:'Barbell bench press',
+      restSource:{exercise:'bench',set:'one',at:now-5000}});
+  }else if(mode==='warmup'){
+    workout.exercises[0].sets[0]={id:'one',t:'n',done:false,r:'',w:'',u:'lb'};
+    workout.phaseTimer={version:1,phase:'warmup',target:180,elapsed:0,status:'running',startedAt:now};
+  }else if(mode==='cardio'){
+    workout.exercises=[{uid:'bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+      target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'r1',t:'n'},{id:'r2',t:'n'}]}];
+  }
+  await RWDB.put('kv','active',workout);
+}"""
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        context = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True)
+        blocked = []
+        async def no_provider(route):
+            request = route.request
+            if request.url.startswith(BASE+"/") and request.url.endswith("/api/health"):
+                return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+            if "/api/" in request.url:
+                if request.method == "POST":
+                    blocked.append(request.url)
+                return await route.abort()
+            if not request.url.startswith(BASE+"/"):
+                return await route.abort()
+            return await route.continue_()
+        await context.route("**/*", no_provider)
+        await context.add_init_script(SPEECH)
+        page = await context.new_page()
+        page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        await page.goto(BASE+"/#today")
+        await page.get_by_role("button", name="Start blank workout", exact=True).wait_for()
+        status = page.locator("#guidedStatus")
+        confirm = page.locator('[data-act="guideConfirm"]')
+        read = lambda: page.evaluate("()=>RWDB.get('kv','active')")
+        cancellations = lambda: page.evaluate("()=>fixtureNative.filter(x=>x.type==='restCancel').length")
+
+        async def guide(mode):
+            await page.evaluate(SEED, mode)
+            await page.goto(BASE+"/#train")
+            await page.reload()
+            await page.get_by_role("button", name="Guided Coach", exact=True).click()
+            await page.locator("#guideEffort").uncheck()
+            await page.locator("#guideSpoken").uncheck()
+            await page.locator("#guideStart").click()
+            await expect(status).to_be_visible()
+
+        async def say(text):
+            n = await page.evaluate("()=>fixtureNative.filter(x=>x.type==='guidedListen').length")
+            await page.get_by_role("button", name="Voice check-in", exact=True).click()
+            await page.wait_for_function("n=>fixtureNative.filter(x=>x.type==='guidedListen').length>n", arg=n)
+            await page.evaluate("text=>fixtureSpeak(fixtureNative.findLast(x=>x.type==='guidedListen').id,text)", text)
+
+        await guide("rest")
+        initial = await read()
+        before_native = await cancellations()
+        await say("How much rest is left?")
+        await expect(status).to_contain_text(re.compile(r"Rest timer: [1-9]\d* seconds? remaining\."))
+        spoken_remaining = int(re.search(r"Rest timer: (\d+)", await status.inner_text()).group(1))
+        current_remaining = await page.evaluate("deadline=>Math.ceil((deadline-Date.now())/1000)", initial["restEnd"])
+        assert current_remaining <= spoken_remaining <= current_remaining+2
+        assert await read() == initial
+        assert await cancellations() == before_native
+        await say("Can I skip the next exercise?")
+        await expect(confirm).to_have_count(0)
+        assert await read() == initial
+        await say("Skip the rest timer")
+        await expect(status).to_contain_text("Skip the current rest timer?")
+        await expect(confirm).to_be_visible()
+        assert await read() == initial
+        assert await cancellations() == before_native
+        await say("confirm")
+        await expect(status).to_contain_text("Rest timer skipped. Your workout log is unchanged.")
+        after = await read()
+        assert after == {**{k:v for k,v in initial.items() if k!="restSource"}, "restEnd":0, "restFor":""}
+        assert await cancellations() == before_native + 1
+
+        # A later explicit rest request must supersede a pending Guided set
+        # review, even if no timer is running.
+        await say("I did seven reps at 135 pounds")
+        await expect(confirm).to_be_visible()
+        await say("Skip the rest timer")
+        await expect(status).to_contain_text("No lifting rest timer is running.")
+        await expect(confirm).to_have_count(0)
+        await say("yes")
+        await expect(status).to_contain_text("No rest timer change is waiting for confirmation.")
+        assert await read() == after
+        assert await cancellations() == before_native + 1
+
+        # Ordinary Coach chat uses the same local action when Guided speech is unavailable.
+        await guide("rest")
+        await page.goto(BASE+"/#coach")
+        initial = await read()
+        before_native = await cancellations()
+        async def ask(words):
+            await page.locator("#coachIn").fill(words)
+            await page.locator("#coachForm").get_by_role("button",name="Send",exact=True).click()
+        chat=page.locator("#chat")
+        await ask("How much rest is left?")
+        await expect(chat.locator(".msg.a").last).to_contain_text(re.compile(r"Rest timer: [1-9]\d* seconds? remaining\."))
+        assert await read()==initial
+        await ask("Cancel the rest timer")
+        card=chat.locator(".cc-card").filter(has_text="Skip the current rest timer").last
+        await expect(card.get_by_role("button",name="Make this change",exact=True)).to_be_visible()
+        assert await read()==initial
+        await card.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(card.get_by_role("status")).to_contain_text("Cancelled")
+        assert await read()==initial
+        assert await cancellations()==before_native
+
+        await page.evaluate("async()=>{const w=await RWDB.get('kv','active');w.restEnd=0;w.restFor='';delete w.restSource;await RWDB.put('kv','active',w)}")
+        await page.reload()
+        frozen=await read()
+        await ask("Set today’s cool-down target to 7 minutes")
+        older=chat.locator(".cc-card").filter(has_text="Cool-down target").last
+        await expect(older.get_by_role("button",name="Make this change",exact=True)).to_be_visible()
+        await ask("Skip the rest timer")
+        await expect(chat.locator(".msg.a").last).to_contain_text("No lifting rest timer is running.")
+        await ask("yes, go ahead")
+        await expect(chat.locator(".msg.a").last).to_contain_text("No rest timer change is waiting for confirmation.")
+        assert await read()==frozen
+        await ask("Rest timer status")
+        await expect(chat.locator(".msg.a").last).to_contain_text("No rest timer is running.")
+        await ask("okay, go ahead")
+        await expect(chat.locator(".msg.a").last).to_contain_text("No rest timer change is waiting for confirmation.")
+        assert await read()==frozen
+        await older.get_by_role("button",name="Cancel",exact=True).click()
+
+        await guide("stale")
+        before_native = await cancellations()
+        initial = await read()
+        await say("Skip the rest timer")
+        await expect(confirm).to_be_visible()
+        # Write straight to IndexedDB without updating the page's in-memory rest.
+        # This simulates a competing transaction whose notification hasn't arrived.
+        newer = {**initial, "restEnd":initial["restEnd"]+60000}
+        await page.evaluate("w=>RWDB.put('kv','active',w)", newer)
+        await confirm.click()
+        await expect(page.get_by_text(re.compile(r"rest timer changed", re.I)).first).to_be_visible()
+        assert await read() == newer
+        assert await cancellations() == before_native
+
+        await guide("rest")
+        before_native=await cancellations()
+        snapshot=await read()
+        await say("Skip the rest timer")
+        await expect(confirm).to_be_visible()
+        # Model the clock crossing the deadline *inside* the queued IDB write;
+        # no early-skip alarm cancellation may be sent if that happens.
+        await page.evaluate("""()=>{
+          const write=RWDB.compareAndPutActive, clock=Date.now;
+          RWDB.compareAndPutActive=(expected,next,options)=>{
+            if(!options?.restDeadline)return write(expected,next,options);
+            Date.now=()=>options.restDeadline;
+            return write(expected,next,options).finally(()=>{Date.now=clock});
+          };
+        }""")
+        await confirm.click()
+        await expect(page.get_by_text(re.compile(r"rest timer changed",re.I)).first).to_be_visible()
+        assert await read()==snapshot and await cancellations()==before_native
+
+        for mode in ("warmup", "cardio"):
+            await guide(mode)
+            if mode == "cardio":
+                await page.locator('[data-act=startIntervals]').first.click()
+                await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.interval")
+            before = await read()
+            assert before.get("phaseTimer" if mode=="warmup" else "interval")
+            before_native = await cancellations()
+            await say("How much rest is left?")
+            await expect(status).to_contain_text("No lifting rest timer is running.")
+            await say("Skip the rest timer")
+            await expect(status).to_contain_text("No lifting rest timer is running.")
+            await expect(confirm).to_have_count(0)
+            assert await read() == before
+            assert await cancellations() == before_native
+
+        assert not blocked and not errors, (blocked, errors)
+        print("PASS: offline spoken rest readback, reviewed early skip, stale deadline and timer isolation")
+        await browser.close()
+
+asyncio.run(main())

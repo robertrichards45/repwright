@@ -426,11 +426,12 @@ window.RWDB = (() => {
       if(JSON.stringify(current)!==expected)return false;
       await req(store.put(next,id));return true;
     }),
-    compareAndPutActive: (expected, next) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       const read = store.get("active");
       read.onerror = () => reject(read.error);
       read.onsuccess = () => {
         if (JSON.stringify(read.result) !== expected) return resolve(false);
+        if (restDeadline!==undefined&&(!Number.isFinite(restDeadline)||read.result?.restEnd!==restDeadline||Date.now()>=restDeadline))return resolve(false);
         try {
           const write = store.put(next, "active");
           write.onerror = () => reject(write.error);

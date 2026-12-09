@@ -2979,14 +2979,38 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
   return promise;
 }
 function timerHtml() { const left = Math.max(0, Math.ceil((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" data-until="${restEnd}" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
-async function changeRestTimer(workout,deadline,change) {
-  if (!workout || ACTIVE!==workout || workout.interval || !["-15","15","skip"].includes(change)) return;
+function hasExactLiftingRest(workout,deadline) {
+  return !!workout&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
+    Number.isFinite(deadline)&&deadline>Date.now()&&workout.restEnd===deadline;
+}
+async function liftingRestReadback() {
+  const active=ACTIVE;
+  if(!active)return "There isn’t an active workout.";
+  try{
+    const saved=await RWDB.get("kv","active");
+    if(ACTIVE!==active||saved?.id!==active.id)return "The workout changed. Check the current timer in Train.";
+    if(saved.interval||saved.outdoorRun||saved.phaseTimer)return "No lifting rest timer is running.";
+    if(!hasExactLiftingRest(saved,saved.restEnd))return "No rest timer is running.";
+    const seconds=Math.ceil((saved.restEnd-Date.now())/1000);
+    return seconds>0?`Rest timer: ${seconds} second${seconds===1?"":"s"} remaining.`:"No rest timer is running.";
+  }catch{return "I couldn’t verify the current rest timer. Check Train.";}
+}
+async function changeRestTimer(workout,deadline,change,coachTarget=null) {
+  const coach=typeof coachTarget==="string";
+  const fail=(message,reason="changed")=>{
+    if(!coach&&message)toast(message);
+    return {ok:false,reason,message};
+  };
+  if (!workout || ACTIVE!==workout || workout.interval || !["-15","15","skip"].includes(change))
+    return fail(coach?"The rest timer changed. Review it in Train.":"");
   await waitForLocalActiveWrites();
-  if (ACTIVE!==workout || workout.interval || !deadline || restEnd!==deadline || workout.restEnd!==deadline)
-    return toast("The rest timer changed. Try the current timer instead.");
-  if (guidedWrite || workoutPhaseWrite || equipmentTodayWrite || finishingWorkout) return;
+  if (ACTIVE!==workout || workout.interval || !deadline || restEnd!==deadline || workout.restEnd!==deadline||
+      (coach&&(!hasExactLiftingRest(workout,deadline)||guidedWorkoutKey(workout)!==coachTarget)))
+    return fail("The rest timer changed. Try the current timer instead.");
+  if (guidedWrite || workoutPhaseWrite || equipmentTodayWrite || finishingWorkout)
+    return fail(coach?"Another workout change is saving. Try again.":"","busy");
   const now=Date.now();
-  if (deadline<=now) {tickFn();return;}
+  if (deadline<=now) {tickFn();return fail(coach?"The rest timer changed before it could be skipped.":"");}
   const proposed=change==="skip" ? 0 : deadline+Number(change)*1000;
   const nextEnd=proposed>now ? proposed : 0;
   const expected=guidedWorkoutKey(workout), draft=JSON.parse(expected);
@@ -2994,17 +3018,18 @@ async function changeRestTimer(workout,deadline,change) {
   draft.restEnd=nextEnd;
   if(!nextEnd){draft.restFor="";delete draft.restSource;}
   guidedWrite=restControlWrite=true;
-  let saved;
+  let saved,verified=false;
   try {
-    saved=await RWDB.compareAndPutActive(expected,draft);
+    saved=await RWDB.compareAndPutActive(expected,draft,coach?{restDeadline:deadline}:undefined);
+    verified=saved&&(!coach||guidedWorkoutKey(await RWDB.get("kv","active"))===guidedWorkoutKey(draft));
   } catch {
-    toast("Couldn’t save the rest timer change. Try again.");
-    return;
+    if(saved)queueOtherWindowRefresh();
+    return fail(coach?"Couldn’t verify the rest timer change. Check Train.":"Couldn’t save the rest timer change. Try again.", "storage");
   } finally {guidedWrite=restControlWrite=false;}
-  if (!saved || ACTIVE!==workout || guidedWorkoutKey(workout)!==expected) {
-    if (saved && ACTIVE===workout)activeSyncBase??=expected;
+  if (!verified || ACTIVE!==workout || guidedWorkoutKey(workout)!==expected) {
+    if ((saved||coach) && ACTIVE===workout)activeSyncBase??=expected;
     queueOtherWindowRefresh();
-    return toast("The rest timer changed. Review it in Train.");
+    return fail("The rest timer changed. Review it in Train.");
   }
   restEnd=workout.restEnd=nextEnd;
   if (nextEnd) {
@@ -3014,16 +3039,16 @@ async function changeRestTimer(workout,deadline,change) {
     const clock=$("#timer");
     if(clock)clock.dataset.until=String(nextEnd);
     tickFn();
-    return;
+    return {ok:true};
   }
   restFor=workout.restFor="";
   delete workout.restSource;
   native({type:"restCancel"});
-  // The rest state does not change any exercise fields. Don't rebuild the
-  // logger while the athlete is already entering the next set.
+  // The rest state does not change any exercise fields. Don't rebuild the logger here.
   $("#timer")?.remove();
-  if(change==="skip"){if(guide.enabled())void guide.nextCue();}
+  if(change==="skip"){if(!coach&&guide.enabled())void guide.nextCue();}
   else {haptic("success");restDone();}
+  return {ok:true,message:"Rest timer skipped. Your workout log is unchanged."};
 }
 // Count elapsed time even when the browser sleeps, but never present a chime
 // for a boundary that occurred before the current foreground visit.
@@ -3584,6 +3609,12 @@ function previewOccupiedNextStation(workout,completedExercise) {
 }
 async function dispatchGuidedAction(action) {
   const workout = ACTIVE, next = nextOpenSet(), set = next?.e.sets[next.si];
+  if(action?.type==="get_rest_timer")return {ok:true,message:await liftingRestReadback()};
+  if(action?.type==="skip_rest_timer"){
+    if(typeof action.target!=="string"||!Number.isFinite(action.deadline))
+      return {ok:false,message:"The rest timer changed. Try the current timer instead."};
+    return changeRestTimer(workout,action.deadline,"skip",action.target);
+  }
   if(action?.type==="get_workout_equipment"&&["workout","profile"].includes(action.scope))
     return {ok:true,message:coachEquipmentReadback(action.scope,workout)};
   if (!workout || !action || !Object.hasOwn(action,"type")) return {ok:false, reason:"changed"};
@@ -7718,6 +7749,12 @@ function liveCoach(previewOnly = false) {
       if(signal.aborted)return null;
       const start=coachStartTodayWorkout(words,()=>!signal.aborted);
       if(start){const result=await start;return {text:result.text,quiet:true};}
+      const restIntent=RWGuided.parse(words).type;
+      if(restIntent==="get_rest_timer"||restIntent==="skip_rest_timer"){
+        const result=await coachVoiceChange(words);
+        return signal.aborted?null:{text:result?.text,quiet:true};
+      }
+      if(recentRestNoWriteReply(words)!==null)return {text:restUnrelatedReply,quiet:true};
       const music=coachMusicTurn(words,signal);
       if(music)return music;
       const intakeReply=coachIntakeVoiceReply(words);
@@ -7733,7 +7770,7 @@ function liveCoach(previewOnly = false) {
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||coachSetPairRequested(words)||coachActivePhaseRequest(words)||(RWCoachActions.parseFuturePhaseTarget(words)||RWCoachActions.parseFuturePhaseActivity(words)||RWCoachActions.parseFuturePhaseRoutine(words))||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||coachChangeQuestion?.kind?.startsWith("cardioSection")||
+      if(cardio||coachSetPairRequested(words)||coachActivePhaseRequest(words)||(RWCoachActions.parseFuturePhaseTarget(words)||RWCoachActions.parseFuturePhaseActivity(words)||RWCoachActions.parseFuturePhaseRoutine(words))||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
         if(r)return {text:r.text,quiet:true};
@@ -7745,6 +7782,8 @@ function liveCoach(previewOnly = false) {
       // workout data. Typed/on-device controls go through commandTurn instead.
       if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
       if(coachSetNoteRequested(words))return {text:"Open Coach chat to see the private note on screen.",saved:false};
+      if(["skip_rest_timer","get_rest_timer"].includes(RWGuided.parse(words).type)||pendingCoachChange()?.restTimer)
+        return {text:"Use the written rest review in BeyondRep to control the timer. Nothing was changed here.",saved:false};
       if(coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
         return {text:"Open the written review in BeyondRep to correct that saved set. Nothing was changed here.",saved:false};
       return coachVoiceChange(words,options);
@@ -7752,7 +7791,7 @@ function liveCoach(previewOnly = false) {
     onEnd:previewOnly ? null : noteVoiceEnd,
     pendingCommand:!previewOnly ? () => {
       const pending=pendingCoachChange();
-      return pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection?pending.title:releaseGuidance.pending?.();
+      return pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer?pending.title:releaseGuidance.pending?.();
     } : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
       observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback,notice:releaseGuidance.notice} : undefined,
@@ -8154,9 +8193,7 @@ function coachLocalReference(question) {
     if(Object.hasOwn(coachGlossary,term))return coachGlossary[term];
   }
   if(/^(?:rest timer status|how much rest is left|how much time is left (?:on|in) (?:my|the) rest timer|how long (?:is left|do i have) on (?:my|the) rest timer|what's left on (?:my|the) rest timer)$/.test(q)){
-    if(!ACTIVE)return "There isn’t an active workout. Start one in Train before using a rest timer.";
-    const left=Math.max(0,Math.ceil((restEnd-Date.now())/1000));
-    return left>0?`Rest timer: ${left} second${left===1?"":"s"} remaining.`:"No rest timer is running.";
+    return liftingRestReadback();
   }
   if(/^(?:how long (?:has my|has the) workout been running|how long (?:since i started|have i been in) (?:my|this|the) workout|elapsed workout time)$/.test(q)){
     if(!ACTIVE||!Number.isFinite(ACTIVE.start))return "There isn’t an active workout with an elapsed time to show.";
@@ -8722,7 +8759,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
-    ...(proposal.foodIntake?{foodIntake:true}:{})};
+    ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change});
 }
 async function confirmCoachChange(id) {
@@ -9246,25 +9283,54 @@ async function coachActiveSetPair(q,parsed){
       return {...result,message:`Saved ${review.after} for the last set of ${review.exercise}. The rest timer and feedback stayed unchanged.`};
     },`Change the last logged set of ${review.exercise} to ${review.after}? Nothing changes until you confirm.`);
 }
+const restUnrelatedReply="No rest timer change is waiting for confirmation. Use the button on the other review to apply it.";
+function coachApprovalDirection(text,parsed){
+  if(parsed.type==="confirm"||/^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(text))return "confirm";
+  if(parsed.type==="cancel"||/^(?:no|nope|cancel|never ?mind|don't|leave it|stop)\b/.test(text))return "cancel";
+  return null;
+}
+function recentRestNoWriteReply(words,parsed=RWGuided.parse(words)){
+  const exact=RWCoachActions.normalize(words);
+  if(!coachApprovalDirection(exact,parsed))return null;
+  const latest=CHAT.findLast(row=>row.role==="assistant");
+  const at=latest?.restNoWriteAt, now=Date.now();
+  return latest?.local===true&&Number.isFinite(at)&&now>=at&&now-at<90000?at:null;
+}
+async function coachRestSkip(q) {
+  const active=ACTIVE, deadline=restEnd;
+  if(!hasExactLiftingRest(active,deadline))return coachPost(q,"No lifting rest timer is running.",{restNoWriteAt:Date.now()});
+  const target=guidedWorkoutKey(active);
+  return offerCoachChange(q,{title:"Skip the current rest timer",scopeLabel:"This rest timer only",restTimer:true,
+    rows:[{label:"Lifting rest timer",before:"Counting down",after:"Stop early"}]},async()=>{
+      if(ACTIVE!==active)return {ok:false,stale:true,message:"The rest timer changed. Try the current timer instead."};
+      const result=await dispatchGuidedAction({type:"skip_rest_timer",target,deadline});
+      return result.ok?result:{...result,stale:result.reason!=="storage"};
+    },"Skip the current rest timer? Your workout log will stay unchanged.");
+}
 async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
+  if(parsed.type==="skip_rest_timer"){await coachRestSkip(q);return true;}
+  if(parsed.type==="get_rest_timer"){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
   // 1. Answers to a pending suggestion, by voice or text.
   const pending = stage === "requests" ? null : pendingCoachChange();
   if(stage!=="requests"){
+    const restNoWriteAt=recentRestNoWriteReply(q,parsed);
+    if(restNoWriteAt!==null){await coachPost(q,restUnrelatedReply,{restNoWriteAt});return true;}
     const foodIntakeNoWriteAt=recentFoodIntakeNoWriteReply(q);
     if(foodIntakeNoWriteAt!==null){
       await coachPost(q,coachIntakeNoChange,{foodIntakeNoWriteAt});
       return true;
     }
   }
-  if (pending && (parsed.type === "confirm" || /^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(text))) {
+  const approval=coachApprovalDirection(text,parsed);
+  if (pending && approval==="confirm") {
     await chatAppend({role:"user", content:q, local:true});
     await confirmCoachChange(pending.id);
     return true;
   }
-  if (pending && (parsed.type === "cancel" || /^(?:no|nope|cancel|never ?mind|don't|leave it|stop)\b/.test(text))) {
+  if (pending && approval==="cancel") {
     await chatAppend({role:"user", content:q, local:true});
     await cancelCoachChange(pending.id);
     return true;

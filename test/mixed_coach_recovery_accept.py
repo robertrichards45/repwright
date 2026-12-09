@@ -42,23 +42,37 @@ async def scenario(pw,width):
     page=await context.new_page()
     page.set_default_timeout(7500)
     page.on("pageerror",lambda e:errors.append(str(e)))
-    await page.clock.install()
+    if width==390:
+        await page.clock.install(time="2026-12-07T12:00:00Z")
+    else:
+        await page.clock.install()
     await page.goto(BASE)
     await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
     await page.evaluate("""async interval=> {
       const now=Date.now(), s=window.__rw.state.S;
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,restDefault:30});
+      if(interval){
+        const base=RW.makeStarterProgram(), day=base.blocks[0].days.find(d=>d.items.length);
+        const monday={...day,dow:1,name:'Mixed training fixture',phaseTargets:{version:1,warmup:5,cooldown:4},items:[
+          {exId:'prep',ex:'Warm-up',kind:'warmup',note:'Easy movement before working sets'},
+          {exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',sets:2,reps:'8',rest:30},
+          {exId:'spin-bike-intervals',ex:'Spin bike',kind:'cardio',sets:3,reps:'30 s hard',rest:60},
+          {exId:'dumbbell-curl',ex:'Dumbbell curl',kind:'acc',sets:1,reps:'10',rest:0}]};
+        const plan={...base,id:'mixed-coach-program',name:'Mixed fixture plan',weeksTotal:1,revisions:[],
+          blocks:[{...base.blocks[0],weeks:[1],days:[monday]}]};
+        await RWDB.put('programs',plan.id,plan);
+        Object.assign(s,{activeProgramId:plan.id,startDate:'2026-12-07'});
+        Object.assign(s.settings,{readinessCheckIn:false,guideAutoStart:false,guideSpoken:false,guideEffort:true,guideHeartRate:true});
+      }else{
+        await RWDB.put('kv','active',{id:'mixed',name:'Mixed training fixture',start:now,swaps:[],
+          exercises:[
+            {uid:'lift',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+              target:{sets:2,reps:'8',rest:30},sets:[{id:'s1',t:'n',w:'',r:'',u:'lb'},{id:'s2',t:'n',w:'',r:'',u:'lb'}]},
+            {uid:'bike',exId:'spin-bike-steady',name:'Spin bike',kind:'cardio',
+              target:{sets:1,reps:'10 min',rest:0},sets:[{id:'b1',t:'n'}]}
+          ],phaseTargets:{version:1,warmup:5,cooldown:4}});
+      }
       await RWDB.put('kv','state',s);
-      await RWDB.put('kv','active',{id:'mixed',name:'Mixed training fixture',start:now,swaps:[],
-        exercises:[
-          {uid:'lift',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
-            target:{sets:2,reps:'8',rest:30},sets:[{id:'s1',t:'n',w:'',r:'',u:'lb'},{id:'s2',t:'n',w:'',r:'',u:'lb'}]},
-          {uid:'bike',exId:interval?'spin-bike-intervals':'spin-bike-steady',name:'Spin bike',kind:'cardio',
-            target:interval?{sets:3,reps:'30 s hard',rest:60}:{sets:1,reps:'10 min',rest:0},
-            sets:interval?[{id:'b1',t:'n'},{id:'b2',t:'n'},{id:'b3',t:'n'}]:[{id:'b1',t:'n'}]},
-          ...(interval?[{uid:'later',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',
-            target:{sets:1,reps:'10',rest:0},sets:[{id:'later1',t:'n',w:'',r:'',u:'lb'}]}]:[])
-        ],phaseTargets:{version:1,warmup:5,cooldown:4}});
       if(interval){
         const before=new Date(now);before.setDate(before.getDate()-1);
         const localDay=new Date(+before-before.getTimezoneOffset()*60000).toISOString().slice(0,10);
@@ -71,14 +85,30 @@ async def scenario(pw,width):
     await expect(auto).to_be_checked()
     await auto.uncheck()
     await page.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.automaticWorkoutReviews === false")
-    await page.goto(BASE+"/#train")
-    await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.locator("#guideSpoken").uncheck()
-    await page.locator("#guideEffort").check()
-    if width==390:
-        await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
-    await page.locator("#guideStart").click()
     status=page.locator("#guidedStatus")
+    workout_id="mixed"
+    if width==390:
+        await page.goto(BASE+"/#today")
+        await expect(page.get_by_role("button",name="Start workout: Mixed training fixture",exact=True)).to_be_visible()
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        await page.goto(BASE+"/#coach")
+        await page.locator("#coachIn").fill("Start today’s guided workout")
+        await page.locator("#coachForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page).to_have_url(BASE+"/#train")
+        await expect(page.locator(".toast")).to_contain_text("Started today’s guided workout.")
+        await expect(status).to_contain_text("Start with your planned warm-up")
+        started=await page.evaluate("()=>RWDB.get('kv','active')")
+        workout_id=started["id"]
+        assert (started["programId"],started["wk"],started["dow"])==("mixed-coach-program",1,1)
+        assert [e["exId"] for e in started["exercises"]]==["barbell-bench-press","spin-bike-intervals","dumbbell-curl"]
+        assert not started.get("prePost") and not started.get("phaseTimer") and not started.get("restEnd")
+        assert not any(z.get("done") for e in started["exercises"] for z in e["sets"])
+    else:
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideEffort").check()
+        await page.locator("#guideStart").click()
     async def one_command(words):
         await page.get_by_role("button",name="Voice check-in",exact=True).click()
         await page.evaluate("""words=>{
@@ -199,13 +229,13 @@ async def scenario(pw,width):
         rows=after_bundle["exercises"][0]["sets"]
         assert (rows[1]["r"],rows[1]["w"],rows[1]["done"],rows[1]["feedback"])==("7","135",True,{"note":"it felt about right","effort":"right","stoppedEarly":False})
         assert rows[0]==before_bundle["exercises"][0]["sets"][0]
-        assert [ex["uid"] for ex in after_bundle["exercises"]]==["lift","bike","later"]
+        assert [ex["uid"] for ex in after_bundle["exercises"]]==[ex["uid"] for ex in before_bundle["exercises"]]
         assert after_bundle["exercises"][1:]==before_bundle["exercises"][1:]
         rest_after_bundle=await page.evaluate("()=>window.__rw.restEnd()")
         assert rest_after_bundle==after_bundle["restEnd"] and rest_after_bundle>await page.evaluate("()=>Date.now()")
         handoff=page.get_by_role("region",name="Review occupied station",exact=True)
         await expect(handoff).to_contain_text("Set and feedback saved.")
-        await expect(handoff).to_contain_text("Move Spin bike to the end of today’s workout?")
+        await expect(handoff).to_contain_text("Move Spin bike — intervals to the end of today’s workout?")
         await expect(handoff.get_by_role("button",name="Move this exercise",exact=True)).to_be_visible()
         # Distinct confirmation scopes: the ordinary set confirmation must
         # not spill over into the new optional equipment change.
@@ -279,10 +309,10 @@ async def scenario(pw,width):
         await expect(cardio_set).to_have_attribute("aria-pressed","true")
     await page.locator('[data-act=finishW]').first.click()
     await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
-    await page.goto(BASE+"/#session/mixed")
+    await page.goto(BASE+"/#session/"+workout_id)
     await page.reload()
     await expect(page.get_by_role("heading",name="Mixed training fixture")).to_be_visible()
-    saved=await page.evaluate("()=>RWDB.get('sessions','mixed')")
+    saved=await page.evaluate("id=>RWDB.get('sessions',id)",workout_id)
     first, second=saved["exercises"][0]["sets"]
     assert (first["r"],first["w"],second["r"],second["w"])==("8","135","7","135"),(first,second)
     expected_note="Good, but the weight was too light" if width==390 else "My grip slipped on the last rep"
@@ -297,10 +327,10 @@ async def scenario(pw,width):
         assert len(cardio)==2 and [z.get("hr") for z in cardio]==["146","154"]
         assert all(z["interval"]=={"work":30,"recovery":60} for z in cardio),cardio
         assert saved["prePost"]["cooldown"]["minutes"]==2
-        projections=await page.evaluate("""()=>{
-          const saved=window.__rw.state.SESS.find(s=>s.id==='mixed');
+        projections=await page.evaluate("""id=>{
+          const saved=window.__rw.state.SESS.find(s=>s.id===id);
           return [sessionText(saved),JSON.stringify(workoutReviewData(saved)),coachSystem('How was my workout?')];
-        }""")
+        }""",workout_id)
         share=projections[0]
         assert "146" in share and "154" in share and "Cool-down" in share,share
         assert all("Mixed route Turkey wrap" not in text and "coachIntake" not in text for text in [*projections,*live_payloads])
@@ -325,7 +355,7 @@ async def scenario(pw,width):
         answer=page.locator("#chat .msg.a").last
         await expect(answer).to_contain_text("Recorded protein today: 35 g from 2 of 2 saved food entries.")
         assert expected_note not in await answer.inner_text()
-        assert await page.evaluate("()=>RWDB.get('sessions','mixed')")==saved
+        assert await page.evaluate("id=>RWDB.get('sessions',id)",workout_id)==saved
     else:
         assert not second.get("feedback")
         actual=saved["exercises"][1]["sets"][0]
