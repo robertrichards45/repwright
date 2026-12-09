@@ -3590,6 +3590,47 @@ function supportsGuidedIncrease(exercise, set, workout) {
     ![exercise.feedback?.effort,set.feedback?.effort].includes("pain") &&
     !exercise.feedback?.stoppedEarly && !set.feedback?.stoppedEarly;
 }
+const repeatSameLoadIntent=type=>["repeat_same_load","invalid_repeat_same_load"].includes(type);
+const repeatSameLoadHelp="Give the actual reps, like “same weight, ten reps.” Nothing was logged.";
+function exactRepeatSameLoad(workout,next,command){
+  const fail=message=>({ok:false,message:message+" Nothing was logged."});
+  if(command.type==="invalid_repeat_same_load"||!Number.isInteger(command.reps)||command.reps<1||command.reps>100)
+    return {ok:false,message:repeatSameLoadHelp};
+  if(!workout)return fail("Start a workout in Train before logging a set.");
+  if(workout.interval||workout.outdoorRun||workout.phaseTimer||restEnd>Date.now()||workout.restEnd>Date.now())
+    return fail("Finish the current timer before logging another set.");
+  const e=next?.e, current=e?.sets[next.si], prior=e?.sets[next.si-1];
+  if(!e||e.kind!=="strength"||e.assisted||e.timed||e.sides||e.group||current?.t!=="n"||current.side||current.done)
+    return fail("Use Train to log this set. Reusing a load works for regular lifting sets.");
+  if(exerciseReportedPain(e))return fail("You recorded pain for this exercise. Stop the movement if it hurts.");
+  const last=lastLoggedSet(workout),weight=String(prior?.w??""),reps=String(prior?.r??"");
+  if(!workout.id||!e.uid||!current.id||!prior?.id||prior===current||prior.side||prior.t!=="n"||!prior.done||
+     !Number.isFinite(prior.at)||last?.set!==prior||last.exercise!==e||
+     workout.exercises.filter(row=>row.uid===e.uid).length!==1||
+     e.sets.some(z=>(z!==current&&z.id===current.id)||(z!==prior&&z.id===prior.id))||
+     workout.exercises.some(row=>row.sets.some(z=>z!==prior&&z.done&&(!Number.isFinite(z.at)||z.at===prior.at)))||
+     !guidedNumber(weight,.01,2000)||!guidedNumber(reps,1,200)||!Number.isInteger(+reps))
+    return fail("I couldn’t verify a previous completed set of this exercise. Say the reps and weight you used.");
+  const unit=prior.u, definition=exOf(e.exId), basis=e.loadBasis??null;
+  if(!["lb","kg"].includes(unit)||unit!==S.settings.units||![null,"each","total"].includes(basis)||
+     e.loadBasis===undefined&&(defaultLoadBasis(definition)||S.loadBasis?.[e.exId]))
+    return fail("I couldn’t verify the previous load in your current workout units. Say the actual weight and its unit.");
+  if(RWGuided.exceedsEquipmentLoadLimit(e,Number(weight),unit))
+    return fail("The previous weight is above today’s equipment limit. Say the weight you actually used.");
+  const values={w:weight,r:String(command.reps),u:unit};
+  const amount=weight+" "+unit+(basis==="each"?" each":basis==="total"?" total":"");
+  return {ok:true,values,amount,exercise:e.name,setNumber:setLabelSeq(e)[next.si],
+    target:guidedSetKey(workout,next),workoutTarget:guidedWorkoutKey(workout)};
+}
+async function previewRepeatSameLoad(workout,next,command){
+  const review=exactRepeatSameLoad(workout,next,command);
+  if(!review.ok)return review;
+  const saved=await RWDB.get("kv","active").catch(()=>null);
+  if(ACTIVE!==workout||guidedWorkoutKey(saved)!==review.workoutTarget||guidedWorkoutKey(workout)!==review.workoutTarget||
+     guidedSetKey(workout,nextOpenSet())!==review.target)
+    return {ok:false,message:"The workout changed. Ask again from Train. Nothing was logged."};
+  return exactRepeatSameLoad(workout,nextOpenSet(),command);
+}
 const cardioMetricPairHelp = "Give both actual readings, including BPM and the distance unit. Say “record heart rate 148 BPM and round distance 0.3 miles,” or say cumulative distance for the machine total. Nothing changed.";
 const cardioMetricPairIntent = type => ["record_cardio_metric_pair","invalid_cardio_metric_pair"].includes(type);
 function reviewedCardioMetricPair(workout,action) {
@@ -3709,6 +3750,7 @@ async function dispatchGuidedAction(action) {
   }
   if(action?.type==="get_workout_equipment"&&["workout","profile"].includes(action.scope))
     return {ok:true,message:coachEquipmentReadback(action.scope,workout)};
+  if(action?.type==="preview_repeat_same_load")return previewRepeatSameLoad(workout,next,{...action,type:"repeat_same_load"});
   if(action?.type==="preview_cardio_metric_pair")return reviewedCardioMetricPair(workout,action);
   if (!workout || !action || !Object.hasOwn(action,"type")) return {ok:false, reason:"changed"};
   if(action.type==="preview_update_set_pair")return reviewedSetPair(workout,action);
@@ -3778,6 +3820,12 @@ async function dispatchGuidedAction(action) {
       if (!set || set.done || restEnd > Date.now() || action.target !== guidedSetKey(workout,next) ||
           (action.workoutTarget != null && action.workoutTarget !== expected)) return {ok:false, reason:"changed"};
       const values = action.values;
+      if(action.repeatSameLoad===true){
+        const review=exactRepeatSameLoad(workout,next,{type:"repeat_same_load",reps:Number(values?.r)});
+        if(!review.ok)return review;
+        if(!sameJson(review.values,values)||action.workoutTarget!==review.workoutTarget)
+          return {ok:false,reason:"changed",message:"The saved load changed. Nothing was logged."};
+      }
       if (next.e.kind === "cardio") {
         if (!values || Object.keys(values).length !== 1 || !guidedNumber(values.min,.1,1440)) return {ok:false, reason:"invalid"};
       } else if (next.e.kind === "strength") {
@@ -7942,7 +7990,10 @@ function legacyCoachVoice() {
 }
 const incompleteNumberedSetHelp="Give the actual reps and weight with a unit (lb or kg), or say bodyweight. Nothing was logged.";
 function liveCoachSetDraft(workout,words) {
-  if(RWGuided.parse(words).type==="incomplete_numbered_set")return {text:incompleteNumberedSetHelp};
+  const explicitKind=RWGuided.parse(words).type;
+  if(repeatSameLoadIntent(explicitKind))
+    return {text:"Use the Guided or typed Coach check-in to review the previous load locally. Nothing was logged."};
+  if(explicitKind==="incomplete_numbered_set")return {text:incompleteNumberedSetHelp};
   const label=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)\s*[:.,-]?\s*(.+)$/i.exec(words.trim());
   const ordinals={first:1,second:2,third:3,fourth:4,fifth:5,sixth:6};
   const plain=words.replace(/^log\s+(?:(?:my|the|this)\s+)?set\s*[:.,-]?\s*/i,"log ");
@@ -8091,12 +8142,18 @@ function liveCoach(previewOnly = false) {
       if(resume){const result=await resume;return signal.aborted?null:{text:result.text,quiet:true};}
       const start=coachStartTodayWorkout(words,()=>!signal.aborted);
       if(start){const result=await start;return {text:result.text,quiet:true};}
-      const restIntent=RWGuided.parse(words).type;
+      const localIntent=RWGuided.parse(words), restIntent=localIntent.type;
+      if(commandEnabled&&!localIntent.casual&&["confirm","cancel"].includes(restIntent)&&releaseGuidance.privateApproval?.(
+        Math.max(recentMovementNoWriteReply(words,localIntent)??0,recentRestNoWriteReply(words,localIntent)??0)))
+        return releaseGuidance.command?.(words,signal,options);
       if(restIntent==="get_rest_timer"||restIntent==="skip_rest_timer"){
+        releaseGuidance.revokePrivateReview?.();
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
-      if(RWGuided.nextMovementQuestion?.(words)||RWGuided.machineDistanceQuestion(words)||recentMovementNoWriteReply(words)!==null){
+      const localReadOnly=RWGuided.nextMovementQuestion?.(words)||RWGuided.machineDistanceQuestion(words);
+      if(localReadOnly)releaseGuidance.revokePrivateReview?.();
+      if(localReadOnly||recentMovementNoWriteReply(words)!==null){
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
@@ -8129,6 +8186,8 @@ function liveCoach(previewOnly = false) {
       // workout data. Typed/on-device controls go through commandTurn instead.
       if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
       if(coachSetNoteRequested(words))return {text:"Open Coach chat to see the private note on screen.",saved:false};
+      if(repeatSameLoadIntent(RWGuided.parse(words).type))
+        return {text:"Use the local Coach check-in to review the previous load. Nothing was logged.",saved:false};
       if(RWGuided.machineDistanceQuestion(words))
         return {text:"Use the on-device Coach check-in to read your saved machine distance.",saved:false};
       if(["skip_rest_timer","get_rest_timer"].includes(RWGuided.parse(words).type)||pendingCoachChange()?.restTimer)
@@ -8604,30 +8663,38 @@ function reviewCoachRest(command,question) {
   };
 }
 const coachTextSetLead = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set\b|\d+\s+reps?\b)/i;
-function reviewCoachSet(question) {
+async function reviewCoachSet(question,repeatCommand=null) {
   const compound=RWGuided.splitSetEffort(question);
   const feedback=compound&&RWGuided.setEffortFeedback(compound.note);
   if(compound&&!feedback)return toast("Use one short effort rating or log the set and feedback separately. Nothing was logged.");
   const match = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set(?:\s*:\s*|\s+))?(\d{1,3})\s+reps?\s+at\s+(\d{1,4}(?:\.\d{1,2})?)\s*(kg|kilograms?|lbs?|pounds?)(?:\s+(each|total))?[.!]?$/i.exec((compound?.head||question).trim());
-  if (!match) return toast("Include reps, weight and units, like “Log 8 reps at 135 lb.” Use Train for bodyweight or timed sets.");
-  const reps = String(Number(match[1])), weight = String(Number(match[2]));
-  const unit = /^(?:kg|kilograms?)/i.test(match[3]) ? "kg" : "lb", spokenBasis = match[4]?.toLowerCase();
+  if (!match&&!repeatCommand) return toast("Include reps, weight and units, like “Log 8 reps at 135 lb.” Use Train for bodyweight or timed sets.");
+  const workout = ACTIVE, next = nextOpenSet(), exercise = next?.e, z = exercise?.sets[next.si];
+  const repeated=repeatCommand?await previewRepeatSameLoad(workout,next,repeatCommand):null;
+  if(repeated&&(route()!=="coach"||document.hidden))return;
+  if(repeated&&!repeated.ok)return coachPost(question,repeated.message,{movementNoWriteAt:Date.now()});
+  const reps = repeated?.values.r??String(Number(match[1])), weight = repeated?.values.w??String(Number(match[2]));
+  const unit = repeated?.values.u??(/^(?:kg|kilograms?)/i.test(match[3]) ? "kg" : "lb"), spokenBasis = match?.[4]?.toLowerCase();
   if (!guidedNumber(reps,1,200) || !guidedNumber(weight,0.01,2000)) return toast("Use 1 to 200 reps and a positive weight up to 2000.");
   if (unit !== S.settings.units) return toast(`This workout uses ${S.settings.units}. Use those units or enter the set in Train.`);
-  const workout = ACTIVE, next = nextOpenSet(), exercise = next?.e, z = exercise?.sets[next.si];
   if (!workout) return toast("Start a workout in Train before logging a set.");
   if (workout.interval || workout.outdoorRun || workout.phaseTimer || restEnd > Date.now())
     return toast("Finish the current timer before logging another set.");
   if (!exercise || exercise.kind !== "strength" || exercise.timed || exercise.assisted || exercise.sides || exercise.group || z?.t !== "n")
     return toast("Use Train to log this set. Typed logging is for regular strength working sets.");
   const basis = exercise.loadBasis === undefined ? loadBasisFor(exOf(exercise.exId)) : exercise.loadBasis;
-  if (basis === "each" && spokenBasis !== "each") return toast("This exercise logs weight per hand. Include “each” or use Train to enter the weight.");
-  if (basis !== "each" && spokenBasis === "each") return toast("This exercise does not log per-hand weight. Use the full load or check the set in Train.");
-  const amount = `${weight} ${unit}${basis === "each" ? " each" : basis === "total" ? " total" : ""}`;
+  if (!repeated && basis === "each" && spokenBasis !== "each") return toast("This exercise logs weight per hand. Include “each” or use Train to enter the weight.");
+  if (!repeated && basis !== "each" && spokenBasis === "each") return toast("This exercise does not log per-hand weight. Use the full load or check the set in Train.");
+  const amount = repeated?.amount??`${weight} ${unit}${basis === "each" ? " each" : basis === "total" ? " total" : ""}`;
   const target = guidedSetKey(workout,next), workoutTarget = guidedWorkoutKey(workout), expires = Date.now()+30000;
   const showSet = `${exercise.name}, set ${setLabelSeq(exercise)[next.si]}`;
+  if(repeated){
+    await coachPost(question,"Review the previous completed set’s weight before logging this set.",{movementNoWriteAt:Date.now()});
+    if(route()!=="coach"||document.hidden||ACTIVE!==workout||guidedWorkoutKey(workout)!==workoutTarget||
+       guidedSetKey(workout,nextOpenSet())!==target)return;
+  }
   const dialog = sheet(`<h3>Review set to log</h3><p><b>${esc(showSet)}</b><br><span>${esc(reps)} reps at ${esc(amount)}</span></p>${feedback?`<p>Feedback for this set: ${esc(feedback.note)}</p>`:""}${feedback?.effort==="pain"?'<p role="status">Stop that movement if it hurts.</p>':""}
-    <p class="small mute">Only this unfinished set will change. Rest follows your workout settings.</p>
+    <p class="small mute">${repeated?"Uses the weight from the previous completed set of this exercise. ":""}Only this unfinished set will change. Rest follows your workout settings.</p>
     <div class="row"><button class="btn pri" id="confirmCoachSet">Confirm set</button><button class="btn" data-act="close">Cancel</button></div>`);
   const confirm = $("#confirmCoachSet",dialog);
   confirm.onclick = async () => {
@@ -8639,10 +8706,10 @@ function reviewCoachSet(question) {
     }
     coachBusy = true;
     try {
-      const result = await dispatchGuidedAction({type:"log_set",target,workoutTarget,values:{w:weight,r:reps,u:unit},...(feedback?{setEffort:feedback.note}:{})});
+      const result = await dispatchGuidedAction({type:"log_set",target,workoutTarget,values:{w:weight,r:reps,u:unit},...(repeated?{repeatSameLoad:true}:{}),...(feedback?{setEffort:feedback.note}:{})});
       if (dialog.isConnected) closeSheet();
       if (!result.ok) return toast(result.message||(result.reason === "storage" ? "The set couldn’t be saved. Check Train and try again." : "The workout changed. No set was logged."));
-      await chatAppend({role:"user",content:question,local:true},{role:"assistant",content:`Logged ${showSet}: ${reps} reps at ${amount}.${result.feedbackSaved?" Saved how it felt too.":""}${result.pain?" Stop that movement if it hurts.":""}`,local:true});
+      await chatAppend(...(repeated?[]:[{role:"user",content:question,local:true}]),{role:"assistant",content:`Logged ${showSet}: ${reps} reps at ${amount}.${result.feedbackSaved?" Saved how it felt too.":""}${result.pain?" Stop that movement if it hurts.":""}`,local:true});
     } catch (error) { warnSave(error); }
     finally { coachBusy=false; render(); }
   };
@@ -10609,7 +10676,14 @@ async function ask(q) {
     if(phaseGuide){await coachPost(q,phaseGuide);return;}
     const music=coachMusicTurn(q);
     if(music){const result=await music;if(result?.text)await coachPost(q,result.text);return;}
-    if(RWGuided.parse(q).type==="incomplete_numbered_set"){
+    const explicitCheckIn=RWGuided.parse(q);
+    if(repeatSameLoadIntent(explicitCheckIn.type)){
+      coachBusy=true;
+      try { await reviewCoachSet(q,explicitCheckIn); }
+      finally { coachBusy=false; if(route()==="coach")render(); }
+      return;
+    }
+    if(explicitCheckIn.type==="incomplete_numbered_set"){
       await coachPost(q,incompleteNumberedSetHelp,{movementNoWriteAt:Date.now()});
       return;
     }
@@ -12256,7 +12330,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, incompleteNumberedSetHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
