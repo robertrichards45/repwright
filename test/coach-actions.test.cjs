@@ -167,16 +167,17 @@ test("turns a five-day program into four days and keeps every main lift", () => 
 
 test("uses recorded feedback: one easy comment waits, repeated easy sessions progress, pain stops progression", () => {
   const withFeedback = (notes, rpe = "7") => notes.map((n, i) => ({id:"f" + i, start:NOW - (i + 1) * 2 * DAY, exercises:[{exId:"barbell-bench-press", name:"Barbell bench press",
-    kind:"strength", target:{reps:"6-8"}, feedback:n ? {text:n} : undefined, sets:[{t:"n", w:"205", u:"lb", r:"8", rpe, done:true}]}]}));
-  const one = C.feedbackProposal(C.feedbackSignals(withFeedback(["That was easy", null, null]), "barbell-bench-press"), {name:"bench press", load:205});
+    kind:"strength", target:{sets:2,reps:"6-8"}, feedback:n ? {text:n} : undefined,
+    sets:Array.from({length:2},()=>({t:"n",w:"205",u:"lb",r:"8",rpe,done:true}))}]}));
+  const one = C.feedbackProposal(C.feedbackSignals(withFeedback(["That was easy", null, null]), "barbell-bench-press", 4, {now:NOW}), {name:"bench press", load:205});
   assert.ok(one.wait, "a single positive comment is not enough");
-  const two = C.feedbackProposal(C.feedbackSignals(withFeedback(["That was easy", "I could have done three more reps", null]), "barbell-bench-press"), {name:"bench press", load:205});
+  const two = C.feedbackProposal(C.feedbackSignals(withFeedback(["That was easy", "I could have done three more reps", null]), "barbell-bench-press", 4, {now:NOW}), {name:"bench press", load:205});
   assert.equal(two.increase, 10);
-  const pain = C.feedbackProposal(C.feedbackSignals(withFeedback(["easy", "easy but sharp pain in my shoulder"]), "barbell-bench-press"), {name:"bench press", load:205});
+  const pain = C.feedbackProposal(C.feedbackSignals(withFeedback(["easy", "easy but sharp pain in my shoulder"]), "barbell-bench-press", 4, {now:NOW}), {name:"bench press", load:205});
   assert.ok(pain.safety && !pain.increase);
-  const grip = C.feedbackProposal(C.feedbackSignals(withFeedback(["That was easy", "my grip gave out before my chest"]), "barbell-bench-press"), {name:"bench press", load:205});
+  const grip = C.feedbackProposal(C.feedbackSignals(withFeedback(["That was easy", "my grip gave out before my chest"]), "barbell-bench-press", 4, {now:NOW}), {name:"bench press", load:205});
   assert.ok(!grip.safety, "naming a muscle is not a symptom");
-  const hard = C.feedbackProposal(C.feedbackSignals(withFeedback(["the last two reps were difficult", "too hard"], "9.5"), "barbell-bench-press"), {name:"bench press", load:205});
+  const hard = C.feedbackProposal(C.feedbackSignals(withFeedback(["the last two reps were difficult", "too hard"], "9.5"), "barbell-bench-press", 4, {now:NOW}), {name:"bench press", load:205});
   assert.equal(hard.decrease, true);
 });
 
@@ -308,4 +309,100 @@ test('explicit future phase sequence keeps today, the other phase and other days
  assert.deepEqual(program,before);
  assert.match(C.planFuturePhaseTarget(result.next,input).invalid,/no future workout.+different phase setting/i);
  assert.ok(C.planFuturePhaseTarget(program,{...input,routine:[req.routine[0],req.routine[0]]}).invalid);
+});
+
+const feedbackLift = "barbell-bench-press";
+function reviewSession(id, day, options = {}) {
+  const {start = NOW - day * DAY, weight = 205, unit = "lb", basis = "", efforts = ["easy","easy","easy"],
+    reps = [8,8,8], target = {sets:3,reps:"6-8"}, readiness, programId = "p",
+    equipment, feedback, shape = {}} = options;
+  return {id, start, programId, readiness, equipmentToday:equipment ? {available:equipment} : undefined,
+    exercises:[{exId:feedbackLift, kind:"strength", target, loadBasis:basis, feedback,
+      sets:reps.map((r,i)=>({r:String(r),w:String(weight),u:unit,t:"n",done:true,feedback:efforts[i]?{effort:efforts[i]}:undefined})),...shape}]};
+}
+function reviewOf(rows, options = {}) {
+  const signals = C.feedbackSignals(rows, feedbackLift, 4, {now:NOW, programId:"p", ...options});
+  return {signals, plan:C.feedbackProposal(signals, {name:"bench press", load:signals.anchor?.weight})};
+}
+
+test("progression takes structured working-set feedback and the comparable workout load, not warm-ups or drop sets", () => {
+  const first = reviewSession("first",1), second = reviewSession("second",3);
+  first.exercises[0].sets.unshift({done:true,t:"w",r:"5",w:"300",u:"kg",feedback:{effort:"hard"}});
+  first.exercises[0].sets.push({done:true,t:"d",r:"4",w:"5",u:"kg",feedback:{effort:"easy"}});
+  const before = structuredClone([first,second]);
+  const {signals,plan} = reviewOf([second,first]);
+  assert.deepEqual(signals.anchor,{weight:205,unit:"lb",basis:"",gymProfileId:null});
+  assert.equal(signals.hard,0);
+  assert.equal(plan.increase,10);
+  assert.deepEqual([first,second],before,"no review mutates saved workout records");
+  assert.ok(!C.feedbackProposal(signals,{name:"bench press",load:300}).increase,"a different caller load is refused");
+  for (const [weight,increment] of [[70,2.5],[100,5]])
+    assert.equal(reviewOf([reviewSession("kg1",1,{weight,unit:"kg"}),reviewSession("kg2",2,{weight,unit:"kg"})]).plan.increase,increment);
+});
+
+test("the immutable load anchor retains the exact named gym without loosening setup parity", () => {
+  const a = {...reviewSession("a",1), gymProfileId:"home-gym"};
+  const b = {...reviewSession("b",2), gymProfileId:"home-gym"};
+  const {signals, plan} = reviewOf([a,b]);
+  assert.equal(signals.anchor.gymProfileId,"home-gym");
+  assert.ok(Object.isFrozen(signals.anchor));
+  assert.equal(plan.increase,10);
+  assert.ok(!reviewOf([a,{...b,gymProfileId:"travel-gym"}]).plan.increase);
+  assert.ok(!reviewOf([a,{...b,gymProfileId:undefined}]).plan.increase);
+  assert.equal(reviewOf([a,{...b,gymProfileId:42}]).signals.anchor.gymProfileId,"home-gym");
+  assert.equal(reviewOf([{...a,gymProfileId:42},{...b,gymProfileId:42}]).signals.anchor.gymProfileId,null);
+  const actual = (s,id) => ({...s,equipmentToday:{gym:{id}}});
+  assert.equal(reviewOf([actual(a,"home-gym"),b]).plan.increase,10,"stored vs legacy representations match");
+  assert.equal(reviewOf([actual(a,"work-gym"),actual(b,"work-gym")]).signals.anchor.gymProfileId,"work-gym");
+  assert.ok(!reviewOf([actual(a,"work-gym"),actual(b,"travel-gym")]).plan.increase,"actual saved-gym selections differ");
+});
+
+test("one structured warning or contradictory hard set wins over multiple easy sessions", () => {
+  const a=reviewSession("a",1), b=reviewSession("b",2), c=reviewSession("c",3,{efforts:["easy","hard","easy"]});
+  const conflict=reviewOf([a,b,c]);
+  assert.equal(conflict.signals.hard,1);
+  assert.match(conflict.plan.hold,/hard work/);
+  assert.ok(!conflict.plan.increase);
+  const pain=reviewSession("pain",4,{efforts:["pain"],reps:[4],programId:"other"});
+  assert.match(reviewOf([a,b,pain]).plan.safety,/warning sign/);
+  const warm=reviewSession("warm",1,{shape:{sets:[{t:"w",done:true,feedback:{effort:"pain"}}]}});
+  assert.match(reviewOf([a,b,warm]).plan.safety,/warning sign/);
+  const skipped=reviewSession("skip",0,{shape:{sets:[],skipped:"pain"}});
+  assert.match(reviewOf([a,b,skipped]).plan.safety,/warning sign/);
+  const noPain=reviewSession("noPain",2,{feedback:{note:"No pain and felt easy"}});
+  assert.equal(reviewOf([a,noPain]).plan.increase,10);
+  const rpe=reviewSession("rpe",3); rpe.exercises[0].sets[1].rpe="9";
+  assert.match(reviewOf([a,b,rpe]).plan.hold,/hard work/);
+});
+
+test("progression requires full distinct and comparable recent trained days in the requested program", () => {
+  const a = reviewSession("a",1), b=reviewSession("b",3);
+  const oneUnrated = reviewSession("one",2,{efforts:["easy"]});
+  const future = reviewSession("future",-1);
+  const noWork = reviewSession("warm",2,{shape:{sets:[{t:"w",done:true,feedback:{effort:"easy"}}]}});
+  const notDone = reviewSession("incomplete",2); notDone.exercises[0].sets[1].done=false;
+  const old = [reviewSession("late",22),reviewSession("older",24)];
+  for (const [name,rows] of [
+    ["working-set feedback not workout-wide",[a,oneUnrated]],
+    ["future logs",[a,future]],
+    ["not actual working reps",[a,b,noWork]],
+    ["incomplete working sets",[a,b,notDone]],
+    ["two workouts on the same day",[a,reviewSession("same",1,{start:a.start + 60_000})]],
+    ["outside recent window",old],
+    ["different program",[a,reviewSession("other",3,{programId:"other"})]],
+    ["different load of the same unit",[a,reviewSession("load",2,{weight:200})]],
+    ["different units",[a,reviewSession("units",2,{unit:"kg"})]],
+    ["different per-side load convention",[a,reviewSession("basis",2,{basis:"each"})]],
+    ["different equipment",[a,reviewSession("gym",2,{equipment:["rack","barbell"]})]],
+    ["readiness-reduced",[a,reviewSession("reduced",2,{readiness:{applied:true,level:"reduce"}})]],
+    ["below top of range",[a,reviewSession("below",2,{reps:[8,7,8]})]],
+    ["untargeted work",[a,reviewSession("untargeted",2,{target:{reps:"6-8"}})]],
+    ["one-set target is insufficient",[a,reviewSession("one-target",2,{target:{sets:1,reps:"6-8"},reps:[8]})]],
+    ["negated easy report",[a,reviewSession("negated",2,{efforts:[],feedback:{note:"The warm-up felt easy but the work wasn't really easy"}})]],
+    ["timed or assisted variant",[a,reviewSession("assist",2,{shape:{assisted:true}})]],
+    ["exercise stopped early",[a,reviewSession("stop",2,{feedback:{stoppedEarly:true}})]]
+  ]) assert.ok(!reviewOf(rows).plan.increase,name);
+  const wt=reviewOf([a,b,noWork]);
+  assert.equal(wt.signals.sessions,2,"warm-ups do not count as trained sessions");
+  assert.ok(!reviewOf([{start:NOW - DAY, exercises:[null]}, a, {start:NOW - 3*DAY}]).plan.increase);
 });

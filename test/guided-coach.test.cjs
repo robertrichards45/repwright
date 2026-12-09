@@ -717,3 +717,12 @@ test("paired set receipt uses cached selected voice or text unless phone readbac
   assert.deepEqual(await run(),{phone:[],clips:[]});
   assert.deepEqual(await run({cached:true,device:true}),{phone:["Feedback saved."],clips:[]});
 });
+
+test("paired last set correction requires both numbers and explicit weight units",()=>{
+ const pair=RWGuided.parse("Correct my last set to nine reps at one hundred forty pounds total");
+ assert.deepEqual(pair,{type:"update_set_pair",value:"140",reps:9,unit:"lb",basis:"total"});
+ assert.equal(RWGuided.parse("Correct my last set to 9 reps at 140").type,"invalid_update_set_pair");
+ assert.equal(RWGuided.parse("Correct my last set to 9 reps").type,"update_set");
+ assert.equal(RWGuided.parse("Change my last logged set to 9 reps with 63 kg").unit,"kg");
+ assert.notEqual(RWGuided.parse("Correct yesterday’s last set to 9 reps at 140 lb").type,"update_set_pair");
+});

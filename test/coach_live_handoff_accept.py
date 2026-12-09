@@ -27,7 +27,15 @@ async def main():
             await r.continue_()
         await ctx.route("**/*", route)
         await ctx.add_init_script("""window.fixtureMicOpened=0; window.fixtureMicStopped=0;
-          const track={enabled:true,stop(){window.fixtureMicStopped++;}};
+          const track=window.fixtureMic={enabled:true,stop(){window.fixtureMicStopped++;}};
+          window.fixtureOnline=true;
+          Object.defineProperty(navigator,'onLine',{get:()=>window.fixtureOnline});
+          window.fixtureSetOnline=online=>{
+            window.fixtureOnline=online;
+            dispatchEvent(new Event(online?'online':'offline'));
+          };
+          window.fixtureVoiceEvent=(type,more={})=>
+            fixtureCoachPeer.events.onmessage({data:JSON.stringify({type,...more})});
           Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{window.fixtureMicOpened++;
             return {getTracks:()=>[track],getAudioTracks:()=>[track]};}});
           window.fixtureCoachEvents=[];
@@ -68,10 +76,36 @@ async def main():
 
         await page.get_by_role("button", name="Start live voice").click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
-        await page.evaluate("() => { fixtureCoachPeer.connectionState='disconnected'; fixtureCoachPeer.onconnectionstatechange(); }")
-        await expect(page.locator("#liveCoachStatus")).to_contain_text("Trying to recover")
+        await page.evaluate("""() => {
+          fixtureCoachPeer.connectionState='connected';
+          fixtureSetOnline(false);
+        }""")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("mic is paused")
+        assert not await page.evaluate("fixtureMic.enabled")
+        await page.evaluate("""() => {
+          fixtureCoachPeer.connectionState='disconnected';
+          fixtureCoachPeer.onconnectionstatechange();
+          fixtureSetOnline(true);
+          fixtureVoiceEvent('response.function_call_arguments.done',{
+            name:'beyondrep_review_feedback',call_id:'stale-offline',arguments:JSON.stringify({
+              request:'Answer my workout check-in: Too hard after the sixth rep'})});
+        }""")
+        await expect(page.locator("#liveCoachSetReview")).to_be_hidden()
+        assert not await page.evaluate("fixtureMic.enabled")
+        await page.get_by_role("button",name="Mute mic",exact=True).click()
         await page.evaluate("() => { fixtureCoachPeer.connectionState='connected'; fixtureCoachPeer.onconnectionstatechange(); }")
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Voice connection restored")
+        assert not await page.evaluate("fixtureMic.enabled"), "recovery preserves the member’s mute"
+        await page.get_by_role("button",name="Unmute mic",exact=True).click()
+        assert await page.evaluate("fixtureMic.enabled")
+        await page.evaluate("""() => fixtureVoiceEvent('response.function_call_arguments.done',{
+          name:'beyondrep_review_feedback',call_id:'stale-restored',arguments:JSON.stringify({
+            request:'Answer my workout check-in: Too hard after the sixth rep'})})""")
+        await expect(page.locator("#liveCoachSetReview")).to_be_hidden()
+        await page.evaluate("""() => {
+          fixtureVoiceEvent('input_audio_buffer.speech_started');
+          fixtureVoiceEvent('input_audio_buffer.speech_stopped');
+        }""")
         assert await page.evaluate("fixtureMicStopped") == 0 and len(handshakes) == 1
         assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0].feedback || null")
         await expect(page.locator("#liveCoachFeedbackSpeak")).to_be_hidden()

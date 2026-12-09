@@ -172,8 +172,51 @@ async def main():
 
         print("Recorded feedback (16)")
         r = await say("I think my current program is too easy")
-        check("Barbell bench press" in r and "235 lb" in r and "felt easy" in r, "16 uses two recorded 'easy' sessions to propose a heavier bench")
+        check("235 lb" not in r and "Barbell bench press" in r and "don’t point to a change" in r,
+              "16 unlike working weights cannot justify adding load")
+        fixture_original=await page.evaluate("""async()=>{
+          const entries=await Promise.all(["y","o"].map(id=>RWDB.get('sessions',id)));
+          for(const row of entries){
+            const next=structuredClone(row), e=next.exercises[0];
+            e.feedback={note:"That was easy",effort:"easy"};
+            for(const z of e.sets)Object.assign(z,{w:"225",u:"lb",r:"8",rpe:"7",done:true,t:"n"});
+            await RWDB.put('sessions',row.id,next);
+          }
+          return entries;
+        }""")
+        feedback_plan_before=await prog()
+        r=await say("I think my current program is too easy")
+        check("Barbell bench press" in r and "235 lb" in r and "felt easy" in r, "16 uses two comparable completed sessions to review a heavier bench")
+        check(await prog()==feedback_plan_before, "16 reviewing the increase doesn't save it")
+        newer=await page.evaluate("""async()=>{
+          const row=await RWDB.get('sessions','y'), next=structuredClone(row);
+          next.exercises[0].sets[0].feedback={effort:"pain",note:""};
+          await RWDB.put('sessions',row.id,next);
+          return row;
+        }""")
+        r=await tap("coachChangeConfirm")
+        check("saved training evidence or equipment limits changed" in r and await prog()==feedback_plan_before, "16 feedback arriving during review blocks the earlier increase")
+        await page.evaluate("async row=>await RWDB.put('sessions',row.id,row)",newer)
+        r=await say("I think my current program is too easy")
+        check("235 lb" in r, "16 a fresh valid review is still offered")
         await tap("coachChangeCancel")
+        saved_gym_profiles=await page.evaluate("""async()=>{
+          const rows=await RWDB.get('kv','gymProfiles');
+          for(const id of ["y","o"]){
+            const entry=await RWDB.get('sessions',id);
+            entry.equipmentToday={version:1,gym:{id:"home",label:"Home"},available:["bb","bn","rk"]};
+            await RWDB.put('sessions',id,entry);
+          }
+          await RWDB.put('kv','gymProfiles',rows.map(row=>row.id==="home"?{...row,loadLimits:[
+             {exerciseId:"barbell-bench-press",basis:"",weight:225,unit:"lb"}
+          ]}:row));
+          return rows;
+        }""")
+        r=await say("I think my current program is too easy")
+        check("exceed your recorded equipment limit" in r and "235 lb" not in r and await prog()==feedback_plan_before,
+              "16 a matched saved-gym cap overrides a comparable progression signal")
+        await page.evaluate("async rows=>await RWDB.put('kv','gymProfiles',rows)",saved_gym_profiles)
+        await page.evaluate("async list=>{for(const row of list)await RWDB.put('sessions',row.id,row);}",fixture_original)
 
         print("Workout in progress (7–11, 18, 23, 26)")
         await page.evaluate(ACTIVE); await page.reload(); await page.wait_for_timeout(800)

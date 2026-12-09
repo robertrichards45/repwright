@@ -3304,7 +3304,33 @@ function supportsGuidedIncrease(exercise, set, workout) {
     ![exercise.feedback?.effort,set.feedback?.effort].includes("pain") &&
     !exercise.feedback?.stoppedEarly && !set.feedback?.stoppedEarly;
 }
-const lastGuidedEdits = new Set(["undo_last_set","update_set","update_set_load","record_heart_rate","record_distance","record_duration","record_effort"]);
+const lastGuidedEdits = new Set(["undo_last_set","update_set","update_set_load","update_set_pair","record_heart_rate","record_distance","record_duration","record_effort"]);
+function reviewedSetPair(workout,action){
+  if(!workout)return {ok:false,message:"Start or reopen the workout in Train before correcting a set."};
+  if(workout.interval||workout.outdoorRun)return {ok:false,message:"Stop the active cardio tracker before correcting a lifting set."};
+  const last=lastLoggedSet(workout),e=last?.exercise,z=last?.set;
+  const tied=z&&workout.exercises.some(row=>row.sets.some(set=>set!==z&&set.done&&set.at===z.at));
+  if(!z||tied||e.skipped||e.kind!=="strength"||e.assisted||e.timed||e.sides||e.group||z.t!=="n")
+    return {ok:false,message:"I couldn’t identify one regular completed lifting set to correct. Use Train. Nothing changed."};
+  if(!["lb","kg"].includes(action.unit)||action.unit!==S.settings.units||(["lb","kg"].includes(z.u)&&z.u!==action.unit))
+    return {ok:false,message:"Use the current and recorded set’s matching unit, or correct it in Train. Nothing changed."};
+  if(!guidedNumber(action.value,.01,2000)||!Number.isInteger(action.reps)||action.reps<1||action.reps>100||
+     action.basis!==undefined&&!["each","total"].includes(action.basis))
+    return {ok:false,message:"Give exact reps and a positive weight with units. Nothing changed."};
+  const basis=e.loadBasis??loadBasisFor(exOf(e.exId));
+  if(action.basis&&!["each","total"].includes(basis))
+    return {ok:false,message:"I couldn’t verify how this exercise counts load. Use Train. Nothing changed."};
+  let load=Number(action.value);
+  if(action.basis&&action.basis!==basis)load=basis==="each"?Math.round(load*50)/100:load*2;
+  if(!guidedNumber(String(load),.01,2000))
+    return {ok:false,message:"That load after conversion is outside what the workout can log. Nothing changed."};
+  const basisText=basis==="each"?" each":basis==="total"?" total":"";
+  const before=`${z.r||"No"} reps · ${z.w===""||z.w==null?"no weight logged":z.w+" "+(z.u||action.unit)+basisText}`;
+  const after=`${action.reps} reps at ${load} ${action.unit}${basisText}`;
+  if(Number(z.r)===action.reps&&Number(z.w)===load&&z.u===action.unit)
+    return {ok:false,message:`The last set already shows ${after}. Nothing changed.`};
+  return {ok:true,exercise:e.name,exerciseId:e.uid,set:z.id,target:guidedWorkoutKey(workout),before,after,values:{r:String(action.reps),w:String(load),u:action.unit}};
+}
 function applyGuidedSetEdit(action, exercise, set) {
   const value = action.value;
   if (action.type === "update_set" && exercise.kind === "strength" && guidedNumber(value,1,200) && Number.isInteger(+value)) {
@@ -3347,6 +3373,7 @@ async function dispatchGuidedAction(action) {
   if(action?.type==="get_workout_equipment"&&["workout","profile"].includes(action.scope))
     return {ok:true,message:coachEquipmentReadback(action.scope,workout)};
   if (!workout || !action || !Object.hasOwn(action,"type")) return {ok:false, reason:"changed"};
+  if(action.type==="preview_update_set_pair")return reviewedSetPair(workout,action);
   if(action.type==="under_limit_targets"){
     const exercise=workout.exercises.find(row=>row.uid===action.exercise);
     if(next?.e!==exercise)return {ok:false,message:"The next exercise changed. Ask again from the right workout."};
@@ -3508,6 +3535,10 @@ async function dispatchGuidedAction(action) {
         delete entry.at;
         if (last.exercise.kind === "cardio") entry.excludeFromWorkout = true;
         if (cancelRest) { draft.restEnd = 0; draft.restFor = ""; delete draft.restSource; }
+      } else if(action.type==="update_set_pair"){
+        const reviewed=reviewedSetPair(workout,action);
+        if(!reviewed.ok||reviewed.exerciseId!==last.exercise.uid||reviewed.set!==last.set.id)return {ok:false,reason:"invalid",message:reviewed.message};
+        Object.assign(entry,reviewed.values);
       } else if (!applyGuidedSetEdit(action,exercise,entry)) return {ok:false, reason:"invalid"};
     } else if (action.type === "extend_rest_timer" || action.type === "start_rest_timer") {
       if (!Number.isInteger(action.seconds) || action.seconds < 5 || action.seconds > 300 ||
@@ -3574,6 +3605,12 @@ async function dispatchGuidedAction(action) {
         native({type:"restCancel"});
       }
       render();
+      if(action.type==="update_set_pair"){
+        const saved=await RWDB.get("kv","active").catch(()=>null);
+        if(!sameJson(saved,draft))return {ok:false,reason:"unverified",message:"I couldn’t verify both corrections. Check Train before trying again."};
+        return {ok:true,exercise:last.exercise.name,undo:{type:"active",before:expected,after:JSON.stringify(draft)}};
+      }
+      return {ok:true, exercise:last.exercise.name};      render();
       return {ok:true, exercise:last.exercise.name};
     }
     if (action.type === "skip_exercise") next.e.skipped = "busy";
@@ -7271,18 +7308,24 @@ function liveCoach(previewOnly = false) {
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||coachActivePhaseRequest(words)||(RWCoachActions.parseFuturePhaseTarget(words)||RWCoachActions.parseFuturePhaseActivity(words)||RWCoachActions.parseFuturePhaseRoutine(words))||pending?.cardioSection||pending?.phaseTarget||coachChangeQuestion?.kind?.startsWith("cardioSection")||
+      if(cardio||coachSetPairRequested(words)||coachActivePhaseRequest(words)||(RWCoachActions.parseFuturePhaseTarget(words)||RWCoachActions.parseFuturePhaseActivity(words)||RWCoachActions.parseFuturePhaseRoutine(words))||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
         if(r)return {text:r.text,quiet:true};
       }
       return commandEnabled?releaseGuidance.command?.(words,signal,options):null;
     } : undefined,
-    changeTurn:previewOnly || !canAsk ? null : coachVoiceChange,
+    changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
+      // A generative provider cannot stage or confirm a correction of actual
+      // workout data. Typed/on-device controls go through commandTurn instead.
+      if(coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
+        return {text:"Open the written review in BeyondRep to correct that saved set. Nothing was changed here.",saved:false};
+      return coachVoiceChange(words,options);
+    },
     onEnd:previewOnly ? null : noteVoiceEnd,
     pendingCommand:!previewOnly ? () => {
       const pending=pendingCoachChange();
-      return pending?.cardioSection||pending?.phaseTarget?pending.title:releaseGuidance.pending?.();
+      return pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection?pending.title:releaseGuidance.pending?.();
     } : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
       observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback,notice:releaseGuidance.notice} : undefined,
@@ -8124,7 +8167,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
   coachChangeQuestion = null;
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
-    ...(proposal.phaseTarget?{phaseTarget:true}:{})};
+    ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change});
 }
 async function confirmCoachChange(id) {
@@ -8323,14 +8366,14 @@ function coachPlanTarget(scope, q) {
   if (scope === "phase") return {scope:"phase", week:curWeek(), dow:null, label:"Rest of this phase"};
   return {scope:"program", week:curWeek(), dow:null, label:"All future workouts in this program"};
 }
-function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, revalidate = null, scheduleGuard = null}) {
+function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, revalidate = null, revalidateFailure = "", scheduleGuard = null}) {
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
   return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,
     confirm:confirm || `${title} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
-      if(revalidate&&!revalidate())return {ok:false,stale:true,message:"The schedule changed. Check the new scope before confirming."};
+      if(revalidate&&!await revalidate())return {ok:false,stale:!revalidateFailure,message:revalidateFailure||"The schedule changed. Check the new scope before confirming."};
       const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${name}`,scheduleGuard);
       if (!r.ok) return r;
       if (["plan","today","train"].includes(route())) render();
@@ -8437,6 +8480,21 @@ function coachCloudChange(text) {
   return {content:content + (skipped ? "\n\n" + skipped.trim() : ""),
     change:{id, status:"pending", title, rows:plan.rows, reason:plan.reason, scope:label, major:true}};
 }
+function coachSetPairRequested(words){
+  return ["update_set_pair","invalid_update_set_pair"].includes(RWGuided.parse(words).type);
+}
+async function coachActiveSetPair(q,parsed){
+  if(parsed.type==="invalid_update_set_pair")
+    return coachPost(q,"Give both exact values, like “Correct my last set to 8 reps at 135 lb.” Nothing changed.");
+  const review=reviewedSetPair(ACTIVE,parsed);
+  if(!review.ok)return coachPost(q,review.message);
+  return offerCoachChange(q,{title:"Correct the last logged set",localSetCorrection:true,scopeLabel:"This saved set only",
+    rows:[{label:review.exercise,before:review.before,after:review.after}]},async()=>{
+      const result=await dispatchGuidedAction({...parsed,target:review.target,exercise:review.exerciseId,set:review.set});
+      if(!result.ok)return {...result,stale:false,message:result.message||"The workout changed or couldn’t be saved. Review the set again in Train."};
+      return {...result,message:`Saved ${review.after} for the last set of ${review.exercise}. The rest timer and feedback stayed unchanged.`};
+    },`Change the last logged set of ${review.exercise} to ${review.after}? Nothing changes until you confirm.`);
+}
 async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
@@ -8477,6 +8535,7 @@ async function coachChangeTurn(q, stage = "all") {
   }
   if (stage === "answers") return false;
   // 3. New requests, most specific first. All of these run on the device.
+  if(["update_set_pair","invalid_update_set_pair"].includes(parsed.type)){await coachActiveSetPair(q,parsed);return true;}
   const phaseTarget=coachActivePhaseRequest(q);
   if(phaseTarget){await coachActivePhaseTarget(q,phaseTarget);return true;}
   const futurePhase=C.parseFuturePhaseTarget(q)||C.parseFuturePhaseActivity(q)||C.parseFuturePhaseRoutine(q);
@@ -8810,70 +8869,108 @@ async function coachTime(q, request) {
     {title:`Fit workouts into about ${request.minutes} minutes`, label:target.label, reason:"Main lifts keep all their sets. Accessories lose sets first, then the last accessories are removed."});
 }
 async function coachEquipmentCap(q, cap) {
-  const lib = coachKnownExercises(), p = prog();
-  const context = [...(ACTIVE?.exercises || []).map(e => e.exId), ...(p ? p.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))) : [])];
+  const workout = ACTIVE, expectedWorkout = guidedWorkoutKey(workout), lib = coachKnownExercises(), p = prog();
+  const context = [...(workout?.exercises || []).map(e => e.exId), ...(p ? p.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))) : [])];
   const movement = RWCoachActions.matchExercise(cap.exercise, lib, context);
   if (!movement) return coachPost(q, `Which exercise is that limit for? I couldn’t match “${cap.exercise}”.`);
   const unit = cap.unit || S.settings.units;
-  const live = ACTIVE?.exercises.find(e => e.exId === movement.id && !e.skipped);
-  const planned = p?.blocks.flatMap(b => b.days.flatMap(d => d.items)).find(i => i.exId === movement.id);
-  const plannedLoad = Number(/^(\d+(?:\.\d+)?)/.exec(String(planned?.load || ""))?.[1]) || null;
-  const liveLoad = live ? Math.max(0, ...live.sets.filter(z => !recordedSet(live, z)).map(z => Number(z.w) || 0)) : 0;
-  const lastLoad = (() => { for (const s of SESS) for (const e of s.exercises) if (e.exId === movement.id) { const w = Math.max(0, ...e.sets.filter(z => z.done).map(z => Number(z.w) || 0)); if (w) return w; } return 0; })();
-  const weight = liveLoad || plannedLoad || lastLoad;
-  const reps = Number(String(live?.target?.reps || planned?.reps || "8").split(/[-–]/)[0]) || 8;
-  const sets = Number(live?.sets.filter(z => !recordedSet(live, z)).length || planned?.sets) || 3;
-  const goals = S.profile.goals || [], goal = goals.some(g => g === "strength" || g === "powerlifting") ? "strength"
-    : goals.some(g => g === "muscle" || g === "bodybuilding") ? "size" : goals[0] === "conditioning" ? "endurance" : "strength";
-  const gear = equipFor(ACTIVE?.profile);
-  const result = weight ? RWCoachActions.planEquipmentCap({exercise:movement, weight, reps, sets, unit, cap:cap.cap, goal}, lib, gear.length ? [...gear, ...(movement.e || "").split(/[|+]/)] : null) : {fits:true};
+  if (!["lb","kg"].includes(unit) || !(cap.cap > 0 && cap.cap <= 2000)) return coachPost(q, "Give the equipment limit in pounds or kilograms.");
+  const currentUnits = S.settings.units;
+  const stillCurrent = () => ACTIVE === workout && guidedWorkoutKey(ACTIVE) === expectedWorkout && S.settings.units === currentUnits;
   const raw = (await RWDB.get("kv", "gymProfiles")) ?? null;
+  if (!stillCurrent()) return coachPost(q, "Your workout changed before I could review the limit. Ask me again.");
+  const expectedGyms = JSON.stringify(raw);
   let gyms = [];
   try { gyms = RWNamedGyms.normalize(raw, Object.keys(RW.EQUIP)); } catch {}
-  const today = ACTIVE?.equipmentToday?.gym?.id;
-  const gym = (cap.home ? gyms.find(g => /home/i.test(g.label)) : null) || gyms.find(g => g.id === today) || (gyms.length === 1 ? gyms[0] : null);
+  const today = workout?.equipmentToday?.gym?.id;
+  const home = cap.home && gyms.find(g => /home/i.test(g.label));
+  const gym = cap.home ? home : gyms.find(g => g.id === today) || (!today && gyms.length === 1 ? gyms[0] : null);
+  const differentGym = !!(gym && today && gym.id !== today);
+  const matching = workout?.exercises.filter(e => e.exId === movement.id && !e.skipped) || [];
+  const live = !differentGym && matching.length === 1 ? matching[0] : null;
+  const planned = live?.target || p?.blocks.flatMap(b => b.days.flatMap(d => d.items)).find(i => i.exId === movement.id);
+  const convert = (value, from) => {
+    if (typeof value !== "number" && typeof value !== "string") return null;
+    if (!["lb","kg"].includes(from) || !/^\d+(?:\.\d+)?$/.test(String(value).trim())) return null;
+    const n = Number(value);
+    return n > 0 && n <= 2000 ? (from === unit ? n : unit === "kg" ? n * KG : n / KG) : null;
+  };
+  const planWeight = /^(\d+(?:\.\d+)?)\s*(lb|lbs|pounds?|kg|kilograms?)$/i.exec(String(planned?.load || "").trim());
+  const plannedLoad = planWeight ? convert(planWeight[1], /^k/i.test(planWeight[2]) ? "kg" : "lb") : null;
+  const open = live ? live.sets.filter(z => !recordedSet(live, z) && z.t !== "w") : [];
+  const hasUnknown = open.some(z => z.w !== "" && z.w != null && Number(z.w) !== 0 && convert(z.w,z.u) === null);
+  const liveLoad = Math.max(0, ...open.map(z => convert(z.w,z.u) || 0));
+  let historyLoad = 0;
+  for (const session of SESS) {
+    historyLoad = Math.max(0, ...session.exercises.filter(e => e.exId === movement.id && !e.skipped)
+      .flatMap(e => e.sets.filter(z => z.done && z.t !== "w" && z.t !== "d").map(z => convert(z.w,z.u) || 0)));
+    if (historyLoad) break;
+  }
+  const weight = hasUnknown ? 0 : liveLoad || plannedLoad || historyLoad;
+  const weightLabel = Number(weight.toFixed(2));
+  const source = liveLoad ? "an unfinished set’s saved load" : plannedLoad ? "the planned load" : "the last known working load";
+  const reps = Number(String(planned?.reps || "8").split(/[-–]/)[0]) || 8;
+  const sets = open.length || Number(planned?.sets) || 3;
+  const goals = S.profile.goals || [], goal = goals.some(g => g === "strength" || g === "powerlifting") ? "strength"
+    : goals.some(g => g === "muscle" || g === "bodybuilding") ? "size" : goals[0] === "conditioning" ? "endurance" : "strength";
+  const actualGear = () => confirmedEquipment(!differentGym && workout?.equipmentToday?.version === 1
+    ? workout.equipmentToday.available : gym?.equipment || equipFor(workout?.profile));
+  const gear = actualGear(), gearKey = JSON.stringify(gear), equipmentProfile = {...trainingProfile(),equipment:gear};
+  const allowedMovement = allowed(movement,equipmentProfile);
+  // Do not carry a machine load onto a different implement just because both
+  // can train the same movement. The unilateral option must use the same gear.
+  const equipmentKeys = item => (item.e || "").split("|").map(alt=>alt.split("+").sort().join("+"));
+  const originalGear = equipmentKeys(movement);
+  const allowedOptions = lib.filter(candidate => candidate.id !== movement.id && allowed(candidate,equipmentProfile) &&
+    equipmentKeys(candidate).some(key=>originalGear.includes(key) && hasEquip(key,gear)));
+  const result = weight && allowedMovement ? RWCoachActions.planEquipmentCap({exercise:movement, weight, reps, sets, unit, cap:cap.cap, goal}, allowedOptions, gear) : {fits:true};
   coachChangeQuestion = null;
-  if (result.fits) {
-    const text = weight ? `${movement.n} is planned at ${weight} ${unit}, which already fits under ${cap.cap} ${unit}.` : `I’ll remember ${cap.cap} ${unit} as the ${movement.n} limit.`;
-    if (!gym) return coachPost(q, text + (gyms.length ? " Which saved gym is this? Save it under Settings → Gyms, or tell me the gym name." : " Save a gym under Settings → Gyms and I can remember this limit for it."));
-    return offerGymLimit(q, gym, raw, movement, cap.cap, unit, text + ` Save ${cap.cap} ${unit} as ${gym.label}’s ${movement.n} limit?`);
+  const applyToWorkout = live && open.length && open.every(z=>z.t == null || z.t === "n") && allowedMovement && !live.assisted && !live.timed && !live.sides && !live.group
+    && !exerciseReportedPain(live) && !workout.interval && !workout.outdoorRun;
+  if (result.fits || !applyToWorkout) {
+    const detail = !allowedMovement ? `I can’t verify ${movement.n} is available and suitable in that equipment setup. I won’t prescribe it for this workout.`
+      : weight && weight <= cap.cap ? `${movement.n}: ${source} is ${weightLabel} ${unit}, which fits under ${cap.cap} ${unit}.`
+      : !weight ? "I couldn’t verify a comparable weight with explicit units. I won’t change any sets based on a guess."
+      : `I won’t change ${movement.n} in this workout without one matching, unstarted set and the right equipment.`;
+    if (gym) return offerGymLimit(q, gym, raw, movement, cap.cap, unit, detail + ` Save ${cap.cap} ${unit} as ${gym.label}’s ${movement.n} limit?`);
+    return coachPost(q, detail + (cap.home ? " Save your Home gym under Settings → Gyms to remember the limit." : " Use Settings → Gyms to remember this limit for the right gym."));
   }
   const [best, other] = result.options;
-  const say = `${cap.cap} ${unit} is your machine’s limit, not your strength limit. Your plan calls for ${sets}×${reps} at ${weight} ${unit}. I recommend ${best.summary}: ${best.why}${other ? ` Another option is ${other.summary}. ${other.why}` : ""} ${gym ? `I’ll also remember the ${cap.cap} ${unit} limit for ${gym.label}, so a better-equipped gym keeps your normal targets.` : ""} Should I ${live ? "change today’s sets" : "save that for today’s plan"}?`;
+  const say = `${cap.cap} ${unit} is your machine’s limit, not your strength limit. ${source[0].toUpperCase()+source.slice(1)} is ${weightLabel} ${unit}. I recommend ${best.summary}: ${best.why}${other ? ` Another option is ${other.summary}. ${other.why}` : ""} ${gym ? `I’ll also remember the ${cap.cap} ${unit} limit for ${gym.label}, so a better-equipped gym keeps your normal targets.` : ""} Should I change today’s remaining sets?`;
   const save = async () => {
-    let out = {ok:true}, undoActive = null;
-    if (live) {
-      const after = cloneEx(ACTIVE.exercises), index = ACTIVE.exercises.indexOf(live), copy = after[index];
-      copy.workoutLoadLimit = {weight:cap.cap, unit};
-      if (best.exerciseId === movement.id) {
-        for (const set of copy.sets.filter(z => !recordedSet(copy, z))) { set.w = String(best.weight); set.u = unit; set.r = ""; }
-        copy.target = {...copy.target, reps:best.reps, rest:best.rest, note:[copy.target?.note, best.tempo].filter(Boolean).join(" · ")};
-      } else {
-        const to = EX.find(x => x.id === best.exerciseId), open = copy.sets.filter(z => !recordedSet(copy, z)).length;
-        const replacement = makeExercise({exId:to.id, kind:"acc", sets:open, reps:best.reps, rest:copy.target?.rest});
-        replacement.planned = movement.id; replacement.workoutLoadLimit = {weight:cap.cap, unit};
-        for (const set of replacement.sets) { set.w = String(best.weight); set.u = unit; }
-        if (started(copy)) { copy.sets = copy.sets.filter(z => recordedSet(copy, z)); after.splice(index + 1, 0, replacement); } else after.splice(index, 1, replacement);
-      }
-      const r = await coachActiveWrite({title:`Work within the ${cap.cap} ${unit} ${movement.n}`, after, diff:[best.summary], expectedWorkout:JSON.stringify(ACTIVE)});
-      if (!r.ok) return r;
-      undoActive = r.undo;
+    const stale = {ok:false, stale:true, message:"The workout or its equipment changed. Review the limit again before confirming."};
+    if (!stillCurrent() || JSON.stringify(actualGear()) !== gearKey || !allowed(EXI.get(best.exerciseId), {...trainingProfile(),equipment:actualGear()})) return stale;
+    if (gym && JSON.stringify((await RWDB.get("kv", "gymProfiles")) ?? null) !== expectedGyms) return stale;
+    if (!stillCurrent() || JSON.stringify(actualGear()) !== gearKey) return stale;
+    const after = cloneEx(workout.exercises), index = workout.exercises.indexOf(live), copy = after[index];
+    copy.workoutLoadLimit = {weight:cap.cap, unit};
+    if (best.exerciseId === movement.id) {
+      for (const set of copy.sets.filter(z => !recordedSet(copy, z) && z.t !== "w")) { set.w = String(best.weight); set.u = unit; set.r = ""; }
+      copy.target = {...copy.target, reps:best.reps, rest:best.rest, note:[copy.target?.note, best.tempo].filter(Boolean).join(" · ")};
+    } else {
+      const keep = copy.sets.filter(z => recordedSet(copy,z) || z.t === "w");
+      const replacement = makeExercise({exId:best.exerciseId, kind:"acc", sets:open.length, reps:best.reps, rest:copy.target?.rest});
+      replacement.planned = movement.id; replacement.workoutLoadLimit = {weight:cap.cap, unit};
+      for (const set of replacement.sets) { set.w = String(best.weight); set.u = unit; }
+      if (keep.length) { copy.sets = keep; after.splice(index + 1, 0, replacement); } else after.splice(index, 1, replacement);
     }
+    const written = await coachActiveWrite({title:`Work within the ${cap.cap} ${unit} ${movement.n}`, after, diff:[best.summary], expectedWorkout});
+    if (!written.ok) return written;
+    let gymReceipt = "Save this gym under Settings → Gyms to remember the limit next time.";
     if (gym) {
-      const fresh = (await RWDB.get("kv", "gymProfiles")) ?? null;
-      const next = RWNamedGyms.rememberLoadLimit(fresh, gym.id, {exerciseId:movement.id, basis:"", weight:cap.cap, unit}, Object.keys(RW.EQUIP));
-      if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(fresh), next)) return {ok:false, message:"Your saved gyms changed. Ask me again."};
-      const stored = await RWDB.get("kv", "gymProfiles");
-      if (!RWNamedGyms.loadLimit(stored.find(g => g.id === gym.id), movement.id, "")) return {ok:false, message:"I couldn’t confirm the gym limit saved."};
-      out.undo = undoActive || {type:"gym", before:JSON.stringify(fresh), after:JSON.stringify(stored)};
-    } else out.undo = undoActive;
-    out.message = `${live ? `Today’s ${movement.n} now uses ${best.summary}. ` : ""}${gym ? `Saved ${cap.cap} ${unit} as ${gym.label}’s ${movement.n} limit; other gyms keep your normal targets.` : "Save this gym under Settings → Gyms so I can remember the limit next time."}`;
-    out.after = () => coachResumeGuided();
-    return out;
+      gymReceipt = "The workout changed, but I couldn’t verify the saved gym limit. Check Settings → Gyms.";
+      try {
+        const next = RWNamedGyms.rememberLoadLimit(raw, gym.id, {exerciseId:movement.id, basis:"", weight:cap.cap, unit}, Object.keys(RW.EQUIP));
+        if (await RWDB.compareAndPutGymProfiles(expectedGyms, next)) {
+          const stored = await RWDB.get("kv", "gymProfiles");
+          if (JSON.stringify(stored) === JSON.stringify(next)) gymReceipt = `Saved ${cap.cap} ${unit} as ${gym.label}’s ${movement.n} limit; other gyms keep your normal targets.`;
+        }
+      } catch {}
+    }
+    return {ok:true, undo:written.undo, message:`Today’s ${movement.n} now uses ${best.summary}. ${gymReceipt}`, after:() => coachResumeGuided()};
   };
-  if (!live && !gym) return coachPost(q, say.replace(/ Should I .*$/, "") + " Start the workout here, or save this gym under Settings → Gyms, and I’ll apply it.");
-  return offerCoachChange(q, {title:`Work within the ${cap.cap} ${unit} ${movement.n}`, rows:[{label:movement.n, before:`${sets}×${reps} at ${weight} ${unit}`, after:best.summary},
-    ...(gym ? [{label:`${gym.label} limit`, before:"not saved", after:`${cap.cap} ${unit}`}] : [])], reason:best.why, scopeLabel:live ? "This workout and this gym" : `${gym.label} only`, major:false}, save, say);
+  return offerCoachChange(q, {title:`Work within the ${cap.cap} ${unit} ${movement.n}`, rows:[{label:movement.n, before:`${sets}×${reps} at ${weightLabel} ${unit}`, after:best.summary},
+    ...(gym ? [{label:`${gym.label} limit`, before:"not saved", after:`${cap.cap} ${unit}`}] : [])], reason:best.why, scopeLabel:gym ? "This workout and this gym" : "This workout only", major:false}, save, say);
 }
 // "I'm at Big Gym today": use that saved gym's equipment and its saved limits for this workout only. Exercises that
 // need missing equipment get the app's ranked substitutes; limits from the previous gym are dropped.
@@ -8938,36 +9035,60 @@ function offerGymLimit(q, gym, raw, movement, weight, unit, say) {
 }
 // "Too easy" / "review my notes": use recorded feedback and numbers, one main lift at a time, never on one comment.
 async function coachFromFeedback(q, want) {
-  const p = prog();
-  if (!p) return false;
-  const lib = coachKnownExercises(), week = curWeek(), block = blockFor(p, week);
-  const mains = [...new Set(block.days.flatMap(d => d.items.filter(i => i.kind === "main").map(i => i.exId)))];
-  const findings = [];
-  for (const exId of mains) {
-    const name = exOf(exId).n, recent = SESS.find(s => s.exercises.some(e => e.exId === exId));
-    const top = recent ? Math.max(0, ...recent.exercises.filter(e => e.exId === exId).flatMap(e => e.sets.filter(z => z.done).map(z => Number(z.w) || 0))) : 0;
-    const unit = recent?.exercises.find(e => e.exId === exId)?.sets.find(z => z.u)?.u || S.settings.units;
-    const verdict = RWCoachActions.feedbackProposal(RWCoachActions.feedbackSignals(SESS, exId), {name, load:top});
-    findings.push({exId, name, top, unit, verdict});
-  }
-  const safety = findings.find(f => f.verdict.safety);
-  if (safety) { await coachPost(q, safety.verdict.safety); return true; }
-  const up = findings.filter(f => f.verdict.increase && f.top);
-  if (!up.length) {
-    const lines = findings.map(f => f.verdict.wait || f.verdict.hold || (f.verdict.decrease ? `${f.name}: ${f.verdict.why} Consider holding the weight.` : "")).filter(Boolean);
-    if (!lines.length && !want.feedback) return false;
-    await coachPost(q, (lines.length ? lines.slice(0, 3).join(" ") : "I don’t have enough recorded feedback yet.") + " I’ll keep watching your sets and feedback before changing loads.");
+  const p=prog();
+  if(!p)return false;
+  const lib=coachKnownExercises(), week=curWeek(), block=blockFor(p,week);
+  const mains=[...new Set(block.days.flatMap(d=>d.items.filter(i=>i.kind==="main").map(i=>i.exId)))];
+  if(!mains.length)return coachPost(q,"This training phase doesn’t have a main lifting target I can review. Nothing changed.");
+  const inputs=async()=>{
+    const [rows,rawGyms,active,settings]=await Promise.all([RWDB.all("sessions"),RWDB.get("kv","gymProfiles"),RWDB.get("kv","active"),RWDB.get("kv","state")]);
+    return {sessions:rows.map(([,row])=>row),gyms:RWNamedGyms.normalize(rawGyms??null,Object.keys(RW.EQUIP)),active,settings};
+  };
+  const review=({sessions,gyms,active,settings})=>mains.map(exId=>{
+    const name=exOf(exId).n, signals=RWCoachActions.feedbackSignals(sessions,exId,4,{programId:p.id});
+    const anchor=signals.anchor, verdict=RWCoachActions.feedbackProposal(signals,{name,load:anchor?.weight||0});
+    if(!verdict.increase||!anchor)return {exId,name,verdict};
+    const workout=active?.programId===p.id?active:null, exercise=workout?.exercises?.find(e=>e.exId===exId&&!e.skipped);
+    const next=anchor.weight+verdict.increase;
+    const gym=anchor.gymProfileId?gyms.find(g=>g.id===anchor.gymProfileId):null;
+    const caps=[exercise?.workoutLoadLimit,RWNamedGyms.loadLimit(gym,exId,anchor.basis),RWNamedGyms.loadLimit(gym,exId,"")];
+    const exceeds=caps.some(cap=>cap&&RWGuided.exceedsEquipmentLoadLimit({workoutLoadLimit:cap},next,anchor.unit));
+    const restricted=workout&&(workout.readiness?.level&&workout.readiness.level!=="keep"||exercise&&exerciseReportedPain(exercise));
+    const profile=trainingProfile(p);
+    if(settings?.pause||S.pause||restricted||!allowed(exOf(exId),profile))
+      return {exId,name,verdict:{hold:`I’ll keep ${name} unchanged while your current readiness, plan, or equipment rules don’t support adding load.`}};
+    if(exceeds)return {exId,name,verdict:{hold:`A higher ${name} target would exceed your recorded equipment limit. I’ll keep it unchanged.`}};
+    const load=`${next} ${anchor.unit}${anchor.basis? " "+anchor.basis:""}`;
+    return {exId,name,verdict,load};
+  });
+  let findings;
+  try{findings=review(await inputs());}catch{return coachPost(q,"I couldn’t verify the saved training evidence. Nothing changed.");}
+  if(prog()?.id!==p.id)return coachPost(q,"The active plan changed. Ask again before reviewing an increase.");
+  const safety=findings.find(f=>f.verdict.safety);
+  if(safety){await coachPost(q,safety.verdict.safety);return true;}
+  const up=findings.filter(f=>f.load);
+  if(!up.length){
+    const lines=findings.map(f=>f.verdict.wait||f.verdict.hold||(f.verdict.decrease?`${f.name}: ${f.verdict.why} Consider holding the weight.`:"")).filter(Boolean);
+    await coachPost(q,(lines.length?lines.slice(0,3).join(" "):"I don’t have enough recorded feedback yet.")+" I’ll keep watching your sets and feedback before changing loads.");
     return true;
   }
-  let next = p, rows = [];
-  for (const f of up) {
-    const r = RWCoachActions.planPrescription(next, {exId:f.exId, changes:{load:`${f.top + f.verdict.increase} ${f.unit}`}, scope:"program", currentWeek:week}, lib);
-    if (r.invalid) continue;
-    next = r.next; rows.push(...r.rows.slice(0, 2));
+  let next=p, rows=[];
+  const reviewed=[];
+  for(const f of up){
+    const r=RWCoachActions.planPrescription(next,{exId:f.exId,changes:{load:f.load},scope:"program",currentWeek:week},lib);
+    if(r.invalid)continue;
+    next=r.next;rows.push(...r.rows.slice(0,2));reviewed.push(f);
   }
-  if (next === p) return false;
-  await offerProgramPlan(q, {next, rows}, {title:`Increase ${up.map(f => f.name).join(" and ")}`, label:"All future workouts",
-    reason:up.map(f => f.verdict.why).join(" "), confirm:`${up.map(f => `${f.verdict.why} I suggest ${f.name} at ${f.top + f.verdict.increase} ${f.unit}`).join(". ")}. Save that to your plan?`});
+  if(next===p)return coachPost(q,"I don’t have a supported upcoming target to change. Nothing changed.");
+  await offerProgramPlan(q,{next,rows},{title:`Increase ${reviewed.map(f=>f.name).join(" and ")}`,label:"All future workouts",
+    reason:reviewed.map(f=>f.verdict.why).join(" "),
+    confirm:`${reviewed.map(f=>`${f.verdict.why} I suggest ${f.name} at ${f.load}.`).join(" ")} Save that to your plan?`,
+    revalidateFailure:"The saved training evidence or equipment limits changed. Ask Coach to review again; nothing was saved.",
+    revalidate:async()=>{
+      const latest=review(await inputs());
+      return prog()?.id===p.id&&curWeek()===week&&!latest.some(f=>f.verdict.safety)&&
+        reviewed.every(f=>latest.some(row=>row.exId===f.exId&&row.load===f.load));
+    }});
   return true;
 }
 
@@ -8979,7 +9100,7 @@ async function ask(q) {
     const music=coachMusicTurn(q);
     if(music){const result=await music;if(result?.text)await coachPost(q,result.text);return;}
     if(await coachChangeTurn(q,"answers"))return;
-    if((coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseFuturePhaseActivity(q)||RWCoachActions.parseFuturePhaseRoutine(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
+    if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseFuturePhaseActivity(q)||RWCoachActions.parseFuturePhaseRoutine(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
     const onDevice=equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??

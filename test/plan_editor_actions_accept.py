@@ -13,7 +13,7 @@ SEED = """async (ts) => {
 async def main():
     fails = []
     async with async_playwright() as p:
-        b = await p.chromium.launch()
+        b = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         for (w, h, ts) in [(375, 667, "largest"), (390, 844, "standard"), (430, 932, "larger")]:
             ctx = await b.new_context(viewport={"width": w, "height": h}, is_mobile=True, has_touch=True)
             await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())

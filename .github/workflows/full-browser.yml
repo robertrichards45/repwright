@@ -6,6 +6,7 @@ on:
     paths:
       - 'public/**'
       - 'test/**'
+      - 'scripts/run-browser-suites.sh'
       - 'package.json'
       - '*.js'
       - '.github/workflows/full-browser.yml'
@@ -46,61 +47,62 @@ jobs:
           PORT=3188 RW_FEEDBACK_FILE=/tmp/fb.jsonl node server.js > /tmp/s3188.log 2>&1 &
           trap 'kill $(jobs -p) 2>/dev/null || true; tail -50 /tmp/s3187.log' EXIT
           for port in 3187 3123 3188; do for i in {1..40}; do curl -fsS http://127.0.0.1:$port/api/health >/dev/null && break; sleep 1; done; done
-          python test/accept.py
-          python test/accessibility_accept.py
-          python test/ai_disclosure_accept.py
-          python test/backup_active_accept.py
-          python test/browser_gps_commit_accept.py
-          python test/cardio_countdown_accept.py
-          python test/checkin_outcomes_accept.py
-          python test/coach_feedback_accept.py
-          python test/coach_set_feedback_status_accept.py
-          python test/coach_checkin_recovery_accept.py
-          python test/coach_live_handoff_accept.py
-          python test/mixed_coach_recovery_accept.py
-          python test/coach_local_voice_retry_accept.py
-          python test/coach_memory_accept.py
-          python test/coach_modes_accept.py
-          python test/directive_accept.py
-          python test/dispatcher_accept.py
-          python test/dumbbell_accept.py
-          python test/exercise_setup_accept.py
-          python test/exercise_feedback_commit_accept.py
-          python test/false_activation_accept.py
-          python test/feature_switches_accept.py
-          python test/forged_launch_accept.py
-          python test/intro_startup_accept.py
-          python test/handsfree_panel_accept.py
-          python test/history_set_feedback_accept.py
-          python test/instructions_accept.py
-          python test/journey_accept.py
-          python test/library_accept.py
-          python test/memory_injection_accept.py
-          python test/manual_set_commit_accept.py
-          python test/mic_mute_accept.py
-          python test/multiwindow_accept.py
-          python test/navigation_accept.py
-          python test/workout_music_accept.py
-          python test/new_user_calm_accept.py
-          python test/nutrition_accept.py
-          python test/premium.py
-          python test/problem_report_accept.py
-          python test/private_feedback_csv_accept.py
-          python test/progression_validation_accept.py
-          python test/records_accept.py
-          python test/schedule_accept.py
-          python test/session_adjust_accept.py
-          python test/set_types_accept.py
-          python test/stage2.py
-          python test/substitution_accept.py
-          python test/templates_accept.py
-          python test/timezone_accept.py
-          python test/voice_corrections_accept.py
-          python test/voice_identity_accept.py
-          python test/model_check_accept.py
-          python test/text_size_accept.py
-          python test/guided_warmup_start_accept.py
-          python test/plan_editor_actions_accept.py
-          python test/coach_change_accept.py
-          python test/diagnostics_accept.py
-          python test/coach_concurrency_accept.py
+          bash scripts/run-browser-suites.sh \
+            test/accept.py \
+            test/accessibility_accept.py \
+            test/ai_disclosure_accept.py \
+            test/backup_active_accept.py \
+            test/browser_gps_commit_accept.py \
+            test/cardio_countdown_accept.py \
+            test/checkin_outcomes_accept.py \
+            test/coach_feedback_accept.py \
+            test/coach_set_feedback_status_accept.py \
+            test/coach_checkin_recovery_accept.py \
+            test/coach_live_handoff_accept.py \
+            test/mixed_coach_recovery_accept.py \
+            test/coach_local_voice_retry_accept.py \
+            test/coach_memory_accept.py \
+            test/coach_modes_accept.py \
+            test/directive_accept.py \
+            test/dispatcher_accept.py \
+            test/dumbbell_accept.py \
+            test/exercise_setup_accept.py \
+            test/exercise_feedback_commit_accept.py \
+            test/false_activation_accept.py \
+            test/feature_switches_accept.py \
+            test/forged_launch_accept.py \
+            test/intro_startup_accept.py \
+            test/handsfree_panel_accept.py \
+            test/history_set_feedback_accept.py \
+            test/instructions_accept.py \
+            test/journey_accept.py \
+            test/library_accept.py \
+            test/memory_injection_accept.py \
+            test/manual_set_commit_accept.py \
+            test/mic_mute_accept.py \
+            test/multiwindow_accept.py \
+            test/navigation_accept.py \
+            test/workout_music_accept.py \
+            test/new_user_calm_accept.py \
+            test/nutrition_accept.py \
+            test/premium.py \
+            test/problem_report_accept.py \
+            test/private_feedback_csv_accept.py \
+            test/progression_validation_accept.py \
+            test/records_accept.py \
+            test/schedule_accept.py \
+            test/session_adjust_accept.py \
+            test/set_types_accept.py \
+            test/stage2.py \
+            test/substitution_accept.py \
+            test/templates_accept.py \
+            test/timezone_accept.py \
+            test/voice_corrections_accept.py \
+            test/voice_identity_accept.py \
+            test/model_check_accept.py \
+            test/text_size_accept.py \
+            test/guided_warmup_start_accept.py \
+            test/plan_editor_actions_accept.py \
+            test/coach_change_accept.py \
+            test/diagnostics_accept.py \
+            test/coach_concurrency_accept.py
