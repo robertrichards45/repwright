@@ -55,7 +55,9 @@ async def scenario(pw,width):
             target:{sets:2,reps:'8',rest:30},sets:[{id:'s1',t:'n',w:'',r:'',u:'lb'},{id:'s2',t:'n',w:'',r:'',u:'lb'}]},
           {uid:'bike',exId:interval?'spin-bike-intervals':'spin-bike-steady',name:'Spin bike',kind:'cardio',
             target:interval?{sets:3,reps:'30 s hard',rest:60}:{sets:1,reps:'10 min',rest:0},
-            sets:interval?[{id:'b1',t:'n'},{id:'b2',t:'n'},{id:'b3',t:'n'}]:[{id:'b1',t:'n'}]}
+            sets:interval?[{id:'b1',t:'n'},{id:'b2',t:'n'},{id:'b3',t:'n'}]:[{id:'b1',t:'n'}]},
+          ...(interval?[{uid:'later',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',
+            target:{sets:1,reps:'10',rest:0},sets:[{id:'later1',t:'n',w:'',r:'',u:'lb'}]}]:[])
         ],phaseTargets:{version:1,warmup:5,cooldown:4}});
       if(interval){
         const before=new Date(now);before.setDate(before.getDate()-1);
@@ -91,7 +93,7 @@ async def scenario(pw,width):
     if width==390:
         before_progress=await page.evaluate("()=>RWDB.get('kv','active')")
         await one_command("How many sets do I have left in my workout?")
-        await expect(status).to_contain_text("Not marked complete: 2 working sets and 3 cardio rounds")
+        await expect(status).to_contain_text("Not marked complete: 3 working sets and 3 cardio rounds")
         assert await page.evaluate("()=>RWDB.get('kv','active')")==before_progress
     await one_command("I did eight at one hundred thirty-five pounds")
     await expect(status).to_contain_text("Confirm or cancel")
@@ -188,14 +190,34 @@ async def scenario(pw,width):
         before_bundle=await page.evaluate("()=>RWDB.get('kv','active')")
         await one_command("First set done: seven reps at 135 pounds, and it felt about right")
         await expect(status).to_contain_text("set number doesn’t match")
-        await one_command("Second set done: seven reps at 135 pounds, and it felt about right")
+        await one_command("Second set done: seven reps at 135 pounds, and it felt about right, but the next machine is occupied")
         await expect(status).to_contain_text("Feedback for this set: it felt about right")
         assert await page.evaluate("()=>RWDB.get('kv','active')")==before_bundle
         await one_command("confirm")
         await expect(final_lift).to_have_attribute("aria-pressed","true")
-        rows=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
+        after_bundle=await page.evaluate("()=>RWDB.get('kv','active')")
+        rows=after_bundle["exercises"][0]["sets"]
         assert (rows[1]["r"],rows[1]["w"],rows[1]["done"],rows[1]["feedback"])==("7","135",True,{"note":"it felt about right","effort":"right","stoppedEarly":False})
         assert rows[0]==before_bundle["exercises"][0]["sets"][0]
+        assert [ex["uid"] for ex in after_bundle["exercises"]]==["lift","bike","later"]
+        assert after_bundle["exercises"][1:]==before_bundle["exercises"][1:]
+        rest_after_bundle=await page.evaluate("()=>window.__rw.restEnd()")
+        assert rest_after_bundle==after_bundle["restEnd"] and rest_after_bundle>await page.evaluate("()=>Date.now()")
+        handoff=page.get_by_role("region",name="Review occupied station",exact=True)
+        await expect(handoff).to_contain_text("Set and feedback saved.")
+        await expect(handoff).to_contain_text("Move Spin bike to the end of today’s workout?")
+        await expect(handoff.get_by_role("button",name="Move this exercise",exact=True)).to_be_visible()
+        # Distinct confirmation scopes: the ordinary set confirmation must
+        # not spill over into the new optional equipment change.
+        await page.clock.fast_forward(2200)
+        await one_command("confirm")
+        await expect(page.get_by_text("Use the occupied-station review buttons",exact=False).first).to_be_visible()
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==after_bundle
+        assert await page.evaluate("()=>window.__rw.restEnd()")==rest_after_bundle
+        await handoff.get_by_role("button",name="Keep workout order",exact=True).click()
+        await expect(handoff).to_have_count(0)
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==after_bundle
+        assert await page.evaluate("()=>window.__rw.restEnd()")==rest_after_bundle
     else:
         await page.locator('input[data-ei="0"][data-si="1"][data-in="r"]').fill("7")
         await page.locator('input[data-ei="0"][data-si="1"][data-in="w"]').fill("135")
@@ -237,7 +259,7 @@ async def scenario(pw,width):
         assert [z.get("hr") for z in reached]==["146","154",None],reached
         assert not reached[2].get("done"),reached
         await one_command("What’s left in my workout?")
-        await expect(status).to_contain_text("Not marked complete: 1 cardio round. Spin bike (1 round).")
+        await expect(status).to_contain_text("Not marked complete: 1 working set and 1 cardio round")
         assert await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[1].sets")==reached
         await one_command("log cool-down for two minutes")
         await expect(status).to_contain_text("Confirm or cancel")
@@ -306,6 +328,65 @@ async def scenario(pw,width):
         actual=saved["exercises"][1]["sets"][0]
         assert float(actual["min"])==11.25, actual
     assert not await page.evaluate("()=>RWDB.get('kv','active')")
+    if width==390:
+        # Fresh local workouts in the same browser exercise explicit approval
+        # and a concurrent edit without changing the mixed journey above.
+        async def stage_station_move(workout_id):
+            await page.evaluate("""async id=>{
+              const station=(uid,name,exId,rest)=>({uid,name,exId,kind:'strength',
+                target:{sets:1,reps:'8',rest},sets:[{id:uid+'-1',t:'n',w:'',r:'',u:'lb'}]});
+              await RWDB.put('kv','active',{id,name:'Station handoff fixture',start:Date.now(),swaps:[],
+                exercises:[station('lift','Barbell bench press','barbell-bench-press',30),
+                  station('occupied','Dumbbell curl','dumbbell-curl',0),
+                  station('later','Dumbbell shoulder press','dumbbell-shoulder-press',0)]});
+            }""",workout_id)
+            await page.goto(BASE+"/#train")
+            await page.reload()
+            start_guide=page.get_by_role("button",name="Guided Coach",exact=True)
+            end_guide=page.get_by_role("button",name="End guidance",exact=True)
+            await expect(start_guide.or_(end_guide)).to_be_visible()
+            if await start_guide.is_visible():
+                await start_guide.click()
+                await page.locator("#guideSpoken").uncheck()
+                await page.locator("#guideStart").click()
+            await one_command("First set done: eight reps at 135 pounds, and it felt about right, but the next machine is occupied")
+            await expect(status).to_contain_text("Feedback for this set: it felt about right")
+            await one_command("confirm")
+            station=page.get_by_role("region",name="Review occupied station",exact=True)
+            await expect(station).to_contain_text("Move Dumbbell curl to the end")
+            before=await page.evaluate("()=>RWDB.get('kv','active')")
+            assert [row["uid"] for row in before["exercises"]]==["lift","occupied","later"]
+            assert before["restEnd"]==await page.evaluate("()=>window.__rw.restEnd()")
+            assert before["restEnd"]>await page.evaluate("()=>Date.now()")
+            saved_set=before["exercises"][0]["sets"][0]
+            assert (saved_set["r"],saved_set["w"],saved_set["done"],saved_set["feedback"]["note"])==("8","135",True,"it felt about right")
+            return station,before
+
+        station,before=await stage_station_move("station-approved")
+        approve=station.get_by_role("button",name="Move this exercise",exact=True)
+        await approve.evaluate("(button)=>{button.click();button.click();}")
+        await expect(page.get_by_text("Moved Dumbbell curl to the end of this workout.",exact=True)).to_be_visible()
+        await expect(station).to_have_count(0)
+        after=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert after["exercises"]==[before["exercises"][0],before["exercises"][2],{**before["exercises"][1],"deferCount":1}],after
+        assert after["restEnd"]==before["restEnd"]==await page.evaluate("()=>window.__rw.restEnd()")
+        await page.reload()
+        await expect(page.get_by_text("Dumbbell shoulder press",exact=True).first).to_be_visible()
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==after
+
+        station,before=await stage_station_move("station-stale")
+        competing=await page.evaluate("""async()=>{
+          const fresh=await RWDB.get('kv','active');
+          fresh.exercises[1].target.reps='12';
+          await RWDB.put('kv','active',fresh);
+          return fresh;
+        }""")
+        assert competing!=before and competing["restEnd"]==before["restEnd"]
+        await station.get_by_role("button",name="Move this exercise",exact=True).click()
+        await expect(page.get_by_text("I couldn’t move that exercise. Your logged set is unchanged.",exact=True)).to_be_visible()
+        await expect(station).to_have_count(0)
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==competing
+        assert await page.evaluate("()=>window.__rw.restEnd()")==before["restEnd"]
     assert posts==["/api/live-coach"] and not blocked and not errors,(posts,blocked,errors)
     await browser.close()
     nutrition=", offline food review and diary readback" if width==390 else ""

@@ -1110,3 +1110,47 @@ test("only the exact screened final result from the on-screen Guided Voice check
   assert.deepEqual(saves,[]);
   guide.stop();
 });
+
+test("an exact compound set separates the next busy station from the athlete’s paired effort",()=>{
+  assert.deepEqual(RWGuided.parse("First set done: eight reps at 135 pounds; it felt good, but the next machine is occupied"),
+    {type:"set",reps:8,load:135,unit:"lb",bodyweight:false,ordinal:1,setEffort:"it felt good",nextStationBusy:true});
+  assert.deepEqual(RWGuided.parse("I did 7 at 135 pounds, and it felt about right; the next station is busy"),
+    {type:"set",reps:7,load:135,unit:"lb",bodyweight:false,setEffort:"it felt about right",nextStationBusy:true});
+  assert.deepEqual(RWGuided.parse("Hey Coach, I did six at twenty kilograms per hand, it felt easy; my next machine's taken."),
+    {type:"set",reps:6,load:20,unit:"kg",basis:"each",bodyweight:false,setEffort:"it felt easy",nextStationBusy:true});
+  const pain=RWGuided.parse("I did six at 135 lb and I felt sharp pain in my knee; the next station is in use");
+  assert.equal(pain.nextStationBusy,true);
+  assert.equal(pain.setEffort,"I felt sharp pain in my knee");
+  assert.equal(RWGuided.setEffortFeedback(pain.setEffort).effort,"pain");
+  const bodyweight=RWGuided.parse("I did six reps bodyweight and it felt fine; the next machine is busy");
+  assert.equal(bodyweight.nextStationBusy,true);
+  assert.equal(bodyweight.bodyweight,true);
+  assert.equal(bodyweight.load,null);
+  assert.equal(bodyweight.unit,null);
+  assert.equal(RWGuided.setEffortFeedback("it felt good, but the next station is busy"),null,"direct feedback remains exact");
+});
+
+test("incomplete or multiple set-and-station reports never guess a load, effort or destination",()=>{
+  for(const text of [
+    "I did 7 at 135, and it felt about right; the next station is busy",
+    "First set done: eight reps at 135; it felt good, but the next machine is occupied",
+    "I did six at eight eight pounds and it felt good; the next machine is taken",
+    "I did 7 reps at 135 lb; the next station is busy",
+    "I did seven reps at 135 lb and seven at 140 lb; it felt good; the next station is busy",
+    "I did 12 cumulative reps at 135 lb; it felt good; the next station is busy",
+    "I did 7 at 135 lb, actually make that 145 lb; it felt good; the next station is busy",
+    "Set 0 done: eight reps at 135 lb; it felt good; the next station is busy",
+    "I did 7 at 135 lb, it felt good; the next station is busy; the next machine is taken",
+    "I did 7 at 135 lb, it felt good; the next station is busy or the leg press is free",
+    "I did 7 at 135 lb, it felt great; the next two machines are occupied",
+    "I did 7 at 135 lb, it felt great; the next station might be busy"
+  ])assert.deepEqual(RWGuided.parse(text),{type:"invalid_set_effort"},text);
+  for(const text of [
+    "the next station is busy",
+    "the next machine is occupied",
+    "Can you help; the next station is busy",
+    "Correct my last set to 8 reps at 135 pounds; it felt good; the next station is busy",
+    "I did 7 at 135 lb, it felt good; the next station is busy?",
+    "I did 7 at 135 lb, it felt good; that station is busy"
+  ])assert.equal(RWGuided.parse(text).nextStationBusy,undefined,text);
+});
