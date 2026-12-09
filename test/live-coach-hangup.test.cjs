@@ -9,7 +9,7 @@ const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 const source = readFileSync(require.resolve("../public/live-coach.js"), "utf8");
 
-function harness({feedback = null, native = () => {}} = {}) {
+function harness({feedback = null, native = () => {}, setCapture = null} = {}) {
   const nodes = new Map(), winListeners = new Map(), docListeners = new Map(), timers = new Map();
   let time = 0, nextTimer = 0, sheetClosed = 0, disposed = 0, audioReleased = 0, disposal;
   const schedule = (callback, delay) => { const id = ++nextTimer; timers.set(id, {callback, deadline:time + delay}); return id; };
@@ -22,7 +22,7 @@ function harness({feedback = null, native = () => {}} = {}) {
   };
   const track = {enabled:true, stop() { this.stopped = true; }};
   const stream = {getAudioTracks:() => [track], getTracks:() => [track]};
-  const channel = {send() {}, close() { this.closed = true; }};
+  const channel = {messages:[],send(raw) {this.messages.push(JSON.parse(raw));}, close() { this.closed = true; }};
   const peer = {};
   class Peer {
     constructor(){peer.connection=this;}
@@ -47,7 +47,7 @@ function harness({feedback = null, native = () => {}} = {}) {
     navigator:{mediaDevices:{getUserMedia:async () => stream}},
     fetch:async () => new Response(answer),
   });
-  window.RWLiveCoach.open({feedback, native, onDeviceCheckIn:!!feedback, sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "",
+  window.RWLiveCoach.open({feedback, native, setCapture, onDeviceCheckIn:!!feedback, sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "",
     closeSheet:() => { sheetClosed++; dialog.isConnected = false; }, onDispose:options => { disposed++; disposal = options; },onAudioReleased:()=>{audioReleased++;} });
   const start = () => nodes.get("#liveCoachStart").onclick();
   const hungUp = () => track.stopped === true && peer.closed === true && channel.closed === true && timers.size === 0;
@@ -192,6 +192,30 @@ test("explicit local check-in keeps the live mic and remote audio stream intact"
   assert.equal(h.audioReleased,0);
   assert.equal(h.nodes.get("#liveCoachStatus").textContent,"Feedback saved.");
   assert.equal(h.nodes.get("#liveCoachFeedback").hidden,true);
+  h.nodes.get("#liveCoachEnd").onclick();
+  assert.ok(h.hungUp());
+});
+
+test("an explicitly spoken check-in draft rejects a changed pending target", async () => {
+  let current, update, saves=0;
+  const h=harness({setCapture:{review:()=>null,feedback:()=>null},feedback:{
+    get:()=>current, observe:listener=>{update=listener;}, answer:async()=>{saves++; return {text:"Feedback saved."};}
+  }});
+  await h.start();
+  current={key:"set-1",kind:"effort",name:"Bench",scopeLabel:"Set 1 feedback",matches:()=>true};
+  update();
+  h.channel.onmessage({data:JSON.stringify({type:"response.function_call_arguments.done",
+    name:"beyondrep_review_feedback",call_id:"pending",arguments:JSON.stringify({request:"Answer my workout check-in: hard after six"})})});
+  await new Promise(setImmediate);
+  assert.equal(saves,0);
+  assert.equal(h.nodes.get("#liveCoachSetReview").hidden,false);
+  assert.doesNotMatch(JSON.stringify(h.channel.messages),/hard after six/);
+  current={...current,key:"set-2",scopeLabel:"Set 2 feedback"};
+  update();
+  await h.nodes.get("#liveCoachSetSave").onclick();
+  assert.equal(saves,0);
+  assert.match(h.nodes.get("#liveCoachStatus").textContent,/changed or expired/);
+  assert.equal(h.hungUp(),false);
   h.nodes.get("#liveCoachEnd").onclick();
   assert.ok(h.hungUp());
 });

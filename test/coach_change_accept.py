@@ -406,6 +406,21 @@ async def main():
         msg=await say("Change my warm-up target to five minutes for this workout only")
         check("Nothing changed" in msg and len(ai)==scope_calls,"started warm-up is not rewritten and phase changes use no provider")
 
+        print("A named opening activity is scoped to this workout and keeps the phase timer target")
+        opening_before=await db("return await RWDB.get('kv','active')")
+        opening=await say("Set my cool-down opening activity to the easy stationary bike for this workout only")
+        check("stationary bike" in opening and "this workout" in opening,"activity change clearly previews scope")
+        check(await db("return await RWDB.get('kv','active')")==opening_before,"opening activity not saved at preview")
+        await tap("coachChangeConfirm")
+        opening_saved=await db("return await RWDB.get('kv','active')")
+        check(opening_saved.get("phaseActivities")=={"version":1,"warmup":None,"cooldown":"spin-bike-steady"},"only exact requested catalog activity saved")
+        check({k:v for k,v in opening_saved.items() if k != "phaseActivities"}==opening_before and await prog()==saved_before,
+              "no timer, duration, logged set or saved plan touched")
+        shown=await page.evaluate("async()=>RWWorkoutPhases.coachStatus(await RWDB.get('kv','active'),'cooldown','guide','general')")
+        check("stationary bike" in shown and "ease down" in shown,"selected opening produces actual guided instruction")
+        await tap("coachChangeUndo")
+        check(await db("return await RWDB.get('kv','active')")==opening_before and len(ai)==scope_calls,"undo is exact and the named edit uses no provider")
+
         print("A named future weekday can change through Coach without touching this workout")
         active_saved=await db("return await RWDB.get('kv','active')")
         future_before=await prog()
