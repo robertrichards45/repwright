@@ -891,19 +891,59 @@
       return Number.isInteger(values[0])&&values[0]>=60&&values[0]<=10800 ? {work:values[0],rest:0} : {invalid:true};
     return null;
   }
+  const cardioWeekday=String.raw`(?:${DAYS.join("|")})`;
+  const namedCardioDay=new RegExp(String.raw`\b${cardioWeekday}(?:'s|s)?\b`);
+  const recurringCardioCue=/\b(?:going forward|moving forward|from now on|future\b|every (?:week|time|workout)|permanent(?:ly)?|for good)\b/;
+  const recurringCardioDay=new RegExp(String.raw`\b(?:every ${cardioWeekday}|${cardioWeekday}s)\b`);
+  const futureCardioSuffix=new RegExp(String.raw` (?:going forward|moving forward|from now on|permanently|for good|(?:for )?(?:all |every )?future (?:${cardioWeekday}s? )?workouts?(?: only)?|every (?:week|${cardioWeekday}))$`);
+  const futureCardioTarget=new RegExp(String.raw`^(?:(?:${Object.keys(ORD).join("|")}) )?(?:(?:(?:spin |stationary |exercise )?(?:bike|bicycle)|cycling|elliptical|treadmill(?: walk| run)?|rower|rowing(?: machine)?|row machine|stairs?|stairmaster|stair climber|stepmill)(?: (?:steady|intervals?))?(?: (?:block|section))?|(?:cardio|interval)(?: (?:block|section))?(?: (?:[1-9]\d?|first|second|third|fourth|fifth|sixth|last|final))?)$`);
+  function parseRecurringCardioSection(raw,t,base){
+    const unanswered={...base,scope:"program",workoutWeekday:null,timing:null};
+    const fail={...unanswered,invalidScope:true};
+    if(typeof raw!=="string"||raw.length>240||/[;\r\n]/.test(raw)||
+       /\b(?:today(?:'s)?|tomorrow(?:'s)?|this workout|this session|current workout|right now|next week|last week|this week|next|except|not)\b/.test(t))return fail;
+    const weekdays=DAYS.filter(day=>new RegExp(String.raw`\b${day}(?:'s|s)?\b`).test(t));
+    if(weekdays.length>1)return fail;
+    const suffix=futureCardioSuffix.exec(t);
+    if(!suffix)return fail;
+    const content=t.slice(0,suffix.index).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:(?:can|could|would) you )?(?:please )?/,"");
+    const m=/^(?:change|edit|adjust|make|set|shorten|lengthen|tweak|update|cut|increase|reduce) (.+?) to (.+)$/.exec(content);
+    if(!m)return fail;
+    const possessive=new RegExp(String.raw`^(?:(?:my|the) )?(${cardioWeekday})'s (.+)$`).exec(m[1]);
+    const onDay=new RegExp(String.raw`^(.+) on (${cardioWeekday}s?)$`).exec(m[1]);
+    const suffixDay=new RegExp(String.raw` (?:every|future) (${cardioWeekday})s?(?: workouts?)?(?: only)?$`).exec(suffix[0])?.[1];
+    const day=possessive?.[1]??onDay?.[2]?.replace(/s$/,"")??suffixDay;
+    if(weekdays.length&&!day)return fail;
+    const target=(possessive?.[2]??onDay?.[1]??m[1]).replace(/^(?:my|the) /,"");
+    const generic=/^(?:cardio(?: block| section)?|intervals?(?: block| section)?)$/.test(target);
+    const validIndex=base.index==null||Number.isInteger(base.index)&&(base.index===-1||base.index>=1&&base.index<=48);
+    if(!futureCardioTarget.test(target)||!validIndex||!base.machine&&base.index==null&&!generic)return fail;
+    const duration=String.raw`(?:${cardioDuration})`;
+    const phase=String.raw`(?:hard|work|fast|on|easy|rest|recovery|off)`;
+    const exactTime=new RegExp(String.raw`^(?:${duration}(?: (?:and )?${duration})?|${duration} ${phase} (?:and )?${duration} ${phase})$`);
+    return {...unanswered,workoutWeekday:day?DAYS.indexOf(day):null,timing:exactTime.test(m[2])?cardioSectionTiming(m[2]):null};
+  }
   function parseCardioSection(text) {
     const t=normalize(text),machine=cardioMachine(t);
     if (ADVICE.test(t) || !/\b(?:change|edit|adjust|make|set|shorten|lengthen|tweak|update|cut|increase|reduce|only (?:have|got))\b/.test(t)) return null;
-    if (!machine && !/\b(?:cardio|intervals?)\b/.test(t)) return null;
+    const scope=scopeOf(t), recurring=scope==="program"||recurringCardioCue.test(t)||recurringCardioDay.test(t);
+    if(!machine&&!/\b(?:cardio|intervals?)\b/.test(t)&&!(recurring&&CARDIO_MACHINE.some(([machinePattern])=>machinePattern.test(t))))return null;
     if (/\b(?:entire|whole) (?:workout|session|day)\b|\b(?:workout|day) (?:to|into) (?:all )?cardio\b/.test(t)) return null;
-    const scope=scopeOf(t);
-    if(scope==="history")return null;
     const ordinal=/\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final) (?:cardio|interval|treadmill|bike|elliptical|rowing|rower|stair)/.exec(t)
       || /\b(?:cardio|interval)(?: block| section)? (first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final)\b/.exec(t);
     const indexed=/\bcardio (?:block|section) (\d+)(?!\d|[.,]|\s*(?:min|sec))/.exec(t);
     const timingText=t.replace(/\b(?:on|for)?\s*(?:today|tomorrow|this workout|this session)\b/g,"");
+    const index=ordinal?ORD[ordinal[1]]:indexed?Number(indexed[1]):null;
+    if(recurring)return parseRecurringCardioSection(text,t,{machine,index});
+    if(scope==="history")return null;
+    if(/\b(?:next (?:workout|session|time)|upcoming (?:workouts?|sessions?)|following (?:workouts?|sessions?))\b/.test(t))
+      return {scope:"date",machine,index,timing:null};
+    // A named weekday without a recurring instruction must not fall through
+    // to the active workout; it denotes a scheduled day or needs clarification.
+    if(namedCardioDay.test(t)&&(!scope||scope==="current"||scope==="tomorrow"))
+      return {scope:"date",machine,index,timing:null};
     const timing=cardioSectionTiming(timingText.replace(/^.*?\b(?:to|for|at)\s+(?=(?:\d|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b|fifteen\b|twenty\b|thirty\b|forty\b|fifty\b|sixty\b))/,""));
-    return {scope:scope||"current",machine,index:ordinal?ORD[ordinal[1]]:indexed?Number(indexed[1]):null,timing};
+    return {scope:scope||"current",machine,index,timing};
   }
 
   const CARDIO_SPLIT_NAMES = [
@@ -1059,7 +1099,9 @@
       return exId?{exId,seconds:timing?.work??null}:!hasTiming?machineList(name):null;
     });
     const ordinal=/\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final) (?:cardio|elliptical|bike|treadmill|rower|rowing|stair)/.exec(source);
-    const error=segments.length<2||segments.length>4||segments.some(x=>!x)?"Name 2 to 4 supported cardio exercises, such as elliptical, spin bike and rowing machine.":
+    const competingScope=splitScope==="future"&&/\b(?:today(?:'s)?|this workout|this session|right now)\b/.test(t);
+    const error=competingScope?"Choose either this workout only or future workouts for each review.":
+      segments.length<2||segments.length>4||segments.some(x=>!x)?"Name 2 to 4 supported cardio exercises, such as elliptical, spin bike and rowing machine.":
       new Set(segments.map(x=>x.exId)).size!==segments.length?"Give a different cardio exercise for each part.":
       segments.some(x=>x.seconds!=null)&&segments.some(x=>x.seconds==null)?"Give a time for each exercise, or leave all the times out to divide the original time.":"";
     return {scope:rawScope==="tomorrow"?"tomorrow":rawScope==="date"?"date":"current",machine,index:ordinal?ORD[ordinal[1]]:null,

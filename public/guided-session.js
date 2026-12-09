@@ -2032,6 +2032,7 @@ window.RWGuidedSession = (() => {
           return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE), values:{min:String(command.minutes)}}, `${n.e.name}, ${command.minutes} minutes. Confirm or cancel.`);
         }
         if (command.type !== "set" || n.e.kind !== "strength") return reply("That check-in doesn’t match the next exercise. Use the workout fields for this set.");
+        if(n.e.timed)return say("This set is timed. Enter the actual seconds in Train. Nothing was logged.",true,false,true);
         const z = n.e.sets[n.si];
         const feedback=command.setEffort?RWGuided.setEffortFeedback(command.setEffort):null;
         const withRir=Object.hasOwn(command,"setRir");
