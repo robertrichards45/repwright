@@ -259,3 +259,10 @@ test('manual phase controls only list compatible new choices and allow reverting
  assert.doesNotMatch(markup,/elliptical/);
  assert.match(markup,/Coach suggestion/);
 });
+
+test('phase walkthrough reorders only unique optional steps after the easy opening',()=>{
+ const steps=['Easy first','Light rehearsal','Optional mobility'];
+ assert.deepEqual(P.stepSequence(steps,[0,2,1]).map(x=>x.text),['Easy first','Optional mobility','Light rehearsal']);
+ for(const bad of [[1,0,2],[0,2,2],[0,9,2],[0,1],null])
+   assert.deepEqual(P.stepSequence(steps,bad).map(x=>x.text),steps);
+});

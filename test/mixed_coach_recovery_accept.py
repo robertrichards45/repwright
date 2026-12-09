@@ -41,9 +41,10 @@ async def scenario(pw,width):
     page=await context.new_page()
     page.set_default_timeout(7500)
     page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
     await page.goto(BASE)
     await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
-    await page.evaluate("""async()=> {
+    await page.evaluate("""async interval=> {
       const now=Date.now(), s=window.__rw.state.S;
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,restDefault:30});
       await RWDB.put('kv','state',s);
@@ -51,10 +52,11 @@ async def scenario(pw,width):
         exercises:[
           {uid:'lift',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
             target:{sets:2,reps:'8',rest:30},sets:[{id:'s1',t:'n',w:'',r:'',u:'lb'},{id:'s2',t:'n',w:'',r:'',u:'lb'}]},
-          {uid:'bike',exId:'spin-bike-steady',name:'Spin bike',kind:'cardio',
-            target:{sets:1,reps:'10 min',rest:0},sets:[{id:'b1',t:'n'}]}
-        ]});
-    }""")
+          {uid:'bike',exId:interval?'spin-bike-intervals':'spin-bike-steady',name:'Spin bike',kind:'cardio',
+            target:interval?{sets:3,reps:'30 s hard',rest:60}:{sets:1,reps:'10 min',rest:0},
+            sets:interval?[{id:'b1',t:'n'},{id:'b2',t:'n'},{id:'b3',t:'n'}]:[{id:'b1',t:'n'}]}
+        ],phaseTargets:{version:1,warmup:5,cooldown:4}});
+    }""",width==390)
     await page.goto(BASE+"/#settings")
     await page.reload()
     auto=page.get_by_label("Automatically request AI workout reviews")
@@ -65,6 +67,8 @@ async def scenario(pw,width):
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").uncheck()
     await page.locator("#guideEffort").check()
+    if width==390:
+        await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
     await page.locator("#guideStart").click()
     status=page.locator("#guidedStatus")
     async def one_command(words):
@@ -105,14 +109,39 @@ async def scenario(pw,width):
     final_lift=page.locator('[data-act=doneSet][data-ei="0"][data-si="1"]')
     await final_lift.click()
     await expect(final_lift).to_have_attribute("aria-pressed","true")
-    # Enter a time different from the planned 10 minutes, so a missing
-    # manual entry cannot pass just because the app fills the planned value.
-    actual_minutes=page.locator('input[data-ei="1"][data-si="0"][data-in="min"]')
-    await actual_minutes.fill("11.25")
-    await expect(actual_minutes).to_have_value("11.25")
-    cardio_set=page.locator('[data-act=doneSet][data-ei="1"][data-si="0"]')
-    await cardio_set.click()
-    await expect(cardio_set).to_have_attribute("aria-pressed","true")
+    if width==390:
+        await page.clock.fast_forward(31000)
+        await page.locator('[data-act=startIntervals]').first.click()
+        await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.interval")
+        for round_no,bpm in [(1,"146"),(2,"154")]:
+            await page.clock.fast_forward(30500)
+            await expect(page.get_by_text(f"Recover · Round {round_no} of 3",exact=True)).to_be_visible()
+            await page.get_by_role("button",name="Heart rate",exact=True).click()
+            heart=page.get_by_role("dialog",name="Log heart rate")
+            await expect(heart).to_contain_text(f"Round {round_no}")
+            await heart.get_by_label("Average heart rate (bpm)",exact=True).fill(bpm)
+            await heart.get_by_role("button",name="Save heart rate",exact=True).click()
+            await expect(heart).to_have_count(0)
+            await page.clock.fast_forward(60500)
+            await expect(page.get_by_text(f"Go hard · Round {round_no+1} of 3",exact=True)).to_be_visible()
+        await page.locator('[data-act=stopIntervals]').first.click()
+        await expect(page.locator("#intervalTimer")).to_have_count(0)
+        reached=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[1].sets")
+        assert [z.get("hr") for z in reached]==["146","154",None],reached
+        assert not reached[2].get("done"),reached
+        await one_command("log cool-down for two minutes")
+        await expect(status).to_contain_text("Confirm or cancel")
+        await one_command("confirm")
+        await expect(page.get_by_role("region",name="Workout preparation and recovery")).to_contain_text("Cool-down: 2 min")
+    else:
+        # Enter a time different from the planned 10 minutes, so a missing
+        # manual entry cannot pass just because the app fills the planned value.
+        actual_minutes=page.locator('input[data-ei="1"][data-si="0"][data-in="min"]')
+        await actual_minutes.fill("11.25")
+        await expect(actual_minutes).to_have_value("11.25")
+        cardio_set=page.locator('[data-act=doneSet][data-ei="1"][data-si="0"]')
+        await cardio_set.click()
+        await expect(cardio_set).to_have_attribute("aria-pressed","true")
     await page.locator('[data-act=finishW]').first.click()
     await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
     await page.goto(BASE+"/#session/mixed")
@@ -122,9 +151,17 @@ async def scenario(pw,width):
     first, second=saved["exercises"][0]["sets"]
     assert (first["r"],first["w"],second["r"],second["w"])==("8","135","7","135"),(first,second)
     assert first["feedback"]["note"]=="My grip slipped on the last rep" and not second.get("feedback")
-    assert saved["setCount"]==3 and saved["volumeLb"]==2025 and saved["prePost"]["warmup"]["minutes"]==1
-    actual=saved["exercises"][1]["sets"][0]
-    assert float(actual["min"])==11.25, actual
+    assert saved["setCount"]==(4 if width==390 else 3) and saved["volumeLb"]==2025 and saved["prePost"]["warmup"]["minutes"]==1
+    if width==390:
+        cardio=saved["exercises"][1]["sets"]
+        assert len(cardio)==2 and [z.get("hr") for z in cardio]==["146","154"]
+        assert all(z["interval"]=={"work":30,"recovery":60} for z in cardio),cardio
+        assert saved["prePost"]["cooldown"]["minutes"]==2
+        share=await page.evaluate("()=>sessionText(window.__rw.state.SESS.find(s=>s.id==='mixed'))")
+        assert "146" in share and "154" in share and "Cool-down" in share,share
+    else:
+        actual=saved["exercises"][1]["sets"][0]
+        assert float(actual["min"])==11.25, actual
     assert not await page.evaluate("()=>RWDB.get('kv','active')")
     assert posts==["/api/live-coach"] and not blocked and not errors,(posts,blocked,errors)
     await browser.close()
