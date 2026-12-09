@@ -9092,8 +9092,8 @@ function liveCoach(previewOnly = false) {
       if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,quiet:true};
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
-         coachUnscopedPhaseRequest(words)||pairedPhaseQuestion()||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
+      if(cardio||RWCoachActions.parseEquipmentCap(words)?.capScope||actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
+         coachUnscopedPhaseRequest(words)||pairedPhaseQuestion()||pending?.equipmentCapScope||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
         if(r)return {text:r.text,quiet:true};
@@ -9104,6 +9104,8 @@ function liveCoach(previewOnly = false) {
       // A generative provider cannot stage or confirm a correction of actual
       // workout data. Typed/on-device controls go through commandTurn instead.
       if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
+      if(RWCoachActions.parseEquipmentCap(words)?.capScope||pendingCoachChange()?.equipmentCapScope)
+        return {text:"Use the on-device equipment review to choose today’s workout or one saved gym. Nothing was changed here.",saved:false};
       if(coachSetNoteRequested(words))return {text:"Open Coach chat to see the private note on screen.",saved:false};
       if(repeatSameLoadIntent(RWGuided.parse(words).type))
         return {text:"Use the local Coach check-in to review the previous load. Nothing was logged.",saved:false};
@@ -10410,7 +10412,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
-    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{})};
+    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change});
 }
 async function confirmCoachChange(id) {
@@ -11814,23 +11816,41 @@ async function coachTime(q, request) {
     {title:`Fit workouts into about ${request.minutes} minutes`, label:target.label, reason:"Main lifts keep all their sets. Accessories lose sets first, then the last accessories are removed."});
 }
 async function coachEquipmentCap(q, cap) {
+  const {capScope}=cap, onlyWorkout=capScope==="active", onlyGym=capScope==="gym";
+  const refuse=message=>coachPost(q,message,capScope?{movementNoWriteAt:Date.now()}:null);
+  if(capScope==="invalid")return refuse("Choose this workout only, or name one saved gym for future workouts only. Nothing changed.");
+  if(((onlyWorkout||onlyGym)&&!["lb","kg"].includes(cap.unit))||!(cap.cap>0&&cap.cap<=2000))
+    return refuse("Give the exact equipment limit in pounds or kilograms. Nothing changed.");
   const workout = ACTIVE, expectedWorkout = guidedWorkoutKey(workout), lib = coachKnownExercises(), p = prog();
   const context = [...(workout?.exercises || []).map(e => e.exId), ...(p ? p.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))) : [])];
   const movement = RWCoachActions.matchExercise(cap.exercise, lib, context);
-  if (!movement) return coachPost(q, `Which exercise is that limit for? I couldn’t match “${cap.exercise}”.`);
+  if (!movement) return refuse(`Which exercise is that limit for? I couldn’t match “${cap.exercise}”. Nothing changed.`);
   const unit = cap.unit || S.settings.units;
   if (!["lb","kg"].includes(unit) || !(cap.cap > 0 && cap.cap <= 2000)) return coachPost(q, "Give the equipment limit in pounds or kilograms.");
   const currentUnits = S.settings.units;
   const stillCurrent = () => ACTIVE === workout && guidedWorkoutKey(ACTIVE) === expectedWorkout && S.settings.units === currentUnits;
   const raw = (await RWDB.get("kv", "gymProfiles")) ?? null;
-  if (!stillCurrent()) return coachPost(q, "Your workout changed before I could review the limit. Ask me again.");
+  if (!onlyGym&&!stillCurrent()) return refuse("Your workout changed before I could review the limit. Ask me again.");
   const expectedGyms = JSON.stringify(raw);
   let gyms = [];
   try { gyms = RWNamedGyms.normalize(raw, Object.keys(RW.EQUIP)); } catch {}
   const today = workout?.equipmentToday?.gym?.id;
+  if(onlyGym){
+    const name=RWCoachActions.normalize(cap.gymName||"");
+    const matches=name?gyms.filter(g=>RWCoachActions.normalize(g.label)===name):[];
+    if(matches.length!==1)return refuse("I couldn’t identify one saved gym with that exact name. Open Settings → Gyms. Nothing changed.");
+    const selected=matches[0];
+    if(!hasEquip(movement.e,selected.equipment||[]))
+      return refuse(`${selected.label} doesn’t list equipment for ${movement.n}. Review its equipment in Settings → Gyms. Nothing changed.`);
+    return offerGymLimit(q,selected,raw,movement,cap.cap,unit,
+      `Save ${cap.cap} ${unit} as ${selected.label}’s ${movement.n} limit for future workouts there only? Today’s workout and your plan stay unchanged.`,true);
+  }
   const home = cap.home && gyms.find(g => /home/i.test(g.label));
   const gym = cap.home ? home : gyms.find(g => g.id === today) || (!today && gyms.length === 1 ? gyms[0] : null);
-  const differentGym = !!(gym && today && gym.id !== today);
+  const differentGym = !!(today&&((cap.home&&onlyWorkout&&(!home||home.id!==today))||(gym&&gym.id!==today)));
+  if(onlyWorkout&&!workout)return refuse("Open the active workout in Train before adjusting it. No gym limit was changed.");
+  if(onlyWorkout&&differentGym)return refuse("The named equipment doesn’t match the gym for this workout. Check Train. No gym limit was changed.");
+  const rememberGym=onlyWorkout?null:gym;
   const matching = workout?.exercises.filter(e => e.exId === movement.id && !e.skipped) || [];
   const live = !differentGym && matching.length === 1 ? matching[0] : null;
   const planned = live?.target || p?.blocks.flatMap(b => b.days.flatMap(d => d.items)).find(i => i.exId === movement.id);
@@ -11840,6 +11860,10 @@ async function coachEquipmentCap(q, cap) {
     const n = Number(value);
     return n > 0 && n <= 2000 ? (from === unit ? n : unit === "kg" ? n * KG : n / KG) : null;
   };
+  const existing=onlyWorkout&&RWGuided.equipmentLoadLimit(live);
+  const existingLimit=existing?convert(existing.weight,existing.unit):null;
+  if(existingLimit!==null&&existingLimit<cap.cap)
+    return refuse(`This workout already uses a stricter limit of ${existing.weight} ${existing.unit}. I left it in place and didn’t change the gym.`);
   const planWeight = /^(\d+(?:\.\d+)?)\s*(lb|lbs|pounds?|kg|kilograms?)$/i.exec(String(planned?.load || "").trim());
   const plannedLoad = planWeight ? convert(planWeight[1], /^k/i.test(planWeight[2]) ? "kg" : "lb") : null;
   const open = live ? live.sets.filter(z => !recordedSet(live, z) && z.t !== "w") : [];
@@ -11877,11 +11901,12 @@ async function coachEquipmentCap(q, cap) {
       : weight && weight <= cap.cap ? `${movement.n}: ${source} is ${weightLabel} ${unit}, which fits under ${cap.cap} ${unit}.`
       : !weight ? "I couldn’t verify a comparable weight with explicit units. I won’t change any sets based on a guess."
       : `I won’t change ${movement.n} in this workout without one matching, unstarted set and the right equipment.`;
-    if (gym) return offerGymLimit(q, gym, raw, movement, cap.cap, unit, detail + ` Save ${cap.cap} ${unit} as ${gym.label}’s ${movement.n} limit?`);
+    if (rememberGym) return offerGymLimit(q, rememberGym, raw, movement, cap.cap, unit, detail + ` Save ${cap.cap} ${unit} as ${rememberGym.label}’s ${movement.n} limit?`);
+    if(onlyWorkout)return refuse(detail+" No gym limit was changed.");
     return coachPost(q, detail + (cap.home ? " Save your Home gym under Settings → Gyms to remember the limit." : " Use Settings → Gyms to remember this limit for the right gym."));
   }
   const [best, other] = result.options;
-  const say = `${cap.cap} ${unit} is your machine’s limit, not your strength limit. ${source[0].toUpperCase()+source.slice(1)} is ${weightLabel} ${unit}. I recommend ${best.summary}: ${best.why}${other ? ` Another option is ${other.summary}. ${other.why}` : ""} ${gym ? `I’ll also remember the ${cap.cap} ${unit} limit for ${gym.label}, so a better-equipped gym keeps your normal targets.` : ""} Should I change today’s remaining sets?`;
+  const say = `${cap.cap} ${unit} is your machine’s limit, not your strength limit. ${source[0].toUpperCase()+source.slice(1)} is ${weightLabel} ${unit}. I recommend ${best.summary}: ${best.why}${other ? ` Another option is ${other.summary}. ${other.why}` : ""} ${rememberGym ? `I’ll also remember the ${cap.cap} ${unit} limit for ${rememberGym.label}, so a better-equipped gym keeps your normal targets.` : onlyWorkout?"Your saved gym limit and plan stay unchanged.":""} Should I change today’s remaining sets?`;
   const after=cloneEx(workout.exercises), index=workout.exercises.indexOf(live), copy=after[index];
   copy.workoutLoadLimit={weight:cap.cap,unit};
   if(best.exerciseId===movement.id){
@@ -11899,9 +11924,9 @@ async function coachEquipmentCap(q, cap) {
     else after.splice(index,1,replacement);
   }
   let gymUpdate;
-  if(gym){
+  if(rememberGym){
     try{
-      gymUpdate={expected:expectedGyms,next:RWNamedGyms.rememberLoadLimit(raw,gym.id,
+      gymUpdate={expected:expectedGyms,next:RWNamedGyms.rememberLoadLimit(raw,rememberGym.id,
         {exerciseId:movement.id,basis:"",weight:cap.cap,unit},Object.keys(RW.EQUIP))};
     }catch{return coachPost(q,"I couldn’t prepare that workout and gym limit together. Nothing was changed.");}
   }
@@ -11913,14 +11938,14 @@ async function coachEquipmentCap(q, cap) {
       !allowed(EXI.get(best.exerciseId),{...trainingProfile(),equipment:actualGear()}))return stale;
     const written=await coachActiveWrite(P);
     if(!written.ok)return written;
-    const gymReceipt=gym?`Saved ${cap.cap} ${unit} as ${gym.label}’s ${movement.n} limit; other gyms keep your normal targets.`
-      :"Save this gym under Settings → Gyms to remember the limit next time.";
+    const gymReceipt=rememberGym?`Saved ${cap.cap} ${unit} as ${rememberGym.label}’s ${movement.n} limit; other gyms keep your normal targets.`
+      :onlyWorkout?"Your saved gym limit and plan were not changed.":"Save this gym under Settings → Gyms to remember the limit next time.";
     return {...written,message:`Today’s ${movement.n} now uses ${best.summary}. ${gymReceipt}`,after:()=>coachResumeGuided()};
   };
-  const priorLimit=gym&&RWNamedGyms.loadLimit(gym,movement.id,"");
+  const priorLimit=rememberGym&&RWNamedGyms.loadLimit(rememberGym,movement.id,"");
   return offerCoachChange(q,{title:P.title,rows:[{label:movement.n,before:`${sets}×${reps} at ${weightLabel} ${unit}`,after:best.summary},
-    ...(gym?[{label:`${gym.label} limit`,before:priorLimit?`${priorLimit.weight} ${priorLimit.unit}`:"not saved",after:`${cap.cap} ${unit}`}]:[])],
-    reason:best.why,scopeLabel:gym?"This workout and this gym":"This workout only",major:false},save,say);
+    ...(rememberGym?[{label:`${rememberGym.label} limit`,before:priorLimit?`${priorLimit.weight} ${priorLimit.unit}`:"not saved",after:`${cap.cap} ${unit}`}]:[])],
+    reason:best.why,scopeLabel:rememberGym?"This workout and this gym":"This workout only",major:false,equipmentCapScope:onlyWorkout},save,say);
 }
 function releaseNamedWorkoutLimit(exercise){
   if(!exercise.workoutLoadLimit?.fromGym)return;
@@ -11996,16 +12021,19 @@ async function coachNutrition(q, request) {
         undo:{type:"nutrition", before:JSON.stringify(old.foodPreferences || {}), after:JSON.stringify(next)}};
     }, `I’ll update your ${plan.rows.map(r => `${r.label.toLowerCase()} from ${r.before} to ${r.after}`).join(" and ")}. Save it?`);
 }
-function offerGymLimit(q, gym, raw, movement, weight, unit, say) {
-  return offerCoachChange(q, {title:`Remember ${gym.label}’s ${movement.n} limit`, rows:[{label:`${gym.label} · ${movement.n}`, before:"no limit saved", after:`${weight} ${unit}`}],
-    reason:"Only this gym. Other gyms keep your normal targets.", scopeLabel:`${gym.label} only`, major:false}, async () => {
+function offerGymLimit(q, gym, raw, movement, weight, unit, say, futureOnly=false) {
+  const previous=RWNamedGyms.loadLimit(gym,movement.id,"");
+  return offerCoachChange(q, {title:`Remember ${gym.label}’s ${movement.n} limit`, rows:[{label:`${gym.label} · ${movement.n}`, before:previous?`${previous.weight} ${previous.unit}`:"no limit saved", after:`${weight} ${unit}`}],
+    reason:futureOnly?"Only future workouts at this gym use the limit. Today’s workout and your plan stay unchanged.":"Only this gym. Other gyms keep your normal targets.",
+    scopeLabel:futureOnly?`Future workouts at ${gym.label} only`:`${gym.label} only`,major:false,equipmentCapScope:futureOnly}, async () => {
     const fresh = (await RWDB.get("kv", "gymProfiles")) ?? null;
     if (JSON.stringify(fresh) !== JSON.stringify(raw)) return {ok:false, stale:true, message:"Your saved gyms changed. Ask me again."};
     const next = RWNamedGyms.rememberLoadLimit(fresh, gym.id, {exerciseId:movement.id, basis:"", weight, unit}, Object.keys(RW.EQUIP));
     if (!await RWDB.compareAndPutGymProfiles(JSON.stringify(fresh), next)) return {ok:false, stale:true, message:"Your saved gyms changed. Ask me again."};
-    const stored = await RWDB.get("kv", "gymProfiles");
-    if (!RWNamedGyms.loadLimit(stored.find(g => g.id === gym.id), movement.id, "")) return {ok:false, message:"I couldn’t confirm the gym limit saved."};
-    return {ok:true, message:`Saved: ${gym.label}’s ${movement.n} goes up to ${weight} ${unit}.`, undo:{type:"gym", before:JSON.stringify(fresh), after:JSON.stringify(stored)}};
+    const stored = await RWDB.get("kv", "gymProfiles").catch(()=>null);
+    if(!sameJson(stored,next))return {ok:false,reason:"unverified",message:"I couldn’t verify the exact saved gym limit. Check Settings → Gyms before retrying."};
+    return {ok:true,message:`Saved: ${gym.label}’s ${movement.n} goes up to ${weight} ${unit}.`+
+      (futureOnly?" Today’s workout and your plan weren’t changed.":""),undo:{type:"gym",before:JSON.stringify(fresh),after:JSON.stringify(stored)}};
   }, say);
 }
 // "Too easy" / "review my notes": use recorded feedback and numbers, one main lift at a time, never on one comment.

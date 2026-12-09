@@ -199,6 +199,7 @@ async def stale_gym_switch(browser):
             assert new_active["exercises"][0]["workoutLoadLimit"]=={"weight":225,"unit":"lb","fromGym":"Big Gym"}
             assert new_active["exercises"][0]["sets"][0]==newer[0]["exercises"][0]["sets"][0]
     await atomic_cap_scope(page,writer,read)
+    await explicit_cap_scope(page,read)
     assert not posts and not errors,(posts,errors)
     await ctx.close()
 
@@ -337,6 +338,95 @@ async def atomic_cap_scope(page,writer,read):
             await expect(undo_receipt).to_be_visible()
             assert await read()==before, "Undo must restore both exact workout and prior remembered gym cap"
             await expect(undo_receipt).to_contain_text("Undid the workout adjustment and the saved gym limit together.")
+
+async def explicit_cap_scope(page,read):
+    """An explicit local scope writes only its reviewed store, with exact Undo."""
+    await page.evaluate("""async()=>{
+      const now=Date.now();
+      const actual={id:'done',t:'n',w:'275',u:'lb',r:'6',done:true,at:now-25000};
+      const plan=(id)=>({id,t:'n',w:'350',u:'lb',r:'6',done:false});
+      await RWDB.put('kv','active',{id:'explicit-cap-bounds',programId:'cp',start:now-120000,
+        name:'Explicit cap boundaries',swaps:[],equipmentToday:{version:1,gym:{id:'home',label:'Home'},available:['lp','db']},
+        exercises:[{uid:'working-leg',exId:'leg-press-standard-stance',name:'Leg press — standard stance',
+          kind:'strength',target:{sets:3,reps:'6',load:'350 lb',rest:120},sets:[actual,plan('pending-a'),plan('pending-b')]},
+          {uid:'separate-lift',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'10',rest:30},
+            sets:[{id:'curl',t:'n',w:'25',u:'lb',r:'10',done:false}]}]});
+      const gyms=RWNamedGyms.normalize(await RWDB.get('kv','gymProfiles'),Object.keys(RW.EQUIP));
+      gyms.find(g=>g.id==='home').loadLimits=[{exerciseId:'leg-press-standard-stance',basis:'',weight:300,unit:'lb'}];
+      await RWDB.put('kv','gymProfiles',gyms);
+    }""")
+    await page.reload()
+    field=page.locator("#coachIn")
+    replies=page.locator("#chat .msg.a")
+    await expect(field).to_be_visible()
+    before=await read()
+    claim="My home leg press only goes up to 250 pounds; "
+    async def say(words):
+        idx=await replies.count()
+        await field.fill(claim+words)
+        await field.press("Enter")
+        return replies.nth(idx)
+    async def approve_and_read(card):
+        action=card.get_by_role("button",name="Make this change",exact=True)
+        await expect(action).to_be_visible()
+        assert await read()==before
+        await action.click()
+        await expect(card.get_by_role("button",name="Undo",exact=True)).to_be_visible()
+        return await read()
+    async def undo(card):
+        await card.get_by_role("button",name="Undo",exact=True).click()
+        await expect(card.get_by_role("button",name="Undo",exact=True)).to_have_count(0)
+        assert await read()==before
+
+    today=await say("adjust this workout only, don’t save it to the gym")
+    await expect(today).to_contain_text("250 lb")
+    await expect(today).to_contain_text("This workout only")
+    await expect(today).to_contain_text("Your saved gym limit and plan stay unchanged")
+    changed=await approve_and_read(today)
+    assert changed[1:]==before[1:], "current-only writes neither raw gyms, plans nor History"
+    assert changed[0]["exercises"][0]["sets"][0]==before[0]["exercises"][0]["sets"][0]
+    lifts=changed[0]["exercises"]
+    assert lifts[-1]==before[0]["exercises"][-1] and len(lifts) in (2,3)
+    if len(lifts)==3:
+        assert lifts[1].get("planned")=="leg-press-standard-stance", "only the intended movement can get a same-machine variant"
+    pending=[row for scoped_lift in lifts[:-1] for row in scoped_lift["sets"] if not row.get("done")]
+    if len(lifts)==3 and lifts[1].get("sides"):
+        assert len(pending)==4 and len({row.get("side") for row in pending})==2 and all(
+            sum(other.get("side")==row.get("side") for other in pending)==2 for row in pending),pending
+    else:
+        assert len(pending)==2,pending
+    assert all(0<float(row["w"])<=250 for row in pending),pending
+    await undo(today)
+
+    future=await say("remember the limit at Home for future workouts only")
+    await expect(future).to_contain_text("250 lb")
+    await expect(future).to_contain_text("Future workouts at Home only")
+    await expect(future).to_contain_text("300 lb")
+    saved=await approve_and_read(future)
+    assert saved[0]==before[0] and saved[2:]==before[2:], "future-only writes neither the active workout, plans nor History"
+    home=next(row for row in saved[1] if row["id"]=="home")
+    assert home["loadLimits"]==[{"exerciseId":"leg-press-standard-stance","basis":"","weight":250,"unit":"lb"}]
+    assert [row for row in saved[1] if row["id"]!="home"]==[row for row in before[1] if row["id"]!="home"]
+    await undo(future)
+
+    pending_card=await say("adjust this workout only")
+    await expect(pending_card.get_by_role("button",name="Make this change",exact=True)).to_be_visible()
+    conflict=await say("adjust this workout only and remember the limit at Home for future workouts only")
+    await expect(conflict.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+    await expect(conflict).to_contain_text("Nothing changed")
+    last=await replies.count()
+    await field.fill("yes")
+    await field.press("Enter")
+    await expect(replies.nth(last)).to_be_visible()
+    assert await read()==before, "even a bare yes after contradictory scope cannot apply a previous review"
+    cancel_reply=await replies.count()
+    await pending_card.get_by_role("button",name="Cancel",exact=True).click()
+    await expect(replies.nth(cancel_reply)).to_contain_text("didn’t change anything")
+    unnamed=await say("remember the limit at Home Annex for future workouts only")
+    await expect(unnamed).to_contain_text("one saved gym with that exact name")
+    await expect(unnamed.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+    assert await read()==before, "an unknown gym can never fall back to today’s or the only saved gym"
+
 
 async def main():
     async with async_playwright() as p:

@@ -946,3 +946,41 @@ test("named recurring cardio split binds one weekday without guessing or changin
     assert.equal(parsed.scope,scope);assert.equal(parsed.splitScope,splitScope);
   }
 });
+
+test("equipment cap requires an exact, nonconflicting scope when qualified",()=>{
+  const claim="Coach, my leg press only goes up to 250 pounds";
+  const base={exercise:"leg press",cap:250,unit:"lb",home:false};
+  assert.deepEqual(C.parseEquipmentCap(`${claim}. Adjust my workout.`),base);
+  for(const scope of ["this workout only","for today only","adjust my workout only for this workout","just this workout","adjust this workout","adjust today’s workout","use it for today"]){
+    assert.deepEqual(C.parseEquipmentCap(`${claim}; ${scope}.`),{...base,capScope:"active"},scope);
+  }
+  assert.deepEqual(C.parseEquipmentCap(`${claim}. Remember this at Home for future workouts only.`),
+    {...base,home:true,capScope:"gym",gymName:"home"});
+  const homeClaim="My home leg press only goes up to 250 pounds";
+  assert.deepEqual(C.parseEquipmentCap(homeClaim+"; adjust this workout only, don’t save it to the gym"),
+    {...base,home:true,capScope:"active"});
+  assert.deepEqual(C.parseEquipmentCap(homeClaim+"; remember the limit at Home for future workouts only"),
+    {...base,home:true,capScope:"gym",gymName:"home"});
+  assert.deepEqual(C.parseEquipmentCap(`${claim}, and remember it at Northside Barbell for future workouts only`),
+    {...base,capScope:"gym",gymName:"northside barbell"});
+  for(const suffix of [
+    "remember this for future workouts only","remember this at Home","future workouts only",
+    "today only, and remember this at Home for future workouts only",
+    "remember this at Home or Northside for future workouts only","remember this here for future workouts only",
+    "remember this at Home for future workouts only, then alter today's workout","tomorrow only",
+    "if I train there, this workout only","this workout only?",
+    "this workout only or tomorrow only","don’t adjust this workout only","do not use it for today",
+    "adjust this workout and remove squats","adjust today’s workout for all gyms","use it for today and reuse it tomorrow",
+    "adjust this workout only, don’t save it to the gym or restore the program",
+  ])assert.equal(C.parseEquipmentCap(`${claim}; ${suffix}`)?.capScope,"invalid",suffix);
+  assert.equal(C.parseEquipmentCap("How do I set a machine limit for future workouts?"),null);
+});
+
+test("a much lower gym cap never promises unilateral equivalence or exceeding half the old load",()=>{
+  const standard=LIB.find(row=>row.id==="leg-press-standard-stance"), single=LIB.find(row=>row.id==="single-leg-leg-press");
+  const result=C.planEquipmentCap({exercise:standard,weight:350,reps:6,sets:2,unit:"lb",cap:130,goal:"strength"},[single]);
+  const one=result.options.find(row=>row.id==="unilateral");
+  assert.equal(one.weight,130);
+  assert.match(one.why,/may not feel like your usual bilateral load/);
+  assert.doesNotMatch(one.why,/above half|heavy enough|same effort/);
+});
