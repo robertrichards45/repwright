@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, savedPortionForm, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -502,6 +502,12 @@ window.RWLiveCoach = (() => {
       const words = textInput.value.trim();
       if (!words || speech || call || document.hidden) return;
       textInput.value = "";
+      // Only the deliberate general keyboard form can open a private food
+      // review. Native recognition and model tools use different paths.
+      if(event.isTrusted&&dialog.isConnected&&savedPortionForm){
+        const food=savedPortionForm(words,{blocked:!!(setDraft||setSaving||feedback?.get?.()||pendingCommand?.())});
+        if(food){if(food.message&&dialog.isConnected)status.textContent=food.message;return;}
+      }
       await sendTyped(words);
       if (dialog.isConnected && !speech && !call) textInput.focus();
     };
