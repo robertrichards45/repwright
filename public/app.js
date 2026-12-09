@@ -13776,16 +13776,41 @@ function withOpenSets(exercise,count) {
   exercise.sets = exercise.sets.filter(set=>recordedSet(exercise,set) || remaining-- > 0);
   if (exercise.target) exercise.target.sets = exercise.sets.length;
 }
+const timeFitSidedRows=exercise=>exercise.sides||exercise.sets.some(row=>row?.side);
+function trimmableTimeFitPairs(exercise){
+  const rows=exercise.sets;
+  if(exercise.sides!==true||exercise.group||rows.length<4||rows.length%2||
+     rows.some((row,i)=>row?.t!=="n"||row.side!==(i%2?"R":"L")||typeof row.id!=="string"||!row.id)||
+     new Set(rows.map(row=>row.id)).size!==rows.length||
+     (exercise.target?.sets!=null&&Number(exercise.target.sets)!==rows.length/2))return false;
+  return true;
+}
+const untouchedTimeFitSide=(exercise,row)=>!recordedSet(exercise,row)&&row.at==null&&!row.feedback&&
+  ["r","w","rpe","rir","sec","min","dist","hr"].every(field=>row[field]==null||row[field]==="");
 function proposeShort(mins) {
-  const workout=ACTIVE,exs=cloneEx(workout.exercises),profile=trainingProfile(),diff=[],now=Date.now();
+  const workout=ACTIVE,exs=cloneEx(workout.exercises),profile=trainingProfile(),diff=[],pairedDrafts=[],now=Date.now();
   const estimate=()=>timeBudgetEstimate(workout,{exercises:exs,now});
-  const order = exs.filter(e=>!e.skipped && e.role !== "main" && e.sets.some(z=>!recordedSet(e,z))).sort((a,b)=>(
+  const startedGroups=new Set(exs.filter(e=>e.group&&started(e)).map(e=>e.group));
+  const order = exs.filter(e=>!e.skipped && e.role !== "main" && !startedGroups.has(e.group) &&
+    e.sets.some(z=>!recordedSet(e,z))).sort((a,b)=>(
     activityPriority(exOf(a.exId),profile) - activityPriority(exOf(b.exId),profile) ||
     Number(roleOf(a) === "acc") - Number(roleOf(b) === "acc")));
   const fits=()=>estimate().total<=mins;
   for (const e of order) {
     if (fits()) break;
     const open = e.sets.filter(z=>!recordedSet(e,z)).length;
+    if(timeFitSidedRows(e)){
+      if(!trimmableTimeFitPairs(e))continue;
+      const sets=e.sets,target=e.target;
+      // Remove only an entire untouched trailing pair, so recorded sides,
+      // the other side of a started pair and earlier ordinals stay exact.
+      while(e.sets.length>2&&!fits()&&e.sets.slice(-2).every(row=>untouchedTimeFitSide(e,row))){
+        e.sets=e.sets.slice(0,-2);
+        if(target?.sets!=null)e.target={...target,sets:e.sets.length/2};
+      }
+      if(e.sets!==sets)pairedDrafts.push({exercise:e,sets,target});
+      continue;
+    }
     if (!started(e) && e.kind === "cardio" && !cardioInterval(e.target)) {
       const seconds = cardioSeconds(e.target?.reps);
       const target = Math.max(3, Math.floor(seconds/60 - (estimate().total-mins)/open));
@@ -13804,9 +13829,18 @@ function proposeShort(mins) {
   }
   for (const e of order) {
     if (fits()) break;
-    if (started(e) || exs.filter(other=>!other.skipped && other.sets.some(z=>!recordedSet(other,z))).length <= 1) continue;
+    if (timeFitSidedRows(e) || started(e) || exs.filter(other=>!other.skipped && other.sets.some(z=>!recordedSet(other,z))).length <= 1) continue;
     e.skipped = "time";
     diff.push(`Skip ${e.name} today`);
+  }
+  if(!fits()){
+    // Do not offer unilateral changes if even the safe reductions cannot fit.
+    for(const {exercise,sets,target} of pairedDrafts){exercise.sets=sets;if(target?.sets!=null)exercise.target=target;}
+  }else{
+    for(const {exercise} of pairedDrafts){
+      const count=exercise.sets.length/2;
+      diff.push(`${exercise.name}: keep ${count} complete working ${count===1?"set":"sets"} (both sides)`);
+    }
   }
   const {total,phaseSeconds}=estimate(),time=Math.ceil(total),overLimit=time>mins;
   const phaseNote=phaseSeconds?", plus optional warm-up/cool-down":"";

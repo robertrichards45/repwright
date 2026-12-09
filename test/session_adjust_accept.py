@@ -102,6 +102,123 @@ async def optional_phase_time_budget(browser):
     await context.close()
 
 
+async def paired_time_budget(browser):
+    """Time fitting never gives a unilateral prescription with an orphan side."""
+    context=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                      service_workers="block",timezone_id="UTC")
+    attempted=[]
+    async def local_only(route):
+        if not route.request.url.startswith(BASE+"/") or route.request.method!="GET":
+            attempted.append((route.request.method,route.request.url));return await route.abort()
+        if route.request.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await route.continue_()
+    await context.route("**/*",local_only)
+    page=await context.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async()=>{
+      const now=Date.now(),row=(id,side)=>({id,...(side?{side}:{}),t:'n',done:false,r:'',w:'',u:'lb'});
+      const S=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(S.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',S);
+      await RWDB.put('programs','paired-time-plan',{id:'paired-time-plan',name:'Untouched plan',weeksTotal:1,
+        blocks:[{name:'Week',weeks:[1],days:[{dow:1,name:'Lower',items:[{exId:'barbell-bench-press',kind:'main',sets:4,reps:'6',rest:240}]}]}]});
+      const w={id:'budget-paired-exact',programId:'paired-time-plan',wk:1,dow:1,name:'Paired accessory fixture',start:now-180000,swaps:[],
+        phaseTargets:{version:1,warmup:3,cooldown:2},prePost:{version:1,warmup:{status:'performed',minutes:3,at:now-160000,category:'general'}},
+        exercises:[
+          {uid:'prior',exId:'spin-bike-steady',name:'Spin bike',kind:'cardio',target:{sets:1,reps:'5 min',rest:0},
+            sets:[{id:'finished',t:'n',done:true,min:'5',at:now-30000,hr:'145'}]},
+          {uid:'main',exId:'barbell-bench-press',name:'Barbell bench press',role:'main',kind:'strength',
+            target:{sets:4,reps:'6',rest:240},sets:[0,1,2,3].map(i=>row('bench-'+i))},
+          {uid:'paired',exId:'single-arm-dumbbell-row-bench-supported',name:'Single-arm dumbbell row',role:'acc',sides:true,kind:'strength',
+            target:{sets:2,reps:'8',rest:180},sets:[row('left1','L'),row('right1','R'),row('left2','L'),row('right2','R')]}]};
+      await RWDB.put('kv','active',w);
+    }""")
+    await page.reload()
+    await page.wait_for_function("()=>window.__rw?.state.ACTIVE?.id==='budget-paired-exact'")
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
+    baseline=await read()
+    async def ask(minutes):
+        answers=page.locator("#chat .msg.a")
+        count=await answers.count()
+        await field.fill(f"I only have {minutes} minutes left in this workout")
+        await field.press("Enter")
+        await expect(answers.nth(count)).to_be_visible()
+        return answers.nth(count)
+
+    exact=await ask(25)
+    await expect(exact).to_contain_text("The remaining work exceeds your time limit.")
+    await expect(exact.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+    assert await read()==baseline
+
+    positive=await ask(26)
+    await expect(positive).to_contain_text("1 complete working set (both sides)")
+    confirm=positive.get_by_role("button",name="Make this change",exact=True)
+    await expect(confirm).to_be_visible()
+    assert await read()==baseline
+    await confirm.click()
+    undo=positive.get_by_role("button",name="Undo",exact=True)
+    await expect(undo).to_be_visible()
+    done=await read()
+    previous=baseline[0]["exercises"][2]
+    assert done[0]["exercises"]==[*baseline[0]["exercises"][:2],{**previous,
+        "sets":previous["sets"][:2],"target":{**previous["target"],"sets":1}}]
+    assert done[0]["prePost"]==baseline[0]["prePost"] and done[0]["phaseTargets"]==baseline[0]["phaseTargets"]
+    assert done[1:]==baseline[1:]
+    await undo.click()
+    await expect(undo).to_have_count(0)
+    assert await read()==baseline
+
+    # A partially logged pair keeps both rows and original ordinals. An
+    # untouched pair after it can still be removed when the result fits.
+    async def reseed(mode):
+        await page.evaluate("""mode=>{
+          return RWDB.get('kv','active').then(w=>{
+            const row=w.exercises[2];
+            if(mode==='partial'){
+              Object.assign(row.sets[0],{done:true,w:'25',r:'8',at:Date.now()-10000,feedback:{note:'Logged left side'}});
+            }else if(mode==='started group'){
+              Object.assign(row.sets[0],{done:false,w:'',r:''});
+              delete row.sets[0].at;delete row.sets[0].feedback;
+              row.group='verified-superset';
+              w.exercises.push({uid:'group-sibling',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',
+                group:row.group,sets:[{id:'sibling',t:'n',done:true,w:'25',u:'lb',r:'10',at:Date.now()-8000}]});
+            }
+            return RWDB.put('kv','active',w);
+          });
+        }""",mode)
+        await page.reload()
+        await expect(page.locator("#chat")).to_contain_text("Fit today into 26 minutes")
+        return await read()
+    partial=await reseed("partial")
+    partial_card=await ask(25)
+    await expect(partial_card).to_contain_text("1 complete working set (both sides)")
+    await partial_card.get_by_role("button",name="Make this change",exact=True).click()
+    partial_undo=partial_card.get_by_role("button",name="Undo",exact=True)
+    await expect(partial_undo).to_be_visible()
+    after_partial=await read()
+    assert after_partial[0]["exercises"][2]["sets"]==partial[0]["exercises"][2]["sets"][:2]
+    assert after_partial[0]["exercises"][:2]==partial[0]["exercises"][:2] and after_partial[1:]==partial[1:]
+    await partial_undo.click()
+    await expect(partial_undo).to_have_count(0)
+    assert await read()==partial
+
+    group=await reseed("started group")
+    group_card=await ask(26)
+    await expect(group_card).to_contain_text("The remaining work exceeds your time limit.")
+    await expect(group_card.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+    assert await read()==group
+
+    assert not attempted and not errors,(attempted,errors)
+    await context.close()
+    print("PASS Chromium: time-limited Coach edits preserve both sides, phase records, and exact Undo")
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -182,6 +299,7 @@ async def main():
         assert await page.evaluate("async () => (await window.RWDB.get('kv','active')).exercises.every(e => !e.skipped)"), "nothing changes before Accept"
         assert not errors, errors
         await optional_phase_time_budget(browser)
+        await paired_time_budget(browser)
         await browser.close()
     print("PASS Chromium 390px: check-in skip/urgent/ease/undo data, Coach defer, time budget proposal")
 
