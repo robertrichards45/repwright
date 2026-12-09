@@ -166,7 +166,45 @@ async def main():
         assert recorded["exercises"]==initial["exercises"],"reading a warm-up changed the working sets"
         assert not posts and not errors,(posts,errors)
         await ctx.close()
+        # Same-tab reload never opens the mic by itself. An explicit native
+        # Workout Coach Check-in can resume this exact previously guided workout.
+        posts=[]
+        ctx,page,errors=await start(browser,"legacy",posts=posts)
+        initial=await active(page)
+        wake="() => window.dispatchEvent(new CustomEvent('rw-guided-wake'))"
+        count="() => __authoredBridge.filter(x=>x.type==='guidedListen').length"
+        await page.reload()
+        await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+        assert await page.evaluate(count)==0
+        await page.evaluate(wake)
+        await page.wait_for_function("() => __authoredBridge.filter(x=>x.type==='guidedListen').length===1", timeout=2500)
+        await expect(page.locator("#guidedStatus")).to_contain_text("Listening for one command")
+        await page.evaluate(wake)
+        assert await page.evaluate(count)==1
+        assert await active(page)==initial
+        assert not await page.evaluate("() => __authoredPhoneVoice.length")
+        # A route round trip in the reloaded document is not the launch
+        # context; the Shortcut cannot resurrect guidance on that return.
+        await page.reload()
+        await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+        await page.evaluate("() => { location.hash='#today'; }")
+        await expect(page.locator("[data-act='guideResume']")).to_have_count(0)
+        await page.evaluate(wake)
+        await page.evaluate("() => { location.hash='#train'; }")
+        await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+        await page.evaluate(wake)
+        assert await page.evaluate(count)==0
+        # The durable workout changed behind this tab: the old marker cannot
+        # authorize a mic even though the old in-memory workout still matches.
+        await page.reload()
+        await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+        await page.evaluate("async () => {const a=await RWDB.get('kv','active'); await RWDB.put('kv','active',{...a,start:a.start+1000});}")
+        await page.evaluate(wake)
+        await page.wait_for_timeout(200)
+        assert await page.evaluate(count)==0
+        assert not posts and not errors,(posts,errors)
+        await ctx.close()
         await browser.close()
-    print("PASS Chromium 390px: no plan warm-up -> optional general warm-up offered first (not set 1); skip (confirmed with 'yes') records a skip and logs no work, then set 1; 'I already warmed up' asks for actual minutes; 'start warm-up' starts a timer; offer can be turned off; planned warm-up first, and ordered imported prescriptions never start a timer or log work")
+    print("PASS Chromium 390px: no plan warm-up -> optional general warm-up offered first (not set 1); skip (confirmed with 'yes') records a skip and logs no work, then set 1; 'I already warmed up' asks for actual minutes; 'start warm-up' starts a timer; offer can be turned off; planned warm-up first, ordered imported prescriptions never start a timer or log work; deliberate Shortcut alone resumes the exact loaded Guide, and navigation and changed durable identity keep the mic off")
 
 asyncio.run(main())

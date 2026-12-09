@@ -52,6 +52,10 @@ async def scoped_confirmation_does_not_overhear(browser, mode):
     await page.locator("#guideStart").click()
     status=page.locator("#guidedStatus")
     await expect(status).to_be_visible()
+    if mode=="resume-and-save":
+        await page.reload()
+        await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+        assert not await page.evaluate("()=>scopedCoachBridge.some(m=>m.type==='guidedListen')||scopedCoachSpeech.length")
     await page.evaluate("mode=>{window.forceInaudible=mode==='audio-failed';scopedCoachBridge.length=0;scopedCoachSpeech.length=0;}",mode)
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     messages=lambda:page.evaluate("()=>scopedCoachBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
@@ -80,6 +84,25 @@ async def scoped_confirmation_does_not_overhear(browser, mode):
         await page.wait_for_function("()=>scopedCoachBridge.filter(m=>m.type==='guidedListen').length===2")
         followup=(await messages())[-1]
         assert followup!=first
+        if mode=="resume-and-save":
+            await received(followup,"confirm this set and rest")
+            await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done===true")
+            after=await page.evaluate("()=>RWDB.get('kv','active')")
+            row=after["exercises"][0]["sets"][0]
+            assert (row["id"],row["r"],row["w"],row["u"])==("first","7","135","lb")
+            assert after["id"]==before["id"] and after["start"]==before["start"]
+            assert after["exercises"][0]["target"]==before["exercises"][0]["target"]
+            assert after["restEnd"]==row["at"]+45000
+            assert after["restSource"]=={"exercise":"press","set":"first","at":row["at"]}
+            await page.wait_for_function("()=>scopedCoachBridge.filter(m=>m.type==='restStart').length===1")
+            assert await messages()==[first,followup]
+            await page.reload()
+            await expect(page.locator("#timer")).to_be_visible()
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==after
+            assert not await page.evaluate("()=>scopedCoachBridge.some(m=>m.type==='guidedListen'||m.type==='restStart')")
+            assert not unexpected and not errors,(unexpected,errors)
+            await ctx.close()
+            return
         if mode=="queued-mute":
             await page.evaluate("""()=>{
               const write=RWDB.compareAndPutActive;
@@ -114,7 +137,7 @@ async def scoped_confirmation_does_not_overhear(browser, mode):
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
-        for mode in ("mic-opt-out","private-voice-off","audio-failed","muted","left-train","queued-mute"):
+        for mode in ("mic-opt-out","private-voice-off","audio-failed","muted","left-train","queued-mute","resume-and-save"):
             await scoped_confirmation_does_not_overhear(browser,mode)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         await ctx.add_init_script("""window.__listen = []; window.RW_NATIVE = {guidedCoach:true};
