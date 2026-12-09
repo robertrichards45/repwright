@@ -347,7 +347,7 @@ async def main():
             return await r.continue_()
         await camera_ctx.route("**/*",camera_routes)
         await camera_ctx.add_init_script("""(()=>{
-          window.scanFixture={mode:"ready",stops:0,asks:[],decodes:0};
+          window.scanFixture={mode:"ready",stops:0,asks:[],decodes:0,narrowHits:0,lastFrame:null};
           const stream=()=>({getTracks:()=>[{stop(){scanFixture.stops++;}}]});
           Object.defineProperty(navigator,"mediaDevices",{configurable:true,value:{getUserMedia:async constraints=>{
             scanFixture.asks.push(constraints);
@@ -356,17 +356,31 @@ async def main():
             return stream();
           }}});
           for(const [key,value] of [["videoWidth",480],["videoHeight",640],["readyState",4]])
-            Object.defineProperty(HTMLVideoElement.prototype,key,{configurable:true,get(){return value;}});
+            Object.defineProperty(HTMLVideoElement.prototype,key,{configurable:true,get(){
+              if(scanFixture.mode==="narrow"&&key==="videoWidth")return 1920;
+              if(scanFixture.mode==="narrow"&&key==="videoHeight")return 1080;
+              return value;
+            }});
           Object.defineProperty(HTMLMediaElement.prototype,"srcObject",{configurable:true,get(){return this.fixtureStream||null;},set(v){this.fixtureStream=v;}});
           HTMLMediaElement.prototype.play=function(){return Promise.resolve();};
           HTMLMediaElement.prototype.pause=function(){};
           const draw=CanvasRenderingContext2D.prototype.drawImage;
           CanvasRenderingContext2D.prototype.drawImage=function(...args){
-            if(args[0] instanceof HTMLVideoElement)return;
+            if(args[0] instanceof HTMLVideoElement){
+              scanFixture.lastFrame={n:args.length,x:args[1],y:args[2],w:args[3],h:args[4],
+                rotated:Math.abs(this.getTransform().b)>.9};
+              return;
+            }
             return draw.apply(this,args);
           };
           window.ZXingBrowser={BrowserMultiFormatReader:class{decodeFromCanvas(){
             scanFixture.decodes++;
+            if(scanFixture.mode==="narrow"){
+              const f=scanFixture.lastFrame;
+              if(f?.n!==9||!f.rotated||f.x<=0||f.y<=0||f.w>=1920||f.h>=1080)throw Error("Fixture only resolves a rotated center crop");
+              scanFixture.narrowHits++;
+              return {getText:()=>scanFixture.narrowHits===1?"87654321":"9876543210128"};
+            }
             return {getText:()=>"9876543210128"};
           }}};
         })()""")
@@ -387,13 +401,21 @@ async def main():
         await scanner.get_by_role("button",name="Look up product",exact=True).click()
         await expect(scanner.get_by_text("Camera fixture product",exact=True)).to_be_visible()
         assert len(camera_calls)==1
+        await scanner.locator("#rwBarcodeCode").fill("")
+        await cp.evaluate("()=>{scanFixture.mode='narrow'}")
+        await scanner.get_by_role("button",name="Use live camera",exact=True).click()
+        await expect(scanner.locator("#rwBarcodeCode")).to_have_value("9876543210128")
+        await expect(scanner.get_by_text("Barcode found. Tap Look up product.",exact=True)).to_be_visible()
+        assert await cp.evaluate("()=>scanFixture.narrowHits===3"), "wait for two matching decodes, not one"
+        assert await cp.evaluate("()=>scanFixture.stops===2")
+        assert len(camera_calls)==1, "live frame decode must not look up a code automatically"
         await cp.evaluate("()=>{scanFixture.mode='wait'}")
         await scanner.get_by_role("button",name="Use live camera",exact=True).click()
         await expect(scanner.get_by_role("button",name="Stop camera",exact=True)).to_be_visible()
         await cp.wait_for_function("()=>typeof scanFixture.provide==='function'")
         await scanner.get_by_role("button",name="Cancel",exact=True).click()
         await cp.evaluate("()=>scanFixture.provide()")
-        await cp.wait_for_function("()=>scanFixture.stops===2")
+        await cp.wait_for_function("()=>scanFixture.stops===3")
         assert len(camera_calls)==1
         await cp.evaluate("()=>{scanFixture.mode='denied'}")
         await cp.get_by_role("button",name="Scan barcode",exact=True).click()
@@ -404,5 +426,5 @@ async def main():
         await camera_ctx.close()
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty and stale-day protection")
+    print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry and rotated live-frame fallback, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty and stale-day protection")
 asyncio.run(main())

@@ -1236,6 +1236,10 @@ window.RWPremium = (() => {
             await view.play();
             if(!current()){if(camera===running)finishCamera();return;}
             panel.textContent="Scanning on this device. Center the whole barcode and hold still.";
+            // Use only one bounded decode per frame. Try a closer crop and
+            // rotate the image when the whole frame repeatedly misses.
+            const views=[{region:1,turn:false},{region:.55,turn:false},{region:1,turn:true},{region:.55,turn:true}];
+            let viewIndex=0;
             const scan=()=>{
               if(!current()){
                 if(camera===running)finishCamera();
@@ -1244,14 +1248,21 @@ window.RWPremium = (() => {
               let code=null;
               const w=view.videoWidth,h=view.videoHeight;
               if(view.readyState>=2&&w>0&&h>0){
-                const scale=Math.min(1,1000/Math.max(w,h));
-                canvas.width=Math.max(1,Math.round(w*scale));
-                canvas.height=Math.max(1,Math.round(h*scale));
+                const {region,turn}=views[viewIndex];
+                const sw=Math.max(1,Math.floor(w*region)),sh=Math.max(1,Math.floor(h*region));
+                const scale=Math.min(1,1000/Math.max(sw,sh));
+                const dw=Math.max(1,Math.round(sw*scale)),dh=Math.max(1,Math.round(sh*scale));
+                canvas.width=turn?dh:dw;
+                canvas.height=turn?dw:dh;
                 try{
-                  context.drawImage(view,0,0,canvas.width,canvas.height);
+                  if(turn){context.translate(dh,0);context.rotate(Math.PI/2);}
+                  context.drawImage(view,Math.floor((w-sw)/2),Math.floor((h-sh)/2),sw,sh,0,0,dw,dh);
                   const candidate=reader.decodeFromCanvas(canvas).getText();
                   if(accepted.test(candidate||""))code=candidate;
                 }catch{ /* No usable barcode in this frame. */ }
+                // A usable view gets another frame to independently verify
+                // the same number rather than being replaced by the next view.
+                if(!code)viewIndex=(viewIndex+1)%views.length;
               }
               if(code&&code===running.previous){
                 finishCamera("Barcode found. Tap Look up product.",code);
