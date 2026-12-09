@@ -100,9 +100,50 @@ async def scenario(pw,width):
         await expect(panel.locator("#liveCoachStatus")).to_contain_text("microphone stopped")
     assert not await page.evaluate("mic")
     assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).exercises[0].sets[0].feedback")
-    await panel.get_by_role("textbox",name="Workout feedback").fill("My grip slipped on the last rep")
-    await panel.get_by_role("button",name="Save feedback").click()
-    await expect(panel.locator("#liveCoachStatus")).to_contain_text("Saved")
+    if width==390:
+        spoken="Good, but the weight was too light. I think the app should show my previous weight while I exercise, and your voice just cut off."
+        timer_before=await page.evaluate("()=>window.__rw.restEnd()")
+        await panel.get_by_role("button",name="Tap to answer",exact=True).click()
+        await page.evaluate("""text=>{
+          const op=bridge.findLast(x=>x.type==='guidedListen');
+          if(!op)throw Error('No dictation');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:op.id,text}}));
+        }""",spoken)
+        receipt=panel.locator("#liveCoachStatus")
+        await expect(receipt).to_contain_text("Saved feedback for set 1")
+        await expect(receipt).to_contain_text("keep the remaining weight")
+        await expect(receipt).to_contain_text("Previous column")
+        await expect(receipt).to_contain_text("I noted the voice cutoff")
+        assert await page.evaluate("()=>window.__rw.restEnd()")==timer_before
+        journal=await page.evaluate("()=>RWDB.get('kv','incidents')")
+        recorded=[g for g in journal["groups"].values() if g["code"]=="voice.playback"]
+        assert len(recorded)==1 and recorded[0]["count"]==1,recorded
+        assert "too light" not in str(recorded)
+    elif width==430:
+        sentence="My grip slipped on the last rep; could you show me my previous load? Your audio went silent."
+        text_box=panel.get_by_role("textbox",name="Workout feedback")
+        submit=panel.get_by_role("button",name="Save feedback")
+        await page.evaluate("""()=>{window.originalBundleWrite=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=async()=>{throw Error('fixture rejected storage');};}""")
+        await text_box.fill(sentence)
+        await submit.click()
+        receipt=panel.locator("#liveCoachStatus")
+        await expect(receipt).to_contain_text("Your set feedback wasn’t saved")
+        await expect(receipt).to_contain_text("Previous column")
+        await expect(receipt).to_contain_text("I noted the voice cutoff")
+        assert not await page.evaluate("async()=>!!(await RWDB.get('kv','active')).exercises[0].sets[0].feedback")
+        await page.evaluate("()=>RWDB.compareAndPutActive=window.originalBundleWrite")
+        await text_box.fill(sentence)
+        await submit.click()
+        await expect(receipt).to_contain_text("Saved feedback for set 1")
+        journal=await page.evaluate("()=>RWDB.get('kv','incidents')")
+        reported=[g for g in journal["groups"].values() if g["code"]=="voice.playback"]
+        assert len(reported)==1 and reported[0]["count"]==1,reported
+        assert "grip slipped" not in str(reported)
+    else:
+        await panel.get_by_role("textbox",name="Workout feedback").fill("My grip slipped on the last rep")
+        await panel.get_by_role("button",name="Save feedback").click()
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("Saved")
     await panel.get_by_role("button",name="Close",exact=True).click()
     await page.locator('input[data-ei="0"][data-si="1"][data-in="r"]').fill("7")
     await page.locator('input[data-ei="0"][data-si="1"][data-in="w"]').fill("135")
@@ -150,7 +191,11 @@ async def scenario(pw,width):
     saved=await page.evaluate("()=>RWDB.get('sessions','mixed')")
     first, second=saved["exercises"][0]["sets"]
     assert (first["r"],first["w"],second["r"],second["w"])==("8","135","7","135"),(first,second)
-    assert first["feedback"]["note"]=="My grip slipped on the last rep" and not second.get("feedback")
+    expected_note="Good, but the weight was too light" if width==390 else "My grip slipped on the last rep"
+    assert first["feedback"]["note"]==expected_note and not second.get("feedback")
+    if width==390:
+        assert first["feedback"]["effort"]=="easy"
+        assert saved["volumeLb"]==2025
     assert saved["setCount"]==(4 if width==390 else 3) and saved["volumeLb"]==2025 and saved["prePost"]["warmup"]["minutes"]==1
     if width==390:
         cardio=saved["exercises"][1]["sets"]

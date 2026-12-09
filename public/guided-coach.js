@@ -315,6 +315,17 @@
     return Number.isInteger(bpm) && remainder >= 0 && bpm > 0 && bpm <= 300 ? bpm : null;
   }
 
+  function parseEffortBundle(input) {
+    const text=String(input||"").trim().slice(0,400);
+    // Only a real pending effort prompt uses these bounded side intents.
+    // Recognize a direct request or past fault, not a hypothetical mention.
+    const previous=/(?:^|[.!?;,]\s*|\s+and\s+)(?:i (?:think|wish) (?:the )?app (?:should|would) |(?:can|could|would) (?:you|the app) |please )?show (?:me )?(?:my |the )?(?:previous|last) (?:weight|load)(?:\b|$)/i.exec(text);
+    const audio=/(?:^|[.!?;,]\s*|\s+and\s+)(?:and\s+)?(?:your|coach’s|coach's|the coach’s|the coach's|the) (?:voice|audio) (?:just )?(?:cut (?:off|out)|dropped|stopped mid[ -]sentence|went silent)(?:\b|$)/i.exec(text);
+    const indices=[previous?.index,audio?.index].filter(Number.isInteger);
+    const first=indices.length?Math.min(...indices):text.length;
+    const effort=text.slice(0,first).replace(/[.!?;,\s]+$/,"").trim();
+    return {effort,previous:!!previous,audio:!!audio};
+  }
   function parseFeedback(input) {
     const note = String(input || "").trim().slice(0,400);
     const text = note.toLowerCase().replaceAll("’", "'");
@@ -323,7 +334,7 @@
     let effort = "";
     if (pain) effort = "pain";
     else if (/\b(?:too hard|too long|very hard|struggled|exhausted|tough|hard|gassed)\b/.test(text)) effort = "hard";
-    else if (/\b(?:too easy|very easy|easy|lighter)\b/.test(text)) effort = "easy";
+    else if (/\b(?:too easy|very easy|easy|too light|lighter)\b/.test(text.replace(/\b(?:not|wasn't|isn't|weren't)\s+(?:too easy|very easy|easy|too light|lighter)\b/g,""))) effort = "easy";
     else if (/\b(?:about right|just right|felt good|manageable|comfortable|fine|good)\b/.test(text)) effort = "right";
     const minutesEarly = text.match(/\b(\d+(?:\.\d+)?|[a-z]+)\s+minutes? early\b/);
     const minutesDone = text.match(/\b(?:stopped at|stopped after|did|finished)\s+(\d+(?:\.\d+)?|[a-z]+)\s+minutes?\b(?!\s+early)/);
@@ -417,7 +428,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
