@@ -129,6 +129,9 @@ window.RWLiveCoach = (() => {
       if(setReview){
         setReview.hidden=!setDraft;
         setSummary.textContent=setDraft?.summary||"";
+        setReview.setAttribute("aria-label",setDraft?.kind==="feedback"?"Review set feedback":"Review set to log");
+        setSave.textContent=setDraft?.kind==="feedback"?"Save feedback":"Confirm set";
+        setCancel.textContent=setDraft?.kind==="feedback"?"Cancel feedback review":"Cancel set review";
         setSave.disabled=setCancel.disabled=setSaving;
       }
       if (lastFeedback) {
@@ -279,9 +282,9 @@ window.RWLiveCoach = (() => {
       },automatic ? FEEDBACK_LISTEN_MS : 18000);
       native({type:"guidedListen", id:current.id});
     }
-    function reviewSet(words) {
+    function reviewSet(words, kind="set") {
       if(!setCapture||setSaving||document.hidden||!dialog.isConnected)return null;
-      const result=setCapture.review(words);
+      const result=kind==="feedback"?setCapture.feedback?.(words):setCapture.review(words);
       if(!result)return null;
       // Only this local screen owns the commit; tool output never includes it.
       setDraft=result.commit?result:null;
@@ -300,7 +303,10 @@ window.RWLiveCoach = (() => {
         finally{setDraft=null;setSaving=false;if(dialog.isConnected)controls();}
         if(dialog.isConnected)status.textContent=result.text;
       };
-      setCancel.onclick=()=>{if(!setSaving){setDraft=null;controls();status.textContent="Canceled. No set was logged.";}};
+      setCancel.onclick=()=>{if(!setSaving){
+        const response=setDraft?.kind==="feedback"?"Canceled. No feedback was saved.":"Canceled. No set was logged.";
+        setDraft=null;controls();status.textContent=response;
+      }};
     }
     async function runTurn(current, words, spoken) {
       try {
@@ -308,6 +314,13 @@ window.RWLiveCoach = (() => {
         const isCurrent = () => current === speech && !document.hidden && dialog.isConnected;
         const target = spoken ? current.feedbackCandidate : feedback?.get();
         const key = current.feedbackKey || (target?.matches?.(words) ? target.key : null);
+        if(!key&&setCapture?.feedback){
+          const note=reviewSet(words,"feedback");
+          if(note){
+            if(spoken&&note.commit)await speak("Check the feedback on screen, then tap Save feedback.",selection(),deviceRoutineReadback,false,true);
+            return;
+          }
+        }
         if(!key&&setCapture?.local){
           const set=reviewSet(words);
           if(set){
@@ -443,6 +456,7 @@ window.RWLiveCoach = (() => {
       try {
         const words = data.name === "beyondrep_confirm" ? String(args?.heard || "").slice(0, 80) : String(args?.request || "").slice(0, 300);
         if(data.name==="beyondrep_review_set"&&setCapture&&words.trim())result=reviewSet(words);
+        else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim())
           result=await changeTurn(words,{confirm:data.name==="beyondrep_confirm"});
