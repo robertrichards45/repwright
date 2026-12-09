@@ -411,7 +411,8 @@
       const perSide = Math.min(cap, Math.round(weight / 2 / 5) * 5 + 5 * Math.round(weight / 100));
       options.push({id:"unilateral", exerciseId:unilateral.id, exerciseName:unilateral.n, sets, reps:`${reps} each side`, weight:Math.min(perSide, cap), unit,
         summary:`${unilateral.n}: ${sets}×${reps} each side, about ${Math.min(perSide, cap)} ${unit} per side`,
-        why:`Each leg works against more load than half of ${weight} ${unit}, so it stays heavy enough for ${goalWord} within the ${cap} ${unit} limit.`});
+        why:perSide>weight/2?`The suggested per-side load is above half of ${weight} ${unit}, but machine loading and effort aren’t directly equivalent. Start with a controllable load within the ${cap} ${unit} limit.`:
+          `Training one side at a time is another way to use this machine. The ${cap} ${unit} limit may not feel like your usual bilateral load. Use a controllable starting weight; the limit isn’t a target.`});
     }
     // Option: same machine at the cap with more reps, a slower lowering and longer rest.
     const needed = Math.ceil(30 * (e1rm(weight, reps) / cap - 1));
@@ -859,7 +860,27 @@
     if (!m) return null;
     const cap = Number(m[2]);
     if (!(cap > 0 && cap <= 2000)) return {invalid:true};
-    return {exercise:m[1].replace(/^.*\b(?:my|the|this|our) /, "").replace(/^(?:home|gym's?|hotel) /, "").trim(), cap, unit:m[3] || null, home:/\bhome\b/.test(t)};
+    const result={exercise:m[1].replace(/^.*\b(?:my|the|this|our) /, "").replace(/^(?:home|gym's?|hotel) /, "").trim(), cap, unit:m[3] || null, home:/\bhome\b/.test(t)};
+    const activeScope=String.raw`(?:only for (?:today|(?:today's|this) workout)|(?:for )?(?:today|(?:today's|this) workout) only|just (?:for )?(?:today|(?:today's|this) workout))`;
+    const activeImperative=String.raw`(?:adjust (?:this|today's) workout|use it for today)`;
+    const scopeSignal=new RegExp(activeScope+String.raw`|\b${activeImperative}\b|\b(?:remember|going forward|from now on|next time|future|permanent(?:ly)?|always|tomorrow|yesterday|next workout|all workouts|every workout)\b`);
+    if(!scopeSignal.test(t))return result;
+    // Scope must be attached to this exact measurement rather than inferred
+    // from multiple settings or a future-looking aside elsewhere in the turn.
+    const invalid={...result,capScope:"invalid"};
+    const lead=t.slice(0,m.index), tail=t.slice(m.index+m[0].length).trim();
+    const negative=/\b(?:if|unless|maybe|hypothetically|don't|do not|not|never)\b/;
+    if(typeof text!=="string"||text.length>240||/[?\u0000-\u001f\u007f-\u009f]/.test(text)||
+       ADVICE.test(t)||scopeSignal.test(lead)||negative.test(t.slice(0,m.index+m[0].length)))return invalid;
+    const exclusion=/^adjust (?:this|today's) workout only (?:and )?(?:don't|do not) save (?:it|this|the limit) to the gym(?: please)?$/;
+    if(exclusion.test(tail))return {...result,capScope:"active"};
+    if(negative.test(tail))return invalid;
+    const active=new RegExp(String.raw`^(?:(?:and )?(?:adjust|use it for|apply it to) (?:my workout )?)?${activeScope}(?: please)?$`);
+    if(active.test(tail)||new RegExp(String.raw`^(?:and )?${activeImperative}(?: please)?$`).test(tail))return {...result,capScope:"active"};
+    const gym=/^(?:and )?remember (?:this|that|it|the limit) at ([a-z0-9][a-z0-9' -]{0,59}) for future workouts only(?: please)?$/.exec(tail);
+    if(gym&&!/\b(?:and|or|then|also|either|today|tomorrow|here|there|my|this|that|future|only)\b/.test(gym[1]))
+      return {...result,capScope:"gym",gymName:gym[1]};
+    return invalid;
   }
   function parseDays(text) {
     const t = normalize(text);
