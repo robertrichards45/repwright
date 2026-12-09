@@ -1114,3 +1114,51 @@ test("read the existing next-set prescription rather than a timer, result or adv
     "What are the prescribed reps and rest for my next set? Make it longer.",
   ])assert.equal(C.parseNextSetTargets(text),null,text);
 });
+
+test("private written set note intent requires one exact named numbered active set",()=>{
+  for(const [question,exercise,number] of [
+    ["Show the saved note for set 2 of Barbell bench press","barbell bench press",2],
+    ["What note did I save for my second set of Barbell bench press?","barbell bench press",2],
+    ["What did I say about set 2 of Barbell bench press?","barbell bench press",2],
+    ["Hey Coach, open the private note on set number six of Clean and press in this workout.","clean and press",6],
+    ["What did I write about my fifth set of Dumbbell row during my current workout?","dumbbell row",5],
+  ])assert.deepEqual(C.parseNamedSavedSetNote(question),{number,exercise},question);
+  for(const question of [
+    "What did I log for set 2 of Barbell bench press?",
+    "Show the note for my last set", "Show the note for set 2",
+    "Show the note for set 2 of Barbell bench press in my last workout",
+    "Show the note for set 2 of Barbell bench press tomorrow",
+    "Show the note for set 49 of Barbell bench press",
+    "Read aloud my note for set 2 of Barbell bench press",
+    "Share my note for set 2 of Barbell bench press",
+    "Edit the note for set 2 of Barbell bench press",
+    "Show the note for set 2 of Barbell bench press and share it",
+    "Show the note for set 2 of Barbell bench press. Then show the plan.",
+    "Show the note for set 2 or 3 of Barbell bench press",
+  ])assert.equal(C.parseNamedSavedSetNote(question),null,question);
+});
+
+test("unsupported numbered private note reads remain local without authorizing display or mutation",()=>{
+  for(const question of [
+    "Read aloud my note for set 2 of Barbell bench press",
+    "Please read my saved note out loud for my second set of Barbell bench press",
+    "Show me the note for set 2 of Barbell bench press in my last workout",
+    "Show the note for set 2 of Barbell bench press and share it",
+    "What did I write about my seventh set of Barbell bench press?",
+    "Open the note for set 49 of Barbell bench press",
+    "Show the note for set 2 or 3 of Barbell bench press",
+    "Show the note for set 2",
+  ]){
+    assert.equal(C.isNamedSetNoteReadRequest(question),true,question);
+    assert.equal(C.parseNamedSavedSetNote(question),null,question);
+  }
+  assert.equal(C.isNamedSetNoteReadRequest("Show the saved note for set 2 of Barbell bench press"),true);
+  for(const question of [
+    "Log a note for set 2 of Barbell bench press",
+    "Edit the note for set 2 of Barbell bench press",
+    "Delete my note on the second set of Barbell bench press",
+    "Save my written note for set 2 of Barbell bench press",
+    "What did I log for set 2 of Barbell bench press?",
+    "Show the note for my last set",
+  ])assert.equal(C.isNamedSetNoteReadRequest(question),false,question);
+});

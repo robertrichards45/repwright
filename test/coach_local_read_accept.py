@@ -10,6 +10,7 @@ async def main():
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True)
         paid = []
+        voice_calls = []
         async def route(r):
             if not r.request.url.startswith(BASE + "/"):
                 return await r.abort()
@@ -18,6 +19,9 @@ async def main():
             if r.request.url.endswith("/api/ai"):
                 paid.append(r.request.post_data_json)
                 return await r.fulfill(json={"text":"Fixture general answer."})
+            if r.request.url.endswith(("/api/guided-voice","/api/live-coach")):
+                voice_calls.append(r.request.url)
+                return await r.abort()
             await r.continue_()
         await ctx.route("**/*", route)
         page = await ctx.new_page()
@@ -109,7 +113,7 @@ async def main():
                 target:{sets:2,reps:8,rest:60},sets:[
                   {id:'named-logged',t:'n',done:true,at:t-3000,r:'8',w:'135',u:'lb',rir:0,
                     feedback:{note:'Private named set note must never leave',effort:'hard',stoppedEarly:false}},
-                  {id:'named-draft',t:'n',done:false,r:'17',w:'199',u:'lb'}]};
+                  {id:'named-draft',t:'n',done:false,r:'17',w:'199',u:'lb',feedback:{note:'Never expose the unfinished draft note'}}]};
               const similar={...base,uid:'incline-unique',exId:'barbell-incline-bench-press',name:'Incline barbell bench press',
                 sets:[{id:'incline-logged',t:'n',done:true,at:t-1000,r:'13',w:'165',u:'lb'}]};
               const duplicate={...base,uid:'named-bench-two',sets:[{id:'duplicate-logged',t:'n',done:true,at:t-2000,r:'5',w:'455',u:'lb'}]};
@@ -132,8 +136,48 @@ async def main():
             rendered=await reply.inner_text()
             assert "Private named set note must never leave" not in rendered
             return rendered
+        async def open_note(words,*expected):
+            chat=await page.evaluate("()=>RWDB.get('kv','chat')")
+            await field.fill(words)
+            await page.get_by_role("button",name="Send",exact=True).click()
+            note=page.get_by_role("dialog",name="Saved set note",exact=True)
+            body=note.locator("#coachSetNoteBody")
+            for fragment in expected:
+                await expect(body).to_contain_text(fragment)
+            visible=await body.inner_text()
+            await expect(note).to_contain_text("Not copied into Coach chat or sent to AI.")
+            await note.get_by_role("button",name="Done",exact=True).click()
+            assert await page.evaluate("()=>RWDB.get('kv','chat')")==chat
+            assert "Private named set note must never leave" not in await page.locator("#chat").inner_text()
+            return visible
         await number_seed("one")
         exact=await recorded_work()
+        note_question="What did I say about set 1 of Barbell bench press?"
+        note_value="Private named set note must never leave"
+        await open_note(note_question,"Barbell bench press, set 1",note_value)
+        not_done=await open_note(note_question.replace("set 1","set 2"),"hasn’t been logged")
+        assert "Never expose" not in not_done and note_value not in not_done
+        await open_note("Show my saved note for set 1 of Incline barbell bench press","There is no written note saved")
+        for refused in ("Read aloud my note for set 1 of Barbell bench press",
+                        "Show the saved note for set 1 of Barbell bench press in my last workout",
+                        "Show the saved note for set 1 of Barbell bench press and start rest"):
+            locked=await open_note(refused,"Notes aren’t read aloud or shared here.")
+            assert note_value not in locked
+        # Also exercise the privacy lane when general cloud chat is available
+        # and expressly consented; the full local note must still stay in its dialog.
+        await ctx.set_offline(False)
+        await page.goto(BASE+"/#settings")
+        ai_consent=page.get_by_label("Allow AI features to send the needed data to OpenAI")
+        await ai_consent.check()
+        await page.goto(BASE+"/#coach")
+        await open_note(note_question,note_value)
+        locked=await open_note("Share my note for set 1 of Barbell bench press","Notes aren’t read aloud or shared here.")
+        assert note_value not in locked
+        await page.goto(BASE+"/#settings")
+        await ai_consent.uncheck()
+        await page.goto(BASE+"/#coach")
+        await ctx.set_offline(True)
+        assert await recorded_work()==exact and not paid and not voice_calls
         question="What did I log for set 1 of Barbell bench press?"
         answer=await ask_numbered(question,"Barbell bench press","set 1","8 reps","135 lb","0 reps in reserve")
         assert "hard" in answer.lower() and "165" not in answer
@@ -178,6 +222,18 @@ async def main():
         await page.locator("#guideInput").fill(planned_q)
         await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
         await expect(readback).to_contain_text("Barbell bench press, set 2. Prescribed reps: 8. Prescribed rest after this set: 60 seconds.")
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill(note_question)
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(readback).to_contain_text("Type that request in Coach chat to open the private note on screen.")
+        assert note_value not in await readback.inner_text()
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        panel=page.get_by_role("dialog")
+        await panel.locator("#liveCoachText").fill(note_question)
+        await panel.locator("#liveCoachSend").click()
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("Type that request in Coach chat to open the private note on screen.")
+        assert note_value not in await panel.inner_text() and not voice_calls
+        await panel.get_by_role("button",name="Close",exact=True).click()
         assert await recorded_work()==exact_guided and not paid
         await page.get_by_role("button",name="End guidance",exact=True).click()
         await page.goto(BASE+"/#coach")
@@ -187,6 +243,8 @@ async def main():
         assert "135 lb" not in ambiguous and "455 lb" not in ambiguous
         ambiguous_metric=await ask_numbered(weight_q,"more than once")
         assert "135 lb" not in ambiguous_metric and "455 lb" not in ambiguous_metric
+        refused=await open_note(note_question,"more than once")
+        assert note_value not in refused
         assert await recorded_work()==exact and not paid
         for mode,markers in (
             ("first",("Bench press, set 1","Prescribed reps: 6–8","No rest between these paired lifts")),

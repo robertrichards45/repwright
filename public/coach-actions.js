@@ -1288,6 +1288,35 @@
     return {metric};
   }
 
+  // This intent is a request for a private on-screen note, not shareable
+  // feedback, a voice readback, or permission to load any historical record.
+  function parseNamedSavedSetNote(question){
+    if(typeof question!=="string"||question.length>150||/[\u0000-\u001f\u007f-\u009f;]/.test(question))return null;
+    const raw=question.normalize("NFKC").trim().toLowerCase().replace(/[‘’]/g,"'")
+      .replace(/^(?:(?:hey|ok|okay) )?coach[:,]? +/,"").replace(/^please +/,"")
+      .replace(/[?!.]$/,"").replace(/ +/g," ");
+    if(/[.!?,]/.test(raw))return null;
+    const lead=/^(?:(?:show|display|open) (?:me )?(?:(?:the|my) )?(?:(?:saved|written|private) )?note (?:i saved )?(?:for|on|about|from)|what note did i (?:save|log|write) (?:for|on|about)|what did i (?:say|write|note) about) /.exec(raw);
+    if(!lead)return null;
+    const target=/^(?:(?:my|the) )?(?:set (?:number )?([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten)|(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th) set) (?:of|for|on) ([\p{L}][\p{L}\p{M}\p{N} '’()&–—-]*?)(?: (?:in|during) (?:this|my current) workout)?$/u.exec(raw.slice(lead[0].length));
+    if(!target||target[3].length>90||
+       /\b(?:last workout|previous workout|yesterday|tomorrow|next workout|in history|from history|going forward|or|also|and then|(?:and|then) (?:show|log|start|stop|skip|change|delete|share|send|tell))\b/.test(target[3]))return null;
+    const number=target[1]?num(target[1]):ORD[target[2]];
+    return Number.isInteger(number)&&number>=1&&number<=48?{number,exercise:target[3]}:null;
+  }
+
+  // A named/numbered note question outside the exact authorized envelope
+  // still belongs to the private lane. This predicate can only suppress a
+  // generic provider reply; it never identifies or opens the note.
+  function isNamedSetNoteReadRequest(question){
+    if(typeof question!=="string"||!question.trim())return false;
+    const raw=question.slice(0,300).normalize("NFKC").trim().toLowerCase().replace(/[‘’]/g,"'")
+      .replace(/^(?:(?:hey|ok|okay) )?coach[:,]? +/,"").replace(/^please +/,"").replace(/\s+/g," ");
+    const lead=/^(?:(?:show|display|open|read|say|tell|share|send|copy) (?:me )?(?:(?:out loud|aloud) )?(?:(?:the|my) )?(?:(?:saved|written|private) )?note(?: i saved)?(?: (?:out loud|aloud))? (?:for|on|about|from)|what note did i (?:save|log|write) (?:for|on|about)|what did i (?:say|write|note) about) /.exec(raw);
+    if(!lead)return false;
+    return /^(?:(?:my|the) )?(?:set (?:number )?(?:[-+]?\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)) set\b)/.test(raw.slice(lead[0].length));
+  }
+
   // Explicitly read saved measurements for one named interval round, never
   // reinterpret a running counter or guess which machine/round the user meant.
   function parseCurrentNamedRoundStatus(words) {
@@ -1442,6 +1471,6 @@
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

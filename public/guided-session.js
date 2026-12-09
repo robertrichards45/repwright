@@ -2090,6 +2090,15 @@ window.RWGuidedSession = (() => {
     }
     async function submit(text, expectedPrompt, explicitFeedback = false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
+      if(api.coachSetNoteRequested?.(text)){
+        if(session.localTurn)session.localTurn.quiet=true;
+        const hadPending=!!session.pending;
+        session.pending=null;
+        if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+        if(hadPending)render();
+        session.movementReadAt=Date.now();
+        return status(api.coachSetNotePrivateHint);
+      }
       if(RWGuided.isUnscopedPresentPain?.(text)&&!(expectedPrompt?.type==="effort"&&currentPrompt(expectedPrompt)))
         return showUnscopedPain();
       const {ACTIVE,S} = state();

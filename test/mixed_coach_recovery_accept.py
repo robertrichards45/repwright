@@ -658,12 +658,125 @@ async def paired_private_feedback_handoff(browser):
     await ctx.close()
     print("PASS offline pairing: recovering private A1 feedback after B1 leaves the exact pair rest and all other rows unchanged.")
 
+async def natural_mixed_workout_finishes_in_history(browser):
+    """Real Guided work, rest and natural cardio completion reach a confirmed cool-down and Share."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                  service_workers="block",timezone_id="UTC")
+    forbidden=[]
+    async def local_only(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            forbidden.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.naturalMixedBridge=[];window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>naturalMixedBridge.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s.settings,{units:'lb',aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,
+        guideSpoken:false,guideEffort:false,guideHeartRate:false,guideConfirmationMic:false,guideCardio:true,
+        intervalCountdown:false,sound:false,automaticWorkoutReviews:false,announceRecords:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'natural-mixed-finish',name:'Natural mixed Guided workout',start:Date.now()-120000,
+        phaseTargets:{version:1,warmup:1,cooldown:2},swaps:[],exercises:[
+          {uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'8',rest:30},
+            sets:[{id:'bench-actual',t:'n',done:false,w:'',u:'lb',r:''}]},
+          {uid:'bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',target:{sets:1,reps:'30 s hard',rest:60},
+            sets:[{id:'true-round',t:'n',done:false,min:'',dist:''}]}
+        ]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    status=page.locator("#guidedStatus")
+    confirm=page.locator('[data-act="guideConfirm"]')
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    async def prepare(words,text):
+        before=await read()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        view=page.get_by_role("dialog",name="Coach check-in")
+        await view.locator("#guideInput").fill(words)
+        await view.get_by_role("button",name="Send",exact=True).click()
+        await expect(status).to_contain_text(text)
+        await expect(confirm).to_be_visible()
+        assert await read()==before, "a review is not a write"
+
+    await expect(status).to_contain_text("planned warm-up")
+    await prepare("Log warm-up for one minute","Confirm or cancel")
+    await confirm.click()
+    await expect(page.get_by_role("region",name="Workout preparation and recovery")).to_contain_text("Warm-up: 1 min")
+    await prepare("First set done: 8 reps at 135 pounds, then rest for 10 seconds","10-second rest timer")
+    await confirm.click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done===true")
+    await expect(status).to_contain_text("Started one 10-second rest timer.")
+    rested=await read()
+    a1=rested[0]["exercises"][0]["sets"][0]
+    assert rested[0]["restEnd"]-a1["at"]==10000
+    assert rested[0]["restSource"]=={"exercise":"bench","set":"bench-actual","at":a1["at"]}
+    await page.clock.fast_forward((await page.evaluate("()=>window.__rw.restEnd()-Date.now()"))+500)
+    await expect(status).to_contain_text("Next up, Spin bike")
+    await page.locator("#ex-bike").get_by_role("button",name="Start intervals",exact=True).click()
+    remaining=lambda:page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
+    await page.clock.fast_forward((await remaining())+500)
+    await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.phase==='recovery'")
+    await page.clock.fast_forward((await remaining())+500)
+    await expect(page.locator("#cardioCompletion")).to_contain_text("Cardio intervals complete and logged.")
+    await expect(status).to_contain_text("planned cool-down")
+    await expect(status).to_contain_text("2 minutes")
+    pending_cooldown=await read()
+    assert not pending_cooldown[0].get("interval") and not pending_cooldown[0].get("phaseTimer")
+    assert not pending_cooldown[0]["prePost"].get("cooldown") and pending_cooldown[1]==[]
+    await prepare("Log cool-down for two minutes","Confirm or cancel")
+    await confirm.click()
+    await expect(page.get_by_role("region",name="Workout preparation and recovery")).to_contain_text("Cool-down: 2 min")
+    await prepare("Finish workout","Finish the workout and save your logged sets?")
+    await confirm.click()
+    recap=page.locator("#sheet")
+    await expect(recap.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+    await recap.get_by_role("link",name="View session",exact=True).click()
+    await expect(page.get_by_role("heading",name="Natural mixed Guided workout",exact=True)).to_be_visible()
+    await page.reload()
+    await expect(page.get_by_role("heading",name="Natural mixed Guided workout",exact=True)).to_be_visible()
+    await expect(page.get_by_text("Round time 1:30",exact=False)).to_be_visible()
+    await page.get_by_role("button",name="Share workout",exact=True).click()
+    share=await page.locator("#shareText").input_value()
+    for line in ("Barbell bench press","Set 1: 135 lb","8 reps","Round 1: Work 0:30","Recovery 1:00","Round time 1:30",
+                 "Warm-up: Planned 1 min · 1 min (reported performed)","Cool-down: Planned 2 min · 2 min (reported performed)"):
+        assert line in share,share
+    active,sessions=await read()
+    assert not active and len(sessions)==1
+    _,saved=sessions[0]
+    assert saved["id"]=="natural-mixed-finish" and saved["setCount"]==2
+    assert saved["exercises"][0]["sets"][0]["id"]=="bench-actual"
+    completed,=saved["exercises"][1]["sets"]
+    assert completed["id"]=="true-round" and completed["interval"]=={"work":30,"recovery":60}
+    assert not completed.get("hr") and not completed.get("dist")
+    assert not saved.get("restEnd") and not saved.get("phaseTimer")
+    assert not await page.evaluate("()=>naturalMixedBridge.some(m=>m.type==='guidedListen')")
+    assert not forbidden and not errors,(forbidden,errors)
+    await ctx.close()
+    print("PASS natural mixed Guided journey: warm-up, exact set/rest, full interval, cool-down, Finish, History and Share.")
+
 async def main():
     async with async_playwright() as pw:
         for width in (320, 390, 430):
             await scenario(pw,width)
         browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await paired_private_feedback_handoff(browser)
+        await natural_mixed_workout_finishes_in_history(browser)
         await browser.close()
 
 asyncio.run(main())
