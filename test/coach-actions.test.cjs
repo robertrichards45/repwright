@@ -925,3 +925,24 @@ test("an explicit reopen or resume names only the in-progress workout",()=>{
  assert.deepEqual(C.parseStartTodayWorkout("Start my workout today"),{guided:true});
  assert.equal(C.parseStartTodayWorkout("Resume my workout"),null);
 });
+
+test("named recurring cardio split binds one weekday without guessing or changing one-off scopes",()=>{
+  const machines=["elliptical-steady","spin-bike-steady","rowing-machine-steady"], parts="elliptical, bike, and row machine";
+  for(const text of [`Split Monday’s elliptical block into ${parts} going forward.`,`Split elliptical into ${parts} on Mondays going forward`]){
+    const parsed=C.parseCardioSplit(text);
+    assert.equal(parsed.scope,"program",text);assert.equal(parsed.workoutWeekday,1,text);
+    assert.equal(parsed.invalidScope,false,text);assert.equal(parsed.splitScope,"future",text);
+    assert.equal(parsed.split.error,"",text);assert.deepEqual(parsed.split.segments.map(x=>x.exId),machines,text);
+  }
+  const timed=C.parseCardioSplit("Split Monday’s 20-minute elliptical block into 5-minute elliptical, 10-minute bike, and 5-minute row machine going forward");
+  assert.equal(timed.workoutWeekday,1);assert.deepEqual(timed.split.segments.map(x=>x.seconds),[300,600,300]);
+  for(const text of [`Split elliptical into ${parts} for future workouts only`,`Split elliptical into ${parts} for all future workouts`,
+    `Split Monday’s elliptical into ${parts} on Tuesdays going forward`,`Split Monday’s elliptical into ${parts} today and going forward`]){
+    const parsed=C.parseCardioSplit(text);assert.equal(parsed.scope,"program",text);
+    assert.equal(parsed.invalidScope,true,text);assert.equal(parsed.workoutWeekday,null,text);
+  }
+  for(const [ending,scope,splitScope] of [["today only","current","once"],["tomorrow only","tomorrow","once"],["going forward","current","future"],["","current",null]]){
+    const parsed=C.parseCardioSplit(`Split elliptical into ${parts} ${ending}`);
+    assert.equal(parsed.scope,scope);assert.equal(parsed.splitScope,splitScope);
+  }
+});

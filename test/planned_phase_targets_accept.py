@@ -341,6 +341,7 @@ async def main():
         await expect(walk.get_by_role("status")).to_contain_text("Step time is up")
         await expect(walk.get_by_role("status")).to_contain_text("Planned: 4 min on the rowing machine")
         await page.wait_for_function("phaseGuideTones===1")
+        await expect(walk.locator("#phaseStepTimerMessage")).to_contain_text("started the in-app chime")
         assert await page.evaluate("()=>RWDB.get('kv','active')")==saved_routine
         await walk.get_by_role("button",name="Next step",exact=True).click()
         await expect(walk.get_by_role("status")).to_contain_text("Planned: 2 min on the stationary bike")
@@ -360,6 +361,43 @@ async def main():
         await page.clock.set_fixed_time(baseline_time+timedelta(seconds=612))
         await expect(walk.get_by_role("status")).to_contain_text("Step time is up")
         assert await page.evaluate("phaseGuideTones")==1, "A suspended guide chirped long after its deadline"
+        step_status=walk.locator("#phaseStepTimerMessage")
+        await expect(step_status).to_contain_text("didn’t play while BeyondRep was away or paused")
+        # A deliberate sound-off setting is different from blocked playback.
+        await page.evaluate("()=>window.__rw.state.S.settings.sound=false")
+        await walk.get_by_role("button",name="Restart step timer",exact=True).click()
+        await page.clock.set_fixed_time(baseline_time+timedelta(seconds=852))
+        await expect(step_status).to_contain_text("Timer chimes are off in Settings")
+        assert await page.evaluate("phaseGuideTones")==1
+        # Browser returns no oscillator and rejects the independent fallback.
+        await page.evaluate("""()=>{
+          window.__rw.state.S.settings.sound=true; window.phaseFallbackAttempts=0;
+          const context=AudioContext.prototype, media=HTMLMediaElement.prototype;
+          window.originalStepOscillator=context.createOscillator;window.originalStepMediaPlay=media.play;
+          context.createOscillator=()=>{throw Error("Fixture audio engine unavailable");};
+          media.play=()=>{phaseFallbackAttempts++;return Promise.reject(Error("Fixture media playback blocked"));};
+        }""")
+        await walk.get_by_role("button",name="Restart step timer",exact=True).click()
+        await page.clock.set_fixed_time(baseline_time+timedelta(seconds=1092))
+        await expect(step_status).to_contain_text("BeyondRep couldn’t start the chime")
+        assert await page.evaluate("phaseGuideTones===1 && phaseFallbackAttempts===1")
+        # Moving on while fallback is pending revokes both its sound and its
+        # eventual result. It cannot write a receipt onto the following step.
+        await page.evaluate("""()=>{
+          HTMLMediaElement.prototype.play=()=>new Promise(r=>{window.finishRevokedStepAudio=r;});
+        }""")
+        await walk.get_by_role("button",name="Restart step timer",exact=True).click()
+        await page.clock.set_fixed_time(baseline_time+timedelta(seconds=1332))
+        await page.wait_for_function("()=>typeof window.finishRevokedStepAudio==='function'")
+        await walk.get_by_role("button",name="Next step",exact=True).click()
+        await page.evaluate("""()=>{
+          finishRevokedStepAudio();
+          AudioContext.prototype.createOscillator=originalStepOscillator;
+          HTMLMediaElement.prototype.play=originalStepMediaPlay;
+        }""")
+        await expect(walk.get_by_role("status")).to_contain_text("Planned: 2 min on the stationary bike")
+        await expect(step_status).to_be_empty()
+        assert await page.evaluate("phaseGuideTones")==1
         await walk.get_by_role("button",name="Close guide",exact=True).click()
         assert await page.evaluate("()=>RWDB.get('kv','active')")==saved_routine
         await phases.get_by_role("button",name="Edit warm-up activity sequence",exact=True).click()

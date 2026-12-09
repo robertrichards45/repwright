@@ -922,6 +922,126 @@ async def main():
             finally:
                 await page.evaluate("async()=>{await window.testRestoreCardioSchedule();delete window.testRestoreCardioSchedule;}")
 
+        print("Explicit Monday split preserves the conflicting Tuesday and rejects blocked Mondays")
+        scoped_state=await db("return await RWDB.get('kv','state')")
+        scoped_plan=await prog()
+        scoped_active=await db("return await RWDB.get('kv','active')")
+        scoped_history=await db("return await RWDB.all('sessions')")
+        scoped_calls=len(ai)
+        monday, moved_date=await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state'), p=await RWDB.get('programs','cp');
+          const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-(d.getDay()+6)%7);
+          const ymd=x=>new Date(+x-x.getTimezoneOffset()*60000).toISOString().slice(0,10);
+          const moved=new Date(+d);moved.setDate(moved.getDate()+16);
+          s.startDate=ymd(d);delete s.pause;s.dayOverrides={};s.missedDismissed={};
+          p.weeksTotal=4;
+          const rows=structuredClone(p.blocks[0].days[0].items);
+          const tue=structuredClone(rows);
+          tue[1].reps='16 min';tue[1].note='Keep Tuesday exactly as saved';
+          p.blocks=[{name:'Weekday split fixture',weeks:[1,2,3,4],
+            days:[{dow:1,name:'Monday mixed day',items:rows},{dow:2,name:'Tuesday mixed day',items:tue}]}];
+          await RWDB.put('kv','state',s);await RWDB.put('programs','cp',p);
+          return [ymd(d),ymd(moved)];
+        }""")
+        req="Split Monday’s elliptical block into elliptical, bike, and row machine going forward"
+        def by_weekday(plan):
+            return {(week,day["dow"]):day for b in plan["blocks"] for week in b["weeks"] for day in b["days"]}
+        await page.reload()
+        await page.locator("#coachIn").wait_for()
+        weekday_plan=await prog()
+        exact_days=by_weekday(weekday_plan)
+        save_plan=page.get_by_role("button",name="Save to my plan",exact=True)
+        try:
+            missing=await say("Split the elliptical block into elliptical, bike, and row machine for future workouts only")
+            check("weekday" in missing.lower() and await save_plan.count()==0 and await prog()==weekday_plan,
+                  f"a recurring request with no weekday cannot edit the plan: {missing}")
+            preview=await say(req)
+            check("Future Monday workouts only" in preview and all(x in preview.lower() for x in ("elliptical","bike","row")) and
+                  "7 min" in preview and "6 min" in preview and await save_plan.count()==1 and await prog()==weekday_plan,
+                  f"Monday-only dry review names all three portions without writing: {preview}")
+            check(await db("return await RWDB.get('kv','active')")==scoped_active,"Monday preview never changes today's active workout")
+            await save_plan.click()
+            await page.locator("[data-act=coachChangeUndo]").last.wait_for()
+            changes=by_weekday(await prog())
+            expected=exact_days.copy()
+            for wk in (2,3,4):
+                before_day=exact_days[(wk,1)]
+                advanced=changes[(wk,1)]
+                edited_rows=advanced["items"][1:4]
+                check([(row["exId"],row["reps"]) for row in edited_rows]==
+                    [("elliptical-steady","7 min"),("spin-bike-steady","7 min"),("rowing-machine-steady","6 min")],
+                    f"week {wk} has the three exact replacement rows totaling 20 minutes")
+                expected[(wk,1)]={**before_day,"items":[before_day["items"][0],*edited_rows,before_day["items"][2]]}
+            check(changes==expected and await db("return await RWDB.get('kv','active')")==scoped_active and
+                  await db("return await RWDB.all('sessions')")==scoped_history,
+                  "exactly three future Mondays changed; Tuesday, this week, neighboring lifts and cardio, active and history are untouched")
+            edited_named_split=await prog()
+            await page.reload()
+            await page.locator("#coachIn").wait_for()
+            check(await prog()==edited_named_split and by_weekday(edited_named_split)==expected,
+                  "the exact weekday edit persists across reload")
+            await tap("coachChangeUndo")
+            check((await prog())["blocks"]==weekday_plan["blocks"],"the explicit Monday split Undo restores exact original plan blocks")
+            weekday_plan=await prog()
+            # Force a competing workout start inside the confirming writer,
+            # before the scheduled programs transaction reads kv and sessions.
+            await say(req)
+            check(await save_plan.count()==1,"the exact split gets one review before the intervening start")
+            await page.evaluate("""()=>{
+              const write=RWDB.compareAndPutScheduledProgram;
+              RWDB.compareAndPutScheduledProgram=async(...args)=>{
+                RWDB.compareAndPutScheduledProgram=write;
+                const active=await RWDB.get('kv','active');
+                await RWDB.put('kv','active',{...active,id:'weekday-split-conflict',source:'repwright',programId:'cp',wk:3,dow:1});
+                return write(...args);
+              };
+            }""")
+            refused=await tap("coachChangeConfirm")
+            check("Nothing was saved" in refused and await prog()==weekday_plan and
+                  (await db("return await RWDB.get('kv','active')"))["id"]=="weekday-split-conflict",
+                  f"a matching workout started just before confirming blocks the entire split: {refused}")
+            await page.evaluate("a=>RWDB.put('kv','active',a)",scoped_active)
+            await page.reload()
+            await page.locator("#coachIn").wait_for()
+            for conflict in ("active","completed","moved"):
+                await page.evaluate("""async({conflict,monday,movedDate})=>{
+                  const s=await RWDB.get('kv','state');
+                  const d=new Date(monday+'T12:00:00');d.setDate(d.getDate()+14);
+                  const stamp=new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+                  if(conflict==='moved'){
+                    s.dayOverrides={[stamp]:{type:'rest',reason:'moved',wk:3,dow:1,to:movedDate},
+                      [movedDate]:{type:'moved',wk:3,dow:1,from:stamp}};
+                    await RWDB.put('kv','state',s);
+                  }else{
+                    const act=await RWDB.get('kv','active');
+                    const blocked={...act,id:'weekday-split-conflict',name:'Week three Monday fixture',
+                      programId:'cp',wk:3,dow:1,start:conflict==='active'?Date.now()-60e3:+d,source:'repwright'};
+                    if(conflict==='active')await RWDB.put('kv','active',blocked);
+                    else await RWDB.put('sessions',blocked.id,{...blocked,end:+d+3600e3});
+                  }
+                }""",{"conflict":conflict,"monday":monday,"movedDate":moved_date})
+                await page.reload()
+                await page.locator("#coachIn").wait_for()
+                conflict_active=await db("return await RWDB.get('kv','active')")
+                conflict_history=await db("return await RWDB.all('sessions')")
+                blocked=await say(req)
+                check(await save_plan.count()==0 and await prog()==weekday_plan and
+                      await db("return await RWDB.get('kv','active')")==conflict_active and
+                      await db("return await RWDB.all('sessions')")==conflict_history,
+                      f"{conflict} matching Monday prevents even a partial preview/save: {blocked}")
+                if conflict=="active":
+                    await page.evaluate("a=>RWDB.put('kv','active',a)",scoped_active)
+                elif conflict=="completed":
+                    await page.evaluate("()=>RWDB.del('sessions','weekday-split-conflict')")
+            check(len(ai)==scoped_calls,"explicit and blocked recurring schedules never contact an AI provider")
+        finally:
+            await page.evaluate("""async({s,p,a})=>{
+              await RWDB.put('kv','state',s);await RWDB.put('programs','cp',p);await RWDB.put('kv','active',a);
+              await RWDB.del('sessions','weekday-split-conflict');
+            }""",{"s":scoped_state,"p":scoped_plan,"a":scoped_active})
+            await page.reload()
+            await page.locator("#coachIn").wait_for()
+
         print("Coach changes one phase target without starting or logging it")
         phase_before=await db("return await RWDB.get('kv','active')")
         saved_before=await prog()

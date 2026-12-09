@@ -1947,10 +1947,10 @@ function phaseWalkthrough(workout,phase){
   const sameGuide=info=>info&&!!info.authoredWarmup===authored&&JSON.stringify(info.steps)===original;
   const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!authored&&!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
   const canonical=keys.map((_,index)=>index), stored=workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
-  let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null, noticed=false;
+  let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null;
   const ownerPath=location.hash, lease={};
-  const clearStepTimer=()=>{stepAlarm?.abort();stepAlarm=null;stepTimer=null;noticed=false;};
-  const timerTarget=()=>!authored&&location.hash===ownerPath&&dialog.isConnected&&
+  const clearStepTimer=()=>{stepAlarm?.controller?.abort();stepAlarm=null;stepTimer=null;};
+  const timerTarget=()=>!authored&&ACTIVE===workout&&location.hash===ownerPath&&dialog.isConnected&&
     restEnd<=Date.now()&&!pausedLiftingRestMs(workout)&&!workoutPhaseWrite&&!finishingWorkout&&!workout.interval&&!workout.outdoorRun&&
     engine.phaseStepTimerTarget(workout,{phase,lease,index:order[cursor],category:phaseCategory(workout),
       limits:trainingProfile().limits,canUseActivity:id=>phaseActivityFits(workout,id)});
@@ -2006,17 +2006,37 @@ function phaseWalkthrough(workout,phase){
       if(output.textContent!==value)output.textContent=value;
     }
     if(!view.reached)return;
-    const status=$("#phaseStepTimerMessage",host), start=host.querySelector('[data-step-guide="startTimer"]'), cancel=host.querySelector('[data-step-guide="cancelTimer"]');
-    const ended="Step time is up. Move on when ready. Nothing was recorded.";
-    if(status&&status.textContent!==ended)status.textContent=ended;
+    const start=host.querySelector('[data-step-guide="startTimer"]'), cancel=host.querySelector('[data-step-guide="cancelTimer"]');
     if(start){start.textContent="Restart step timer";start.hidden=false;}
     if(cancel)cancel.hidden=true;
-    if(noticed)return;
-    noticed=true;
-    if(foregroundTimerDeadline(stepTimer.deadline)&&engine.phaseStepTimerReached(stepTimer,current)){
-      stepAlarm=new AbortController();
-      void timerSignal(660,stepAlarm.signal);
+    if(!stepAlarm){
+      const due=foregroundTimerDeadline(stepTimer.deadline)&&engine.phaseStepTimerReached(stepTimer,current);
+      const controller=due?new AbortController():null;
+      const receipt=stepAlarm={timer:stepTimer,controller,outcome:due?null:"hidden"};
+      const stillOwned=()=>stepAlarm===receipt&&stepTimer===receipt.timer&&phaseGuideController?.dialog===dialog&&
+        engine.phaseStepTimerView(receipt.timer,timerTarget())?.reached===true&&sameGuide(read());
+      const settle=outcome=>{
+        if(!stillOwned())return;
+        receipt.outcome=outcome;
+        drawStepReached();
+      };
+      if(controller)void timerSignal(660,controller.signal,false,stillOwned).then(settle,()=>settle("unavailable"));
     }
+    drawStepReached();
+  };
+  const drawStepReached=()=>{
+    const status=$("#phaseStepTimerMessage",host);
+    if(!status||!stepAlarm)return;
+    const detail={
+      started:" BeyondRep started the in-app chime.",
+      media:" BeyondRep started the in-app chime.",
+      disabled:" Timer chimes are off in Settings.",
+      hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
+      unavailable:" BeyondRep couldn’t start the chime.",
+      busy:" The chime didn’t play while other timer audio was active.",
+    }[stepAlarm.outcome]||"";
+    const message="Step time is up. Move on when ready. Nothing was recorded."+detail;
+    if(status.textContent!==message)status.textContent=message;
   };
   const advance=action=>{
     if(!dialog.isConnected||saving)return "The phase guide isn’t available.";
@@ -2052,7 +2072,7 @@ function phaseWalkthrough(workout,phase){
     if(authored)return `Step ${cursor+1} of ${order.length} is shown in the phase guide.`;
     return `Step ${cursor+1} of ${order.length}: ${current.steps[order[cursor]]}`;
   };
-  phaseGuideController={dialog,advance,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,stopAlarm:()=>stepAlarm?.abort()};
+  phaseGuideController={dialog,advance,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,stopAlarm:()=>stepAlarm?.controller?.abort()};
   host.addEventListener("click",async event=>{
     const target=event.target.closest("button");
     if(!target||target.disabled||saving||!dialog.isConnected)return;
@@ -9101,7 +9121,7 @@ function liveCoach(previewOnly = false) {
         return {text:"Use the exact on-screen correction review in BeyondRep. No set was corrected here.",saved:false};
       if(coachWorkingSetSkipRequest(words)||pendingCoachChange()?.singleWorkingSetSkip||recentWorkingSetSkipNoWrite(words)!==null)
         return {text:"Use the exact on-screen set review in BeyondRep. Nothing was skipped here.",saved:false};
-      const cardioScope=RWCoachActions.parseCardioSection(words)?.scope;
+      const cardioScope=(RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words))?.scope;
       if(cardioScope==="program"||cardioScope==="date"||pendingCoachChange()?.recurringCardioTiming||recentFutureCardioNoWrite(words)!==null)
         return {text:"Use the on-device cardio timing review in BeyondRep. Nothing was changed here.",saved:false};
       if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
@@ -10564,7 +10584,7 @@ const COACH_UNDO = {
     if (!revision) return {ok:false, message:"That saved version is no longer in Edit history."};
     const guard=u.recurringCardioScope?recurringCardioGuard(u.recurringCardioScope):null;
     if(u.recurringCardioScope&&!guard?.matchesOccurrence(p,S,SESS,ACTIVE))
-      return {ok:false,message:"One of those workouts is no longer unstarted on its original future date. The timing wasn’t undone."};
+      return {ok:false,message:"One of those workouts is no longer unstarted on its original future date. The cardio change wasn’t undone."};
     const r = await coachProgramWrite(u.programId, u.after, revision.blocks, "undo a Coach change",guard);
     if (r.ok && route() === "plan") render();
     return r.ok ? {ok:true, message:"Your plan is back to the previous version."} : r;
@@ -11536,56 +11556,30 @@ async function coachCardioSplit(q,request,ctx){
       async()=>{const r=await coachActiveWrite(plan);return r.ok?{...r,message:`Saved for this workout only: ${note}. Other exercises are unchanged.`}:r;});
   }
   if(!program||prog()?.id!==program.id)return coachPost(q,"Open the workout’s saved program first. Nothing changed.");
-  let dow,first,last,scope,scheduleGuard;
-  if(request.splitScope==="once"){
-    dow=planned.dow;first=last=planned.week;scope=`${planned.day.name} · ${fmtDate(date)} only`;
-    scheduleGuard=coachCardioScheduleGuard(new Date(),date,planned);
-  }else{
+  if(request.splitScope!=="once"){
     const weekdays=[...new Set(program.blocks.flatMap(b=>b.days.filter(d=>d.items.filter(item=>item.exId===e.exId&&item.kind==="cardio").length===1).map(d=>d.dow)))];
-    dow=planned?.dow??(active?.programId===program.id&&weekdays.includes(active.dow)?active.dow:weekdays.length===1?weekdays[0]:null);
-    if(dow==null)return coachPost(q,`I can’t identify one recurring plan day for ${name}. Open the exact day in Plan first. Nothing changed.`);
-    const today=new Date(),startDate=S.startDate;
-    if(!startDate||S.pause)return coachPost(q,"An active scheduled plan is needed to split future cardio. Nothing changed.");
-    const starts=parseYmd(startDate);
-    if(!Number.isFinite(+starts)||ymd(starts)!==startDate)return coachPost(q,"The plan’s start date is unavailable. Nothing changed.");
-    const tomorrow=addDays(today,1), earliest=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow;
-    const week=programWeekAt(earliest,startDate);
-    first=week+Number((dow+6)%7<(earliest.getDay()+6)%7);
-    scheduleGuard=coachCardioScheduleGuard(today);
-    last=program.weeksTotal;
-    if(first>last)return coachPost(q,"This program has no future occurrences left. Nothing changed.");
-    scope="Future workouts only; today’s workout stays unchanged";
+    const dow=planned?.dow??(active?.programId===program.id&&weekdays.includes(active.dow)?active.dow:weekdays.length===1?weekdays[0]:null);
+    if(dow==null)return futureCardioNoWrite(q,`I can’t identify one recurring plan day for ${name}. Name the weekday and say going forward. Nothing changed.`);
+    return coachRecurringCardioTiming(q,{...request,index:null,scope:"program",workoutWeekday:dow,sourceExerciseId:e.exId});
   }
-  const blocks=C.isolateWeeks(program,first,last), rows=[], recipes=new Set();
-  let changed=0, unavailable=0;
-  for(const block of blocks.filter(x=>x._target))for(const day of block.days){
-    if(day.dow!==dow)continue;
-    const positions=day.items.flatMap((item,j)=>item.exId===e.exId&&item.kind==="cardio"?[j]:[]);
-    const position=request.splitScope==="once"?i:positions.length===1?positions[0]:-1;
-    if(position<0){if(positions.length)unavailable+=block.weeks.length;continue;}
-    const old=day.items[position];
-    if(!old||old.exId!==e.exId)continue;
-    const replacements=checked(old,old.sets,old.group);
-    if(!replacements||replacements.some(x=>!x)){unavailable+=block.weeks.length;continue;}
-    const recipe=cardioSplitLabel(replacements);
-    recipes.add(recipe);
-    day.items.splice(position,1,...replacements.map(x=>x.exId===old.exId?{...old,reps:x.reps,rest:0}:x));
-    if(rows.length<6)rows.push({label:`${day.name} · ${name}`,before:coachCardioTimingText(old),after:recipe});
-    changed+=block.weeks.length;
-  }
-  if(!changed)return coachPost(q,"I couldn’t make that split safely in the selected plan. Check the equipment and choose one steady cardio block. Nothing changed.");
-  if(recipes.size>1)return coachPost(q,"That cardio block has different lengths across future weeks. Give an exact time for each exercise if you want the same split going forward. Nothing changed.");
-  const next=blocks.map(({_target,...b})=>b),expected=JSON.stringify(program);
-  const skipped=unavailable?` I’ll leave ${unavailable} ambiguous or unavailable planned workouts unchanged.`:"";
-  return offerCoachChange(q,{title,cardioSection:true,scopeLabel:scope,rows,reason:"Other exercises and logged records do not change."+skipped,
-    confirm:`Replace only ${name} with ${rows[0].after} in ${changed} planned ${changed===1?"workout":"workouts"}? ${scope}.${skipped}`},
+  const blocks=C.isolateWeeks(program,planned.week,planned.week);
+  const day=blocks.find(x=>x._target)?.days.find(x=>x.dow===planned.dow), old=day?.items[i];
+  if(!old||!sameJson(old,e))return coachPost(q,"That plan changed. Ask again before editing its cardio.");
+  const partsForDay=parts.map(item=>item.exId===old.exId?{...old,reps:item.reps,rest:0}:item);
+  day.items.splice(i,1,...partsForDay);
+  const before=coachCardioTimingText(old),after=cardioSplitLabel(partsForDay),scope=`${planned.day.name} · ${fmtDate(date)} only`;
+  const next=blocks.map(({_target,...block})=>block),expected=JSON.stringify(program);
+  const scheduleGuard=coachCardioScheduleGuard(new Date(),date,planned);
+  return offerCoachChange(q,{title,cardioSection:true,scopeLabel:scope,rows:[{label:name,before,after}],reason:"Other exercises and logged records do not change.",
+    confirm:`Replace only ${name} with ${after}? ${scope}.`},
     async()=>{
       if(prog()?.id!==program.id)return {ok:false,stale:true,message:"Your active program changed."};
       const r=await coachProgramWrite(program.id,expected,next,`Coach: ${title}`,scheduleGuard);
-      return r.ok?{ok:true,message:`Saved the ${name} split. ${scope}.${skipped}`,
+      return r.ok?{ok:true,message:`Saved the ${name} split. ${scope}.`,
         undo:{type:"program",programId:program.id,after:JSON.stringify(r.stored),at:r.stored.revisions[0].at}}:r;
     });
 }
+
 const futureCardioNoWriteCopy="No future cardio change is waiting for confirmation. Use the button on any other review you mean.";
 function futureCardioNoWrite(q,message,at=Date.now()){
   return coachPost(q,message,{futureCardioNoWriteAt:at});
@@ -11596,20 +11590,31 @@ function recentFutureCardioNoWrite(words){
   return latest?.local===true&&Number.isFinite(at)&&now>=at&&now-at<90000?at:null;
 }
 function recurringCardioGuard(scope,now=new Date()){
-  const {start,dow,occurrences}=scope||{}, starts=parseYmd(start);
+  const {start,dow,occurrences,requiredCardioIds}=scope||{}, starts=parseYmd(start);
   if(S.startDate!==start||!Number.isFinite(+starts)||ymd(starts)!==start||!Number.isInteger(dow)||dow<0||dow>6||
      !Array.isArray(occurrences)||!occurrences.length||occurrences.some(row=>!Number.isSafeInteger(row?.week)||row.week<1||
-       !Number.isSafeInteger(row.index)||row.index<0||typeof row.exId!=="string"||!row.exId))return null;
+       !Number.isSafeInteger(row.index)||row.index<0||
+       (row.parts===undefined?(typeof row.exId!=="string"||!row.exId):
+         (!Array.isArray(row.parts)||row.parts.length<2||row.parts.length>4||row.parts.some(item=>item?.kind!=="cardio"||!item.exId)))))return null;
   const tomorrow=addDays(now,1),earliest=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow,dayOrder=(dow+6)%7;
   const matchesOccurrence=(program,settings,history,active)=>{
     const overrides=settings.dayOverrides||{};
-    return occurrences.every(({week,index,exId})=>{
+    if(requiredCardioIds){
+      const profile=trainingProfile(program,settings.profile??{});
+      if(!requiredCardioIds.every(id=>{
+        const candidate=EXI.get(id);
+        return candidate&&hasEquip(candidate.e,profile.equipment||[])&&allowed(candidate,profile);
+      }))return false;
+    }
+    return occurrences.every(({week,index,exId,parts})=>{
       const date=addDays(mondayOf(starts),(week-1)*7+dayOrder);
       if(calendarDay(date)<calendarDay(earliest)||overrides[ymd(date)]||
          Object.values(overrides).some(row=>row?.type==="moved"&&row.wk===week&&row.dow===dow))return false;
       const occurrence=coachCardioDay(program,date,settings,history,active);
-      const item=occurrence?.day.items[index];
-      return occurrence?.week===week&&occurrence.dow===dow&&item?.kind==="cardio"&&item.exId===exId;
+      if(occurrence?.week!==week||occurrence.dow!==dow)return false;
+      const items=occurrence.day.items,item=items[index];
+      return parts?items.length>=index+parts.length&&sameJson(items.slice(index,index+parts.length),parts):
+        item?.kind==="cardio"&&item.exId===exId;
     });
   };
   return {...coachCardioScheduleGuard(now),matchesOccurrence};
@@ -11618,20 +11623,26 @@ function coachRecurringCardioTiming(q,request){
   const dow=request.workoutWeekday;
   if(request.invalidScope||!Number.isInteger(dow)||dow<0||dow>6)
     return futureCardioNoWrite(q,"Name one weekday for the future cardio change. Today’s workout stays unchanged.");
-  const {timing}=request;
-  if(!timing||timing.invalid||!Number.isSafeInteger(timing.work)||!Number.isSafeInteger(timing.rest)||
-     (timing.rest===0?(timing.work<60||timing.work>10800):([timing.work,timing.rest].some(sec=>sec<5||sec>600))))
+  const {timing,split,sourceExerciseId}=request;
+  if(split?.error)return futureCardioNoWrite(q,split.error+" Nothing changed.");
+  if(split&&!request.machine&&!sourceExerciseId)
+    return futureCardioNoWrite(q,"Name the one cardio machine you want to split on that weekday. Nothing changed.");
+  if(split&&(!Array.isArray(split.segments)||split.segments.length<2||split.segments.length>4))
+    return futureCardioNoWrite(q,"Give two to four different cardio machines for that split. Nothing changed.");
+  if(!split&&(!timing||timing.invalid||!Number.isSafeInteger(timing.work)||!Number.isSafeInteger(timing.rest)||
+     (timing.rest===0?(timing.work<60||timing.work>10800):([timing.work,timing.rest].some(sec=>sec<5||sec>600)))))
     return futureCardioNoWrite(q,"Give a steady time or both work and recovery times for that future cardio block. Nothing changed.");
   const program=prog(),start=S.startDate,starts=parseYmd(start),now=new Date();
   if(!program||S.pause||!Number.isFinite(+starts)||ymd(starts)!==start)
-    return futureCardioNoWrite(q,"An active scheduled plan is needed to change future cardio timing. Nothing changed.");
+    return futureCardioNoWrite(q,"An active scheduled plan is needed to change future cardio. Nothing changed.");
   const tomorrow=addDays(now,1),firstDate=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow;
   const first=programWeekAt(firstDate,start)+Number((dow+6)%7<(firstDate.getDay()+6)%7),last=program.weeksTotal;
   if(first>last)return futureCardioNoWrite(q,"This program has no matching future workouts left. Nothing changed.");
   const groups=program.blocks.map(block=>({block,split:RWCoachActions.isolateWeeks({blocks:[block]},first,last)}));
   const future=groups.flatMap(({split})=>split.filter(block=>block._target)), weekCount=new Map();
   for(const block of future)for(const week of block.weeks)weekCount.set(week,1+(weekCount.get(week)||0));
-  const changed=new Set(),occurrences=[],rows=[];
+  const changed=new Set(),occurrences=[],undoOccurrences=[],recipes=new Set(),rows=[];
+  const profile=split?trainingProfile(program):null;
   let targetId=null,name=null;
   for(const block of future){
     const days=block.days.filter(day=>day.dow===dow);
@@ -11640,6 +11651,7 @@ function coachRecurringCardioTiming(q,request){
     const day=days[0],cardio=day.items.flatMap((row,index)=>row?.kind==="cardio"?[{row,index}]:[]);
     const order=request.index===-1?cardio.length:request.index;
     const candidates=cardio.filter(({row},i)=>(order==null||order===i+1)&&
+      (!sourceExerciseId||row.exId===sourceExerciseId)&&
       (!request.machine||RWCoachActions.cardioMachine(row.ex||EXI.get(row.exId)?.n)===request.machine));
     if(!candidates.length)continue;
     if(candidates.length!==1||block.weeks.some(week=>weekCount.get(week)!==1))
@@ -11649,6 +11661,25 @@ function coachRecurringCardioTiming(q,request){
       return futureCardioNoWrite(q,"The identified cardio block changes exercise across future weeks. Name one exact machine. Nothing changed.");
     targetId=row.exId;
     name ||= row.ex||EXI.get(row.exId)?.n||"cardio";
+    if(split){
+      const allocated=cardioSplitItems(row,split.segments,profile,row.sets,row.group);
+      if(!allocated||allocated.some(item=>!item))
+        return futureCardioNoWrite(q,"One matching block can’t be split safely. Check that it’s steady cardio, the times fit and every machine is available. Nothing changed.");
+      const ids=allocated.map(item=>item.exId),offset=ids.indexOf(row.exId);
+      if(offset>=0&&index>=offset&&sameJson(day.items.slice(index-offset,index-offset+ids.length).map(item=>item.exId),ids))
+        return futureCardioNoWrite(q,"That machine sequence is already next to the named block. Review the plan before splitting it again. Nothing changed.");
+      const parts=allocated.map(item=>item.exId===row.exId?{...row,reps:item.reps,rest:0}:item);
+      const recipe=cardioSplitLabel(parts);
+      recipes.add(recipe);
+      day.items.splice(index,1,...parts);
+      for(const week of block.weeks){
+        occurrences.push({week,index,exId:row.exId});
+        undoOccurrences.push({week,index,parts});
+      }
+      changed.add(block);
+      if(rows.length<6)rows.push({label:`${day.name||DOWL[dow]} · ${name}`,before:coachCardioTimingText(row),after:recipe});
+      continue;
+    }
     const interval=cardioInterval(row);
     if(row.group||!Number.isInteger(Number(row.sets))||Number(row.sets)<1||
        (timing.rest>0?!interval:interval||Number(row.sets)!==1||!cardioSeconds(row.reps)))
@@ -11663,26 +11694,31 @@ function coachRecurringCardioTiming(q,request){
     changed.add(block);
     if(rows.length<6)rows.push({label:`${day.name||DOWL[dow]} · ${name}`,before:coachCardioTimingText(row),after:coachCardioTimingText(next)});
   }
-  if(!occurrences.length)return futureCardioNoWrite(q,"I found no matching future cardio block with different timing. Nothing changed.");
-  const recurringCardioScope={start,dow,occurrences};
-  const guard=recurringCardioGuard(recurringCardioScope,now);
+  if(!occurrences.length)return futureCardioNoWrite(q,split?"I found no matching cardio block on that future weekday. Nothing changed.":
+    "I found no matching future cardio block with different timing. Nothing changed.");
+  if(recipes.size>1)
+    return futureCardioNoWrite(q,"That block has different lengths across future weeks. Give exact times or edit one day in Plan. Nothing changed.");
+  const recurringCardioScope={start,dow,occurrences:split?undoOccurrences:occurrences};
+  const guard=recurringCardioGuard({start,dow,occurrences,...(split?{requiredCardioIds:undoOccurrences[0].parts.map(item=>item.exId)}:{})},now);
   if(!guard?.matchesOccurrence(program,S,SESS,ACTIVE))
     return futureCardioNoWrite(q,"A matching workout is already started, logged, moved, or marked as rest. Nothing changed.");
   const blocks=groups.flatMap(({block,split})=>split.some(part=>changed.has(part))
     ?split.map(({_target,...part})=>part):[block]);
-  const expected=JSON.stringify(program),weekday=DOWL[dow],title=`Change only ${name} on future ${weekday}s`;
+  const expected=JSON.stringify(program),weekday=DOWL[dow],title=`${split?"Split":"Change"} only ${name} on future ${weekday}s`;
   return offerCoachChange(q,{title,rows,major:true,cardioSection:true,recurringCardioTiming:true,scopeLabel:`Future ${weekday} workouts only`,
-    reason:"Only this cardio block’s timing changes. The number of sets or rounds, other exercises, today’s workout and completed logs stay unchanged."},
+    reason:split?"Only this cardio block is replaced. Other exercises, today’s workout and completed logs stay unchanged.":
+      "Only this cardio block’s timing changes. The number of sets or rounds, other exercises, today’s workout and completed logs stay unchanged."},
     async()=>{
       const result=await coachProgramWrite(program.id,expected,blocks,`Coach: ${title}`,guard);
-      return result.ok?{ok:true,message:`Saved ${name}: ${rows[0].after} for future ${weekday} workouts only.`,
+      return result.ok?{ok:true,message:split?`Saved the ${name} split. Future ${weekday} workouts only; today’s workout stays unchanged.`:
+          `Saved ${name}: ${rows[0].after} for future ${weekday} workouts only.`,
         undo:{type:"program",programId:program.id,after:JSON.stringify(result.stored),at:result.stored.revisions[0].at,recurringCardioScope}}:result;
-    },`Change only ${name} to ${rows[0].after} in ${occurrences.length} future ${weekday} ${occurrences.length===1?"workout":"workouts"}? Nothing changes until you confirm.`);
+    },`${split?"Replace":"Change"} only ${name} ${split?"with":"to"} ${rows[0].after} in ${occurrences.length} future ${weekday} ${occurrences.length===1?"workout":"workouts"}? ${split?`Future ${weekday} workouts only; today stays unchanged. `:""}Nothing changes until you confirm.`);
 }
 async function coachCardioSection(q,request,selection=null){
   const C=RWCoachActions;
-  if(request.scope==="program"&&!request.split)return coachRecurringCardioTiming(q,request);
-  if(request.scope==="date"&&!request.split)return futureCardioNoWrite(q,"Say whether you mean today only, or name a weekday and say going forward. Nothing changed.");
+  if(request.scope==="program")return coachRecurringCardioTiming(q,request);
+  if(request.scope==="date")return futureCardioNoWrite(q,"Say whether you mean today only, or name a weekday and say going forward. Nothing changed.");
   if(!["current","tomorrow"].includes(request.scope))
     return coachPost(q,"I won’t change the whole plan. Tell me which cardio block for today or tomorrow, or open the specific day in Plan.");
   const active=request.scope==="current"?ACTIVE:null;
