@@ -398,6 +398,83 @@ async def main():
             header,*rows=list(csv.reader(f))
         assert header[:7]==["Date","Food","Calories","Protein (g)","Carbs (g)","Fat (g)","Source"]
         assert ["2026-12-10","Turkey wrap","410","24","","0","AI estimate (reviewed)","Lunch","1"] in rows,rows
+
+        # Voice input remains a deliberate one-shot local bridge. The food
+        # words may open a written review, but never speak, autosave or join
+        # a wake/dictated workout-feedback lane.
+        await coach_ctx.add_init_script("""window.__nutritionNative=[]; window.__nutritionPhoneSpeech=[];
+          window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+          window.ReactNativeWebView={postMessage:m=>__nutritionNative.push(JSON.parse(m))};
+          if(window.speechSynthesis)window.speechSynthesis.speak=utterance=>__nutritionPhoneSpeech.push(utterance.text);
+        """)
+        await coach.goto(BASE+"/#train")
+        await coach.reload()
+        await coach.get_by_role("button",name="Guided Coach",exact=True).click()
+        await coach.locator("#guideSpoken").check()
+        await coach.locator("#guideEffort").uncheck()
+        await coach.locator("#guideStart").click()
+        check_in=coach.get_by_role("button",name="Voice check-in",exact=True)
+        await expect(check_in).to_be_visible()
+        status=coach.locator("#guidedStatus")
+        rest_before=await coach.evaluate("()=>window.__rw.restEnd()")
+        workout_before=await coach.evaluate("()=>RWDB.get('kv','active')")
+        expected_voice_day=await food_rows("2026-12-10")
+        assert rest_before==model["restEnd"] and workout_before==replacement
+        assert not await coach.evaluate("()=>__nutritionNative.some(m=>m.type==='guidedListen')")
+
+        async def voice_id():
+            return await coach.evaluate("()=>__nutritionNative.findLast(m=>m.type==='guidedListen').id")
+
+        async def emit_voice(intake_id, text):
+            await coach.evaluate("""([id,text])=>{
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+            }""",[intake_id,text])
+
+        voice_question="I just ate 1 saved portion of Turkey wrap for dinner today"
+        await coach.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        wake_id=await voice_id()
+        await emit_voice(wake_id,"I ate 1 saved portion of Turkey wrap for breakfast today")
+        await expect(status).to_contain_text("Your diary hasn’t changed.")
+        await expect(food_review).to_have_count(0)
+        assert await food_rows("2026-12-10")==expected_voice_day
+
+        await check_in.click()
+        manual_id=await voice_id()
+        assert manual_id!=wake_id
+        await emit_voice(wake_id,voice_question)
+        await expect(food_review).to_have_count(0)
+        await emit_voice(manual_id,voice_question)
+        await expect(food_review).to_be_visible()
+        await expect(food_review).to_contain_text("Dec 10, 2026")
+        await expect(food_review).to_contain_text("Dinner")
+        await expect(typed).to_have_value("")
+        assert await food_rows("2026-12-10")==expected_voice_day,"matched speech autosaved"
+        await guided_type("yes")
+        await expect(dialog.get_by_text("No food was logged by that reply. Use the food review buttons to confirm or cancel, or enter a new saved portion.",exact=True)).to_be_visible()
+        assert await food_rows("2026-12-10")==expected_voice_day
+        await log_food.click()
+        await expect(dialog.get_by_text(re.compile(r"Logged 1 saved portion of Turkey wrap",re.I))).to_be_visible()
+        voice_rows=await food_rows("2026-12-10")
+        assert len(voice_rows)==len(expected_voice_day)+1,voice_rows
+        voice_item=next(row for row in voice_rows if row.get("coachIntake",{}).get("meal")=="dinner")
+        assert voice_item["cal"]==410 and voice_item["protein"]==24 and voice_item["fat"]==0 and "carbs" not in voice_item,voice_item
+        await dialog.get_by_role("button",name="Done",exact=True).click()
+        await coach.keyboard.press("Escape")
+        await expect(dialog).to_have_count(0)
+        await emit_voice(manual_id,voice_question)
+        await expect(food_review).to_have_count(0)
+        assert await food_rows("2026-12-10")==voice_rows,"replaying a consumed request changed the diary"
+
+        await coach.get_by_role("button",name="How the set felt",exact=True).click()
+        await coach.get_by_role("button",name="Answer by voice",exact=True).click()
+        await expect(status).to_contain_text("Listening for your feedback")
+        await emit_voice(await voice_id(),"I ate 1 saved portion of Turkey wrap for a snack today")
+        await expect(food_review).to_have_count(0)
+        assert await food_rows("2026-12-10")==voice_rows
+        assert await coach.evaluate("()=>RWDB.get('kv','active')")==workout_before
+        assert await coach.evaluate("()=>window.__rw.restEnd()")==rest_before
+        assert await coach.evaluate("()=>RWDB.get('kv','chat')")==original_chat
+        assert await coach.evaluate("()=>!__nutritionPhoneSpeech.length&&!__nutritionNative.some(m=>m.type==='guidedCue')")
         assert not requests,requests
         await coach_ctx.close()
         await browser.close()

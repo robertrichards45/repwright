@@ -917,3 +917,161 @@ test("typed Guided food reviews are one-use, exact, local and do not steal worko
   assert.ok(native.every(m=>m.type!=="guidedListen"&&m.type!=="guidedCue"),"no new microphone or audio turn");
   assert.ok(state.restEnd>Date.now(),"timer unchanged");
 });
+
+test("only the exact screened final result from the on-screen Guided Voice check-in may open written food review",async()=>{
+  const native=[], calls=[], forwarded=[], saves=[], events=new Map();
+  let time=Date.now(), current=null, activeSet=0, reply=null, allowConfirmMic=false;
+  class TestDate extends Date {static now(){return time;}}
+  const exercise={uid:"lift",name:"Bench press",kind:"strength",target:{reps:"6–8"},
+    sets:[{id:"one",t:"n",u:"lb",w:"135"},{id:"two",t:"n",u:"lb",w:"135"}]};
+  const state={S:{settings:{units:"lb"}},ACTIVE:{id:"workout",start:time-60000,exercises:[exercise]},SERVER:{online:false},restEnd:time+60000};
+  const RWCoachActions=require("../public/coach-actions");
+  const window={RWCoachActions,RW_NATIVE:{guidedCoach:true},location:{hash:"#train"},addEventListener:(name,fn)=>events.set(name,fn),
+    SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
+    speechSynthesis:{speak(utterance){utterance.onend?.();},cancel(){}}};
+  const document={hidden:false,addEventListener(){},querySelector:name=>name==="#sheet"&&current?.isConnected?current:null};
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  const phrase=(name="Turkey wrap")=>`I ate 1 saved portion of ${name} for lunch today`;
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{window,document,RWGuided,Date:TestDate,AbortController,setTimeout,clearTimeout});
+  const guide=window.RWGuidedSession.install({
+    state:()=>state,currentSet:()=>({e:exercise,ei:0,si:activeSet}),lastLoggedSet:()=>({exercise,set:exercise.sets[0]}),
+    actionTarget:(_,n)=>n.e.sets[n.si].id,workoutTarget:()=>state.ACTIVE.id,setNumber:(_,i)=>i+1,previousLoad:()=>null,
+    async dispatchAction(action){saves.push(action);return {ok:true};},
+    async savePromptAnswer(prompt,value){saves.push({type:prompt.type,value});return {ok:true};},
+    briefTurn(text){forwarded.push(text);return reply||(RWCoachActions.parseSavedPortionIntake(text)?"Use written Coach to review a portion.":null);},
+    savedPortionTurn(text,lease){calls.push({text,lease});return true;},
+    aiCall(){assert.fail("manual saved portions must not ask a provider");},
+    sheet(html){
+      if(current)current.isConnected=false;
+      const nodes=new Map();
+      current={isConnected:true,html,querySelector(s){
+        if(!nodes.has(s))nodes.set(s,{checked:["#guideEffort","#guideSpoken","#guideHeartRate"].includes(s)||
+          (s==="#guideConfirmationMic"&&allowConfirmMic),value:"",addEventListener(){}});
+        return nodes.get(s);
+      }};
+      return current;
+    },
+    closeSheet(){if(current)current.isConnected=false;},
+    render(){},saveState(){},toast(){},esc:x=>x,native:message=>native.push(message),
+  });
+  const capture=()=>native.findLast(m=>m.type==="guidedListen")?.id;
+  const deliver=async(id,text,detail={})=>{events.get("rw-guided-result")({detail:{id,text,...detail}});await flush();};
+  async function start(){guide.open();await current.querySelector("#guideStart").onclick();}
+  await start();
+  guide.listen();
+  const first=capture();
+  assert.ok(first);
+  const before=native.length;
+  await deliver(first+1,phrase());
+  assert.equal(calls.length,0,"wrong native ID does not consume the real explicit tap");
+  await deliver(first,phrase());
+  assert.equal(calls.length,1);
+  const accepted=calls[0].lease;
+  assert.equal(calls[0].text,phrase());
+  assert.equal(accepted.request.foodName,"Turkey wrap");
+  assert.equal(accepted.view,current);
+  assert.match(current.html,/Coach check-in/);
+  assert.equal(current.querySelector("#guideInput").value,"","spoken food stays out of the writable command input");
+  assert.equal(accepted.valid(),true);
+  assert.deepEqual(forwarded,[],"private voice result never enters ordinary submit");
+  assert.equal(native.length,before,"opening the written review did not start or stop any audio");
+  assert.deepEqual(saves,[],"opening a written review is not a write");
+  await deliver(first,phrase("Apple"));
+  assert.equal(calls.length,1,"matching native ID is consumed once");
+  assert.equal(accepted.take(),true);
+  assert.equal(accepted.take(),false);
+  accepted.release();current.isConnected=false;
+
+  guide.listen();
+  await deliver(capture(),phrase());
+  assert.equal(calls.length,1,"existing duplicate-utterance suppression retained");
+  assert.match(guide.controls(),/sounded like my own voice/);
+
+  reply=phrase("Eggs");
+  await guide.submit("what is my workout");
+  reply=null;
+  guide.listen();
+  await deliver(capture(),phrase("Eggs"));
+  assert.equal(calls.length,1,"coach echo cannot produce a food draft");
+  assert.match(guide.controls(),/sounded like my own voice/);
+
+  events.get("rw-guided-wake")();
+  await deliver(capture(),phrase("Chicken"));
+  assert.equal(calls.length,1,"Siri/native wake is not the onscreen button");
+  assert.equal(forwarded.at(-1),phrase("Chicken"));
+  guide.listenForPhaseGuide();
+  await deliver(capture(),phrase("Oats"));
+  assert.equal(calls.length,1,"phase-guide mic is not authorized for food");
+  assert.equal(forwarded.at(-1),phrase("Oats"));
+
+  guide.listen();
+  const stale=capture();
+  window.location.hash="#history";events.get("hashchange")();window.location.hash="#train";
+  await deliver(stale,phrase("Milk"));
+  assert.equal(calls.length,1,"leaving and returning to Train does not restore the old mic scope");
+  guide.listen();
+  const staleWorkout=capture();
+  state.ACTIVE={...state.ACTIVE};
+  await deliver(staleWorkout,phrase("Rice"));
+  assert.equal(calls.length,1,"a replaced workout snapshot cannot inherit the old mic scope");
+  guide.listen();
+  const staleSet=capture();
+  activeSet=1;
+  await deliver(staleSet,phrase("Soup"));
+  assert.equal(calls.length,1,"a different next set invalidates the result");
+  activeSet=0;
+  guide.listen();
+  const expired=capture();
+  time+=18001;
+  await deliver(expired,phrase("Cheese"));
+  assert.equal(calls.length,1,"late result after the listen deadline stays out");
+  guide.listen();
+  await deliver(capture(),"I ate lunch today");
+  assert.equal(calls.length,1,"unsupported or ambiguous speech still gives only the written direction");
+  guide.listen();
+  await deliver(capture(),phrase("Beef"),{notice:"device reported a partial result"});
+  assert.equal(calls.length,1,"a native notice plus text is not a confirmed final result");
+
+  state.restEnd=0;
+  await guide.submit("I did six at 135 pounds");
+  assert.match(guide.controls(),/data-act="guideConfirm"/);
+  guide.listen();
+  await deliver(capture(),phrase("Pasta"));
+  assert.equal(calls.length,1,"existing workout confirmation is not displaced by food");
+  assert.match(guide.controls(),/data-act="guideConfirm"/);
+  await guide.submit("cancel");
+  assert.doesNotMatch(guide.controls(),/data-act="guideConfirm"/);
+
+  allowConfirmMic=true;
+  await start();
+  const oldConfirmation=capture();
+  await guide.submit("I did six at 135 pounds");
+  const confirmation=capture();
+  assert.notEqual(confirmation,oldConfirmation,"the existing automatic confirmation mic really opened");
+  await deliver(confirmation,phrase("Beans"));
+  assert.equal(calls.length,1,"an automatic confirmation prompt is not a food review");
+  assert.deepEqual(saves,[]);
+  await guide.submit("cancel");
+
+  Object.assign(exercise.sets[0],{done:true,at:time,r:"6"});
+  activeSet=1;state.restEnd=time+60000;
+  const oldEffort=capture();
+  guide.afterSet(exercise.sets[0],exercise);
+  await flush();
+  const effortAuto=capture();
+  assert.notEqual(effortAuto,oldEffort,"the existing automatic effort mic really opened");
+  await deliver(effortAuto,phrase("Banana"));
+  assert.equal(calls.length,1,"automatic effort prompt cannot become a food review");
+  assert.deepEqual(saves,[],"food speech did not confirm any set or become a raw effort note");
+  guide.listen();
+  await deliver(capture(),phrase("Tuna"));
+  assert.equal(calls.length,1,"even manual check-in stays in the explicit effort follow-up context");
+  const oldHeart=capture();
+  await guide.askHeartRate(exercise,exercise.sets[0],()=>true);
+  const heartRate=capture();
+  assert.notEqual(heartRate,oldHeart,"the existing BPM mic really opened");
+  await deliver(heartRate,phrase("Orange"));
+  assert.equal(calls.length,1,"an automatic BPM prompt is not a food review");
+  assert.deepEqual(saves,[]);
+  guide.stop();
+});

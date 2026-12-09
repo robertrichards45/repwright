@@ -3,7 +3,9 @@ window.RWGuidedSession = (() => {
     const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     let typedPortionLease=null;
+    const manualPortionTap=Symbol("on-screen Guided Voice check-in");
     function revokeTypedPortionLease() {
+      if(session?.listening?.foodTap)delete session.listening.foodTap;
       if(!typedPortionLease)return;
       typedPortionLease.revoked=true;
       typedPortionLease=null;
@@ -846,7 +848,7 @@ window.RWGuidedSession = (() => {
         ${session.pending ? '<button class="btn sm" data-act="guideConfirm">Confirm</button><button class="btn sm" data-act="guideCancel">Cancel</button>' : ''}
         <button class="btn sm ghost" data-act="guideStop">End guidance</button></div></div>`;
     }
-    function type(commandOnly = false) {
+    function type(commandOnly = false, manualPortion = null) {
       if (!enabled()) return;
       revokeTypedPortionLease();
       const scope=session, workout=state().ACTIVE, path=window.location?.hash;
@@ -867,8 +869,9 @@ window.RWGuidedSession = (() => {
       view.querySelector("#guideTypeCommand")?.addEventListener("click",()=>type(true));
       const input = view.querySelector("#guideInput");
       if (draft) input.value = draft;
-      // Only this written command form may hand off a saved portion. Keep the
-      // review in this sheet and never route it through spoken submit/Live.
+      // The written review stays in this sheet. Its two entry points are the
+      // typed command form and a verified, one-use on-screen mic result below.
+      // Neither can confirm through ordinary submit, auto feedback, or Live.
       let portionLease=null,portionTopic=false;
       const ownsView=()=>view.isConnected&&window.location?.hash===path&&!document.hidden&&session===scope&&state().ACTIVE===workout;
       const mayReview=()=>ownsView()&&available()&&!currentPrompt()&&!scope.pending&&!scope.applying&&
@@ -903,62 +906,66 @@ window.RWGuidedSession = (() => {
           return;
         }
         const request=typeof savedPortionTurn==="function"?actions?.parseSavedPortionIntake?.(text):null;
-        if(request){
-          portionTopic=true;
-          if(request.unsupported){
-            showPortionStatus("Nothing was logged. Enter one exact saved portion, or use Manual entry in Nutrition.");
-            return;
-          }
-          if(!mayReview()){
-            showPortionStatus("Finish the current workout check-in before reviewing food. Nothing was logged.");
-            return;
-          }
-          let taken=false;
-          const lease={revoked:false};
-          portionLease=typedPortionLease=lease;
-          const valid=()=>{
-            if(portionLease!==lease||lease.revoked)return false;
-            if(!mayReview()){
-              if(typedPortionLease===lease)revokeTypedPortionLease();
-              return false;
-            }
-            return true;
-          };
-          const take=()=>{
-            if(taken||!valid())return false;
-            taken=true;
-            return true;
-          };
-          const release=()=>{
-            if(typedPortionLease===lease)revokeTypedPortionLease();
-            if(portionLease===lease)portionLease=null;
-          };
-          showPortionStatus("");
-          let handled;
-          try{handled=await savedPortionTurn(text,{request,workout,view,valid,take,release});}
-          catch{
-            if(ownsView())showPortionStatus("I couldn’t review the food. Nothing was logged.");
-            release();
-            return;
-          }
-          if(handled!=null&&handled!==false){
-            if(typeof handled==="string"){
-              if(ownsView())showPortionStatus(handled);
-              release();
-            }
-            return;
-          }
-          const fallThrough=!taken&&valid();
-          release();
-          if(!fallThrough)return;
-        }
+        if(request&&await reviewPortion(text,request))return;
         closeSheet();
         void submit(text);
       };
+      async function reviewPortion(text,request) {
+        portionTopic=true;
+        if(request.unsupported){
+          showPortionStatus("Nothing was logged. Enter one exact saved portion, or use Manual entry in Nutrition.");
+          return true;
+        }
+        if(!mayReview()){
+          showPortionStatus("Finish the current workout check-in before reviewing food. Nothing was logged.");
+          return true;
+        }
+        let taken=false;
+        const lease={revoked:false};
+        portionLease=typedPortionLease=lease;
+        const valid=()=>{
+          if(portionLease!==lease||lease.revoked)return false;
+          if(!mayReview()){
+            if(typedPortionLease===lease)revokeTypedPortionLease();
+            return false;
+          }
+          return true;
+        };
+        const take=()=>{
+          if(taken||!valid())return false;
+          taken=true;
+          return true;
+        };
+        const release=()=>{
+          if(typedPortionLease===lease)revokeTypedPortionLease();
+          if(portionLease===lease)portionLease=null;
+        };
+        showPortionStatus("");
+        let handled;
+        try{handled=await savedPortionTurn(text,{request,workout,view,valid,take,release});}
+        catch{
+          if(ownsView())showPortionStatus("I couldn’t review the food. Nothing was logged.");
+          release();
+          return true;
+        }
+        if(handled!=null&&handled!==false){
+          if(typeof handled==="string"){
+            if(ownsView())showPortionStatus(handled);
+            release();
+          }
+          return true;
+        }
+        const fallThrough=!taken&&valid();
+        release();
+        return !fallThrough;
+      }
+      if(manualPortion)void reviewPortion(manualPortion.text,manualPortion.request).then(handled=>{
+        if(!handled&&ownsView())showPortionStatus("Use written Type check-in to review the portion. Nothing was logged.");
+      });
     }
     const canListenForPhaseGuide=()=>enabled()&&available()&&!session.conversation&&!session.listening&&!session.applying&&!currentPrompt()&&!document.hidden&&canListen()&&!micMuted();
     function listenForPhaseGuide(){if(canListenForPhaseGuide())listen();}
-    function listen(explicitFeedback = false, automaticEffort = false) {
+    function listen(explicitFeedback = false, automaticEffort = false, source = null) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       revokeTypedPortionLease();
       const prompt = currentPrompt() ? prompted : null;
@@ -966,6 +973,10 @@ window.RWGuidedSession = (() => {
       silence();
       const id = ++listenId;
       session.listening = {id, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort};
+      const path=window.location?.hash;
+      if(source===manualPortionTap&&typeof savedPortionTurn==="function"&&!prompt&&!session.pending&&!session.localTurn&&
+         path==="#train"&&!document.querySelector("#sheet"))
+        session.listening.foodTap={scope:session,workout:state().ACTIVE,path,started:Date.now()};
       status(prompt?.type === "heartRate" ? "Listening for your BPM…" : prompt?.type === "confirmation" ? "Listening for confirm or cancel…"
         : prompt ? "Listening for your feedback…" : "Listening for one command…");
       native({type:"guidedListen", id});
@@ -1048,7 +1059,7 @@ window.RWGuidedSession = (() => {
     window.addEventListener("rw-guided-result", event => {
       if (!enabled() || !session.listening || session.listening.id !== event.detail?.id) return;
       clearTimeout(listenTimer);
-      const {target, prompt, explicitFeedback, automaticEffort} = session.listening;
+      const {target, prompt, explicitFeedback, automaticEffort, foodTap} = session.listening;
       session.listening = null;
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
@@ -1075,6 +1086,16 @@ window.RWGuidedSession = (() => {
         status("That sounded like my own voice. Say it again or type it.");
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
         return;
+      }
+      if(foodTap&&!prompt&&!notice&&text&&text.length<=160&&target===targetKey(currentSet())&&
+         foodTap.scope===session&&foodTap.workout===state().ACTIVE&&foodTap.path===window.location?.hash&&
+         available()&&!session.localTurn&&!session.pending&&!session.applying&&!currentPrompt()&&!document.hidden&&!micMuted()&&
+         !document.querySelector("#sheet")&&Date.now()>=foodTap.started&&Date.now()-foodTap.started<18000){
+        const request=window.RWCoachActions?.parseSavedPortionIntake?.(text);
+        if(request&&!request.unsupported){
+          type(true,{text,request});
+          return;
+        }
       }
       if (prompt && text) {
         if (prompt.type === "effort" || ["pause_coach","resume_coach","mute_coach_mic"].includes(RWGuided.parse(text).type)) void submit(text, prompt, explicitFeedback);
@@ -1563,7 +1584,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, canListenForPhaseGuide, listenForPhaseGuide, setMicMuted, setQuiet, holdConversation, controls, type, listen:()=>listen(true), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, canListenForPhaseGuide, listenForPhaseGuide, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
   }
   return {install};
 })();

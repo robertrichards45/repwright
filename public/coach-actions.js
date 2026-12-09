@@ -936,9 +936,9 @@
     const reserved = /\bsaved portions?\b/i.test(t) && /^(?:(?:what if|if|(?:can|could|should|did|would) i|(?:can|could|would) you) |i(?:['’](?:ll|m|d)|\b) )[^.!?]*?\b(?:eat|ate|have|had|drink|drank|consume|consumed|log|record)\b/i.test(t);
     const noWrite = () => reserved ? {unsupported:true} : null;
     if (/\?/.test(raw)) return noWrite();
-    const report = /^i (?:ate|had|drank|consumed) (.+)$/i.exec(t);
+    const report = /^i (?:just )?(ate|had|drank|consumed) (.+)$/i.exec(t);
     if (!report) return noWrite();
-    const details = report[1];
+    const [, verb, details] = report;
     if (/^(?:no|nothing|none|not|neither|never)\b/i.test(details)) return noWrite();
     const parsed = /^(\d{1,2}(?:\.\d{1,2})?|one|two|three|four|five|six|seven|eight|nine|ten|half) saved portions? of (.+?) for (?:a )?(breakfast|lunch|dinner|snack) (today|yesterday)$/i.exec(details);
     if (parsed && !/[\r\n]/.test(raw)) {
@@ -954,7 +954,7 @@
       return {unsupported:true};
     }
     // Keep drills/readiness/workout discussion with the existing handlers.
-    if (/^i (?:ate|drank|consumed) /i.test(t) || /^(?:my |a )?(?:breakfast|lunch|dinner|snack)\b/i.test(details) || /\b(?:saved portions?|for (?:a )?(?:breakfast|lunch|dinner|snack)|for my (?:breakfast|lunch|dinner|snack))\b/i.test(details)) {
+    if (verb.toLowerCase() !== "had" || /^(?:my |a )?(?:breakfast|lunch|dinner|snack)\b/i.test(details) || /\b(?:saved portions?|for (?:a )?(?:breakfast|lunch|dinner|snack)|for my (?:breakfast|lunch|dinner|snack))\b/i.test(details)) {
       return {unsupported:true};
     }
     return null;

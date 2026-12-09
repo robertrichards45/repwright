@@ -552,3 +552,17 @@ test("unsupported intake offers guidance without selecting a quantity, food, mea
   ]) assert.deepEqual(C.parseSavedPortionIntake(text), {unsupported:true}, text);
   assert.deepEqual(C.parseSavedPortionIntake("I ate 1 saved portion of Turkey wrap\nfor lunch today"), {unsupported:true});
 });
+
+test("locally recognizes just-eaten reports without assuming foods, plans, or negations", () => {
+  assert.deepEqual(C.parseSavedPortionIntake("I just ate 1 saved portion of Turkey wrap for lunch today."),
+    {foodName:"Turkey wrap",quantity:1,meal:"lunch",day:"today"});
+  assert.deepEqual(C.parseSavedPortionIntake("I just ate three chicken wings for lunch today."), {unsupported:true});
+  for(const text of [
+    "I just ate no saved portions today.", "If I just ate 1 saved portion of Turkey wrap for lunch today",
+    "I just ate 1 saved portion of Turkey wrap for lunch today?"
+  ]) assert.deepEqual(C.parseSavedPortionIntake(text), {unsupported:true}, text);
+  for(const text of ["I just ate nothing today.", "I just had a tough workout today.",
+    "I just want to eat chicken wings for lunch.", "I just didn't eat the chicken wings."]) {
+    assert.equal(C.parseSavedPortionIntake(text), null, text);
+  }
+});
