@@ -307,7 +307,7 @@ async def pending_cardio_chime_ownership(browser):
     assert not posts and not errors,(posts,errors)
     await ctx.close()
 
-async def quiet_countdown_modes(browser):
+async def quiet_countdown_modes(browser, *, selected_ai=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     posts=[]
     async def local(route):
@@ -318,33 +318,51 @@ async def quiet_countdown_modes(browser):
             return await route.abort()
         return await route.continue_()
     await ctx.route("**/*",local)
-    await ctx.add_init_script(SPEECH)
+    await ctx.add_init_script(SPEECH + ("""
+window.SpeechSynthesisUtterance=class { constructor(text){this.text=text;} };
+      window.countdownVoiceNames=[];
+      window.speechSynthesis.speak=cue=>{window.__said.push(cue.text);countdownVoiceNames.push(cue.voice?.name);};
+      window.speechSynthesis.getVoices=()=>[{name:'Mock network voice',lang:'en-US',localService:false,default:true},
+        ...(window.noInstalledCountdownVoice?[]:[{name:'Mock installed English',lang:'en-US',localService:true}])];"""
+      if selected_ai else ""))
     page=await ctx.new_page()
     await page.clock.install()
     await page.goto(BASE+"/#settings")
     await page.wait_for_function("()=>window.__rw?.state.S")
-    for mode in ("On demand","Quiet"):
+    cases=(("selected AI: both off",False,False,False),("selected AI: fallback only",True,False,False),
+           ("selected AI: routine only",False,True,False),("selected AI: both on",True,True,True),
+           ("selected AI: network voice only",True,True,False)) if selected_ai else (
+           ("On demand",False,False,False),("Quiet",False,False,False))
+    for mode,fallback,routine,expect_speech in cases:
         await page.goto(BASE+"/#settings")
-        await page.get_by_role("radiogroup",name="Coach mode").get_by_role("radio",name=mode,exact=True).click()
-        await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.guideQuiet===true")
-        await page.evaluate("""async mode=>{
-          const now=Date.now(),state=await RWDB.get('kv','state');
+        if not selected_ai:
+            await page.get_by_role("radiogroup",name="Coach mode").get_by_role("radio",name=mode,exact=True).click()
+            await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.guideQuiet===true")
+        await page.evaluate("""async ({mode,selectedAi,fallback,routine})=>{
+          const now=Date.now(),state=(await RWDB.get('kv','state'))??structuredClone(window.__rw.state.S);
           Object.assign(state.settings,{sound:true,vibrate:false,guideAutoStart:false,intervalCountdown:true});
+          if (selectedAi) {
+            state.voiceEngine='alloy';
+            Object.assign(state.settings,{guideQuiet:false,deviceVoiceFallback:fallback,deviceRoutineReadback:routine});
+          }
           await RWDB.put('kv','state',state);
           const e={uid:'quiet-bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',
             target:{sets:1,reps:'30 s hard',rest:30},sets:[{id:'quiet-round',t:'n'}]};
           await RWDB.put('kv','active',{id:mode,name:'Audio mode fixture',start:now-52000,swaps:[],exercises:[e],
             interval:{work:30,recovery:30,exercise:e.uid,exId:e.exId,sets:['quiet-round'],index:0,phase:'recovery',end:now+8000}});
-        }""",mode)
+        }""",{"mode":mode,"selectedAi":selected_ai,"fallback":fallback,"routine":routine})
         await page.goto(BASE+"/#train")
         await page.reload()
         await expect(page.locator("#intervalTimer")).to_be_visible()
-        await page.evaluate("()=>armWorkoutAudio(true)")
+        await page.evaluate("absent=>{window.noInstalledCountdownVoice=absent;return armWorkoutAudio(true);}",mode.endswith("network voice only"))
         await page.clock.run_for(9000)
         await expect(page.locator('#cardioCompletion[role=status]')).to_contain_text("Cardio intervals complete and logged.")
-        assert await page.evaluate("()=>[...__said]")==[],mode
+        said=await page.evaluate("()=>[...__said]")
+        assert said==(["3","2","1"] if expect_speech else []),(mode,said)
+        if selected_ai:
+            assert await page.evaluate("()=>countdownVoiceNames")==(["Mock installed English"]*3 if expect_speech else [])
         tones=await page.evaluate("()=>[...cardioTones]")
-        assert tones==[660,660,660,880],(mode,tones)
+        assert tones==([880] if expect_speech else [660,660,660,880]),(mode,tones)
         row=await page.evaluate("()=>RWDB.get('kv','active')")
         assert row["exercises"][0]["sets"][0]["done"] and "interval" not in row
     assert not posts,posts
@@ -750,6 +768,7 @@ async def main():
         await return_from_sleep(browser)
         await pending_cardio_chime_ownership(browser)
         await quiet_countdown_modes(browser)
+        await quiet_countdown_modes(browser,selected_ai=True)
         await failed_spoken_interval_reading(browser)
         await failed_spoken_interval_reading(browser,interrupted_write=True)
         await failed_spoken_interval_reading(browser,paused_recovery=True)

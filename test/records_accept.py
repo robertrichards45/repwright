@@ -75,6 +75,33 @@ async def main():
         await page.wait_for_function("async()=> (await RWDB.get('sessions','quiet-record'))?.prs?.length>0")
         await expect(page.locator("#sheet")).to_contain_text("Heaviest yet")
         assert await page.evaluate("()=>[...__said]")==already_said
+        # A chosen cloud voice must never silently become phone speech
+        # when routine phone audio is disabled. Visual records remain exact.
+        for enabled,weight in ((False,155),(True,165)):
+            await page.evaluate("""async ([enabled,weight])=>{
+              const now=Date.now(), s=await RWDB.get('kv','state');
+              s.voiceEngine='alloy';
+              Object.assign(s.settings,{guideQuiet:false,announceRecords:true,automaticWorkoutReviews:false,
+                deviceVoiceFallback:enabled,deviceRoutineReadback:enabled});
+              await RWDB.put('kv','state',s);
+              await RWDB.put('kv','active',{id:'selected-record-'+weight,name:'Selected voice record',start:now-120000,swaps:[],
+                exercises:[{uid:'press',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                  target:{sets:1,reps:'5'},sets:[{id:'new-pr',t:'n',w:String(weight),u:'lb',r:'5',done:true,at:now-1000}]}]});
+            }""",[enabled,weight])
+            await page.reload()
+            await page.evaluate("""()=>{
+              window.SpeechSynthesisUtterance=class {constructor(text){this.text=text;}};
+              window.passiveRecordVoices=[];
+              speechSynthesis.speak=cue=>passiveRecordVoices.push(cue.voice?.name??'unverified device default');
+              speechSynthesis.getVoices=()=>[{name:'Network voice',lang:'en-US',default:true,localService:false},
+                {name:'Installed voice',lang:'en-US',localService:true}];
+            }""")
+            await expect(page.locator("[data-act=finishW]").first).to_be_visible()
+            await page.locator("[data-act=finishW]").first.click()
+            await expect(page.locator("#sheet")).to_contain_text("Heaviest yet")
+            record=await page.evaluate("id=>RWDB.get('sessions',id)",f"selected-record-{weight}")
+            assert any(f"{weight} lb" in p["text"] for p in record["prs"])
+            assert await page.evaluate("()=>passiveRecordVoices")==(["Installed voice"] if enabled else [])
         assert not errors, errors
         await browser.close()
     print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best; Progress shows recovery-friendly milestones; sharing a record includes only exercise and numbers; opt-in spoken recognition after saving")
