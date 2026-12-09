@@ -349,8 +349,137 @@ async def main():
         assert not other_calls and not errors,(other_calls,errors)
         await ctx.close()
         await automatic_feedback(browser)
+        await retry_local_set_with_effort(browser)
         await browser.close()
-    print("PASS Live Voice handoff and local automatic effort guard (mock mic, no paid calls).")
+    print("PASS Live Voice handoff, local set retry and automatic effort guard (mock mic, no paid calls).")
+
+async def retry_local_set_with_effort(browser):
+    """A transient local rollback retains one exact review; stale scope never logs."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    requests=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        if r.request.method!="GET":
+            requests.append(r.request.url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""
+      window.RW_NATIVE={guidedCoach:true};
+      window.retryNative=[];
+      window.ReactNativeWebView={postMessage:m=>retryNative.push(JSON.parse(m))};
+      window.retryDictate=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+    """)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda err:errors.append(str(err)))
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    status=page.locator("#liveCoachStatus")
+    review=page.locator("#liveCoachSetReview")
+    confirm=review.get_by_role("button",name="Confirm set",exact=True)
+    retry=review.get_by_role("button",name="Retry saving set",exact=True)
+    words="First set done: seven reps at 135 pounds, and it felt about right"
+
+    for mode in ("retry","stale","uncertain"):
+        await page.evaluate("""async mode=>{
+          const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+          Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,deviceRoutineReadback:false,
+            guideAutoStart:false,guideEffort:false,guidedWarmupOffer:false,coachMicMuted:false,
+            restDefault:90,units:'lb'});
+          await RWDB.put('kv','state',s);
+          await RWDB.put('kv','active',{id:'set-retry-'+mode,name:'Local rollback',start:Date.now()-1000,swaps:[],
+            exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+              target:{sets:2,reps:8,rest:90},
+              sets:[{id:'entry',t:'n',done:false,w:'',r:'',u:'lb'},{id:'untouched',t:'n',done:false,w:'',r:'',u:'lb'}]}]});
+        }""",mode)
+        await page.goto(BASE+"/#coach")
+        await page.reload()
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        before=await read()
+        await page.get_by_role("button",name="Tap to speak",exact=True).click()
+        await page.wait_for_function("()=>retryNative.some(m=>m.type==='guidedListen')")
+        await page.evaluate("text=>retryDictate(retryNative.findLast(m=>m.type==='guidedListen').id,text)",words)
+        await expect(review).to_contain_text("Barbell bench press, set 1: 7 reps at 135 lb.")
+        await expect(review).to_contain_text("Feedback: it felt about right")
+        assert await read()==before
+
+        # Reject one actual application CAS *before* it reaches IndexedDB.
+        # Count physical successful saves as well as calls, not just UI state.
+        await page.evaluate("""mode=>{
+          const write=RWDB.compareAndPutActive;
+          window.retryWrites={attempted:0,committed:0};
+          RWDB.compareAndPutActive=async(expected,draft)=>{
+            if(!draft?.exercises?.[0]?.sets?.[0]?.done)return write(expected,draft);
+            if(++retryWrites.attempted===1&&mode!=='uncertain')throw Error('transient pre-commit storage failure');
+            const saved=await write(expected,draft);
+            if(saved)retryWrites.committed++;
+            if(mode==='uncertain')throw Error('synthetic lost acknowledgment after durable commit');
+            return saved;
+          };
+        }""",mode)
+        await confirm.click()
+        if mode=="uncertain":
+            await expect(status).to_contain_text("I couldn’t verify the save. Check Train before logging this set again.")
+            await expect(review).to_be_hidden()
+            await expect(retry).to_have_count(0)
+            assert await page.evaluate("()=>retryWrites")=={"attempted":1,"committed":1}
+            uncertain=await read()
+            assert uncertain[0]["exercises"][0]["sets"][0]["feedback"]["note"]=="it felt about right"
+            assert uncertain[0]["exercises"][0]["sets"][1:]==before[0]["exercises"][0]["sets"][1:]
+            assert uncertain[1]==before[1]
+            await page.reload()
+            assert await read()==uncertain
+            continue
+        await expect(status).to_contain_text("The set wasn’t saved. Your review is still here. Tap Retry saving set.")
+        assert await read()==before, "failure changed the set, its rest timer, or History"
+        assert await page.evaluate("()=>retryWrites")=={"attempted":1,"committed":0}
+        assert not await page.evaluate("()=>retryNative.some(m=>m.type==='restStart')")
+        await expect(review).to_be_visible()
+        await expect(review).to_contain_text("Barbell bench press, set 1: 7 reps at 135 lb.")
+        await expect(review).to_contain_text("Feedback: it felt about right")
+        await expect(retry).to_be_enabled()
+
+        if mode=="stale":
+            # A competing edit replaces the reviewed set while the local
+            # card is open. The old exact draft must not log into either set.
+            await page.evaluate("""async()=>{
+              const active=await RWDB.get('kv','active');
+              active.exercises[0].sets[0]={id:'replacement',t:'n',done:false,w:'95',r:'9',u:'lb'};
+              await RWDB.put('kv','active',active);
+            }""")
+            newer=await read()
+            await retry.click()
+            await expect(status).to_contain_text("Nothing was logged")
+            await expect(review).to_be_hidden()
+            assert await read()==newer
+            assert (await page.evaluate("()=>retryWrites"))["committed"]==0
+            assert not await page.evaluate("()=>retryNative.some(m=>m.type==='restStart')")
+            continue
+
+        await retry.click()
+        await expect(status).to_contain_text("Logged Barbell bench press, set 1: 7 reps at 135 lb.")
+        await expect(review).to_be_hidden()
+        assert await page.evaluate("()=>retryWrites")=={"attempted":2,"committed":1}
+        after=await read()
+        assert after[1]==before[1]
+        active=after[0]
+        set_row=active["exercises"][0]["sets"][0]
+        assert (set_row["id"],set_row["r"],set_row["w"],set_row["u"],set_row["done"])==("entry","7","135","lb",True)
+        assert set_row["feedback"]=={"note":"it felt about right","effort":"right","stoppedEarly":False}
+        assert not active["exercises"][0].get("feedback")
+        assert active["exercises"][0]["sets"][1:]==before[0]["exercises"][0]["sets"][1:]
+        assert active["restEnd"]>set_row["at"] and active["restSource"]=={"exercise":"bench","set":"entry","at":set_row["at"]}
+        assert await page.evaluate("()=>retryNative.filter(m=>m.type==='restStart').length")==1
+        await page.reload()
+        assert await read()==after
+    assert not requests and not errors,(requests,errors)
+    await ctx.close()
 
 async def foreground_dismissal(page):
     # Use the same app-owned HTMLAudioElement, not a simulated external player.

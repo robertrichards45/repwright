@@ -328,3 +328,41 @@ test("an interrupted connection preserves a review, but the background does not"
  assert.equal(deliberate.nodes.get("#liveCoachSetReview").hidden,true);
  assert.equal(saves,0);
 });
+
+test("a rolled-back set save keeps only its original review for a deliberate retry", async () => {
+  for(const outcome of ["saved","stale","expired","closed","unverified"]){
+    let commits=0,exact=true;
+    const h=harness({setCapture:{review:()=>({
+      text:"Tap Confirm set",summary:"Bench press, 8 reps, private effort",
+      canRetry:()=>exact,
+      commit:async()=>{
+        commits++;
+        if(outcome==="unverified")return {text:"I couldn’t verify the save."};
+        return commits===1?{text:"Your review is still here. Tap Retry saving set.",retry:true}:{text:"Logged",saved:true};
+      }
+    })}});
+    await h.start();
+    h.channel.onmessage({data:JSON.stringify({type:"response.function_call_arguments.done",
+      name:"beyondrep_review_set",call_id:"initial",arguments:JSON.stringify({request:"First set done: 8 at 135 pounds"})})});
+    await new Promise(setImmediate);
+    const get=id=>h.nodes.get("#liveCoach"+id);
+    assert.equal(get("SetReview").hidden,false,outcome);
+    h.advance(40000);
+    await get("SetSave").onclick();
+    assert.equal(commits,1);
+    if(outcome==="unverified"){
+      assert.equal(get("SetReview").hidden,true);
+      continue;
+    }
+    assert.equal(get("SetReview").hidden,false,outcome);
+    assert.equal(get("SetSave").textContent,"Retry saving set");
+    assert.equal(get("SetSummary").textContent,"Bench press, 8 reps, private effort");
+    assert.doesNotMatch(JSON.stringify(h.channel.messages),/private effort/);
+    if(outcome==="stale")exact=false;
+    if(outcome==="expired")h.advance(5000);
+    if(outcome==="closed")h.winListeners.get("pagehide")();
+    await get("SetSave").onclick();
+    assert.equal(commits,outcome==="saved"?2:1,outcome);
+    if(outcome!=="closed")assert.equal(get("SetReview").hidden,true,outcome);
+  }
+});

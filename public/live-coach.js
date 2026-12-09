@@ -88,7 +88,9 @@ window.RWLiveCoach = (() => {
     const setSummary=setReview&&dialog.querySelector("#liveCoachSetSummary");
     const setSave=setReview&&dialog.querySelector("#liveCoachSetSave");
     const setCancel=setReview&&dialog.querySelector("#liveCoachSetCancel");
-    let setDraft=null,setSaving=false;
+    let setDraft=null,setSaving=false,setRetryTimer;
+    const setReviewLifetime=45000;
+    const freshReview=draft=>!!draft&&Date.now()-draft.reviewedAt>=0&&Date.now()-draft.reviewedAt<setReviewLifetime;
     const retainReviewOn=new Set(["peer-failed","channel-closed","provider-error","microphone-ended"]);
     const lastFeedback = lastSetFeedback && dialog.querySelector("#liveCoachLastSetFeedback");
     const feedbackCard = feedback && dialog.querySelector("#liveCoachFeedback");
@@ -148,7 +150,7 @@ window.RWLiveCoach = (() => {
         setReview.hidden=!setDraft;
         setSummary.textContent=setDraft?.summary||"";
         setReview.setAttribute("aria-label",setDraft?.kind==="feedback"?"Review set feedback":"Review set to log");
-        setSave.textContent=setDraft?.kind==="feedback"?"Save feedback":"Confirm set";
+        setSave.textContent=setDraft?.kind==="feedback"?"Save feedback":setDraft?.retrying?"Retry saving set":"Confirm set";
         setCancel.textContent=setDraft?.kind==="feedback"?"Cancel feedback review":"Cancel set review";
         setSave.disabled=setCancel.disabled=setSaving;
       }
@@ -323,11 +325,28 @@ window.RWLiveCoach = (() => {
           return {text:result?.text||"No feedback was saved. Check Train and try again."};
         }};
     }
+    function clearSetDraft() {
+      clearTimeout(setRetryTimer);
+      setRetryTimer=undefined;
+      setDraft=null;
+    }
+    function canRetrySet(draft) {
+      if(setDraft!==draft||!freshReview(draft)||document.hidden||!dialog.isConnected)return false;
+      try{return draft.canRetry?.()===true;}catch{return false;}
+    }
+    function expireRetry(draft) {
+      if(setDraft!==draft)return;
+      clearSetDraft();
+      if(!dialog.isConnected||document.hidden)return;
+      controls();
+      status.textContent="That set review expired. Check Train before trying again.";
+    }
     function reviewSet(words, kind="set") {
       if(!setCapture||setSaving||document.hidden||!dialog.isConnected)return null;
       const result=kind==="feedback"?(reviewWorkoutCheckIn(words)||setCapture.feedback?.(words)):setCapture.review(words);
       if(!result)return null;
       // Only this local screen owns the commit; tool output never includes it.
+      clearSetDraft();
       setDraft=result.commit?{...result,reviewedAt:Date.now()}:null;
       status.textContent=result.text;
       controls();
@@ -337,16 +356,29 @@ window.RWLiveCoach = (() => {
       setSave.onclick=async()=>{
         const draft=setDraft;
         if(!draft||setSaving||document.hidden||!dialog.isConnected)return;
+        if(draft.retrying&&!canRetrySet(draft)){
+          clearSetDraft();controls();status.textContent="That set review changed or expired. Nothing was logged.";return;
+        }
         setSaving=true;
         controls();
         let result;
         try{result=await draft.commit();}catch{result={text:"The set couldn’t be saved. Check Train and try again."};}
-        finally{setDraft=null;setSaving=false;if(dialog.isConnected)controls();}
-        if(dialog.isConnected)status.textContent=result.text;
+        finally{setSaving=false;}
+        const retry=result?.retry===true&&canRetrySet(draft);
+        if(retry){
+          draft.retrying=true;
+          clearTimeout(setRetryTimer);
+          setRetryTimer=setTimeout(()=>expireRetry(draft),setReviewLifetime-(Date.now()-draft.reviewedAt));
+        }else if(setDraft===draft)clearSetDraft();
+        if(dialog.isConnected&&!document.hidden){
+          controls();
+          status.textContent=result?.retry===true&&!retry?"That set review changed or expired. Check Train before trying again.":
+            (typeof result==="string"?result:result?.text)||"Check Train to verify whether the set was saved.";
+        }
       };
       setCancel.onclick=()=>{if(!setSaving){
         const response=setDraft?.kind==="feedback"?"Canceled. No feedback was saved.":"Canceled. No set was logged.";
-        setDraft=null;controls();status.textContent=response;
+        clearSetDraft();controls();status.textContent=response;
       }};
     }
     async function runTurn(current, words, spoken) {
@@ -493,8 +525,9 @@ window.RWLiveCoach = (() => {
       // A provider disconnect stops audio, not an already reviewed local
       // set. Keep only a still-fresh preview; its commit rechecks the exact
       // workout and still requires a tap. Deliberate exits clear the draft.
-      const retained=!!(previous&&setDraft&&!setSaving&&!document.hidden&&retainReviewOn.has(reason)&&Date.now()-setDraft.reviewedAt<=45000);
-      if(!setSaving&&!retained)setDraft=null;
+      const retainable=!!(previous&&!document.hidden&&retainReviewOn.has(reason)&&freshReview(setDraft));
+      const retained=retainable&&!setSaving;
+      if(!retainable)clearSetDraft();
       if (previous && onEnd) {
         try { onEnd({reason, ...evidence, duration:Date.now() - (previous.startedAt || Date.now()), connected:!!previous.connected,
           online:navigator.onLine !== false, wentOffline:!!previous.wentOffline, audioRouteChanged:Date.now() - (previous.routeChangedAt || 0) < 8000}); } catch {}

@@ -7670,13 +7670,25 @@ function liveCoachSetDraft(workout,words) {
   const amount=command.bodyweight?"bodyweight":`${command.load} ${command.unit}${basis==="each"?" each":""}`;
   const feedback=command.setEffort?RWGuided.setEffortFeedback(command.setEffort):null;
   const summary=`${e.name}, set ${number}: ${command.reps} reps at ${amount}.${feedback?" Feedback: "+feedback.note+".":""}`;
-  const target=guidedSetKey(workout,next),workoutTarget=guidedWorkoutKey(workout),expires=Date.now()+45000;
+  const target=guidedSetKey(workout,next),workoutTarget=guidedWorkoutKey(workout),expires=Date.now()+45000, units=S.settings.units;
   const busy=command.nextStationBusy===true;
-  return {text:"The set is ready to review. Tap Confirm set in BeyondRep. Nothing was logged yet."+(busy?" The next station is a separate choice; confirming this set won’t change the order.":""),summary,commit:async()=>{
-    if(ACTIVE!==workout||Date.now()>expires||document.hidden)return {text:"That set review expired. Nothing was logged."};
+  const canRetry=()=>ACTIVE===workout&&!document.hidden&&Date.now()<expires&&S.settings.units===units&&
+    !workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&!(restEnd>Date.now())&&
+    guidedWorkoutKey(workout)===workoutTarget&&guidedSetKey(workout,nextOpenSet())===target;
+  return {text:"The set is ready to review. Tap Confirm set in BeyondRep. Nothing was logged yet."+(busy?" The next station is a separate choice; confirming this set won’t change the order.":""),summary,canRetry,commit:async()=>{
+    if(!canRetry())return {text:"That set review expired or the workout changed. Nothing was logged."};
     const result=await dispatchGuidedAction({type:"log_set",target,workoutTarget,
-      values:{w:command.bodyweight?"":String(command.load),r:String(command.reps),u:S.settings.units},...(feedback?{setEffort:feedback.note}:{})});
-    if(!result.ok)return {text:result.message||(result.reason==="storage"?"The set couldn’t be saved. Check Train and try again.":"The workout or next set changed. Nothing was logged.")};
+      values:{w:command.bodyweight?"":String(command.load),r:String(command.reps),u:units},...(feedback?{setEffort:feedback.note}:{})});
+    if(result.reason==="storage"&&!result.ok){
+      // A transaction rejection by itself doesn't prove that a write never
+      // landed. Retain the old review only while disk and the current workout
+      // still exactly match the untouched snapshot the athlete reviewed.
+      const saved=await RWDB.get("kv","active").catch(()=>null);
+      if(canRetry()&&guidedWorkoutKey(saved)===workoutTarget)
+        return {text:"The set wasn’t saved. Your review is still here. Tap Retry saving set.",retry:true};
+      return {text:"I couldn’t verify the save. Check Train before logging this set again."};
+    }
+    if(!result.ok)return {text:result.message||"The workout or next set changed. Nothing was logged."};
     const station=busy&&result.feedbackSaved&&!result.pain?(guide.reviewStationAfterSet?.(workout,e.uid)?
       " Close this panel to review the occupied station in Train. Your rest and order haven’t changed.":
       " I couldn’t identify a next station to move here. Check Train; the order hasn’t changed."):"";
