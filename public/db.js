@@ -180,6 +180,32 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true});
       };
     })),
+    importFoodDays: byDay => tx("meals","readwrite",async store=>{
+      const days=[];
+      let added=0;
+      const key=entry=>JSON.stringify([entry.name,entry.cal]);
+      try {
+        for(const [day,entries] of byDay) {
+          const current=await req(store.get(day));
+          const list=Array.isArray(current)?current:[];
+          const seen=new Set(list.filter(entry=>entry?.src==="import").map(key));
+          const additions=entries.filter(entry=>{
+            const signature=key(entry);
+            if(seen.has(signature))return false;
+            seen.add(signature);return true;
+          });
+          if(!additions.length){days.push([day,list]);continue;}
+          const next=[...list,...additions];
+          await req(store.put(next,day));
+          added+=additions.length;
+          days.push([day,next]);
+        }
+        return {days,added};
+      }catch(error){
+        try{store.transaction.abort();}catch{}
+        throw error;
+      }
+    }),
     appendFoodEntries: (day, entries) => tx("meals","readwrite",async store=>{
       const current=await req(store.get(day));
       const list=Array.isArray(current)?current:[];

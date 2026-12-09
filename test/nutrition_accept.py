@@ -61,8 +61,42 @@ async def main():
         assert d.suggested_filename.startswith("beyondrep-food-"), d.suggested_filename
         text = open(await d.path()).read()
         assert "NaN" not in text and "Old entry,100,0,0,0" in text, text
+
+        # CSV calendar days are not instants at UTC midnight. A West/East
+        # Coast journal must use the literal date, not the prior local day.
+        upload = page.locator("#foodCsv")
+        await page.evaluate("""async()=>{
+            const prior=await RWDB.get('meals','2026-12-09');
+            await RWDB.put('meals','2026-12-09',[...prior,{id:'other-view',name:'Meal saved elsewhere',cal:90,src:'manual'}]);
+        }""")
+        content=b"Date,Food,Calories,Protein (g),Carbs (g),Fat (g)\n2026-12-09,CSV oats,150,5,28,2\n2026-12-10,CSV eggs,140,12,0,10\n2026-02-30,Invalid date,15,0,1,0\n"
+        async def import_csv(data):
+            await upload.set_input_files({"name":"nutrition.csv","mimeType":"text/csv","buffer":data})
+        await import_csv(content)
+        await expect(page.get_by_role("status").filter(has_text="Imported 2 food entries")).to_be_visible()
+        after=await page.evaluate("()=>RWDB.all('meals')")
+        by_day={k:[row["name"] for row in rows] for k,rows in after}
+        assert by_day["2026-12-09"]==["Big pasta","Shake","Meal saved elsewhere","CSV oats"],by_day
+        assert by_day["2026-12-10"]==["Oats","CSV eggs"],by_day
+        assert by_day["2026-12-08"]==["Old entry"] and "Invalid date" not in str(by_day)
+        await import_csv(content)
+        await expect(page.get_by_role("status").filter(has_text="Imported 0 food entries")).to_be_visible()
+        assert await page.evaluate("()=>RWDB.all('meals')")==after
+        # Failure after the first write rolls the entire file back.
+        await page.evaluate("""()=>{
+          const put=IDBObjectStore.prototype.put;
+          window.putFoodFixture=put;
+          IDBObjectStore.prototype.put=function(row,key){
+            if(this.name==='meals'&&key==='2026-12-02')throw new Error('fixture storage error');
+            return put.call(this,row,key);
+          };
+        }""")
+        await import_csv(b"Date,Food,Calories\n2026-12-01,First test entry,10\n2026-12-02,Second test entry,20\n")
+        await expect(page.get_by_role("status").filter(has_text="No food entries were imported")).to_be_visible()
+        await page.evaluate("()=>{IDBObjectStore.prototype.put=window.putFoodFixture;}")
+        assert await page.evaluate("()=>RWDB.all('meals')")==after
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium 390px: food amounts parse (1,200 kcal, negatives), calories from macros, carb/fat totals, delete undo, past-midnight logging goes to the new day, food CSV named BeyondRep without NaN")
+    print("PASS Chromium 390px: food amounts parse (1,200 kcal, negatives), calories from macros, carb/fat totals, delete undo, past-midnight logging goes to the new day, food CSV named BeyondRep, local dates, duplicate import and atomic rollback")
 
 asyncio.run(main())

@@ -5815,7 +5815,15 @@ VIEWS.connect.after = () => {
     const confirm=$('[data-act="strongImport"]');
     if(confirm)confirm.disabled=!strongPreview.unit||!strongPreview.fresh.length;
   };
-  $("#foodCsv").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { toast(`Imported ${importFoodCsv(await f.text())} food entries`); } catch (er) { toast(er.message); } };
+  $("#foodCsv").onchange = async e => {
+    const input=e.currentTarget, file=input.files[0];
+    if(!file)return;
+    input.value="";
+    input.disabled=true;
+    try { toast(`Imported ${await importFoodCsv(await file.text())} food entries`); }
+    catch(error) { toast(error.message === "Need Date and Calories columns." ? error.message : "No food entries were imported. Try again."); }
+    finally { input.disabled=false; }
+  };
 };
 function parseCSV(t) {
   const first = t.split("\n")[0]; const sep = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ";" : ",";
@@ -6465,7 +6473,33 @@ function calEvents() {
 function calPrevHtml() { return `<div class="card" style="background:var(--card2)"><b>${calPreview.length} events</b><div class="list">${calPreview.slice(0, 40).map(e => `<div class="li"><span class="grow"><b>${esc(e.title)}</b><span class="small mute">${esc(e.s.toLocaleString(undefined, {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}))} – ${esc(e.e.toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit"}))}</span></span></div>`).join("")}</div><p class="small mute">Re-exporting the same dates updates these events instead of duplicating them (stable event IDs).</p><button class="btn pri" data-act="calDownload">Download calendar file</button></div>`; }
 function icsText(ev) { const st = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`; const e2 = s => s.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;"); const tz = Intl.DateTimeFormat().resolvedOptions().timeZone; const now = new Date(); const utc = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}00Z`;
   return ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//BeyondRep//EN","CALSCALE:GREGORIAN", ...ev.flatMap(x => ["BEGIN:VEVENT", `UID:${x.uidKey}`, `DTSTAMP:${utc}`, `DTSTART;TZID=${tz}:${st(x.s)}`, `DTEND;TZID=${tz}:${st(x.e)}`, `SUMMARY:${e2("BeyondRep: " + x.title)}`, `DESCRIPTION:${e2(x.body)}`, "END:VEVENT"]), "END:VCALENDAR"].join("\r\n"); }
-function importFoodCsv(t) { const rows = parseCSV(t); const hd = rows.shift().map(h => h.toLowerCase()); const col = (...ks) => hd.findIndex(h => ks.some(k => h.includes(k))); const cD = col("date"), cN = col("name","food","description"), cC = col("calories","energy","kcal"), cP = col("protein"), cCa = col("carb"), cF = col("fat"); if (cD < 0 || cC < 0) throw new Error("Need Date and Calories columns."); let n = 0; const touched = new Set(); for (const r of rows) { const d = new Date(r[cD]); if (isNaN(d)) continue; const k = ymd(d); const item = {id:uid(), name:r[cN] || "Imported", cal:+r[cC] || 0, protein:+r[cP] || 0, carbs:+r[cCa] || 0, fat:+r[cF] || 0, src:"import"}; FOOD[k] = FOOD[k] || []; if (FOOD[k].some(f => f.name === item.name && f.cal === item.cal && f.src === "import")) continue; FOOD[k].push(item); touched.add(k); n++; } touched.forEach(saveFood); return n; }
+function foodCsvDay(value) {
+  const raw=String(value??"").trim();
+  if(!raw)return null;
+  // A CSV date without a time is a journal day, not UTC midnight.
+  if(/^\d{4}-\d{2}-\d{2}$/.test(raw))return ymd(parseYmd(raw))===raw?raw:null;
+  const date=new Date(raw);
+  return Number.isFinite(+date)?ymd(date):null;
+}
+async function importFoodCsv(t) {
+  const rows=parseCSV(t);
+  const header=(rows.shift()||[]).map(h=>h.toLowerCase());
+  const col=(...keys)=>header.findIndex(h=>keys.some(k=>h.includes(k)));
+  const cD=col("date"),cN=col("name","food","description"),cC=col("calories","energy","kcal"),
+    cP=col("protein"),cCa=col("carb"),cF=col("fat");
+  if(cD<0||cC<0)throw Error("Need Date and Calories columns.");
+  const byDay=new Map();
+  for(const r of rows) {
+    const day=foodCsvDay(r[cD]);
+    if(!day)continue;
+    if(!byDay.has(day))byDay.set(day,[]);
+    byDay.get(day).push({id:uid(),name:r[cN]||"Imported",cal:+r[cC]||0,protein:+r[cP]||0,
+      carbs:+r[cCa]||0,fat:+r[cF]||0,src:"import"});
+  }
+  const result=await RWDB.importFoodDays(byDay);
+  for(const [day,meals] of result.days)FOOD[day]=meals;
+  return result.added;
+}
 
 /* ---- Nutrition (beta) ---- */
 let fuelDate = ymd(), fuelFollowsToday = true, foodDraft = null;
