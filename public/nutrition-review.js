@@ -13,6 +13,30 @@
     return Array.from({length:windowDays},(_,i)=>new Date(Date.parse(today)-(i+1)*86400000).toISOString().slice(0,10));
   }
   function number(value){return typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;}
+  const csvMeals={breakfast:'Breakfast',lunch:'Lunch',dinner:'Dinner',snack:'Snack'};
+  function recordedCsvValue(value){
+    if(typeof value==='number')return number(value)??'';
+    if(typeof value!=='string')return '';
+    const decimal=value.trim();
+    // Preserve the original decimal precision; never parse labels, units, or
+    // formatting artifacts as measurements. Numeric values are already stored.
+    return /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(decimal)&&Number.isFinite(Number(decimal))?decimal:'';
+  }
+  function foodCsvRows(foodLog){
+    const rows=[['Date','Food','Calories','Protein (g)','Carbs (g)','Fat (g)','Source','Meal','Saved portions']];
+    for(const date of Object.keys(foodLog??{}).sort()){
+      if(!isDate(date)||!Array.isArray(foodLog[date]))continue;
+      for(const item of foodLog[date]){
+        if(!item||typeof item!=='object'||Array.isArray(item))continue;
+        const detail=item.coachIntake;
+        const valid=detail?.version===1&&typeof detail.meal==='string'&&has(csvMeals,detail.meal)&&
+          typeof detail.quantity==='number'&&Number.isFinite(detail.quantity)&&detail.quantity>=0.01&&detail.quantity<=20;
+        rows.push([date,typeof item.name==='string'?item.name:'',...fields.map(key=>recordedCsvValue(item[key])),
+          typeof item.src==='string'?item.src:'',valid?csvMeals[detail.meal]:'',valid?detail.quantity:'']);
+      }
+    }
+    return rows;
+  }
   function dayFacts(items){
     if(!Array.isArray(items))throw Error('Invalid food log');
     const totals={},unknown={};let estimated=0;
@@ -113,5 +137,5 @@
       return have.length&&(!onlyOnHand||!missing.length)?[{name:row[1],have,missing}]:[];
     }).sort((a,b)=>a.missing.length-b.missing.length||b.have.length-a.have.length).slice(0,3);
   }
-  const api={daysBefore,dayFacts,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
+  const api={foodCsvRows,daysBefore,dayFacts,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
 })(typeof window==='undefined'?globalThis:window);

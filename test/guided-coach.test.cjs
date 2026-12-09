@@ -795,3 +795,125 @@ test("paired last set correction requires both numbers and explicit weight units
  assert.equal(RWGuided.parse("Change my last logged set to 9 reps with 63 kg").unit,"kg");
  assert.notEqual(RWGuided.parse("Correct yesterday’s last set to 9 reps at 140 lb").type,"update_set_pair");
 });
+
+test("typed Guided food reviews are one-use, exact, local and do not steal workout follow-ups", async()=>{
+  const calls=[], saves=[], forwarded=[], events=new Map(), docEvents=new Map(), native=[];
+  const exercise={uid:"lift",exId:"bench",name:"Bench press",kind:"strength",target:{reps:"6–8"},
+    sets:[{id:"set-1",t:"n",w:"135",u:"lb"},{id:"set-2",t:"n",w:"135",u:"lb"}]};
+  const state={S:{settings:{units:"lb",coachMicMuted:true}},ACTIVE:{id:"one",start:1,exercises:[exercise]},SERVER:{online:false},restEnd:Date.now()+60000};
+  const RWCoachActions=require("../public/coach-actions");
+  const window={RWCoachActions,location:{hash:"#train"},addEventListener:(name,fn)=>events.set(name,fn)};
+  const document={hidden:false,querySelector:()=>null,addEventListener:(name,fn)=>docEvents.set(name,fn)};
+  const phrase="I ate 1 saved portion of Turkey wrap for lunch today";
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  let current=null, outcome=true;
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{window,document,RWGuided,AbortController,setTimeout,clearTimeout});
+  const guide=window.RWGuidedSession.install({
+    state:()=>state,currentSet:()=>({e:exercise,ei:0,si:exercise.sets[0].done?1:0}),previousLoad:()=>null,setNumber:(_,i)=>i+1,
+    workoutTarget:()=>state.ACTIVE.id,actionTarget:(_,n)=>n.e.sets[n.si].id,
+    lastLoggedSet:()=>({exercise,set:exercise.sets[0]}),
+    async dispatchAction(action){saves.push(action);return {ok:true};},
+    async savePromptAnswer(prompt,value){saves.push({type:prompt.type,value});return {ok:true};},
+    savedPortionTurn(text,lease){calls.push({text,lease});return outcome;},
+    briefTurn(text){forwarded.push(text);return RWCoachActions.parseSavedPortionIntake(text)?"Use typed Coach to review a portion.":null;},
+    aiCall(){assert.fail("typed food routing should not call AI");},
+    sheet(html){
+      if(current)current.isConnected=false;
+      const nodes=new Map();
+      current={isConnected:true,html,querySelector(s){
+        if(!nodes.has(s))nodes.set(s,{checked:s==="#guideEffort",value:"",addEventListener(){}});
+        return nodes.get(s);
+      }};
+      return current;
+    },
+    closeSheet(){if(current)current.isConnected=false;},
+    render(){},saveState(){},toast(){},esc:x=>x,native:message=>native.push(message),
+  });
+  async function write(text){
+    const sheet=current;
+    sheet.querySelector("#guideInput").value=text;
+    await sheet.querySelector("#guideForm").onsubmit({preventDefault(){}});
+    await flush();
+    return sheet;
+  }
+  const asText=sheet=>sheet.querySelector("[data-guide-portion-status]").textContent;
+  guide.open();
+  await current.querySelector("#guideStart").onclick();
+
+  await guide.submit(phrase);
+  assert.deepEqual(forwarded,[phrase],"ordinary/voice submit never gets a food lease");
+  assert.equal(calls.length,0);
+  guide.type();
+  const typed=await write(phrase);
+  assert.equal(calls.length,1);
+  const first=calls[0].lease;
+  assert.equal(calls[0].text,phrase);
+  assert.deepEqual(first.request,{foodName:"Turkey wrap",quantity:1,meal:"lunch",day:"today"});
+  assert.equal(first.workout,state.ACTIVE);
+  assert.equal(first.view,typed);
+  assert.equal(first.valid(),true);
+  await write("yes");
+  assert.match(asText(typed),/No food was logged by that reply/);
+  assert.deepEqual(forwarded,[phrase]);
+  assert.deepEqual(saves,[]);
+  assert.equal(first.take(),true);
+  assert.equal(first.take(),false);
+  assert.equal(first.valid(),true,"same view can show a receipt after one use");
+  first.release();
+  assert.equal(first.valid(),false);
+  await write("no");
+  assert.match(asText(typed),/No food was logged by that reply/);
+  assert.deepEqual(forwarded,[phrase]);
+
+  await write("I ate lunch today");
+  assert.match(asText(typed),/Nothing was logged/);
+  assert.equal(calls.length,1,"ambiguous food is not routed to the callback");
+  await write("yes please");
+  assert.match(asText(typed),/No food was logged by that reply/);
+
+  await write(phrase);
+  const stale=calls.at(-1).lease;
+  document.hidden=true;docEvents.get("visibilitychange")();document.hidden=false;
+  assert.equal(stale.valid(),false,"backgrounding irreversibly revokes the review");
+  assert.equal(stale.take(),false);
+  await write("cancel");
+  assert.equal(typed.isConnected,false,"explicit cancel keeps existing command behavior");
+
+  guide.type();
+  await write(phrase);
+  const moved=calls.at(-1).lease;
+  window.location.hash="#history";events.get("hashchange")();window.location.hash="#train";
+  assert.equal(moved.take(),false,"route change cannot be reversed to reuse an old review");
+  moved.release();
+
+  outcome=null;
+  guide.type();
+  await write(phrase);
+  assert.equal(forwarded.at(-1),phrase,"an unhandled matching request keeps the existing route");
+
+  state.restEnd=0;
+  await guide.submit("I did six at 135 pounds");
+  state.restEnd=Date.now()+60000;
+  assert.match(guide.controls(),/Confirm/);
+  guide.type();
+  const count=calls.length, blocked=await write(phrase);
+  assert.equal(calls.length,count);
+  assert.match(asText(blocked),/Finish the current workout check-in/);
+  await write("yes");
+  assert.deepEqual(saves,[],"bare reply under a food topic cannot apply an older workout proposal");
+  assert.match(guide.controls(),/Confirm/,"food review never clears the older workout proposal");
+  await write("cancel");
+  assert.doesNotMatch(guide.controls(),/data-act="guideConfirm"/,"explicit cancel still works");
+
+  const firstSet=exercise.sets[0];
+  Object.assign(firstSet,{done:true,at:Date.now(),r:"6"});
+  guide.afterSet(firstSet,exercise);
+  guide.type();
+  assert.match(current.html,/Save check-in/,"a real effort check-in keeps its original form");
+  await write("About right");
+  assert.equal(calls.length,count,"explicit effort response never enters food lane");
+  assert.equal(saves.length,1);
+  assert.equal(saves[0].type,"effort");
+  assert.ok(native.every(m=>m.type!=="guidedListen"&&m.type!=="guidedCue"),"no new microphone or audio turn");
+  assert.ok(state.restEnd>Date.now(),"timer unchanged");
+});

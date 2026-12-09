@@ -49,3 +49,33 @@ test("pantry ideas distinguish exact ingredients from things still needed",()=>{
   assert.deepEqual(pantryMealIdeas(allowed,"rice, spinach",{onlyOnHand:true}),
     [{name:"Vegetables and rice",have:["rice","spinach"],missing:[]}]);
 });
+
+test('food export preserves original column order and recorded decimals, blanks missing nutrients, and carries safe intake metadata',()=>{
+  const diary={
+    '2026-12-08':[{name:'Turkey wrap',cal:120.375,carbs:0,fat:null,src:'Photo estimate',coachIntake:{version:1,meal:'lunch',quantity:1.25},privateWorkoutNote:'not in the food export'}],
+    '2026-12-07':[{name:'Coffee, black',cal:0,protein:' 0.000 ',carbs:'1.234560001',fat:'.75'}],
+    '2026-12-06':[{name:'Yogurt',cal:Infinity,protein:true,carbs:'0x20',fat:'5g',src:'Manual'}]
+  };
+  const copy=structuredClone(diary);
+  const rows=N.foodCsvRows(diary);
+  assert.deepEqual(rows,[
+    ['Date','Food','Calories','Protein (g)','Carbs (g)','Fat (g)','Source','Meal','Saved portions'],
+    ['2026-12-06','Yogurt','','','','','Manual','',''],
+    ['2026-12-07','Coffee, black',0,'0.000','1.234560001','.75','','',''],
+    ['2026-12-08','Turkey wrap',120.375,'',0,'','Photo estimate','Lunch',1.25]
+  ]);
+  assert.deepEqual(diary,copy);
+});
+
+test('food export omits meal and portion when stored metadata is unsupported or invalid',()=>{
+  const invalid=[
+    null,{version:2,meal:'lunch',quantity:1},{version:1,meal:'__proto__',quantity:1},
+    {version:1,meal:'snack',quantity:'1'},{version:1,meal:'dinner',quantity:0},
+    {version:1,meal:'dinner',quantity:21},{version:1,meal:'dinner',quantity:NaN},
+    {version:1,meal:'breakfast',quantity:Infinity}
+  ];
+  const rows=N.foodCsvRows({'2026-12-09':invalid.map(coachIntake=>({name:'Food',cal:-5,protein:'',carbs:' ',fat:{},coachIntake})),privateWorkoutNotes:[{name:'not a food day'}]});
+  assert.equal(rows.length,invalid.length+1);
+  for(const row of rows.slice(1))assert.deepEqual(row,['2026-12-09','Food','','','','','','','']);
+  assert.equal(N.foodCsvRows(null).length,1);
+});

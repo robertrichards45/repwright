@@ -1,7 +1,13 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
+    let typedPortionLease=null;
+    function revokeTypedPortionLease() {
+      if(!typedPortionLease)return;
+      typedPortionLease.revoked=true;
+      typedPortionLease=null;
+    }
     // Do not lose recognized words if this tab reloads before its exact set
     // save finishes. Keep temporary retry text out of the workout and AI history.
     const feedbackDraftStorage = "beyondrep.set-feedback-retry.v1", setFeedbackDrafts = new Map(), pendingFeedbackWrites = new Map();
@@ -75,6 +81,7 @@ window.RWGuidedSession = (() => {
       native({type:"guidedStopCue"});
     }
     function stop() {
+      revokeTypedPortionLease();
       if (!session) return;
       clearPrompt();
       clearTimeout(listenTimer);
@@ -109,6 +116,7 @@ window.RWGuidedSession = (() => {
     }
     function holdConversation() {
       if (!enabled()) return () => {};
+      revokeTypedPortionLease();
       const scope = session;
       const token = {};
       const ownsPanel = () => session === scope && scope.conversation === token && enabled();
@@ -470,6 +478,7 @@ window.RWGuidedSession = (() => {
         session.conversation.refreshFeedback?.();
         return false;
       }
+      revokeTypedPortionLease();
       clearPrompt();
       const scope = session;
       const target = prompted = {...options, workout:state().ACTIVE, controller:new AbortController()};
@@ -755,6 +764,7 @@ window.RWGuidedSession = (() => {
       return say(`${exercise.name}. ${target}`);
     }
     function beginGuidance(workout, options) {
+      revokeTypedPortionLease();
       const {S} = state();
       session = {workout:workout.id, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S),
         ...options, quiet:!!S.settings.guideQuiet, line:Math.floor(Math.random() * 6), rests:0,
@@ -838,6 +848,8 @@ window.RWGuidedSession = (() => {
     }
     function type(commandOnly = false) {
       if (!enabled()) return;
+      revokeTypedPortionLease();
+      const scope=session, workout=state().ACTIVE, path=window.location?.hash;
       const target = !commandOnly && currentPrompt() && ["effort","heartRate"].includes(prompted.type) &&
         (micMuted() || prompted.quietHandoff || (prompted.type === "effort" && prompted.retryText)) ? prompted : null;
       const draft = target?.retryText;
@@ -850,23 +862,105 @@ window.RWGuidedSession = (() => {
         : "Try “I did six at 135 pounds”, “start warm-up for five minutes”, or “guide me through cool-down”.";
       const view = sheet(`<h3>Coach check-in</h3>${targetLabel ? `<p class="small">${esc(targetLabel)}</p>` : ""}<p class="small mute">${esc(help)}</p>
         <form id="guideForm" class="stack"><label class="f">${draft ? "Unsaved workout feedback" : label}<input id="guideInput" maxlength="${target?.type === "effort" ? 400 : 160}" autocomplete="off"></label><button class="btn pri">${draft ? "Retry save" : target ? "Save check-in" : "Send"}</button></form>
-        ${target ? '<button type="button" id="guideTypeCommand" class="btn sm ghost">Enter a command instead</button>' : ""}`);
+        ${target ? '<button type="button" id="guideTypeCommand" class="btn sm ghost">Enter a command instead</button>' :
+          typeof savedPortionTurn==="function"?'<p class="small mute" data-guide-portion-status role="status" hidden></p>':""}`);
       view.querySelector("#guideTypeCommand")?.addEventListener("click",()=>type(true));
       const input = view.querySelector("#guideInput");
       if (draft) input.value = draft;
-      view.querySelector("#guideForm").onsubmit = event => {
+      // Only this written command form may hand off a saved portion. Keep the
+      // review in this sheet and never route it through spoken submit/Live.
+      let portionLease=null,portionTopic=false;
+      const ownsView=()=>view.isConnected&&window.location?.hash===path&&!document.hidden&&session===scope&&state().ACTIVE===workout;
+      const mayReview=()=>ownsView()&&available()&&!currentPrompt()&&!scope.pending&&!scope.applying&&
+        !scope.conversation&&!scope.listening&&!scope.localTurn;
+      const showPortionStatus=text=>{
+        const output=view.querySelector("[data-guide-portion-status]");
+        if(!output||!view.isConnected)return;
+        output.textContent=text;
+        output.hidden=!text;
+      };
+      view.querySelector("#guideForm").onsubmit = async event => {
         event.preventDefault();
         const text = input.value.trim();
         if (!text) return;
+        if(target){closeSheet();void answerPrompt(text,target,true);return;}
+        const actions=window.RWCoachActions;
+        const words=typeof savedPortionTurn==="function"?actions?.normalize?.(text):null;
+        const parsed=portionTopic?RWGuided.parse(text):null;
+        if(portionTopic&&(/^(?:yes|yeah|yep|sure|ok|okay|confirm|do it|go ahead|apply it|save it|sounds good|no|nope|nah|no thanks)$/.test(words||"")||
+           parsed?.casual&&["confirm","cancel"].includes(parsed.type))){
+          showPortionStatus("No food was logged by that reply. Use the food review buttons to confirm or cancel, or enter a new saved portion.");
+          return;
+        }
+        if(portionLease){
+          const command=parsed||RWGuided.parse(text);
+          const stopping=/^(?:stop|cancel)(?: (?:my |the )?(?:workout|rest|timer|check-in|change|guidance|listening))?$/.test(words||"")||
+            command.type==="finish_workout"||command.type==="cancel"&&!command.casual;
+          if(!stopping){showPortionStatus("Use the food review buttons. Typing a reply doesn’t log it.");return;}
+          revokeTypedPortionLease();
+          closeSheet();
+          void submit(text);
+          return;
+        }
+        const request=typeof savedPortionTurn==="function"?actions?.parseSavedPortionIntake?.(text):null;
+        if(request){
+          portionTopic=true;
+          if(request.unsupported){
+            showPortionStatus("Nothing was logged. Enter one exact saved portion, or use Manual entry in Nutrition.");
+            return;
+          }
+          if(!mayReview()){
+            showPortionStatus("Finish the current workout check-in before reviewing food. Nothing was logged.");
+            return;
+          }
+          let taken=false;
+          const lease={revoked:false};
+          portionLease=typedPortionLease=lease;
+          const valid=()=>{
+            if(portionLease!==lease||lease.revoked)return false;
+            if(!mayReview()){
+              if(typedPortionLease===lease)revokeTypedPortionLease();
+              return false;
+            }
+            return true;
+          };
+          const take=()=>{
+            if(taken||!valid())return false;
+            taken=true;
+            return true;
+          };
+          const release=()=>{
+            if(typedPortionLease===lease)revokeTypedPortionLease();
+            if(portionLease===lease)portionLease=null;
+          };
+          showPortionStatus("");
+          let handled;
+          try{handled=await savedPortionTurn(text,{request,workout,view,valid,take,release});}
+          catch{
+            if(ownsView())showPortionStatus("I couldn’t review the food. Nothing was logged.");
+            release();
+            return;
+          }
+          if(handled!=null&&handled!==false){
+            if(typeof handled==="string"){
+              if(ownsView())showPortionStatus(handled);
+              release();
+            }
+            return;
+          }
+          const fallThrough=!taken&&valid();
+          release();
+          if(!fallThrough)return;
+        }
         closeSheet();
-        if (target) void answerPrompt(text,target,true);
-        else void submit(text);
+        void submit(text);
       };
     }
     const canListenForPhaseGuide=()=>enabled()&&available()&&!session.conversation&&!session.listening&&!session.applying&&!currentPrompt()&&!document.hidden&&canListen()&&!micMuted();
     function listenForPhaseGuide(){if(canListenForPhaseGuide())listen();}
     function listen(explicitFeedback = false, automaticEffort = false) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
+      revokeTypedPortionLease();
       const prompt = currentPrompt() ? prompted : null;
       prompt?.controller.abort();
       silence();
@@ -998,8 +1092,12 @@ window.RWGuidedSession = (() => {
       if (!enabled()) { toast("Turn on Guided Coach inside a workout first."); return; }
       listen(true);
     });
+    window.addEventListener("hashchange",revokeTypedPortionLease);
+    window.addEventListener("pagehide",revokeTypedPortionLease);
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden || !session) return;
+      if (!document.hidden) return;
+      revokeTypedPortionLease();
+      if(!session)return;
       if (prompted?.type === "effort" && validPromptTarget(prompted)) prompted.controller.abort();
       else clearPrompt();
       clearTimeout(listenTimer);
@@ -1009,6 +1107,7 @@ window.RWGuidedSession = (() => {
       status("Mic off. Check in again when ready.");
     });
     function propose(change, text) {
+      revokeTypedPortionLease();
       const pending = session.pending = {...change, description:text, expiry:Date.now() + 90000};
       status(text);
       render();
