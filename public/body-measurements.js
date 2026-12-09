@@ -154,12 +154,20 @@
   function captureDraft(doc) {
     const date=doc.getElementById('bodyDate'); if(!date) return null;
     const ids=['bodyDate','bodyWeightUnit','bodyLengthUnit','bodyWeightMethod','bodyFatMethod','bodyLengthMethod',...Object.keys(fields).map(k=>'b_'+k)];
-    return {values:Object.fromEntries(ids.map(id=>[id,doc.getElementById(id)?.value??''])),expanded:!!doc.getElementById('bodyOptional')?.open};
+    const quick=doc.getElementById('quickBodyText'), quickFocus=quick&&doc.activeElement===quick;
+    if(quick)ids.push('quickBodyText');
+    return {values:Object.fromEntries(ids.map(id=>[id,doc.getElementById(id)?.value??''])),expanded:!!doc.getElementById('bodyOptional')?.open,
+      ...(quickFocus?{quickFocus:[quick.selectionStart,quick.selectionEnd]}:{})};
   }
   function restoreDraft(doc,draft) {
     if(!draft||!doc.getElementById('bodyDate')) return;
     for(const [id,value] of Object.entries(draft.values)) {const el=doc.getElementById(id); if(el) el.value=value;}
     const optional=doc.getElementById('bodyOptional'); if(optional)optional.open=draft.expanded;
+    const quick=doc.getElementById('quickBodyText');
+    if(quick&&draft.quickFocus){
+      quick.focus?.({preventScroll:true});
+      if(draft.quickFocus.every(Number.isInteger))quick.setSelectionRange?.(...draft.quickFocus);
+    }
   }
   const api={fields,normalize,mergeDay,trend,mergeBackup,render,readForm,displayUnit,captureDraft,restoreDraft,reminderChange,reminderState,renderReminderSettings,renderReminderCard,parseQuickEntry};
   if(typeof module==='object'&&module.exports) module.exports=api; else root.RWBody=api;

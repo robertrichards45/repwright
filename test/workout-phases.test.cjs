@@ -249,3 +249,13 @@ test('upcoming day carries a bounded activity and ignores it if the equipment no
  assert.equal(planned.next.blocks[1].days[1].phaseActivities,null);
  assert.equal(program.blocks[0].days[0].phaseActivities,null);
 });
+
+test('manual phase controls only list compatible new choices and allow reverting',()=>{
+ const markup=P.activityFields({warmup:'rowing-machine-steady'}, id=>id==='spin-bike-steady','warmup');
+ assert.match(markup,/aria-label="Warm-up opening activity"/);
+ assert.doesNotMatch(markup,/Cool-down opening activity/);
+ assert.match(markup,/stationary bike/);
+ assert.match(markup,/rowing machine \(not available\)/);
+ assert.doesNotMatch(markup,/elliptical/);
+ assert.match(markup,/Coach suggestion/);
+});

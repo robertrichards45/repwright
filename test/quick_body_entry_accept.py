@@ -64,6 +64,9 @@ async def main():
 
         await page.reload()
         await g.locator("#quickBodyText").fill("body fat 23.5%")
+        await page.evaluate("()=>window.dispatchEvent(new Event('offline'))")
+        await expect(g.locator("#quickBodyText")).to_have_value("body fat 23.5%")
+        await expect(g.locator("#quickBodyText")).to_be_focused()
         await g.get_by_role("button", name="Review entry").click()
         await confirm.click()
         await expect(page.locator(".toast")).to_contain_text("Measurements saved")

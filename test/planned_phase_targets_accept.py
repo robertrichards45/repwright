@@ -45,10 +45,10 @@ async def main():
         await page.evaluate("""async()=>{const s=window.__rw.state.S;
           s.settings.guideEffort=true;
           s.settings.guideSpoken=false;
-          s.profile.equipment=[...(s.profile.equipment||[]),'rw'];
+          s.profile.equipment=[...(s.profile.equipment||[]),'rw','bk'];
           await RWDB.put('kv','state',s);
           const [id,plan]=(await RWDB.all('programs'))[0];
-          if(plan.preferences)plan.preferences.gear=[...(plan.preferences.gear||[]),'rw'];
+          if(plan.preferences)plan.preferences.gear=[...(plan.preferences.gear||[]),'rw','bk'];
           for(const block of plan.blocks)for(const day of block.days)
             day.phaseActivities={version:1,warmup:'rowing-machine-steady',cooldown:null};
           await RWDB.put('programs',id,plan);
@@ -64,6 +64,19 @@ async def main():
         assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("prePost")
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseActivities"]["warmup"]=="rowing-machine-steady"
         await expect(page.locator("#guidedStatus")).to_contain_text("rowing machine")
+        before_edit=await page.evaluate("()=>RWDB.get('kv','active')")
+        await phases.get_by_role("button",name="Edit warm-up opening",exact=True).click()
+        opener=page.get_by_label("Warm-up opening activity",exact=True)
+        await opener.select_option("spin-bike-steady")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before_edit
+        await page.get_by_role("button",name="Save activity",exact=True).click()
+        await expect(phases).to_contain_text("stationary bike")
+        after_edit=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert after_edit["phaseActivities"]["warmup"]=="spin-bike-steady"
+        assert {k:v for k,v in after_edit.items() if k!="phaseActivities"}=={k:v for k,v in before_edit.items() if k!="phaseActivities"}
+        await page.locator(".toast").get_by_role("button",name="Undo",exact=True).click()
+        await expect(phases).to_contain_text("rowing machine")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before_edit
         await page.reload()
         await expect(phases.locator("#phaseTarget_warmup")).to_have_value("7")
         await expect(page.locator("#guidedStatus")).to_contain_text("Start with your planned warm-up")
@@ -136,11 +149,15 @@ async def main():
         await page.locator("#sheet").get_by_role("button",name="Close",exact=True).click()
         await page.goto(BASE+"/#edit/1:1")
         await warm.fill("6"); await cool.fill("")
+        await page.get_by_label("Warm-up opening activity",exact=True).select_option("")
+        await page.get_by_label("Cool-down opening activity",exact=True).select_option("spin-bike-steady")
         await page.get_by_role("button",name="Save changes").click()
         await expect(page.locator(".toast")).to_contain_text("Saved")
         program=(await page.evaluate("()=>RWDB.all('programs')"))[0][1]
         assert next(d for d in days(program["blocks"]) if d["dow"]==1)["phaseTargets"]=={"version":1,"warmup":6,"cooldown":None}
         assert next(d for d in days(program["revisions"][0]["blocks"]) if d["dow"]==1)["phaseTargets"]["warmup"]==7
+        assert next(d for d in days(program["blocks"]) if d["dow"]==1)["phaseActivities"]=={"version":1,"warmup":None,"cooldown":"spin-bike-steady"}
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseActivities"]["warmup"]=="rowing-machine-steady"
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseTargets"]["warmup"]==7
         assert not await page.evaluate("()=>RWDB.all('sessions')")
         await page.goto(BASE+"/#train")
