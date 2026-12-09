@@ -716,6 +716,7 @@ function render() {
   if(appLoaded) {
     cancelOutdatedPhaseAlarm();
     if(cardioChime&&!cardioChime.owns())invalidateCardioChime();
+    if(cardioCompletion&&!ownsCardioCompletion(cardioCompletion,ACTIVE))cardioCompletion=null;
   }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
   const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
@@ -2146,6 +2147,7 @@ VIEWS.train = () => {
   </div>
   <div class="thumbbar" id="thumbbar">
     <div class="row between"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
+    <p id="cardioCompletion" role="status" class="small mute" style="margin:0" ${cardioCompletionText(A)?"":"hidden"}>${esc(cardioCompletionText(A))}</p>
     <p id="restCompletion" role="status" class="small mute" style="margin:0" ${restCompletionText(A) ? "" : "hidden"}>${esc(restCompletionText(A))}</p>
     ${A.interval ? intervalHtml(A.interval) : `${restEnd > Date.now() || pausedLiftingRestMs(A) ? timerHtml() : ""}
     <div class="row tb-main">${next ? nextSetBar(next) : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri" data-act="finishW">Finish</button>`}</div>`}
@@ -2925,6 +2927,58 @@ function cardioTimerSignal(workout,timer,frequency,completing=false) {
   const receipt=cardioChime={controller,owns};
   return timerSignal(frequency,controller.signal,false,owns);
 }
+let cardioCompletion=null;
+const terminalCardioChimes=new WeakMap();
+function cardioTerminalSignal(workout,timer,boundary,observed,retry){
+  const prior=terminalCardioChimes.get(timer);
+  if(prior)return prior;
+  const foreground=foregroundTimerDeadline(boundary);
+  const outcome=!foreground?"hidden":retry||Math.max(observed,Date.now())-boundary>5000?"notPlayed":null;
+  const signal=outcome?Promise.resolve(outcome):(()=>{
+    haptic("success");
+    return cardioTimerSignal(workout,timer,880,true).catch(()=>"unavailable");
+  })();
+  terminalCardioChimes.set(timer,signal);
+  return signal;
+}
+function ownsCardioCompletion(receipt,workout){
+  if(!workout||receipt?.workout!==workout||workout.interval||workout.outdoorRun)return false;
+  const {exercise,row,at,minutes}=receipt;
+  return workout.exercises.includes(exercise)&&!exercise.skipped&&exercise.sets.includes(row)&&
+    row.done===true&&row.at===at&&row.min===minutes;
+}
+function cardioCompletionText(workout){
+  const receipt=cardioCompletion;
+  if(!ownsCardioCompletion(receipt,workout))return "";
+  const details={
+    disabled:" Timer chimes are off in Settings.",
+    hidden:" The in-app chime didn’t play while BeyondRep was away or interrupted.",
+    unavailable:" BeyondRep couldn’t start the chime.",
+    busy:" BeyondRep couldn’t start the chime.",
+    notPlayed:" The chime wasn’t replayed.",
+    started:" BeyondRep started the in-app chime.",
+    media:" BeyondRep started the in-app chime."
+  };
+  return (receipt.intervals?"Cardio intervals complete and logged.":"Cardio complete and logged.")+(details[receipt.outcome]||"");
+}
+function drawCardioCompletion(){
+  const status=$("#cardioCompletion");
+  if(!status)return;
+  const message=cardioCompletionText(ACTIVE);
+  if(status.textContent!==message)status.textContent=message;
+  status.hidden=!message;
+}
+function noteCardioCompletion(workout,exercise,row,intervals,signal){
+  const receipt={workout,exercise,row,intervals,at:row?.at,minutes:row?.min,outcome:null};
+  if(ACTIVE!==workout||!row||!ownsCardioCompletion(receipt,workout))return;
+  cardioCompletion=receipt;
+  drawCardioCompletion();
+  void signal.then(outcome=>{
+    if(cardioCompletion!==receipt||!ownsCardioCompletion(receipt,ACTIVE))return;
+    receipt.outcome=outcome;
+    drawCardioCompletion();
+  });
+}
 function startIntervals(exercise) {
   const workout = ACTIVE;
   if (workout.interval || exercise?.kind !== "cardio" || exercise.skipped) return;
@@ -2934,6 +2988,7 @@ function startIntervals(exercise) {
   const sets = exercise.sets.filter(z => !z.done).map(z => z.id);
   if (!duration || !sets.length) return;
 
+  cardioCompletion=null;
   guide.clearHeartRate?.();
   restEnd = workout.restEnd = 0;
   delete workout.restSource;
@@ -2960,7 +3015,7 @@ function commitSteadyFinish(workout,timer,exercise,now,stop) {
   const seconds=Math.min(timer.work,Math.max(0,Math.floor(timer.work+(now-timer.end)/1000)));
   const eligible=set&&!set.done&&!exercise.skipped&&exercise.exId===timer.exId&&seconds>0;
   const retry=steadySaveIssue?.timer===timer;
-  if(!retry&&eligible&&!stop&&now>=timer.end&&foregroundTimerDeadline(timer.end)){haptic("success");void cardioTimerSignal(workout,timer,880,true);}
+  const terminal=eligible&&!stop&&now>=timer.end?cardioTerminalSignal(workout,timer,timer.end,now,retry):null;
   // A chime is a timer event, not a claim that the measured data was saved.
   guidedWrite=true;
   const promise=(async()=>{
@@ -2987,6 +3042,7 @@ function commitSteadyFinish(workout,timer,exercise,now,stop) {
         if(eligible){
           Object.assign(set,draft.exercises[ei].sets[si]);
           if(draft.exercises[ei].feedback)exercise.feedback=draft.exercises[ei].feedback;
+          if(terminal)noteCardioCompletion(workout,exercise,set,false,terminal);
           if(!document.hidden)void guide.afterSet(set,exercise);
         }
       } else {
@@ -3091,7 +3147,10 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
     if(stop)delete draft.interval;
     if(retry&&draft.interval)clock.end+=Math.max(0,Date.now()-now);
     // The boundary cue marks elapsed time, not a successful database write.
-    if(boundary!==null&&!stop&&!retry&&foregroundTimerDeadline(boundary)){
+    const terminalRow=!stop&&!draft.interval&&boundary!==null&&clock.index===clock.sets.length&&
+      completed.at(-1)?.id===clock.sets.at(-1)?completed.at(-1):null;
+    const terminal=terminalRow?cardioTerminalSignal(workout,timer,boundary,now,retry):null;
+    if(!terminal&&boundary!==null&&!stop&&!retry&&foregroundTimerDeadline(boundary)){
       haptic("success");
       void cardioTimerSignal(workout,timer,draft.interval?.phase==="recovery"?520:880,!draft.interval);
     }
@@ -3121,6 +3180,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
     }
     if(draft.interval)Object.assign(timer,clock);
     else delete workout.interval;
+    if(terminal)noteCardioCompletion(workout,live,live.sets.find(row=>row.id===terminalRow.id),true,terminal);
     guide.clearHeartRate?.();
     if(!document.hidden){
       if(stop&&live?.sets.some(z=>z.done))void guide.exerciseDone?.(live);
@@ -3290,12 +3350,29 @@ function foregroundTimerDeadline(deadline) {
   return !document.hidden && deadline>=workoutTimerForegroundAt;
 }
 let lastPhaseCue=null, phaseAlarm=null;
+function livePhaseCue(){
+  const phases=window.RWWorkoutPhases;
+  return ACTIVE?.phaseTimer?phases?.timerReached(ACTIVE,phases.timerView(ACTIVE)):null;
+}
+function phaseCueStamp(cue) {
+  return cue&&JSON.stringify([ACTIVE?.start,cue.key]);
+}
 function cancelOutdatedPhaseAlarm() {
-  if(!phaseAlarm)return;
-  const phases=window.RWWorkoutPhases, view=phases?.timerView(ACTIVE);
-  if(phases?.timerReached(ACTIVE,view)?.key===phaseAlarm.key)return;
-  phaseAlarm.controller.abort();
+  if(!phaseAlarm||phaseCueStamp(livePhaseCue())===phaseAlarm.key)return;
+  phaseAlarm.controller?.abort();
   phaseAlarm=null;
+}
+function drawPhaseReached(cue=livePhaseCue()){
+  const status=$("#phaseReached");
+  if(!status)return;
+  const outcome=phaseAlarm&&phaseAlarm.key===phaseCueStamp(cue)?phaseAlarm.outcome:null;
+  const detail={disabled:" Timer chimes are off in Settings.",
+    hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
+    unavailable:" BeyondRep couldn’t start the chime.",
+    busy:" The chime didn’t play while other timer audio was active.",
+    elapsedSaved:" This saved timer had already ended. BeyondRep won’t replay its chime."}[outcome]||"";
+  const text=cue?cue.message+detail:"";
+  if(status.textContent!==text)status.textContent=text;
 }
 let reminderMinute=-1;
 function tickFn() {
@@ -3307,18 +3384,25 @@ function tickFn() {
   if(window.RWWorkoutPhases&&ACTIVE?.phaseTimer){
     const phaseClock=$("#phaseClock"),view=RWWorkoutPhases.timerView(ACTIVE),clockText=RWWorkoutPhases.timerText(view);
     if(phaseClock&&phaseClock.textContent!==clockText)phaseClock.textContent=clockText;
-    const cue=RWWorkoutPhases.timerReached(ACTIVE,view), status=$("#phaseReached");
-    if(status&&status.textContent!==(cue?.message||""))status.textContent=cue?.message||"";
-    if(cue&&cue.key!==lastPhaseCue){
-      lastPhaseCue=cue.key;
+    const cue=RWWorkoutPhases.timerReached(ACTIVE,view), key=phaseCueStamp(cue);
+    if(cue&&key!==lastPhaseCue){
+      lastPhaseCue=key;
       const deadline=view.startedAt+(view.target-ACTIVE.phaseTimer.elapsed)*1000;
-      if(foregroundTimerDeadline(deadline)){
-        const controller=new AbortController();
-        phaseAlarm={key:cue.key,controller};
-        timerSignal(660,controller.signal);
+      const inApp=foregroundTimerDeadline(deadline);
+      const controller=inApp?new AbortController():null;
+      const receipt=phaseAlarm={key,controller,outcome:inApp?null:"hidden"};
+      const stillOwned=()=>phaseAlarm===receipt&&phaseCueStamp(livePhaseCue())===key;
+      if(controller){
+        const settle=outcome=>{
+          if(!stillOwned())return;
+          receipt.outcome=outcome;
+          drawPhaseReached();
+        };
+        void timerSignal(660,controller.signal,false,stillOwned).then(settle,()=>settle("unavailable"));
         if(S.settings.vibrate&&NATIVE()&&!navigator.vibrate)haptic("success");
       }
     }
+    drawPhaseReached(cue);
   }
   const el = $("#elapsed"); if (el && ACTIVE) el.textContent = workoutDuration(Date.now() - ACTIVE.start);
   if (ACTIVE?.interval) { tickIntervals(Date.now()); return; }
@@ -12787,7 +12871,8 @@ const premiumBridge=RWPremium.install({
   if (window.RW_NATIVE?.previousExit === "crash") noteIncident("native.crash", {detail:String(window.RW_NATIVE.previousExitReason || "").slice(0, 80)});
   guide.pruneSetFeedbackDrafts?.();
   restoreSavedRestClock(ACTIVE);
-  if(ACTIVE?.phaseTimer&&window.RWWorkoutPhases)lastPhaseCue=RWWorkoutPhases.timerReached(ACTIVE,RWWorkoutPhases.timerView(ACTIVE))?.key??null;
+  const restoredPhase=livePhaseCue();
+  if(restoredPhase)phaseAlarm={key:lastPhaseCue=phaseCueStamp(restoredPhase),outcome:"elapsedSaved"};
   guide.autoStart?.();
   tickIntervals(Date.now());
   render(); tick = setInterval(tickFn, 250);
