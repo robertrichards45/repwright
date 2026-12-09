@@ -947,9 +947,15 @@ window.RWGuidedSession = (() => {
       const targetLabel = target?.exercise ? [
         target.exercise.name, target.set ? "Set " + setNumber(target.exercise,target.exercise.sets.indexOf(target.set)) : "Overall exercise"
       ].join(" · ") : "";
+      const next = !target ? currentSet() : null, lift = next?.e, set = lift?.sets[next.si];
+      const regular = lift?.kind === "strength" && !lift.assisted && !lift.timed && !lift.sides && !lift.group && set?.t === "n";
+      const number = regular ? String(setNumber(lift,next.si)) : "";
+      const liftExample = /^[1-9]\d?$/.test(number)
+        ? `For a finished lift, enter the reps and weight you actually used. Example: “Set ${number} done: eight reps at ${state().S.settings.units==="kg"?"60 kilograms":"135 pounds"}${lift.loadBasis==="each"?" each":""}.” Review the entry and choose Confirm to log it. `
+        : "";
       const help = draft ? "Your answer isn’t saved yet. Edit it here, then try saving again."
         : target ? target.question
-        : "Try “I did six at 135 pounds”, “start warm-up for five minutes”, or “guide me through cool-down”.";
+        : liftExample + "You can also enter “start warm-up for five minutes” or “guide me through cool-down”.";
       const view = sheet(`<h3>Coach check-in</h3>${targetLabel ? `<p class="small">${esc(targetLabel)}</p>` : ""}<p class="small mute">${esc(help)}</p>
         <form id="guideForm" class="stack"><label class="f">${draft ? "Unsaved workout feedback" : label}<input id="guideInput" maxlength="${target?.type === "effort" ? 400 : 160}" autocomplete="off"></label><button class="btn pri">${draft ? "Retry save" : target ? "Save check-in" : "Send"}</button></form>
         ${target ? '<button type="button" id="guideTypeCommand" class="btn sm ghost">Enter a command instead</button>' :

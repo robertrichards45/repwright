@@ -186,11 +186,14 @@ async def resume_saved_workout_readback(browser):
           await RWDB.put('kv','state',state);
           if(mode==='absent'){await RWDB.del('kv','active');return;}
           const now=Date.now(), at=now-15000;
-          await RWDB.put('kv','active',{id:'resume-'+mode,name:'Exact unfinished training',start:now-180000,
+          const workout={id:'resume-'+mode,name:'Exact unfinished training',start:now-180000,
             restEnd:now+120000,restFor:'Barbell bench press',restSource:{exercise:'bench',set:'first',at},
             swaps:[],exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
               target:{sets:2,reps:'8',rest:120},sets:[{id:'first',t:'n',w:'135',u:'lb',r:'8',done:true,at,
-                feedback:{note:'Keep the logged effort',effort:'right',stoppedEarly:false}},{id:'second',t:'n',done:false}]}]});
+                feedback:{note:'Keep the logged effort',effort:'right',stoppedEarly:false}},{id:'second',t:'n',done:false}]}]};
+          if(mode==='contextual-buttons')workout.exercises.push({uid:'bike',exId:'spin-bike-steady',name:'Spin bike',kind:'cardio',
+            target:{sets:1,reps:'7 min',rest:0},sets:[{id:'following',t:'n',done:false}]});
+          await RWDB.put('kv','active',workout);
         }""",mode)
         await page.reload()
         await expect(field).to_be_visible()
@@ -231,6 +234,27 @@ async def resume_saved_workout_readback(browser):
     await expect(page).to_have_url(BASE+"/#coach")
     assert await read()==before
     assert await page.evaluate("()=>resumeWrites")==[]
+
+    # The hero methods are only present when there is an active workout,
+    # and use the existing local handlers without entering any chat text.
+    contextual=page.get_by_role("group",name="Workout in progress",exact=True)
+    await expect(contextual).to_have_count(0)
+    await seed("contextual-buttons")
+    before=await read()
+    await expect(contextual).to_be_visible()
+    await expect(field).to_have_value("")
+    await contextual.get_by_role("button",name="Following exercise",exact=True).click()
+    await expect(reply).to_contain_text("After Barbell bench press, the next saved movement is Spin bike (7 min).")
+    await expect(reply).to_contain_text("On-device answer")
+    await expect(page).to_have_url(BASE+"/#coach")
+    await expect(field).to_have_value("")
+    assert await read()==before
+    await contextual.get_by_role("button",name="Resume workout",exact=True).click()
+    await expect(page).to_have_url(BASE+"/#train")
+    await expect(page.locator("#timer")).to_have_attribute("data-until",str(before[0]["restEnd"]))
+    assert await read()==before
+    assert await page.evaluate("()=>resumeWrites")==[]
+    assert not await page.evaluate("()=>resumeNative.some(m=>m.type==='guidedListen')")
 
     for mode in ("route-left","route-returned","active-replaced"):
         await seed(mode)
