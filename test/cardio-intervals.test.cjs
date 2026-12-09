@@ -1143,3 +1143,27 @@ test("manual Finish is atomic and a failed history write leaves the workout acti
   assert.equal(app.session().exercises[0].sets[0].hr,"152");
   assert.equal(app.active(),null);
 });
+
+test('Finish preserves sparse cardio round labels without inferring an intervening distance', async () => {
+  const app=logger();
+  app.setup();
+  const exercise=app.active().exercises[0];
+  Object.assign(exercise,{distanceMode:'cumulative',distanceUnit:'mi',odometerStart:'0.10 mi',
+    sets:[
+      {id:'first-kept',t:'n',done:true,at:900000,dist:'0.4',hr:'150',interval:{work:30,recovery:60}},
+      {id:'unlogged-middle',t:'n',done:false,dist:''},
+      {id:'third-kept',t:'n',done:true,at:965000,dist:'1',hr:'160',interval:{work:30,recovery:60}}]});
+  await app.persist();
+  await app.click('finishW');
+  const session=app.session();
+  assert.equal(session.setCount,2);
+  assert.deepEqual(Array.from(session.exercises[0].sets,row=>row.id),['first-kept','third-kept']);
+  const text=app.sessionText(session);
+  assert.match(text,/Round 1:.*150 bpm/);
+  assert.match(text,/Round 3:.*160 bpm/);
+  assert.doesNotMatch(text,/Round 2:|Since previous round|Distance covered from starting reading/);
+  assert.match(text,/Last machine reading: 1 mi \(incomplete readings; combined total unavailable\)/);
+  assert.equal(app.workoutReviewData(session).exercises[0].machineDistance.combinedTotalUnavailable,true);
+  const csv=app.exportSetsCsv().split('\n').slice(1).map(line=>line.split(',')[5]);
+  assert.deepEqual(csv,['1','3']);
+});
