@@ -7842,6 +7842,8 @@ function reviewCoachPlanMove(move){
   };
 }
 function coachActivePhaseRequest(words) {
+  const bundle=RWCoachActions.parseActivePhaseRoutineBundle?.(words);
+  if(bundle)return bundle;
   const routine=RWCoachActions.parseActivePhaseRoutine(words);
   if(routine)return routine;
   const activity=RWCoachActions.parseActivePhaseActivity(words);
@@ -7852,31 +7854,56 @@ function coachActivePhaseRequest(words) {
   const wordsToMinutes=["","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen"];
   return {phase:m[2].startsWith("warm")?"warmup":"cooldown",minutes:Number.isFinite(Number(m[3]))?Number(m[3]):wordsToMinutes.indexOf(m[3])};
 }
-async function coachActivePhaseRoutine(q,{phase,routine}){
-  const workout=ACTIVE,engine=window.RWWorkoutPhases,label=phase==="warmup"?"Warm-up":"Cool-down";
+async function coachActivePhaseRoutine(q,{phase,routine,routines,invalid}){
+  if(invalid)return coachPost(q,"Give both activity sequences and the exact whole minutes for each activity, for this workout only. Nothing changed.");
+  const workout=ACTIVE,engine=window.RWWorkoutPhases;
   if(!workout||!engine)return coachPost(q,"Start a workout in Train before changing its activity sequence. Nothing changed.");
-  const fits=id=>phaseActivityFits(workout,id), current=engine.phaseRoutine(workout,phase);
-  const mayEdit=()=>mayAdjustPhaseRoutine(workout,phase);
-  if(!mayEdit())return coachPost(q,"That phase can’t be edited right now. Nothing changed.");
-  let selected;
-  try {
-    if(routine.some(row=>!row))throw Error("Give the exact whole minutes for each activity, such as 4 minutes rowing machine, then 2 minutes stationary bike.");
-    selected=engine.readRoutine(phase,routine,fits);
+  const requested=routines||{[phase]:routine};
+  const phases=["warmup","cooldown"].filter(key=>Object.hasOwn(requested,key));
+  if(!phases.length||phases.length!==Object.keys(requested).length)
+    return coachPost(q,"I couldn’t identify the phases to change. Nothing changed.");
+  const both=phases.length===2, labels={warmup:"Warm-up",cooldown:"Cool-down"};
+  const allowPlan=key=>{
+    if(mayAdjustPhaseRoutine(workout,key))return true;
+    // A two-phase review can prescribe the later cool-down before main work.
+    // It cannot start, skip, or log the cool-down, and all safety guards stay.
+    if(!both||key!=="cooldown"||engine.hasWork(workout)||!mayAdjustPhaseSetting(workout,key))return false;
+    const guidance=engine.plan(key,phaseCategory(workout),workout,trainingProfile().limits);
+    return !guidance.warning&&!guidance.restricted;
+  };
+  const fits=id=>phaseActivityFits(workout,id), unavailable=()=>phases.find(key=>!allowPlan(key));
+  const blocked=unavailable();
+  if(blocked)return coachPost(q,both?`The ${labels[blocked].toLowerCase()} can’t be edited right now, so I didn’t change either phase.`:
+    "That phase can’t be edited right now. Nothing changed.");
+  const selected={}, current={};
+  try{
+    for(const key of phases){
+      if(!Array.isArray(requested[key])||requested[key].some(row=>!row))
+        throw Error("Give the exact whole minutes for each activity, such as 4 minutes rowing machine, then 2 minutes stationary bike.");
+      current[key]=engine.phaseRoutine(workout,key);
+      selected[key]=engine.readRoutine(key,requested[key],fits);
+      if(!selected[key])throw Error("Choose two or three supported activities for each phase you want to change.");
+    }
   }catch(error){return coachPost(q,error.message+" Nothing changed.");}
-  if(JSON.stringify(selected)===JSON.stringify(current))return coachPost(q,"That sequence is already set for this workout. Nothing changed.");
+  if(phases.every(key=>JSON.stringify(selected[key])===JSON.stringify(current[key])))
+    return coachPost(q,both?"Those sequences are already set for this workout. Nothing changed.":"That sequence is already set for this workout. Nothing changed.");
   const expected=guidedWorkoutKey(workout), draft=JSON.parse(expected);
-  draft.phaseRoutines={...(engine.scheduledRoutines(workout)||{}),version:1,[phase]:selected};
-  const detail=engine.routineText(selected);
-  return offerCoachChange(q,{title:`${label} activity sequence`,scopeLabel:"This workout only",phaseTarget:true,
-    rows:[{label,before:engine.routineText(current)||"Coach suggestion",after:detail}]},async()=>{
-      const result=await commitActivePhaseSetting(workout,expected,draft,"phaseRoutines",()=>mayEdit()&&selected.every(({id})=>fits(id)));
-      if(!result.ok)return result;
-      return {...result,message:`${label} activity sequence saved for this workout only. No timer started and nothing was logged.`,
-        after:()=>{if(route()==="train"){render();guide.nextCue(false,true);}}};
-    },`Set this workout’s ${label.toLowerCase()} activity sequence to ${detail}? The timer, log and saved plan won’t change.`);
+  draft.phaseRoutines={...(engine.scheduledRoutines(workout)||{}),version:1,...selected};
+  const rows=phases.map(key=>({label:labels[key],before:engine.routineText(current[key])||"Coach suggestion",after:engine.routineText(selected[key])}));
+  const title=both?"Warm-up and cool-down activity sequences":`${labels[phase]} activity sequence`;
+  const confirm=both?`Set this workout’s warm-up to ${rows[0].after} and cool-down to ${rows[1].after}? The timer, log and saved plan won’t change.`:
+    `Set this workout’s ${labels[phase].toLowerCase()} activity sequence to ${rows[0].after}? The timer, log and saved plan won’t change.`;
+  return offerCoachChange(q,{title,scopeLabel:"This workout only",phaseTarget:true,rows},async()=>{
+    const result=await commitActivePhaseSetting(workout,expected,draft,"phaseRoutines",
+      ()=>!unavailable()&&phases.every(key=>selected[key].every(({id})=>fits(id))));
+    if(!result.ok)return result;
+    return {...result,message:`${title} saved for this workout only. No timer started and nothing was logged.`,
+      after:()=>{if(route()==="train"){render();guide.nextCue(false,true);}}};
+  },confirm);
 }
-async function coachActivePhaseTarget(q,{phase,minutes,activity,routine}){
-  if(routine)return coachActivePhaseRoutine(q,{phase,routine});
+async function coachActivePhaseTarget(q,request){
+  if(request.routine||Object.hasOwn(request,"routines"))return coachActivePhaseRoutine(q,request);
+  const {phase,minutes,activity}=request;
   const workout=ACTIVE, engine=window.RWWorkoutPhases;
   const label=phase==="warmup"?"Warm-up":"Cool-down";
   const movement=activity!==undefined, chosen=movement?engine?.activityLabel(activity):null;

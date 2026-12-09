@@ -634,3 +634,35 @@ test("explicit out-of-scope launches can get a local no-write reply without clai
     "Start a quick workout for my shoulder pain", null, {}
   ]) assert.equal(C.isUnsupportedWorkoutStart(text),false,String(text));
 });
+
+test('explicit current phase bundle preserves each ordered routine in either order',()=>{
+ const bike={id:'spin-bike-steady',minutes:4}, elliptical={id:'elliptical-steady',minutes:2}, rower={id:'rowing-machine-steady',minutes:3};
+ const expected={routines:{warmup:[bike,elliptical],cooldown:[rower]}};
+ assert.deepEqual(C.parseActivePhaseRoutineBundle("Set today’s warm-up sequence to 4 minutes stationary bike, then 2 minutes elliptical; and set the cool-down sequence to 3 minutes rowing machine"),expected);
+ assert.deepEqual(C.parseActivePhaseRoutineBundle("Set the cool-down sequence to 3 minutes rowing machine and set the warm-up sequence to 4 minutes stationary bike this workout only"),{routines:{warmup:[bike],cooldown:[rower]}});
+ assert.deepEqual(C.parseActivePhaseRoutineBundle("Hey Coach, please change today's warm up sequence to stationary bike for four minutes, elliptical for two minutes; change my cool-down activity sequence to rowing machine for three minutes."),expected);
+ assert.deepEqual(C.parseActivePhaseRoutineBundle("Set today's warm-up sequence to 4 minutes stationary bike and then 2 minutes elliptical and set the cool-down sequence to 3 minutes rowing machine"),expected);
+ assert.deepEqual(C.parseActivePhaseRoutineBundle("Set the warm-up sequence to 4 minutes stationary bike; 2 minutes elliptical and make today's cooldown sequence as 3 minutes rowing machine"),expected);
+});
+
+test('phase bundle fails closed if incomplete, malformed, duplicated, or not explicitly current',()=>{
+ const invalid={routines:null,invalid:true};
+ for(const phrase of [
+   "Set today’s warm-up sequence to 4 minutes stationary bike; set the cool-down sequence",
+   "Set today’s warm-up sequence; set the cool-down sequence to 3 minutes rowing machine",
+   "Set the warm-up sequence to 4 minutes stationary bike; set the cool-down sequence to rowing machine today only",
+   "Set today's warm-up sequence to 4 minutes stationary bike; set the cool-down sequence to 10 seconds elliptical",
+   "Set today's warm-up sequence to 4 minutes stationary bike and 2 minutes elliptical; set the cool-down sequence to 3 minutes rowing machine; change the warm-up sequence to 5 minutes elliptical",
+   "Set today's warm-up sequence to 4 minutes stationary bike; set the cool-down sequence to 3 minutes rowing machine and delete my workout",
+ ]) assert.deepEqual(C.parseActivePhaseRoutineBundle(phrase),invalid,phrase);
+ for(const phrase of [
+   "Should I set today's warm-up sequence to 4 minutes stationary bike and set the cool-down sequence to 3 minutes rowing machine?",
+   "Don't set today's warm-up sequence to 4 minutes stationary bike and set the cool-down sequence to 3 minutes rowing machine.",
+   "Set the warm-up sequence to 4 minutes stationary bike and set the cool-down sequence to 3 minutes rowing machine",
+   "Set today's warm-up sequence to 4 minutes stationary bike and set the cool-down sequence to 3 minutes rowing machine moving forward",
+   "Set today's warm-up sequence to 4 minutes stationary bike and set the cool-down sequence to 3 minutes rowing machine tomorrow",
+   "Set Monday's warm-up sequence to 4 minutes stationary bike and set today's cool-down sequence to 3 minutes rowing machine",
+   "Set today's warm-up sequence to 4 minutes stationary bike and set Monday's cool-down sequence to 3 minutes rowing machine",
+   "Set today's warm-up sequence to 4 minutes stationary bike and then 2 minutes elliptical",
+ ]) assert.equal(C.parseActivePhaseRoutineBundle(phrase),null,phrase);
+});
