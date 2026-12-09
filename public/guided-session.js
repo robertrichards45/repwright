@@ -1227,7 +1227,7 @@ window.RWGuidedSession = (() => {
           ?" Load "+z.w+" "+(z.u==="kg"?"kilograms":"pounds")+".":"";
         return `Next up, ${e.name}, ${label}.${reps}${weight}`;
       }
-      return `Next up, ${e.name}, set ${setNumber(e, si)}.${z.r || e.target?.reps ? " Aim for " + (z.r || e.target.reps) + " reps." : ""}${z.w !== "" ? " Load " + z.w + " " + (z.u === "kg" ? "kilograms" : "pounds") + "." : ""}`;
+      return `Next up, ${e.name}, set ${setNumber(e, si)}.${z.r || e.target?.reps ? " Aim for " + (z.r || e.target.reps) + " reps." : ""}${z.w != null && z.w !== "" ? (e.assisted ? " Assistance: " : " Load ") + z.w + " " + (z.u === "kg" ? "kilograms" : "pounds") + "." : ""}`;
     }
     const phaseCue = next => {
       const {ACTIVE,S}=state();
@@ -1547,9 +1547,12 @@ window.RWGuidedSession = (() => {
           ? `For this timed set, enter your actual time. Example: “Set ${number} done: 45 seconds.” Review the entry and choose Confirm to log it. `
           : `For a finished lift, enter the reps and weight you actually used. Example: “Set ${number} done: eight reps at ${state().S.settings.units==="kg"?"60 kilograms":"135 pounds"}${lift.loadBasis==="each"?" each":""}.” Review the entry and choose Confirm to log it. `
         : "";
+      const assistedNumber=lift?.assisted===true&&set?.t==="n"?String(setNumber(lift,next.si)):"";
+      const assistedExample=/^[1-9]\d?$/.test(assistedNumber)
+        ? `For a finished assisted set, enter actual reps and assistance. Example: “Set ${assistedNumber} done: 8 reps with ${state().S.settings.units==="kg"?"20 kilograms":"40 pounds"} of assistance.” Tap Confirm to log it. ` : "";
       const help = draft ? "Your answer isn’t saved yet. Edit it here, then try saving again."
         : target ? target.question
-        : liftExample + "You can also enter “start warm-up for five minutes” or “guide me through cool-down”.";
+        : assistedExample + liftExample + "You can also enter “start warm-up for five minutes” or “guide me through cool-down”.";
       const view = sheet(`<h3>Coach check-in</h3>${targetLabel ? `<p class="small">${esc(targetLabel)}</p>` : ""}<p class="small mute">${esc(help)}</p>
         <form id="guideForm" class="stack"><label class="f">${draft ? "Unsaved workout feedback" : label}<input id="guideInput" maxlength="${target?.type === "effort" ? 400 : 160}" autocomplete="off"></label><button class="btn pri">${draft ? "Retry save" : target ? "Save check-in" : "Send"}</button></form>
         ${target ? '<button type="button" id="guideTypeCommand" class="btn sm ghost">Enter a command instead</button>' :
@@ -1877,7 +1880,7 @@ window.RWGuidedSession = (() => {
       routeEpoch++;
       revokeTypedPortionLease();
       if(session){
-        if(scopedWrite(session.pending?.command?.type))session.pending=null;
+        if(scopedWrite(session.pending?.command?.type)||session.pending?.kind==="assisted")session.pending=null;
         delete session.stationChoice;
         delete session.completeSetReceipt;
         const departed=event?.oldURL ? new URL(event.oldURL).hash : undefined;
@@ -1887,14 +1890,14 @@ window.RWGuidedSession = (() => {
     });
     window.addEventListener("pagehide",()=>{
       routeEpoch++;
-      if(scopedWrite(session?.pending?.command?.type))session.pending=null;
+      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted")session.pending=null;
       revokeTypedPortionLease();
       endNavigatedListen();
     });
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return;
       routeEpoch++;
-      if(scopedWrite(session?.pending?.command?.type))session.pending=null;
+      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted")session.pending=null;
       revokeTypedPortionLease();
       if(!session)return;
       delete session.stationChoice;
@@ -1906,13 +1909,58 @@ window.RWGuidedSession = (() => {
       native({type:"guidedStop"});
       status("Mic off. Check in again when ready.");
     });
+    const assistanceHelp="For an assisted set, state the set number, actual reps and positive assistance with units, like “Set 1 done: 8 reps with 40 pounds of assistance.” Nothing was logged.";
+    const assistanceTap="Tap Confirm on the assistance review. Nothing was logged.";
+    function exactAssistedRow(workout,n,ordinal){
+      const e=n?.e,z=e?.sets[n.si];
+      if(!workout||workout.interval||workout.outdoorRun||workout.phaseTimer||resting()||
+         e?.kind!=="strength"||e.assisted!==true||e.skipped||e.timed||e.sides||e.group||
+         z?.done!==false||z.t!=="n"||z.side!=null||typeof e.uid!=="string"||!e.uid||
+         workout.exercises.filter(row=>row.uid===e.uid).length!==1||typeof z.id!=="string"||!z.id||
+         e.sets.filter(row=>row.id===z.id).length!==1||String(setNumber(e,n.si))!==String(ordinal)||
+         e.sets.filter((row,i)=>String(setNumber(e,i))===String(ordinal)).length!==1)return null;
+      return z;
+    }
+    async function applyAssistedReview(old){
+      const scope=session,{ACTIVE,S}=state(),n=currentSet();
+      const visible=()=>scope===session&&available()&&routeEpoch===old.visit&&!document.hidden&&window.location?.hash==="#train";
+      const changed="The set or workout changed. Nothing was logged.";
+      const row=exactAssistedRow(ACTIVE,n,old.ordinal);
+      if(!visible()||!row||Date.now()>=old.expiry||old.set!==targetKey(n)||old.values.u!==S.settings.units||
+         old.workoutTarget!==workoutTarget(ACTIVE)||old.target!==actionTarget(ACTIVE,n)){
+        render();
+        return status(changed);
+      }
+      const id=row.id,liftId=n.e.uid;
+      scope.applying=true;
+      let committed;
+      try{
+        const result=await dispatchAction({type:"log_set",fromGuided:true,target:old.target,
+          workoutTarget:old.workoutTarget,values:old.values});
+        if(!result?.ok){if(visible())status(result.message||changed);return;}
+        committed=await window.RWDB?.get("kv","active");
+      }catch{
+        if(visible())status("I couldn’t verify the assisted set. Check Train before trying again.");
+        return;
+      }finally{
+        scope.applying=false;
+        if(visible())render();
+      }
+      if(!visible())return;
+      const lift=committed?.exercises?.find(e=>e.uid===liftId),saved=lift?.sets?.[n.si];
+      if(committed?.id!==ACTIVE.id||committed?.start!==ACTIVE.start||lift?.assisted!==true||
+         saved?.id!==id||saved.done!==true||!Number.isFinite(saved.at)||saved.r!==old.values.r||
+         saved.w!==old.values.w||saved.u!==old.values.u)
+        return status("I couldn’t verify the assisted set. Check Train before trying again.");
+      return status(`Logged ${n.e.name}, set ${old.ordinal}: ${old.amount}.`);
+    }
     function propose(change, text) {
       revokeTypedPortionLease();
       const createdAt=Date.now();
       const pending = session.pending = {...change, description:text, createdAt, expiry:createdAt + 90000};
       status(text);
       render();
-      if(change.repeatSameLoad||privateMetric(change.command?.type)||scopedWrite(change.command?.type))return status(text);
+      if(change.kind==="assisted"||change.repeatSameLoad||privateMetric(change.command?.type)||scopedWrite(change.command?.type))return status(text);
       if(timerEdit(change.command?.type)&&!restPhoneReadbackEnabled())return sayPrivateRest(text);
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
@@ -1924,6 +1972,11 @@ window.RWGuidedSession = (() => {
     }
     async function confirm(fromButton=false) {
       const old = session.pending;
+      if(old?.kind==="assisted"){
+        if(!fromButton)return status(assistanceTap+" "+old.description);
+        session.pending=null;
+        return applyAssistedReview(old);
+      }
       if(setWithRestWrite(old?.command?.type)&&!fromButton)
         return status("Tap Confirm on the set and rest review. Nothing was logged or started. "+old.description);
       session.pending = null;
@@ -2125,6 +2178,29 @@ window.RWGuidedSession = (() => {
       }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      if(session.pending?.kind==="assisted"&&(command.type==="confirm"||
+         /^(?:yes|yeah|yep|sure|okay|ok|do it|go ahead|save it|sounds good)(?:[,.! ]+please)?[.!]*$/i.test(text.trim())))
+        return status(assistanceTap+" "+session.pending.description);
+      if(session.pending?.kind==="assisted"&&command.type==="cancel"){
+        invalidateUnscopedPainReview(session);
+        return status("Canceled. Nothing was logged.");
+      }
+      const assistance=RWGuided.parseAssistedSetResult?.(text), assistedNext=currentSet();
+      if(assistance||assistedNext?.e.assisted===true&&
+         (["set","incomplete_numbered_set"].includes(command.type)||setWithRestIntent(command.type)||repeatSameLoadIntent?.(command.type))){
+        invalidateUnscopedPainReview(session);
+        if(expectedPrompt||currentPrompt()||document.hidden||window.location?.hash!=="#train")
+          return status("Finish or skip the current check-in first. Nothing was logged.");
+        if(!assistance?.values)return status(assistanceHelp);
+        if(assistance.values.u!==S.settings.units)return status(`Use the workout’s current units (${S.settings.units}) for assistance. Nothing was logged.`);
+        if(!exactAssistedRow(ACTIVE,assistedNext,assistance.ordinal))
+          return status("That set number doesn’t match the next unfinished assisted set, or a timer is active. Nothing was logged.");
+        const amount=`${assistance.values.r} reps with ${assistance.values.w} ${assistance.values.u} of assistance`;
+        delete session.movementReadAt;
+        return propose({kind:"assisted",privateRead:true,set:targetKey(assistedNext),target:actionTarget(ACTIVE,assistedNext),
+          workoutTarget:workoutTarget(ACTIVE),visit:routeEpoch,amount,...assistance},
+          `${assistedNext.e.name}, set ${assistance.ordinal}: ${amount}. Tap Confirm or cancel.`);
+      }
       if(command.separateActions)return rejectSeparateSetRest(session);
       if(session.separateSetRestAt!=null&&Date.now()-session.separateSetRestAt<90000&&separateSetRestReply(text))
         return status("Open the exact workout review before making a change.");
@@ -2736,7 +2812,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:()=>setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, exerciseDone, intervalDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:trusted=>session?.pending?.kind==="assisted"?confirm(trusted===true):setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, exerciseDone, intervalDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

@@ -1309,6 +1309,106 @@ async def current_pain_is_not_retroactive_feedback(browser):
     await ctx.close()
 
 
+async def guided_exact_assistance(browser):
+    """Explicit, opt-in assisted reps cannot be confused with lifted weight."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},has_touch=True,is_mobile=True,service_workers="block")
+    blocked=[]
+    async def local(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            blocked.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        return await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.assistanceBridge=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>assistanceBridge.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S,now=Date.now();
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',units:'lb',guideAutoStart:false,
+        guideSpoken:false,guideEffort:false,guideConfirmationMic:false,automaticWorkoutReviews:false,
+        readinessCheckIn:false,guidedWarmupOffer:false,announceRecords:false});
+      await RWDB.put('kv','state',s);
+      const set=id=>({id,t:'n',done:false,w:'',r:'',u:'lb'});
+      await RWDB.put('kv','active',{id:'assistance-proof',name:'Assistance fixture',start:now-120000,swaps:[],
+        exercises:[{uid:'assist',exId:'pull-up',name:'Assisted pull-up',kind:'strength',assisted:true,
+          target:{sets:2,reps:'8',rest:120},sets:[set('exact-assist'),set('another-assist')]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    async def say(words):
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        dialog=page.get_by_role("dialog",name="Coach check-in")
+        await dialog.locator("#guideInput").fill(words)
+        await dialog.get_by_role("button",name="Send",exact=True).click()
+        await expect(dialog).to_have_count(0)
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    baseline=await read()
+    status=page.locator("#guidedStatus")
+    confirm=page.locator('[data-act="guideConfirm"]')
+    exact="Set 1 done: 8 reps with 40 pounds of assistance"
+    await say(exact)
+    await expect(status).to_contain_text("8 reps with 40 lb of assistance")
+    await expect(confirm).to_be_visible()
+    assert await read()==baseline
+    await confirm.evaluate("element=>element.click()")
+    assert await read()==baseline
+    await say("yes")
+    await expect(status).to_contain_text("Tap Confirm on the assistance review")
+    assert await read()==baseline
+    await say("cancel")
+    await expect(confirm).to_have_count(0)
+    for words in ("Set 2 done: 8 reps with 40 pounds of assistance",
+                  "Set 1 done: 8 reps with 40 kilograms of assistance",
+                  "First set done: 8 reps at 40 pounds","I did 8 reps",
+                  "first set done, eight reps with forty pounds assistance",
+                  "first set done, eight reps with forty pounds of assistance and rest for thirty seconds"):
+        await say(words)
+        await expect(status).to_contain_text("Nothing was logged")
+        await expect(confirm).to_have_count(0)
+        assert await read()==baseline
+    assert await page.evaluate("()=>assistanceBridge.filter(x=>x.type==='guidedListen').length")==0
+    # Preserve the existing echo window instead of making assistance bypass it.
+    await page.clock.run_for(16000)
+    await page.get_by_role("button",name="Voice check-in",exact=True).click()
+    await page.evaluate("""text=>{
+      const request=assistanceBridge.findLast(x=>x.type==='guidedListen');
+      if(!request)throw Error('Missing explicit dictation request');
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:request.id,text}}));
+    }""","first set done, eight reps with forty pounds of assistance")
+    await expect(confirm).to_be_visible()
+    assert await read()==baseline
+    await confirm.click()
+    await expect(status).to_contain_text("Logged Assisted pull-up, set 1: 8 reps with 40 lb of assistance")
+    after=await read()
+    row=after["exercises"][0]["sets"][0]
+    assert (row["id"],row["done"],row["r"],row["w"],row["u"])==("exact-assist",True,"8","40","lb")
+    assert after["exercises"][0]["sets"][1]==baseline["exercises"][0]["sets"][1]
+    await say(exact)
+    await expect(status).to_contain_text("Nothing was logged")
+    assert await read()==after
+    assert await page.evaluate("()=>assistanceBridge.filter(x=>x.type==='guidedListen').length")==1
+    await page.reload()
+    assert await read()==after
+    await page.locator('[data-act="finishW"]').first.click()
+    await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+    session=await page.evaluate("()=>RWDB.get('sessions','assistance-proof')")
+    assert session["volumeLb"]==0 and session["prs"]==[] and session["exercises"][0]["sets"]==[row]
+    await page.get_by_role("link",name="View session",exact=True).click()
+    await page.get_by_role("button",name="Share workout",exact=True).click()
+    assert "assisted by 40 lb" in await page.locator("#shareText").input_value()
+    assert not blocked,blocked
+    await ctx.close()
+
 async def guided_superset_set_order(browser):
     """Typed Guided reviews alternate two supported adjacent lifts, one rested pair at a time."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -1753,6 +1853,7 @@ async def main():
         assert after_timed[0]["exercises"][1]==before_timed[0]["exercises"][1]
         assert after_timed[1]==before_timed[1] and paid==[] and errors==[]
 
+        await guided_exact_assistance(browser)
         await numbered_set_once_rest(browser)
         await paired_cardio_metrics(browser)
         await same_weight_review(browser)
