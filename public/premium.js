@@ -1573,17 +1573,37 @@ window.RWPremium = (() => {
     const MAX_WORKOUT_TRACKS = 12, MAX_WORKOUT_MUSIC_BYTES = 250 * 1024 * 1024;
     let musicPlayer, musicSource, musicName, musicPanel, musicNotice = "", musicEpoch = 0;
     let musicWantsPlayback = false, pendingMusicStart = null, musicQueue = [], musicIndex = -1;
+    let interruptedMusic = null;
+    function interruptedWorkoutMatches(offer){
+      const workout=state().ACTIVE;
+      return !!workout&&workout.id===offer.workoutId&&workout.start===offer.workoutStart;
+    }
+    function ownsInterruptedMusic(offer){
+      return !!offer&&offer===interruptedMusic&&interruptedWorkoutMatches(offer)&&
+        musicEpoch===offer.epoch&&musicPlayer===offer.player&&
+        musicSource===offer.source&&offer.player.paused&&!offer.player.ended;
+    }
+    function updateMusicRecovery(){
+      const button=$('[data-premium="resumeInterruptedMusic"]');
+      if(button)button.hidden=document.hidden||route()!=="train"||!ownsInterruptedMusic(interruptedMusic);
+    }
+    function musicRecoveryMarkup(){
+      return `<button type="button" class="btn sm" data-premium="resumeInterruptedMusic"${!document.hidden&&ownsInterruptedMusic(interruptedMusic)?"":" hidden"}>Resume workout music</button>`;
+    }
+    document.addEventListener("visibilitychange",updateMusicRecovery);
     const ownsMusicStart = request=>pendingMusicStart===request&&musicPlayer===request.player&&
       musicSource===request.source&&musicEpoch===request.epoch;
     function pauseWorkoutFile(){
       ++musicEpoch;
+      interruptedMusic=null;
       musicWantsPlayback=false;
       musicPlayer?.pause();
       updateMusicControls();
     }
-    async function playWorkoutFile(signal){
-      if(signal?.aborted||document.hidden||!musicPlayer||!musicSource)return "cancelled";
-      const request={player:musicPlayer,source:musicSource,epoch:++musicEpoch};
+    async function playWorkoutFile(signal, stillValid){
+      if(signal?.aborted||document.hidden||stillValid?.()===false||!musicPlayer||!musicSource)return "cancelled";
+      interruptedMusic=null;
+      const request={player:musicPlayer,source:musicSource,epoch:++musicEpoch,stillValid};
       pendingMusicStart=request;
       musicWantsPlayback=true;
       updateMusicControls();
@@ -1600,7 +1620,7 @@ window.RWPremium = (() => {
       document.addEventListener("visibilitychange",hide);
       try{
         await request.player.play();
-        if(cancelled||signal?.aborted||document.hidden){
+        if(cancelled||signal?.aborted||document.hidden||stillValid?.()===false){
           if(ownsMusicStart(request))abort();
           return "cancelled";
         }
@@ -1608,7 +1628,10 @@ window.RWPremium = (() => {
         if(request.player.paused){musicWantsPlayback=false;return "blocked";}
         return "playing";
       }catch{
-        if(cancelled||signal?.aborted||document.hidden)return "cancelled";
+        if(cancelled||signal?.aborted||document.hidden||stillValid?.()===false){
+          if(ownsMusicStart(request))abort();
+          return "cancelled";
+        }
         if(!ownsMusicStart(request))return "changed";
         musicWantsPlayback=false;
         return "blocked";
@@ -1624,15 +1647,22 @@ window.RWPremium = (() => {
       // BeyondRep. It never touches system music or another app.
       if(!musicSource||!musicPlayer||musicPlayer.ended||document.hidden||
          musicPlayer.paused&&(!pendingMusicStart||!ownsMusicStart(pendingMusicStart)||!musicWantsPlayback))return null;
-      const player=musicPlayer, source=musicSource;
+      const player=musicPlayer, source=musicSource, workout=state().ACTIVE;
       let released=false;
       pauseWorkoutFile();
       const epoch=musicEpoch;
       return reason=>{
         if(released)return;
         released=true;
-        if(reason==="background"||reason==="sheet-closed"||document.hidden||musicEpoch!==epoch||
-           musicSource!==source||musicPlayer!==player||!player.paused||player.ended)return;
+        if(musicEpoch!==epoch||musicSource!==source||musicPlayer!==player||!player.paused||player.ended)return;
+        if(reason==="background"){
+          if(workout?.id){
+            interruptedMusic={epoch,player,source,workoutId:workout.id,workoutStart:workout.start};
+            updateMusicRecovery();
+          }
+          return;
+        }
+        if(reason==="sheet-closed"||document.hidden)return;
         musicNotice="";
         const start=playWorkoutFile(), resumeEpoch=musicEpoch;
         void start.then(result=>{
@@ -1643,6 +1673,7 @@ window.RWPremium = (() => {
       };
     }
     function updateMusicControls() {
+      updateMusicRecovery();
       if (!musicPanel?.isConnected) return;
       const play = $("#rwMusicPlay", musicPanel), stop = $("#rwMusicStop", musicPanel), next = $("#rwMusicNext", musicPanel);
       const playlist = $("#rwMusicPlaylist", musicPanel);
@@ -1683,7 +1714,8 @@ window.RWPremium = (() => {
       musicSource=URL.createObjectURL(file);
       musicNotice="";
       player.addEventListener("playing",()=>{
-        if(player!==musicPlayer||!musicWantsPlayback)player.pause();
+        if(player!==musicPlayer||!musicWantsPlayback||
+           (pendingMusicStart?.player===player&&pendingMusicStart.stillValid?.()===false))player.pause();
         if(player===musicPlayer)updateMusicControls();
       });
       player.addEventListener("pause",()=>{if(player===musicPlayer)updateMusicControls();});
@@ -1748,6 +1780,19 @@ window.RWPremium = (() => {
         musicNotice="Tap Play or Resume to continue your workout music.";updateMusicControls();
       }
       return {text:"Tap Play or Resume in Workout music. The browser needs a tap.",quiet:true};
+    }
+    async function resumeInterruptedMusic(button){
+      const offer=interruptedMusic;
+      if(document.hidden||route()!=="train"||button.hidden||!button.isConnected||!ownsInterruptedMusic(offer))return;
+      musicNotice="";
+      const stillValid=()=>route()==="train"&&interruptedWorkoutMatches(offer);
+      const start=playWorkoutFile(undefined,stillValid), epoch=musicEpoch;
+      if(await start==="blocked"&&stillValid()&&epoch===musicEpoch&&musicPlayer===offer.player&&musicSource===offer.source){
+        interruptedMusic={...offer,epoch};
+        musicNotice="Tap Resume to continue your workout music.";
+        updateMusicControls();
+        toast("Couldn’t resume workout music. Tap Resume workout music to try again.");
+      }
     }
     function musicDialog() {
       // The installed iOS wrapper already intercepts these two links and opens
@@ -1822,6 +1867,7 @@ window.RWPremium = (() => {
         if (action === "manualPreview") return previewManual();
         if (action === "voiceCoach") return voiceCoach();
         if (action === "music") return musicDialog();
+        if (action === "resumeInterruptedMusic" && event.isTrusted) return resumeInterruptedMusic(button);
         if (action === "photoReview") return reviewPhotos();
         if (action === "timedPhoto") return timedPhoto();
         if (action === "exportPhotos") return archiveDialog();
@@ -1907,7 +1953,7 @@ window.RWPremium = (() => {
         if (["saveMeal","deleteSavedMeal","logSavedMeal"].includes(action)) await savedMealAction(action, button);
       } catch (error) { toast(error.message || "BeyondRep couldn’t finish that change."); }
     });
-    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand};
+    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup};
   }
   return {install};
 })();
