@@ -440,6 +440,19 @@ async def main():
               await db("return await RWDB.get('kv','active')")==active_saved,"saved notes/exercises and active workout stay unchanged")
         await tap("coachChangeUndo")
         check((await prog())["blocks"]==future_before["blocks"] and len(ai)==scope_calls,"undo restores the saved template without an AI call")
+        future_opening=f"Set {weekday}'s warm-up opening activity to easy rowing machine going forward"
+        reply=await page.evaluate("s=>window.__rw.coachVoiceChange(s)",future_opening)
+        check(reply["pending"] is True and reply["saved"] is False,"future opening activity needs confirmation")
+        check((await prog())["blocks"]==future_before["blocks"],"future opening activity preview leaves plan unchanged")
+        reply=await page.evaluate("()=>window.__rw.coachVoiceChange('yes',{confirm:true})")
+        changed=(await prog())["blocks"]
+        open_days=[d for b in changed for d in b["days"] if d.get("phaseActivities")]
+        check(reply["saved"] is True and open_days and all(d["name"]=="Mixed plan day" and d["phaseActivities"]["warmup"]=="rowing-machine-steady" for d in open_days),
+              "only the selected future weekday receives the named opening")
+        check(all(d["items"]==future_before["blocks"][0]["days"][0]["items"] and "phaseTargets" not in d for d in open_days) and
+              await db("return await RWDB.get('kv','active')")==active_saved,"future phase activities don't affect workout content or today's active session")
+        await tap("coachChangeUndo")
+        check((await prog())["blocks"]==future_before["blocks"] and len(ai)==scope_calls,"undo and future activity change use no provider")
         final_plan=await prog()
         reply=await page.evaluate("s=>window.__rw.coachVoiceChange(s)",request)
         check(reply["pending"] is True,"Coach reviews another future edit")

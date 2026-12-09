@@ -983,7 +983,7 @@ VIEWS.today = () => {
   ${work}
   ${todayNutritionShortcut()}
   ${ACTIVE?"":'<div id="fitnessGoalToday"></div>'}
-  ${!ACTIVE&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general') : ""}
+  ${!ACTIVE&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general',id=>plannedPhaseActivityFits(id)) : ""}
   ${progress}
   ${coach}
   ${releaseNoticeCard()}
@@ -1467,6 +1467,8 @@ async function startDay(wk, dow) {
   ACTIVE = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:window.RWWorkoutPhases?.listedWarmup?.(d) ?? ((d.items.find(i => i.kind === "warmup") || {}).note || ""), swaps:[]};
   const planned=window.RWWorkoutPhases?.scheduledTargets(d);
   if(planned)ACTIVE.phaseTargets=planned;
+  const activities=window.RWWorkoutPhases?.scheduledActivities(d);
+  if(activities)ACTIVE.phaseActivities=activities;
   guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
   const recentTargets = S.voiceAdapt ? S.voiceRepPreferences?.[p.id] : null;
   for (const exercise of ACTIVE.exercises) {
@@ -1554,6 +1556,10 @@ async function startBlank(from) {
 function setLabelSeq(e) { let n = 0; return e.sets.map(z => { if (z.t === "w") return "W"; if (z.t === "d") return "D"; if (z.side !== "R") n++; return z.side ? `${z.t === "a" ? "A" : ""}${n}${z.side}` : z.t === "a" ? "A" : String(n); }); }
 let workoutPhaseWrite = false;
 const phaseCategory=workout=>sessionCategory(workout)||"general";
+function plannedPhaseActivityFits(id,program=prog()){
+  const profile=trainingProfile(program), item=EXI.get(id);
+  return !!item&&!profile.limits?.length&&allowed(item,profile);
+}
 function phaseActivityFits(workout,id){
   const profile={...trainingProfile(),equipment:workoutEquipment(workout.exercises)};
   const item=EXI.get(id);
@@ -6987,7 +6993,7 @@ function liveCoach(previewOnly = false) {
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||coachActivePhaseRequest(words)||RWCoachActions.parseFuturePhaseTarget(words)||pending?.cardioSection||pending?.phaseTarget||coachChangeQuestion?.kind?.startsWith("cardioSection")||
+      if(cardio||coachActivePhaseRequest(words)||(RWCoachActions.parseFuturePhaseTarget(words)||RWCoachActions.parseFuturePhaseActivity(words))||pending?.cardioSection||pending?.phaseTarget||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
         if(r)return {text:r.text,quiet:true};
@@ -7143,22 +7149,26 @@ async function coachActivePhaseTarget(q,{phase,minutes,activity}){
     },`Change only this workout’s ${label.toLowerCase()} ${detail} to ${movement?chosen:`${minutes} minutes`}? This won’t start the timer, log activity, or change the saved plan.`);
 }
 async function coachFuturePhaseTarget(q,request){
-  const program=prog(), start=S.startDate;
-  if(request.invalid)return coachPost(q,"Use 1 to 15 whole minutes. Nothing changed.");
+  const program=prog(), start=S.startDate, movement=request.activity!==undefined;
+  const activityLabel=window.RWWorkoutPhases?.activityLabel;
+  if(request.invalid)return coachPost(q,movement?"Use stationary bike, elliptical, or rowing machine. Nothing changed.":"Use 1 to 15 whole minutes. Nothing changed.");
   if(!program||!start||S.pause)
     return coachPost(q,"An active scheduled plan is needed to make that future change. Nothing changed.");
+  const fits=()=>!movement||plannedPhaseActivityFits(request.activity,program);
+  if(!fits())return coachPost(q,"That activity doesn’t fit your saved plan’s equipment or activity rules. Nothing changed.");
   const mondayOrder=dow=>(dow+6)%7;
   const firstFor=now=>Math.max(1,programWeekAt(now,start)+Number(mondayOrder(request.weekday)<=mondayOrder(now.getDay())));
   const now=new Date(),firstWeek=firstFor(now);
   const scheduleGuard={startDate:start,validUntil:+new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)};
-  const plan=RWCoachActions.planFuturePhaseTarget(program,{...request,firstWeek});
+  const plan=RWCoachActions.planFuturePhaseTarget(program,{...request,firstWeek,activityLabel});
   if(plan.invalid)return coachPost(q,plan.invalid);
   const phase=request.phase==="warmup"?"Warm-up":"Cool-down", weekday=DOWL[request.weekday];
-  return offerProgramPlan(q,plan,{title:`${phase} target on future ${weekday}s`,
+  const detail=movement?"opening activity":"target", value=movement?activityLabel(request.activity):`${request.minutes} minutes`;
+  return offerProgramPlan(q,plan,{title:`${phase} ${detail} on future ${weekday}s`,
     label:`Future ${weekday} workouts only`,phaseTarget:true,scheduleGuard,
-    revalidate:()=>prog()?.id===program.id&&!S.pause&&S.startDate===start&&firstFor(new Date())===firstWeek,
+    revalidate:()=>prog()?.id===program.id&&!S.pause&&S.startDate===start&&firstFor(new Date())===firstWeek&&fits(),
     reason:"Today’s workout, completed logs, and other days stay unchanged. This doesn’t start a timer or log activity.",
-    confirm:`Set the ${phase.toLowerCase()} target to ${request.minutes} minutes in ${plan.count} future ${weekday} ${plan.count===1?"workout":"workouts"}? Nothing changes until you confirm.`});
+    confirm:`Set the ${phase.toLowerCase()} ${detail} to ${value} in ${plan.count} future ${weekday} ${plan.count===1?"workout":"workouts"}? Nothing changes until you confirm.`});
 }
 function reviewCoachPhaseTarget(request){
   const engine=window.RWWorkoutPhases,p=prog();
@@ -8075,7 +8085,7 @@ async function coachChangeTurn(q, stage = "all") {
   // 3. New requests, most specific first. All of these run on the device.
   const phaseTarget=coachActivePhaseRequest(q);
   if(phaseTarget){await coachActivePhaseTarget(q,phaseTarget);return true;}
-  const futurePhase=C.parseFuturePhaseTarget(q);
+  const futurePhase=C.parseFuturePhaseTarget(q)||C.parseFuturePhaseActivity(q);
   if(futurePhase){await coachFuturePhaseTarget(q,futurePhase);return true;}
   const history = C.scopeOf(q) === "history" && C.parseHistoryCorrection(q);
   if (history) { await coachHistory(q, history); return true; }
@@ -8571,7 +8581,7 @@ async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
     if(await coachChangeTurn(q,"answers"))return;
-    if((coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
+    if((coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseFuturePhaseActivity(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
     const onDevice=equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
