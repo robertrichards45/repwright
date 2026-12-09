@@ -41,23 +41,52 @@ window.RWGuidedSession = (() => {
         else window.sessionStorage.removeItem(feedbackDraftStorage);
       } catch {}
     }
-    function setFeedbackDraftKey(exercise,set) {
+    function setFeedbackDraftKey(exercise,set,legacy=false) {
       const active=state().ACTIVE;
-      if (!active?.id || !exercise?.uid || !set?.id || !set.at || !active.exercises.includes(exercise) ||
-          !exercise.sets.includes(set)) return null;
-      return JSON.stringify([active.id,exercise.uid,set.id,set.at]);
+      if (!manualGuidanceKey(active) || !exercise?.uid || !set?.id || !Number.isSafeInteger(set.at) || set.at<=0 ||
+          !active.exercises.includes(exercise) || active.exercises.filter(e=>e?.uid===exercise.uid).length!==1 ||
+          !exercise.sets.includes(set) || exercise.sets.filter(row=>row?.id===set.id).length!==1) return null;
+      return JSON.stringify(legacy?[active.id,exercise.uid,set.id,set.at]:[active.id,active.start,exercise.uid,set.id,set.at]);
     }
     function unsavedSetFeedback(exercise,set) {
       const key=setFeedbackDraftKey(exercise,set);
       if (!key || exercise.skipped || !set.done || set.feedback) return "";
-      return setFeedbackDrafts.get(key) || "";
+      return setFeedbackDrafts.get(key) || setFeedbackDrafts.get(setFeedbackDraftKey(exercise,set,true)) || "";
     }
     function discardSetFeedback(exercise,set) {
-      if (setFeedbackDrafts.delete(setFeedbackDraftKey(exercise,set))) {
+      const key=setFeedbackDraftKey(exercise,set);
+      if(!key||pendingFeedbackWrites.has(key))return false;
+      const removed=setFeedbackDrafts.delete(key);
+      const legacyRemoved=setFeedbackDrafts.delete(setFeedbackDraftKey(exercise,set,true));
+      if(removed||legacyRemoved){
         syncSetFeedbackDrafts();
         refreshSetFeedbackDrafts?.();
       }
-      if (prompted?.set===set && set) delete prompted.retryText;
+      if(prompted?.set===set&&set)delete prompted.retryText;
+      return removed||legacyRemoved;
+    }
+    async function saveReviewedSetFeedback(target,note) {
+      const {workout,exercise,set}=target||{}, key=setFeedbackDraftKey(exercise,set);
+      if(!key||typeof note!=="string"||!note.trim()||note.length>400||
+         !validPromptTarget(target)||set.done!==true||set.feedback)return {ok:false,reason:"changed"};
+      if(unsavedSetFeedback(exercise,set))return {ok:false,reason:"draft",draft:true};
+      if(pendingFeedbackWrites.has(key))return {ok:false,reason:"busy"};
+      const staged={note};
+      pendingFeedbackWrites.set(key,staged);
+      // This is the explicitly reviewed answer only. Rescue a same-tab
+      // reload during a write without treating the draft as a saved set.
+      syncSetFeedbackDrafts();
+      let result;
+      try{result=await savePromptAnswer(target,note,{verifyReviewedSet:true});}
+      catch{result={ok:false,reason:"storage"};}
+      if(pendingFeedbackWrites.get(key)!==staged)return result;
+      pendingFeedbackWrites.delete(key);
+      if(!result.ok&&["storage","busy","unverified"].includes(result.reason)&&state().ACTIVE===workout&&
+         setFeedbackDraftKey(exercise,set)===key&&set.done===true&&!set.feedback&&!exercise.skipped)
+        setFeedbackDrafts.set(key,staged.note);
+      syncSetFeedbackDrafts();
+      refreshSetFeedbackDrafts?.();
+      return {...result,draft:!result.ok&&setFeedbackDrafts.has(key)};
     }
     function pendingSetFeedbackDrafts() {
       const active = state().ACTIVE;
@@ -126,7 +155,8 @@ window.RWGuidedSession = (() => {
       pruneExerciseFeedbackDrafts();
       if (!setFeedbackDrafts.size && !pendingFeedbackWrites.size) return;
       const valid=new Set((state().ACTIVE?.exercises||[]).flatMap(exercise=>exercise.skipped ? [] :
-        exercise.sets.filter(set=>set.done&&!set.feedback).map(set=>setFeedbackDraftKey(exercise,set))));
+        exercise.sets.filter(set=>set.done&&!set.feedback).flatMap(set=>[
+          setFeedbackDraftKey(exercise,set),setFeedbackDraftKey(exercise,set,true)])));
       let changed=false;
       for(const entries of [setFeedbackDrafts,pendingFeedbackWrites]){
         for (const key of entries.keys()) if (!valid.has(key)) changed=entries.delete(key)||changed;
@@ -290,6 +320,12 @@ window.RWGuidedSession = (() => {
         const target = feedback();
         if (!target || target !== key || !scope.spoken || !canListen() || micMuted()) return false;
         target.panelSpoken = true;
+        if(target.finalSetFollowUp||target.finalSetOverall){
+          // A transferred final check-in is still a continuation of the same
+          // local sequence; its exercise label stays in the panel, not TTS.
+          return speakChainedEffort(target,scope,signal,()=>feedback()===target&&
+            !target.textOnly&&!target.quietHandoff);
+        }
         const stable=routineEffortVoice(target);
         return speakPrompt([target.exercise?.name,target.question].filter(Boolean).join(". "),scope,signal,
           stable?()=>feedback()===target&&!micMuted():undefined,stable);
@@ -649,8 +685,8 @@ window.RWGuidedSession = (() => {
         try { synthesis.speak(cue); } catch { finish(false); }
       });
     }
-    async function speakChainedEffort(target,scope,signal){
-      const owned=()=>currentPrompt(target)&&!signal.aborted&&!document.hidden&&!scope.quiet&&!micMuted();
+    async function speakChainedEffort(target,scope,signal,stillValid=()=>currentPrompt(target)){
+      const owned=()=>session===scope&&stillValid()&&!signal.aborted&&!document.hidden&&!scope.quiet&&!micMuted();
       if(!owned())return false;
       const key=clipKey(target.question,scope);
       const clip=cachedSelectedEffort(target.question,scope);
@@ -663,7 +699,7 @@ window.RWGuidedSession = (() => {
       // Chaining adds no synthesis call. With a selected cloud voice, a
       // cold prompt stays written unless installed-device readback is allowed.
       if(!owned()||!effortPhoneReadbackAllowed())return false;
-      return speakOnDevice(target.question,signal,scope.style,true);
+      return await speakOnDevice(target.question,signal,scope.style,true) && owned() && effortPhoneReadbackAllowed();
     }
     async function askPrompt(options) {
       if (!enabled() || session.quiet || document.hidden || !options.valid() || options.exercise?.skipped) return false;
@@ -876,6 +912,10 @@ window.RWGuidedSession = (() => {
         syncExerciseFeedbackDrafts();
       }
       const key = set && validPromptTarget(target) ? setFeedbackDraftKey(target.exercise,set) : null;
+      if(key&&pendingFeedbackWrites.has(key)){
+        status("That exact set feedback is still saving. Check Train before trying again.");
+        return false;
+      }
       const staged = key ? {note:value.slice(0,400)} : null;
       if (staged) {
         pendingFeedbackWrites.set(key,staged);
@@ -893,7 +933,10 @@ window.RWGuidedSession = (() => {
       }
       if (staged && pendingFeedbackWrites.get(key)===staged) pendingFeedbackWrites.delete(key);
       if (result.ok) {
-        if (key) setFeedbackDrafts.delete(key);
+        if (key) {
+          setFeedbackDrafts.delete(key);
+          setFeedbackDrafts.delete(setFeedbackDraftKey(target.exercise,set,true));
+        }
         if (staged) syncSetFeedbackDrafts();
         if (set) {
           if (prompted?.set === set) delete prompted.retryText;
@@ -2595,7 +2638,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:()=>setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:()=>setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

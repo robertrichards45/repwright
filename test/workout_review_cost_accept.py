@@ -6,6 +6,92 @@ from playwright.async_api import async_playwright, expect
 
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
+async def automatic_backlog_foreground_only(browser):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    await ctx.add_init_script("""window.backlogHidden=sessionStorage.getItem('fixtureHidden')==='1';
+      Object.defineProperty(document,'hidden',{get:()=>backlogHidden});
+      window.showBacklog=visible=>{backlogHidden=!visible;document.dispatchEvent(new Event('visibilitychange'));};""")
+    calls=[]; release=asyncio.Event(); health=asyncio.Event(); started=asyncio.Event(); unexpected=[]
+    async def route(r):
+        url=r.request.url
+        if not url.startswith(BASE+"/"): return await r.abort()
+        if url.endswith("/api/health"):
+            await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            health.set()
+            return
+        if url.endswith("/api/ai"):
+            body=r.request.post_data_json
+            assert body["task"]=="json"
+            calls.append(body["prompt"])
+            n=len(calls)
+            started.set()
+            if n==1: await release.wait()
+            return await r.fulfill(json={"json":{"summary":f"Local mock review {n}","highlights":[],"nextTime":[]}})
+        if r.request.method!="GET":
+            unexpected.append(url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#history")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+        const s=window.__rw.state.S;
+        Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',automaticWorkoutReviews:true});
+        await RWDB.put('kv','state',s);
+        for(let i=1;i<=5;i++){
+          const t=Date.now()-i*60000;
+          await RWDB.put('sessions','backlog-'+i,{id:'backlog-'+i,name:'Backlog fixture '+i,start:t,end:t+20000,
+            source:'repwright',volumeLb:80,setCount:1,prs:[],coachReview:{status:'pending',provider:'openai'},
+            exercises:[{uid:'e'+i,exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+              sets:[{id:'s'+i,t:'n',w:String(10+i),r:'8',u:'lb',done:true}]}]});
+        }
+        sessionStorage.setItem('fixtureHidden','1');
+    }""")
+    async def ready(n):
+        for _ in range(80):
+            found=await page.evaluate("async()=>(await RWDB.all('sessions')).filter(([,x])=>x.coachReview.status==='ready').length")
+            if found==n: return
+            if found>n: break
+            await asyncio.sleep(0.05)
+        assert found==n, f"expected {n} durable reviews, found {found}; observed {len(calls)} requests"
+    health.clear()
+    await page.reload()
+    await asyncio.wait_for(health.wait(),timeout=8)
+    await expect(page.get_by_text("Backlog fixture 1",exact=True)).to_be_visible()
+    await page.wait_for_timeout(350) # Observe whether hidden boot attempts any automatic POST.
+    assert not calls, f"hidden boot launched {len(calls)} automatic reviews"
+    await page.evaluate("()=>showBacklog(true)")
+    await asyncio.wait_for(started.wait(),timeout=8)
+    await page.evaluate("()=>{document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('online'));}")
+    # Another same-origin foreground tab must not start a different queued
+    # review while this tab holds the automatic drain.
+    other=await ctx.new_page()
+    other.on("pageerror",lambda e:errors.append(str(e)))
+    async with other.expect_response(lambda response:response.url.endswith("/api/health")) as peer_health:
+        await other.goto(BASE+"/#history")
+    assert (await peer_health.value).ok
+    await expect(other.get_by_text("Backlog fixture 1",exact=True)).to_be_visible()
+    assert await other.evaluate("()=>typeof navigator.locks?.request==='function'")
+    await other.wait_for_timeout(350)
+    assert len(calls)==1, f"automatic review overlap across events or tabs: {len(calls)}"
+    await other.close()
+
+    await page.evaluate("()=>showBacklog(false)")
+    release.set()
+    await ready(1)
+    await page.wait_for_timeout(200)
+    assert len(calls)==1, "hiding must not discard a dispatched result or launch another review"
+    await page.evaluate("()=>showBacklog(true)")
+    await ready(4)
+    await page.wait_for_timeout(250)
+    assert len(calls)==4, "one visibility trigger must cap additional automatic reviews at three"
+    await page.evaluate("()=>document.dispatchEvent(new Event('visibilitychange'))")
+    await ready(5)
+    assert len(calls)==len(set(calls))==5 and not unexpected and not errors,(calls,unexpected,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as pw:
         browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -232,6 +318,7 @@ async def main():
         assert "Saved day only fixture" not in await unordered.inner_text()
         check_private(await unordered.inner_text())
         await local_ctx.close()
+        await automatic_backlog_foreground_only(browser)
         await browser.close()
     print("PASS Chromium: manual-only review avoids duplicate tab requests; private feedback preserves one held automatic review, and local Coach reports only exact workout evidence.")
 

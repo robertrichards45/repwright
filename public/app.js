@@ -5069,6 +5069,13 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   } else if (type !== "effort" || !applyExerciseFeedback(updated,updatedSet,value,{...options, at:Date.now()})) {
     return {ok:false,reason:"invalid"};
   }
+  async function verifyReviewedFeedback(row){
+    if(options.verifyReviewedSet!==true)return true;
+    const saved=await RWDB.get("kv","active").catch(()=>null), savedExercise=saved?.exercises?.[index];
+    return type==="effort"&&!!set&&saved?.id===workout.id&&saved.start===workout.start&&
+      savedExercise?.uid===exercise.uid&&row?.id===set.id&&!!row.feedback&&
+      sameJson(savedExercise.sets?.[setIndex],row);
+  }
   guidedWrite = true;
   try {
     if (!await RWDB.compareAndPutActive(expected,draft)) {
@@ -5086,12 +5093,18 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
       const latestKey = guidedWorkoutKey(latest);
       latestSet.feedback = updatedSet.feedback;
       if (!await RWDB.compareAndPutActive(latestKey,latest)) return {ok:false,reason:"changed"};
+      if(options.verifyReviewedSet===true&&!await verifyReviewedFeedback(latestSet)){
+        queueOtherWindowRefresh();return {ok:false,reason:"unverified"};
+      }
       if (ACTIVE === workout) {
         activeSyncBase ??= expected;
         if (guidedWorkoutKey(workout) === expected) set.feedback = latestSet.feedback;
       }
       queueOtherWindowRefresh();
       return {ok:true};
+    }
+    if(options.verifyReviewedSet===true&&!await verifyReviewedFeedback(updatedSet)){
+      queueOtherWindowRefresh();return {ok:false,reason:"unverified"};
     }
     if(type==="effort"&&!set){
       const stored=await RWDB.get("kv","active").catch(()=>null);
@@ -5339,7 +5352,7 @@ async function saveHistoricalFeedback(session, exercise, set, input, options, ex
     if (!await RWDB.compareAndPutCardioSession(session.id,expected,updated)) return {ok:false,reason:"changed"};
     const index = SESS.indexOf(session);
     if (index >= 0 && JSON.stringify(session) === expected) SESS[index] = updated;
-    if (refreshReview) void reviewWorkout(updated,true,true);
+    if (refreshReview) resumeWorkoutReviews(updated,true);
     return {ok:true};
   } catch { return {ok:false,reason:"storage"}; }
 }
@@ -5369,9 +5382,8 @@ function feedbackEditor(session, exercise, set) {
     </form>`);
   const discard=dialog.querySelector("#discardSetFeedbackDraft");
   if(discard)discard.onclick=()=>{
-    if(set)guide.discardSetFeedback?.(exercise,set);
-    else if(!guide.discardExerciseFeedback?.(exercise))
-      return toast("That answer is saving or changed. Reopen Train to check it.");
+    const removed=set?guide.discardSetFeedback?.(exercise,set):guide.discardExerciseFeedback?.(exercise);
+    if(!removed)return toast("That answer is saving or changed. Reopen Train to check it.");
     closeSheet();
     toast("Unsaved answer discarded");
   };
@@ -5884,7 +5896,8 @@ async function performWorkoutReview(session, automatic, onRevised) {
   const view=()=>SESS.find(entry=>entry.id===session.id)||null;
   const matchesView=()=>signature(view())===expected;
   const initial=view();
-  if(!canReviewWorkout()||reviewsInFlight.has(session.id)||initial?.coachReview?.status==="ready"||!initial||!matchesView())return;
+  if(!canReviewWorkout()||(automatic&&!mayDispatchAutomaticWorkoutReview())||
+     reviewsInFlight.has(session.id)||initial?.coachReview?.status==="ready"||!initial||!matchesView())return;
   reviewsInFlight.add(session.id);
   refreshWorkoutReview(initial);
   let current=initial;
@@ -5898,10 +5911,14 @@ async function performWorkoutReview(session, automatic, onRevised) {
   }
   try {
     const stored = await RWDB.get("sessions",session.id);
-    if (signature(stored) !== expected) { reconcile(stored); return; }
+    if(signature(stored)!==expected||stored?.coachReview?.status==="ready"||
+       automatic&&(stored?.coachReview?.status!=="pending"||stored.coachReview.provider!==provider)){
+      reconcile(stored);return;
+    }
     const savedSettings=automatic?(await RWDB.get("kv","state"))?.settings:null;
     if (!matchesView() || !hasAiConsent(provider) || SERVER.provider !== provider ||
-      (automatic&&(!automaticWorkoutReviewsEnabled()||savedSettings?.automaticWorkoutReviews===false))) return;
+      (automatic&&(!mayDispatchAutomaticWorkoutReview()||savedSettings?.automaticWorkoutReviews===false||
+        !savedSettings?.aiConsent||savedSettings.aiConsentProvider!==provider))) return;
     let next;
     try {
       const {json} = await aiCall({task:"json", maxTokens:650,
@@ -5939,10 +5956,51 @@ async function performWorkoutReview(session, automatic, onRevised) {
     if(onRevised&&!removed&&signature(current)!==expected&&(pendingReview||manualCorrection))onRevised(current);
   }
 }
-function resumeWorkoutReviews() {
-  if (!automaticWorkoutReviewsEnabled()||!canReviewWorkout()) return;
-  for (const session of SESS) if (session.coachReview?.status === "pending" && session.coachReview.provider === SERVER.provider) void reviewWorkout(session,true,true);
+const AUTO_REVIEW_BATCH_MAX=3;
+const automaticReviewPriority=new Set();
+let automaticReviewDrain=false;
+function mayDispatchAutomaticWorkoutReview(){
+  return !document.hidden&&navigator.onLine!==false&&automaticWorkoutReviewsEnabled()&&canReviewWorkout()&&!SERVER.paused;
 }
+function resumeWorkoutReviews(preferred=null,priorityOnly=false,allowNetworkRetry=true){
+  if(preferred?.coachReview?.status==="pending"&&typeof preferred.id==="string")automaticReviewPriority.add(preferred.id);
+  if(automaticReviewDrain||!mayDispatchAutomaticWorkoutReview())return;
+  automaticReviewDrain=true;
+  let acquired=false;
+  const drain=async lock=>{
+    if(!lock||!mayDispatchAutomaticWorkoutReview())return;
+    acquired=true;
+    const provider=SERVER.provider;
+    const pending=row=>row?.coachReview?.status==="pending"&&row.coachReview.provider===provider;
+    const byId=new Map(SESS.filter(pending).map(row=>[row.id,row]));
+    for(const id of automaticReviewPriority)if(!byId.has(id))automaticReviewPriority.delete(id);
+    const backlog=priorityOnly?[]:[...byId.values()].filter(row=>allowNetworkRetry||!row.coachReview.retryOnline).map(row=>row.id);
+    const ids=[...new Set([...automaticReviewPriority,...backlog])].slice(0,AUTO_REVIEW_BATCH_MAX);
+    for(const id of ids){
+      if(!mayDispatchAutomaticWorkoutReview()||SERVER.provider!==provider)break;
+      const explicitlyQueued=automaticReviewPriority.delete(id);
+      const row=SESS.find(s=>s.id===id);
+      // The athlete's just-finished or deliberately edited log can follow
+      // one revised version. An ordinary reconnect backlog never repeats
+      // the same review in this pass.
+      if(pending(row))await reviewWorkout(row,explicitlyQueued,true);
+    }
+  };
+  void (async()=>{
+    try{
+      if(typeof navigator.locks?.request==="function")
+        await navigator.locks.request("beyondrep-auto-workout-review-drain",{ifAvailable:true,mode:"exclusive"},drain);
+      else await drain(true);
+    }catch{warnSave(new Error("Automatic Coach review lock unavailable."));}
+    finally{
+      automaticReviewDrain=false;
+      // Only explicitly queued finish/edit items can advance without another
+      // eligible connection or foreground event; never spin on old failures.
+      if(acquired&&automaticReviewPriority.size&&mayDispatchAutomaticWorkoutReview())resumeWorkoutReviews(null,true,allowNetworkRetry);
+    }
+  })();
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)resumeWorkoutReviews(null,false,false);});
 function recordedSet(exercise, set) {
   return set.done || (exercise.kind === "cardio" && !set.excludeFromWorkout &&
     (Number(set.min) > 0 || Number(set.hr) > 0 || parseFloat(set.dist) > 0));
@@ -6025,7 +6083,7 @@ async function finishWorkout(expected) {
     finally{planEditSaving=false;apply.disabled=false;}
   };
   render();
-  if (sess.coachReview?.status === "pending") void reviewWorkout(sess,true,true);
+  if (sess.coachReview?.status === "pending") resumeWorkoutReviews(sess,true);
   return true;
 }
 function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null} = {}, cb) {
@@ -9165,9 +9223,14 @@ function liveCoachFeedbackDraft(workout,words) {
     summary:`${exercise.name}, set ${setLabelSeq(exercise)[si]}: ${parsed.note}`,
     commit:async()=>{
       if(!valid())return {text:"The lifting set or review changed. No feedback was saved."};
-      const result=await saveGuidedPromptAnswer({type:"effort",workout,exercise,set,valid},parsed.note);
-      return result.ok?{text:`Feedback saved for ${exercise.name}, set ${setLabelSeq(exercise)[si]}.`,saved:true}:
-        {text:"The feedback couldn’t be saved. Check Train and try again."};
+      if(typeof guide.saveReviewedSetFeedback!=="function")
+        return {text:"This Coach panel needs to reload before saving. No feedback was saved; you can enter it on the set in Train."};
+      const target={type:"effort",workout,exercise,set,valid};
+      const result=await guide.saveReviewedSetFeedback(target,parsed.note);
+      if(result.ok)return {text:`Feedback saved for ${exercise.name}, set ${setLabelSeq(exercise)[si]}.`,saved:true};
+      return {text:result.draft?"This feedback isn’t saved yet. Close Coach and review the unsaved answer for this exact set in Train.":
+        result.reason==="changed"?"The lifting set or review changed. No feedback was saved.":
+        "The feedback couldn’t be saved. Check Train and try again."};
     }};
 }
 async function readLiveCoachSet(workout) {

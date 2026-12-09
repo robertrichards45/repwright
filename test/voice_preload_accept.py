@@ -71,12 +71,15 @@ async def main():
         await final_effort_never_generates_audio(browser,after_offline="nonfinal")
         await final_effort_never_generates_audio(browser,after_offline="final")
         await final_effort_never_generates_audio(browser,after_offline="switched")
+        await final_effort_never_generates_audio(browser,panel_handoff="online")
+        await final_effort_never_generates_audio(browser,panel_handoff="offline")
+        await final_effort_never_generates_audio(browser,panel_handoff="close-during-playback")
         await browser.close()
     print("PASS Chromium 390px: generic Coach prefetch uses cache-only requests; cold clips add no generation and warm cues replay locally")
 
-async def final_effort_never_generates_audio(browser,*,after_offline=None):
+async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_handoff=None):
     """A cache miss still offers exact written feedback without paid synthesis."""
-    for warmed in ((True,) if after_offline=="switched" else (True, False)):
+    for warmed in ((True,) if after_offline=="switched" or panel_handoff=="close-during-playback" else (True, False)):
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
         await ctx.add_init_script("""
           window.RW_NATIVE={guidedCoach:true};
@@ -87,7 +90,12 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None):
             cancel(){},speak(u){effortPhone.push(u.text);u.onend?.();}}});
           window.AudioContext=class{state='running';destination={};currentTime=0;
             resume(){return Promise.resolve();}
-            decodeAudioData(buf){const fixtureTag=new TextDecoder().decode(buf);effortAudio.push(fixtureTag);return Promise.resolve({duration:.01,fixtureTag});}
+            decodeAudioData(buf){
+              const fixtureTag=new TextDecoder().decode(buf), value={duration:.01,fixtureTag};
+              effortAudio.push(fixtureTag);
+              if(window.holdEffortDecode)return new Promise(resolve=>{window.releaseEffortDecode=()=>resolve(value)});
+              return Promise.resolve(value);
+            }
             createBufferSource(){return{connect(){},disconnect(){},stop(){},start(){if(this.buffer?.fixtureTag)effortPlayed.push(this.buffer.fixtureTag);queueMicrotask(()=>this.onended?.());}};}
           };
         """)
@@ -164,6 +172,45 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None):
                 await expect(page.locator("#netDot")).to_be_visible()
         await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
         status=page.locator("#guidedStatus")
+        if panel_handoff:
+            if warmed:
+                await expect(status).to_contain_text("Listening for your feedback")
+            else:
+                await expect(status).to_contain_text("Tap Type check-in to answer or skip this final set.")
+            if panel_handoff=="offline":
+                await ctx.set_offline(True)
+                await page.evaluate("()=>window.dispatchEvent(new Event('offline'))")
+                await page.wait_for_function("()=>navigator.onLine===false")
+            before=await page.evaluate("()=>[effortPlayed.length,effortBridge.filter(m=>m.type==='guidedListen').length]")
+            voice_count=len(voices)
+            if panel_handoff=="close-during-playback":
+                await page.evaluate("()=>{window.holdEffortDecode=true}")
+            await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+            panel=page.get_by_role("dialog")
+            await expect(panel.locator("#liveCoachFeedbackQuestion")).to_contain_text("How did that set feel?")
+            if panel_handoff=="close-during-playback":
+                await page.wait_for_function("()=>!!window.releaseEffortDecode")
+                await panel.get_by_role("button",name="Close",exact=True).click()
+                await expect(panel).to_have_count(0)
+                await page.evaluate("()=>window.releaseEffortDecode()")
+                await page.clock.run_for(200)
+                assert await page.evaluate("""()=>[effortPlayed.length,
+                  effortBridge.filter(m=>m.type==='guidedListen').length,effortPhone]""")==[*before,[]]
+                assert voices[voice_count:]==[] and not errors,voices
+                await ctx.close()
+                continue
+            await expect(panel.locator("#liveCoachStatus")).to_contain_text(
+                "Listening for your feedback" if warmed else "Tap to answer or type your feedback")
+            played,listens,phone=await page.evaluate("()=>[effortPlayed,effortBridge.filter(m=>m.type==='guidedListen'),effortPhone]")
+            assert played==["fixture-selected-coral"]*(before[0]+int(warmed))
+            assert len(listens)==before[1]+int(warmed) and not phone
+            assert voices[voice_count:]==[] and not errors,voices
+            await panel.get_by_role("button",name="Close",exact=True).click()
+            await expect(panel).to_have_count(0)
+            assert await page.evaluate("()=>effortBridge.filter(m=>m.type==='guidedListen').length")==len(listens)
+            assert not await page.evaluate("async()=>!!(await RWDB.get('kv','active')).exercises[0].sets[0].feedback")
+            await ctx.close()
+            continue
         if after_offline:
             if warmed and after_offline!="switched":
                 await expect(status).to_contain_text("Listening for your feedback")
