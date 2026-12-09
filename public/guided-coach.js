@@ -109,6 +109,26 @@
       return true;
     return /^what(?:'s| is) (?:the )?next (?:exercise|movement|cardio block) after this(?: one)?$/.test(text);
   }
+  // Exactly two read-only clauses; unsupported action near these two
+  // topics is an explicit local refusal rather than a general AI question.
+  function restFollowingRead(input){
+    if(typeof input!=="string")return null;
+    const text=input.normalize("NFKC").trim().replace(/[’‘]/g,"'")
+      .replace(/^(?:(?:hey |ok |okay )?coach[:,.:]? +)?(?:please +)?/i,"");
+    const clauses=text.split(/,? +and +|; */i);
+    if(clauses.length<2)return null;
+    const isRest=part=>parse(part).type==="get_rest_timer";
+    const isMove=part=>nextMovementQuestion(part);
+    if(clauses.length===2&&text.length<=240&&!/[\r\n]/.test(input)){
+      if(isRest(clauses[0])&&isMove(clauses[1]))return {movement:clauses[1]};
+      if(isMove(clauses[0])&&isRest(clauses[1]))return {movement:clauses[0]};
+    }
+    const restTopic=clauses.some(part=>isRest(part)||
+      /\b(?:rest timer|how much rest is left|(?:pause|resume|skip|cancel|stop|start|extend) (?:my |the )?(?:lifting )?rest)\b/i.test(part));
+    const movementTopic=clauses.some(part=>isMove(part)||
+      /\b(?:(?:what|which) (?:exercise|movement|cardio(?: block)?) (?:follows|comes after)|(?:skip|change|start) (?:the |my )?next (?:exercise|movement|cardio))\b/i.test(part));
+    return restTopic&&movementTopic?{}:null;
+  }
   function machineDistanceQuestion(input) {
     if(typeof input!=="string"||input.length>100||/[\r\n]/.test(input))return false;
     const q=input.trim().toLowerCase().replaceAll("’","'").replace(/ +/g," ")
@@ -786,7 +806,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, parseAssistedSetResult, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
