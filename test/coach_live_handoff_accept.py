@@ -227,6 +227,12 @@ async def main():
         assert "doesn’t show the order" in (await readback("latest-unknown-order"))["say"]
         await page.evaluate("""async()=>{
           const entry=await RWDB.get('kv','active');
+          entry.exercises[0].sets[1].at=entry.exercises[0].sets[0].at;
+          await RWDB.put('kv','active',entry);
+        }""")
+        assert "doesn’t show the order" in (await readback("latest-tied-order"))["say"]
+        await page.evaluate("""async()=>{
+          const entry=await RWDB.get('kv','active');
           await RWDB.put('kv','active',{...entry,id:'replacement-workout'});
         }""")
         assert "active workout changed" in (await readback("latest-replacement"))["say"]

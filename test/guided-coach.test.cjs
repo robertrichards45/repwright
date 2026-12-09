@@ -158,6 +158,35 @@ test("heart-rate dictation accepts common number formats and ignores unrelated s
   }
 });
 
+test("cardio heart rate accepts a complete answer without salvaging ambiguous number words", () => {
+  for (const phrase of ["It was 148 bpm", "That was one forty-eight", "My pulse was a hundred and forty-eight beats per minute"]) {
+    assert.equal(RWGuided.parseHeartRate(phrase), 148, phrase);
+  }
+  assert.deepEqual(RWGuided.parse("Record my heart rate as a hundred and forty-eight BPM"),
+    {type:"record_heart_rate",value:"148"});
+  for (const phrase of ["one hundred one four eight", "two hundred and one four eight",
+      "one forty zero", "one hundred and zero", "it was 148 then 155", "my pulse was -148",
+      "is my pulse 148", "it was about 148"]) {
+    assert.equal(RWGuided.parseHeartRate(phrase), null, phrase);
+  }
+  assert.deepEqual(RWGuided.parse("Start rest for forty-five seconds"),{type:"start_rest_timer",seconds:45});
+  assert.deepEqual(RWGuided.parse("Start rest for it was forty-five seconds"),{type:"invalid_rest"});
+});
+
+test("cardio distance dictation preserves explicit machine-total and per-round intent", () => {
+  for (const phrase of ["Record total distance as 1.2 miles", "Log cumulative distance as 1.2 miles", "Record running total distance as 1.2 miles"]) {
+    assert.deepEqual(RWGuided.parse(phrase),{type:"record_distance",value:"1.2",unit:"mi",mode:"cumulative"},phrase);
+  }
+  for (const phrase of ["Log round distance .3 km", "Log per-round distance .3 km", "Log per round distance .3 km"]) {
+    assert.deepEqual(RWGuided.parse(phrase),{type:"record_distance",value:"0.3",unit:"km",mode:"round"},phrase);
+  }
+  assert.deepEqual(RWGuided.parse("Log distance .3 km"),{type:"record_distance",value:"0.3",unit:"km",mode:""});
+  for (const phrase of ["Log cumulative distance as 1.2", "Log cumulative round distance as 1.2 miles",
+    "Log per-round distance between 0.3 and 0.5 km"]) {
+    assert.equal(RWGuided.parse(phrase).type,"question",phrase);
+  }
+});
+
 test("cardio prompts play before dictation and a reading only updates the prompted set", async () => {
   const listeners = new Map(), controls = new Map(), messages = [], played = [];
   const input = {value:""};
@@ -192,7 +221,7 @@ test("cardio prompts play before dictation and a reading only updates the prompt
   await guide.askHeartRate(exercise, first, () => true);
   assert.match(played[0], /average heart rate/);
   const receive = listeners.get("rw-guided-result");
-  receive({detail:{id:messages.at(-1).id, text:"148 beats per minute"}});
+  receive({detail:{id:messages.at(-1).id, text:"It was 148 beats per minute"}});
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(first.hr, "148");
   assert.equal(second.hr, undefined);
@@ -217,7 +246,9 @@ test("cardio prompts play before dictation and a reading only updates the prompt
   const signal = new AbortController().signal;
   assert.match((await panel.answerFeedback(expiredFeedback.key,"165",signal)).text,/expired/);
   assert.equal(second.hr,undefined);
-  assert.match((await panel.answerFeedback(activeFeedback.key,"a guess",signal)).text,/heart rate as a number/);
+  assert.match((await panel.answerFeedback(activeFeedback.key,"one hundred one four eight",signal)).text,/heart rate as a number/);
+  assert.equal(second.hr,undefined);
+  assert.equal(writes,1);
   assert.equal(panel.feedback().key,activeFeedback.key);
   assert.match((await panel.answerFeedback(activeFeedback.key,"151 bpm",signal)).text,/Saved 151 bpm/);
   assert.equal(second.hr,"151");

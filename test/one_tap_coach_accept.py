@@ -102,11 +102,20 @@ async def main():
         await caller.evaluate("""async()=>{const s=window.__rw.state.S;
           Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:true});
           await RWDB.put('kv','state',s);
+          await RWDB.put('kv','active',{id:'privacy-active',name:'Training now',start:Date.now()-20000,swaps:[],
+            workoutNote:'PRIVATE_ACTIVE_WORKOUT_NOTE',exercises:[{uid:'current-e',exId:'barbell-bench-press',
+              name:'Barbell bench press',kind:'strength',target:{sets:2,reps:'8',note:'PRIVATE_ACTIVE_TARGET_NOTE'},
+              feedback:{effort:'right',note:'PRIVATE_ACTIVE_EXERCISE_NOTE'},sets:[
+                {id:'done',t:'n',done:true,at:Date.now()-15000,w:'45',r:'8',u:'lb',feedback:{effort:'hard',note:'PRIVATE_ACTIVE_SET_NOTE'}},
+                {id:'open',t:'n',done:false}]}]});
           for(let i=1;i<=8;i++){
             const id='context-fixture-'+i,t=Date.now()-(i+2)*86400000;
             await RWDB.put('sessions',id,{id,name:'Synthetic context workout '+i,start:t,end:t+60000,
-              source:'repwright',volumeLb:45,setCount:1,prs:[],exercises:[{uid:'e',exId:'barbell-bench-press',
-                name:'Barbell bench press',kind:'strength', sets:[{id:'s',t:'n',w:'45',r:'1',u:'lb',done:true}]}]});
+              source:'repwright',volumeLb:45,setCount:1,prs:[],workoutNote:'PRIVATE_PRIOR_WORKOUT_NOTE',
+              exercises:[{uid:'e',exId:'barbell-bench-press',
+                name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'1',note:'PRIVATE_PRIOR_TARGET_NOTE'},
+                feedback:{effort:'easy',note:'PRIVATE_PRIOR_EXERCISE_NOTE'},
+                sets:[{id:'s',t:'n',w:'45',r:'1',u:'lb',done:true,feedback:{note:'PRIVATE_PRIOR_SET_NOTE reported swelling'}}]}]});
           }
         }""")
         await caller.reload()
@@ -122,6 +131,9 @@ async def main():
         await expect(caller.locator("#liveCoachStatus")).to_have_text("Connected. Ask your coach a question.")
         assert len(handshake)==1
         for payload in [typed_context[0],handshake[0]]:
+            assert "PRIVATE_ACTIVE_" not in payload and "PRIVATE_PRIOR_" not in payload and "reported swelling" not in payload
+            assert '"effort":"right"' in payload and '"effort":"hard"' in payload and '"effort":"easy"' in payload
+            assert '"reportedWarning":true' in payload and '"name":"Training now"' in payload
             for i in range(1,9):
                 assert (f'"name":"Synthetic context workout {i}"' in payload)==(i<=5), (i,payload[-2800:])
         assert await caller.evaluate("async()=> (await RWDB.all('sessions')).length")==8

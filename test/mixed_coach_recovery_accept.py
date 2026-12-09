@@ -179,8 +179,23 @@ async def scenario(pw,width):
             await page.get_by_role("button",name="Heart rate",exact=True).click()
             heart=page.get_by_role("dialog",name="Log heart rate")
             await expect(heart).to_contain_text(f"Round {round_no}")
-            await heart.get_by_label("Average heart rate (bpm)",exact=True).fill(bpm)
-            await heart.get_by_role("button",name="Save heart rate",exact=True).click()
+            if round_no==1:
+                async def heart_words(words):
+                    await heart.get_by_role("button",name="Answer by voice",exact=True).click()
+                    await page.evaluate("""text=>{
+                      const op=bridge.findLast(x=>x.type==='guidedListen');
+                      if(!op)throw Error('No interval check-in dictation');
+                      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:op.id,text}}));
+                    }""",words)
+                await heart_words("one hundred one four eight")
+                await expect(status).to_contain_text("Say your heart rate as a number")
+                assert not await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[1].sets[0].hr")
+                await page.get_by_role("button",name="Heart rate",exact=True).click()
+                await heart_words(f"It was {bpm} bpm")
+                await expect(status).to_contain_text(f"Saved {bpm} bpm")
+            else:
+                await heart.get_by_label("Average heart rate (bpm)",exact=True).fill(bpm)
+                await heart.get_by_role("button",name="Save heart rate",exact=True).click()
             await expect(heart).to_have_count(0)
             await page.clock.fast_forward(60500)
             await expect(page.get_by_text(f"Go hard · Round {round_no+1} of 3",exact=True)).to_be_visible()

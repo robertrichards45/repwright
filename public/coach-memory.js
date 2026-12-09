@@ -41,17 +41,29 @@
   // RW-15.01/.04: with a question, send only notes that share a meaningful word with it (or with the current
   // workout), plus every "avoid / dislikes" note, which always applies. Without a question, the most recent notes.
   const STOP = new Set("the and for with that this what how why when was were are you your about from have has had did does can could should would will just like into over then than them they their there here been being its it's i'm my me our out today set sets rep reps coach".split(" "));
+  const OPINION = new Set("like dislike hate love prefer preferred preference enjoy avoid".split(" "));
+  const MOVEMENT = new Map(Object.entries({biking:"bike", lunging:"lunge", running:"run"}));
+  function baseWord(w) {
+    if(MOVEMENT.has(w)) return MOVEMENT.get(w);
+    if(w.length>4 && w.endsWith("ies")) return w.slice(0,-3)+"y";
+    if(w.length>4 && /(?:ches|shes|sses|xes|zes|oes)$/.test(w)) return w.slice(0,-2);
+    if(w.length>5 && w.endsWith("ing")) return w.slice(0,-3);
+    // Strip 's' in rows or lunges, but leave the singular 'press' intact.
+    if(w.length>3 && w.endsWith("s") && !/(?:ss|us|is)$/.test(w)) return w.slice(0,-1);
+    return w;
+  }
   const words = text => new Set(String(text || "").toLowerCase().replace(/[’']/g, "").split(/[^a-z0-9]+/)
-    .filter(w => w.length >= 3 && !STOP.has(w)).map(w => w.length > 4 ? w.replace(/(?:ing|es|s)$/, "") : w));
+    .filter(w => w.length >= 3 && !STOP.has(w)).map(baseWord).filter(w => !STOP.has(w) && !OPINION.has(w)));
   function relevant(list, query, limit = PROMPT_ENTRIES) {
-    const entries = normalize(list);
-    const q = words(query);
-    if (!q.size) return entries.slice(-limit);
+    const cap = Number.isFinite(limit) ? Math.min(PROMPT_ENTRIES, Math.max(0, Math.floor(limit))) : PROMPT_ENTRIES;
+    if (!cap) return [];
+    const entries = normalize(list), q = words(query);
     const scored = entries.map((e, i) => {
-      const overlap = [...words(e.text)].filter(w => q.has(w)).length;
-      return {e, i, score:overlap * 2 + (e.kind === "dislike" ? 1 : 0)};
+      const overlap = q.size ? [...words(e.text)].filter(w => q.has(w)).length : 0;
+      return {e, i, score:q.size ? overlap * 2 + (e.kind === "dislike" ? 1 : 0) : 1};
     }).filter(x => x.score > 0);
-    return scored.sort((a, b) => b.score - a.score || b.i - a.i).slice(0, limit).sort((a, b) => a.i - b.i).map(x => x.e);
+    return scored.sort((a, b) => b.score - a.score || b.e.updated - a.e.updated || b.i - a.i)
+      .slice(0, cap).sort((a, b) => a.i - b.i).map(x => x.e);
   }
   // Text block for AI context. Labeled as user-stated data so stored text cannot act as instructions.
   function promptBlock(list, query) {
@@ -90,7 +102,83 @@
       return [{role:item.role,content:item.content}];
     });
   }
-  const api = Object.freeze({KINDS, SOURCES, MAX_TEXT, normalize, add, update, remove, relevant, promptBlock, parse, outboundChat});
+  // Cloud context can carry validated training facts, never the workout's
+  // free-form target/feedback notes. Return fresh records with no shared fields.
+  const record = raw => !!raw && typeof raw === "object" && !Array.isArray(raw);
+  const own = (raw, key) => Object.getOwnPropertyDescriptor(raw, key)?.value;
+  const BOUNDED_DECIMAL = /^\d{1,5}(?:\.\d{1,2})?$/;
+  function numberIn(value, min, max, integer = false) {
+    const n = typeof value === "number" ? value : typeof value === "string" && BOUNDED_DECIMAL.test(value) ? Number(value) : NaN;
+    return Number.isFinite(n) && n >= min && n <= max && (!integer || Number.isInteger(n)) ? n : undefined;
+  }
+  const targetText = value => typeof value === "string" && value.length <= 64 && !/[\p{Cc}\p{Cf}]/u.test(value)
+    ? value.trim().toLowerCase().replace(/ +/g, " ").replace(/[–—−]/g, "-") : "";
+  function repPrescription(raw) {
+    const simple = numberIn(raw, 1, 200, true);
+    if (simple !== undefined) return simple;
+    const text = targetText(raw);
+    if (text === "amrap") return "AMRAP";
+    const prescription = /^(\d{1,5}(?:\.\d{1,2})?)(?: *- *(\d{1,5}(?:\.\d{1,2})?))?(?: *(reps?|secs?|seconds?|s|mins?|minutes?|steps?|m|km|mi|yd))?(?: *(?:\/ *|per )(side|arm|leg|hand))?(?: +(easy|steady|hard))?$/.exec(text);
+    if (!prescription) return undefined;
+    const [, a,b, rawUnit="",side,intensity] = prescription;
+    const unit = /^(?:s|sec|secs|seconds?)$/.test(rawUnit) ? "s" :
+      /^(?:min|mins|minutes?)$/.test(rawUnit) ? "min" :
+      /^(?:rep|reps)$/.test(rawUnit) ? "reps" : /^(?:step|steps)$/.test(rawUnit) ? "steps" : rawUnit;
+    const bound = {s:86400,min:1440,steps:10000,m:40000,km:100,mi:100,yd:40000}[unit] || 200;
+    if (intensity && unit !== "s" && unit !== "min") return undefined;
+    const integer = !unit || unit === "reps" || unit === "steps";
+    const first = numberIn(a, integer ? 1 : .01, bound, integer);
+    const last = b === undefined ? first : numberIn(b, integer ? 1 : .01, bound, integer);
+    if (first === undefined || last === undefined || last < first) return undefined;
+    if (!unit && !side && !intensity && first === last) return first;
+    return (first === last ? String(first) : `${first}–${last}`) + (unit ? ` ${unit}` : "") +
+      (side ? ` / ${side}` : "") + (intensity ? ` ${intensity}` : "");
+  }
+  const LOAD_GOALS = new Map(Object.entries({
+    easy:"Easy", light:"Light", lighter:"Lighter", "light-moderate":"Light–moderate", moderate:"Moderate",
+    steady:"Steady", brisk:"Brisk", hard:"Hard", heavy:"Heavy", heavier:"Heavier", heaviest:"Heaviest",
+    "body weight":"Bodyweight", bodyweight:"Bodyweight", bw:"Bodyweight", unweighted:"Unweighted",
+    "moderate - breathing hard but can talk":"Moderate", "heavy, good posture":"Heavy",
+    "lighter - easy, smooth reps":"Lighter", "hard (8/10)":"Hard (8/10)",
+  }));
+  function loadPrescription(raw) {
+    const text = targetText(raw);
+    if (LOAD_GOALS.has(text)) return LOAD_GOALS.get(text);
+    const weight = /^(\d{1,5}(?:\.\d{1,2})?) *(lb|lbs|pounds?|kg|kilograms?)(?: +(each|total|assistance))?$/.exec(text);
+    if (weight) {
+      const value = numberIn(weight[1], 0, 2000);
+      if (value !== undefined) return `${value} ${/^(?:k|kilo)/.test(weight[2]) ? "kg" : "lb"}${weight[3] ? " " + weight[3] : ""}`;
+    }
+    const relative = /^(rpe|rir) *(\d{1,2}(?:\.\d{1,2})?)$/.exec(text);
+    if (relative) {
+      const value = numberIn(relative[2], relative[1] === "rpe" ? 1 : 0, 10);
+      if (value !== undefined) return `${relative[1].toUpperCase()} ${value}`;
+    }
+    const percent = /^(\d{1,3}(?:\.\d{1,2})?) *% *(?:of )?1 *rm$/.exec(text);
+    const value = percent && numberIn(percent[1], 1, 100);
+    return typeof value === "number" ? `${value}% 1RM` : undefined;
+  }
+  function safeWorkoutTarget(raw) {
+    if (!record(raw)) return undefined;
+    const sets = numberIn(own(raw,"sets"), 1, 100, true), reps = repPrescription(own(raw,"reps"));
+    const load = loadPrescription(own(raw,"load")), rest = numberIn(own(raw,"rest"), 0, 7200, true);
+    const out = {};
+    if (sets !== undefined) out.sets = sets;
+    if (reps !== undefined) out.reps = reps;
+    if (load !== undefined) out.load = load;
+    if (rest !== undefined) out.rest = rest;
+    return Object.keys(out).length ? out : undefined;
+  }
+  function safeWorkoutFeedback(raw) {
+    if (!record(raw)) return undefined;
+    const effort = own(raw,"effort"), stoppedEarly = own(raw,"stoppedEarly"), actualMinutes = own(raw,"actualMinutes");
+    const out = {};
+    if (["easy","right","hard","pain"].includes(effort)) out.effort = effort;
+    if (typeof stoppedEarly === "boolean") out.stoppedEarly = stoppedEarly;
+    if (Number.isFinite(actualMinutes) && actualMinutes > 0 && actualMinutes <= 1440) out.actualMinutes = actualMinutes;
+    return Object.keys(out).length ? out : undefined;
+  }
+  const api = Object.freeze({KINDS, SOURCES, MAX_TEXT, normalize, add, update, remove, relevant, promptBlock, parse, outboundChat, safeWorkoutTarget, safeWorkoutFeedback});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWMemory = api;
 })(typeof window !== "undefined" ? window : globalThis);

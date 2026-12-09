@@ -3294,6 +3294,12 @@ function lastLoggedSet(workout) {
     exercise.sets.flatMap((set, si) => set.done && Number.isFinite(set.at) ? [{exercise,set,ei,si}] : []))
     .sort((a,b) => b.set.at - a.set.at || b.ei - a.ei || b.si - a.si)[0];
 }
+function newestUnambiguousCoachSet(workout,rows){
+  if(rows.length===1)return rows[0];
+  if(!rows.length||rows.some(({set})=>!Number.isFinite(set.at)))return null;
+  const latest=lastLoggedSet(workout);
+  return latest&&rows.filter(({set})=>set.at===latest.set.at).length===1?latest:null;
+}
 function exerciseReportedPain(exercise) {
   return exercise.feedback?.effort === "pain" || exercise.sets.some(z => z.feedback?.effort === "pain");
 }
@@ -5678,7 +5684,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </div>
   <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   <label class="switch"><input type="checkbox" id="automaticWorkoutReviews" ${automaticWorkoutReviewsEnabled()?"checked":""}> Automatically request AI workout reviews</label>
-  <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI review sends logged sets, including recorded cardio metrics, past sets, exercise feedback, goals, and limitations when AI access is available.</p>
+  <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI workout review can send logged sets, recorded cardio metrics, comparable past sets, written workout feedback, goals, and limitations when AI access is available. This is separate from Coach chat and Live voice.</p>
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
@@ -7046,12 +7052,26 @@ async function saveFoodDraft(){
 
 /* ---- Coach (beta) ---- */
 let coachBusy = false;
+const coachProjectedTarget=target=>window.RWMemory?.safeWorkoutTarget(target);
+const coachReportedWarning=feedback=>window.RWCoachActions?.hasWorkoutFeedbackWarning(feedback)===true;
+function coachProjectedFeedback(feedback){
+  const safe=window.RWMemory?.safeWorkoutFeedback(feedback);
+  return coachReportedWarning(feedback)?{...safe,reportedWarning:true}:safe;
+}
+function coachProjectedExercise(item){
+  const target=coachProjectedTarget(item);
+  return item.ex+(target?.sets!=null&&target?.reps!=null?` ${target.sets} × ${target.reps}`:
+    target?.reps!=null?` ${target.reps}`:"");
+}
 function coachWorkoutContext(p) {
   const workout = ACTIVE && {
     name:ACTIVE.name, units:S.settings.units,
+    reportedWarning:coachReportedWarning({note:ACTIVE.workoutNote})||ACTIVE.exercises.some(e=>e.skipped==="pain")||undefined,
     exercises:ACTIVE.exercises.filter(e => !e.skipped).map(e => ({
-      name:e.name, target:e.target, equipmentMaximumToday:RWGuided.equipmentLoadLimit(e)||undefined,
-      completed:e.sets.filter(z => z.done).map(z => ({reps:z.r, load:z.w, unit:z.u, effort:z.rpe, minutes:z.min, averageBpm:z.hr, distance:e.kind === "cardio" ? cardioDistance(e,z) : undefined})),
+      name:e.name, target:coachProjectedTarget(e.target), equipmentMaximumToday:RWGuided.equipmentLoadLimit(e)||undefined,
+      feedback:coachProjectedFeedback(e.feedback),
+      completed:e.sets.filter(z => z.done).map(z => ({reps:z.r, load:z.w, unit:z.u, effort:z.rpe, minutes:z.min, averageBpm:z.hr,
+        distance:e.kind === "cardio" ? cardioDistance(e,z) : undefined, feedback:coachProjectedFeedback(z.feedback)})),
       remaining:e.sets.filter(z => !z.done).length,
     })),
   };
@@ -7064,7 +7084,7 @@ function coachWorkoutContext(p) {
   const upcoming = nextPlanned(p);
   if (!upcoming) return "No workout scheduled today.";
   const {day, date, inDays} = upcoming;
-  const exercises = day.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets} × ${i.reps}`).join(", ");
+  const exercises = day.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ");
   return `${inDays === 0 ? "Scheduled for today" : "No workout scheduled today. Next session is " + ymd(date)}: ${day.name}. ${exercises}`;
 }
 const COACH_RECENT_SESSION_LIMIT = 5;
@@ -7082,10 +7102,10 @@ function coachSystem(question = "") {
   const recent = SESS.slice(0, COACH_RECENT_SESSION_LIMIT).map(s => ({
     date:ymd(new Date(s.start)), name:s.name, plannedDay:s.programId && s.dow != null ? DOWL[s.dow] : undefined,
     minutes:s.end > s.start ? (s.end - s.start) / 60000 : undefined, completionOnly:s.completionOnly,
-    note:s.workoutNote?.slice(0,300),
-    exercises:s.exercises.slice(0,14).map(e => ({name:e.name, kind:e.kind, target:e.target,
-      skipped:e.skipped, feedback:e.feedback, machineDistance:e.kind === "cardio" ? machineDistanceFacts(e) : undefined, sets:e.sets.filter(z=>z.t !== "w").slice(0,16).map(z =>
-        [z.w,z.u,z.r,z.rpe,z.min,z.hr,z.interval ? [z.interval.work,z.interval.recovery] : null,e.kind === "cardio" ? cardioDistance(e,z) : null])})),
+    reportedWarning:coachReportedWarning({note:s.workoutNote})||undefined,
+    exercises:s.exercises.slice(0,14).map(e => ({name:e.name, kind:e.kind, target:coachProjectedTarget(e.target),
+      skipped:e.skipped, feedback:coachProjectedFeedback(e.feedback), machineDistance:e.kind === "cardio" ? machineDistanceFacts(e) : undefined, sets:e.sets.filter(z=>z.t !== "w").slice(0,16).map(z =>
+        [z.w,z.u,z.r,z.rpe,z.min,z.hr,z.interval ? [z.interval.work,z.interval.recovery] : null,e.kind === "cardio" ? cardioDistance(e,z) : null,coachProjectedFeedback(z.feedback)??null])})),
   }));
   const week = weekData(0);
   const weekly = {logged:week.done.length, plan:week.rows.map(({d,s}) => [DOWL[d.dow],d.name,s ? ymd(new Date(s.start)) : null])};
@@ -7101,9 +7121,9 @@ Today (${DOWL[new Date().getDay()]}, ${ymd()}, local time in ${Intl.DateTimeForm
 Use today's workout context as the source of truth. If a movement has equipmentMaximumToday, do not recommend a load beyond it today; it is not a training target. Refer to the known session by name when relevant. Ask about the user's workout only if there is no active, scheduled, or logged session and their request needs that detail.
 Activity preferences: ${(p?.preferences?.activities || P.activities || []).map(key => RW.ACTIVITY_TYPES?.[key] || key).join(", ") || "none entered"}. ${(p?.preferences?.noWeights || P.noWeights) ? "Respect the athlete’s choice to leave out weights and strength machines." : ""} User’s activity notes (context only): ${JSON.stringify(p?.preferences?.activityNotes || P.activityNotes || "")}.
 Goals: ${(P.goals || []).map(goal => RW.FITNESS_GOALS?.[goal] || goal).join(", ")}. Specific goal: ${P.outcome || "none"}. Experience: ${P.experience || "not entered"}. Equipment: ${(P.equipment || []).map(k => RW.EQUIP[k]).join(", ")}.
-Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(i => `${i.ex} ${i.sets}x${i.reps}`).join(", ")).join(" | ") : ""}
+Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.map(d => DOW[d.dow] + " " + d.name + ": " + d.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ")).join(" | ") : ""}
 This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
-Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance]. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
+Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${RWMemory.promptBlock(S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
 ${coachChangeProtocol(question)}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
@@ -7232,9 +7252,8 @@ async function readLiveCoachSet(workout) {
     return {text:"The active workout changed. Reopen Live Coach to check the new workout."};
   const completed=latest.exercises.flatMap(exercise=>exercise.sets.flatMap((set,si)=>set.done?[{exercise,set,si}]:[]));
   if(!completed.length)return {text:"No set is saved in the active workout yet. A set preview is not a saved set."};
-  if(completed.length>1&&completed.some(({set})=>!Number.isFinite(set.at)))
-    return {text:"The saved log doesn’t show the order of those sets. Check the entries in Train."};
-  const logged=completed.length===1?completed[0]:lastLoggedSet(latest);
+  const logged=newestUnambiguousCoachSet(latest,completed);
+  if(!logged)return {text:"The saved log doesn’t show the order of those sets reliably. Check the entries in Train."};
   const {exercise,set,si}=logged;
   const entry=EXI.get(exercise.exId);
   const known=entry&&!entry.custom&&!String(exercise.exId).startsWith("c-");
@@ -7300,6 +7319,7 @@ function liveCoach(previewOnly = false) {
       if(signal.aborted)return null;
       const music=coachMusicTurn(words,signal);
       if(music)return music;
+      if(coachSetNoteRequested(words))return {text:"Type that request in Coach chat to open the private note on screen.",quiet:true};
       if(coachWorkoutBriefRequested(words)||coachWorkoutRemainingRequested(words)){
         const text=await coachLocalSchedule(words);
         return signal.aborted?null:{text,quiet:true};
@@ -7317,6 +7337,7 @@ function liveCoach(previewOnly = false) {
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
       // A generative provider cannot stage or confirm a correction of actual
       // workout data. Typed/on-device controls go through commandTurn instead.
+      if(coachSetNoteRequested(words))return {text:"Open Coach chat to see the private note on screen.",saved:false};
       if(coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
         return {text:"Open the written review in BeyondRep to correct that saved set. Nothing was changed here.",saved:false};
       return coachVoiceChange(words,options);
@@ -7365,7 +7386,7 @@ VIEWS.coach = () => {
   <div class="fp-section-hd"><h3>Plan with ${cname}</h3></div>
   <div class="fp-chips"><a href="#build">Build a program with Coach</a><a href="#build/manual">Build my own</a><a href="#review">Weekly review</a></div>
   <div class="chatlog" id="chat">${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
-  <p class="fp-foot">${cname} is an AI trainer (opt-in). AI replies use your messages, plan, avoidance rules, relevant saved Coach notes and up to ${COACH_RECENT_SESSION_LIMIT} recent workouts. They don’t attach separate food or body-measurement logs or photos. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
+  <p class="fp-foot">${cname} is an AI trainer (opt-in). AI replies use your messages, plan, avoidance rules, relevant saved Coach notes and up to ${COACH_RECENT_SESSION_LIMIT} recent workouts. Chat and Live voice use structured workout results, not the written notes in your workout log. Separate AI workout reviews can use written feedback. Chat doesn’t attach separate food logs, body measurements or photos. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form></div>`;
 };
 VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => {
@@ -7709,6 +7730,28 @@ function coachLocalReference(question) {
   }
   return null;
 }
+function coachSetNoteRequested(question){
+  if(typeof question!=="string"||question.length>135)return false;
+  const q=RWCoachActions.normalize(question).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"");
+  return /^(?:(?:show|display|open) (?:me )?(?:the |my )?(?:saved )?note (?:i saved )?(?:on|for|about|from) (?:my |the )?last (?:logged )?set|what did i (?:say|write|note) about (?:my |the )?last (?:logged )?set)(?: (?:in|from) (?:my |the )?last workout)?$/.test(q);
+}
+async function showCoachSavedSetNote(question){
+  const requestedHistory=/last workout[.!?]*$/i.test(String(question).trim());
+  const dialog=sheet('<h3>Saved set note</h3><p id="coachSetNoteBody" role="status">Checking the workout saved on this device…</p><p class="small mute">Only shown here. Not copied into Coach chat or sent to AI.</p><button class="btn pri" id="coachSetNoteClose">Done</button>');
+  $("#coachSetNoteClose",dialog).onclick=()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();};
+  const write=text=>{if(dialog.isConnected&&route()==="coach")$("#coachSetNoteBody",dialog).textContent=text;};
+  try {
+    const {workout}=await RWDB.readWorkoutForCoach(requestedHistory,Date.now());
+    if(!workout)return write("I couldn’t find a saved workout on this device.");
+    const rows=workout.exercises.flatMap(exercise=>exercise.sets.flatMap((set,si)=>set.done?[{exercise,set,si}]:[]));
+    if(!rows.length)return write("There isn’t a completed set in that workout yet.");
+    const newest=newestUnambiguousCoachSet(workout,rows);
+    if(!newest)return write("The log doesn’t reliably show which set was last. Open Train or History and select the set you mean.");
+    const {exercise,set,si}=newest, label=`${exercise.name}, set ${setLabelSeq(exercise)[si]}`;
+    const note=typeof set.feedback?.note==="string"?set.feedback.note.trim():"";
+    return write(note?`${label}: “${note.length>400?note.slice(0,400)+"…":note}”`:`There is no written note saved for ${label}.`);
+  }catch{return write("I couldn’t check the saved workout. Open Train or History to see the note.");}
+}
 function coachLocalSetFeedbackStatus(question) {
   if (question.length > 120) return null;
   const q = question.trim().toLowerCase().replace(/\s+/g," ").replace(/[?!.]$/,"");
@@ -7728,7 +7771,7 @@ async function readCommittedSetStatus(record, requestedHistory) {
   if (!workout) return "I couldn’t find a completed workout on this device.";
   const rows = workout.exercises.flatMap(exercise => exercise.sets.flatMap((set,si) => set.done ? [{exercise,set,si}] : []));
   if (!rows.length) return previous ? "No completed sets were recorded in the last workout." : "No sets have been completed in the active workout yet.";
-  const latest = rows.length === 1 ? rows[0] : rows.every(row => Number.isFinite(row.set.at)) ? lastLoggedSet(workout) : null;
+  const latest = newestUnambiguousCoachSet(workout,rows);
   if (!latest) return `The log doesn’t show the order those sets were completed. Open ${where} to check a specific set.`;
   const {exercise,set,si} = latest, label = setLabelSeq(exercise)[si];
   const location = `${exercise.name}, set ${label}${previous ? ` (${fmtDate(workout.start)})` : ""}`;
@@ -9118,6 +9161,7 @@ async function ask(q) {
     if(phaseGuide){await coachPost(q,phaseGuide);return;}
     const music=coachMusicTurn(q);
     if(music){const result=await music;if(result?.text)await coachPost(q,result.text);return;}
+    if(coachSetNoteRequested(q)){await showCoachSavedSetNote(q);return;}
     if(await coachChangeTurn(q,"answers"))return;
     if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseFuturePhaseActivity(q)||RWCoachActions.parseFuturePhaseRoutine(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
@@ -10721,7 +10765,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text):null,phaseGuideTurn:coachPhaseGuideTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text):null),phaseGuideTurn:coachPhaseGuideTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

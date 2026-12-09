@@ -600,6 +600,8 @@
   const REVIEW_DAY = 864e5;
   const workSetForReview = z => z && (z.t === "n" || z.t === "a");
   const concernNote = text => CONCERN.test(text.replace(/\b(?:no|without) (?:pain|dizziness|numbness|swelling|injury)\b/g, ""));
+  const hasWorkoutFeedbackWarning = feedback => feedback?.effort === "pain" ||
+    [feedback?.note,feedback?.text].some(value=>typeof value==="string"&&concernNote(normalize(value.slice(0,400))));
   const positiveNote = text => EASY.test(text) &&
     !/\b(?:not|wasn't|weren't) (?:(?:very|really|that|particularly) )?(?:easy|too light)\b/.test(text);
   const equipmentKey = s => Array.isArray(s.equipmentToday?.available)
@@ -619,8 +621,7 @@
     // if it occurred during warm-up or in another program. It isn't work evidence.
     out.concern = recent.some(({matches}) => matches.some(e => {
       const sets = Array.isArray(e.sets) ? e.sets.filter(Boolean) : [];
-      return e.skipped === "pain" || [e.feedback, ...sets.map(z => z.feedback)].some(f => f?.effort === "pain" ||
-        [f?.note, f?.text].some(value => typeof value === "string" && concernNote(normalize(value)))) ||
+      return e.skipped === "pain" || [e.feedback, ...sets.map(z => z.feedback)].some(hasWorkoutFeedbackWarning) ||
         sets.some(z => z.done && typeof z.note === "string" && concernNote(normalize(z.note)));
     }));
     const relevant = recent.filter(({s}) => !scoped || (s.programId ?? null) === (options.programId ?? null)).slice(0, cap);
@@ -976,7 +977,7 @@
   }
 
   const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,planFuturePhaseTarget,
-    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

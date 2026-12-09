@@ -58,3 +58,58 @@ test("outbound chat stays bounded without retrieving older cloud context to fill
   assert.deepStrictEqual(M.outboundChat([{role:"bad",content:"not a Coach turn"},last]),[last]);
   assert.deepStrictEqual(M.outboundChat([{role:"assistant",content:"Orphan response"},last]),[last]);
 });
+
+test("common exercise inflections recall topical preferences without matching generic liking words", () => {
+  const notes=[
+    {id:"press",text:"Prefers neutral-grip presses",kind:"like"},
+    {id:"row",text:"Cable rows are more comfortable",kind:"like"},
+    {id:"bike",text:"Biking is my usual cardio",kind:"like"},
+    {id:"lunge",text:"Forward lunges irritate my ankles",kind:"note"},
+    {id:"private",text:"Prefers keeping a private appointment note separate",kind:"note"}
+  ];
+  assert.deepStrictEqual(M.relevant(notes,"What is my preferred bench press?").map(x=>x.id),["press"]);
+  assert.deepStrictEqual(M.relevant(notes,"Cable row").map(x=>x.id),["row"]);
+  assert.deepStrictEqual(M.relevant(notes,"Bike interval").map(x=>x.id),["bike"]);
+  assert.deepStrictEqual(M.relevant(notes,"Reverse lunge").map(x=>x.id),["lunge"]);
+  assert.doesNotMatch(M.promptBlock(notes,"What is my preferred bench press?"),/appointment/);
+});
+
+test("newly edited preferences win an equal relevance score and the cap is literal", () => {
+  const notes=Array.from({length:20},(_,i)=>({id:String(i),text:"Neutral grip press " + i,created:i+1,updated:i+1}));
+  const revised=M.update(notes,"0",{text:"Wide grip press"},100).list;
+  assert.deepStrictEqual(M.relevant(revised,"press",1).map(x=>x.id),["0"]);
+  assert.deepStrictEqual(M.relevant(revised,"",1).map(x=>x.id),["0"]);
+  assert.deepStrictEqual(M.relevant(revised,"",0),[]);
+  assert.deepStrictEqual(M.relevant(revised,"press",-1),[]);
+  assert.equal(M.relevant(revised,"press",999).length,15);
+});
+
+test("outbound workout targets keep only bounded, recognized training prescriptions", () => {
+  assert.deepStrictEqual(M.safeWorkoutTarget({
+    sets:"3",reps:"8–12 / side",load:"27.5 lb each",rest:90,
+    note:"Private training journal",metadata:{private:"nonpublic"},
+  }),{sets:3,reps:"8–12 / side",load:"27.5 lb each",rest:90});
+  assert.deepStrictEqual(M.safeWorkoutTarget({sets:1,reps:"30 s hard",load:"Moderate — breathing hard but can talk",rest:0}),
+    {sets:1,reps:"30 s hard",load:"Moderate",rest:0});
+  assert.deepStrictEqual(M.safeWorkoutTarget({sets:4,reps:"10",load:"RPE 8",rest:"60"}),{sets:4,reps:10,load:"RPE 8",rest:60});
+  assert.deepStrictEqual(M.safeWorkoutTarget({
+    sets:999999,reps:"20 min, private journal detail",load:"135 lb using private device code",rest:"60; nonpublic",
+  }),undefined);
+  assert.deepStrictEqual(M.safeWorkoutTarget({sets:Infinity,reps:"12-8",load:"5000 kg",rest:-1}),undefined);
+  assert.deepStrictEqual(M.safeWorkoutTarget({sets:{approved:3},reps:["10"],load:"Moderate / private note",rest:true}),undefined);
+  assert.deepStrictEqual(M.safeWorkoutTarget({reps:"AMRAP",load:"Bodyweight"}),{reps:"AMRAP",load:"Bodyweight"});
+  assert.deepStrictEqual(M.safeWorkoutTarget({reps:"1000000 sec",rest:"0x10"}),undefined);
+  assert.deepStrictEqual(M.safeWorkoutTarget(null),undefined);
+});
+
+test("outbound workout feedback never exports notes or non-structured additions", () => {
+  assert.deepStrictEqual(M.safeWorkoutFeedback({
+    effort:"pain",stoppedEarly:true,actualMinutes:14.5,note:"A private diary entry",earlyMinutes:11,enjoyment:"private"
+  }),{effort:"pain",stoppedEarly:true,actualMinutes:14.5});
+  assert.deepStrictEqual(M.safeWorkoutFeedback({effort:"right",stoppedEarly:false,actualMinutes:0}),
+    {effort:"right",stoppedEarly:false});
+  assert.deepStrictEqual(M.safeWorkoutFeedback({effort:"hard because private",stoppedEarly:"true",actualMinutes:"20",note:"note"}),undefined);
+  assert.deepStrictEqual(M.safeWorkoutFeedback({effort:["pain"],stoppedEarly:1,actualMinutes:1441}),undefined);
+  assert.deepStrictEqual(M.safeWorkoutFeedback({effort:"",stoppedEarly:undefined,actualMinutes:NaN}),undefined);
+  assert.deepStrictEqual(M.safeWorkoutFeedback(Object.create({effort:"easy",stoppedEarly:true,actualMinutes:5})),undefined);
+});
