@@ -125,9 +125,37 @@ async def scenario(pw,width):
         await one_command("How many sets do I have left in my workout?")
         await expect(status).to_contain_text("Not marked complete: 3 working sets and 3 cardio rounds")
         assert await page.evaluate("()=>RWDB.get('kv','active')")==before_progress
-    await one_command("I did eight at one hundred thirty-five pounds")
-    await expect(status).to_contain_text("Confirm or cancel")
-    await one_command("confirm")
+    if width==390:
+        before=await page.evaluate("()=>RWDB.get('kv','active')")
+        rest_events=lambda:page.evaluate("()=>bridge.filter(m=>m.type==='restStart')")
+        before_rest=await rest_events()
+        before_posts=list(posts)
+        await one_command("First set done: eight reps at 135 pounds, then rest for 60 seconds")
+        for exact_detail in ("Barbell bench press, set 1: 8 reps at 135 lb", "60-second rest timer", "Tap Confirm or Cancel"):
+            await expect(status).to_contain_text(exact_detail)
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        assert await page.evaluate("()=>window.__rw.restEnd()")==0
+        assert await rest_events()==before_rest and posts==before_posts
+        await page.locator('[data-act="guideConfirm"]').click()
+        await expect(page.locator(".toast")).to_contain_text("Started one 60-second rest timer.")
+        set_with_rest=await page.evaluate("()=>RWDB.get('kv','active')")
+        lift=set_with_rest["exercises"][0]
+        first=lift["sets"][0]
+        assert (first["done"],first["r"],first["w"],first["u"])==(True,"8","135","lb")
+        assert lift["target"]["rest"]==before["exercises"][0]["target"]["rest"]==30
+        assert lift["sets"][1:]==before["exercises"][0]["sets"][1:]
+        assert set_with_rest["exercises"][1:]==before["exercises"][1:]
+        custom_deadline=first["at"]+60000
+        assert set_with_rest["restEnd"]==custom_deadline
+        assert set_with_rest["restSource"]=={"exercise":lift["uid"],"set":first["id"],"at":first["at"]}
+        assert await page.evaluate("()=>window.__rw.restEnd()")==custom_deadline
+        events=await rest_events()
+        assert events[:-1]==before_rest and events[-1]["seconds"]==60,events
+        assert posts==before_posts
+    else:
+        await one_command("I did eight at one hundred thirty-five pounds")
+        await expect(status).to_contain_text("Confirm or cancel")
+        await one_command("confirm")
     await expect(status).to_contain_text("How did")
     await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
     panel=page.get_by_role("dialog")
@@ -145,7 +173,8 @@ async def scenario(pw,width):
     assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).exercises[0].sets[0].feedback")
     if width==390:
         spoken="Good, but the weight was too light. I think the app should show my previous weight while I exercise, and your voice just cut off."
-        timer_before=await page.evaluate("()=>window.__rw.restEnd()")
+        assert await page.evaluate("()=>window.__rw.restEnd()")==custom_deadline
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==set_with_rest
         await panel.get_by_role("button",name="Tap to answer",exact=True).click()
         await page.evaluate("""text=>{
           const op=bridge.findLast(x=>x.type==='guidedListen');
@@ -157,7 +186,10 @@ async def scenario(pw,width):
         await expect(receipt).to_contain_text("keep the remaining weight")
         await expect(receipt).to_contain_text("Previous column")
         await expect(receipt).to_contain_text("I noted the voice cutoff")
-        assert await page.evaluate("()=>window.__rw.restEnd()")==timer_before
+        assert await page.evaluate("()=>window.__rw.restEnd()")==custom_deadline
+        rejoined=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert rejoined["restEnd"]==custom_deadline and rejoined["restSource"]==set_with_rest["restSource"]
+        assert await rest_events()==events
         journal=await page.evaluate("()=>RWDB.get('kv','incidents')")
         recorded=[g for g in journal["groups"].values() if g["code"]=="voice.playback"]
         assert len(recorded)==1 and recorded[0]["count"]==1,recorded
@@ -265,7 +297,9 @@ async def scenario(pw,width):
         await expect(food_sheet).to_have_count(0)
     final_lift=page.locator('[data-act=doneSet][data-ei="0"][data-si="1"]')
     if width==390:
-        await page.clock.fast_forward(31000)
+        remaining=custom_deadline-await page.evaluate("()=>Date.now()")
+        assert remaining>0
+        await page.clock.fast_forward(remaining+1000)
         before_bundle=await page.evaluate("()=>RWDB.get('kv','active')")
         await one_command("First set done: seven reps at 135 pounds, and it felt about right")
         await expect(status).to_contain_text("set number doesn’t match")
@@ -417,7 +451,13 @@ async def scenario(pw,width):
           const saved=window.__rw.state.SESS.find(s=>s.id===id);
           return [sessionText(saved),JSON.stringify(workoutReviewData(saved)),coachSystem('How was my workout?')];
         }""",workout_id)
+        phases=("Warm-up: Planned 5 min · 1 min (reported performed)",
+                "Cool-down: Planned 4 min · 2 min (reported performed)")
+        for actual in phases:
+            await expect(page.locator(".card",has=page.get_by_role("heading",name="Preparation and recovery",exact=True)).get_by_text(actual,exact=True)).to_be_visible()
+        await expect(page.get_by_text("Round 3:",exact=False)).to_have_count(0)
         share=projections[0]
+        assert all(actual in share.splitlines() for actual in phases),share
         assert "Avg. heart rate 146 bpm (entered)" in share and "Avg. heart rate 155 bpm (entered)" in share,share
         assert "Cumulative distance at this round 0.6 mi" in share and "Since previous round (work + recovery) 0.3 mi" in share,share
         assert "Distance covered from starting reading: 0.5 mi" in share and "Cool-down" in share and "Round 3:" not in share,share

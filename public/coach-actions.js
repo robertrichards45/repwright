@@ -1085,13 +1085,27 @@
     const split=/\b(?:split|break(?:\s+up)?)\s+(.+?)\s+(?:up\s+)?into\s+(.+)$/i.exec(raw);
     const m=split||/\b(?:replace|swap)\s+(?:out\s+)?(.+?)\s+(?:with|for)\s+(.+)$/i.exec(raw);
     if(!m)return null;
-    const source=normalize(m[1]), machine=cardioMachine(source);
-    if(!machine&&!/\b(?:cardio|intervals?|block|it|that)\b/.test(source))return null;
+    const sourceText=normalize(m[1]);
+    const sourceDay=new RegExp(String.raw`^(?:(?:my|the) )?(${cardioWeekday})'s (.+)$`).exec(sourceText);
+    const destination=m[2].trim().replace(/[?!.]+$/,"");
+    const anchoredFuture=new RegExp(String.raw`\s+(?:(?:on (${cardioWeekday})s? )?(?:going forward|moving forward|from now on)|(?:for )?(?:all |every )?future(?: (${cardioWeekday})s?)? workouts?(?: only)?|every (${cardioWeekday}))$`,"i").exec(destination);
+    const suffixDay=normalize(anchoredFuture?.[1]??anchoredFuture?.[2]??anchoredFuture?.[3]??"");
+    const weekdayTokens=DAYS.filter(day=>new RegExp(String.raw`\b${day}(?:'s|s)?\b`).test(t));
     const rawScope=scopeOf(t);
-    if(rawScope==="history")return null;
-    const splitScope=/\b(?:going forward|moving forward|from now on|future workouts|every time|permanently)\b/.test(t)?"future":
+    const splitScope=/\b(?:going forward|moving forward|from now on|future workouts|every time|permanently)\b/.test(t)||anchoredFuture?"future":
       /\b(?:today only|just today|this workout only|just this workout|tomorrow only)\b/.test(t)?"once":null;
-    const details=m[2].trim().replace(/[?!]+$/,"")
+    const explicitFuture=/\b(?:for (?:all |every )?future workouts?|all future workouts?|future workouts? only)\b/.test(t);
+    const programSplit=splitScope==="future"&&(weekdayTokens.length>0||explicitFuture);
+    const exactDay=sourceDay?.[1]||suffixDay||null;
+    const source=sourceDay?.[2]??sourceText;
+    const machine=cardioMachine(source);
+    if(!machine&&!/\b(?:cardio|intervals?|block|it|that)\b/.test(source))return null;
+    if(rawScope==="history"&&!programSplit)return null;
+    const invalidScope=!!(programSplit&&(!anchoredFuture||weekdayTokens.length>1||!exactDay||
+      /\b(?:today(?:'s)?|tomorrow(?:'s)?|this workout|this session|right now|next|last week|this week|except|yesterday)\b/.test(t)||
+      (sourceDay&&suffixDay&&sourceDay[1]!==suffixDay)||
+      /[\r\n;]/.test(raw)||!futureCardioTarget.test(source.replace(/^(?:my|the) /,'').replace(/^\d{1,3}(?:-| )minute /,''))));
+    const details=(programSplit&&anchoredFuture?destination.slice(0,anchoredFuture.index):destination)
       .replace(/^(?:(?:a few |some )?different exercises|a mix of)\s*(?:(?:like|such as)\s+)?/i,"")
       .replace(/\s+(?:(?:just |for )?today(?: only)?|tomorrow(?: only)?|for (?:this workout only|future workouts)|this workout only|going forward|moving forward|from now on|permanently)$/i,"");
     const pieces=foldCardioCompound(details).split(/\s*[,;]+\s*(?:and\s+)?|\s+(?:and|plus|then)\s+/i).map(x=>x.trim()).filter(Boolean);
@@ -1126,7 +1140,8 @@
       segments.length<2||segments.length>4||segments.some(x=>!x)?"Name 2 to 4 supported cardio exercises, such as elliptical, spin bike and rowing machine.":
       new Set(segments.map(x=>x.exId)).size!==segments.length?"Give a different cardio exercise for each part.":
       segments.some(x=>x.seconds!=null)&&segments.some(x=>x.seconds==null)?"Give a time for each exercise, or leave all the times out to divide the original time.":"";
-    return {scope:rawScope==="tomorrow"?"tomorrow":rawScope==="date"?"date":"current",machine,index:ordinal?ORD[ordinal[1]]:null,
+    return {scope:programSplit?"program":rawScope==="tomorrow"?"tomorrow":rawScope==="date"?"date":"current",machine,index:ordinal?ORD[ordinal[1]]:null,
+      ...(programSplit?{workoutWeekday:invalidScope?null:DAYS.indexOf(exactDay),invalidScope}:{}),
       splitScope,split:{segments,error}};
   }
   function allocateCardioSplit(total, segments) {
