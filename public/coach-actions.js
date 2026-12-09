@@ -240,6 +240,42 @@
     return blocks;
   }
   const finish = blocks => blocks.map(b => { const {_target, ...rest} = b; return rest; });
+  function parseFuturePhaseTarget(raw){
+    const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:(?:can|could|would) you )?(?:please )?/,"");
+    const day="("+DAYS.join("|")+")", phase="(warm[ -]?up|cool[ -]?down)", minutes="(\\d+(?:\\.\\d+)?|[a-z]+)";
+    const suffix=' min(?:ute)?s? (?:going forward|moving forward|from now on)$';
+    const a=new RegExp("^set "+day+"'s "+phase+" (?:timer )?target to "+minutes+suffix).exec(t)
+      ||new RegExp("^change "+day+"'s "+phase+" (?:timer )?target to "+minutes+suffix).exec(t);
+    const b=!a&&new RegExp("^(?:set|change) (?:every |all )?future "+day+"(?:'s)? "+phase+" (?:timer )?target to "+minutes+" min(?:ute)?s?$").exec(t);
+    const hit=a||b;
+    if(!hit)return null;
+    const value=num(hit[3]);
+    return {weekday:DAYS.indexOf(hit[1]),phase:hit[2].startsWith("warm")?"warmup":"cooldown",
+      minutes:Number.isFinite(value)?value:null,invalid:!Number.isInteger(value)||value<1||value>15};
+  }
+  function planFuturePhaseTarget(program,{weekday,phase,minutes,firstWeek}){
+    if(!Number.isInteger(weekday)||weekday<0||weekday>6||!["warmup","cooldown"].includes(phase)||
+       !Number.isInteger(minutes)||minutes<1||minutes>15||!Number.isInteger(firstWeek)||firstWeek<1)
+      return {invalid:"Choose one weekday and a whole number from 1 to 15 minutes."};
+    const total=program?.weeksTotal;
+    if(!Number.isInteger(total)||firstWeek>total||!Array.isArray(program?.blocks))
+      return {invalid:"This program has no future workouts to edit. Nothing changed."};
+    const blocks=isolateWeeks(program,firstWeek,total), rows=[];
+    const bounded=n=>Number.isInteger(n)&&n>=1&&n<=15?n:null;
+    let count=0;
+    for(const b of blocks.filter(x=>x._target)){
+      const matches=b.days.filter(d=>d.dow===weekday);
+      if(matches.length!==1||!Array.isArray(matches[0].items)||!matches[0].items.some(item=>item&&item.kind!=="rest"&&item.kind!=="warmup"))continue;
+      const day=matches[0], current=day.phaseTargets?.version===1?day.phaseTargets:{};
+      const before=bounded(current[phase]);
+      if(before===minutes)continue;
+      day.phaseTargets={version:1,warmup:bounded(current.warmup),cooldown:bounded(current.cooldown),[phase]:minutes};
+      count+=b.weeks.length;
+      if(rows.length<6)rows.push({label:day.name||"Workout day",before:before?`${before} min`:"No saved target",after:`${minutes} min`});
+    }
+    if(!count)return {invalid:"There’s no future workout on that weekday with a different phase target. Nothing changed."};
+    return {count,rows,next:{...program,blocks:finish(blocks)}};
+  }
   const itemName = (item, library) => item.ex || library.find(x => x.id === item.exId)?.n || item.exId;
 
   // Replace one exercise. Sets and reps carry over; the old load does not (different movement, different strength).
@@ -769,7 +805,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,
+  const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,planFuturePhaseTarget,
     planEquipmentCap, planShorten, planDays, planPrescription, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
