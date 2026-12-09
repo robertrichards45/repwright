@@ -250,6 +250,115 @@ async def photo_review_extra_views(browser):
     assert not unexpected and not errors,(unexpected,errors)
     await ctx.close()
 
+async def meal_clip_local_frame(browser):
+    """A synthetic one-second WebM stays local; only a chosen still can be estimated."""
+    fixture=Path(__file__).with_name("gym_equipment_photo_accept.py").read_text()
+    # Reuse the literal fixture without executing the other browser script.
+    raw_clip=re.search(r'^CLIP = base64.b64decode\("([A-Za-z0-9+/=]+)"\)$',fixture,re.M)[1]
+    source={"name":"private-synthetic-meal-clip.webm","mimeType":"video/webm","buffer":base64.b64decode(raw_clip)}
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    asks=[]
+    unexpected=[]
+    async def route(r):
+        url=r.request.url.split("?")[0]
+        if not url.startswith(BASE+"/"):
+            return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if url.endswith("/api/ai"):
+            asks.append(r.request.post_data_json)
+            return await r.fulfill(json={"json":{"items":[{"name":"Fixture frame meal","portion":"one","cal":200}]}})
+        if r.request.method!="GET":
+            unexpected.append(url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#fuel")
+    await page.get_by_role("button",name="Choose meal photo",exact=True).wait_for()
+    await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s.settings,{nutritionOn:true,aiConsent:true,aiConsentProvider:'openai'});
+      s.profile.age=30;
+      await RWDB.put('kv','state',s);
+    }""")
+    await page.reload()
+    meals=lambda:page.evaluate("()=>RWDB.all('meals')")
+    before=await meals()
+    choose=page.get_by_role("button",name="Choose meal clip",exact=True)
+    clip_panel=page.get_by_role("dialog",name="Choose a still from a meal clip",exact=True)
+    use=clip_panel.get_by_role("button",name="Use this frame as meal photo",exact=True)
+    picker=clip_panel.get_by_label("Meal clip (up to 45 seconds)",exact=True)
+    player=clip_panel.locator("#mealClipPreview")
+    draft=page.get_by_role("region",name="Food estimate")
+
+    async def choose_clip():
+        await choose.click()
+        await expect(clip_panel).to_be_visible()
+        await picker.set_input_files(source)
+        await expect(use).to_be_enabled()
+        preview=await player.evaluate("v=>({muted:v.muted,url:v.currentSrc,duration:v.duration})")
+        assert preview["muted"] and preview["url"].startswith("blob:")
+        assert 0<preview["duration"]<=45
+
+    # Use the real synthetic frame stream with an injected over-limit duration
+    # to exercise the UI's limit without needing a large recorded test asset.
+    await choose.click()
+    await expect(clip_panel).to_be_visible()
+    await player.evaluate("""v=>{
+      Object.defineProperty(v,'duration',{configurable:true,get:()=>46});
+    }""")
+    await picker.set_input_files(source)
+    await expect(clip_panel.get_by_role("status")).to_contain_text("Choose a clip up to 45 seconds long, with a readable duration.")
+    await expect(use).to_be_disabled()
+    await clip_panel.get_by_role("button",name="Cancel",exact=True).click()
+    assert not asks and await meals()==before
+
+    await choose_clip()
+    assert not asks and await meals()==before
+    await use.click()
+    await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
+    await expect(player).to_have_count(0)
+    assert not asks and await meals()==before
+    await draft.get_by_role("button",name="Estimate this photo",exact=True).click()
+    await expect(draft.get_by_role("button",name="Save 1 item",exact=True)).to_be_visible()
+    assert len(asks)==1 and asks[0]["task"]=="json" and len(asks[0]["images"])==1
+    assert set(asks[0])=={"task","images","maxTokens","system","prompt"}
+    image64=asks[0]["images"][0]
+    assert image64.startswith("/9j/") and source["name"] not in str(asks[0]) and raw_clip not in str(asks[0])
+    size=await page.evaluate("""async src=>{
+      const image=new Image();image.src='data:image/jpeg;base64,'+src;await image.decode();
+      return [image.naturalWidth,image.naturalHeight];
+    }""",image64)
+    assert 0<min(size)<=max(size)<=1024
+    assert await meals()==before
+    await draft.get_by_role("button",name="Discard estimate",exact=True).click()
+
+    await choose_clip()
+    await page.evaluate("""()=>{
+      const toBlob=HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob=function(callback,...args){
+        HTMLCanvasElement.prototype.toBlob=toBlob;
+        return toBlob.call(this,blob=>{window.releaseMealFrame=()=>callback(blob);},...args);
+      };
+    }""")
+    await use.click()
+    await page.wait_for_function("()=>!!window.releaseMealFrame")
+    await page.goto(BASE+"/#today")
+    await expect(page).to_have_url(BASE+"/#today")
+    await expect(clip_panel).to_have_count(0)
+    await page.evaluate("()=>releaseMealFrame()")
+    await page.goto(BASE+"/#fuel")
+    await expect(use).to_have_count(0)
+    await expect(draft).to_have_count(0)
+    await expect(player).to_have_count(0)
+    assert len(asks)==1 and await meals()==before
+    assert not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -698,6 +807,7 @@ async def main():
         assert not errors,errors
         await photo_review_item_controls(b)
         await photo_review_extra_views(b)
+        await meal_clip_local_frame(b)
         await b.close()
     print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry and rotated live-frame fallback, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty, local item removal and stale photo picker protection")
 asyncio.run(main())

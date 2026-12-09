@@ -7354,7 +7354,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   ${incomplete ? '<p class="small mute" style="grid-column:1/-1;margin:0">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}</div>
   <div class="card stack"><b>Add food</b><div class="row" style="flex-wrap:nowrap"><input type="text" id="mealText" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
   <div class="fp-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" capture="environment" id="mealPhotoCamera" hidden><input type="file" accept="image/*" capture="environment" id="mealPhotoRetake" hidden><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" capture="environment" id="mealPhotoMoreCamera" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button class="fp-tool" data-premium="savedMeals">${ic("star",20)}<b>Saved meals</b></button></div>
-  <div class="fp-row" style="margin-top:0"><button class="fp-btn pri sm" data-premium="mealPlanner">Meal planner</button><a class="fp-btn sm" href="#profile">Fitness profile</a></div>
+  <div class="fp-row" style="margin-top:0"><button class="fp-btn pri sm" data-premium="mealPlanner">Meal planner</button>${RWNutritionReview.mealClipFrame?'<button type="button" class="fp-btn sm" data-act="mealClipFrame">Choose meal clip</button>':""}<a class="fp-btn sm" href="#profile">Fitness profile</a></div>
   <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
   <div id="foodAI"></div>
   <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span><button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
@@ -7406,10 +7406,10 @@ const maxMealPhotoViews=3, emptyMealPhotoViews=Object.freeze([]);
 let mealPhotoRevision=0;
 const foodPhotoViews=draft=>draft?.photoViews??emptyMealPhotoViews;
 function foodPickerLease(action){
-  return {action, draft:foodDraft, views:foodPhotoViews(foodDraft), revision:mealPhotoRevision, day:fuelDate};
+  return {action,draft:foodDraft,views:foodPhotoViews(foodDraft),revision:mealPhotoRevision,day:fuelDate,today:fuelFollowsToday};
 }
 function ownsFoodPicker(lease,action){
-  return !!lease&&lease.action===action&&lease.day===fuelDate&&lease.revision===mealPhotoRevision&&
+  return !!lease&&lease.action===action&&lease.day===fuelDate&&(!lease.today||lease.day===ymd())&&lease.revision===mealPhotoRevision&&
     lease.draft===foodDraft&&lease.views===foodPhotoViews(foodDraft)&&route()==="fuel"&&S.settings.nutritionOn&&
     (!lease.draft||currentFoodDraft(lease.draft));
 }
@@ -7546,6 +7546,86 @@ async function identicalFoodPreview(previous,photo){
     const bytes=new Uint8Array(b);
     return new Uint8Array(a).every((byte,index)=>byte===bytes[index]);
   }catch{return false;}
+}
+function openMealClipFrame(){
+  const api=window.RWNutritionReview, draft=foodDraft;
+  if(route()!=="fuel"||!S.settings.nutritionOn||!api?.mealClipFrame||document.hidden)return;
+  if(draft?.saving||["loading","preparing"].includes(draft?.stage))return toast("Wait for the current meal preview or save.");
+  const append=canChangeFoodPhotoViews(draft)?draft:null;
+  if(append&&foodPhotoViews(append).length>=maxMealPhotoViews)return toast("Remove a meal photo view before adding a clip frame.");
+  const lease=foodPickerLease("clip");
+  const dialog=sheet(`<h3>Choose a still from a meal clip</h3>
+    <p class="small mute">Choose a recorded clip up to 45 seconds long, then pause on the meal. The video and audio stay on this device. Using a frame only opens a photo preview; it doesn’t request an estimate.</p>
+    ${draft?.stage==="review"?'<p class="small mute">Using a frame replaces the unsaved estimate with a new preview.</p>':""}
+    <div class="stack"><label class="f">Meal clip (up to 45 seconds)<input type="file" id="mealClipPicker" accept="video/mp4,video/webm,video/quicktime"></label>
+    <video id="mealClipPreview" aria-label="Private local meal clip preview" controls muted playsinline disableremoteplayback disablepictureinpicture preload="auto" hidden style="max-width:100%"></video>
+    <p id="mealClipStatus" class="small mute" role="status">No clip selected.</p>
+    <div class="row"><button type="button" class="btn pri" id="mealClipUse" disabled>Use this frame as meal photo</button><button type="button" class="btn ghost" data-act="close">Cancel</button></div></div>`);
+  const input=$("#mealClipPicker",dialog), video=$("#mealClipPreview",dialog), status=$("#mealClipStatus",dialog), use=$("#mealClipUse",dialog);
+  let current=null, working=false, disposed=false;
+  const currentDialog=()=>!disposed&&dialog.isConnected&&!document.hidden&&ownsFoodPicker(lease,"clip");
+  function release(){const old=current;current=null;video.pause();video.removeAttribute("src");video.load();video.hidden=true;
+    if(old)URL.revokeObjectURL(old.url);
+  }
+  function dispose(){
+    if(disposed)return;
+    disposed=true;release();observer.disconnect();window.removeEventListener("hashchange",leave);window.removeEventListener("pagehide",leave);
+    document.removeEventListener("visibilitychange",visibility);
+  }
+  function leave(){
+    if(dialog.isConnected&&$("#sheet")===dialog)closeSheet();
+    dispose();
+  }
+  const visibility=()=>{if(document.hidden)leave();};
+  const observer=new MutationObserver(()=>{if(!dialog.isConnected)dispose();});
+  observer.observe(document.body,{childList:true});
+  window.addEventListener("hashchange",leave);
+  window.addEventListener("pagehide",leave);
+  document.addEventListener("visibilitychange",visibility);
+  const ownedClip=()=>currentDialog()&&current&&video.getAttribute("src")===current.url;
+  const currentVideo=()=>ownedClip()&&video.currentSrc===current.url;
+  function controls(){
+    use.disabled=!!working||!currentVideo()||!api.validMealClipDuration(video.duration)||video.seeking||video.readyState<2;
+  }
+  input.onchange=()=>{
+    const file=input.files?.[0];input.value="";
+    if(!file||!currentDialog())return;
+    release();
+    if(!file.size||file.size>25*1024*1024||(!/^video\/(?:mp4|webm|quicktime)$/i.test(file.type)&&
+       !(file.type===""&&/\.(?:mp4|webm|mov)$/i.test(file.name)))){
+      status.textContent="Choose a recorded MP4, MOV, or WebM clip up to 25 MB.";controls();return;
+    }
+    current={url:URL.createObjectURL(file),timeRevision:0};
+    video.muted=true;video.src=current.url;video.hidden=false;
+    status.textContent="Opening the preview on this device…";controls();
+  };
+  video.addEventListener("loadedmetadata",()=>{
+    if(!currentVideo())return;
+    if(!api.validMealClipDuration(video.duration)){
+      release();status.textContent="Choose a clip up to 45 seconds long, with a readable duration.";controls();return;
+    }
+    status.textContent="Pause on the meal, then use that frame as a photo.";controls();
+  });
+  video.addEventListener("loadeddata",controls);
+  video.addEventListener("volumechange",()=>{if(!video.muted)video.muted=true;});
+  video.addEventListener("error",()=>{
+    if(!ownedClip())return;
+    release();status.textContent="I couldn’t open that clip. Try another file or choose a meal photo.";controls();
+  });
+  video.addEventListener("seeking",()=>{if(currentVideo()){current.timeRevision++;controls();}});
+  video.addEventListener("seeked",controls);
+  use.onclick=async()=>{
+    if(use.disabled||!currentVideo())return;
+    const source=current, revision=source.timeRevision;
+    video.pause();working=true;controls();
+    try{
+      const image=await api.mealClipFrame(video);
+      if(!currentVideo()||current!==source||source.timeRevision!==revision)return;
+      leave();await prepareFoodPhoto(image,null,append);
+    }catch(error){
+      if(currentVideo()&&current===source)status.textContent=error?.message||"I couldn’t use that frame. Pause and try again.";
+    }finally{working=false;if(currentDialog())controls();}
+  };
 }
 async function prepareFoodPhoto(file,retake=null,append=null){
   if(foodDraft?.saving||["loading","preparing"].includes(foodDraft?.stage))return;
@@ -11801,6 +11881,7 @@ document.addEventListener("click", async e => {
       }finally{b.disabled=false;}
       break;
     }
+    case "mealClipFrame": openMealClipFrame(); break;
     case "retakeFoodPhoto": if(currentFoodDraft(foodDraft)&&!foodDraft.saving){
       const retake=$("#mealPhotoRetake");
       if(retake){retake.foodPickerLease=foodPickerLease("retake");retake.click();}
