@@ -142,6 +142,20 @@
   const ordinalSetHeading=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)(?:\s*[:.,-]\s*|\s+)(.+)$/i;
   const ordinalSetNumber=label=>label[2]?Number(label[2]):["first","second","third","fourth","fifth","sixth"].indexOf(label[1].toLowerCase())+1;
   const withoutWakeLead=text=>text.replace(/^(?:okay|ok|hey) coach[,.:]?\s+/i,"");
+  const timedSetOrdinals=["first","second","third","fourth","fifth","sixth"];
+  const timedSetHeading=new RegExp(String.raw`^(?:(${timedSetOrdinals.join("|")}) set|set (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)) (?:done|complete|finished)(?:\s*[:.,-]\s*|\s+)(.+)$`,"i");
+  const timedSetValue=new RegExp(String.raw`^(${workoutNumber})\s*(?:seconds?|secs?|s)$`,"i");
+  function parseNumberedTimedSet(source){
+    const m=timedSetHeading.exec(withoutWakeLead(source));
+    if(!m||!/\b(?:seconds?|secs?|s|minutes?|mins?)\b/i.test(m[3]))return null;
+    const invalid={type:"invalid_numbered_timed_set"};
+    if(source.length>120||/[?;\r\n]/.test(source))return invalid;
+    const count=timedSetValue.exec(m[3].trim().replace(/[.!]$/,""));
+    const ordinal=m[2]?readNumber(m[2].toLowerCase()):timedSetOrdinals.indexOf(m[1].toLowerCase())+1;
+    const seconds=count?readWorkoutNumber(count[1].toLowerCase()):NaN;
+    return Number.isInteger(ordinal)&&ordinal>=1&&ordinal<=48&&Number.isInteger(seconds)&&seconds>=1&&seconds<=7200
+      ? {type:"numbered_timed_set",ordinal,seconds}:invalid;
+  }
   // Recognize slots, not arbitrary prose after a numbered heading. The
   // ordinary set parser is still the only authority for a complete result.
   const numberedSetSlots=new RegExp("^(?:"+workoutNumber+")(?:"+
@@ -220,6 +234,8 @@
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
     if (/^(?:(?:hey|ok|okay) coach|coach|u+m+|u+h+|h+m+|e+rm|a+h+|huh)?$/.test(text)) return {type:"ignore"};
+    const numberedTimed=parseNumberedTimedSet(input.trim());
+    if(numberedTimed)return numberedTimed;
     const withRir=parseNewSetWithEffortRir(input);
     if(withRir)return withRir;
     const source=input.trim(), station=source.length<=260&&!/[\r\n]/.test(source)?terminalNextStation.exec(source):null;

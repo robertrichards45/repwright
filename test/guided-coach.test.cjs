@@ -30,6 +30,20 @@ test("explicit set commands accept weight and reps transcribed as number words",
   }
 });
 
+test("timed logging requires a finished numbered set and explicit whole seconds",()=>{
+  assert.deepEqual(RWGuided.parse("Set 2 done: 45 seconds"),{type:"numbered_timed_set",ordinal:2,seconds:45});
+  assert.deepEqual(RWGuided.parse("Hey Coach, second set done: forty-five seconds."),{type:"numbered_timed_set",ordinal:2,seconds:45});
+  assert.deepEqual(RWGuided.parse("Set two finished: 60 secs"),{type:"numbered_timed_set",ordinal:2,seconds:60});
+  for(const text of ["First set done: 0 seconds", "Set 0 done: 45 seconds", "Set 80 done: 45 seconds",
+    "Set 2 done: 45.5 seconds", "Set 2 done: 7201 seconds", "Set 2 done: 1 minute",
+    "Set 2 done: 45 seconds and start rest", "Set 2 done: 45 seconds?", "Set 2 done: 45 seconds at 135 pounds"]){
+    assert.deepEqual(RWGuided.parse(text),{type:"invalid_numbered_timed_set"},text);
+  }
+  assert.equal(RWGuided.parse("What did I log for set 2?").type,"question");
+  assert.equal(RWGuided.parse("Set 2 done: 8 reps at 135 pounds").type,"set");
+  assert.equal(RWGuided.parse("Log duration 45 seconds").type,"record_duration");
+});
+
 test("equipment readback recognizes only recorded or confirmed scope",()=>{
   assert.deepEqual(RWGuided.parse("What equipment is confirmed for this workout?"),{type:"get_workout_equipment",scope:"workout"});
   assert.deepEqual(RWGuided.parse("What equipment is saved in my fitness profile?"),{type:"get_workout_equipment",scope:"profile"});

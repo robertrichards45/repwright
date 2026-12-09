@@ -1126,6 +1126,19 @@
     return {minutes, remaining, scope:scopeOf(t)};
   }
 
+  // Read one exact named, numbered set from the active workout. This is a
+  // read-only intent, not a shortcut for "save set ..." or a History lookup.
+  function parseCurrentNamedSetStatus(words) {
+    if(typeof words!=="string"||words.length>150||/[;\r\n]/.test(words))return null;
+    const raw=words.normalize("NFKC").replace(/^\s*(?:(?:hey|ok|okay)\s+)?coach[,:]\s*/i,"");
+    if(raw.includes(","))return null;
+    const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:please )?/,"");
+    const m=/^(?:what did i (?:log|record) for|did (?:you|coach) (?:log|save|record)) (?:my |the )?set ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten) (?:of|for) ([\p{L}][\p{L}\p{M}\p{N} '’()&–—-]*?)(?: (?:in|during) (?:this|my current) workout)?$/u.exec(t);
+    if(!m||/\b(?:and then|also|or|last workout|previous workout|yesterday|tomorrow)\b/.test(m[2]))return null;
+    const number=num(m[1]);
+    return Number.isInteger(number)&&number>=1&&number<=48&&m[2].length<=90?{number,exercise:m[2]}:null;
+  }
+
   // First-person reports of already eaten food only. A hit describes an intent,
   // never proves that the named food exists or grants permission to write it.
   function parseSavedPortionIntake(text) {
@@ -1264,6 +1277,6 @@
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseCurrentNamedSetStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

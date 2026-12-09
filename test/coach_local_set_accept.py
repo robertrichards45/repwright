@@ -515,9 +515,151 @@ async def same_weight_review(browser):
     assert not paid and not errors,(paid,errors)
     await ctx.close()
 
+async def timed_guided_review(browser):
+    """A deliberate duration review cannot become an implied or partial save."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    posted=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if r.request.method=="POST":
+            posted.append(r.request.url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true}; window.timedBridge=[];
+      window.ReactNativeWebView={postMessage:raw=>timedBridge.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
+        guideConfirmationMic:true,guideEffort:true,guidedWarmupOffer:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'timed-positive',name:'Timed practice',start:Date.now()-1000,swaps:[],
+        exercises:[{uid:'plank',exId:'plank',name:'Plank',kind:'strength',timed:true,target:{sets:2,reps:'30',rest:30},
+          sets:[{id:'timed-one',t:'n',done:false,sec:'',w:'',r:'',u:'lb'},
+            {id:'timed-two',t:'n',done:false,sec:'',w:'',r:'',u:'lb'}]}]});
+    }""")
+    async def start():
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_label("Listen briefly after Coach asks for confirmation",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await start()
+    checkin=page.get_by_role("dialog",name="Coach check-in")
+    status=page.locator("#guidedStatus")
+    confirm=page.locator('[data-act="guideConfirm"]')
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    async def tell(words):
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await checkin.get_by_role("textbox",name="Command or question").fill(words)
+        await checkin.get_by_role("button",name="Send",exact=True).click()
+    async def stage(words):
+        await tell(words)
+        await expect(status).to_contain_text("Plank, set 1: 45 seconds.")
+        await expect(confirm).to_be_visible()
+
+    baseline=await read()
+    await tell("Second set done: 45 seconds")
+    await expect(status).to_contain_text("doesn’t match the next unfinished timed set")
+    await expect(confirm).to_have_count(0)
+    assert await read()==baseline
+    # A delayed preview from a departed Train visit must not return as a
+    # new review, even if the athlete has already navigated back.
+    await page.evaluate("""()=>{
+      const original=RWDB.get;
+      RWDB.get=(store,key)=>{
+        if(store!=='kv'||key!=='active')return original(store,key);
+        RWDB.get=original;
+        return new Promise(resolve=>window.releaseTimedPreview=()=>resolve(original(store,key)));
+      };
+    }""")
+    await tell("First set done: 45 seconds")
+    await page.wait_for_function("()=>typeof window.releaseTimedPreview==='function'")
+    async def leave_and_return():
+        await page.goto(BASE+"/#progress")
+        await page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+        await page.goto(BASE+"/#train")
+        await page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+    await leave_and_return()
+    await page.evaluate("()=>window.releaseTimedPreview()")
+    await page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+    await expect(confirm).to_have_count(0)
+    assert await read()==baseline
+    await stage("First set done: 45 seconds")
+    await leave_and_return()
+    await expect(confirm).to_have_count(0)
+    assert await read()==baseline
+    # A fresh review still works and the actual seconds remain a deliberate choice.
+    await stage("First set done: 45 seconds")
+    assert await read()==baseline
+    await tell("yes")
+    await expect(status).to_contain_text("Use Confirm on the timed set review.")
+    await expect(confirm).to_be_visible()
+    assert await read()==baseline
+
+    # A different edit after review must never be overwritten by its old key.
+    await page.evaluate("""async()=>{
+      const active=await RWDB.get('kv','active');
+      active.exercises[0].sets[0].sec='32';
+      await RWDB.put('kv','active',active);
+    }""")
+    competing=await read()
+    await confirm.click()
+    await expect(confirm).to_have_count(0)
+    await expect(status).not_to_contain_text("Saved Plank")
+    assert await read()==competing
+    await page.evaluate("active=>RWDB.put('kv','active',active)",baseline[0])
+    await start()
+    baseline=await read()
+
+    # A failing storage write rolls back and does not leave a success or rest.
+    await stage("First set done: 45 seconds")
+    await page.evaluate("""()=>{
+      window.timedOriginalWrite=RWDB.compareAndPutActive;
+      RWDB.compareAndPutActive=async()=>{throw Error('fixture storage temporarily unavailable');};
+    }""")
+    await confirm.click()
+    await expect(confirm).to_have_count(0)
+    await expect(status).not_to_contain_text("Saved Plank")
+    await page.evaluate("()=>RWDB.compareAndPutActive=timedOriginalWrite")
+    assert await read()==baseline and not await page.evaluate("()=>window.__rw.restEnd()")
+
+    # One explicit mock Voice check-in accepts dictated number words, but
+    # cannot save without the exact confirmation button.
+    await page.get_by_role("button",name="Voice check-in",exact=True).click()
+    await page.evaluate("""()=>{
+      const opened=timedBridge.findLast(m=>m.type==='guidedListen');
+      if(!opened)throw Error('No deliberate guided listening window');
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:opened.id,text:'First set done: forty-five seconds'}}));
+    }""")
+    await expect(confirm).to_be_visible()
+    assert await read()==baseline
+    await confirm.click()
+    await expect(status).to_have_text("Saved Plank, set 1: 45 seconds.")
+    saved=await read()
+    saved_row=saved[0]["exercises"][0]["sets"][0]
+    assert saved_row["id"]=="timed-one" and saved_row["done"] is True and str(saved_row["sec"])=="45",saved_row
+    assert not saved_row.get("r") and not saved_row.get("w"),saved_row
+    assert saved[0]["exercises"][0]["sets"][1]==baseline[0]["exercises"][0]["sets"][1] and saved[1]==baseline[1]
+    assert await page.evaluate("()=>timedBridge.filter(x=>x.type==='guidedListen').length")==1
+    assert not await page.evaluate("()=>timedBridge.some(x=>x.type==='guidedCue')")
+    assert posted==[] and errors==[],(posted,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        await timed_guided_review(browser)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         paid=[]
         async def route(r):
