@@ -105,7 +105,8 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
             createBufferSource(){return{connect(){},disconnect(){},stop(){},start(){if(this.buffer?.fixtureTag)effortPlayed.push(this.buffer.fixtureTag);queueMicrotask(()=>this.onended?.());}};}
           };
         """)
-        voices=[]; errors=[]; preloaded=asyncio.Event()
+        voices=[]; errors=[]; preloaded=asyncio.Event(); preload_tail_seen=asyncio.Event()
+        preload_tail=None
         overall="How did that exercise feel overall? Tell me what went well or why you stopped, or say skip."
         async def route(r):
             url=r.request.url.split("?")[0]
@@ -116,6 +117,8 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
                 body=r.request.post_data_json
                 voices.append((body["text"],body.get("cacheOnly",False),body["voice"]))
                 if {SET_Q,overall}.issubset({txt for txt,cached,voice in voices if cached and voice=="coral"}): preloaded.set()
+                if body.get("cacheOnly") is True and body["voice"]=="coral" and body["text"]==preload_tail:
+                    preload_tail_seen.set()
                 if warmed and body.get("cacheOnly") and body["text"] in (SET_Q,overall):
                     return await r.fulfill(body=b"fixture-selected-coral",headers={"content-type":"audio/mpeg"})
                 return await r.fulfill(status=404,json={"error":"Synthetic cache miss"})
@@ -144,6 +147,7 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideSpoken").check()
         if private_review:
+            preload_tail=await page.evaluate("()=>RWGuided.recurringCues.at(-1)")
             await page.locator("#guideEffort").uncheck()
             await page.locator("#guideConfirmationMic").check()
             await page.evaluate("""mode=>{
@@ -156,6 +160,12 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
         await page.clock.run_for(7000)
         try: await asyncio.wait_for(preloaded.wait(),timeout=6)
         except TimeoutError: raise AssertionError(voices) from None
+        if private_review:
+            # Recurring cache lookups are sequential and the first two do not
+            # prove that the generic preload stopped issuing requests. Wait
+            # for its final lookup before counting the private review's calls.
+            try: await asyncio.wait_for(preload_tail_seen.wait(),timeout=8)
+            except TimeoutError: raise AssertionError(voices) from None
         await page.clock.run_for(200)
         await page.evaluate("async()=>{await armWorkoutAudio(true);window.effortPhone=[];window.effortAudio=[];effortPlayed.length=0}")
         if private_review:
@@ -176,7 +186,7 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
                 await expect(page.locator("#guidedStatus")).to_contain_text("Feedback for this set")
                 assert await page.evaluate("()=>[effortPhone,effortBridge.filter(x=>x.type==='guidedListen')]")==[[],[]]
             assert await page.evaluate("()=>RWDB.get('kv','active')")==before
-            assert len(voices)==voice_count
+            assert len(voices)==voice_count,voices[voice_count:]
             await confirm.click()
             await page.wait_for_function("async()=>(await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
             row=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets[0]")
