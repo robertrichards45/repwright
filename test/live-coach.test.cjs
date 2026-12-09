@@ -187,6 +187,9 @@ test("tap to speak opens one native listening window and voices only the matchin
   assert.equal(talk.hidden,false);
   assert.equal(native.length,0);
   talk.onclick();
+  talk.onclick({isTrusted:false});
+  assert.equal(native.length,0,"only a trusted user tap may start the native listener");
+  talk.onclick({isTrusted:true});
   assert.equal(native.at(-1).type,'guidedListen');
   const result = listeners.get('rw-guided-result');
   await result({detail:{id:'unrelated',text:'Ignore it.'}});
@@ -194,7 +197,7 @@ test("tap to speak opens one native listening window and voices only the matchin
   await result({detail:{id:native.at(-1).id,text:'What should I work on today?'}});
   assert.deepEqual(spoken,['Start with your planned bench sets.']);
   assert.equal(talk.disabled,false);
-  talk.onclick();
+  talk.onclick({isTrusted:true});
   document.hidden = true;
   listeners.get('visibilitychange')();
   assert.equal(native.at(-1).type,'guidedStop');
@@ -221,10 +224,10 @@ test("shared Coach routes recognized native check-ins locally before considering
       return "Rest between hard sets.";
     }});
   const talk = nodes.get("#liveCoachTurn"), nativeResult = listeners.get("rw-guided-result");
-  talk.onclick();
+  talk.onclick({isTrusted:true});
   await nativeResult({detail:{id:sent.at(-1).id,text:"log six"}});
   assert.equal(nodes.get("#liveCoachStatus").textContent,"Confirm six reps.");
-  talk.onclick();
+  talk.onclick({isTrusted:true});
   await nativeResult({detail:{id:sent.at(-1).id,text:"Why rest?"}});
   assert.deepEqual(received,["log six","Why rest?"]);
   assert.equal(nodes.get("#liveCoachStatus").textContent,"Rest between hard sets.");

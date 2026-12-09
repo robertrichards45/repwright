@@ -630,13 +630,14 @@ async def main():
         await ctx.close()
         await automatic_feedback(browser)
         await disconnected_typed_assisted_set(browser)
+        await disconnected_typed_assisted_set(browser,spoken=True)
         await retry_local_set_with_effort(browser)
         for mode in ("prewrite", "held", "false-success"):
             await recover_explicit_live_set_feedback(browser,mode)
         await browser.close()
     print("PASS Live Voice handoff, local set retry and automatic effort guard (mock mic, no paid calls).")
 
-async def disconnected_typed_assisted_set(browser):
+async def disconnected_typed_assisted_set(browser, spoken=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     requests=[]
     async def local(r):
@@ -655,6 +656,7 @@ async def disconnected_typed_assisted_set(browser):
       navigator.mediaDevices.getUserMedia=()=>{assistedRealCalls++;return new Promise(()=>{});};
     """)
     page=await ctx.new_page()
+    if spoken: await page.clock.install()
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
     await page.goto(BASE+"/#train")
@@ -681,6 +683,67 @@ async def disconnected_typed_assisted_set(browser):
     async def submit(text):
         await panel.locator("#liveCoachText").fill(text)
         await panel.locator("#liveCoachSend").click()
+    if spoken:
+        tap=panel.get_by_role("button",name="Tap to speak",exact=True)
+        async def listen():
+            await tap.click()
+            await expect(status).to_contain_text("Listening for one check-in")
+            return await page.evaluate("()=>assistedPosts.findLast(m=>m.type==='guidedListen').id")
+        async def heard(id,text):
+            await page.evaluate("([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))",[id,text])
+        await heard("unmatched-start",words)
+        await expect(review).to_be_hidden()
+        first=await listen()
+        await heard("wrong-id",words)
+        await expect(review).to_be_hidden()
+        await heard(first,words)
+        await expect(review).to_contain_text("Assisted pull-up, set 1: 8 reps with 40 lb of assistance.")
+        await heard(first,"first set done, eight reps with sixty pounds of assistance")
+        await expect(review).to_contain_text("40 lb of assistance")
+        await confirm.evaluate("element=>element.click()")
+        await expect(status).to_contain_text("Tap Confirm set")
+        assent=await listen()
+        await heard(assent,"yes, go ahead")
+        await expect(status).to_contain_text("Tap Confirm set")
+        assert await read()==original
+        await review.get_by_role("button",name="Cancel set review",exact=True).click()
+        native_count=await page.evaluate("()=>assistedPosts.filter(m=>m.type==='guidedListen').length")
+        await tap.evaluate("element=>element.click()")
+        assert await page.evaluate("()=>assistedPosts.filter(m=>m.type==='guidedListen').length")==native_count
+        await expect(review).to_be_hidden()
+        late=await listen()
+        await page.clock.run_for(18100)
+        await heard(late,words)
+        await expect(review).to_be_hidden()
+        assert await read()==original
+        focused=await listen()
+        await page.evaluate("""()=>{
+          let hidden=false;
+          Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
+          window.assistedVisibility=value=>{hidden=value;document.dispatchEvent(new Event('visibilitychange'));};
+          assistedVisibility(true);
+        }""")
+        await heard(focused,words)
+        await page.evaluate("()=>assistedVisibility(false)")
+        await expect(review).to_be_hidden()
+        assert await read()==original
+        accepted=await listen()
+        await heard(accepted,words)
+        await expect(review).to_contain_text("40 lb of assistance")
+        assert await read()==original
+        await confirm.click()
+        await expect(status).to_contain_text("Logged Assisted pull-up, set 1: 8 reps with 40 lb of assistance.")
+        logged=await read()
+        row=logged["exercises"][0]["sets"][0]
+        assert (row["id"],row["done"],row["r"],row["w"],row["u"])==("chosen",True,"8","40","lb")
+        assert logged["exercises"][0]["sets"][1]==original["exercises"][0]["sets"][1]
+        assert logged["restEnd"]-row["at"]==120000
+        await heard(accepted,words)
+        assert await read()==logged
+        assert await page.evaluate("()=>assistedRealCalls===0")
+        assert not requests and not errors,(requests,errors)
+        await ctx.close()
+        return
     await submit(words)
     await expect(review).to_contain_text("Assisted pull-up, set 1: 8 reps with 40 lb of assistance.")
     assert await read()==original and await page.evaluate("()=>assistedRealCalls===0&&!assistedPosts.some(m=>m.type==='guidedListen')")
@@ -1079,11 +1142,13 @@ async def foreground_dismissal(page):
     await expect_release(snapshot,False)
     print("PASS existing local file resumes once on deliberate dismissal, never on route or background teardown.")
 
-async def automatic_feedback(browser):
+async def automatic_feedback(browser,assisted_only=False):
     # Exercise the real Live sheet, Guided target and IndexedDB using a mocked
     # speech bridge. AI traffic is intercepted: a receipt may probe selected
     # cached audio but must never send the athlete’s words or generate speech.
-    for automatic, fallback, expected, cache in [
+    assisted_case=[("first set done, eight reps with forty pounds of assistance",
+                    "Grip slipped on the last rep","Grip slipped on the last rep",None)]
+    for automatic, fallback, expected, cache in assisted_case if assisted_only else assisted_case+[
         ("I left my keys in the car", "Grip slipped on the last rep", "Grip slipped on the last rep", None),
         ("It felt cold outside", None, "Last two reps slowed down", None),
         ("Too hard after the seventh rep", None, "Too hard after the seventh rep", "cold"),
@@ -1186,6 +1251,14 @@ async def automatic_feedback(browser):
             await expect(page.locator("#liveCoachFeedbackQuestion")).to_contain_text("Set 1 feedback")
             await expect(page.get_by_label("Workout feedback",exact=True)).to_have_value("")
             if fallback:
+                if automatic.endswith("of assistance"):
+                    await expect(page.locator("#liveCoachSetReview")).to_be_hidden()
+                    await page.get_by_role("button",name="Tap to answer",exact=True).click()
+                    await expect(status).to_contain_text("Listening for your feedback")
+                    await page.evaluate("text=>fixtureReply(fixtureLocalTurns.findLast(m=>m.type==='guidedListen').id,text)",automatic)
+                    await expect(status).to_contain_text("Nothing was logged")
+                    await expect(page.locator("#liveCoachSetReview")).to_be_hidden()
+                    assert all(v is None for v in await recorded())
                 n=await page.evaluate("()=>fixtureLocalTurns.filter(m=>m.type==='guidedListen').length")
                 await page.get_by_role("button",name="Tap to answer",exact=True).click()
                 await page.wait_for_function("n=>fixtureLocalTurns.filter(m=>m.type==='guidedListen').length>n",arg=n)
