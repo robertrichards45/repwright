@@ -885,6 +885,7 @@ window.RWGuidedSession = (() => {
       if (!enabled()) return;
       delete session.deferredPrompt;
       delete session.stationChoice;
+      delete session.completeSetReceipt;
       session.conversation?.refreshFeedback?.();
       const finished = exercise && exercise.sets.every(z => z.done);
       if (exercise?.kind === "cardio" && heartRateOn() && !set.hr) {
@@ -1076,11 +1077,48 @@ window.RWGuidedSession = (() => {
       if(words==="keep the workout order")return "keep";
       return null;
     }
+    function exactCompleteSetReceipt(){
+      const workout=state().ACTIVE, receipt=session?.completeSetReceipt;
+      if(!receipt)return null;
+      const {exercise,set,exerciseUid,exerciseId,exerciseName,setId,at,load,reps,unit,effort,rir,basis}=receipt;
+      if(window.location?.hash==="#train"&&enabled()&&receipt.workout===workout&&
+         workout.exercises.includes(exercise)&&!exercise.skipped&&exercise.sets.includes(set)&&
+         exercise.uid===exerciseUid&&exercise.exId===exerciseId&&exercise.name===exerciseName&&exercise.loadBasis===basis&&set.id===setId&&
+         lastLoggedSet(workout)?.set===set&&set.done===true&&set.at===at&&set.w===load&&set.r===reps&&
+         set.u===unit&&set.feedback?.effort===effort&&set.rir===rir)return receipt;
+      delete session.completeSetReceipt;
+      return null;
+    }
+    function recordCompleteSetReceipt(workout,next,review,result){
+      const exercise=next.e,set=exercise.sets[next.si];
+      const question=currentPrompt()?prompted:session.deferredPrompt;
+      const feedback=RWGuided.setEffortFeedback(review.setEffort);
+      if(!Object.hasOwn(review,"setRir")||review.setRir!==result.rirSaved||!result.feedbackSaved||
+         !feedback||feedback.effort==="pain"||question?.type!=="effort"||question.set||question.exercise!==exercise||
+         !validPromptTarget(question)||document.hidden||window.location?.hash!=="#train"||state().ACTIVE!==workout||
+         set?.id!==review.set||set.done!==true||!Number.isFinite(set.at)||set.w!==review.values.w||
+         set.r!==review.values.r||set.u!==review.values.u||set.feedback?.effort!==feedback.effort||set.rir!==result.rirSaved)return false;
+      session.completeSetReceipt={workout,exercise,set,exerciseUid:exercise.uid,exerciseId:exercise.exId,exerciseName:exercise.name,setId:set.id,
+        setLabel:setNumber(exercise,next.si),at:set.at,load:set.w,reps:set.r,unit:set.u,basis:exercise.loadBasis,
+        effort:feedback.effort,rir:result.rirSaved};
+      if(!exactCompleteSetReceipt())return false;
+      render();
+      return true;
+    }
+    function completeSetReceiptMarkup(){
+      const receipt=exactCompleteSetReceipt();
+      if(!receipt)return "";
+      const {exerciseName,setLabel,reps,load,unit,basis,effort,rir}=receipt;
+      const weight=load===""?"bodyweight":`${load} ${unit}${basis==="each"?" each":basis==="total"?" total":""}`;
+      const band={easy:"Easy",right:"About right",hard:"Hard"}[effort];
+      const message=`Logged ${exerciseName}, set ${setLabel}: ${reps} reps at ${weight}. Effort: ${band}. Reps in reserve: ${rir}.`;
+      return `<p id="guidedCompletedSetReceipt" role="status" aria-label="Saved set receipt" class="small" style="margin:0">${esc(message)}</p>`;
+    }
     function controls() {
       if (!enabled()) return offersManualResume(state().ACTIVE)
         ? '<div class="row wrap"><button class="btn sm pri" data-act="guideResume">Resume Guided Coach</button><button class="btn sm" data-act="guideStart">Guided Coach</button></div>'
         : '<button class="btn sm pri" data-act="guideStart">Guided Coach</button>';
-      return `<div class="card stack"><b>Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>
+      return `<div class="card stack"><b>Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>${completeSetReceiptMarkup()}
         <div class="row">${canListen() && !micMuted() ? '<button class="btn sm pri" data-act="guideListen">Voice check-in</button>' : ''}
         <button class="btn sm" data-act="liveCoach">Talk to Coach</button>
         <button class="btn sm" data-act="guideType">Type check-in</button>
@@ -1381,7 +1419,10 @@ window.RWGuidedSession = (() => {
       if (!enabled()) { toast("Turn on Guided Coach inside a workout first."); return; }
       listen(true);
     });
-    window.addEventListener("hashchange",()=>{revokeTypedPortionLease();if(session)delete session.stationChoice;});
+    window.addEventListener("hashchange",()=>{
+      revokeTypedPortionLease();
+      if(session){delete session.stationChoice;delete session.completeSetReceipt;}
+    });
     window.addEventListener("pagehide",revokeTypedPortionLease);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return;
@@ -1518,6 +1559,7 @@ window.RWGuidedSession = (() => {
           : "That set changed or its values are invalid. Check in again."),true,false,old.privateRead===true);
       }
       if (!enabled()) return;
+      if(Object.hasOwn(old,"setRir")&&recordCompleteSetReceipt(ACTIVE,n,old,result))return;
       if(old.repeatSameLoad){
         if(scope.localTurn)scope.localTurn.quiet=true;
         const rest=state().restEnd;
