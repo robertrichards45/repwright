@@ -75,8 +75,22 @@ async def main():
         assert await page.evaluate("fixtureMicStopped") == 0 and len(handshakes) == 1
         assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0].feedback || null")
         await expect(page.locator("#liveCoachFeedbackSpeak")).to_be_hidden()
-        await page.get_by_label("Workout feedback",exact=True).fill("Too hard after the sixth rep")
-        await page.locator("#liveCoachFeedbackSave").click()
+        # The model can stage the explicitly addressed pending check-in,
+        # not save it or choose a different workout. The answer stays local
+        # in the app response, even though the user's audio was live.
+        await page.evaluate("""()=>{
+          fixtureCoachPeer.events.onmessage({data:JSON.stringify({type:'response.function_call_arguments.done',
+            name:'beyondrep_review_feedback',call_id:'exact-checkin',arguments:JSON.stringify({
+              request:'Answer my workout check-in: Too hard after the sixth rep'})})});
+        }""")
+        exact_checkin=page.get_by_role("region",name="Review set feedback")
+        await expect(exact_checkin).to_contain_text("Set 1 feedback")
+        await expect(exact_checkin).to_contain_text("Too hard after the sixth rep")
+        await expect(page.get_by_label("Workout feedback",exact=True)).to_be_hidden()
+        assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0].feedback || null")
+        result=await page.evaluate("()=>JSON.parse(fixtureCoachEvents.find(e=>e.item?.call_id==='exact-checkin').item.output)")
+        assert result["saved"] is False and "sixth" not in result["say"]
+        await exact_checkin.get_by_role("button",name="Save feedback",exact=True).click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Saved feedback for Barbell bench press, set 1.")
         row = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0]")
         assert row["feedback"]["note"] == "Too hard after the sixth rep"

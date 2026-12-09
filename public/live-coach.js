@@ -158,7 +158,7 @@ window.RWLiveCoach = (() => {
         confirmButton.disabled = cancelButton.disabled = busy;
       }
       if (feedbackCard) {
-        feedbackCard.hidden = !target;
+        feedbackCard.hidden = !target || !!setDraft?.checkIn;
         feedbackHold.hidden = !target || !call;
         if (target?.key !== shownFeedback?.key) feedbackText.value = target?.draft || "";
         shownFeedback = target;
@@ -283,9 +283,27 @@ window.RWLiveCoach = (() => {
       },automatic ? FEEDBACK_LISTEN_MS : 18000);
       native({type:"guidedListen", id:current.id});
     }
+    function reviewWorkoutCheckIn(words) {
+      const m=/^(?:please )?(?:answer|save|log|record) (?:my |the |this )?workout check[ -]?in(?:\s*[:.,-]\s*|\s+)(.+)$/i.exec(words.trim());
+      if(!m)return null;
+      const target=feedback?.get(), note=m[1].trim();
+      if(target?.kind!=="effort")return {text:"There’s no workout effort check-in waiting. Nothing was saved."};
+      const parsed=window.RWGuided?.parseFeedback?.(note), type=window.RWGuided?.parse?.(note)?.type;
+      const effort=target.matches?.(note)||type==="question"&&(parsed?.effort||parsed?.stoppedEarly||parsed?.actualMinutes);
+      if(!note||note.length>280||note.includes("?")||!effort)
+        return {text:"Give a short answer about how it felt, or type it in the check-in box. Nothing was saved."};
+      const expires=Date.now()+45000;
+      return {text:"The check-in answer is ready to review. Tap Save feedback. Nothing is saved yet.",
+        summary:[target.name,target.scopeLabel,note].filter(Boolean).join(" · "),kind:"feedback",checkIn:true,commit:async()=>{
+          if(Date.now()>expires||document.hidden||!dialog.isConnected||feedback.get()?.key!==target.key)
+            return {text:"That check-in changed or expired. Nothing was saved."};
+          const result=await feedback.answer(target.key,note,new AbortController().signal,"typed");
+          return {text:result?.text||"No feedback was saved. Check Train and try again."};
+        }};
+    }
     function reviewSet(words, kind="set") {
       if(!setCapture||setSaving||document.hidden||!dialog.isConnected)return null;
-      const result=kind==="feedback"?setCapture.feedback?.(words):setCapture.review(words);
+      const result=kind==="feedback"?(reviewWorkoutCheckIn(words)||setCapture.feedback?.(words)):setCapture.review(words);
       if(!result)return null;
       // Only this local screen owns the commit; tool output never includes it.
       setDraft=result.commit?result:null;

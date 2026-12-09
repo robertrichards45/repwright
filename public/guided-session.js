@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     // Do not lose recognized words if this tab reloads before its exact set
     // save finishes. Keep temporary retry text out of the workout and AI history.
@@ -599,7 +599,11 @@ window.RWGuidedSession = (() => {
       if(overCap)return `Next up, ${e.name}, set ${setNumber(e,si)}. The entered target exceeds today’s equipment limit of ${cap.weight} ${cap.unit}. Review it first.`;
       return `Next up, ${e.name}, set ${setNumber(e, si)}.${z.r || e.target?.reps ? " Aim for " + (z.r || e.target.reps) + " reps." : ""}${z.w !== "" ? " Load " + z.w + " " + (z.u === "kg" ? "kilograms" : "pounds") + "." : ""}`;
     }
-    const phaseCue = next => window.RWWorkoutPhases?.nextGuidedCue(state().ACTIVE,next,Date.now(),{offerGeneral:state().S.settings.guidedWarmupOffer!==false});
+    const phaseCue = next => {
+      const {ACTIVE,S}=state();
+      return window.RWWorkoutPhases?.nextGuidedCue(ACTIVE,next,Date.now(),{offerGeneral:S.settings.guidedWarmupOffer!==false,
+        canUseActivity:id=>phaseActivityFits?.(ACTIVE,id) ?? false});
+    };
     const describeStep = next => phaseCue(next)?.message || describe(next);
     const restNoticeKind = phase => phase?.phase || (phase ? "warning" : "set");
     function nextCue(rest = false, textOnly = false) {

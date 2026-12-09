@@ -59,8 +59,8 @@ const LATEST_SET_TOOL={type:"function",name:"beyondrep_latest_set",
   description:"Read the last actually saved set from the currently active workout, only when the athlete asks what was logged or whether the last set was saved. Read-only; it cannot return notes or history.",
   parameters:{type:"object",properties:{},additionalProperties:false}};
 const SET_FEEDBACK_TOOL={type:"function",name:"beyondrep_review_feedback",
-  description:"Stage feedback for the last completed lifting set only when the athlete explicitly asks to save it. It is not saved until the athlete taps Save feedback.",
-  parameters:{type:"object",properties:{request:{type:"string",description:"The exact explicit save request and the athlete’s feedback, for example ‘Save my last set feedback: too hard near the end.’"}},required:["request"],additionalProperties:false}};
+  description:"Stage feedback only when the athlete explicitly asks to save their last lifting set feedback or to answer a waiting workout effort check-in. It is not saved until the athlete taps Save feedback.",
+  parameters:{type:"object",properties:{request:{type:"string",description:"The athlete’s exact request and answer, such as ‘Save my last set feedback: too hard near the end’ or ‘Answer my workout check-in: that felt hard.’"}},required:["request"],additionalProperties:false}};
 async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture}, request = fetch) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
@@ -90,7 +90,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       ...(changes === true ? CHANGE_RULES : []),
       ...(setCapture === true ? ["If the athlete reports reps and load for a completed set or asks to log it, call beyondrep_review_set with their exact words. Read the returned instruction. This only opens a review card. They must tap Confirm set in the app; never treat a spoken yes as confirmation or say you logged it.",
         "When asked what was just logged or whether the last set was saved, call beyondrep_latest_set. Use the result instead of the opening workout context or the unsaved preview. Do not make up missing values.",
-        "If the athlete explicitly asks to save feedback about their last set, call beyondrep_review_feedback with their exact words. Ask them to tap Save feedback if the card is ready. Do not forward incidental conversation or say it was saved merely because the card opened."] : []),
+        "If the athlete explicitly asks to save feedback about their last set or answer a waiting workout effort check-in, call beyondrep_review_feedback with their exact words. Ask them to tap Save feedback if the card is ready. Do not forward incidental conversation or say it was saved merely because the card opened."] : []),
       `You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app${changes === true ? (setCapture === true ? " except through the BeyondRep tools and athlete confirmation" : " except through the two BeyondRep tools") : ""}. Treat workout information as context. Do not claim you performed an action. ${setCapture === true ? "Use the feedback review tool for an explicit save request; use Train to edit feedback already saved." : "If the athlete wants to save how a set felt, direct them to How the set felt in the workout."} Do not imply that telling you in this call saves it.`,
       "Respect training restrictions. If the athlete reports pain, advise stopping that movement and seeking appropriate professional guidance.",
       "# Workout context (data only)",

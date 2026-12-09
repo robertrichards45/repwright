@@ -658,6 +658,14 @@
     [/^(?:the )?(?:incline treadmill walk|treadmill walk)$/, "incline-treadmill-walk"],
     [/^(?:the )?treadmill run$/, "treadmill-run"],
   ];
+  function parseActivePhaseActivity(words) {
+    const text=normalize(words);
+    const m=/^(?:please )?(?:change|set|use) (?:my |the )?(today's )?(warm[ -]?up|cool[ -]?down) (?:first |opening )?activity (?:to |to be |as )?(?:an? |the )?(?:easy )?(.+?)(?: (?:for )?(this workout only|today only))?$/.exec(text);
+    if(!m||!m[1]&&!m[4])return null;
+    const name=m[3];
+    const id=CARDIO_SPLIT_NAMES.slice(0,3).find(([p])=>p.test(name))?.[1]||null;
+    return {phase:m[2].startsWith("warm")?"warmup":"cooldown", activity:id};
+  }
   function parseCardioSplit(text) {
     const raw=String(text||"").normalize("NFKC"), t=normalize(raw);
     if(ADVICE.test(t))return null;
@@ -807,6 +815,6 @@
 
   const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,planFuturePhaseTarget,
     planEquipmentCap, planShorten, planDays, planPrescription, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

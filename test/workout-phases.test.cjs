@@ -218,3 +218,16 @@ test('Guided Coach offers an unplanned cool-down only after working sets end',()
  assert.match(P.nextGuidedCue(timer,null,11).message,/timer is running/);
  assert.match(P.nextGuidedCue({...w,readiness:{level:'urgent'}},null).message,/Stop exercising/);
 });
+
+test('one-workout opening activity is bounded and skipped when it no longer fits',()=>{
+ const w={...workout(true),phaseActivities:{version:1,cooldown:'spin-bike-steady'}};
+ assert.match(P.nextGuidedCue(w,null).message,/stationary bike.*ease down/);
+ assert.doesNotMatch(P.nextGuidedCue(w,null,100,{canUseActivity:()=>false}).message,/stationary bike/);
+ assert.doesNotMatch(P.nextGuidedCue({...w,readiness:{level:'reduce'}},null).message,/stationary bike/);
+ assert.doesNotMatch(P.plan('cooldown','general',w,['constraint']).steps.join(' '),/stationary bike/);
+ assert.equal(P.phaseActivity({phaseActivities:{version:1,cooldown:'private free text'}},'cooldown'),null);
+ const parse=require('../public/coach-actions.js').parseActivePhaseActivity;
+ assert.deepEqual(parse("Change today's warm-up opening activity to easy rowing machine"),{phase:'warmup',activity:'rowing-machine-steady'});
+ assert.equal(parse("Change the warm-up opening activity to rowing next week"),null);
+ assert.deepEqual(parse("Change today's warm-up opening activity to row and bike"),{phase:'warmup',activity:null});
+});

@@ -1554,6 +1554,11 @@ async function startBlank(from) {
 function setLabelSeq(e) { let n = 0; return e.sets.map(z => { if (z.t === "w") return "W"; if (z.t === "d") return "D"; if (z.side !== "R") n++; return z.side ? `${z.t === "a" ? "A" : ""}${n}${z.side}` : z.t === "a" ? "A" : String(n); }); }
 let workoutPhaseWrite = false;
 const phaseCategory=workout=>sessionCategory(workout)||"general";
+function phaseActivityFits(workout,id){
+  const profile={...trainingProfile(),equipment:workoutEquipment(workout.exercises)};
+  const item=EXI.get(id);
+  return !!item&&!profile.limits?.length&&allowed(item,profile);
+}
 function prepareWorkoutPhase(workout,phase,action,mode,minutes){
   if(!workout||!window.RWWorkoutPhases||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)throw Error("Finish the current save first.");
   if(restEnd>Date.now()&&!(action==="timer"&&mode==="discard"))throw Error("Finish the current rest timer first.");
@@ -1640,7 +1645,7 @@ VIEWS.train = () => {
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
   <div id="setFeedbackDraftRegion" ${draftNotice ? "" : "hidden"}>${draftNotice}</div>
   ${guide.controls()}
-  ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote()) : ""}
+  ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote(),id=>phaseActivityFits(A,id)) : ""}
   <details class="card"><summary>Workout audio</summary><div class="row">
     ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
     <button class="btn sm" data-premium="voiceCoach">Voice set logging</button></div></details>
@@ -3117,7 +3122,7 @@ async function dispatchGuidedAction(action) {
   }
   if(action.type==="workout_phase_read"&&window.RWWorkoutPhases){
     if(action.mode==="saved")return {ok:true,message:coachWorkoutSavedNote(workout)};
-    return {ok:true,message:RWWorkoutPhases.coachStatus(workout,action.phase,action.mode,phaseCategory(workout),trainingProfile().limits||[])};
+    return {ok:true,message:RWWorkoutPhases.coachStatus(workout,action.phase,action.mode,phaseCategory(workout),trainingProfile().limits||[],Date.now(),id=>phaseActivityFits(workout,id))};
   }
   if((action.type==="preview_workout_phase"||action.type==="workout_phase")&&window.RWWorkoutPhases){
     const mode=action.mode, changes=["performed","skipped"].includes(mode)?mode:"timer";
@@ -7083,43 +7088,59 @@ function reviewCoachPlanMove(move){
   };
 }
 function coachActivePhaseRequest(words) {
+  const activity=RWCoachActions.parseActivePhaseActivity(words);
+  if(activity)return activity;
   const text=RWCoachActions.normalize(words);
   const m=/^(?:please )?(?:set|change|make) (?:my |the )?(today's )?(warm[ -]?up|cool[ -]?down) (?:timer )?target (?:to |at )?(\d+(?:\.\d+)?|[a-z]+) min(?:ute)?s?(?: (?:for |in )?(this workout only|today only))?$/.exec(text);
   if(!m||!m[1]&&!m[4])return null;
   const wordsToMinutes=["","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen"];
   return {phase:m[2].startsWith("warm")?"warmup":"cooldown",minutes:Number.isFinite(Number(m[3]))?Number(m[3]):wordsToMinutes.indexOf(m[3])};
 }
-async function coachActivePhaseTarget(q,{phase,minutes}){
+async function coachActivePhaseTarget(q,{phase,minutes,activity}){
   const workout=ACTIVE, engine=window.RWWorkoutPhases;
   const label=phase==="warmup"?"Warm-up":"Cool-down";
-  if(!Number.isInteger(minutes)||minutes<1||minutes>15)
+  const movement=activity!==undefined, chosen=movement?engine?.activityLabel(activity):null;
+  if(movement&&!chosen)return coachPost(q,"Name an easy stationary bike, elliptical, or rowing machine for this workout only. Nothing changed.");
+  if(!movement&&(!Number.isInteger(minutes)||minutes<1||minutes>15))
     return coachPost(q,"Use 1 to 15 whole minutes. Nothing changed.");
   if(!workout||!engine)return coachPost(q,"Start a workout in Train to change a target for this workout only.");
-  const allowed=()=>ACTIVE===workout&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
+  const phaseCanChange=()=>ACTIVE===workout&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
     !engine.records(workout)[phase]&&(phase==="cooldown"||!engine.hasWork(workout));
-  if(!allowed())return coachPost(q,"That phase has started, is recorded, or has an active timer. Nothing changed.");
-  const before=engine.scheduledTargets(workout)||{};
-  if(before[phase]===minutes)return coachPost(q,"That’s already the target for this workout. Nothing changed.");
+  if(!phaseCanChange())return coachPost(q,"That phase has started, is recorded, or has an active timer. Nothing changed.");
+  const fits=()=>{
+    if(!movement)return true;
+    const recommendation=engine.plan(phase,"general",workout,trainingProfile().limits);
+    return !recommendation.warning&&!recommendation.restricted&&phaseActivityFits(workout,activity);
+  };
+  if(!fits())return coachPost(q,"That activity doesn’t fit today’s available equipment, workout readiness, or activity rules. Nothing changed.");
+  const phaseField=movement?"phaseActivities":"phaseTargets";
+  const before=movement?{warmup:engine.phaseActivity(workout,"warmup"),cooldown:engine.phaseActivity(workout,"cooldown")}:
+    engine.scheduledTargets(workout)||{};
+  const value=movement?activity:minutes;
+  if(before[phase]===value)return coachPost(q,"That’s already set for this workout. Nothing changed.");
   const expected=guidedWorkoutKey(workout),draft=JSON.parse(expected);
-  draft.phaseTargets={version:1,warmup:before.warmup??null,cooldown:before.cooldown??null,[phase]:minutes};
-  return offerCoachChange(q,{title:`${label} target`,scopeLabel:"This workout only",phaseTarget:true,
-    rows:[{label,before:before[phase]?`${before[phase]} min`:"No saved target",after:`${minutes} min`}]},async()=>{
+  draft[phaseField]={version:1,warmup:before.warmup??null,cooldown:before.cooldown??null,[phase]:value};
+  const detail=movement?"opening activity":"target", after=movement?chosen:`${minutes} min`;
+  const previous=movement?engine.activityLabel(before[phase])||"Coach suggestion":before[phase]?`${before[phase]} min`:"No saved target";
+  return offerCoachChange(q,{title:`${label} ${detail}`,scopeLabel:"This workout only",phaseTarget:true,
+    rows:[{label,before:previous,after}]},async()=>{
       await waitForLocalActiveWrites();
       if(guidedWrite||workoutPhaseWrite||finishingWorkout||equipmentTodayWrite)
         return {ok:false,message:"Another workout update is saving. Try again."};
-      const changed={ok:false,stale:true,message:"The workout changed. Ask again to update the current phase target."};
-      if(!allowed()||guidedWorkoutKey(workout)!==expected)return changed;
+      const changed={ok:false,stale:true,message:"The workout changed. Ask again to update the current phase."};
+      if(!phaseCanChange()||!fits()||guidedWorkoutKey(workout)!==expected)return changed;
       workoutPhaseWrite=true;
       try{
         if(!await RWDB.compareAndPutActive(expected,draft)){queueOtherWindowRefresh();return changed;}
-        if(guidedWorkoutKey(workout)===expected&&ACTIVE===workout)workout.phaseTargets=draft.phaseTargets;
+        if(guidedWorkoutKey(workout)===expected&&ACTIVE===workout)workout[phaseField]=draft[phaseField];
         else queueOtherWindowRefresh();
         const saved=JSON.stringify(await RWDB.get("kv","active"));
         if(saved!==JSON.stringify(draft))return {ok:false,message:"I couldn’t verify the target. Check Train before trying again."};
-        return {ok:true,message:`${label} target saved at ${minutes} minutes for this workout only. No timer was started and no activity was logged.`,
+        return {ok:true,message:movement?`${label} opening activity saved: ${chosen}, for this workout only. No timer was started and no activity was logged.`:
+          `${label} target saved at ${minutes} minutes for this workout only. No timer was started and no activity was logged.`,
           undo:{type:"active",before:expected,after:saved},after:()=>{if(route()==="train")render();}};
       }finally{workoutPhaseWrite=false;}
-    },`Change only this workout’s ${label.toLowerCase()} target to ${minutes} minutes? This won’t start the timer, log activity, or change the saved plan.`);
+    },`Change only this workout’s ${label.toLowerCase()} ${detail} to ${movement?chosen:`${minutes} minutes`}? This won’t start the timer, log activity, or change the saved plan.`);
 }
 async function coachFuturePhaseTarget(q,request){
   const program=prog(), start=S.startDate;
@@ -10140,7 +10161,7 @@ const guide = RWGuidedSession.install({
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
   dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
-  savePromptAnswer:saveGuidedPromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts,
+  savePromptAnswer:saveGuidedPromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits,
 });
 
 const premiumBridge=RWPremium.install({
