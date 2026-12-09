@@ -682,6 +682,8 @@ async def exact_named_swap_with_rest(browser):
     }""")
     await page.reload()
     async def say(text):
+        # Let this route finish rehydrating its saved transcript after reload.
+        await expect(field).to_be_visible()
         answers=page.locator("#chat .msg.a")
         idx=await answers.count()
         await field.fill(text)
