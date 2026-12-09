@@ -443,6 +443,115 @@ async def explicit_cap_scope(page,read):
     assert await read()==before, "an unknown gym can never fall back to today’s or the only saved gym"
 
 
+async def exact_cardio_split_source_duration(browser):
+    """An explicit source duration is selection criteria, never an estimate or retarget."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block",timezone_id="UTC")
+    blocked=[]
+    async def local_only(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            blocked.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    async def seed(minutes):
+        await page.evaluate("""async minutes=>{
+          const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+          Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+          s.profile.equipment=['el','bk','rw','tm'];s.activeProgramId='source-duration-plan';
+          s.startDate='2026-12-07';s.dayOverrides={};delete s.pause;
+          await RWDB.put('kv','state',s);
+          const machine=(min,note)=>({exId:'elliptical-steady',ex:'Elliptical — steady',kind:'cardio',
+            sets:1,reps:min+' min',rest:0,note});
+          await RWDB.put('programs','source-duration-plan',{id:'source-duration-plan',name:'Scope fixture',weeksTotal:3,
+            blocks:[{name:'Current and 20-minute Mondays',weeks:[1,2],days:[{dow:1,name:'Monday conditioning',items:[machine(20,'shorter Monday')]}]},
+            {name:'Later 30-minute Monday',weeks:[3],days:[{dow:1,name:'Monday conditioning',items:[machine(30,'longer Monday')]}]}]});
+          const exercises=minutes.map((min,i)=>{const item=machine(min,'source-'+min);return {
+            uid:'source-'+min,exId:item.exId,name:item.ex,kind:item.kind,target:{sets:1,reps:item.reps,note:item.note,rest:0},
+            sets:[{id:'source-row-'+i,t:'n',done:false,min:'',dist:''}]};});
+          await RWDB.put('kv','active',{id:'source-duration-workout',name:'Active conditioning',start:Date.now()-120000,swaps:[],exercises});
+        }""",minutes)
+        await page.reload()
+        await expect(field).to_be_visible()
+    read=lambda:page.evaluate("""()=>Promise.all([RWDB.get('kv','active'),
+      RWDB.get('programs','source-duration-plan'),RWDB.all('sessions')])""")
+    approval=page.locator('[data-act="coachChangeConfirm"]')
+    async def say(text):
+        answers=page.locator("#chat .msg.a")
+        prior=await answers.count()
+        await field.fill(text)
+        await field.press("Enter")
+        await expect(answers).to_have_count(prior+1)
+        return answers.last
+
+    active_request="Split the 20-minute elliptical block into elliptical, bike, and row machine in this workout only"
+    await seed([10,20])
+    before=await read()
+    answer=await say(active_request)
+    await expect(approval).to_have_count(1)
+    await expect(answer).to_contain_text("7 min")
+    await expect(answer).to_contain_text("6 min")
+    assert await read()==before
+    await approval.click()
+    await page.locator('[data-act="coachChangeUndo"]').last.wait_for()
+    edited,plan,history=await read()
+    assert edited["exercises"][0]==before[0]["exercises"][0]
+    assert [(row["exId"],row["target"]["reps"]) for row in edited["exercises"][1:]]==[
+        ("elliptical-steady","7 min"),("spin-bike-steady","7 min"),("rowing-machine-steady","6 min")]
+    assert plan==before[1] and history==before[2]
+    await page.locator('[data-act="coachChangeUndo"]').last.click()
+    await expect(page.locator("#chat .msg.a").last).to_contain_text("back the way it was")
+    assert await read()==before
+
+    await seed([30])
+    mismatch=await read()
+    answer=await say(active_request)
+    await expect(approval).to_have_count(0)
+    await expect(answer).to_contain_text("20")
+    assert await read()==mismatch
+
+    answer=await say("Split Monday's 20-minute elliptical block into elliptical, bike, and row machine going forward")
+    await expect(approval).to_have_count(0)
+    await expect(answer).to_contain_text("20")
+    assert await read()==mismatch, "later unequal Monday must not allow a partial future edit"
+
+    await page.evaluate("""async()=>{
+      const id='source-duration-plan', program=await RWDB.get('programs',id);
+      program.blocks[1].days[0].items[0].reps='20 min';
+      await RWDB.put('programs',id,program);
+    }""")
+    await page.reload()
+    await expect(field).to_be_visible()
+    recurring=await read()
+    answer=await say("Split Monday's 20-minute elliptical block into elliptical, bike, and row machine going forward")
+    await expect(approval).to_have_count(1)
+    await expect(answer).to_contain_text("Future Monday")
+    assert await read()==recurring
+    await approval.click()
+    await page.locator('[data-act="coachChangeUndo"]').last.wait_for()
+    current,saved,history=await read()
+    assert current==recurring[0] and history==recurring[2]
+    for block in saved["blocks"]:
+        expected=["20 min"] if 1 in block["weeks"] else ["7 min","7 min","6 min"]
+        assert [row["reps"] for row in block["days"][0]["items"]]==expected,block
+    await page.locator('[data-act="coachChangeUndo"]').last.click()
+    await expect(page.locator("#chat .msg.a").last).to_contain_text("back to the previous version")
+    restored=await read()
+    assert restored[0]==recurring[0] and restored[1]["blocks"]==recurring[1]["blocks"] and restored[2]==recurring[2]
+    assert not blocked and not errors,(blocked,errors)
+    await ctx.close()
+    print("  ok named split resolves the stated 20 minutes, refuses 30, and never partially edits mismatched Mondays")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -1412,6 +1521,7 @@ async def main():
             check(await read_correction()==initial and len(ai)==correction_calls,"Undo restores exact active workout without a provider call")
         check(not errors, f"no page errors {errors}")
         await stale_gym_switch(browser)
+        await exact_cardio_split_source_duration(browser)
         await browser.close()
     print("coach_change_accept: PASS")
 
