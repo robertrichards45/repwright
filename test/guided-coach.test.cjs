@@ -1340,3 +1340,25 @@ test("pause and resume recognize only an explicitly named lifting rest",()=>{
   assert.equal(RWGuided.parse("skip the rest timer").type,"skip_rest_timer");
   assert.equal(RWGuided.parse("how much rest is left?").type,"get_rest_timer");
 });
+
+test("pausing and resuming cardio requires an explicit interval tracker command",()=>{
+  for(const [input,type] of [
+    ["Pause cardio intervals","pause_cardio_interval"],
+    ["Resume cardio intervals","resume_cardio_interval"],
+    ["Coach, pause this interval timer","pause_cardio_interval"],
+    ["Hey Coach, could you please resume the cardio interval timer?","resume_cardio_interval"],
+    ["Unpause the current interval timer now please","resume_cardio_interval"],
+  ])assert.deepEqual(RWGuided.parse(input),{type},input);
+  for(const input of [
+    "Pause", "Resume", "Pause the timer", "Resume my bike", "Pause cardio", "Pause the interval",
+    "Pause intervals after the next round", "Pause my cardio intervals and move ahead",
+    "Can I pause my intervals?", "Should I pause cardio intervals?", "Do not pause cardio intervals",
+    "Pause the warm-up interval timer", "Resume my cooldown timer", "Pause my training program",
+    "Resume my bike intervals", "Resume my spin bike intervals", "Pause my rowing machine interval timer",
+    "Stop my bike intervals", "Restart the interval timer", "Pause cardio intervals\nconfirm",
+  ])assert.ok(!["pause_cardio_interval","resume_cardio_interval"].includes(RWGuided.parse(input).type),input);
+  assert.equal(RWGuided.parse("Pause my rest timer").type,"pause_rest_timer");
+  assert.equal(RWGuided.parse("Resume rest").type,"resume_rest_timer");
+  assert.equal(RWGuided.parse("Skip the rest timer").type,"skip_rest_timer");
+  assert.equal(RWGuided.parse("Pause coaching").type,"pause_coach");
+});

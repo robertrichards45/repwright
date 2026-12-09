@@ -113,6 +113,8 @@ async def main():
         rir_baseline=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
         await ask(rir_question,"0 reps in reserve")
         await expect(reply).to_contain_text("Barbell bench press, set 2")
+        await ask("How many reps did I have left in the tank on my last set?","0 reps in reserve")
+        await ask("What was my reported RIR on the last set?","0 reps in reserve")
         await ask("What did I log for my last set?","0 reps in reserve")
         await expect(reply).to_contain_text("8 reps, 135 lb, RPE 7")
         await expect(reply).not_to_contain_text("Saved elsewhere, not copied into chat")

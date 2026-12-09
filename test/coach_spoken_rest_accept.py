@@ -216,6 +216,38 @@ async def main():
             assert await read() == before
             assert await cancellations() == before_native
 
+        # Explicitly named cardio clocks are separate from lifting rest.
+        # A deliberate Guided confirmation and a typed Coach confirmation
+        # independently reach the same exact local persistence path.
+        await say("Pause the cardio intervals")
+        await expect(status).to_contain_text("Pause the current cardio interval?")
+        await expect(confirm).to_have_count(1)
+        assert await read()==before
+        await say("confirm")
+        await expect(status).to_contain_text("Cardio interval paused. No round was added.")
+        paused_cardio=await read()
+        assert paused_cardio["interval"]["pausedMs"]>0
+        assert paused_cardio=={**before,"interval":{**before["interval"],
+            "end":0,"pausedMs":paused_cardio["interval"]["pausedMs"]}}
+        assert await cancellations()==before_native
+        await say("Resume interval timer")
+        await expect(status).to_contain_text("Resume the paused cardio interval?")
+        await say("cancel")
+        assert await read()==paused_cardio
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await page.goto(BASE+"/#coach")
+        after_reload_native=await cancellations()
+        await ask("Resume interval timer")
+        interval_card=chat.locator(".cc-card").filter(has_text="Resume the paused cardio interval").last
+        await expect(interval_card).to_be_visible()
+        assert await read()==paused_cardio
+        await interval_card.get_by_role("button",name="Make this change",exact=True).click()
+        await expect(chat.locator(".msg.a").last).to_contain_text("Cardio interval resumed.")
+        resumed_cardio=await read()
+        assert resumed_cardio=={**before,"interval":{**before["interval"],"end":resumed_cardio["interval"]["end"]}}
+        assert resumed_cardio["interval"]["end"]>0 and await cancellations()==after_reload_native
+
         # Freeze the exact running deadline once; neither a reload nor the
         # former deadline passing may advance the paused clock or schedule audio.
         starts=lambda:page.evaluate("()=>fixtureNative.filter(x=>x.type==='restStart')")

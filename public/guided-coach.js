@@ -249,6 +249,9 @@
     // A between-set rest command must name rest; "the rest" alone can
     // mean the remainder of the workout, so only accept it with "timer".
     const restWords=text.replace(/^coach[:,]?\s+/,"");
+    const intervalHold=source.length<=100&&!/[\r\n]/.test(source)&&
+      /^(?:(?:can|could|would) you )?(?:please )?(pause|resume|unpause) (?:(?:the|this|my) )?(?:current )?(?:cardio intervals?(?: timer)?|interval timer)(?: now)?(?: please)?$/.exec(restWords);
+    if(intervalHold)return {type:intervalHold[1]==="pause"?"pause_cardio_interval":"resume_cardio_interval"};
     const restHold=source.length<=100&&!/[\r\n]/.test(source)&&
       /^(?:(?:can|could|would) you )?(?:please )?(pause|resume|unpause) (?:(?:the|this|my) )?(?:(?:current|lifting|between[ -]set) )?rest(?: timer| period)?(?: now)?(?: please)?$/.exec(restWords);
     if(restHold)return {type:restHold[1]==="pause"?"pause_rest_timer":"resume_rest_timer"};

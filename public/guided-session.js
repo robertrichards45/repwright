@@ -1,9 +1,11 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
-    const localRestCommand=type=>type==="get_rest_timer"||restEdit(type);
+    const intervalEdit=type=>intervalEditIntent?.(type)===true;
+    const timerEdit=type=>restEdit(type)||intervalEdit(type);
+    const localRestCommand=type=>type==="get_rest_timer"||timerEdit(type);
     const resting=()=>state().restPaused||state().restEnd>0;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     let typedPortionLease=null;
@@ -165,7 +167,7 @@ window.RWGuidedSession = (() => {
       };
       release.pending = () => ownsPanel() && scope.pending?.expiry > Date.now()
         ? scope.pending.description : "";
-      const privateReview=()=>scope.pending?.repeatSameLoad===true||privateMetric(scope.pending?.command?.type)||restEdit(scope.pending?.command?.type);
+      const privateReview=()=>scope.pending?.repeatSameLoad===true||privateMetric(scope.pending?.command?.type)||timerEdit(scope.pending?.command?.type);
       release.privateApproval = after => ownsPanel()&&privateReview()&&scope.pending.expiry>Date.now()&&scope.pending.createdAt>after;
       release.revokePrivateReview = () => {if(ownsPanel()&&privateReview())scope.pending=null;};
       const isEffortReply = text => {
@@ -250,7 +252,7 @@ window.RWGuidedSession = (() => {
         // A reviewed metric can survive moving from Train into the
         // conversation panel. A deliberate spoken confirmation there
         // must not send the private status to cloud speech.
-        const quiet=cardioMetricPairIntent?.(parsed.type)||!!actualRirIntent?.(text)||privateMetric(scope.pending?.command?.type)||restEdit(scope.pending?.command?.type);
+        const quiet=cardioMetricPairIntent?.(parsed.type)||!!actualRirIntent?.(text)||privateMetric(scope.pending?.command?.type)||timerEdit(scope.pending?.command?.type);
         const turn = scope.localTurn = {signal,text:"",quiet};
         try {
           await submit(text);
@@ -1279,13 +1281,13 @@ window.RWGuidedSession = (() => {
       status(text);
       render();
       if(change.repeatSameLoad||privateMetric(change.command?.type))return status(text);
-      if(restEdit(change.command?.type)&&!restPhoneReadbackEnabled())return sayPrivateRest(text);
+      if(timerEdit(change.command?.type)&&!restPhoneReadbackEnabled())return sayPrivateRest(text);
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
         return askPrompt({type:"confirmation", question:text, privateRead:change.privateRead===true,
           valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry});
       }
-      if(restEdit(change.command?.type))return sayPrivateRest(text);
+      if(timerEdit(change.command?.type))return sayPrivateRest(text);
       return say(text,true,false,change.privateRead===true);
     }
     async function confirm() {
@@ -1310,7 +1312,7 @@ window.RWGuidedSession = (() => {
           return status(result.message||(cardio?"The cardio round changed or couldn’t save. Check Train before trying again.":
             "The set changed or couldn’t save. Check Train before trying again."));
         }
-        if(restEdit(old.command.type))return sayPrivateRest(result.message||failure);
+        if(timerEdit(old.command.type))return sayPrivateRest(result.message||failure);
         if (!result.ok) return say(result.message || failure,true,false,old.privateRead===true);
         if (old.command.type === "workout_phase") {
           const advanced = old.command.phase === "warmup" && ["performed","skipped"].includes(old.command.mode) && !session.quiet;
@@ -1548,6 +1550,13 @@ window.RWGuidedSession = (() => {
         const scope=session,result=await dispatchAction(command);
         if(session===scope&&available()&&!document.hidden)return sayPrivateRest(result.message);
         return;
+      }
+      if(intervalEdit(command.type)){
+        if(expectedPrompt&&!explicitFeedback)return sayPrivateRest("Tap Voice check-in to review a cardio timer change.");
+        const review=localIntervalReview?.(ACTIVE,command.type);
+        if(!review?.ok){markRestReadOnlyTopic();return sayPrivateRest(review?.message||"No cardio interval is available.");}
+        return propose({kind:"action",privateRead:true,command:{...command,target:review.target}},
+          review.title+"? "+review.location+". Confirm or cancel.");
       }
       if(restEdit(command.type)){
         const review=localRestReview?.(ACTIVE,command.type);
