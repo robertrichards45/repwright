@@ -3,7 +3,7 @@ window.RWPremium = (() => {
     const {
       VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
       sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, countdownChime, state
+      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, countdownChime, state
     } = api;
     const copy = value => JSON.parse(JSON.stringify(value));
     const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`;
@@ -1372,18 +1372,15 @@ window.RWPremium = (() => {
       };
     }
     const nutrientLabel = key => ({cal:"Calories", protein:"Protein (g)", carbs:"Carbs (g)", fat:"Fat (g)"})[key];
-    async function addMeal(item) {
-      const {FOOD, fuelDate} = state();
-      (FOOD[fuelDate] ||= []).push({...item, id:uid()});
-      await saveFood(fuelDate);
-    }
+    let savedMealLogBusy=false;
     const mealItemsHTML = items => items.map(item => `${esc(item.name)} · ${round(Number(item.cal) || 0)} kcal`).join("<br>");
     function savedMealsDialog() {
       const {S, FOOD, fuelDate} = state();
       const today = FOOD[fuelDate] || [];
-      sheet(`<h3>Saved meals</h3><p class="small mute">Save selected foods as a reusable meal. Logging a saved meal adds new entries without editing the original.</p>
+      const dialog=sheet(`<h3>Saved meals</h3><p class="small mute">Save selected foods as a reusable meal. Logging a saved meal adds new entries without editing the original.</p>
         <div class="list">${(S.savedMeals || []).map(m => `<div class="li"><span class="grow"><b>${esc(m.name)}</b><span class="small mute">${mealItemsHTML(m.items)}</span></span>${btn("logSavedMeal","Log",`data-id="${esc(m.id)}"`)}${btn("deleteSavedMeal","Delete",`data-id="${esc(m.id)}"`)}</div>`).join("") || "<p class='small mute'>No reusable meals yet.</p>"}</div>
         ${today.length ? `<label class="f">New meal name<input id="rwMealName" maxlength="60"></label><div class="list">${today.map((f,i) => `<label class="li"><input type="checkbox" data-rw-meal-index value="${i}" checked> ${esc(f.name)}</label>`).join("")}</div>${btn("saveMeal","Save selected foods")}` : "<p class='small mute'>Log food on the selected day to save it as a reusable meal.</p>"}`);
+      dialog.savedMealScope={day:fuelDate,wasToday:fuelDate===ymd()};
     }
     async function savedMealAction(action, button) {
       const {S, FOOD, fuelDate} = state();
@@ -1398,10 +1395,20 @@ window.RWPremium = (() => {
         S.savedMeals = S.savedMeals.filter(m => m.id !== button.dataset.id);
         await saveState(); savedMealsDialog();
       } else {
-        const meal = S.savedMeals.find(x => x.id === button.dataset.id);
-        if (!meal) return;
-        (FOOD[fuelDate] ||= []).push(...meal.items.map(item => ({...copy(item), id:uid()})));
-        await saveFood(fuelDate); closeSheet(); render(); toast(`${meal.name} logged.`);
+        const meal=S.savedMeals.find(x=>x.id===button.dataset.id), dialog=button.closest("#sheet");
+        if(!meal||savedMealLogBusy||!dialog?.isConnected)return;
+        const scope=dialog.savedMealScope;
+        if(!scope||route()!=="fuel"||scope.day!==fuelDate||(scope.wasToday&&scope.day!==ymd()))
+          return toast("The journal day changed. Reopen Saved meals.");
+        const items=meal.items.map(item=>({...copy(item),id:uid()}));
+        savedMealLogBusy=button.disabled=true;
+        try{
+          FOOD[scope.day]=await RWDB.appendFoodEntries(scope.day,items);
+          if(dialog.isConnected)closeSheet();
+          if(route()==="fuel")render();
+          toast(`${meal.name} logged.`);
+        }catch{toast("Couldn’t log this meal. Try again.");}
+        finally{savedMealLogBusy=button.disabled=false;}
       }
     }
     function voiceCoach() {

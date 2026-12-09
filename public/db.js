@@ -222,6 +222,28 @@ window.RWDB = (() => {
       const next=[...list,item];
       await req(store.put(next,day));return next;
     }),
+    removeFoodEntry: (day, expected) => tx("meals","readwrite",async store=>{
+      const current=await req(store.get(day));
+      const list=Array.isArray(current)?current:[];
+      const signature=JSON.stringify(expected);
+      const matches=list.flatMap((entry,i)=>JSON.stringify(entry)===signature?[i]:[]);
+      if(matches.length!==1)return {meals:list,removed:null};
+      const at=matches[0], next=list.slice(), [removed]=next.splice(at,1);
+      const neighbors={at,before:list[at-1]?.id,after:list[at+1]?.id};
+      await req(store.put(next,day));
+      return {meals:next,removed,neighbors};
+    }),
+    restoreFoodEntry: (day, entry, neighbors) => tx("meals","readwrite",async store=>{
+      const current=await req(store.get(day));
+      const list=Array.isArray(current)?current:[];
+      if(list.some(meal=>meal?.id===entry.id))return list;
+      const after=neighbors.after?list.findIndex(meal=>meal?.id===neighbors.after):-1;
+      const before=neighbors.before?list.findIndex(meal=>meal?.id===neighbors.before):-1;
+      const at=after>=0?after:before>=0?before+1:Math.min(neighbors.at,list.length);
+      const next=list.slice();
+      next.splice(at,0,entry);
+      await req(store.put(next,day));return next;
+    }),
     correctCompletedSet: (id, expected, rebuild) => tx("sessions","readwrite",async store=>{
       const current=await req(store.getAll()), match=current.find(entry=>entry.id===id);
       if(!match||JSON.stringify(match)!==expected)return {saved:false};
