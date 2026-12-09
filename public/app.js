@@ -3020,14 +3020,14 @@ async function changeRestTimer(workout,deadline,change,coachTarget=null) {
   guidedWrite=restControlWrite=true;
   let saved,verified=false;
   try {
-    saved=await RWDB.compareAndPutActive(expected,draft);
+    saved=await RWDB.compareAndPutActive(expected,draft,coach?{restDeadline:deadline}:undefined);
     verified=saved&&(!coach||guidedWorkoutKey(await RWDB.get("kv","active"))===guidedWorkoutKey(draft));
   } catch {
     if(saved)queueOtherWindowRefresh();
     return fail(coach?"Couldn’t verify the rest timer change. Check Train.":"Couldn’t save the rest timer change. Try again.", "storage");
   } finally {guidedWrite=restControlWrite=false;}
   if (!verified || ACTIVE!==workout || guidedWorkoutKey(workout)!==expected) {
-    if (saved && ACTIVE===workout)activeSyncBase??=expected;
+    if ((saved||coach) && ACTIVE===workout)activeSyncBase??=expected;
     queueOtherWindowRefresh();
     return fail("The rest timer changed. Review it in Train.");
   }
@@ -7750,11 +7750,7 @@ function liveCoach(previewOnly = false) {
       const start=coachStartTodayWorkout(words,()=>!signal.aborted);
       if(start){const result=await start;return {text:result.text,quiet:true};}
       const restIntent=RWGuided.parse(words).type;
-      if(restIntent==="get_rest_timer"){
-        const text=await liftingRestReadback();
-        return signal.aborted?null:{text,quiet:true};
-      }
-      if(restIntent==="skip_rest_timer"){
+      if(restIntent==="get_rest_timer"||restIntent==="skip_rest_timer"){
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
@@ -9288,10 +9284,14 @@ async function coachActiveSetPair(q,parsed){
     },`Change the last logged set of ${review.exercise} to ${review.after}? Nothing changes until you confirm.`);
 }
 const restUnrelatedReply="No rest timer change is waiting for confirmation. Use the button on the other review to apply it.";
+function coachApprovalDirection(text,parsed){
+  if(parsed.type==="confirm"||/^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(text))return "confirm";
+  if(parsed.type==="cancel"||/^(?:no|nope|cancel|never ?mind|don't|leave it|stop)\b/.test(text))return "cancel";
+  return null;
+}
 function recentRestNoWriteReply(words,parsed=RWGuided.parse(words)){
   const exact=RWCoachActions.normalize(words);
-  if(!["confirm","cancel"].includes(parsed.type)&&!/^(?:yes|yeah|yep|ok|okay|do it|go ahead|apply it|save it|sounds good|no|nope)$/.test(exact))
-    return null;
+  if(!coachApprovalDirection(exact,parsed))return null;
   const latest=CHAT.findLast(row=>row.role==="assistant");
   const at=latest?.restNoWriteAt, now=Date.now();
   return latest?.local===true&&Number.isFinite(at)&&now>=at&&now-at<90000?at:null;
@@ -9312,7 +9312,7 @@ async function coachChangeTurn(q, stage = "all") {
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
   if(parsed.type==="skip_rest_timer"){await coachRestSkip(q);return true;}
-  if(parsed.type==="get_rest_timer"){await coachPost(q,await liftingRestReadback());return true;}
+  if(parsed.type==="get_rest_timer"){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
   // 1. Answers to a pending suggestion, by voice or text.
   const pending = stage === "requests" ? null : pendingCoachChange();
   if(stage!=="requests"){
@@ -9324,12 +9324,13 @@ async function coachChangeTurn(q, stage = "all") {
       return true;
     }
   }
-  if (pending && (parsed.type === "confirm" || /^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(text))) {
+  const approval=coachApprovalDirection(text,parsed);
+  if (pending && approval==="confirm") {
     await chatAppend({role:"user", content:q, local:true});
     await confirmCoachChange(pending.id);
     return true;
   }
-  if (pending && (parsed.type === "cancel" || /^(?:no|nope|cancel|never ?mind|don't|leave it|stop)\b/.test(text))) {
+  if (pending && approval==="cancel") {
     await chatAppend({role:"user", content:q, local:true});
     await cancelCoachChange(pending.id);
     return true;

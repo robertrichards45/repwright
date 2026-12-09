@@ -106,6 +106,18 @@ async def main():
         assert after == {**{k:v for k,v in initial.items() if k!="restSource"}, "restEnd":0, "restFor":""}
         assert await cancellations() == before_native + 1
 
+        # A later explicit rest request must supersede a pending Guided set
+        # review, even if no timer is running.
+        await say("I did seven reps at 135 pounds")
+        await expect(confirm).to_be_visible()
+        await say("Skip the rest timer")
+        await expect(status).to_contain_text("No lifting rest timer is running.")
+        await expect(confirm).to_have_count(0)
+        await say("yes")
+        await expect(status).to_contain_text("No rest timer change is waiting for confirmation.")
+        assert await read() == after
+        assert await cancellations() == before_native + 1
+
         # Ordinary Coach chat uses the same local action when Guided speech is unavailable.
         await guide("rest")
         await page.goto(BASE+"/#coach")
@@ -135,7 +147,12 @@ async def main():
         await expect(older.get_by_role("button",name="Make this change",exact=True)).to_be_visible()
         await ask("Skip the rest timer")
         await expect(chat.locator(".msg.a").last).to_contain_text("No lifting rest timer is running.")
-        await ask("yes")
+        await ask("yes, go ahead")
+        await expect(chat.locator(".msg.a").last).to_contain_text("No rest timer change is waiting for confirmation.")
+        assert await read()==frozen
+        await ask("Rest timer status")
+        await expect(chat.locator(".msg.a").last).to_contain_text("No rest timer is running.")
+        await ask("okay, go ahead")
         await expect(chat.locator(".msg.a").last).to_contain_text("No rest timer change is waiting for confirmation.")
         assert await read()==frozen
         await older.get_by_role("button",name="Cancel",exact=True).click()
@@ -153,6 +170,25 @@ async def main():
         await expect(page.get_by_text(re.compile(r"rest timer changed", re.I)).first).to_be_visible()
         assert await read() == newer
         assert await cancellations() == before_native
+
+        await guide("rest")
+        before_native=await cancellations()
+        snapshot=await read()
+        await say("Skip the rest timer")
+        await expect(confirm).to_be_visible()
+        # Model the clock crossing the deadline *inside* the queued IDB write;
+        # no early-skip alarm cancellation may be sent if that happens.
+        await page.evaluate("""()=>{
+          const write=RWDB.compareAndPutActive, clock=Date.now;
+          RWDB.compareAndPutActive=(expected,next,options)=>{
+            if(!options?.restDeadline)return write(expected,next,options);
+            Date.now=()=>options.restDeadline;
+            return write(expected,next,options).finally(()=>{Date.now=clock});
+          };
+        }""")
+        await confirm.click()
+        await expect(page.get_by_text(re.compile(r"rest timer changed",re.I)).first).to_be_visible()
+        assert await read()==snapshot and await cancellations()==before_native
 
         for mode in ("warmup", "cardio"):
             await guide(mode)

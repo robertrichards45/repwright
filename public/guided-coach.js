@@ -170,7 +170,7 @@
     if(/^(?:(?:can|could|would) you )?(?:please )?(?:skip|end|cancel|stop) (?:(?:(?:the|this|my|current) )?(?:current )?rest timer|(?:(?:this|my|current) )?rest|(?:the |this |my )?(?:current )?rest period)(?: now| please)?$/.test(restWords))
       return {type:"skip_rest_timer"};
     const restQuestion=restWords.replace(/ please$/,"");
-    if(/^(?:please )?(?:check|show) (?:(?:the|my|this) )?(?:current )?rest timer$/.test(restQuestion)
+    if(restQuestion==="rest timer status"||/^(?:please )?(?:check|show) (?:(?:the|my|this) )?(?:current )?rest timer$/.test(restQuestion)
       || /^how much (?:rest|rest time) (?:is |do i have )?(?:still )?(?:left|remaining)$/.test(restQuestion)
       || /^how long (?:is )?(?:(?:my|this|the) )?rest (?:left|remaining)$/.test(restQuestion)
       || /^(?:how (?:much (?:time )?|long )(?:is |do i have )?(?:still )?|what(?:'s| is) )(?:left|remaining) (?:on|in) (?:(?:the|my|this) )?rest timer$/.test(restQuestion))

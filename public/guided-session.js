@@ -1321,6 +1321,15 @@ window.RWGuidedSession = (() => {
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
       return announceSetReceipt(text,{feedbackSaved:result.feedbackSaved});
     }
+    function markRestReadOnlyTopic(){
+      // An explicit rest topic replaces an older local review; it never
+      // leaves a generic follow-up able to save a set under the wrong topic.
+      const hadPending=!!session.pending;
+      session.pending=null;
+      if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+      session.restSkipRefusedAt=Date.now();
+      if(hadPending)render();
+    }
     async function submit(text, expectedPrompt, explicitFeedback = false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       const {ACTIVE,S} = state();
@@ -1336,13 +1345,14 @@ window.RWGuidedSession = (() => {
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
       const timerRefused=session.restSkipRefusedAt;
-      if(!session.pending&&Number.isFinite(timerRefused)&&Date.now()>=timerRefused&&Date.now()-timerRefused<30000&&
-        (["confirm","cancel"].includes(command.type)||/^(?:ok|okay|apply it|sounds good)$/i.test(text.trim())))
+      if(Number.isFinite(timerRefused)&&Date.now()>=timerRefused&&Date.now()-timerRefused<30000&&
+        (["confirm","cancel"].includes(command.type)||command.type==="question"&&/^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good|no|nope|cancel|never ?mind|don't|leave it|stop)\b/i.test(text.trim())))
         return status("No rest timer change is waiting for confirmation. Use the button on the other review to apply it.");
       delete session.restSkipRefusedAt;
       if(["get_rest_timer","skip_rest_timer"].includes(command.type)&&expectedPrompt&&!currentPrompt(expectedPrompt))
         return status("That check-in expired. Your answer wasn’t saved.");
       if(command.type==="get_rest_timer"){
+        markRestReadOnlyTopic();
         const scope=session,result=await dispatchAction(command);
         if(session===scope&&available()&&!document.hidden)return say(result.message,true,false,true);
         return;
@@ -1350,7 +1360,7 @@ window.RWGuidedSession = (() => {
       if(command.type==="skip_rest_timer"){
         const deadline=state().restEnd,target=workoutTarget?.(ACTIVE);
         if(!target||!Number.isFinite(deadline)||deadline<=Date.now()||ACTIVE?.interval||ACTIVE?.outdoorRun||ACTIVE?.phaseTimer||ACTIVE?.restEnd!==deadline){
-          session.restSkipRefusedAt=Date.now();
+          markRestReadOnlyTopic();
           return status("No lifting rest timer is running.");
         }
         return propose({kind:"action",privateRead:true,command:{...command,target,deadline}},
