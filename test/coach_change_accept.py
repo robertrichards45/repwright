@@ -48,6 +48,159 @@ def check(cond, label):
     if not cond: raise Fail(label)
     print("  ok", label)
 
+async def stale_gym_switch(browser):
+    """A gym preview cannot erase a set completed after it opened."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    posts=[]
+    async def no_provider(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        if r.request.method!="GET":
+            posts.append(r.request.url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",no_provider)
+    writer=await ctx.new_page()
+    await writer.route("**/passive-gym-writer",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+    await writer.goto(BASE+"/passive-gym-writer")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate(SEED)
+    await page.reload()
+    pending=page.locator("[data-act=coachChangeConfirm]")
+    reply=page.locator("#chat .msg.a").last
+    read=lambda:page.evaluate("""()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','gymProfiles'),
+        RWDB.all('programs'),RWDB.all('sessions')])""")
+
+    async def say():
+        await field.fill("I'm at Big Gym today")
+        await field.press("Enter")
+        await expect(pending.last).to_be_visible()
+        await expect(reply).to_contain_text("Use Big Gym for this workout")
+
+    for mode in ("new-set","new-workout","new-cap","readback-undo"):
+        await page.evaluate("""async mode=>{
+          const row=(id,done=false)=>({id,t:'n',done,w:done?'160':'',r:done?'6':'',u:'lb',...(done?{at:Date.now()-10000}:{})});
+          const exercise={uid:'press',exId:'leg-press-standard-stance',name:'Leg press — standard stance',kind:'strength',
+            target:{sets:3,reps:'6',rest:120},sets:[row('existing',true),row('target'),row('untouched')]};
+          await RWDB.put('kv','active',{id:'preview-'+mode,name:'Exact gym switch',programId:'cp',
+            start:Date.now()-180000,swaps:[],equipmentToday:{version:1,gym:{id:'home',label:'Home'},available:['lp']},
+            exercises:[exercise]});
+          const gyms=await RWDB.get('kv','gymProfiles');
+          gyms.find(g=>g.id==='big').loadLimits=[{exerciseId:'leg-press-standard-stance',basis:'',weight:250,unit:'lb'}];
+          await RWDB.put('kv','gymProfiles',gyms);
+        }""",mode)
+        await page.reload()
+        before=await read()
+        await say()
+        await expect(reply).to_contain_text("250 lb")
+        assert await read()==before, "preview must not change any stored workouts or gym data"
+
+        await field.evaluate("field=>field.blur()")
+        if mode=="readback-undo":
+            replies=page.locator("#chat .msg.a")
+            review_index=(await replies.count())-1
+            # Leave the real CAS untouched. Hold only its first post-commit
+            # readback; a passive tab then installs and announces newer data.
+            await page.evaluate("""()=>{
+              const cas=RWDB.compareAndPutActive, get=RWDB.get;
+              let armed=false;
+              RWDB.compareAndPutActive=async(...args)=>{
+                const saved=await cas(...args);
+                if(saved&&typeof args[2]?.expectedGymProfiles==='string'){
+                  RWDB.compareAndPutActive=cas;
+                  window.committedGymReview=args[1];
+                  armed=true;
+                }
+                return saved;
+              };
+              RWDB.get=async(store,key)=>{
+                if(armed&&store==='kv'&&key==='active'){
+                  armed=false;
+                  RWDB.get=get;
+                  await new Promise(resolve=>{window.continueGymReadback=resolve;});
+                }
+                return get(store,key);
+              };
+            }""")
+            await pending.last.click()
+            await page.wait_for_function("()=>!!window.continueGymReadback")
+            committed=await writer.evaluate("()=>RWDB.get('kv','active')")
+            assert committed==await page.evaluate("()=>window.committedGymReview")
+            assert committed["equipmentToday"]["gym"]["id"]=="big"
+            await writer.evaluate("""async()=>{
+              const active=await RWDB.get('kv','active');
+              active.id='newer-than-verified-gym';
+              active.name='New workout during readback';
+              active.exercises[0].sets[1]={id:'newer-set',t:'n',done:true,w:'190',r:'8',u:'lb',at:Date.now()};
+              await RWDB.put('kv','active',active);
+            }""")
+            await page.wait_for_function("()=>window.__rw.state.ACTIVE?.id==='newer-than-verified-gym'")
+            newer=await read()
+            await page.evaluate("()=>continueGymReadback()")
+            await expect(replies.nth(review_index+1)).to_contain_text("I couldn’t verify that exact workout adjustment. Check Train before trying again; Undo wasn’t offered.")
+            assert await read()==newer
+            assert newer[1:]==before[1:]
+            card=replies.nth(review_index)
+            await expect(card).to_contain_text("Save not verified")
+            await expect(card.locator("[data-act=coachChangeUndo], [data-act=coachChangeConfirm]")).to_have_count(0)
+            continue
+        await writer.evaluate("""async mode=>{
+          if(mode==='new-cap'){
+            const gyms=await RWDB.get('kv','gymProfiles');
+            gyms.find(g=>g.id==='big').loadLimits[0].weight=225;
+            await RWDB.put('kv','gymProfiles',gyms);
+            return;
+          }
+          const active=await RWDB.get('kv','active');
+          if(mode==='new-workout'){
+            active.id='replacement-active';
+            active.name='Replacement workout';
+            active.exercises[0].sets[1].id='replacement-set';
+          }else{
+            const at=Date.now();
+            Object.assign(active.exercises[0].sets[1],{done:true,w:'180',r:'7',at,
+              feedback:{note:'Distinct completed set',effort:'right',stoppedEarly:false}});
+            Object.assign(active,{restEnd:at+120000,restFor:active.exercises[0].name,
+              restSource:{exercise:'press',set:'target',at}});
+          }
+          await RWDB.put('kv','active',active);
+        }""",mode)
+        if mode=="new-set":
+            await page.wait_for_function("()=>window.__rw.state.ACTIVE.exercises[0].sets[1].done")
+        elif mode=="new-workout":
+            await page.wait_for_function("()=>window.__rw.state.ACTIVE.id==='replacement-active'")
+        newer=await read()
+        replies=page.locator("#chat .msg.a")
+        receipt_index=await replies.count()
+        await pending.last.click()
+        await expect(replies.nth(receipt_index)).to_contain_text("Nothing was saved because the records changed.")
+        assert await read()==newer, "stale approval must leave completed work, the newer workout, gym profiles, plans and History exactly intact"
+
+        if mode=="new-cap":
+            # The generic stale-review handler proposes the newly saved cap.
+            # Nothing is applied until the athlete expressly accepts again.
+            await expect(reply).to_contain_text("225 lb")
+            await expect(pending.last).to_be_visible()
+            assert await read()==newer
+            await pending.last.click()
+            await expect(reply).to_contain_text("Set up for Big Gym")
+            after=await read()
+            assert after[1:]==newer[1:]
+            new_active=after[0]
+            assert new_active["equipmentToday"]["gym"]["id"]=="big"
+            assert new_active["exercises"][0]["workoutLoadLimit"]=={"weight":225,"unit":"lb","fromGym":"Big Gym"}
+            assert new_active["exercises"][0]["sets"][0]==newer[0]["exercises"][0]["sets"][0]
+    assert not posts and not errors,(posts,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -662,6 +815,7 @@ async def main():
               "the Tuesday before Friday's start stays untouched; the next week's Tuesday receives the edit")
         check(len(ai)==scope_calls,"start-date scheduling is local with no AI calls")
         check(not errors, f"no page errors {errors}")
+        await stale_gym_switch(browser)
         await browser.close()
     print("coach_change_accept: PASS")
 

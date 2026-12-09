@@ -9136,9 +9136,12 @@ async function coachActiveWrite(P) {
     return {ok:false, message:"Another workout update was saving. Say yes again in a moment."};
   const result = await applyWorkoutProposal(P, true);
   if (!result?.ok) return {ok:false, stale:result?.reason !== "storage", message:result?.message || "The workout changed. Ask me again."};
-  const stored = await RWDB.get("kv", "active");
-  if (JSON.stringify(stored) !== JSON.stringify(ACTIVE)) return {ok:false, message:"I couldn’t confirm the workout saved. Check Train before trying again."};
-  return {ok:true, undo:{type:"active", before:P.expectedWorkout, after:JSON.stringify(ACTIVE)}};
+  // The receipt must verify this write, not a newer workout that both
+  // this window and storage happen to agree on after the await.
+  const applied=result.appliedWorkout, stored=await RWDB.get("kv","active").catch(()=>null);
+  if(typeof applied!=="string"||guidedWorkoutKey(stored)!==applied||guidedWorkoutKey(ACTIVE)!==applied)
+    return {ok:false, reason:"unverified",message:"I couldn’t verify that exact workout adjustment. Check Train before trying again; Undo wasn’t offered."};
+  return {ok:true, undo:{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
   async foodIntake(u) {
@@ -9636,11 +9639,21 @@ async function coachChangeTurn(q, stage = "all") {
   const cap = C.parseEquipmentCap(q);
   if (cap) { await coachEquipmentCap(q, cap); return true; }
   if (/\b(?:i'?m|i am|we'?re|training|working out|lifting|switch\w*|moving|back|use|using|change) (?:at|to|in)\b|\b(?:equipment|gear|setup)\b/.test(text)) {
-    let gyms = [];
-    try { gyms = RWNamedGyms.normalize((await RWDB.get("kv", "gymProfiles")) ?? null, Object.keys(RW.EQUIP)); } catch {}
+    const workout=ACTIVE, expectedWorkout=guidedWorkoutKey(workout);
+    let gyms = [], expectedGymProfiles;
+    try{
+      const raw=(await RWDB.get("kv","gymProfiles"))??null;
+      gyms=RWNamedGyms.normalize(raw,Object.keys(RW.EQUIP));
+      expectedGymProfiles=JSON.stringify(raw);
+    }catch{}
     const named = gyms.some(g => text.includes(C.normalize(g.label)));
     const where = (named || /\b(?:gym|hotel|garage)\b/.test(text)) ? C.parseGym(q, gyms) : null;
-    if (where) { await coachSwitchGym(q, where, gyms); return true; }
+    if (where) {
+      if(where.gym&&(ACTIVE!==workout||guidedWorkoutKey(ACTIVE)!==expectedWorkout))
+        await coachPost(q,"The workout changed while I was checking the gym. Ask again to review the active workout.");
+      else await coachSwitchGym(q,where,gyms,expectedGymProfiles);
+      return true;
+    }
   }
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
@@ -10074,13 +10087,15 @@ async function coachEquipmentCap(q, cap) {
 }
 // "I'm at Big Gym today": use that saved gym's equipment and its saved limits for this workout only. Exercises that
 // need missing equipment get the app's ranked substitutes; limits from the previous gym are dropped.
-async function coachSwitchGym(q, where, gyms) {
+async function coachSwitchGym(q, where, gyms, expectedGymProfiles) {
   if (where.unknown) return coachPost(q, gyms.length ? `I don’t have a saved gym called “${where.unknown}”. Your saved gyms: ${gyms.map(g => g.label).join(", ")}.`
     : "You don’t have any saved gyms yet. Add one in Train → Adjust today → Different gym today, and I can switch to it.");
   const gym = where.gym;
   if (!ACTIVE) return coachPost(q, `Start your workout, then tell me you’re at ${gym.label} and I’ll use its equipment and limits.`);
   if (ACTIVE.equipmentToday?.gym?.id === gym.id) return coachPost(q, `You’re already set up for ${gym.label} in this workout.`);
-  if (ACTIVE.interval || ACTIVE.outdoorRun) return coachPost(q, "Finish the timed interval or GPS run first, then switch gyms.");
+  if (ACTIVE.interval || ACTIVE.outdoorRun || ACTIVE.phaseTimer) return coachPost(q, "Finish or discard the current workout timer first, then switch gyms.");
+  if(typeof expectedGymProfiles!=="string")return coachPost(q,"I couldn’t verify the saved gym preset. Nothing was changed.");
+  const workout=ACTIVE, expectedWorkout=guidedWorkoutKey(workout);
   const P = proposeEquip([], "custom", gym.equipment);
   P.equipmentToday = {...P.equipmentToday, gym:{id:gym.id, label:gym.label}};
   const limits = [];
@@ -10096,9 +10111,14 @@ async function coachSwitchGym(q, where, gyms) {
     ...P.diff.filter(d => d.includes("→") || d.startsWith("Skip")).slice(0, 5).map(d => ({label:"Swap", before:"", after:d})),
     ...limits.slice(0, 3).map(l => ({label:`${gym.label} limit`, before:"", after:l}))];
   const swaps = P.diff.filter(d => d.includes("→")).length;
-  const say = `Got it, you’re at ${gym.label}. ${swaps ? `I’d swap ${swaps} ${swaps === 1 ? "exercise" : "exercises"} for what’s there` : "Everything left in today’s workout fits that gym’s equipment"}${limits.length ? `, and use your saved ${gym.label} limits (${limits.join("; ")})` : ""}. Your program and other gyms don’t change. Should I set this workout up for ${gym.label}?`;
+  const fit=swaps ? `I’d swap ${swaps} ${swaps===1?"exercise":"exercises"} for what’s there`
+    : P.rejected.length ? "I won’t swap the exercises that need review" : "Everything left in today’s workout fits that gym’s equipment";
+  const warning=P.rejected.length?` Review before continuing: ${P.rejected.slice(0,3).join(" ")}`:"";
+  const say = `Got it, you’re at ${gym.label}. ${fit}${limits.length ? `, and use your saved ${gym.label} limits (${limits.join("; ")})` : ""}.${warning} Your program and other gyms don’t change. Should I set this workout up for ${gym.label}?`;
   return offerCoachChange(q, {title:`Use ${gym.label} for this workout`, rows, reason:P.explain || "", scopeLabel:"This workout only", major:false}, async () => {
-    const r = await coachActiveWrite({...P, expectedWorkout:JSON.stringify(ACTIVE)});
+    if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expectedWorkout)
+      return {ok:false,stale:true,message:"Your workout changed after the gym review. Open a new review; nothing was changed."};
+    const r = await coachActiveWrite({...P,expectedWorkout,expectedGymProfiles});
     return r.ok ? {...r, message:`Set up for ${gym.label}. ${limits.length ? "Its saved limits apply today. " : ""}Your program is unchanged.`, after:() => coachResumeGuided()} : r;
   }, say);
 }
@@ -10646,12 +10666,13 @@ async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false){
   }
   equipmentTodayWrite=true;
   try{
-    if(!await RWDB.compareAndPutActive(expected,next)||ACTIVE!==workout||JSON.stringify(workout)!==expected){
+    const guard=P.expectedGymProfiles===undefined?undefined:{expectedGymProfiles:P.expectedGymProfiles};
+    if(!await RWDB.compareAndPutActive(expected,next,guard)||ACTIVE!==workout||JSON.stringify(workout)!==expected){
       if(!fromCoach)closeSheet();
-      return unable("Workout changed in another tab. Reopen it before applying changes.");
+      return unable(guard?"The workout or saved gym preset changed. Ask Coach to review it again.":"Workout changed in another tab. Reopen it before applying changes.");
     }
-    ACTIVE=next;if(!fromCoach)closeSheet();render();
     const applied=JSON.stringify(next);
+    ACTIVE=next;if(!fromCoach)closeSheet();render();
     const appliedMessage=changesEquipment?(P.clearEquipmentToday?"Usual equipment restored for this workout":"Equipment applied to this workout only"):
       thenEdit?"Applied to today only. You can edit the workout below.":"Applied to today only";
     toast(appliedMessage,async()=>{
@@ -10664,7 +10685,7 @@ async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false){
         ACTIVE=before;render();toast(changesEquipment?"Equipment adjustment undone.":"Workout adjustment undone.");
       }catch(error){warnSave(error);}finally{equipmentTodayWrite=false;}
     });
-    return {ok:true,message:changesEquipment?(P.clearEquipmentToday?"Usual equipment restored for this workout. Existing exercises did not change.":"Equipment applied to this workout only. Your saved program and home equipment did not change."):appliedMessage};
+    return {ok:true,appliedWorkout:applied,message:changesEquipment?(P.clearEquipmentToday?"Usual equipment restored for this workout. Existing exercises did not change.":"Equipment applied to this workout only. Your saved program and home equipment did not change."):appliedMessage};
   }catch(error){warnSave(error);return {ok:false,reason:"storage",message:"Could not save the workout change."};}finally{equipmentTodayWrite=false;}
 }
 async function acceptProposal(thenEdit) {
