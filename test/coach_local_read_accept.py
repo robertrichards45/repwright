@@ -99,6 +99,71 @@ async def main():
         saved=await page.evaluate("async()=>RWDB.get('kv','active')")
         assert saved["restEnd"]==ends+15000 and saved["workoutNote"]=="Saved by another view"
         assert paid==[]
+        async def recorded_work():
+            return await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+        async def number_seed(mode):
+            await ctx.set_offline(False)
+            await page.evaluate("""async mode=>{
+              const active=await RWDB.get('kv','active'), t=Date.now();
+              const base={uid:'named-bench-one',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                target:{sets:2,reps:8,rest:60},sets:[
+                  {id:'named-logged',t:'n',done:true,at:t-3000,r:'8',w:'135',u:'lb',rir:0,
+                    feedback:{note:'Private named set note must never leave',effort:'hard',stoppedEarly:false}},
+                  {id:'named-draft',t:'n',done:false,r:'17',w:'199',u:'lb'}]};
+              const similar={...base,uid:'incline-unique',exId:'barbell-incline-bench-press',name:'Incline barbell bench press',
+                sets:[{id:'incline-logged',t:'n',done:true,at:t-1000,r:'13',w:'165',u:'lb'}]};
+              const duplicate={...base,uid:'named-bench-two',sets:[{id:'duplicate-logged',t:'n',done:true,at:t-2000,r:'5',w:'455',u:'lb'}]};
+              active.exercises=mode==='similar-only'?[similar]:mode==='duplicate'?[base,similar,duplicate]:[base,similar];
+              active.restEnd=0;active.restFor='';delete active.restSource;
+              await RWDB.put('kv','active',active);
+            }""",mode)
+            await page.reload()
+            await expect(field).to_be_visible()
+            await ctx.set_offline(True)
+        async def ask_numbered(words,*expected):
+            replies=page.locator("#chat .msg.a")
+            n=await replies.count()
+            await field.fill(words)
+            await page.get_by_role("button",name="Send",exact=True).click()
+            reply=replies.nth(n)
+            await expect(reply).to_contain_text("On-device answer")
+            for marker in expected:
+                await expect(reply).to_contain_text(marker)
+            rendered=await reply.inner_text()
+            assert "Private named set note must never leave" not in rendered
+            return rendered
+        await number_seed("one")
+        exact=await recorded_work()
+        question="What did I log for set 1 of Barbell bench press?"
+        answer=await ask_numbered(question,"Barbell bench press","set 1","8 reps","135 lb","0 reps in reserve")
+        assert "hard" in answer.lower() and "165" not in answer
+        unfinished=await ask_numbered("What did I log for set 2 of Barbell bench press?","hasn’t been logged")
+        assert not any(fragment in unfinished for fragment in ("199 lb","17 reps","135 lb"))
+        assert await recorded_work()==exact and not paid
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        exact_guided=await recorded_work()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill(question)
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        readback=page.locator("#guidedStatus")
+        await expect(readback).to_contain_text("Barbell bench press, set 1: 8 reps, 135 lb, 0 reps in reserve")
+        assert "Private named set note must never leave" not in await readback.inner_text()
+        assert await recorded_work()==exact_guided and not paid
+        await page.goto(BASE+"/#coach")
+        await number_seed("duplicate")
+        exact=await recorded_work()
+        ambiguous=await ask_numbered(question,"more than once")
+        assert "135 lb" not in ambiguous and "455 lb" not in ambiguous
+        assert await recorded_work()==exact and not paid
+        await number_seed("similar-only")
+        exact=await recorded_work()
+        missing=await ask_numbered(question,"couldn’t find that exact exercise")
+        assert "165 lb" not in missing and "13 reps" not in missing
+        assert await recorded_work()==exact and not paid
+        assert "Private named set note must never leave" not in await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
         await ctx.set_offline(False)
         await page.goto(BASE+"/#settings")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()

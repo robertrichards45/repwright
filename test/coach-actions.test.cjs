@@ -634,6 +634,19 @@ test("Guided's written mixed check-in allows only one exact food and one workout
   ]) assert.deepEqual(C.parseGuidedPortionSnapshot(text),{unsupported:true},text);
 });
 
+test("an exact named set question only requests a current readback",()=>{
+  assert.deepEqual(C.parseCurrentNamedSetStatus("What did I log for set 1 of Barbell bench press?"),
+    {number:1,exercise:"barbell bench press"});
+  assert.deepEqual(C.parseCurrentNamedSetStatus("Hey Coach, did you save set two of Barbell bench press in this workout?"),
+    {number:2,exercise:"barbell bench press"});
+  for(const words of ["Save set 1 of Barbell bench press",
+    "What did I log for set 1 of Barbell bench press in my last workout?",
+    "Did you save set 49 of Barbell bench press?", "Did you save set 0 of Barbell bench press?",
+    "What did I log for set one or two of Barbell bench press?",
+    "What did I log for set 1 of Barbell bench press; start rest?"
+  ]) assert.equal(C.parseCurrentNamedSetStatus(words),null,words);
+});
+
 test("only an exact current or scheduled workout imperative can start Guided",()=>{
   for(const text of [
     "start my workout today",
