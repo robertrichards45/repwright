@@ -9064,6 +9064,12 @@ async function undoCoachChange(id) {
   try { result = await COACH_UNDO[undo.type]?.(undo) ?? {ok:false, message:"This change can’t be undone from Coach."}; }
   catch { result = {ok:false, message:"The undo couldn’t be written on this device."}; }
   finally { coachChangeBusy = false; }
+  if(result.reason==="unverified"){
+    message.change.status="unverified";
+    delete message.change.undo;
+    await coachPost(null,result.message||"I couldn’t verify the Undo. Check the records before trying again.");
+    return;
+  }
   if (result.ok) { message.change.status = "undone"; delete message.change.undo; }
   await coachPost(null, result.ok ? "Undone. " + (result.message || "Everything is back the way it was.") : "Nothing was undone. " + result.message);
 }
@@ -9135,13 +9141,20 @@ async function coachActiveWrite(P) {
   if (equipmentTodayWrite || guidedWrite || workoutPhaseWrite || finishingWorkout)
     return {ok:false, message:"Another workout update was saving. Say yes again in a moment."};
   const result = await applyWorkoutProposal(P, true);
-  if (!result?.ok) return {ok:false, stale:result?.reason !== "storage", message:result?.message || "The workout changed. Ask me again."};
-  // The receipt must verify this write, not a newer workout that both
-  // this window and storage happen to agree on after the await.
+  if (!result?.ok) return {ok:false, stale:!["storage","unverified"].includes(result?.reason), reason:result?.reason,
+    message:result?.message || "The workout changed. Ask me again."};
+  // Verify the exact transaction, not whichever state is current after
+  // readback. Dual-scope edits have one guarded Undo for both records.
   const applied=result.appliedWorkout, stored=await RWDB.get("kv","active").catch(()=>null);
-  if(typeof applied!=="string"||guidedWorkoutKey(stored)!==applied||guidedWorkoutKey(ACTIVE)!==applied)
-    return {ok:false, reason:"unverified",message:"I couldn’t verify that exact workout adjustment. Check Train before trying again; Undo wasn’t offered."};
-  return {ok:true, undo:{type:"active",before:P.expectedWorkout,after:applied}};
+  const withGym=P.gymUpdate!==undefined;
+  const storedGyms=withGym?await RWDB.get("kv","gymProfiles").then(raw=>JSON.stringify(raw??null)).catch(()=>undefined):undefined;
+  if(typeof applied!=="string"||guidedWorkoutKey(stored)!==applied||guidedWorkoutKey(ACTIVE)!==applied||
+      withGym&&(typeof result.appliedGyms!=="string"||storedGyms!==result.appliedGyms))
+    return {ok:false, reason:"unverified",message:withGym
+      ?"I couldn’t verify that exact workout and gym update. Check Train and Settings → Gyms; Undo wasn’t offered."
+      :"I couldn’t verify that exact workout adjustment. Check Train before trying again; Undo wasn’t offered."};
+  return {ok:true, undo:withGym?{type:"activeGym",before:P.expectedWorkout,after:applied,gymBefore:P.gymUpdate.expected,gymAfter:result.appliedGyms}
+    :{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
   async foodIntake(u) {
@@ -9186,6 +9199,25 @@ const COACH_UNDO = {
       render();
       return {ok:true, message:"Your workout is back the way it was."};
     } finally { equipmentTodayWrite = false; }
+  },
+  async activeGym(u) {
+    const workout=ACTIVE;
+    if(!workout||guidedWorkoutKey(workout)!==u.after||equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout)
+      return {ok:false,message:"The workout changed or another save is in progress. Neither change was undone."};
+    const previous=JSON.parse(u.before), priorGyms=JSON.parse(u.gymBefore);
+    equipmentTodayWrite=true;
+    try{
+      if(!await RWDB.compareAndPutActiveAndGyms(u.after,previous,u.gymAfter,priorGyms))
+        return {ok:false,message:"The workout or saved gym changed after that adjustment. Neither change was undone."};
+      if(ACTIVE===workout&&guidedWorkoutKey(workout)===u.after){
+        ACTIVE=previous;
+        try{render();}catch{queueOtherWindowRefresh();}
+      }else queueOtherWindowRefresh();
+      return {ok:true,message:"Undid the workout adjustment and the saved gym limit together."};
+    }catch{
+      queueOtherWindowRefresh();
+      return {ok:false,reason:"unverified",message:"I couldn’t verify the Undo. Check Train and Settings → Gyms before trying again."};
+    }finally{equipmentTodayWrite=false;}
   },
   async nutrition(u) {
     if (JSON.stringify(S.profile.foodPreferences || {}) !== u.after) return {ok:false, message:"Your nutrition targets changed after that. Edit them in your fitness profile."};
@@ -9279,8 +9311,10 @@ function offerActiveSwap(q, exercise, to, why) {
 }
 function offerActiveP(q, P, say, label = "This workout only") {
   if (!P?.diff?.length) return coachPost(q, P?.explain || "Today’s workout already fits.");
+  if(typeof P.expectedWorkout!=="string"||guidedWorkoutKey(ACTIVE)!==P.expectedWorkout)
+    return coachPost(q,"The workout changed before this review. Nothing was changed.");
   return offerCoachChange(q, {title:P.title, rows:P.diff.map(d => ({label:"Today", before:"", after:d})), reason:P.explain || "", scopeLabel:label, major:false, confirm:say},
-    async () => { const r = await coachActiveWrite({...P, expectedWorkout:P.expectedWorkout || JSON.stringify(ACTIVE)}); return r.ok ? {...r, message:"Done. I updated today’s workout and will coach you from the new plan.", after:() => coachResumeGuided()} : r; });
+    async () => { const r = await coachActiveWrite(P); return r.ok ? {...r, message:"Done. I updated today’s workout and will coach you from the new plan.", after:() => coachResumeGuided()} : r; });
 }
 
 // Voice (guided and live) uses the same engine. Returns what to say, or null when it isn't a change request.
@@ -10039,7 +10073,7 @@ async function coachEquipmentCap(q, cap) {
   const result = weight && allowedMovement ? RWCoachActions.planEquipmentCap({exercise:movement, weight, reps, sets, unit, cap:cap.cap, goal}, allowedOptions, gear) : {fits:true};
   coachChangeQuestion = null;
   const applyToWorkout = live && open.length && open.every(z=>z.t == null || z.t === "n") && allowedMovement && !live.assisted && !live.timed && !live.sides && !live.group
-    && !exerciseReportedPain(live) && !workout.interval && !workout.outdoorRun;
+    && !exerciseReportedPain(live) && !workout.interval && !workout.outdoorRun && !workout.phaseTimer;
   if (result.fits || !applyToWorkout) {
     const detail = !allowedMovement ? `I can’t verify ${movement.n} is available and suitable in that equipment setup. I won’t prescribe it for this workout.`
       : weight && weight <= cap.cap ? `${movement.n}: ${source} is ${weightLabel} ${unit}, which fits under ${cap.cap} ${unit}.`
@@ -10050,40 +10084,45 @@ async function coachEquipmentCap(q, cap) {
   }
   const [best, other] = result.options;
   const say = `${cap.cap} ${unit} is your machine’s limit, not your strength limit. ${source[0].toUpperCase()+source.slice(1)} is ${weightLabel} ${unit}. I recommend ${best.summary}: ${best.why}${other ? ` Another option is ${other.summary}. ${other.why}` : ""} ${gym ? `I’ll also remember the ${cap.cap} ${unit} limit for ${gym.label}, so a better-equipped gym keeps your normal targets.` : ""} Should I change today’s remaining sets?`;
-  const save = async () => {
-    const stale = {ok:false, stale:true, message:"The workout or its equipment changed. Review the limit again before confirming."};
-    if (!stillCurrent() || JSON.stringify(actualGear()) !== gearKey || !allowed(EXI.get(best.exerciseId), {...trainingProfile(),equipment:actualGear()})) return stale;
-    if (gym && JSON.stringify((await RWDB.get("kv", "gymProfiles")) ?? null) !== expectedGyms) return stale;
-    if (!stillCurrent() || JSON.stringify(actualGear()) !== gearKey) return stale;
-    const after = cloneEx(workout.exercises), index = workout.exercises.indexOf(live), copy = after[index];
-    copy.workoutLoadLimit = {weight:cap.cap, unit};
-    if (best.exerciseId === movement.id) {
-      for (const set of copy.sets.filter(z => !recordedSet(copy, z) && z.t !== "w")) { set.w = String(best.weight); set.u = unit; set.r = ""; }
-      copy.target = {...copy.target, reps:best.reps, rest:best.rest, note:[copy.target?.note, best.tempo].filter(Boolean).join(" · ")};
-    } else {
-      const keep = copy.sets.filter(z => recordedSet(copy,z) || z.t === "w");
-      const replacement = makeExercise({exId:best.exerciseId, kind:"acc", sets:open.length, reps:best.reps, rest:copy.target?.rest});
-      replacement.planned = movement.id; replacement.workoutLoadLimit = {weight:cap.cap, unit};
-      for (const set of replacement.sets) { set.w = String(best.weight); set.u = unit; }
-      if (keep.length) { copy.sets = keep; after.splice(index + 1, 0, replacement); } else after.splice(index, 1, replacement);
+  const after=cloneEx(workout.exercises), index=workout.exercises.indexOf(live), copy=after[index];
+  copy.workoutLoadLimit={weight:cap.cap,unit};
+  if(best.exerciseId===movement.id){
+    for(const set of copy.sets.filter(z=>!recordedSet(copy,z)&&z.t!=="w")){
+      set.w=String(best.weight);set.u=unit;set.r="";
     }
-    const written = await coachActiveWrite({title:`Work within the ${cap.cap} ${unit} ${movement.n}`, after, diff:[best.summary], expectedWorkout});
-    if (!written.ok) return written;
-    let gymReceipt = "Save this gym under Settings → Gyms to remember the limit next time.";
-    if (gym) {
-      gymReceipt = "The workout changed, but I couldn’t verify the saved gym limit. Check Settings → Gyms.";
-      try {
-        const next = RWNamedGyms.rememberLoadLimit(raw, gym.id, {exerciseId:movement.id, basis:"", weight:cap.cap, unit}, Object.keys(RW.EQUIP));
-        if (await RWDB.compareAndPutGymProfiles(expectedGyms, next)) {
-          const stored = await RWDB.get("kv", "gymProfiles");
-          if (JSON.stringify(stored) === JSON.stringify(next)) gymReceipt = `Saved ${cap.cap} ${unit} as ${gym.label}’s ${movement.n} limit; other gyms keep your normal targets.`;
-        }
-      } catch {}
-    }
-    return {ok:true, undo:written.undo, message:`Today’s ${movement.n} now uses ${best.summary}. ${gymReceipt}`, after:() => coachResumeGuided()};
+    copy.target={...copy.target,reps:best.reps,rest:best.rest,note:[copy.target?.note,best.tempo].filter(Boolean).join(" · ")};
+  }else{
+    const keep=copy.sets.filter(z=>recordedSet(copy,z)||z.t==="w");
+    const replacement=makeExercise({exId:best.exerciseId,kind:"acc",sets:open.length,reps:best.reps,rest:copy.target?.rest});
+    replacement.planned=movement.id;
+    replacement.workoutLoadLimit={weight:cap.cap,unit};
+    for(const set of replacement.sets){set.w=String(best.weight);set.u=unit;}
+    if(keep.length){copy.sets=keep;after.splice(index+1,0,replacement);}
+    else after.splice(index,1,replacement);
+  }
+  let gymUpdate;
+  if(gym){
+    try{
+      gymUpdate={expected:expectedGyms,next:RWNamedGyms.rememberLoadLimit(raw,gym.id,
+        {exerciseId:movement.id,basis:"",weight:cap.cap,unit},Object.keys(RW.EQUIP))};
+    }catch{return coachPost(q,"I couldn’t prepare that workout and gym limit together. Nothing was changed.");}
+  }
+  const P={title:`Work within the ${cap.cap} ${unit} ${movement.n}`,after,diff:[best.summary],expectedWorkout,
+    ...(gymUpdate?{gymUpdate}:{})};
+  const save=async()=>{
+    const stale={ok:false,stale:true,message:"The workout or its equipment changed. Review the limit again before confirming."};
+    if(!stillCurrent()||JSON.stringify(actualGear())!==gearKey||
+      !allowed(EXI.get(best.exerciseId),{...trainingProfile(),equipment:actualGear()}))return stale;
+    const written=await coachActiveWrite(P);
+    if(!written.ok)return written;
+    const gymReceipt=gym?`Saved ${cap.cap} ${unit} as ${gym.label}’s ${movement.n} limit; other gyms keep your normal targets.`
+      :"Save this gym under Settings → Gyms to remember the limit next time.";
+    return {...written,message:`Today’s ${movement.n} now uses ${best.summary}. ${gymReceipt}`,after:()=>coachResumeGuided()};
   };
-  return offerCoachChange(q, {title:`Work within the ${cap.cap} ${unit} ${movement.n}`, rows:[{label:movement.n, before:`${sets}×${reps} at ${weightLabel} ${unit}`, after:best.summary},
-    ...(gym ? [{label:`${gym.label} limit`, before:"not saved", after:`${cap.cap} ${unit}`}] : [])], reason:best.why, scopeLabel:gym ? "This workout and this gym" : "This workout only", major:false}, save, say);
+  const priorLimit=gym&&RWNamedGyms.loadLimit(gym,movement.id,"");
+  return offerCoachChange(q,{title:P.title,rows:[{label:movement.n,before:`${sets}×${reps} at ${weightLabel} ${unit}`,after:best.summary},
+    ...(gym?[{label:`${gym.label} limit`,before:priorLimit?`${priorLimit.weight} ${priorLimit.unit}`:"not saved",after:`${cap.cap} ${unit}`}]:[])],
+    reason:best.why,scopeLabel:gym?"This workout and this gym":"This workout only",major:false},save,say);
 }
 // "I'm at Big Gym today": use that saved gym's equipment and its saved limits for this workout only. Exercises that
 // need missing equipment get the app's ranked substitutes; limits from the previous gym are dropped.
@@ -10665,14 +10704,27 @@ async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false){
     if(old&&e.exId!==old.exId)(next.swaps||=[]).push({from:old.planned||old.exId,to:e.exId});
   }
   equipmentTodayWrite=true;
+  let committed=false;
   try{
     const guard=P.expectedGymProfiles===undefined?undefined:{expectedGymProfiles:P.expectedGymProfiles};
-    if(!await RWDB.compareAndPutActive(expected,next,guard)||ACTIVE!==workout||JSON.stringify(workout)!==expected){
+    const both=P.gymUpdate!==undefined;
+    const applied=JSON.stringify(next), appliedGyms=both?JSON.stringify(P.gymUpdate.next):undefined;
+    const saved=both?await RWDB.compareAndPutActiveAndGyms(expected,next,P.gymUpdate.expected,P.gymUpdate.next)
+      :await RWDB.compareAndPutActive(expected,next,guard);
+    if(!saved){
       if(!fromCoach)closeSheet();
-      return unable(guard?"The workout or saved gym preset changed. Ask Coach to review it again.":"Workout changed in another tab. Reopen it before applying changes.");
+      return unable(guard||both?"The workout or saved gym preset changed. Ask Coach to review it again.":"Workout changed in another tab. Reopen it before applying changes.");
     }
-    const applied=JSON.stringify(next);
+    committed=true;
+    if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected){
+      queueOtherWindowRefresh();
+      return {ok:false,reason:"unverified",message:both
+        ?"I couldn’t verify that exact workout and gym update. Check Train and Settings → Gyms; Undo wasn’t offered."
+        :"I couldn’t verify that exact workout adjustment. Check Train before trying again; Undo wasn’t offered."};
+    }
     ACTIVE=next;if(!fromCoach)closeSheet();render();
+    // Dual-scope edits use only the Coach card's verified dual Undo.
+    if(both)return {ok:true,appliedWorkout:applied,appliedGyms};
     const appliedMessage=changesEquipment?(P.clearEquipmentToday?"Usual equipment restored for this workout":"Equipment applied to this workout only"):
       thenEdit?"Applied to today only. You can edit the workout below.":"Applied to today only";
     toast(appliedMessage,async()=>{
@@ -10686,7 +10738,14 @@ async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false){
       }catch(error){warnSave(error);}finally{equipmentTodayWrite=false;}
     });
     return {ok:true,appliedWorkout:applied,message:changesEquipment?(P.clearEquipmentToday?"Usual equipment restored for this workout. Existing exercises did not change.":"Equipment applied to this workout only. Your saved program and home equipment did not change."):appliedMessage};
-  }catch(error){warnSave(error);return {ok:false,reason:"storage",message:"Could not save the workout change."};}finally{equipmentTodayWrite=false;}
+  }catch(error){
+    warnSave(error);
+    if(committed){
+      queueOtherWindowRefresh();
+      return {ok:false,reason:"unverified",message:"The adjustment was written, but I couldn’t verify the current display. Check Train before trying again."};
+    }
+    return {ok:false,reason:"storage",message:"Could not save the workout change."};
+  }finally{equipmentTodayWrite=false;}
 }
 async function acceptProposal(thenEdit) {
   const P=window.__rwProposal;

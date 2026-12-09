@@ -1198,3 +1198,30 @@ test("asking what follows this movement is distinct from current set, edits and 
   assert.equal(RWGuided.parse("What’s next?").type,"next");
   assert.equal(RWGuided.parse("next set").type,"next");
 });
+
+test("a plain explicit numbered lifting set keeps its ordinal and precise load",()=>{
+  assert.deepEqual(RWGuided.parse("Second set done: seven reps at 135 pounds"),
+    {type:"set",ordinal:2,reps:7,load:135,unit:"lb",bodyweight:false});
+  assert.deepEqual(RWGuided.parse("Hey Coach, first set done: eight reps at one hundred thirty-five pounds."),
+    {type:"set",ordinal:1,reps:8,load:135,unit:"lb",bodyweight:false});
+  assert.deepEqual(RWGuided.parse("Set 12 complete: 9 reps at 22.5 kilograms each"),
+    {type:"set",ordinal:12,reps:9,load:22.5,unit:"kg",basis:"each",bodyweight:false});
+  assert.deepEqual(RWGuided.parse("Third set finished six reps bodyweight"),
+    {type:"set",ordinal:3,reps:6,load:null,unit:null,bodyweight:true});
+  const paired=RWGuided.parse("Second set done: seven reps at 135 pounds, and it felt about right");
+  assert.equal(paired.ordinal,2);
+  assert.equal(paired.setEffort,"it felt about right");
+});
+
+test("numbered set shorthand cannot infer an unresolved load, question or second action",()=>{
+  for(const text of [
+    "Second set", "Second set done", "Second set done: seven reps",
+    "Second set done: seven reps at 135", "Set 0 done: seven reps at 135 lb",
+    "Second set doneseven reps at 135 lb", "I think second set done: seven reps at 135 lb",
+    "Should I do the second set at 135 lb?", "Second set done: seven reps at 135 lb?",
+    "Second set done: seven reps at 135 lb\nConfirm", "Set 2 complete: 6 minutes",
+    "Second set done: start rest for thirty seconds", "Second set done: correct my last set to seven reps",
+    "Second set done: seven reps at 135 lb and nine reps at 140 lb",
+    "Second set done: seven reps at 135 lb; the next station is busy"
+  ])assert.notEqual(RWGuided.parse(text).type,"set",text);
+});

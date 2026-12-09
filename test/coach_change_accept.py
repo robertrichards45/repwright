@@ -198,8 +198,145 @@ async def stale_gym_switch(browser):
             assert new_active["equipmentToday"]["gym"]["id"]=="big"
             assert new_active["exercises"][0]["workoutLoadLimit"]=={"weight":225,"unit":"lb","fromGym":"Big Gym"}
             assert new_active["exercises"][0]["sets"][0]==newer[0]["exercises"][0]["sets"][0]
+    await atomic_cap_scope(page,writer,read)
     assert not posts and not errors,(posts,errors)
     await ctx.close()
+
+async def atomic_cap_scope(page,writer,read):
+    """A reviewed cap and its Undo are all-or-nothing across workout and saved gym."""
+    field=page.locator("#coachIn")
+    replies=page.locator("#chat .msg.a")
+    confirm=page.locator("[data-act=coachChangeConfirm]")
+    ask="Coach, my home leg press only goes up to 250 pounds. Adjust my workout."
+
+    async def review_cap():
+        await field.fill(ask)
+        await field.press("Enter")
+        await expect(replies.last).to_contain_text("This workout and this gym")
+        await expect(replies.last).to_contain_text("250 lb")
+        await expect(confirm.last).to_be_visible()
+        return replies.nth((await replies.count())-1)
+
+    async def approval():
+        idx=await replies.count()
+        await confirm.last.click()
+        return replies.nth(idx)
+
+    for mode in ("normal","active-changed","gym-at-commit","undo-gym-changed","undo-ack-lost"):
+        await page.evaluate("""async mode=>{
+          const now=Date.now();
+          const set=(id,w,done=false)=>({id,t:'n',w:String(w),u:'lb',r:'6',done,...(done?{at:now-25000}:{})});
+          const exercises=[{uid:'limit-ex',exId:'leg-press-standard-stance',name:'Leg press — standard stance',
+            kind:'strength',target:{sets:3,reps:'6',load:'350 lb',rest:120},
+            sets:[set('completed',275,true),set('pending-a',350),set('pending-b',350)]}];
+          await RWDB.put('kv','active',{id:'cap-'+mode,name:'Atomic cap scope',programId:'cp',
+            start:now-120000,swaps:[],equipmentToday:{version:1,gym:{id:'home',label:'Home'},available:['lp']},exercises});
+          const gyms=RWNamedGyms.normalize(await RWDB.get('kv','gymProfiles'),Object.keys(RW.EQUIP));
+          const home=gyms.find(row=>row.id==='home');
+          home.loadLimits=[{exerciseId:'leg-press-standard-stance',basis:'',weight:300,unit:'lb'}];
+          await RWDB.put('kv','gymProfiles',gyms);
+        }""",mode)
+        await page.reload()
+        before=await read()
+        card=await review_cap()
+        assert await read()==before
+        await field.evaluate("field=>field.blur()")
+        if mode=="active-changed":
+            await writer.evaluate("""async()=>{
+              const active=await RWDB.get('kv','active');
+              Object.assign(active.exercises[0].sets[1],{done:true,w:'320',r:'7',at:Date.now()});
+              await RWDB.put('kv','active',active);
+            }""")
+            await page.wait_for_function("()=>window.__rw.state.ACTIVE?.exercises[0].sets[1].done")
+            competing=await read()
+            await expect(await approval()).to_contain_text("Nothing was saved")
+            assert await read()==competing
+            await expect(card.locator("[data-act=coachChangeUndo]")).to_have_count(0)
+            continue
+
+        if mode=="gym-at-commit":
+            # This edit lands after the application's preview/preflight but
+            # before its real commit method. In the old two-write path a stale
+            # gym preset could refuse while the active workout still changed.
+            await page.evaluate("""()=>{
+              window.capCompeting=null;
+              for(const key of ['compareAndPutActive','compareAndPutActiveAndGyms']){
+                const save=RWDB[key];
+                if(typeof save!=='function')continue;
+                RWDB[key]=async(...args)=>{
+                  RWDB[key]=save;
+                  if(!window.capCompeting){
+                    const rows=await RWDB.get('kv','gymProfiles');
+                    rows.find(row=>row.id==='home').loadLimits[0].weight=285;
+                    await RWDB.put('kv','gymProfiles',rows);
+                    window.capCompeting=rows;
+                  }
+                  return save(...args);
+                };
+              }
+            }""")
+            race_reply=await approval()
+            await expect(race_reply).to_be_visible()
+            competing_gyms=await page.evaluate("()=>capCompeting")
+            assert competing_gyms, "the competing cap must actually save inside the commit window"
+            assert await read()==[before[0],competing_gyms,*before[2:]], "a conflicting gym preset must also reject the workout write"
+            await expect(race_reply).to_contain_text("Nothing was saved")
+            await expect(card.locator("[data-act=coachChangeUndo]")).to_have_count(0)
+            # A new deliberate confirmation may use the refreshed proposal.
+            await expect(confirm.last).to_be_visible()
+            await expect(replies.last).to_contain_text("This workout and this gym")
+            card=replies.nth((await replies.count())-1)
+            before=await read()
+
+        await expect(await approval()).to_contain_text("Today’s")
+        applied=await read()
+        assert applied[2:]==before[2:]
+        assert applied[0]["exercises"][0]["sets"][0]==before[0]["exercises"][0]["sets"][0]
+        limited=[e for e in applied[0]["exercises"] if (e.get("workoutLoadLimit") or {}).get("weight")==250]
+        assert limited and all(float(s["w"])<=250 for e in limited for s in e["sets"] if not s.get("done"))
+        saved_home=next(row for row in applied[1] if row["id"]=="home")
+        assert saved_home["loadLimits"]==[{"exerciseId":"leg-press-standard-stance","basis":"","weight":250,"unit":"lb"}]
+        assert [row for row in applied[1] if row["id"]!="home"]==[row for row in before[1] if row["id"]!="home"]
+        if mode=="undo-gym-changed":
+            await writer.evaluate("""async()=>{
+              const gyms=await RWDB.get('kv','gymProfiles');
+              gyms.find(row=>row.id==='home').loadLimits[0].weight=230;
+              await RWDB.put('kv','gymProfiles',gyms);
+            }""")
+            applied_after_competition=await read()
+            assert applied_after_competition[0]==applied[0]
+        if mode=="undo-ack-lost":
+            # The synthetic fault loses only the acknowledgment, after the
+            # real all-or-nothing transaction successfully restores both rows.
+            await page.evaluate("""()=>{
+              const save=RWDB.compareAndPutActiveAndGyms;
+              window.capUndoTransaction={attempted:0,committed:0};
+              RWDB.compareAndPutActiveAndGyms=async(...args)=>{
+                capUndoTransaction.attempted++;
+                const saved=await save(...args);
+                if(saved){
+                  capUndoTransaction.committed++;
+                  throw Error('synthetic lost dual Undo acknowledgment');
+                }
+                return saved;
+              };
+            }""")
+        before_undo_reply=await replies.count()
+        await card.locator("[data-act=coachChangeUndo]").click()
+        undo_receipt=replies.nth(before_undo_reply)
+        if mode=="undo-ack-lost":
+            await expect(undo_receipt).to_contain_text("I couldn’t verify the Undo")
+            await expect(undo_receipt).not_to_contain_text("Nothing was undone")
+            await expect(card.locator("[data-act=coachChangeUndo], [data-act=coachChangeConfirm]")).to_have_count(0)
+            assert await page.evaluate("()=>capUndoTransaction")=={"attempted":1,"committed":1}
+            assert await read()==before, "the synthetic acknowledgment loss follows one exact committed Undo"
+        elif mode=="undo-gym-changed":
+            await expect(undo_receipt).to_contain_text("Neither change was undone.")
+            assert await read()==applied_after_competition
+        else:
+            await expect(undo_receipt).to_be_visible()
+            assert await read()==before, "Undo must restore both exact workout and prior remembered gym cap"
+            await expect(undo_receipt).to_contain_text("Undid the workout adjustment and the saved gym limit together.")
 
 async def main():
     async with async_playwright() as p:

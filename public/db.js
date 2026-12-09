@@ -450,6 +450,31 @@ window.RWDB = (() => {
         };
       };
     })),
+    compareAndPutActiveAndGyms: async (expectedActive,nextActive,expectedGyms,nextGyms) => {
+      if(typeof expectedActive!=="string"||typeof expectedGyms!=="string")return false;
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        const transaction=db.transaction("kv","readwrite"),store=transaction.objectStore("kv");
+        const active=store.get("active"),gyms=store.get("gymProfiles");
+        let saved=false, failure=null;
+        transaction.oncomplete=()=>{if(saved)announce("kv");resolve(saved);};
+        transaction.onabort=()=>reject(failure||transaction.error||Error("Workout and gym update was cancelled."));
+        // Requests are processed in order; a failed read/write aborts the
+        // transaction by default. Never prevent that rollback.
+        gyms.onsuccess=()=>{
+          try{
+            if(JSON.stringify(active.result)!==expectedActive||JSON.stringify(gyms.result??null)!==expectedGyms)return;
+            store.put(nextActive,"active");
+            if(nextGyms===null)store.delete("gymProfiles");
+            else store.put(nextGyms,"gymProfiles");
+            saved=true;
+          }catch(error){
+            failure=error;
+            transaction.abort();
+          }
+        };
+      });
+    },
     compareAndPutFeedbackTarget: async (expected, next, acceptsHistory) => {
       const db = await open();
       return new Promise((resolve, reject) => {

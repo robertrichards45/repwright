@@ -137,11 +137,36 @@ async def main():
           check(JSON.stringify(await RWDB.get("kv","active"))===JSON.stringify(next),"matching guarded write is durable");
           check(await RWDB.compareAndPutActive(expected,raw,{expectedGymProfiles:newSnapshot})===false,"matching gym cannot bypass stale active");
           check(JSON.stringify(await RWDB.get("kv","gymProfiles"))===newSnapshot,"guard never modifies saved gym profiles");
+          const nextKey=JSON.stringify(next);
+          const channel=new BroadcastChannel("beyondrep-data"), announcements=[];
+          channel.onmessage=event=>announcements.push(event.data.store);
+          try {
+            const capSave=RWDB.compareAndPutActiveAndGyms;
+            check(await capSave(expected,raw,newSnapshot,reviewed)===false,"dual write rejects a changed workout");
+            check(await capSave(nextKey,raw,snapshot,reviewed)===false,"dual write rejects a changed gym preset");
+            let rejected=false;
+            try{await capSave(nextKey,raw,newSnapshot,[{uncloneable:()=>{}}]);}
+            catch(error){rejected=error.name==="DataCloneError";}
+            check(rejected,"a synchronous second-put failure rejects with the original error");
+            check(JSON.stringify(await RWDB.get("kv","active"))===nextKey,"aborted second put rolls back the queued active write");
+            check(JSON.stringify(await RWDB.get("kv","gymProfiles"))===newSnapshot,"failed dual review leaves preset unchanged");
+            await new Promise(resolve=>setTimeout(resolve,40));
+            check(!announcements.length,"mismatch or aborted dual transaction must not broadcast");
+            check(await capSave(nextKey,raw,newSnapshot,reviewed),"matching snapshots commit both records");
+            await new Promise(resolve=>setTimeout(resolve,40));
+            check(JSON.stringify(announcements)===JSON.stringify(["kv"]),"committed dual write broadcasts one kv change");
+            check(JSON.stringify(await RWDB.get("kv","active"))===expected,"dual write saves exact active draft");
+            check(JSON.stringify(await RWDB.get("kv","gymProfiles"))===snapshot,"dual write saves exact gym draft");
+            check(await capSave(expected,next,snapshot,null),"restore exact absence, not a null-valued record");
+            check((await RWDB.get("kv","gymProfiles"))===undefined,"null replacement really deletes the gym key");
+            check(await capSave(nextKey,raw,"null",revised),"absent gym key matches canonical null guard");
+            check(JSON.stringify(await RWDB.get("kv","gymProfiles"))===newSnapshot,"canonical absence updates the intended preset");
+          }finally{channel.close();}
           check(JSON.stringify(await RWDB.all("sessions"))===JSON.stringify(history),"guard never modifies History");
         }""")
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: offline named gym save, reload, unsaved gear load in Train and Builder, stale preset protection, explicit removal, and atomic gym-guarded workout saves")
+    print("PASS Chromium: offline named gym save, reload, unsaved gear load in Train and Builder, stale preset protection, explicit removal, atomic gym-guarded workout saves, and dual-transaction rollback and readback")
 
 if __name__=="__main__":
     asyncio.run(main())
