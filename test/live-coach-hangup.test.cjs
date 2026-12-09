@@ -43,6 +43,7 @@ function harness({feedback = null, native = () => {}, setCapture = null} = {}) {
     addEventListener:(e, h) => winListeners.set(e, h), removeEventListener:e => winListeners.delete(e)};
   runInNewContext(source, {
     window, document, RTCPeerConnection:Peer, AbortController, setTimeout:schedule, clearTimeout:id => timers.delete(id),
+    Date:class extends Date { static now() { return time; } },
     MutationObserver:class { observe() {} disconnect() {} },
     navigator:{mediaDevices:{getUserMedia:async () => stream}},
     fetch:async () => new Response(answer),
@@ -90,19 +91,97 @@ test("a muted mic does not keep the call open: it ends after the idle minute", a
   assert.match(h.nodes.get("#liveCoachStatus").textContent, /minute without conversation/);
 });
 
-test("constant background noise can't hold a call open past the 12-minute cap", async () => {
+const liveEvent = (h,type) => h.channel.onmessage({data:JSON.stringify({type})});
+const speechStarts = h => liveEvent(h,"input_audio_buffer.speech_started");
+const speechStops = h => liveEvent(h,"input_audio_buffer.speech_stopped");
+const coachStarts = h => liveEvent(h,"output_audio_buffer.started");
+const coachStops = h => liveEvent(h,"output_audio_buffer.stopped");
+
+test("unanswered VAD bursts do not refresh the idle deadline or repeat its grace", async () => {
   const h = harness();
   await h.start();
-  const noise = () => h.channel.onmessage({data:JSON.stringify({type:"input_audio_buffer.speech_started"})});
-  // Gym noise: the provider hears "speech" every 20 seconds, which keeps resetting the idle minute.
-  let elapsed = 0;
-  while (!h.hungUp() && elapsed < 20 * 60000) {
-    h.advance(20000); elapsed += 20000;
-    if (!h.hungUp()) noise();
+  // VAD reports only probable speech; these bursts have no Coach output.
+  for (let n=0;n<2;n++) { h.advance(20000); speechStarts(h); speechStops(h); }
+  h.advance(19000); speechStarts(h);
+  h.advance(1000);
+  assert.equal(h.hungUp(),false,"one short grace protects speech in progress");
+  h.advance(10000); speechStops(h); speechStarts(h);
+  h.advance(1999);
+  assert.equal(h.hungUp(),false);
+  h.advance(1);
+  assert.ok(h.hungUp(),"raw VAD cannot extend the first grace");
+  assert.match(h.nodes.get("#liveCoachStatus").textContent,/minute without conversation/);
+});
+
+test("recent completed user speech gets brief response grace and Coach output renews idle", async () => {
+  const h = harness();
+  await h.start();
+  h.advance(51000); speechStarts(h);
+  h.advance(7000); speechStops(h);
+  h.advance(10000);
+  assert.equal(h.hungUp(),false);
+  coachStarts(h);
+  h.advance(8000); coachStops(h);
+  h.advance(59000);
+  assert.equal(h.hungUp(),false);
+  h.advance(1000);
+  assert.ok(h.hungUp());
+});
+
+test("muted, orphaned or stale VAD cannot create input grace", async () => {
+  const h = harness();
+  await h.start();
+  h.advance(55000); speechStarts(h);
+  h.nodes.get("#liveCoachMute").onclick();
+  h.advance(3000); speechStarts(h); speechStops(h);
+  h.nodes.get("#liveCoachMute").onclick();
+  speechStops(h);
+  h.advance(2000);
+  assert.ok(h.hungUp(),"muting cleared prior input and an orphaned stop cannot create it");
+});
+
+test("a delivered local tool result renews idle, but a replay or unknown invocation does not", async () => {
+  const h = harness({setCapture:{latest:async () => ({text:"A confirmed set is available."})}});
+  const tool = (name,id) => h.channel.onmessage({data:JSON.stringify({
+    type:"response.function_call_arguments.done", name, call_id:id, arguments:"{}"
+  })});
+  await h.start();
+  h.advance(50000);
+  tool("beyondrep_latest_set","valid");
+  await new Promise(setImmediate);
+  assert.equal(h.channel.messages[0]?.item?.type,"function_call_output");
+  h.advance(59000);
+  assert.equal(h.hungUp(),false);
+  tool("beyondrep_latest_set","valid");
+  tool("unknown","new");
+  await new Promise(setImmediate);
+  h.advance(1000);
+  assert.ok(h.hungUp());
+});
+
+test("a stalled output starts one grace without renewing on duplicate start markers", async () => {
+  const h = harness();
+  await h.start();
+  coachStarts(h);
+  h.advance(60000);
+  assert.equal(h.hungUp(),false);
+  h.advance(11999); coachStarts(h);
+  h.advance(1);
+  assert.ok(h.hungUp());
+});
+
+test("even continuously productive voice cannot exceed the twelve-minute hard cap", async () => {
+  const h = harness();
+  await h.start();
+  for (let n=0;n<35;n++) {
+    h.advance(19000); coachStarts(h);
+    h.advance(1000); coachStops(h);
+    assert.equal(h.hungUp(),false);
   }
-  assert.ok(h.hungUp(), "call ended");
-  assert.ok(elapsed >= 11 * 60000 && elapsed <= 12 * 60000, `ended at ${elapsed / 60000} min`);
-  assert.match(h.nodes.get("#liveCoachStatus").textContent, /conversation limit/);
+  h.advance(19000); coachStarts(h);
+  h.advance(1000);
+  assert.ok(h.hungUp());
+  assert.match(h.nodes.get("#liveCoachStatus").textContent,/conversation limit/);
 });
 
 test("ending a call resets its own remote playback and notifies idle audio cleanup once",async()=>{
