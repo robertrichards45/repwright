@@ -120,6 +120,7 @@ window.RWGuidedSession = (() => {
       if(changed)syncExerciseFeedbackDrafts();
     }
     function pruneSetFeedbackDrafts() {
+      pruneHeartRateDrafts();
       pruneExerciseFeedbackDrafts();
       if (!setFeedbackDrafts.size && !pendingFeedbackWrites.size) return;
       const valid=new Set((state().ACTIVE?.exercises||[]).flatMap(exercise=>exercise.skipped ? [] :
@@ -752,11 +753,11 @@ window.RWGuidedSession = (() => {
       return true;
     }
     const skipFeedbackReply = text => /^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim());
-    async function answerPrompt(text, target = prompted, explicit = false, spokenSkip = false) {
+    async function answerPrompt(text, target = prompted, explicit = false, spokenSkip = false, nativeAnswer = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
       if(privateSetStatusRequested?.(text)||actualRirIntent?.(text))
         return explicit?submit(text,target,true):status("Use Voice check-in or type the set question. Nothing was saved.");
-      if (target.type === "heartRate") return logHeartRate(text,target);
+      if (target.type === "heartRate") return logHeartRate(text,target,nativeAnswer);
       const explicitScope=/^this (set|exercise)\b/i.exec(text.trim())?.[1]?.toLowerCase();
       if(explicitScope&&(target.finalSetFollowUp||target.finalSetOverall)&&explicitScope!==effortScope(target))
         return status(target.set?"This check-in is for the last set. Give set feedback or say skip.":"This check-in is for the overall exercise. Give exercise feedback or say skip.");
@@ -846,7 +847,7 @@ window.RWGuidedSession = (() => {
       if(scope.localTurn){scope.localTurn.quiet=true;scope.localTurn.spokenReceipt=null;}
       if(parsed.effort!=="pain"&&advance)void advance({textOnly:true});
     }
-    async function persistPromptAnswer(target,value,options) {
+    async function persistPromptAnswer(target,value,options,retainFailedAnswer) {
       const set = target.type === "effort" ? target.set : null, loggedAt=set?.at;
       const exercise=target.type==="effort"&&!set?target.exercise:null;
       const overallKey=exercise&&validPromptTarget(target)?exerciseFeedbackDraftKey(exercise):null;
@@ -892,6 +893,7 @@ window.RWGuidedSession = (() => {
         refreshSetFeedbackDrafts?.();
       }
       if (staged) syncSetFeedbackDrafts();
+      if (retainFailedAnswer?.(result.reason)) return false;
       if (prompted !== target) return false;
       if(overallKey&&exerciseFeedbackDrafts.has(overallKey)){
         status(result.reason==="unverified"?
@@ -911,17 +913,138 @@ window.RWGuidedSession = (() => {
       }
       return false;
     }
-    async function logHeartRate(text, target) {
+    // Same-tab draft only; persist no transcript, timer object, or workout data.
+    const heartRateDrafts=new Map(), pendingHeartRateDrafts=new Map(), heartRateDraftMaxAge=2*60*60*1000, heartRateDraftLimit=16;
+    const heartRateDraftStorage="beyondrep.interval-heart-rate-retry.v1";
+    let loadedHeartDrafts=false;
+    function saveHeartDrafts(){
+      try{
+        const entries=[...new Map([...heartRateDrafts,...pendingHeartRateDrafts]).values()]
+          .sort((a,b)=>a.captured-b.captured).slice(-heartRateDraftLimit);
+        if(!entries.length)window.sessionStorage.removeItem(heartRateDraftStorage);
+        else window.sessionStorage.setItem(heartRateDraftStorage,JSON.stringify(entries.map(({clock,key,...fields})=>fields)));
+      }catch{}
+    }
+    function loadHeartDrafts(){
+      if(loadedHeartDrafts||!state().ACTIVE)return;
+      loadedHeartDrafts=true;
+      try {
+        const raw=window.sessionStorage.getItem(heartRateDraftStorage);
+        if(!raw||raw.length>20000)return;
+        const entries=JSON.parse(raw);
+        if(!Array.isArray(entries))return;
+        const identifier=id=>typeof id==="string"&&id.length>0&&id.length<=160;
+        for(const entry of entries.slice(-heartRateDraftLimit)){
+          if(!entry||!["workoutId","exerciseId","exId","setId"].every(k=>identifier(entry[k]))||
+             !["bpm","captured","started","row","round","deadline","work","recovery"].every(k=>Number.isSafeInteger(entry[k]))||
+             entry.bpm<1||entry.bpm>300||entry.started<=0||entry.captured<entry.started||entry.deadline<=entry.captured||
+             entry.row<0||entry.round<0||entry.work<=0||entry.recovery<=0||!["","brisk"].includes(entry.effort))continue;
+          const {bpm,captured,started,row,round,deadline,work,recovery,effort,workoutId,exerciseId,exId,setId}=entry;
+          const key=JSON.stringify([workoutId,started,exerciseId,exId,setId]);
+          heartRateDrafts.set(key,{key,bpm,captured,started,row,round,deadline,work,recovery,effort,workoutId,exerciseId,exId,setId});
+        }
+      }catch{}
+    }
+    function dropHeartDraft(key){
+      const retired=pendingHeartRateDrafts.delete(key);
+      if(heartRateDrafts.delete(key)||retired)saveHeartDrafts();
+    }
+    const heartRowKey=(workout,exercise,set)=>manualGuidanceKey(workout)&&exercise?.uid&&exercise?.exId&&set?.id
+      ? JSON.stringify([workout.id,workout.start,exercise.uid,exercise.exId,set.id]):null;
+    function exactHeartDraftRow(draft,workout){
+      if(workout?.id!==draft.workoutId||workout.start!==draft.started)return null;
+      const matches=workout.exercises?.filter(e=>e.uid===draft.exerciseId);
+      const exercise=matches?.length===1?matches[0]:null;
+      if(exercise?.exId!==draft.exId||exercise.kind!=="cardio"||exercise.skipped)return null;
+      const set=exercise.sets?.[draft.row];
+      if(set?.id!==draft.setId||set.hr||exercise.sets.filter(z=>z.id===draft.setId).length!==1)return null;
+      return {exercise,set};
+    }
+    function sameHeartDraftRecovery(draft,workout,interval){
+      return !!interval&&workout.interval===interval&&(!draft.clock||interval===draft.clock)&&interval.phase==="recovery"&&
+        interval.exercise===draft.exerciseId&&interval.exId===draft.exId&&interval.index===draft.round&&
+        interval.sets?.[draft.round]===draft.setId&&interval.end===draft.deadline&&
+        interval.work===draft.work&&interval.recovery===draft.recovery&&!(interval.pausedMs>0);
+    }
+    const completedHeartDraft=(draft,set)=>set.done===true&&set.at===draft.deadline&&
+      set.interval?.work===draft.work&&set.interval.recovery===draft.recovery&&
+      (set.interval.effort??"")===draft.effort;
+    function pruneHeartRateDrafts(){
+      loadHeartDrafts();
+      if(!heartRateDrafts.size&&!pendingHeartRateDrafts.size)return;
+      const workout=state().ACTIVE, now=Date.now();
+      let changed=false;
+      for(const entries of [heartRateDrafts,pendingHeartRateDrafts]){
+        for(const [key,draft] of entries){
+          const row=exactHeartDraftRow(draft,workout);
+          if(!row||now<draft.captured||now-draft.captured>=heartRateDraftMaxAge||
+             !(completedHeartDraft(draft,row.set)||!row.set.done&&sameHeartDraftRecovery(draft,workout,workout.interval)))
+            changed=entries.delete(key)||changed;
+        }
+      }
+      if(changed)saveHeartDrafts();
+    }
+    function exactCompletedHeartDraft(workout,exercise,set){
+      pruneHeartRateDrafts();
+      if(state().ACTIVE!==workout)return null;
+      const draft=heartRateDrafts.get(heartRowKey(workout,exercise,set));
+      const row=draft&&exactHeartDraftRow(draft,workout);
+      return row&&row.exercise===exercise&&row.set===set&&completedHeartDraft(draft,set)?draft:null;
+    }
+    const unsavedIntervalHeartRate=(workout,exercise,set)=>exactCompletedHeartDraft(workout,exercise,set)?.bpm??null;
+    function captureHeartDraft(target,bpm){
+      const {workout,exercise,set}=target, clock=workout?.interval;
+      const key=heartRowKey(workout,exercise,set), captured=Date.now();
+      if(!key||!clock||set.done||!Number.isInteger(clock.index)||!Number.isSafeInteger(clock.end)||clock.end<=captured||
+         !Number.isInteger(clock.work)||clock.work<=0||!Number.isInteger(clock.recovery)||clock.recovery<=0)return null;
+      const draft={key,bpm,captured,clock,workoutId:workout.id,started:workout.start,exerciseId:exercise.uid,
+        exId:exercise.exId,setId:set.id,row:exercise.sets.indexOf(set),round:clock.index,deadline:clock.end,
+        work:clock.work,recovery:clock.recovery,effort:/\bbrisk\b/i.test(exercise.target?.reps)?"brisk":""};
+      return exactHeartDraftRow(draft,workout)?.set===set&&sameHeartDraftRecovery(draft,workout,clock)?draft:null;
+    }
+    function retainHeartDraft(draft,reason,target){
+      if(!["storage","busy","unverified"].includes(reason))return false;
+      pruneHeartRateDrafts();
+      const workout=state().ACTIVE, row=exactHeartDraftRow(draft,workout);
+      if(!row||Date.now()<draft.captured||Date.now()-draft.captured>=heartRateDraftMaxAge||
+         !(completedHeartDraft(draft,row.set)||!row.set.done&&sameHeartDraftRecovery(draft,workout,workout.interval)))return false;
+      heartRateDrafts.delete(draft.key);
+      heartRateDrafts.set(draft.key,draft);
+      while(heartRateDrafts.size>heartRateDraftLimit)heartRateDrafts.delete(heartRateDrafts.keys().next().value);
+      if(currentPrompt(target))status("Your heart rate wasn’t saved. After this round, open its heart-rate editor to review the unsaved reading.");
+      return true;
+    }
+    async function logHeartRate(text, target, nativeAnswer = false) {
       if (!currentPrompt(target) || target.type !== "heartRate") return;
+      pruneHeartRateDrafts();
+      const key=heartRowKey(target.workout,target.exercise,target.set);
       if (/^\s*(?:skip|no reading|don['’]t know)[.!?]?\s*$/i.test(text)) {
+        dropHeartDraft(key);
         status("Heart rate skipped.");
         endPrompt(target);
         return;
       }
       const bpm = RWGuided.parseHeartRate(text);
       if (!bpm) return status("Say your heart rate as a number, or say skip.");
-      const value = String(bpm);
-      if (!await persistPromptAnswer(target,value)) return;
+      const value = String(bpm), draft=nativeAnswer?captureHeartDraft(target,bpm):null;
+      if(draft){
+        pendingHeartRateDrafts.delete(key);
+        pendingHeartRateDrafts.set(key,draft);
+        while(pendingHeartRateDrafts.size>heartRateDraftLimit)pendingHeartRateDrafts.delete(pendingHeartRateDrafts.keys().next().value);
+        // A same-tab reload can interrupt the outstanding write before the
+        // result arrives. This private proof is not a workout receipt.
+        saveHeartDrafts();
+      }
+      const saved=await persistPromptAnswer(target,value,undefined,draft?reason=>
+        pendingHeartRateDrafts.get(key)===draft&&retainHeartDraft(draft,reason,target):undefined);
+      if(!saved){
+        if(draft&&pendingHeartRateDrafts.get(key)===draft){
+          pendingHeartRateDrafts.delete(key);
+          saveHeartDrafts();
+        }
+        return;
+      }
+      dropHeartDraft(key);
       if (prompted === target) {
         status(`Saved ${bpm} bpm.`);
         endPrompt(target);
@@ -1447,6 +1570,7 @@ window.RWGuidedSession = (() => {
     function openMissedIntervalHeartRate(target,label) {
       if (!target.valid()) return;
       return heartRateEditor(target,{
+        draft:exactCompletedHeartDraft(target.workout,target.exercise,target.set),
         valid:target.valid,
         label:`Interval set ${label} · ${target.exercise.name}`,
         receipt:bpm=>`Saved ${bpm} bpm for interval set ${label}.`,
@@ -1454,13 +1578,23 @@ window.RWGuidedSession = (() => {
     }
     function heartRateEditor(target,followUp,allowVoice) {
       const canDictate=allowVoice&&canListen()&&!micMuted();
-      const roundName=followUp?.label || "";
+      const roundName=followUp?.label || "", draft=followUp?.draft;
       const dialog=sheet(`<h3>Log heart rate</h3>${roundName ? `<p class="small mute">${esc(roundName)}</p>` : ""}<form class="stack">
-        <label class="f">Average heart rate (bpm)<input name="bpm" inputmode="numeric" maxlength="3" autocomplete="off"></label>
-        <p class="small" role="status"></p><div class="row"><button class="btn pri">Save heart rate</button>
+        <label class="f">Average heart rate (bpm)<input name="bpm" inputmode="numeric" maxlength="3" autocomplete="off" value="${draft?.bpm??""}"></label>
+        <p class="small" role="status">${draft?"Unsaved reading from this round. Review it before saving.":""}</p><div class="row"><button class="btn pri">Save heart rate</button>
+        ${draft?'<button class="btn" id="discardHeartRateDraft" type="button">Discard unsaved reading</button>':""}
         ${canDictate?'<button class="btn" id="voiceHeartRate" type="button">Answer by voice</button>':""}
         <button class="btn" type="button" data-act="close">Cancel</button></div></form>`);
       const form=dialog.querySelector("form"), voice=form.querySelector("#voiceHeartRate");
+      const discard=draft&&form.querySelector("#discardHeartRateDraft");
+      if(discard)discard.onclick=()=>{
+        if(!dialog.isConnected||form.querySelector("button").disabled||heartRateDrafts.get(draft.key)!==draft)return;
+        dropHeartDraft(draft.key);
+        form.elements.bpm.value="";
+        form.querySelector('[role="status"]').textContent="Unsaved reading discarded. Nothing was logged.";
+        discard.remove();
+        render();
+      };
       if(voice)voice.onclick=()=>{
         if(!currentPrompt(target))return;
         closeSheet();listen();
@@ -1486,6 +1620,7 @@ window.RWGuidedSession = (() => {
           // A typed value belongs to the round named on this sheet, not whichever
           // prompt is active now. This never extends a microphone session.
           const result = await savePromptAnswer({...target,valid:followUp.valid},String(bpm));
+          if(result.ok&&draft)dropHeartDraft(draft.key);
           if (!dialog.isConnected) return;
           if (!result.ok) {
             notice.textContent = result.reason === "changed"
@@ -1567,7 +1702,7 @@ window.RWGuidedSession = (() => {
           session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(kind)||cardioMetricPairIntent?.(kind)||
           privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(kind));
         if (prompt.type === "effort" || deliberateLocalCheckIn || localRestCommand(kind)||["pause_coach","resume_coach","mute_coach_mic"].includes(kind)) void submit(text, prompt, explicitFeedback);
-        else void answerPrompt(text, prompt);
+        else void answerPrompt(text, prompt, false, false, true);
       }
       else if (!prompt && text && target === targetKey(currentSet())) void submit(text);
       else {
@@ -2390,13 +2525,14 @@ window.RWGuidedSession = (() => {
       }
     }
     function clearHeartRate() {
+      pruneHeartRateDrafts();
       clearPrompt();
       if (session?.deferredPrompt?.type === "heartRate") delete session.deferredPrompt;
       session?.conversation?.refreshFeedback?.();
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:()=>setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:()=>setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();
