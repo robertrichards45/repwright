@@ -1571,6 +1571,37 @@ async function startDay(wk, dow) {
   if(S.settings.readinessCheckIn!==false)return readinessCheckIn(draft,{commit:view=>persistManualWorkoutStart(draft,view)});
   return persistManualWorkoutStart(draft);
 }
+function coachResumeActiveWorkout(words,acceptsInput){
+  if(window.RWCoachActions?.parseResumeActiveWorkout?.(words)!==true)return null;
+  return openSavedWorkoutFromCoach(acceptsInput);
+}
+async function openSavedWorkoutFromCoach(acceptsInput){
+  const sourceRoute=location.hash, sourceSheet=$("#sheet"), current=ACTIVE, exact=guidedWorkoutKey(current);
+  let departed=false;
+  const leave=()=>{departed=true;}, visibility=()=>{if(document.hidden)leave();};
+  const allowed=()=>!departed&&!document.hidden&&acceptsInput()&&location.hash===sourceRoute&&$("#sheet")===sourceSheet;
+  if(!allowed())return {text:"The screen changed. I didn’t open a workout."};
+  let saved;
+  window.addEventListener("hashchange",leave);
+  window.addEventListener("pagehide",leave);
+  document.addEventListener("visibilitychange",visibility);
+  try{saved=await RWDB.get("kv","active");}
+  catch{return {text:"I couldn’t read the saved workout. Check Train. Nothing changed."};}
+  finally{
+    window.removeEventListener("hashchange",leave);
+    window.removeEventListener("pagehide",leave);
+    document.removeEventListener("visibilitychange",visibility);
+  }
+  if(!allowed())return {text:"The screen changed. I didn’t open a workout."};
+  if(!current&&!saved&&!ACTIVE)return {text:"There isn’t a saved workout in progress. Nothing was started."};
+  if(!current||ACTIVE!==current||!current.id||guidedWorkoutKey(current)!==exact||guidedWorkoutKey(saved)!==exact)
+    return {text:"The saved workout changed while I was checking. Open Train to review it. Nothing was changed."};
+  if(route()==="train"&&!sourceSheet)return {text:"You’re already in your saved workout."};
+  if(sourceSheet)closeSheet();
+  go("train");
+  toast("Resumed your saved workout.");
+  return {opened:true,text:"Resumed your saved workout."};
+}
 let coachStartLease=null;
 function coachStartTodayWorkout(words,acceptsInput) {
   const actions=window.RWCoachActions;
@@ -7792,6 +7823,8 @@ function liveCoach(previewOnly = false) {
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
     commandTurn:!previewOnly ? async (words,signal,options) => {
       if(signal.aborted)return null;
+      const resume=coachResumeActiveWorkout(words,()=>!signal.aborted);
+      if(resume){const result=await resume;return signal.aborted?null:{text:result.text,quiet:true};}
       const start=coachStartTodayWorkout(words,()=>!signal.aborted);
       if(start){const result=await start;return {text:result.text,quiet:true};}
       const restIntent=RWGuided.parse(words).type;
@@ -10262,6 +10295,12 @@ async function coachFromFeedback(q, want) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
+    const resume=coachResumeActiveWorkout(q,()=>route()==="coach");
+    if(resume){
+      const result=await resume;
+      if(!result.opened&&route()==="coach")await coachPost(q,result.text,{movementNoWriteAt:Date.now()});
+      return;
+    }
     const start=coachStartTodayWorkout(q,()=>route()==="coach");
     if(start){
       const result=await start;
@@ -11914,7 +11953,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

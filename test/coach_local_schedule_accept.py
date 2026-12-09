@@ -139,6 +139,164 @@ async def next_saved_movement_readback(browser):
     assert not posts and not errors,(posts,errors)
     await ctx.close()
 
+async def resume_saved_workout_readback(browser):
+    """Resume means one verified existing workout, never a new session."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    requests=[]
+    async def no_provider(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        if r.request.method!="GET":
+            requests.append(r.request.url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",no_provider)
+    await ctx.add_init_script("""
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.resumeNative=[];
+      window.ReactNativeWebView={postMessage:m=>resumeNative.push(JSON.parse(m))};
+    """)
+    writer=await ctx.new_page()
+    await writer.route("**/passive-resume-writer",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+    await writer.goto(BASE+"/passive-resume-writer")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda err:errors.append(str(err)))
+    await page.clock.set_fixed_time(datetime(2026,12,7,12,tzinfo=timezone.utc))
+    await page.goto(BASE+"/#coach")
+    field=page.get_by_role("textbox",name="Message")
+    reply=page.locator("#chat .msg.a").last
+    await expect(field).to_be_visible()
+    await page.evaluate("""async()=>{
+      const now=Date.now();
+      await RWDB.put('sessions','prior-workout',{id:'prior-workout',name:'Archived activity',start:now-7200000,end:now-5400000,
+        exercises:[],source:'repwright',setCount:0,prs:[]});
+    }""")
+
+    async def seed(mode):
+        await ctx.set_offline(False)
+        await page.goto(BASE+"/#coach")
+        await expect(field).to_be_visible()
+        await page.evaluate("""async mode=>{
+          const state=(await RWDB.get('kv','state'))??window.__rw.state.S;
+          Object.assign(state.settings,{guideAutoStart:false,coachMicMuted:false,aiConsent:false,readinessCheckIn:true});
+          await RWDB.put('kv','state',state);
+          if(mode==='absent'){await RWDB.del('kv','active');return;}
+          const now=Date.now(), at=now-15000;
+          await RWDB.put('kv','active',{id:'resume-'+mode,name:'Exact unfinished training',start:now-180000,
+            restEnd:now+120000,restFor:'Barbell bench press',restSource:{exercise:'bench',set:'first',at},
+            swaps:[],exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+              target:{sets:2,reps:'8',rest:120},sets:[{id:'first',t:'n',w:'135',u:'lb',r:'8',done:true,at,
+                feedback:{note:'Keep the logged effort',effort:'right',stoppedEarly:false}},{id:'second',t:'n',done:false}]}]});
+        }""",mode)
+        await page.reload()
+        await expect(field).to_be_visible()
+        await page.evaluate("""()=>{
+          window.resumeWrites=[];
+          for(const key of ['put','compareAndPutActive','compareAndStartScheduledWorkout']){
+            const original=RWDB[key];
+            if(typeof original!=='function')continue;
+            RWDB[key]=(...args)=>{
+              if(key!=='put'||args[0]==='kv'&&args[1]==='active')resumeWrites.push(key);
+              return original(...args);
+            };
+          }
+        }""")
+        await ctx.set_offline(True)
+
+    async def ask():
+        await field.fill("Resume my workout")
+        await field.press("Enter")
+
+    read=lambda:page.evaluate("""()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])""")
+    await seed("saved")
+    before=await read()
+    await ask()
+    await expect(page).to_have_url(BASE+"/#train")
+    await expect(page.locator(".toast")).to_contain_text("Resumed your saved workout.")
+    await expect(page.get_by_role("heading",name="Exact unfinished training",exact=True)).to_be_visible()
+    await expect(page.locator("#timer")).to_have_attribute("data-until",str(before[0]["restEnd"]))
+    assert await read()==before
+    assert await page.evaluate("()=>resumeWrites")==[]
+    assert not await page.evaluate("()=>resumeNative.some(m=>m.type==='guidedListen')")
+
+    await seed("absent")
+    before=await read()
+    await ask()
+    await expect(reply).to_contain_text("There isn’t a saved workout in progress. Nothing was started.")
+    await expect(reply).to_contain_text("On-device answer")
+    await expect(page).to_have_url(BASE+"/#coach")
+    assert await read()==before
+    assert await page.evaluate("()=>resumeWrites")==[]
+
+    for mode in ("route-left","route-returned","active-replaced"):
+        await seed(mode)
+        before=await read()
+        await page.evaluate("""()=>{
+          const read=RWDB.get;
+          RWDB.get=async(store,key)=>{
+            if(store==='kv'&&key==='active'){
+              RWDB.get=read;
+              await new Promise(resolve=>{window.releaseResumeVerification=resolve;});
+              const active=await read(store,key);
+              window.finishedResumeVerification=true;
+              return active;
+            }
+            return read(store,key);
+          };
+        }""")
+        await ask()
+        await page.wait_for_function("()=>!!window.releaseResumeVerification")
+        expected_route="/#coach"
+        if mode.startswith("route-"):
+            await page.get_by_role("link",name="Library",exact=True).click()
+            await expect(page).to_have_url(BASE+"/#library")
+            if mode=="route-returned":
+                await page.goto(BASE+"/#coach")
+                await expect(field).to_be_visible()
+            else:
+                expected_route="/#library"
+        else:
+            await writer.evaluate("""async()=>{
+              const active=await RWDB.get('kv','active');
+              active.id='newer-resume-workout';active.name='Replacement training';
+              await RWDB.put('kv','active',active);
+            }""")
+            before=await read()
+        await page.evaluate("()=>releaseResumeVerification()")
+        await page.wait_for_function("()=>window.finishedResumeVerification")
+        if mode=="active-replaced":
+            await expect(reply).to_contain_text("The saved workout changed while I was checking.")
+        elif mode=="route-returned":
+            await expect(reply).to_contain_text("The screen changed. I didn’t open a workout.")
+        else:
+            await page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+        await expect(page).to_have_url(BASE+expected_route)
+        assert await read()==before
+        assert await page.evaluate("()=>resumeWrites")==[]
+        assert not await page.evaluate("()=>resumeNative.some(m=>m.type==='guidedListen')")
+
+    # The local command field in the Voice panel is also explicit, even
+    # without a live connection; it must close before showing the same Train.
+    await seed("panel")
+    before=await read()
+    await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+    panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+    local_field=panel.get_by_role("textbox",name="Command or question",exact=True)
+    await local_field.fill("Resume my workout")
+    await local_field.press("Enter")
+    await expect(page).to_have_url(BASE+"/#train")
+    await expect(panel).to_have_count(0)
+    assert await read()==before
+    assert await page.evaluate("()=>resumeWrites")==[]
+    assert not await page.evaluate("()=>resumeNative.some(m=>m.type==='guidedListen')")
+
+    assert not requests and not errors,(requests,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -578,8 +736,9 @@ async def main():
         assert await page.evaluate("()=>RWDB.all('sessions')")==archive
         assert len(sent)==2 and not errors,(sent,errors)
         await next_saved_movement_readback(browser)
+        await resume_saved_workout_readback(browser)
         await browser.close()
-    print("PASS Chromium: exact local next-movement, machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
+    print("PASS Chromium: exact local saved-resume, next-movement, machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
 
 if __name__=="__main__":
     asyncio.run(main())
