@@ -27,7 +27,7 @@ async def anchored_automatic_effort(browser):
       window.ReactNativeWebView={postMessage(raw){effortMic.push(JSON.parse(raw));}};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
       Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Offline fixture',lang:'en-US',localService:true}]},
-        cancel(){},speak(utterance){setTimeout(()=>utterance.onend?.(),0);}
+        cancel(){},speak(utterance){setTimeout(()=>{if(window.fixtureFinalPlaybackFails&&/How did that set feel/.test(utterance.text))utterance.onerror?.();else utterance.onend?.();},0);}
       }});
       window.effortReply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
     """)
@@ -47,6 +47,10 @@ async def anchored_automatic_effort(browser):
         ("set","This set felt good",True),
         ("exercise","This exercise felt good",True),
         ("exercise","I stopped four minutes early",False),
+        ("final-pair","This exercise felt good",True),
+        ("final-skip","This exercise felt good",True),
+        ("final-typed","This exercise felt good",True),
+        ("final-reopened","This set felt too hard",False),
         ("cardio-hr","I stopped four minutes early",False),
         ("cardio","I stopped four minutes early to get home",False),
         ("cardio","I stopped four minutes early",True),
@@ -85,10 +89,26 @@ async def anchored_automatic_effort(browser):
         anchor="This set felt good" if mode=="set" else "This exercise felt good"
         await page.evaluate("text=>effortReply('not-an-active-listen',text)",anchor)
         assert await read()==no_prompt
+        if mode=="final-typed":
+            await page.evaluate("()=>window.fixtureFinalPlaybackFails=true")
         if mode.startswith("cardio"):
             await page.get_by_role("button",name="Finish cardio",exact=True).click()
         else:
             await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+        if mode=="final-typed":
+            await expect(status).to_contain_text("Tap Type check-in to answer or skip this final set.")
+            assert await page.evaluate("()=>effortMic.filter(x=>x.type==='guidedListen').length")==0
+            original=await read()
+            await page.get_by_role("button",name="Type check-in",exact=True).click()
+            checkin=page.get_by_role("dialog")
+            await expect(checkin).to_contain_text("Barbell bench press · Set 1")
+            await checkin.locator("#guideInput").fill("This set felt too hard")
+            await checkin.get_by_role("button",name="Save check-in",exact=True).click()
+            await page.wait_for_function("async()=>!!(await RWDB.get('kv','active')).exercises[0].sets[0].feedback")
+            saved=await read()
+            original["exercises"][0]["sets"][0]["feedback"]={"note":"This set felt too hard","effort":"hard","stoppedEarly":False}
+            assert saved==original
+            continue
         await expect(status).to_contain_text("Listening for your BPM" if mode=="cardio-hr" else "Listening for your feedback")
         before=await read()
         target=before["exercises"][0]
@@ -102,6 +122,30 @@ async def anchored_automatic_effort(browser):
             assert not target.get("feedback")
         token=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen')?.id")
         assert token
+        if mode=="final-reopened":
+            await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+            await page.wait_for_function("async()=>!(await RWDB.get('kv','active')).exercises[0].sets[0].done")
+            reopened=await read()
+            await page.evaluate("([id,text])=>effortReply(id,text)",[token,phrase])
+            assert await read()==reopened
+            assert not reopened["exercises"][0].get("feedback") and not reopened["exercises"][0]["sets"][0].get("feedback")
+            assert await page.evaluate("()=>effortMic.filter(x=>x.type==='guidedListen').length")==1
+            continue
+        if mode in ("exercise","final-pair","final-skip"):
+            original=before
+            reply="This set felt too hard" if mode=="final-pair" else "skip"
+            await page.evaluate("([id,text])=>effortReply(id,text)",[token,reply])
+            await page.wait_for_function("old=>{const m=effortMic.findLast(x=>x.type==='guidedListen');return !!m?.id&&m.id!==old}",arg=token)
+            before=await read()
+            if mode=="final-pair":
+                original["exercises"][0]["sets"][0]["feedback"]={
+                    "note":reply,"effort":"hard","stoppedEarly":False}
+            assert before==original, "final set answer or skip must never fill overall exercise feedback"
+            target=before["exercises"][0]
+            old_token=token
+            token=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen').id")
+            await page.evaluate("([id,text])=>effortReply(id,text)",[old_token,"This exercise felt good"])
+            assert await read()==before, "consumed final-set microphone cannot write into overall scope"
         await page.evaluate("([id,text])=>effortReply(id,text)",[token,phrase])
         if not should_save:
             await expect(status).to_contain_text("Say your heart rate as a number" if mode=="cardio-hr" else "Nothing was saved")
@@ -237,9 +281,11 @@ async def main():
         await page.locator("#guideStart").click()
         done=page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]')
         await done.click()
-        await expect(page.locator("#guidedStatus")).to_contain_text("How did that exercise feel overall?")
+        await expect(page.locator("#guidedStatus")).to_contain_text("How did that set feel?")
         await page.get_by_role("button",name="Talk to Coach").first.click()
         question=page.locator("#liveCoachFeedbackQuestion")
+        await expect(question).to_contain_text("Set 1 feedback")
+        await page.locator("#liveCoachFeedbackSkip").click()
         await expect(question).to_contain_text("Overall exercise feedback")
         await page.locator("#liveCoachFeedbackText").fill("It felt too hard today.")
         # The modal covers Train; dispatch the same button action to exercise
@@ -254,6 +300,8 @@ async def main():
         await page.locator("#liveCoachClose").click()
         await done.click()
         await page.get_by_role("button",name="Talk to Coach").first.click()
+        await expect(question).to_contain_text("Set 1 feedback")
+        await page.locator("#liveCoachFeedbackSkip").click()
         await expect(question).to_contain_text("Overall exercise feedback")
         await page.locator("#liveCoachFeedbackText").fill("It felt about right after the correction.")
         await page.locator("#liveCoachFeedbackSave").click()

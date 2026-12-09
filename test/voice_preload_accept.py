@@ -66,8 +66,88 @@ async def main():
         assert not errors, errors
         await ctx.close()
         await quiet_live_handoff(browser)
+        await final_effort_never_generates_audio(browser)
         await browser.close()
     print("PASS Chromium 390px: generic Coach prefetch uses cache-only requests; cold clips add no generation and warm cues replay locally")
+
+async def final_effort_never_generates_audio(browser):
+    """A cache miss still offers exact written feedback without paid synthesis."""
+    for warmed in (True, False):
+        ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+        await ctx.add_init_script("""
+          window.RW_NATIVE={guidedCoach:true};
+          window.effortBridge=[];window.effortAudio=[];window.effortPhone=[];
+          window.ReactNativeWebView={postMessage(raw){effortBridge.push(JSON.parse(raw))}};
+          window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+          Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture',lang:'en-US',localService:true}]},
+            cancel(){},speak(u){effortPhone.push(u.text);u.onend?.();}}});
+          window.AudioContext=class{state='running';destination={};currentTime=0;
+            resume(){return Promise.resolve();}
+            decodeAudioData(buf){effortAudio.push(new TextDecoder().decode(buf));return Promise.resolve({duration:.01});}
+            createBufferSource(){return{connect(){},disconnect(){},stop(){},start(){queueMicrotask(()=>this.onended?.());}};}
+          };
+        """)
+        voices=[]; errors=[]; preloaded=asyncio.Event()
+        overall="How did that exercise feel overall? Tell me what went well or why you stopped, or say skip."
+        async def route(r):
+            url=r.request.url.split("?")[0]
+            if not url.startswith(BASE+"/"): return await r.abort()
+            if url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True,"ai":True,"passcode":True,"provider":"openai","guidedCueLookup":True})
+            if url.endswith("/api/guided-voice"):
+                body=r.request.post_data_json
+                voices.append((body["text"],body.get("cacheOnly",False),body["voice"]))
+                if {SET_Q,overall}.issubset({txt for txt,cached,voice in voices if cached and voice=="coral"}): preloaded.set()
+                if warmed and body.get("cacheOnly") and body["text"] in (SET_Q,overall):
+                    return await r.fulfill(body=b"fixture-selected-coral",headers={"content-type":"audio/mpeg"})
+                return await r.fulfill(status=404,json={"error":"Synthetic cache miss"})
+            if r.request.method!="GET": return await r.abort()
+            await r.continue_()
+        await ctx.route("**/*",route)
+        page=await ctx.new_page()
+        page.set_default_timeout(8000)
+        page.on("pageerror",lambda err:errors.append(str(err)))
+        await page.clock.install()
+        await page.goto(BASE+"/#today")
+        await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+        await page.evaluate("""async()=>{
+          const s=window.__rw.state.S, now=Date.now();
+          s.voiceEngine='coral';s.voiceStyle='calm';
+          Object.assign(s.settings,{aiPass:'fixture',aiConsent:true,aiConsentProvider:'openai',guideSpoken:true,
+              guideEffort:true,guideAutoStart:false,guidedWarmupOffer:false,deviceRoutineReadback:false,deviceVoiceFallback:true});
+          await RWDB.put('kv','state',s);
+          await RWDB.put('kv','active',{id:'final-effort-audio',start:now-5000,name:'One-set lift',swaps:[],
+            exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+              target:{sets:1,reps:8,rest:90},sets:[{id:'set',t:'n',r:'8',w:'135',u:'lb'}]}]});
+        }""")
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideSpoken").check()
+        await page.locator("#guideEffort").check()
+        await page.locator("#guideStart").click()
+        await page.clock.run_for(7000)
+        try: await asyncio.wait_for(preloaded.wait(),timeout=6)
+        except TimeoutError: raise AssertionError(voices) from None
+        await page.clock.run_for(200)
+        await page.evaluate("async()=>{await armWorkoutAudio(true);window.effortPhone=[];window.effortAudio=[]}")
+        await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+        status=page.locator("#guidedStatus")
+        if warmed:
+            await expect(status).to_contain_text("Listening for your feedback")
+            assert await page.evaluate("()=>effortAudio")==["fixture-selected-coral"]
+            await page.evaluate("""()=>{const id=effortBridge.findLast(x=>x.type==='guidedListen').id;
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'skip'}}))}""")
+            await page.wait_for_function("()=>effortBridge.filter(x=>x.type==='guidedListen').length===2")
+            assert await page.evaluate("()=>effortAudio")==["fixture-selected-coral","fixture-selected-coral"]
+        else:
+            await expect(status).to_contain_text("Tap Type check-in to answer or skip this final set.")
+            assert await page.evaluate("()=>effortAudio")==[]
+            assert not await page.evaluate("()=>effortBridge.some(x=>x.type==='guidedListen')")
+        assert not await page.evaluate("()=>effortPhone")
+        assert all(cache for text,cache,_ in voices if text in (SET_Q,overall)),voices
+        assert not errors,errors
+        await ctx.close()
 
 async def quiet_live_handoff(browser):
     # No native speech bridge: use normal browser controls, stubbed WebRTC
