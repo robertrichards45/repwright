@@ -56,7 +56,7 @@ window.RWLiveCoach = (() => {
         <button class="btn" id="liveCoachEnd" hidden>End conversation</button>
         ${lastSetFeedback ? '<button class="btn" id="liveCoachLastSetFeedback" hidden>Log last set feedback</button>' : ""}
         ${!previewOnly && useText ? '<button class="btn ghost" id="liveCoachUseText">Use text</button>' : ""}
-        <button class="btn ghost" id="liveCoachClose">Close</button></div>`);
+        <button class="btn ghost" id="liveCoachClose">Close</button></div>`, {onDismiss: endForegroundCall});
     const audio = dialog.querySelector("#liveCoachAudio");
     audio?.addEventListener?.("playing", () => orbSet?.("speaking"));
     const status = dialog.querySelector("#liveCoachStatus");
@@ -818,8 +818,16 @@ window.RWLiveCoach = (() => {
       leave();
       lastSetFeedback.open();
     };
-    dialog.querySelector("#liveCoachClose").onclick = () => { if(call)stop("Conversation ended."); closeSheet(); };
-    if(useText && !previewOnly)dialog.querySelector("#liveCoachUseText").onclick = useText;
+    function endForegroundCall() {
+      if (call) stop("Conversation ended.");
+    }
+    dialog.querySelector("#liveCoachClose").onclick = () => { endForegroundCall(); closeSheet(); };
+    if(useText && !previewOnly)dialog.querySelector("#liveCoachUseText").onclick = event => {
+      // The intentional switch to text releases the audio lease before the
+      // app changes route. Ordinary route changes still use passive disposal.
+      if (event.isTrusted && !document.hidden) endForegroundCall();
+      useText();
+    };
     const background = () => {
       if (document.hidden && (call || speech || playback || readingFeedback || setDraft)) stop("Voice stopped when BeyondRep left the foreground.", "background", {hidden:true});
       else if (feedbackCard) controls();

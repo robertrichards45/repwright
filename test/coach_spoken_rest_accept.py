@@ -8,10 +8,12 @@ BASE = os.environ.get("REPWRIGHT_TEST_URL", os.environ.get("RW_BASE", "http://12
 SPEECH = """
   window.RW_NATIVE = {guidedCoach:true};
   window.fixtureNative = [];
+  window.fixtureInstalled = false;
+  window.fixturePhoneReadbacks = [];
   window.ReactNativeWebView = {postMessage(message){fixtureNative.push(JSON.parse(message));}};
   window.SpeechSynthesisUtterance = class {constructor(text){this.text=text;}};
-  Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[];},cancel(){},
-    speak(u){setTimeout(()=>u.onend?.(),0);}
+  Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return fixtureInstalled ? [{name:'Fixture local',lang:navigator.language,localService:true}] : [];},cancel(){},
+    speak(u){fixturePhoneReadbacks.push({text:u.text,voice:u.voice?.name});setTimeout(()=>u.onend?.(),0);}
   }});
   window.fixtureSpeak = (id,text) => dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
 """
@@ -66,13 +68,21 @@ async def main():
         read = lambda: page.evaluate("()=>RWDB.get('kv','active')")
         cancellations = lambda: page.evaluate("()=>fixtureNative.filter(x=>x.type==='restCancel').length")
 
-        async def guide(mode):
+        async def guide(mode, spoken=False, routine_phone=False):
             await page.evaluate(SEED, mode)
+            if spoken:
+                await page.evaluate("""async value=>{
+                  const s=await RWDB.get('kv','state');
+                  Object.assign(s.settings,{deviceRoutineReadback:value,deviceVoiceFallback:true});
+                  await RWDB.put('kv','state',s);
+                }""",routine_phone)
             await page.goto(BASE+"/#train")
             await page.reload()
             await page.get_by_role("button", name="Guided Coach", exact=True).click()
             await page.locator("#guideEffort").uncheck()
-            await page.locator("#guideSpoken").uncheck()
+            await page.locator("#guideSpoken").set_checked(spoken)
+            if spoken:
+                await page.locator("#guideConfirmationMic").uncheck()
             await page.locator("#guideStart").click()
             await expect(status).to_be_visible()
 
@@ -205,6 +215,31 @@ async def main():
             await expect(confirm).to_have_count(0)
             assert await read() == before
             assert await cancellations() == before_native
+
+        # Install a mock phone voice so a fallback cannot go unnoticed.
+        # Offline detailed rest text must not leave the device or use the
+        # phone voice unless routine readbacks were explicitly enabled.
+        for opted_in in (False,True):
+            await guide("rest",spoken=True,routine_phone=opted_in)
+            await page.evaluate("()=>{fixturePhoneReadbacks.length=0;fixtureInstalled=true;}")
+            initial=await read()
+            await say("How much rest is left?")
+            await expect(status).to_contain_text("Rest timer:")
+            assert await read()==initial
+            await say("Skip the rest timer")
+            await expect(confirm).to_be_visible()
+            assert await read()==initial
+            await say("confirm")
+            await expect(status).to_contain_text("Rest timer skipped. Your workout log is unchanged.")
+            assert await read()=={**{k:v for k,v in initial.items() if k!="restSource"}, "restEnd":0,"restFor":""}
+            phone=await page.evaluate("()=>fixturePhoneReadbacks")
+            if opted_in:
+                assert len(phone)==3 and all(line["voice"]=="Fixture local" for line in phone),phone
+                assert "Rest timer:" in phone[0]["text"]
+                assert "Skip the current rest timer?" in phone[1]["text"]
+                assert phone[2]["text"]=="Rest timer skipped. Your workout log is unchanged."
+            else:
+                assert phone==[],phone
 
         assert not blocked and not errors, (blocked, errors)
         print("PASS: offline spoken rest readback, reviewed early skip, stale deadline and timer isolation")

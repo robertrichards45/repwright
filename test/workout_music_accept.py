@@ -9,13 +9,13 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 
-def wav_fixture():
+def wav_fixture(seconds=45):
     fixture = io.BytesIO()
     with wave.open(fixture, "wb") as clip:
         clip.setnchannels(1)
         clip.setsampwidth(2)
         clip.setframerate(8000)
-        clip.writeframes(bytes(2 * 8000 * 45))
+        clip.writeframes(bytes(2 * 8000 * seconds))
     return fixture.getvalue()
 
 
@@ -180,7 +180,7 @@ async def run():
                     await expect(page.locator("#chat .a").last).to_contain_text(reply)
                 await local_command("Pause my workout music","Workout music is paused.")
                 assert await page.evaluate(f"()=>{player}.paused")
-                await local_command("Play the next track","BeyondRep plays one local file at a time. Choose another file in Workout music.")
+                await local_command("Play the next track","No more tracks in your workout playlist.")
                 await local_command("Play Spotify","BeyondRep can open Spotify or Apple Music, but can’t control their playback here.")
                 assert await page.evaluate(f"()=>{player}.paused")
                 await local_command("Resume my workout music","Workout music is playing.")
@@ -214,6 +214,71 @@ async def run():
             await expect(page.locator("#timer")).to_be_visible()
             assert await page.evaluate("() => RWDB.get('kv','active')") == before
             if width==390:
+                await launch.click()
+                picker=music.locator("#rwAudioFile")
+                await expect(picker).to_have_attribute("multiple","")
+                tracks=[{"name":name, "mimeType":"audio/wav", "buffer":wav_fixture(12)}
+                        for name in ("Playlist first.wav","Playlist second.wav","Playlist third.wav","Playlist fourth.wav")]
+                await picker.set_input_files(tracks)
+                await expect(music.get_by_text("Track 1 of 4",exact=True)).to_be_visible()
+                await expect(music.get_by_role("status")).to_have_text("Ready: Playlist first.wav")
+                await page.evaluate(f"()=>{{window.firstQueuePlayer={player};}}")
+                assert await page.evaluate("()=>firstQueuePlayer.paused&&firstQueuePlayer.currentTime===0")
+                await picker.set_input_files([{"name":f"Overflow {i}.wav","mimeType":"audio/wav","buffer":b"test"} for i in range(13)])
+                await expect(music.get_by_role("status")).to_contain_text("Choose up to 12 audio files")
+                await expect(music.get_by_text("Track 1 of 4",exact=True)).to_be_visible()
+                await music.get_by_role("button",name="Done",exact=True).click()
+                await page.goto(BASE+"/#coach")
+                await local_command("Play the next track","Next track selected. Workout music is still paused.")
+                assert await page.evaluate(f"()=>{player}!==firstQueuePlayer&&{player}.paused&&{player}.currentTime===0")
+                await page.goto(BASE+"/#train")
+                await launch.click()
+                await expect(music.get_by_text("Track 2 of 4",exact=True)).to_be_visible()
+                await music.get_by_role("button",name="Play",exact=True).click()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Playlist second.wav")
+                # Detaching the old Audio protects both the old media events and
+                # Play promises; even an explicitly stale end cannot advance.
+                await page.evaluate("""()=>{
+                    Object.defineProperty(firstQueuePlayer,'ended',{value:true});
+                    firstQueuePlayer.dispatchEvent(new Event('ended'));
+                }""")
+                await expect(music.get_by_text("Track 2 of 4",exact=True)).to_be_visible()
+                assert await page.evaluate(f"()=>fixturePlayers.filter(a=>a.src.startsWith('blob:')).length===1&&{player}.currentTime<2")
+                await page.evaluate(f"()=>{{window.secondQueuePlayer={player};{player}.currentTime=4;}}")
+                await music.get_by_role("button",name="Done",exact=True).click()
+                await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+                await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")
+                assert await page.evaluate("()=>secondQueuePlayer.paused")
+                paused_at=await page.evaluate("()=>secondQueuePlayer.currentTime")
+                assert paused_at>=4
+                await coach.get_by_role("button",name="End conversation",exact=True).click()
+                await page.wait_for_function("()=>!secondQueuePlayer.paused")
+                assert await page.evaluate(f"()=>{player}===secondQueuePlayer&&{player}.currentTime>={paused_at}")
+                await coach.get_by_role("button",name="Close",exact=True).click()
+                await launch.click()
+                # Let Chromium raise a real ended event, instead of dispatching
+                # a synthetic event to represent the current track finishing.
+                await page.evaluate("()=>{secondQueuePlayer.currentTime=secondQueuePlayer.duration-0.08;}")
+                await expect(music.get_by_text("Track 3 of 4",exact=True)).to_be_visible()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Playlist third.wav")
+                assert await page.evaluate(f"()=>{player}!==secondQueuePlayer&&{player}.currentTime<2&&fixturePlayers.filter(a=>a.src.startsWith('blob:')).length===1")
+                await page.evaluate(f"()=>{{window.thirdQueuePlayer={player};}}")
+                await music.get_by_role("button",name="Next track",exact=True).click()
+                await expect(music.get_by_text("Track 4 of 4",exact=True)).to_be_visible()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Playlist fourth.wav")
+                assert await page.evaluate(f"()=>{player}!==thirdQueuePlayer&&{player}.currentTime<2")
+                await expect(music.get_by_role("button",name="Next track",exact=True)).to_be_disabled()
+                await page.evaluate(f"()=>{{const a={player};a.currentTime=a.duration-0.08;}}")
+                await expect(music.get_by_role("status")).to_have_text("Finished: Playlist fourth.wav")
+                await expect(music.get_by_text("Track 4 of 4",exact=True)).to_be_visible()
+                assert await page.evaluate(f"()=>{player}.ended")
+                await music.get_by_role("button",name="Stop",exact=True).click()
+                await expect(music.get_by_role("status")).to_have_text("Stopped.")
+                await expect(music.get_by_text("Track 4 of 4",exact=True)).to_have_count(0)
+                await expect(music.get_by_role("button",name="Next track",exact=True)).to_be_disabled()
+                await music.get_by_role("button",name="Done",exact=True).click()
+                assert await page.evaluate("() => RWDB.get('kv','active')") == before
+                assert await page.evaluate("()=>fixturePlayers.every(a=>!a.src.startsWith('blob:'))")
                 await page.evaluate("""async()=>{
                   const now=new Date(), iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
                   const monday=new Date(now);monday.setDate(now.getDate()-(now.getDay()+6)%7);
@@ -236,7 +301,7 @@ async def run():
             assert not errors, errors
             await context.close()
         await browser.close()
-        print("PASS visible Train Music control, real local playback/pause/resume/stop, mocked service opens separately, workout and timer unchanged at 320 and 390 px")
+        print("PASS local Workout Music single file and in-memory queue, explicit play/Next/real track end, stale lease/event safety, mocked service and unchanged workout/rest timer")
 
 
 asyncio.run(run())

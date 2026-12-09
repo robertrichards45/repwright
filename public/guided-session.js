@@ -386,6 +386,17 @@ window.RWGuidedSession = (() => {
         if (session === scope && request === controller && !controller.signal.aborted) status(text + " (Audio unavailable.)");
       }
     }
+    function restPhoneReadbackEnabled() {
+      const {settings}=state().S;
+      return settings.deviceRoutineReadback===true && settings.deviceVoiceFallback!==false;
+    }
+    function sayPrivateRest(text) {
+      if(session?.localTurn)session.localTurn.quiet=true;
+      // The exact countdown and review stay on this device. Don't silently
+      // substitute the phone voice just because the reply is private.
+      if(!restPhoneReadbackEnabled())return status(text);
+      return say(text,true,false,true);
+    }
     function announceRoutineReceipt(text,line,deviceLine=line){
       // Keep the full result on-screen. Use only the already preloaded
       // selected voice, never a paid request or surprise phone voice.
@@ -1210,11 +1221,13 @@ window.RWGuidedSession = (() => {
       const pending = session.pending = {...change, description:text, expiry:Date.now() + 90000};
       status(text);
       render();
+      if(change.command?.type==="skip_rest_timer"&&!restPhoneReadbackEnabled())return sayPrivateRest(text);
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
         return askPrompt({type:"confirmation", question:text, privateRead:change.privateRead===true,
           valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry});
       }
+      if(change.command?.type==="skip_rest_timer")return sayPrivateRest(text);
       return say(text,true,false,change.privateRead===true);
     }
     async function confirm() {
@@ -1232,12 +1245,12 @@ window.RWGuidedSession = (() => {
         render();
         const failure = result.reason === "storage" ? "I couldn’t save that. Try the command again."
           : "The workout or timer changed, or that action is unavailable.";
+        if (old.command.type === "skip_rest_timer") return sayPrivateRest(result.ok ? result.message : result.message || failure);
         if (!result.ok) return say(result.message || failure,true,false,old.privateRead===true);
         if (old.command.type === "workout_phase") {
           const advanced = old.command.phase === "warmup" && ["performed","skipped"].includes(old.command.mode) && !session.quiet;
           return say(advanced ? result.message + " " + describeStep(currentSet()) : result.message,true);
         }
-        if (old.command.type === "skip_rest_timer") return say(result.message,true,false,true);
         if (old.command.type === "workout_equipment") return say(result.message,true);
         if (["workout_load_limit","under_limit_targets"].includes(old.command.type)) return say(result.message,true,false,true);
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
@@ -1354,7 +1367,7 @@ window.RWGuidedSession = (() => {
       if(command.type==="get_rest_timer"){
         markRestReadOnlyTopic();
         const scope=session,result=await dispatchAction(command);
-        if(session===scope&&available()&&!document.hidden)return say(result.message,true,false,true);
+        if(session===scope&&available()&&!document.hidden)return sayPrivateRest(result.message);
         return;
       }
       if(command.type==="skip_rest_timer"){

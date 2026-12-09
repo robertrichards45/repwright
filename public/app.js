@@ -595,7 +595,13 @@ function toast(t, undoFn) {
   document.body.appendChild(d); toastT = setTimeout(() => d.remove(), undoFn ? 5000 : 2600);
 }
 let phaseGuideController=null;
-function sheet(html) { closeSheet(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; bg.addEventListener("click", e => { if (e.target === bg) closeSheet(); }); document.body.appendChild(bg); const title = bg.querySelector(".sheet h1,.sheet h2,.sheet h3"); if (title) { title.id ||= "sheetTitle"; bg.firstElementChild.setAttribute("aria-labelledby", title.id); } const f = bg.querySelector("button,input,select,textarea"); if (f && f.tagName !== "BUTTON") f.focus(); return bg; }
+const sheetDismissals = new WeakMap();
+function sheet(html, {onDismiss} = {}) { closeSheet(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; if (onDismiss) sheetDismissals.set(bg, onDismiss); bg.addEventListener("click", e => { if (e.target === bg) dismissSheet(e, bg); }); document.body.appendChild(bg); const title = bg.querySelector(".sheet h1,.sheet h2,.sheet h3"); if (title) { title.id ||= "sheetTitle"; bg.firstElementChild.setAttribute("aria-labelledby", title.id); } const f = bg.querySelector("button,input,select,textarea"); if (f && f.tagName !== "BUTTON") f.focus(); return bg; }
+function dismissSheet(event, expected = $("#sheet")) {
+  if (!expected || expected !== $("#sheet")) return;
+  if (event.isTrusted && !document.hidden) sheetDismissals.get(expected)?.();
+  if (expected === $("#sheet")) closeSheet();
+}
 function closeSheet() {
   const s=$("#sheet");
   if(s){
@@ -655,7 +661,7 @@ async function refreshFromOtherWindow() {
 if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(queueOtherWindowRefresh);
 document.addEventListener("focusout", () => { if (otherWindowChanged) queueOtherWindowRefresh(); });
 // RW-P55.06: keyboard users can dismiss a sheet the same way a tap outside it does.
-document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#sheet")) closeSheet(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") dismissSheet(e); });
 function riskFor(x, prof = trainingProfile()) {
   const L = prof.limits || []; let r = "ok";
   const bump = v => { if (v === "bad" || (v === "warn" && r === "ok")) r = v; };

@@ -1,7 +1,9 @@
 """Live audio is mocked; a real local save works without sending the feedback to AI."""
 import asyncio
+import io
 import json
 import os
+import wave
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
@@ -27,6 +29,15 @@ async def main():
             await r.continue_()
         await ctx.route("**/*", route)
         await ctx.add_init_script("""window.fixtureMicOpened=0; window.fixtureMicStopped=0;
+          const OriginalAudio=window.Audio;
+          window.fixtureWorkoutPlayers=[];
+          window.Audio=function(...args){
+            const player=new OriginalAudio(...args), play=player.play.bind(player);
+            player.fixturePlayCalls=0;
+            player.play=()=>{player.fixturePlayCalls++;return play();};
+            fixtureWorkoutPlayers.push(player);
+            return player;
+          };
           const track=window.fixtureMic={enabled:true,stop(){window.fixtureMicStopped++;}};
           window.fixtureOnline=true;
           Object.defineProperty(navigator,'onLine',{get:()=>window.fixtureOnline});
@@ -334,10 +345,113 @@ async def main():
         assert not await page.evaluate("()=>JSON.stringify(fixtureCoachEvents).includes('it felt about right')")
         assert not other_calls, other_calls
         assert not errors, errors
+        await foreground_dismissal(page)
+        assert not other_calls and not errors,(other_calls,errors)
         await ctx.close()
         await automatic_feedback(browser)
         await browser.close()
     print("PASS Live Voice handoff and local automatic effort guard (mock mic, no paid calls).")
+
+async def foreground_dismissal(page):
+    # Use the same app-owned HTMLAudioElement, not a simulated external player.
+    # All Live handshakes and the microphone use the existing mock routes.
+    await page.goto(BASE + "/#train")
+    await page.wait_for_function("()=>Boolean(window.__rw?.state.ACTIVE)")
+    await page.evaluate("""async ()=>{
+      const st=await RWDB.get('kv','state');
+      st.settings.guidedWarmupOffer=false;
+      st.settings.guideAutoStart=false;
+      st.settings.liveVoiceConsent=false;
+      await RWDB.put('kv','state',st);
+      const now=Date.now();
+      await RWDB.put('kv','active',{id:'dismissal-workout',name:'Coach dismissal workout',
+        start:now-20000,restEnd:now+180000,restFor:'Bench',swaps:[],exercises:[{
+          uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:'8',rest:60},sets:[{id:'done',t:'n',w:'95',r:'8',u:'lb',done:true,at:now-1000},
+            {id:'next',t:'n',done:false}]}]});
+    }""")
+    await page.reload()
+    music_button=page.get_by_role("button",name="Workout music",exact=True)
+    await music_button.click()
+    music=page.get_by_role("dialog",name="Workout music")
+    clip=io.BytesIO()
+    with wave.open(clip,"wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(8000)
+        wav.writeframes(bytes(16_000 * 45))
+    await music.locator("#rwAudioFile").set_input_files(
+        {"name":"Dismissal fixture.wav","mimeType":"audio/wav","buffer":clip.getvalue()})
+    await music.get_by_role("button",name="Play",exact=True).click()
+    await expect(music.get_by_role("status")).to_have_text("Playing: Dismissal fixture.wav")
+    await music.get_by_role("button",name="Done",exact=True).click()
+    await page.evaluate("""()=>{
+      window.fixtureDismissPlayer=fixtureWorkoutPlayers.find(p=>p.src.startsWith('blob:'));
+      fixtureDismissPlayer.currentTime=4;
+    }""")
+    await page.wait_for_function("()=>fixtureDismissPlayer.currentTime>=4")
+    coach=page.get_by_role("dialog",name="Talk to Coach")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+
+    async def hold():
+        talk=page.get_by_role("button",name="Talk to Coach",exact=True).first
+        if not await talk.is_visible():
+            await page.get_by_text("Workout audio",exact=True).click()
+        await talk.click()
+        start=coach.get_by_role("button",name="Start live voice",exact=True)
+        if await start.is_visible():
+            await start.click()
+        await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")
+        assert await page.evaluate("()=>fixtureDismissPlayer.paused")
+        return await page.evaluate("""()=>({
+          src:fixtureDismissPlayer.src, offset:fixtureDismissPlayer.currentTime,
+          calls:fixtureDismissPlayer.fixturePlayCalls, stops:fixtureMicStopped
+        })""")
+
+    async def expect_release(snapshot, deliberate):
+        await expect(coach).to_have_count(0)
+        await page.wait_for_function("n=>fixtureMicStopped===n",arg=snapshot["stops"]+1)
+        if deliberate:
+            await page.wait_for_function("()=>!fixtureDismissPlayer.paused",timeout=3000)
+        assert await page.evaluate("""([s,resume])=>fixtureDismissPlayer.src===s.src
+          && fixtureDismissPlayer.currentTime>=s.offset
+          && fixtureDismissPlayer.paused!==resume
+          && fixtureDismissPlayer.fixturePlayCalls===s.calls+Number(resume)""",[snapshot,deliberate])
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+
+    snapshot=await hold()
+    await page.locator("#sheet").click(position={"x":4,"y":4})
+    await expect_release(snapshot,True)
+    snapshot=await hold()
+    await page.keyboard.press("Escape")
+    await expect_release(snapshot,True)
+    snapshot=await hold()
+    await coach.get_by_role("button",name="Use text",exact=True).click()
+    await expect(page.locator("#coachIn")).to_be_visible()
+    await expect_release(snapshot,True)
+
+    await page.goto(BASE + "/#train")
+    snapshot=await hold()
+    await page.evaluate("()=>{location.hash='history';}")
+    await expect_release(snapshot,False)
+    await page.goto(BASE + "/#train")
+    await music_button.click()
+    await music.get_by_role("button",name="Resume",exact=True).click()
+    await expect(music.get_by_role("status")).to_have_text("Playing: Dismissal fixture.wav")
+    await music.get_by_role("button",name="Done",exact=True).click()
+    snapshot=await hold()
+    await page.evaluate("""()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    await expect(coach.locator("#liveCoachStatus")).to_contain_text("left the foreground")
+    await page.evaluate("""()=>{
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    await coach.get_by_role("button",name="Close",exact=True).click()
+    await expect_release(snapshot,False)
+    print("PASS existing local file resumes once on deliberate dismissal, never on route or background teardown.")
 
 async def automatic_feedback(browser):
     # Exercise the real Live sheet, Guided target and IndexedDB using a mocked
