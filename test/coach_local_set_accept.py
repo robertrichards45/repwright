@@ -1,4 +1,4 @@
-"""Typed strength logging saves only a reviewed current set without AI."""
+"""Typed and deliberately spoken strength logging review and save only an exact current set."""
 import asyncio
 import os
 from playwright.async_api import async_playwright, expect
@@ -94,9 +94,74 @@ async def main():
         await page.get_by_role("button",name="Back to workout").click()
         await expect(origin).to_be_focused()
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==valid
+
+        # Exercise the deliberate on-screen Guided voice path with AI
+        # configured and paid routes blocked. Unknown input must not fall
+        # through to those routes once it identifies an ordinal lift.
+        await ctx.set_offline(False)
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',
+            guideAutoStart:false,coachMicMuted:false,guidedWarmupOffer:false});
+          await RWDB.put('kv','state',s);
+          const active=await RWDB.get('kv','active');
+          active.restEnd=0;
+          delete active.restSource;
+          await RWDB.put('kv','active',active);
+        }""")
+        await page.reload()
+        await page.goto(BASE+"/#settings")
+        await expect(page.get_by_text("Server: OpenAI is configured",exact=False)).to_be_visible()
+        await page.goto(BASE+"/#train")
+        await page.evaluate("""()=>{
+          window.RW_NATIVE={guidedCoach:true};
+          window.fixtureOrdinalMessages=[];
+          window.ReactNativeWebView={postMessage:raw=>fixtureOrdinalMessages.push(JSON.parse(raw))};
+        }""")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        before_voice=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
+        assert before_voice[0]["exercises"][0]["sets"][0]["done"]
+        assert not before_voice[0]["exercises"][0]["sets"][1]["done"]
+
+        async def dictate(text):
+            await page.get_by_role("button",name="Voice check-in",exact=True).click()
+            await page.evaluate("""text=>{
+              const listen=fixtureOrdinalMessages.findLast(m=>m.type==='guidedListen');
+              if(!listen)throw Error('Expected an explicit Guided listening window');
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:listen.id,text}}));
+            }""",text)
+
+        status=page.locator("#guidedStatus")
+        guide_confirm=page.locator('[data-act="guideConfirm"]')
+        await dictate("Third set done: seven reps at 135 pounds")
+        await expect(status).to_contain_text("That set number doesn’t match the next unfinished set.")
+        await expect(guide_confirm).to_have_count(0)
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==before_voice
+        assert paid==[],"A mismatched ordinal must not go to general Coach."
+
+        await dictate("Second set done: seven reps at 135 pounds")
+        await expect(status).to_contain_text("Barbell bench press, 7 reps at 135 pounds")
+        await expect(status).to_contain_text("Confirm or cancel.")
+        await expect(guide_confirm).to_be_visible()
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==before_voice
+        assert paid==[],"Review does not incur a provider request."
+        await guide_confirm.click()
+        await expect(guide_confirm).to_have_count(0)
+        await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1].done===true")
+        after_voice=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
+        prior_sets=before_voice[0]["exercises"][0]["sets"]
+        saved_sets=after_voice[0]["exercises"][0]["sets"]
+        assert saved_sets[0]==prior_sets[0] and saved_sets[2:]==prior_sets[2:]
+        assert saved_sets[1]["id"]==prior_sets[1]["id"] and saved_sets[1]["done"] is True
+        assert (saved_sets[1]["r"],saved_sets[1]["w"],saved_sets[1]["u"])==("7","135","lb")
+        assert not saved_sets[1].get("feedback")
+        assert after_voice[1]==before_voice[1]
         assert paid==[] and errors==[]
         await browser.close()
-    print("PASS Chromium: typed local strength entry requires a review, ignores stale edits, writes one set offline, and restores workout focus after written guides without AI.")
+    print("PASS Chromium: typed and deliberate Guided ordinal strength entry require review and save only the exact next set; wrong ordinals, stale edits, and written guides do not write or call AI.")
 
 if __name__=="__main__":
     asyncio.run(main())

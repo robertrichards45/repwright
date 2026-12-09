@@ -133,6 +133,9 @@
   // never become part of the athlete's effort note or specify a replacement.
   const terminalNextStation=/(?:[;,]\s*(?:(?:and|but)\s+)?|[.]\s+|\s+(?:and|but)\s+)(?:(?:the|my)\s+)?next\s+(?:machine|station)(?:\s+is|['’]s)\s+(?:busy|occupied|taken|in use)[.!]?$/i;
   const pairedSetLead=/^(?:i (?:did|got|logged|finish(?:ed)?)(?:\s|$)|(?:did|got|log)(?:\s|$)|set complete(?:\b|[:.,-])|(?:(?:first|second|third|fourth|fifth|sixth) set|set \d{1,2}) (?:done|complete|finished)\b)/i;
+  const ordinalSetHeading=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)(?:\s*[:.,-]\s*|\s+)(.+)$/i;
+  const ordinalSetNumber=label=>label[2]?Number(label[2]):["first","second","third","fourth","fifth","sixth"].indexOf(label[1].toLowerCase())+1;
+  const withoutWakeLead=text=>text.replace(/^(?:okay|ok|hey) coach[,.:]?\s+/i,"");
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
@@ -141,18 +144,26 @@
     const pair=station?source.slice(0,station.index).trim():input;
     const compound=splitSetEffort(pair);
     if(compound){
-      const statement=compound.head.replace(/^(?:okay|ok|hey) coach[,.:]?\s+/i,"");
-      const label=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)\s*[:.,-]?\s*(.+)$/i.exec(statement);
+      const statement=withoutWakeLead(compound.head);
+      const label=ordinalSetHeading.exec(statement);
       const head=statement.replace(/^log\s+(?:(?:my|the|this)\s+)?set\s*[:.,-]?\s*/i,"log ");
       const logged=parse(label?"I did "+label[3]:head);
       if(logged.type==="set"){
         if(!compound.effort||!logged.bodyweight&&(logged.load==null||!logged.unit))return {type:"invalid_set_effort"};
-        const ordinal=label?(label[2]?Number(label[2]):["first","second","third","fourth","fifth","sixth"].indexOf(label[1]?.toLowerCase())+1):null;
+        const ordinal=label?ordinalSetNumber(label):null;
         if(label&&!ordinal)return {type:"invalid_set_effort"};
         return {...logged,setEffort:compound.note,...(ordinal?{ordinal}:{}),...(station?{nextStationBusy:true}:{})};
       }
     }
     if(station&&pairedSetLead.test(pair.replace(/^(?:okay|ok|hey) coach[,.:]?\s+/i,"")))return {type:"invalid_set_effort"};
+    // A plain numbered completion shares the exact set/load grammar.
+    // Don't borrow an old load or interpret a question as a confirmed result.
+    const numbered=source.length<=160&&!/[?\r\n]/.test(source)?ordinalSetHeading.exec(withoutWakeLead(source)):null;
+    if(numbered){
+      const ordinal=ordinalSetNumber(numbered),logged=parse("I did "+numbered[3]);
+      if(ordinal&&logged.type==="set"&&(logged.bodyweight||logged.load!=null&&logged.unit))
+        return {...logged,ordinal};
+    }
     // RW-06.01: everyday ways of saying the same commands.
     if (/^(?:ow|ouch)?[, ]*(?:(?:my|the) [a-z ]{1,24} (?:hurts|is hurting|aches|is in pain)|(?:that|it) (?:hurt|hurts)|i (?:felt|feel|have) (?:a )?(?:sharp |some )?pain(?: in my [a-z ]{1,24})?|pain in my [a-z ]{1,24})$/.test(text))
       return {type:"record_effort", value:"pain"};
