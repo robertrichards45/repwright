@@ -10,7 +10,7 @@ CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
-        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, service_workers="block")
         requests = []
         async def route(r):
             url = r.request.url
@@ -51,9 +51,56 @@ async def main():
         def done(n):
             return page.locator(f'[data-act=doneSet][data-ei="0"][data-si="{n}"]')
 
+        async def voice_id():
+            await page.get_by_role("button", name="Voice check-in",exact=True).click()
+            return await page.evaluate("()=>__mic.findLast(m=>m.type==='guidedListen').id")
+
+        async def late_result(ident, words):
+            await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[ident,words])
+
+        async def bridge_count(kind):
+            return await page.evaluate("type=>__mic.filter(m=>m.type===type).length",kind)
+
+        async def move_tab(name, route):
+            await page.get_by_role("link",name=name,exact=True).last.click()
+            await expect(page).to_have_url(BASE+"/#"+route)
+
+        # A still-active workout does not authorize a microphone callback from
+        # an abandoned Train visit, even if the athlete returns immediately.
+        original = await page.evaluate("()=>RWDB.get('kv','active')")
+        stale_voice = await voice_id()
+        stops = await bridge_count("guidedStop")
+        await move_tab("Progress","progress")
+        await page.wait_for_function("count=>__mic.filter(m=>m.type==='guidedStop').length>count",arg=stops,timeout=2000)
+        await late_result(stale_voice, "First set done: eight reps at 135 pounds")
+        listen_count = await bridge_count("guidedListen")
+        await move_tab("Train","train")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Mic off.")
+        await late_result(stale_voice, "First set done: eight reps at 135 pounds")
+        await expect(page.locator('[data-act="guideConfirm"]')).to_have_count(0)
+        assert await bridge_count("guidedListen") == listen_count
+        assert await page.evaluate("()=>RWDB.get('kv','active')") == original
+        assert not requests, requests
+        new_voice = await voice_id()
+        assert new_voice != stale_voice
+        await late_result(new_voice, "First set done: eight reps at 135 pounds")
+        await expect(page.locator('[data-act="guideConfirm"]')).to_be_visible()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Confirm or cancel.")
+        assert await page.evaluate("()=>RWDB.get('kv','active')") == original
+        await page.locator('[data-act="guideCancel"]').click()
+
         for col, value in [("w","135"),("r","8")]:
             await page.locator(f'input[data-in="{col}"][data-ei="0"][data-si="0"]').fill(value)
         await done(0).click()
+        stale_feedback = await voice_id()
+        stops = await bridge_count("guidedStop")
+        before_feedback = await page.evaluate("()=>RWDB.get('kv','active')")
+        await move_tab("Progress","progress")
+        await page.wait_for_function("count=>__mic.filter(m=>m.type==='guidedStop').length>count",arg=stops,timeout=2000)
+        await move_tab("Train","train")
+        await late_result(stale_feedback, "Too easy")
+        assert await page.evaluate("()=>RWDB.get('kv','active')") == before_feedback
+        assert not requests, requests
         await page.get_by_role("button", name="Talk to Coach").first.click()
         question = page.locator("#liveCoachFeedbackQuestion")
         status = page.locator("#liveCoachStatus")

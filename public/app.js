@@ -8091,19 +8091,41 @@ VIEWS.fuel.after = () => {
   // to another day. Never attach that image to the new journal day.
   const photoDay=fuelDate, photoFromToday=fuelFollowsToday;
   for(const [button,input] of [["#takeMealPhoto","#mealPhotoCamera"],["#chooseMealPhoto","#mealPhoto"]]){
-    const file=$(input);
-    $(button).onclick=()=>{file.foodPickerLease=foodPickerLease("primary");file.click();};
-    file.onchange=()=>{
-      const photo=file.files?.[0], lease=file.foodPickerLease;
-      file.value="";file.foodPickerLease=null;
-      if(!photo||route()!=="fuel"||!S.settings.nutritionOn)return;
-      if(photoDay!==fuelDate||(photoFromToday&&photoDay!==ymd())){
-        if(fuelFollowsToday&&fuelDate!==ymd())render();
-        toast("The journal day changed. Choose the photo again.");
-        return;
+    let file=$(input);
+    const bindPrimary=picker=>{
+      picker.onchange=()=>{
+        const photo=picker.files?.[0], lease=picker.foodPickerLease;
+        picker.value="";picker.foodPickerLease=null;
+        const exact=lease&&newestPrimaryFoodPicker===lease;
+        if(exact)newestPrimaryFoodPicker=null; // One chooser result or cancellation consumes it.
+        if(!photo||route()!=="fuel"||!S.settings.nutritionOn||(!lease&&!picker.isConnected))return;
+        if(photoDay!==fuelDate||(photoFromToday&&photoDay!==ymd())){
+          if(fuelFollowsToday&&fuelDate!==ymd())render();
+          toast("The journal day changed. Choose the photo again.");
+          return;
+        }
+        if(lease&&(!exact||!ownsFoodPicker(lease,"primary")||lease.visit!==mealPickerVisit||
+          lease.hash!==location.hash||lease.signature!==primaryMealPickerSignature()))return;
+        if(!lease)newestPrimaryFoodPicker=null;
+        void prepareFoodPhoto(photo);
+      };
+      picker.oncancel=()=>{
+        if(newestPrimaryFoodPicker===picker.foodPickerLease)newestPrimaryFoodPicker=null;
+        picker.foodPickerLease=null;
+      };
+    };
+    bindPrimary(file);
+    $(button).onclick=()=>{
+      if(!file.isConnected||route()!=="fuel"||!S.settings.nutritionOn)return;
+      // A previous chooser from this very input must not consume the new
+      // tap’s authority, even if the platform omitted its cancel event.
+      if(file.foodPickerLease){
+        const replacement=file.cloneNode(false);
+        file.replaceWith(replacement);
+        file=replacement;bindPrimary(file);
       }
-      if(!file.isConnected||lease&&!ownsFoodPicker(lease,"primary"))return;
-      void prepareFoodPhoto(photo);
+      file.foodPickerLease=foodPickerLease("primary");
+      file.click();
     };
   }
   const retakeInput=$("#mealPhotoRetake");
@@ -8130,10 +8152,19 @@ VIEWS.fuel.after = () => {
 async function shrink(file, max = 1024) { const url = URL.createObjectURL(file); try { const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return await new Promise(r => c.toBlob(r, "image/jpeg", .82)); } finally { URL.revokeObjectURL(url); } }
 const foodEstimateFields=["cal","protein","carbs","fat"];
 const maxMealPhotoViews=3, emptyMealPhotoViews=Object.freeze([]);
-let mealPhotoRevision=0;
+let mealPhotoRevision=0,mealPickerVisit=0,newestPrimaryFoodPicker=null;
+let mealPickerHash=window.location?.hash??"";
 const foodPhotoViews=draft=>draft?.photoViews??emptyMealPhotoViews;
+function primaryMealPickerSignature(){
+  const draft=foodDraft;
+  return draft?JSON.stringify([draft.stage,draft.details,draft.rows,draft.removedRow,draft.text,draft.saving]):null;
+}
 function foodPickerLease(action){
-  return {action,draft:foodDraft,views:foodPhotoViews(foodDraft),revision:mealPhotoRevision,day:fuelDate,today:fuelFollowsToday};
+  const lease={action,draft:foodDraft,views:foodPhotoViews(foodDraft),revision:mealPhotoRevision,day:fuelDate,today:fuelFollowsToday};
+  newestPrimaryFoodPicker=action==="primary"?Object.assign(lease,{
+    visit:mealPickerVisit,hash:location.hash,signature:primaryMealPickerSignature()
+  }):null;
+  return lease;
 }
 function ownsFoodPicker(lease,action){
   return !!lease&&lease.action===action&&lease.day===fuelDate&&(!lease.today||lease.day===ymd())&&lease.revision===mealPhotoRevision&&
@@ -8159,7 +8190,16 @@ function clearFoodDraft(){
 function currentFoodDraft(draft){
   return !!draft&&draft===foodDraft&&route()==="fuel"&&S.settings.nutritionOn&&fuelDate===draft.day&&(!draft.today||draft.day===ymd());
 }
-window.addEventListener("hashchange",()=>{if(route()!=="fuel")clearFoodDraft();});
+window.addEventListener("hashchange",event=>{
+  // Use the event’s actual transition, not just today’s current route.
+  // A leave and return can already be queued when the handlers run.
+  const transitioned=event.oldURL&&event.newURL
+    ?new URL(event.oldURL).hash!==new URL(event.newURL).hash
+    :mealPickerHash!==location.hash;
+  mealPickerHash=location.hash;
+  if(transitioned){mealPickerVisit++;newestPrimaryFoodPicker=null;}
+  if(route()!=="fuel")clearFoodDraft();
+});
 function canChangeFoodPhotoViews(draft){
   return currentFoodDraft(draft)&&!draft.saving&&draft.source==="photo"&&
     ["photo","error"].includes(draft.stage)&&foodPhotoViews(draft).length>0;
@@ -9572,11 +9612,7 @@ function coachWorkoutBriefRequested(words){
   const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
   return /^(?:what(?:'s| is) (?:my )?(?:full )?training (?:for )?today|(?:read|show|tell) (?:me )?(?:my |the )?(?:full )?(?:workout|training plan) (?:for )?today|walk me through (?:my |the )?(?:full )?workout (?:for )?today)$/.test(q);
 }
-function coachWorkoutRemainingRequested(words){
-  if(typeof words!=="string"||words.length>105)return false;
-  const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
-  return /^(?:what(?:'s| is) (?:still )?(?:left|remaining) (?:in|for|of) (?:my |this |the |today's )?(?:workout|session)|what do i (?:still )?have left in (?:my |this |the )?workout|how many (?:working )?sets (?:are left|do i have left)(?: in (?:my |this |the )?workout)?|show (?:me )?what(?:'s| is) left in (?:my |this |the )?workout)$/.test(q);
-}
+function coachWorkoutRemainingRequested(words){return RWCoachActions.coachWorkoutRemainingRequested(words);}
 async function coachNextMovement(question){
   const active=ACTIVE, expected=guidedWorkoutKey(active);
   if(!active)return "There isn’t a workout in progress. Open Train to continue a workout.";
@@ -10483,7 +10519,7 @@ async function coachSavedPortionIntake(question, request) {
     return result.ok?{...result,message:result.message+" You can undo this entry here."}:result;
   },`Log ${portion} of ${item.name} for ${meal.toLowerCase()} on ${dateLabel}? Nothing is logged until you confirm.`);
 }
-async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,release}) {
+async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,release,workoutSnapshot=false}) {
   const detached="The workout or check-in changed. Nothing was logged.";
   const id=workout?.id,start=workout?.start;
   const sameWorkout=record=>typeof id==="string"&&!!id&&Number.isFinite(start)&&record?.id===id&&record?.start===start;
@@ -10498,6 +10534,20 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
   catch {prepared={message:"I couldn’t review this food on this device. Nothing was logged."};}
   if(!current()||!prepared.review){note(current()?prepared.message:detached);release();return true;}
   const {review}=prepared;
+  let snapshot;
+  if(workoutSnapshot){
+    let text;
+    try {text=await coachWorkoutRemaining();}
+    catch {text="I couldn’t verify the active workout. Check Train before continuing.";}
+    if(!current()){release();note(detached);return true;}
+    snapshot=document.createElement("section");
+    snapshot.className="card stack";
+    snapshot.setAttribute("aria-label","Workout snapshot");
+    const title=document.createElement("h4"), detail=document.createElement("p");
+    title.textContent="Workout snapshot";
+    detail.textContent=text;
+    snapshot.append(title,detail);
+  }
   const {item,portion,meal,dateLabel,facts,reason}=review;
   const panel=document.createElement("section");
   panel.className="card stack";
@@ -10508,13 +10558,13 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
     <div class="row"><button type="button" class="btn pri" data-guided-portion-log>Log this portion</button>
     <button type="button" class="btn" data-guided-portion-cancel>Cancel food review</button></div>`;
   status.textContent="";
-  status.after(panel);
+  status.after(...(snapshot?[snapshot,panel]:[panel]));
   const log=panel.querySelector("[data-guided-portion-log]"), cancel=panel.querySelector("[data-guided-portion-cancel]");
   let writing=false;
-  cancel.onclick=()=>{if(!writing){release();panel.remove();note("Food review canceled. Nothing was logged.");}};
+  cancel.onclick=()=>{if(!writing){release();panel.remove();snapshot?.remove();note("Food review canceled. Nothing was logged.");}};
   log.onclick=async()=>{
     if(writing)return;
-    if(!current()){release();panel.remove();note(detached);return;}
+    if(!current()){release();panel.remove();snapshot?.remove();note(detached);return;}
     writing=true;log.disabled=cancel.disabled=true;
     let result;
     try {
@@ -10524,16 +10574,16 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
       result=sameWorkout(stored)?
         await saveReviewedFoodPortion(review,{claim:()=>current()&&take()}):{ok:false,message:detached};
     } catch {result={ok:false,message:"I couldn’t verify this food save. Check Nutrition before trying again."};}
-    if(!current()){panel.remove();release();return;}
+    if(!current()){panel.remove();snapshot?.remove();release();return;}
     panel.remove();
     note(result.message);
-    if(!result.ok){release();return;}
+    if(!result.ok){snapshot?.remove();release();return;}
     const receipt=document.createElement("div");
     receipt.className="row";
     receipt.innerHTML='<button type="button" class="btn sm" data-guided-portion-undo>Undo food entry</button><button type="button" class="btn sm ghost" data-guided-portion-done>Done</button>';
     status.after(receipt);
     const undo=receipt.querySelector("[data-guided-portion-undo]"), done=receipt.querySelector("[data-guided-portion-done]");
-    const dismissReceipt=()=>{receipt.remove();release();};
+    const dismissReceipt=()=>{receipt.remove();snapshot?.remove();release();};
     done.onclick=dismissReceipt;
     undo.onclick=async()=>{
       if(undo.disabled||!current())return;

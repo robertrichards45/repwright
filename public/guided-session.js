@@ -1175,6 +1175,22 @@ window.RWGuidedSession = (() => {
         if(occupied&&scope.stationChoice&&ownsView()){
           closeSheet();await stationDecision(occupied==="move");return;
         }
+        const actions=window.RWCoachActions;
+        if(!target&&!manualPortion&&typeof savedPortionTurn==="function"){
+          const combined=actions?.parseGuidedPortionSnapshot?.(text);
+          if(combined){
+            if(portionLease){
+              showPortionStatus("Finish or cancel the open food review. Your workout and diary haven’t changed.");
+            }else if(combined.unsupported){
+              portionTopic=true;
+              showPortionStatus("Nothing changed. To include a workout snapshot, separate one exact saved portion and ‘What’s left in my workout?’ with a semicolon.");
+            }else{
+              const handled=await reviewPortion(text,combined.request,true);
+              if(!handled&&ownsView())showPortionStatus("I couldn’t open this combined review. Nothing was logged.");
+            }
+            return;
+          }
+        }
         const metricKind=RWGuided.parse(text).type;
         if(setRirStatusRequested?.(text)||actualRirIntent?.(text)){closeSheet();void submit(text,target||undefined,true);return;}
         if(RWGuided.machineDistanceQuestion(text)||repeatSameLoadIntent?.(metricKind)||
@@ -1183,7 +1199,6 @@ window.RWGuidedSession = (() => {
           closeSheet();void submit(text);return;
         }
         if(target){closeSheet();void answerPrompt(text,target,true);return;}
-        const actions=window.RWCoachActions;
         const words=typeof savedPortionTurn==="function"?actions?.normalize?.(text):null;
         const parsed=portionTopic?RWGuided.parse(text):null;
         if(portionTopic&&(/^(?:yes|yeah|yep|sure|ok|okay|confirm|do it|go ahead|apply it|save it|sounds good|no|nope|nah|no thanks)$/.test(words||"")||
@@ -1206,7 +1221,7 @@ window.RWGuidedSession = (() => {
         closeSheet();
         void submit(text);
       };
-      async function reviewPortion(text,request) {
+      async function reviewPortion(text,request,workoutSnapshot=false) {
         portionTopic=true;
         if(request.unsupported){
           showPortionStatus("Nothing was logged. Enter one exact saved portion, or use Manual entry in Nutrition.");
@@ -1238,7 +1253,7 @@ window.RWGuidedSession = (() => {
         };
         showPortionStatus("");
         let handled;
-        try{handled=await savedPortionTurn(text,{request,workout,view,valid,take,release});}
+        try{handled=await savedPortionTurn(text,{request,workout,view,valid,take,release,workoutSnapshot});}
         catch{
           if(ownsView())showPortionStatus("I couldn’t review the food. Nothing was logged.");
           release();
@@ -1268,8 +1283,8 @@ window.RWGuidedSession = (() => {
       prompt?.controller.abort();
       silence();
       const id = ++listenId;
-      session.listening = {id, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort};
       const path=window.location?.hash;
+      session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort};
       if(source===manualPortionTap&&typeof savedPortionTurn==="function"&&!prompt&&!session.pending&&!session.localTurn&&
          path==="#train"&&!document.querySelector("#sheet"))
         session.listening.foodTap={scope:session,workout:state().ACTIVE,path,started:Date.now()};
@@ -1352,8 +1367,23 @@ window.RWGuidedSession = (() => {
       };
     }
     const targetKey = n => n?.e.sets[n.si]?.id;
+    function endNavigatedListen(){
+      const listening=session?.listening;
+      if(!listening)return;
+      clearTimeout(listenTimer);
+      session.listening=null;
+      const prompt=listening.prompt;
+      if(prompt&&currentPrompt(prompt)){
+        if(prompt.type==="confirmation")endPrompt(prompt,false);
+        else {prompt.controller.abort();prompt.quietHandoff=true;}
+      }
+      silence();
+      native({type:"guidedStop"});
+      if(enabled())status("Mic off. Check in again when ready.");
+    }
     window.addEventListener("rw-guided-result", event => {
       if (!enabled() || !session.listening || session.listening.id !== event.detail?.id) return;
+      if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
       clearTimeout(listenTimer);
       const {target, prompt, explicitFeedback, automaticEffort, foodTap} = session.listening;
       session.listening = null;
@@ -1419,11 +1449,20 @@ window.RWGuidedSession = (() => {
       if (!enabled()) { toast("Turn on Guided Coach inside a workout first."); return; }
       listen(true);
     });
-    window.addEventListener("hashchange",()=>{
+    window.addEventListener("hashchange",event=>{
       revokeTypedPortionLease();
-      if(session){delete session.stationChoice;delete session.completeSetReceipt;}
+      if(session){
+        delete session.stationChoice;
+        delete session.completeSetReceipt;
+        const departed=event?.oldURL ? new URL(event.oldURL).hash : undefined;
+        if(session.listening&&(departed===session.listening.path||session.listening.path!==window.location?.hash))
+          endNavigatedListen();
+      }
     });
-    window.addEventListener("pagehide",revokeTypedPortionLease);
+    window.addEventListener("pagehide",()=>{
+      revokeTypedPortionLease();
+      endNavigatedListen();
+    });
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return;
       revokeTypedPortionLease();

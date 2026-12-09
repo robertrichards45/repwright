@@ -196,6 +196,55 @@ async def scenario(pw,width):
         assert rest_deadline==before_food["restEnd"] and rest_deadline>await page.evaluate("()=>Date.now()")
         today=await page.evaluate("()=>{const now=new Date();return new Date(+now-now.getTimezoneOffset()*60000).toISOString().slice(0,10);}")
         assert not await page.evaluate("day=>RWDB.get('meals',day)",today)
+        food_intent="I ate 1 saved portion of Mixed route Turkey wrap for lunch today"
+        food_sheet=page.get_by_role("dialog",name="Coach check-in",exact=True)
+        portion=food_sheet.get_by_role("region",name="Review saved food portion",exact=True)
+        snapshot=food_sheet.get_by_role("region",name="Workout snapshot",exact=True)
+        async def type_food_mix(words):
+            await page.get_by_role("button",name="Type check-in",exact=True).click()
+            switch=food_sheet.get_by_role("button",name="Enter a command instead",exact=True)
+            if await switch.is_visible():
+                await switch.click()
+            await food_sheet.get_by_role("textbox",name="Command or question",exact=True).fill(words)
+            await food_sheet.get_by_role("button",name="Send",exact=True).click()
+        async def local_records():
+            return await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('meals'),RWDB.all('sessions'),RWDB.all('programs')])")
+        untouched, egress=await local_records(),list(posts)
+        listens=await page.evaluate("()=>bridge.filter(m=>m.type==='guidedListen').length")
+        await type_food_mix(food_intent+"; what's left in my workout?")
+        await expect(portion).to_contain_text("Mixed route Turkey wrap")
+        await expect(portion).to_contain_text("Lunch")
+        for text in ("Not marked complete:", "Barbell bench press (1 set)", "Spin bike — intervals (3 rounds)", "Your rest timer has"):
+            await expect(snapshot).to_contain_text(text)
+        assert page.url.endswith("/#train") and await local_records()==untouched
+        await portion.get_by_role("button",name="Cancel food review",exact=True).click()
+        await expect(portion).to_have_count(0)
+        await expect(snapshot).to_have_count(0)
+        await expect(food_sheet.get_by_text("Food review canceled. Nothing was logged.",exact=True)).to_be_visible()
+        assert await local_records()==untouched and await page.evaluate("()=>window.__rw.restEnd()")==rest_deadline
+        await page.keyboard.press("Escape")
+        await expect(food_sheet).to_have_count(0)
+        await type_food_mix(food_intent+"; skip the rest timer")
+        await expect(food_sheet.get_by_text("Nothing changed.",exact=False)).to_be_visible()
+        await expect(portion).to_have_count(0)
+        await expect(snapshot).to_have_count(0)
+        assert await local_records()==untouched and await page.evaluate("()=>window.__rw.restEnd()")==rest_deadline
+        await page.keyboard.press("Escape")
+        await expect(food_sheet).to_have_count(0)
+        await type_food_mix("What's left in my workout?; "+food_intent)
+        await expect(snapshot).to_contain_text("Not marked complete:")
+        await portion.get_by_role("button",name="Log this portion",exact=True).evaluate("(button)=>{button.click();button.click();}")
+        await expect(food_sheet.get_by_text("Logged 1 saved portion of Mixed route Turkey wrap",exact=False)).to_be_visible()
+        (typed_food,)=await page.evaluate("day=>RWDB.get('meals',day)",today)
+        assert typed_food["coachIntake"]=={"version":1,"meal":"lunch","quantity":1}
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before_food
+        await food_sheet.get_by_role("button",name="Undo food entry",exact=True).click()
+        await expect(snapshot).to_have_count(0)
+        assert not await page.evaluate("day=>RWDB.get('meals',day)",today)
+        assert await page.evaluate("()=>window.__rw.restEnd()")==rest_deadline
+        assert posts==egress and await page.evaluate("()=>bridge.filter(m=>m.type==='guidedListen').length")==listens
+        await page.keyboard.press("Escape")
+        await expect(food_sheet).to_have_count(0)
         await one_command("I ate 1 saved portion of Mixed route Turkey wrap for lunch today")
         food_sheet=page.get_by_role("dialog",name="Coach check-in")
         portion=food_sheet.get_by_role("region",name="Review saved food portion",exact=True)

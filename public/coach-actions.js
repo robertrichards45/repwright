@@ -1119,6 +1119,27 @@
     return null;
   }
 
+  function coachWorkoutRemainingRequested(words){
+    if(typeof words!=="string"||words.length>105)return false;
+    const q=normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
+    return /^(?:what(?:'s| is) (?:still )?(?:left|remaining) (?:in|for|of) (?:my |this |the |today's )?(?:workout|session)|what do i (?:still )?have left in (?:my |this |the )?workout|how many (?:working )?sets (?:are left|do i have left)(?: in (?:my |this |the )?workout)?|show (?:me )?what(?:'s| is) left in (?:my |this |the )?workout)$/.test(q);
+  }
+
+  // Guided's typed check-in permits exactly one diary preview plus a
+  // read-only workout snapshot; never treat this as a generic action splitter.
+  function parseGuidedPortionSnapshot(text) {
+    if (typeof text !== "string") return null;
+    const raw = text.normalize("NFKC");
+    if (!raw.includes(";") || !/\bsaved portions?\b/i.test(raw)) return null;
+    const reject={unsupported:true};
+    const parts=raw.split(";").map(part=>part.trim());
+    if(raw.length>160||/[\r\n]/.test(raw)||parts.length!==2||!parts.every(Boolean))return reject;
+    const index=parts.findIndex(coachWorkoutRemainingRequested);
+    if(index<0)return reject;
+    const request=parseSavedPortionIntake(parts[1-index]);
+    return !request||request.unsupported?reject:{request};
+  }
+
   // Nutrition targets the app supports: daily calories, daily protein, foods to avoid.
   function parseNutrition(text, exclusions = []) {
     const t = normalize(text);
@@ -1201,6 +1222,6 @@
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
