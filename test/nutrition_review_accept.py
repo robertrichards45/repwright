@@ -1,5 +1,6 @@
 """Actual app: optional nutrition review, explicit completeness, read-only results, age gate."""
 import asyncio,base64,os,re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
@@ -325,6 +326,30 @@ async def main():
         assert len(estimated)==3
         await draft.get_by_role("button",name="Discard estimate").click()
         assert (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==saved
+        # An old system picker can return after the journal has changed days.
+        # It must not stage a photo against the new day, let alone upload it.
+        async with page.expect_file_chooser() as pick_old_day:
+            await page.get_by_role("button",name="Choose meal photo").click()
+        await page.get_by_role("button",name="Next day").click()
+        await (await pick_old_day.value).set_files(selected)
+        await expect(page.get_by_role("status").filter(has_text="The journal day changed. Choose the photo again.")).to_be_visible()
+        await expect(draft).to_have_count(0)
+        assert len(estimated)==3
+        assert (await page.evaluate("d=>RWDB.get('meals',d)",target_day))==saved
+        # Leaving the camera open through midnight also cannot retarget the photo.
+        await page.locator(".toast").wait_for(state="hidden")
+        original_time=datetime.fromtimestamp((await page.evaluate("() => Date.now()"))/1000, timezone.utc)
+        async with page.expect_file_chooser() as late_camera:
+            await page.get_by_role("button",name="Take meal photo").click()
+        await page.clock.set_fixed_time(original_time+timedelta(days=1))
+        await (await late_camera.value).set_files(selected)
+        await expect(page.get_by_role("status").filter(has_text="The journal day changed. Choose the photo again.")).to_be_visible()
+        await expect(draft).to_have_count(0)
+        assert len(estimated)==3
+        await page.clock.set_fixed_time(original_time)
+        await page.goto(BASE+"/#today")
+        await page.goto(BASE+"/#fuel")
+        await page.get_by_role("button",name="Previous day").click()
         # When every entry omits a nutrient, there is no known zero or goal progress.
         await page.evaluate("""async d=>await RWDB.put('meals',d,[{id:'only-calories',name:'Only calories',cal:215}])""",target_day)
         await ctx.set_offline(True)
@@ -426,5 +451,5 @@ async def main():
         await camera_ctx.close()
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry and rotated live-frame fallback, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty and stale-day protection")
+    print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry and rotated live-frame fallback, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty and stale photo picker protection")
 asyncio.run(main())

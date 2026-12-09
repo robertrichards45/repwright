@@ -6487,13 +6487,22 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span><button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
 VIEWS.fuel.after = () => {
   if (!S.settings.nutritionOn) { clearFoodDraft();return; }
+  // The system picker can return to an old input after the journal moves
+  // to another day. Never attach that image to the new journal day.
+  const photoDay=fuelDate, photoFromToday=fuelFollowsToday;
   for(const [button,input] of [["#takeMealPhoto","#mealPhotoCamera"],["#chooseMealPhoto","#mealPhoto"]]){
     const file=$(input);
     $(button).onclick=()=>file.click();
     file.onchange=()=>{
       const photo=file.files?.[0];
       file.value="";
-      if(photo)void prepareFoodPhoto(photo);
+      if(!photo||route()!=="fuel"||!S.settings.nutritionOn)return;
+      if(photoDay!==fuelDate||(photoFromToday&&photoDay!==ymd())){
+        if(fuelFollowsToday&&fuelDate!==ymd())render();
+        toast("The journal day changed. Choose the photo again.");
+        return;
+      }
+      void prepareFoodPhoto(photo);
     };
   }
   const retakeInput=$("#mealPhotoRetake");
