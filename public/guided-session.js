@@ -400,6 +400,29 @@ window.RWGuidedSession = (() => {
     const missedPreloads = new Map(), PRELOAD_MISS_MS = 120000;
     const preloadInFlight = new Set(), foregroundVoice = new Map();
     const clipKey = (text, scope) => [scope.style, scope.voice, coachPrefs().intensity, coachPrefs().adult === true, text.slice(0,500)].join("|");
+    function effortPhoneReadbackAllowed() {
+      const {S}=state();
+      // With no cloud selection, this is the athlete's existing installed
+      // voice, not a switch away from a chosen Coach voice.
+      const cloudChosen=S.voiceEngine!=="device" &&
+        (RWGuided.voices.includes(S.voiceEngine)||(!S.voiceEngine&&RWGuided.voices.includes(S.liveCoachVoice))||
+         (S.settings.aiConsent===true&&S.settings.aiConsentProvider==="openai"));
+      return S.settings.deviceVoiceFallback!==false && (!cloudChosen || S.settings.deviceRoutineReadback===true);
+    }
+    function selectedEffortVoice(scope) {
+      const {S}=state();
+      return S.voiceEngine !== "device" && (S.voiceStyle || "motivational") === scope.style &&
+        RWGuided.preferredVoice(S) === scope.voice;
+    }
+    function selectedEffortCacheAllowed(scope) {
+      const {S,SERVER}=state();
+      const policy=SERVER.cacheVoiceHealth??SERVER; // Prior verified policy authorizes only local cache replay.
+      return selectedEffortVoice(scope) && policy.provider === "openai" && S.settings.aiConsent === true && S.settings.aiConsentProvider === "openai" &&
+        !(policy.disabled || []).includes("cloud-voice") && (!policy.passcode || !!S.settings.aiPass);
+    }
+    function cachedSelectedEffort(text,scope) {
+      return RWGuided.isRecurringCue(text) && selectedEffortCacheAllowed(scope) ? clipCache.get(clipKey(text,scope)) : null;
+    }
     function rememberClip(key, blob) {
       missedPreloads.delete(key);
       clipCache.delete(key); clipCache.set(key, blob);
@@ -558,20 +581,23 @@ window.RWGuidedSession = (() => {
     // The phone voice is used only when the AI voice is unavailable, is announced once per
     // workout, and can be turned off in Coach settings.
     async function speakPrompt(text, scope, signal, stillValid = () => true, stableEffort = false) {
-      const cloudAtStart=audioReady();
-      const owned=()=>!signal.aborted&&stillValid()&&(!stableEffort||!document.hidden&&session===scope&&!scope.quiet);
+      const cloudAtStart=audioReady()&&(!stableEffort||selectedEffortVoice(scope));
+      const owned=()=>!signal.aborted&&stillValid()&&(!stableEffort||!document.hidden&&session===scope&&!scope.quiet&&!micMuted());
       if(stableEffort&&!owned())return false;
-      if (cloudAtStart) {
+      const cached=stableEffort?cachedSelectedEffort(text,scope):null;
+      if (cached || cloudAtStart) {
         try {
+          const key=clipKey(text,scope);
           scope.promptAudio ||= new Map();
-          let blob = scope.promptAudio.get(text);
+          let blob = cached || scope.promptAudio.get(key);
           if (!blob) {
             blob = await voiceBlob(text, scope, AbortSignal.any([signal, AbortSignal.timeout(4000)]));
-            if(stableEffort&&!owned())return false;
-            scope.promptAudio.set(text, blob);
+            if(stableEffort&&(!owned()||!selectedEffortCacheAllowed(scope)||clipKey(text,scope)!==key))return false;
+            scope.promptAudio.set(key, blob);
           }
-          if(stableEffort&&!owned())return false;
-          if (await playWorkoutPrompt(blob, signal)) return true;
+          if(stableEffort&&(!owned()||!selectedEffortCacheAllowed(scope)||clipKey(text,scope)!==key))return false;
+          if (await playWorkoutPrompt(blob, signal))
+            return !stableEffort || (owned()&&selectedEffortCacheAllowed(scope)&&clipKey(text,scope)===key);
         } catch { /* fall through to the disclosed fallback */ }
       }
       const settings=state().S.settings;
@@ -580,8 +606,7 @@ window.RWGuidedSession = (() => {
         // An automatic effort question must not unexpectedly change Coach’s
         // voice. Keep the exact written prompt on cloud failure unless the
         // athlete opted into installed-device readback.
-        if(cloudAtStart&&settings.deviceRoutineReadback!==true)return false;
-        return speakOnDevice(text,signal,scope.style,true);
+        return effortPhoneReadbackAllowed() && speakOnDevice(text,signal,scope.style,true);
       }
       if (audioReady() && !scope.fallbackNoted) { scope.fallbackNoted = true; toast("AI voice unavailable. Using your phone’s voice for check-ins."); }
       return speakOnDevice(text, signal, scope.style);
@@ -611,18 +636,19 @@ window.RWGuidedSession = (() => {
       });
     }
     async function speakChainedEffort(target,scope,signal){
-      const {S,SERVER}=state();
-      const cachedAllowed=S.settings.aiConsent===true&&S.settings.aiConsentProvider==="openai"&&
-        !(SERVER.disabled||[]).includes("cloud-voice");
-      const clip=cachedAllowed?clipCache.get(clipKey(target.question,scope)):null;
+      const owned=()=>currentPrompt(target)&&!signal.aborted&&!document.hidden&&!scope.quiet&&!micMuted();
+      if(!owned())return false;
+      const key=clipKey(target.question,scope);
+      const clip=cachedSelectedEffort(target.question,scope);
       if(clip){
-        try{if(await playWorkoutPrompt(clip,signal))return true;}catch{}
+        try{
+          if(await playWorkoutPrompt(clip,signal))
+            return owned()&&selectedEffortCacheAllowed(scope)&&clipKey(target.question,scope)===key;
+        }catch{}
       }
-      // Chaining adds no new synthesis call and does not silently switch a
-      // connected athlete to the phone voice. Offline, honor their existing
-      // fallback setting and select an installed on-device voice only.
-      if(!currentPrompt(target)||signal.aborted||S.settings.deviceVoiceFallback===false||
-         (audioReady()&&S.settings.deviceRoutineReadback!==true))return false;
+      // Chaining adds no synthesis call. With a selected cloud voice, a
+      // cold prompt stays written unless installed-device readback is allowed.
+      if(!owned()||!effortPhoneReadbackAllowed())return false;
       return speakOnDevice(target.question,signal,scope.style,true);
     }
     async function askPrompt(options) {
@@ -916,6 +942,8 @@ window.RWGuidedSession = (() => {
       const isWarmup=z.t==="w";
       const label=isWarmup?`warm-up set ${e.sets.slice(0,si+1).filter(row=>row.t==="w").length}`:`set ${setNumber(e,si)}`;
       if(overCap)return `Next up, ${e.name}, ${label}. The entered target exceeds today’s equipment limit of ${cap.weight} ${cap.unit}. Review it first.`;
+      if(e.kind==="strength"&&e.timed===true||builtInTimedHold?.(e,z)===true)
+        return `Next up, ${e.name}, ${label}. ${RWGuided.describeTimedStrengthTarget(e.target)}`;
       if(isWarmup){
         const reps=z.r!=null&&/^[1-9]\d*$/.test(String(z.r))?" Aim for "+z.r+" reps.":"";
         const weight=z.w!=null&&/^\d+(?:\.\d+)?$/.test(String(z.w))&&["kg","lb"].includes(z.u)

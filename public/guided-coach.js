@@ -651,6 +651,23 @@
     return P.exerciseLine(style, exercise.name, focus[turn % focus.length]);
   }
 
+  function describeTimedStrengthTarget(target){
+    const unknown="This is a timed hold. Log the actual seconds you held.";
+    const explicit=typeof target==="string"?target:target?.reps;
+    const text=typeof explicit==="string"&&explicit.length<=40
+      ? /^(\d{1,4})\s*(seconds?|secs?|s|minutes?|mins?|m)$/i.exec(explicit.trim()):null;
+    const bound=value=>Number.isSafeInteger(value)&&value>=1&&value<=7200;
+    const stated=text?Number(text[1])*(/^m/i.test(text[2])?60:1):null;
+    const secondsField=target!==null&&typeof target==="object"&&Object.hasOwn(target,"seconds");
+    const raw=secondsField?target.seconds:undefined;
+    const dedicated=typeof raw==="number"?raw:typeof raw==="string"&&/^\d{1,4}$/.test(raw.trim())?Number(raw):null;
+    // A bare number in reps (or passed directly) does not establish a unit.
+    // Prefer an explicit seconds field only when no conflicting text is present.
+    if(secondsField&&(!bound(dedicated)||(explicit!=null&&String(explicit).trim()!==""&&stated!==dedicated)))return unknown;
+    const seconds=secondsField?dedicated:stated;
+    return bound(seconds)?`Aim for ${seconds} second${seconds===1?"":"s"}.`:unknown;
+  }
+
   const voices = ["marin", "cedar", "coral", "verse", "sage", "ash", "alloy", "ballad", "echo", "shimmer"];
   const styleVoices = P.autoVoices;
   const styleLabels = P.labels;
@@ -675,7 +692,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

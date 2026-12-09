@@ -128,16 +128,32 @@ async def run():
                 await music.get_by_role("button", name="Done", exact=True).click()
                 await page.get_by_role("button", name="Talk to Coach", exact=True).click()
                 await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")
-                await page.evaluate(f"""()=>{{
-                  const a={player}, play=a.play.bind(a);
-                  a.play=()=>{{a.play=play;return Promise.reject(new DOMException("Needs a tap","NotAllowedError"));}};
+                snapshot=await page.evaluate(f"""()=>{{
+                  const a={player},play=a.play.bind(a);
+                  window.blockedResumePlayer=a;window.closeResumeCalls=0;
+                  a.play=()=>{{
+                    closeResumeCalls++;
+                    return closeResumeCalls===1?Promise.reject(new DOMException("Needs a tap","NotAllowedError")):play();
+                  }};
+                  return {{source:a.src,position:a.currentTime}};
                 }}""")
                 await coach.get_by_role("button", name="Close", exact=True).click()
+                await expect(coach).to_have_count(0)
+                await expect(music).to_have_count(0)
+                direct=page.get_by_role("button",name="Resume workout music",exact=True)
+                await expect(direct).to_be_visible()
+                assert await page.evaluate(f"()=>blockedResumePlayer==={player}&&{player}.paused&&closeResumeCalls===1")
+                assert await page.evaluate(f"()=>{player}.src")==snapshot["source"]
+                assert abs((await page.evaluate(f"()=>{player}.currentTime"))-snapshot["position"])<0.2
+                assert len(handshakes)==3 and await page.evaluate("()=>RWDB.get('kv','active')")==before
+                await direct.click()
+                await page.wait_for_function(f"()=>!{player}.paused&&closeResumeCalls===2")
+                await expect(direct).to_be_hidden()
+                assert await page.evaluate(f"()=>{player}.src")==snapshot["source"]
+                assert await page.evaluate(f"()=>{player}.currentTime")>=snapshot["position"]-0.1
+                assert len(handshakes)==3 and await page.evaluate("()=>RWDB.get('kv','active')")==before
                 await launch.click()
-                await expect(music.get_by_role("status")).to_have_text("Tap Resume to continue your workout music.")
-                await music.get_by_role("button", name="Resume", exact=True).click()
                 await expect(music.get_by_role("status")).to_have_text("Playing: Tempo fixture.wav")
-                assert len(handshakes)==3
                 await music.get_by_role("button", name="Done", exact=True).click()
                 await page.get_by_role("button", name="Talk to Coach", exact=True).click()
                 await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")

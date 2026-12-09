@@ -1651,13 +1651,16 @@ window.RWPremium = (() => {
       let released=false;
       pauseWorkoutFile();
       const epoch=musicEpoch;
+      const recoveryOffer=resumeEpoch=>({
+        epoch:resumeEpoch,player,source,workoutId:workout.id,workoutStart:workout.start
+      });
       return reason=>{
         if(released)return;
         released=true;
         if(musicEpoch!==epoch||musicSource!==source||musicPlayer!==player||!player.paused||player.ended)return;
         if(reason==="background"){
           if(workout?.id){
-            interruptedMusic={epoch,player,source,workoutId:workout.id,workoutStart:workout.start};
+            interruptedMusic=recoveryOffer(epoch);
             updateMusicRecovery();
           }
           return;
@@ -1666,7 +1669,13 @@ window.RWPremium = (() => {
         musicNotice="";
         const start=playWorkoutFile(), resumeEpoch=musicEpoch;
         void start.then(result=>{
-          if(result==="blocked"&&musicEpoch===resumeEpoch&&musicSource===source){
+          if(result==="blocked"&&musicEpoch===resumeEpoch&&musicSource===source&&musicPlayer===player){
+            // A browser can refuse the automatic play after Coach closes.
+            // Keep the same local file available for a tap directly in Train.
+            if(workout?.id&&player.paused&&!player.ended){
+              const offer=recoveryOffer(resumeEpoch);
+              if(interruptedWorkoutMatches(offer))interruptedMusic=offer;
+            }
             musicNotice="Tap Resume to continue your workout music.";updateMusicControls();
           }
         });
