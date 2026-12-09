@@ -1641,7 +1641,7 @@ VIEWS.train = () => {
   ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote()) : ""}
   <details class="card"><summary>Workout audio</summary><div class="row">
     ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
-    <button class="btn sm" data-premium="voiceCoach">Voice set logging</button><button class="btn sm" data-premium="music">Workout music</button></div></details>
+    <button class="btn sm" data-premium="voiceCoach">Voice set logging</button></div></details>
   ${progression.length ? `<details class="card"><summary><b>Progression suggestions</b></summary>
   ${progression.map(({exercise,evidence}) => `<p><b>${esc(exercise.name)}</b> · ${(() => { const step = stepFor(exercise.exId, evidence[0].unit);
     // RW-17.01: the user's own weight jump for this exercise wins over a generic hint.
@@ -1651,7 +1651,7 @@ VIEWS.train = () => {
   <button class="btn block" data-act="addEx">${ic("plus",18)} Add exercise</button>
   </div>
   <div class="thumbbar" id="thumbbar">
-    <div class="row between"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div>
+    <div class="row between"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
     <p id="restCompletion" role="status" class="small mute" style="margin:0" ${restCompletionText(A) ? "" : "hidden"}>${esc(restCompletionText(A))}</p>
     ${A.interval ? intervalHtml(A.interval) : `${restEnd > Date.now() ? timerHtml() : ""}
     <div class="row tb-main">${next ? nextSetBar(next) : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri" data-act="finishW">Finish</button>`}</div>`}
@@ -6840,6 +6840,36 @@ async function coachFeedbackPick(kind) {
 function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
 }
+function liveCoachSetDraft(workout,words) {
+  const label=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)\s*[:.,-]?\s*(.+)$/i.exec(words.trim());
+  const ordinals={first:1,second:2,third:3,fourth:4,fifth:5,sixth:6};
+  const plain=words.replace(/^log\s+(?:(?:my|the|this)\s+)?set\s*[:.,-]?\s*/i,"log ");
+  const command=RWGuided.parse(label?"I did "+label[3]:plain);
+  if(command.type!=="set")return null;
+  if(ACTIVE!==workout||!workout)return {text:"Start or reopen the workout in Train before logging a set."};
+  if(workout.interval||workout.outdoorRun||workout.phaseTimer||restEnd>Date.now())
+    return {text:"Finish the current timer before logging another set."};
+  const next=nextOpenSet(),e=next?.e,z=e?.sets[next.si];
+  if(!z||e.kind!=="strength"||e.assisted||e.timed||e.sides||e.group||z.t!=="n")
+    return {text:"Use Train to log this set. Live Coach can review regular strength working sets."};
+  const number=setLabelSeq(e)[next.si], requested=label?(label[2]?Number(label[2]):ordinals[label[1].toLowerCase()]):null;
+  if(requested!=null&&String(requested)!==String(number))return {text:"That set number doesn’t match the next unfinished set. Nothing was logged."};
+  const basis=e.loadBasis??loadBasisFor(exOf(e.exId));
+  if(!command.bodyweight&&(command.load==null||!command.unit))return {text:"Say the reps and actual weight with units, or say bodyweight. Nothing was logged."};
+  if(!command.bodyweight&&command.unit!==S.settings.units)return {text:`Use the workout’s current unit, ${S.settings.units}. Nothing was logged.`};
+  if(!command.bodyweight&&((basis==="each"&&command.basis!=="each")||(basis!=="each"&&command.basis==="each")))
+    return {text:basis==="each"?"Say the weight per hand and add “each.” Nothing was logged.":"Say the full weight, not the weight per hand. Nothing was logged."};
+  const amount=command.bodyweight?"bodyweight":`${command.load} ${command.unit}${basis==="each"?" each":""}`;
+  const summary=`${e.name}, set ${number}: ${command.reps} reps at ${amount}.`;
+  const target=guidedSetKey(workout,next),workoutTarget=guidedWorkoutKey(workout),expires=Date.now()+45000;
+  return {text:"The set is ready to review. Tap Confirm set in BeyondRep. Nothing was logged yet.",summary,commit:async()=>{
+    if(ACTIVE!==workout||Date.now()>expires||document.hidden)return {text:"That set review expired. Nothing was logged."};
+    const result=await dispatchGuidedAction({type:"log_set",target,workoutTarget,
+      values:{w:command.bodyweight?"":String(command.load),r:String(command.reps),u:S.settings.units}});
+    return result.ok?{text:"Logged "+summary,saved:true}
+      :{text:result.reason==="storage"?"The set couldn’t be saved. Check Train and try again.":"The workout or next set changed. Nothing was logged."};
+  }};
+}
 function liveCoach(previewOnly = false) {
   let unavailable = "";
   if (S.settings.coachMicMuted) unavailable = "Coach’s microphone is muted. Unmute it in Settings to start a conversation.";
@@ -6853,7 +6883,7 @@ function liveCoach(previewOnly = false) {
   const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
   const commandEnabled = !previewOnly && guide.enabled();
   const canAsk = !previewOnly && aiReady() && hasAiConsent(SERVER.provider) && (!SERVER.passcode || !!S.settings.aiPass);
-  const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach && (commandEnabled || canAsk);
+  const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach && (ACTIVE || commandEnabled || canAsk);
   const speechTurn = canAsk && (canDictate || commandEnabled) ? async (messages,signal) => {
     const response = await aiCall({task:"coach", system:coachSystem(messages.filter(m => m.role === "user").at(-1)?.content || "") + "\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.", messages},
       "Coach questions", {interactive:false,signal});
@@ -6876,6 +6906,7 @@ function liveCoach(previewOnly = false) {
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
     autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
+    setCapture:openedWorkout?{review:words=>liveCoachSetDraft(openedWorkout,words),local:!commandEnabled}:undefined,
     lastSetFeedback:openedWorkout ? {available:() => !!localLastSet(), open:() => {
       const last = localLastSet();
       if (last) feedbackEditor(openedWorkout,last.exercise,last.set);

@@ -568,3 +568,75 @@ test("a workout equipment-limit readback is not a suggested lift",()=>{
   assert.match(RWGuided.describeEquipmentLoadLimit({name:"Leg press"}),/No equipment load limit/);
   assert.notEqual(RWGuided.parse("How much should I lift?").type,"get_workout_load_limit");
 });
+
+test("a saved set feedback receipt keeps the selected AI voice without sending the workout note", async () => {
+  async function run({device=false, pain=false, panel=false} = {}) {
+    const requests=[], deviceSpeech=[], nativeMessages=[], listeners=new Map(), controls=new Map();
+    const first={id:"set-1", done:true, at:Date.now()}, next={id:"set-2"};
+    const exercise={uid:"exercise", name:"Private custom exercise label", kind:"strength", sets:[first,next]};
+    const ACTIVE={id:"workout", exercises:[exercise]};
+    const S={voiceStyle:"calm",voiceEngine:"coral",settings:{
+      aiPass:"fixture",aiConsent:true,aiConsentProvider:"openai",deviceRoutineReadback:device}};
+    const window={
+      RW_NATIVE:{guidedCoach:true},addEventListener:(name,fn)=>listeners.set(name,fn),
+      SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
+      speechSynthesis:{getVoices:()=>[{lang:"en-US",localService:true}],speak(utterance){deviceSpeech.push(utterance.text);utterance.onend();}},
+    };
+    const document={hidden:false,addEventListener(){},querySelector:()=>null};
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
+      window,document,navigator:{language:"en-US"},RWGuided,AbortController,AbortSignal,setTimeout,clearTimeout,
+      fetch:async (url,init)=>{
+        assert.equal(url,"/api/guided-voice");
+        requests.push(JSON.parse(init.body));
+        return {ok:true,blob:async()=>({size:10,type:"audio/mpeg"})};
+      },
+    });
+    const guide=window.RWGuidedSession.install({
+      state:()=>({S,ACTIVE,SERVER:{online:true,ai:true,provider:"openai"},restEnd:Date.now()+60000}),
+      currentSet:()=>({e:exercise,si:1}),lastLoggedSet:()=>({exercise,set:first}),setNumber:()=>1,
+      sheet:()=>({querySelector(selector){
+        if(!controls.has(selector)) controls.set(selector,{checked:["#guideSpoken","#guideEffort"].includes(selector)});
+        return controls.get(selector);
+      }}),
+      closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,native:m=>nativeMessages.push(m),
+      playWorkoutPrompt:async()=>true,blobToB64:async()=>"fake-audio",
+      savePromptAnswer:async(target,value)=>{target.set.feedback={note:value}; return {ok:true};},
+    });
+    guide.open();
+    await controls.get("#guideStart").onclick();
+    const livePanel=panel ? guide.holdConversation() : null;
+    guide.afterSet(first,exercise);
+    await flush();
+    const note=pain?"My knee felt painful":"About right, but I wrote a private marker";
+    let result;
+    if(livePanel) result=await livePanel.answerFeedback(livePanel.feedback().key,note,new AbortController().signal,"spoken");
+    else {
+      const listening=nativeMessages.findLast(m=>m.type==="guidedListen");
+      listeners.get("rw-guided-result")({detail:{id:listening.id,text:note}});
+      await flush();
+    }
+    const status=guide.controls();
+    guide.stop();
+    assert.match(first.feedback?.note||"",pain?/knee felt painful/:/private marker/);
+    assert.doesNotMatch(JSON.stringify(requests), /Private custom exercise label|private marker|knee|pain/);
+    return {requests,deviceSpeech,nativeMessages,status,result};
+  }
+  const ai=await run();
+  assert.match(ai.status,/Saved feedback for Private custom exercise label/);
+  assert.equal(ai.requests.at(-1).text,"Feedback saved.");
+  assert.equal(ai.requests.at(-1).voice,"coral");
+  assert.ok(ai.nativeMessages.some(m=>m.type==="guidedCue"));
+  assert.deepEqual(ai.deviceSpeech,[]);
+  const optedIn=await run({device:true});
+  assert.deepEqual(optedIn.deviceSpeech,["Feedback saved."]);
+  assert.ok(!optedIn.requests.some(r=>r.text==="Feedback saved."));
+  const privatePain=await run({pain:true});
+  assert.ok(!privatePain.requests.some(r=>r.text==="Feedback saved."));
+  assert.match(privatePain.deviceSpeech.at(-1),/Stop the movement if it hurts/);
+  const panel=await run({panel:true});
+  assert.equal(panel.result.spokenReceipt,"Feedback saved.");
+  assert.match(panel.result.text,/Saved feedback for Private custom exercise label/);
+  const silent=await run({panel:true,pain:true});
+  assert.equal(silent.result.spokenReceipt,undefined);
+});
