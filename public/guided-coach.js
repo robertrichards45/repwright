@@ -96,6 +96,19 @@
     const days=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
     return {weekday:days.indexOf(match[1]),tomorrow:match[1]==="tomorrow"};
   }
+  // Distinct from "what's next" (the current open set) and "next set".
+  // This read-only question must name a movement or an explicit current block.
+  function nextMovementQuestion(input){
+    if(typeof input!=="string"||!input.length||input.length>120||/[\r\n]/.test(input))return false;
+    const text=input.normalize("NFKC").trim().toLowerCase().replace(/[’‘]/g,"'")
+      .replace(/^(?:(?:hey |ok |okay )?coach[,.:]? +)?(?:please +)?/,"")
+      .replace(/[.!?]$/,"").replace(/ +/g," ");
+    if(/^(?:what|which) (?:exercise|movement|cardio(?: exercise| block)?) (?:comes after|follows) (?:this(?: one| exercise| movement| cardio block)?|the current (?:exercise|movement|cardio block))$/.test(text))
+      return true;
+    if(/^(?:what(?:'s| is) (?:the )?next (?:exercise|movement|cardio block) after|what (?:comes after|follows)|what(?:'s| is) next after) (?:this (?:exercise|movement|cardio block)|the current (?:exercise|movement|cardio block))$/.test(text))
+      return true;
+    return /^what(?:'s| is) (?:the )?next (?:exercise|movement|cardio block) after this(?: one)?$/.test(text);
+  }
   const remainingTarget = new RegExp("^(?:set|change) (?:the )?remaining (?:working )?sets (?:to|at) ("+workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?) (?:for|and) ("+workoutNumber+") reps?(?: today)?$");
   function splitSetEffort(input){
     const source=String(input??"").trim();
@@ -482,7 +495,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

@@ -7787,6 +7787,10 @@ function liveCoach(previewOnly = false) {
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
+      if(RWGuided.nextMovementQuestion?.(words)||recentMovementNoWriteReply(words)!==null){
+        const result=await coachVoiceChange(words);
+        return signal.aborted?null:{text:result?.text,quiet:true};
+      }
       if(recentRestNoWriteReply(words)!==null)return {text:restUnrelatedReply,quiet:true};
       const music=coachMusicTurn(words,signal);
       if(music)return music;
@@ -8524,6 +8528,52 @@ function coachWorkoutRemainingRequested(words){
   const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
   return /^(?:what(?:'s| is) (?:still )?(?:left|remaining) (?:in|for|of) (?:my |this |the |today's )?(?:workout|session)|what do i (?:still )?have left in (?:my |this |the )?workout|how many (?:working )?sets (?:are left|do i have left)(?: in (?:my |this |the )?workout)?|show (?:me )?what(?:'s| is) left in (?:my |this |the )?workout)$/.test(q);
 }
+async function coachNextMovement(question){
+  const active=ACTIVE, expected=guidedWorkoutKey(active);
+  if(!active)return "There isn’t a workout in progress. Open Train to continue a workout.";
+  const saved=await RWDB.get("kv","active").catch(()=>null);
+  const unclear="I couldn’t verify which movement is current. Check Train before continuing.";
+  if(ACTIVE!==active||guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected||
+      !Array.isArray(saved?.exercises)||saved.exercises.some(e=>!e||typeof e.uid!=="string"||!e.uid||
+        !Array.isArray(e.sets)||e.sets.some(z=>!z||typeof z!=="object"))||
+      new Set(saved.exercises.map(e=>e.uid)).size!==saved.exercises.length)return unclear;
+  if(saved.readiness?.level==="urgent"||saved.exercises.some(exerciseReportedPain))
+    return "Stop the painful activity if it hurts. Check Train before continuing.";
+  if(saved.phaseTimer)return "A warm-up or cool-down timer needs your attention first. Check Train.";
+  const rows=saved.exercises;
+  const open=e=>!e.skipped&&Array.isArray(e.sets)&&e.sets.some(row=>row&&row.t!=="w"&&row.done!==true);
+  const activeRest=saved.restEnd>Date.now();
+  if(Number(!!saved.interval)+Number(!!saved.outdoorRun)+Number(activeRest)>1)return unclear;
+  let current;
+  if(saved.interval||saved.outdoorRun||activeRest){
+    const timer=saved.interval||saved.outdoorRun||saved.restSource;
+    if(typeof timer?.exercise!=="string")return unclear;
+    const matches=rows.filter(e=>e.uid===timer.exercise);
+    if(matches.length!==1||matches[0].skipped||!Array.isArray(matches[0].sets))return unclear;
+    const currentSet=timer.sets?.[timer.index]??timer.set;
+    if(typeof currentSet!=="string"||!matches[0].sets.some(z=>z?.id===currentSet&&
+      (!activeRest||z.done===true&&z.at===timer.at))||
+      saved.interval&&matches[0].exId!==timer.exId)return unclear;
+    current=matches[0];
+  }else current=rows.find(open);
+  if(!current)return "There are no unfinished movements in this workout.";
+  const q=RWCoachActions.normalize(question);
+  if(/(?:this|the current) cardio block\b/.test(q)&&current.kind!=="cardio")
+    return "The current movement isn’t a cardio block. Check Train or ask what follows this exercise.";
+  const cardioOnly=/\b(?:what|which) cardio\b|\bnext cardio block after\b/.test(q);
+  const label=e=>typeof e.name==="string"?e.name.replace(/\s+/g," ").trim().slice(0,75):"";
+  if(!label(current)||typeof current.uid!=="string"||!current.uid)return unclear;
+  // Distinct saved blocks can reuse the same catalog exercise (such as
+  // a later elliptical segment). Order and the unique row ID are authoritative.
+  const next=rows.slice(rows.indexOf(current)+1).find(e=>open(e)&&(!cardioOnly||e.kind==="cardio"));
+  const timing=next?.kind==="cardio"?cardioTiming(next):null;
+  const detail=timing?(timing.recovery
+    ? ` (${cardioSplitTime(timing.work)} work, ${cardioSplitTime(timing.recovery)} recovery per round)`
+    : ` (${cardioSplitTime(timing.work)})`):"";
+  if(next&&(!label(next)||typeof next.uid!=="string"||!next.uid))return unclear;
+  return next ? `After ${label(current)}, the next saved ${cardioOnly?"cardio block":"movement"} is ${label(next)}${detail}.`
+    : `There’s no unfinished ${cardioOnly?"cardio block":"movement"} after ${label(current)} in this workout.`;
+}
 async function coachWorkoutRemaining(){
   const current=ACTIVE;
   if(!current)return "There isn’t a workout in progress. Start one in Train to see what’s left.";
@@ -8619,6 +8669,7 @@ function coachWorkoutBrief(workout,active,{includePlanNote=true}={}){
 }
 // Use the same calendar and one-time overrides as Today. Interpret only exact read-only questions.
 function coachLocalSchedule(question,options) {
+  if(RWGuided.nextMovementQuestion?.(question))return coachNextMovement(question);
   if(coachWorkoutRemainingRequested(question))return coachWorkoutRemaining();
   if (question.length > 100) return null;
   const q = question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
@@ -9462,6 +9513,14 @@ async function coachActiveSetPair(q,parsed){
       return {...result,message:`Saved ${review.after} for the last set of ${review.exercise}. The rest timer and feedback stayed unchanged.`};
     },`Change the last logged set of ${review.exercise} to ${review.after}? Nothing changes until you confirm.`);
 }
+const movementUnrelatedReply="That was just a readback. To make a workout change, use the button on its review.";
+let movementReadPending=0;
+function recentMovementNoWriteReply(words,parsed=RWGuided.parse(words)){
+  if(!["question","confirm","cancel"].includes(parsed.type)||!coachApprovalDirection(RWCoachActions.normalize(words),parsed))
+    return null;
+  const latest=CHAT.findLast(row=>row.role==="assistant"), now=Date.now(), at=latest?.movementNoWriteAt;
+  return movementReadPending?now:latest?.local===true&&Number.isFinite(at)&&now>=at&&now-at<15*60000?at:null;
+}
 const restUnrelatedReply="No rest timer change is waiting for confirmation. Use the button on the other review to apply it.";
 function coachApprovalDirection(text,parsed){
   if(parsed.type==="confirm"||/^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(text))return "confirm";
@@ -9492,6 +9551,17 @@ async function coachChangeTurn(q, stage = "all") {
   const text = C.normalize(q), parsed = RWGuided.parse(q);
   if(parsed.type==="skip_rest_timer"){await coachRestSkip(q);return true;}
   if(parsed.type==="get_rest_timer"){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
+  if(RWGuided.nextMovementQuestion?.(q)){
+    movementReadPending++;
+    try{await coachPost(q,await coachNextMovement(q),{movementNoWriteAt:Date.now()});}
+    finally{movementReadPending--;}
+    return true;
+  }
+  const movementNoWriteAt=stage!=="requests"?recentMovementNoWriteReply(q,parsed):null;
+  if(movementNoWriteAt!==null){
+    await coachPost(q,movementUnrelatedReply,{movementNoWriteAt});
+    return true;
+  }
   const scopeQuestion=stage!=="requests"?pairedPhaseQuestion():null;
   if(scopeQuestion&&await continuePairedPhaseScope(q,scopeQuestion,parsed,text))return true;
   // 1. Answers to a pending suggestion, by voice or text.
@@ -11752,7 +11822,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

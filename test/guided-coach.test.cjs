@@ -1175,3 +1175,26 @@ test("rest timer readback stays separate from general clocks and other workout p
     "How much rest should I take?","How much rest is left and cancel it"])
     assert.notEqual(RWGuided.parse(text).type,"get_rest_timer",text);
 });
+
+test("asking what follows this movement is distinct from current set, edits and confirmations",()=>{
+  for(const input of [
+    "What exercise comes after this one?", "What comes after this cardio block?",
+    "What’s the next exercise after this one?", "Which movement follows this exercise?",
+    "Hey Coach, please what exercise comes after this one",
+    "Coach: What is next after the current cardio block?", "What cardio comes after this?",
+    "What's the next movement after this exercise?",
+  ]) {
+    assert.equal(RWGuided.nextMovementQuestion(input),true,input);
+    assert.equal(RWGuided.parse(input).type,"question",input);
+  }
+  for(const input of [
+    "What’s next?", "Next set", "What comes after this one?", "What's the next exercise?", "Next exercise please",
+    "What's my next scheduled workout?", "What's the next exercise after lunch?",
+    "Replace the exercise after this one", "Skip this activity and tell me what comes next",
+    "What exercise comes after this one and change it", "What exercise comes after this one? Also log 8 reps",
+    "What comes after this cardio block for tomorrow?", "Please confirm", "Yes, do it", "don't change what comes after this exercise",
+    "What comes after this cardio block?\nCancel",null,{},
+  ]) assert.equal(RWGuided.nextMovementQuestion(input),false,String(input));
+  assert.equal(RWGuided.parse("What’s next?").type,"next");
+  assert.equal(RWGuided.parse("next set").type,"next");
+});

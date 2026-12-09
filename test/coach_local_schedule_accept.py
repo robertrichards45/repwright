@@ -6,6 +6,139 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
+async def next_saved_movement_readback(browser):
+    """Read the following saved block without advancing, skipping, or calling a provider."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    posts=[]
+    async def no_provider(r):
+        if r.request.method!="GET":
+            posts.append(r.request.url)
+            return await r.abort()
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",no_provider)
+    await ctx.add_init_script("""
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.nextNative=[];
+      window.ReactNativeWebView={postMessage:m=>nextNative.push(JSON.parse(m))};
+      window.nextDictate=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+    """)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda err:errors.append(str(err)))
+    await page.goto(BASE+"/#coach")
+    field=page.get_by_role("textbox",name="Message")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async()=>{
+      const start=Date.now()-3600000;
+      await RWDB.put('sessions','readback-history',{id:'readback-history',start,end:start+180000,
+        name:'Neighboring workout',source:'repwright',exercises:[],setCount:0,prs:[]});
+    }""")
+    question="What comes after this exercise?"
+
+    async def seed(mode):
+        await page.evaluate("""async mode=>{
+          const state=(await RWDB.get('kv','state'))??window.__rw.state.S;
+          Object.assign(state.settings,{guideAutoStart:false,guidedWarmupOffer:false,guideHeartRate:false,
+            guideEffort:false,coachMicMuted:false,aiConsent:false});
+          await RWDB.put('kv','state',state);
+          if(mode==='no-active'){await RWDB.del('kv','active');return;}
+          const now=Date.now(), cardio=(uid,exId,name,minutes)=>({uid,exId,name,kind:'cardio',
+            target:{sets:1,reps:minutes+' min',rest:0},sets:[{id:uid+'-set',t:'n'}]});
+          const e=cardio('elliptical','elliptical-steady','Elliptical',7);
+          const b=cardio('bike','spin-bike-steady','Spin bike',7);
+          const r=cardio('row','rowing-machine-steady','Rowing machine',6);
+          if(['logged','last','finished'].includes(mode))Object.assign(e.sets[0],{done:true,at:now-10000,min:'7.00'});
+          if(mode==='skipped')e.skipped='busy';
+          if(['last','finished'].includes(mode))Object.assign(b.sets[0],{done:true,at:now-5000,min:'7.00'});
+          if(mode==='finished')r.skipped='busy';
+          const workout={id:'cardio-split-'+mode,name:'Saved cardio split',start:now-30000,
+            exercises:[e,b,r],swaps:[]};
+          if(mode==='same-catalog'){
+            workout.exercises.splice(1,0,cardio('elliptical-second','elliptical-steady','Elliptical',4));
+          }
+          if(mode==='duplicate-id')b.uid=e.uid;
+          if(mode==='running'){
+            workout.interval={steady:true,work:420,recovery:0,exercise:b.uid,exId:b.exId,
+              sets:['bike-set'],index:0,phase:'work',end:now+390000};
+          }
+          await RWDB.put('kv','active',workout);
+        }""",mode)
+        await page.reload()
+
+    async def read():
+        return await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+
+    async def ask_typed(expected, text=question):
+        before=await read()
+        await field.fill(text)
+        await field.press("Enter")
+        reply=page.locator("#chat .msg.a").last
+        await expect(reply).to_contain_text(expected)
+        await expect(reply).to_contain_text("On-device answer")
+        assert await read()==before
+
+    for mode, expected in [
+        ("initial",re.compile(r"Spin bike.*7 (?:min|minutes)",re.I)),
+        ("logged",re.compile(r"Rowing machine.*6 (?:min|minutes)",re.I)),
+        ("skipped",re.compile(r"Rowing machine.*6 (?:min|minutes)",re.I)),
+        ("running","After Spin bike, the next saved movement is Rowing machine (6 min)."),
+        ("last","There’s no unfinished movement after Rowing machine in this workout."),
+        ("finished","There are no unfinished movements in this workout."),
+        ("no-active","There isn’t a workout in progress. Open Train to continue a workout."),
+    ]:
+        await seed(mode)
+        await ask_typed(expected)
+
+    await seed("same-catalog")
+    await ask_typed("After Elliptical, the next saved cardio block is Elliptical (4 min).",
+                    "What’s the next cardio block after this cardio block?")
+    await seed("duplicate-id")
+    await ask_typed("I couldn’t verify which movement is current. Check Train before continuing.")
+
+    await seed("initial")
+    await field.fill("Change spin bike to 9 minutes for this workout only")
+    await field.press("Enter")
+    review=page.get_by_role("button",name="Make this change",exact=True).last
+    await expect(review).to_be_visible()
+    await ask_typed("After Elliptical, the next saved movement is Spin bike (7 min).")
+    await ask_typed("That was just a readback.", "Yes, go ahead")
+    # Readback and broad assent did not change the plan; the separately
+    # labeled review still works if the athlete deliberately selects it.
+    await expect(review).to_be_visible()
+    await review.click()
+    await expect(page.locator("#chat .msg.a").last).to_contain_text("Saved Spin bike")
+    assert (await read())[0]["exercises"][1]["target"]["reps"]=="9 min"
+
+    await seed("initial")
+    await page.goto(BASE+"/#train")
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").uncheck()
+    await page.locator("#guideEffort").uncheck()
+    await page.locator("#guideStart").click()
+    before=await read()
+    status=page.locator("#guidedStatus")
+
+    async def speak(text):
+        previous=await page.evaluate("()=>nextNative.filter(m=>m.type==='guidedListen').length")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await page.wait_for_function("n=>nextNative.filter(m=>m.type==='guidedListen').length>n",arg=previous)
+        await page.evaluate("text=>nextDictate(nextNative.findLast(m=>m.type==='guidedListen').id,text)",text)
+
+    await speak(question)
+    await expect(status).to_contain_text(re.compile(r"Spin bike.*7 (?:min|minutes)",re.I))
+    assert await read()==before
+    await speak("What’s next?")
+    await expect(status).to_contain_text("Elliptical")
+    await expect(status).not_to_contain_text("Spin bike")
+    assert await read()==before
+    assert not posts and not errors,(posts,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -444,8 +577,9 @@ async def main():
         assert not second.get("prePost") and not second.get("phaseTimer"),second
         assert await page.evaluate("()=>RWDB.all('sessions')")==archive
         assert len(sent)==2 and not errors,(sent,errors)
+        await next_saved_movement_readback(browser)
         await browser.close()
-    print("PASS Chromium: exact local machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
+    print("PASS Chromium: exact local next-movement, machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
 
 if __name__=="__main__":
     asyncio.run(main())
