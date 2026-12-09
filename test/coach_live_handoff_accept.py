@@ -675,7 +675,7 @@ async def automatic_feedback(browser):
           };
           window.ReactNativeWebView={postMessage(msg){window.fixtureLocalTurns.push(JSON.parse(msg));}};
           window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
-          Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[];},cancel(){},
+          Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:"Installed fixture",lang:"en-US",localService:true}];},cancel(){},
             speak(u){fixtureDeviceWords.push(u.text);setTimeout(()=>u.onend?.(),0);}
           }});
           window.fixtureReply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
@@ -709,6 +709,14 @@ async def automatic_feedback(browser):
         await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
         await page.get_by_role("button",name="Talk to Coach").first.click()
         status=page.locator("#liveCoachStatus")
+        if cache in ("warm","cold"):
+            # The selected question was deliberately unavailable. No
+            # surprise phone voice or auto mic; the explicit answer still
+            # exercises the same cached receipt policy below.
+            await expect(status).to_contain_text("Tap to answer or type your feedback.")
+            assert not await page.evaluate("()=>fixtureLocalTurns.some(m=>m.type==='guidedListen')")
+            assert not await page.evaluate("()=>fixtureDeviceWords.some(t=>/how did that set feel/i.test(t))")
+            await page.get_by_role("button",name="Tap to answer",exact=True).click()
         await expect(status).to_contain_text("Listening for your feedback")
         guided_id=await page.evaluate("()=>fixtureLocalTurns.filter(m=>m.type==='guidedListen').at(-2)?.id")
         if guided_id:

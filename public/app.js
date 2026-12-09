@@ -4377,6 +4377,13 @@ async function dispatchGuidedAction(action) {
     render();
     return {ok:true, exercise:next.e.name};
   } catch (error) {
+    if(action.type==="log_set"&&Object.hasOwn(action,"setRir")&&error.message!=="guided_stale"){
+      const saved=await RWDB.get("kv","active").catch(()=>null);
+      if(!document.hidden&&ACTIVE===workout&&guidedWorkoutKey(workout)===expected&&guidedWorkoutKey(saved)===expected&&
+         guidedSetKey(workout,nextOpenSet())===action.target&&!pausedLiftingRestMs(workout)&&restEnd<=Date.now())
+        return {ok:false,reason:"storage",retryVerified:true};
+      return {ok:false,reason:"unverified",message:"I couldn’t verify the save. Check Train before logging this set again."};
+    }
     if(action.type==="record_set_rir")return {ok:false,reason:"unverified",message:rirUnverified};
     if(action.type==="record_cardio_metric_pair")return {ok:false,reason:"unverified",message:"I couldn’t verify both readings. Refresh Train to check what was saved before trying again."};
     return {ok:false, reason:error.message === "guided_stale" ? "changed" : "storage"};

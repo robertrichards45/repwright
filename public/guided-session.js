@@ -223,7 +223,9 @@ window.RWGuidedSession = (() => {
         const target = feedback();
         if (!target || target !== key || !scope.spoken || !canListen() || micMuted()) return false;
         target.panelSpoken = true;
-        return speakPrompt([target.exercise?.name,target.question].filter(Boolean).join(". "),scope,signal);
+        const stable=routineEffortVoice(target);
+        return speakPrompt([target.exercise?.name,target.question].filter(Boolean).join(". "),scope,signal,
+          stable?()=>feedback()===target&&!micMuted():undefined,stable);
       };
       release.observeFeedback = listener => { token.refreshFeedback = listener; };
       release.answerFeedback = async (key,text,signal,entry) => {
@@ -483,22 +485,37 @@ window.RWGuidedSession = (() => {
       return {intensity:RWGuided.personalities.intensityKey(st.coachIntensity), frequency:RWGuided.personalities.frequencyKey(st.coachFrequency), adult:st.coachAdultLanguage === true};
     }
     function cardioGap() { return RWGuided.personalities.cadence(coachPrefs().frequency).cardioMs; }
+    const routineEffortVoice=target=>target.type==="effort"&&!target.explicitFeedback&&
+      !target.finalSetFollowUp&&!target.finalSetOverall;
     // RW-VOICE.15/16: questions use the chosen AI voice first so Coach keeps one identity.
     // The phone voice is used only when the AI voice is unavailable, is announced once per
     // workout, and can be turned off in Coach settings.
-    async function speakPrompt(text, scope, signal, stillValid = () => true) {
-      if (audioReady()) {
+    async function speakPrompt(text, scope, signal, stillValid = () => true, stableEffort = false) {
+      const cloudAtStart=audioReady();
+      const owned=()=>!signal.aborted&&stillValid()&&(!stableEffort||!document.hidden&&session===scope&&!scope.quiet);
+      if(stableEffort&&!owned())return false;
+      if (cloudAtStart) {
         try {
           scope.promptAudio ||= new Map();
           let blob = scope.promptAudio.get(text);
           if (!blob) {
             blob = await voiceBlob(text, scope, AbortSignal.any([signal, AbortSignal.timeout(4000)]));
+            if(stableEffort&&!owned())return false;
             scope.promptAudio.set(text, blob);
           }
+          if(stableEffort&&!owned())return false;
           if (await playWorkoutPrompt(blob, signal)) return true;
         } catch { /* fall through to the disclosed fallback */ }
       }
-      if (signal.aborted || !stillValid() || state().S.settings.deviceVoiceFallback === false) return false;
+      const settings=state().S.settings;
+      if (!owned() || settings.deviceVoiceFallback === false) return false;
+      if(stableEffort){
+        // An automatic effort question must not unexpectedly change Coach’s
+        // voice. Keep the exact written prompt on cloud failure unless the
+        // athlete opted into installed-device readback.
+        if(cloudAtStart&&settings.deviceRoutineReadback!==true)return false;
+        return speakOnDevice(text,signal,scope.style,true);
+      }
       if (audioReady() && !scope.fallbackNoted) { scope.fallbackNoted = true; toast("AI voice unavailable. Using your phone’s voice for check-ins."); }
       return speakOnDevice(text, signal, scope.style);
     }
@@ -506,7 +523,7 @@ window.RWGuidedSession = (() => {
       const synthesis = window.speechSynthesis;
       if (!synthesis || !window.SpeechSynthesisUtterance || signal.aborted) return false;
       const voice = localOnly ? RWGuided.personalities.pickDeviceVoice(
-        (synthesis.getVoices?.() || []).filter(v => v.localService === true), navigator.language
+        (synthesis.getVoices?.() || []).filter(v => v.localService === true), typeof navigator==="undefined" ? undefined : navigator.language
       ) : null;
       if (localOnly && !voice) return false;
       return new Promise(resolve => {
@@ -565,12 +582,15 @@ window.RWGuidedSession = (() => {
       const chained=!!(target.finalSetFollowUp||target.finalSetOverall);
       const spoken = chained ? await speakChainedEffort(target,scope,signal) : target.privateRead
         ? await speakOnDevice(target.question,signal,scope.style,true)
-        : await speakPrompt(target.question, scope, signal, () => currentPrompt(target));
+        : await speakPrompt(target.question, scope, signal, () => currentPrompt(target),routineEffortVoice(target));
       if (currentPrompt(target) && !signal.aborted) {
         if (spoken) listen(target.explicitFeedback === true, target.type === "effort" && !target.explicitFeedback);
         else if (chained) {
           target.quietHandoff=true;
           status("Tap Type check-in to answer or skip "+(target.set?"this final set.":"the overall exercise."));
+        } else if (routineEffortVoice(target)) {
+          target.quietHandoff=true;
+          status("Tap Voice check-in or type how this set or exercise felt.");
         } else if (target.followUp) endPrompt(target);
         else status(target.type === "heartRate" ? "Tap Heart rate or Voice check-in and say your BPM."
           : target.type === "confirmation" ? target.question : "Tap Voice check-in or log how it felt on the exercise card.");
@@ -1066,7 +1086,7 @@ window.RWGuidedSession = (() => {
         <button class="btn sm" data-act="guideType">Type check-in</button>
         ${canListen() ? `<button class="btn sm ghost" data-act="guideMicToggle">${micMuted() ? "Unmute microphone" : "Mute microphone"}</button>` : ""}
         ${!session.pending && cameraSet() ? '<button class="btn sm" data-act="guideHard">Too hard</button><button class="btn sm" data-act="guideRight">About right</button><button class="btn sm" data-act="guideEasy">Too easy</button>' : ''}
-        ${session.pending ? '<button class="btn sm" data-act="guideConfirm">Confirm</button><button class="btn sm" data-act="guideCancel">Cancel</button>' : ''}
+        ${session.pending ? `<button class="btn sm" data-act="guideConfirm">${session.pending.retryOnly?"Retry saving set":"Confirm"}</button><button class="btn sm" data-act="guideCancel">Cancel</button>` : ''}
         <button class="btn sm ghost" data-act="guideStop">End guidance</button></div>${stationChoiceMarkup()}</div>`;
     }
     function type(commandOnly = false, manualPortion = null) {
@@ -1484,6 +1504,15 @@ window.RWGuidedSession = (() => {
       finally { scope.applying = false; }
       if (session !== scope || !enabled()) return;
       if (!result.ok) {
+        if(result.retryVerified&&Object.hasOwn(old,"setRir")&&!scope.pending&&
+           !document.hidden&&window.location?.hash==="#train"&&Date.now()<old.expiry&&
+           state().ACTIVE===ACTIVE&&workoutTarget(ACTIVE)===old.workoutTarget&&
+           actionTarget(ACTIVE,currentSet())===old.target){
+          scope.pending={...old,retryOnly:true};
+          if(scope.localTurn)scope.localTurn.quiet=true;
+          render();
+          return status("The set wasn’t saved. Your review is still here. Tap Retry saving set. "+old.description);
+        }
         render();
         return say(result.message||(result.reason === "storage" ? "That set couldn’t be saved. Check in again to retry."
           : "That set changed or its values are invalid. Check in again."),true,false,old.privateRead===true);
@@ -1751,7 +1780,10 @@ window.RWGuidedSession = (() => {
       }
       const confirmingPrivate=command.type==="confirm"&&session.pending?.privateRead;
       if (currentPrompt() && !confirmingPrivate && (prompted.type !== "effort" || ["effort","question","skip","cancel"].includes(command.type))) return answerPrompt(text,prompted,explicitFeedback && command.type === "question" && !text.includes("?"));
-      if (command.type === "confirm") return confirm();
+      if (command.type === "confirm"){
+        if(session.pending?.retryOnly&&command.casual)return status("Tap Retry saving set or say confirm. Nothing was saved.");
+        return confirm();
+      }
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restPaused?"The rest timer is paused. "+describeStep(n):
         state().restEnd?"You’re still resting. "+describeStep(n):describeStep(n),true);

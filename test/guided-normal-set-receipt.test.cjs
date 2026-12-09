@@ -122,7 +122,7 @@ test("automatic Guided effort ignores unrelated words and leaves the exact promp
     RWCoachActions:require("../public/coach-actions.js"),RW_NATIVE:{guidedCoach:true},
     addEventListener:(key,cb)=>listeners.set(key,cb),
     SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
-    speechSynthesis:{speak(u){u.onend();},cancel(){}},
+    speechSynthesis:{getVoices:()=>[{lang:"en-US",localService:true}],speak(u){u.onend();},cancel(){}},
   };
   const document={hidden:false,addEventListener(){},querySelector:()=>null};
   runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
