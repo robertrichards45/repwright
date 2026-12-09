@@ -180,3 +180,24 @@ test('listed legacy preparation survives without assigning an inferred timer or 
  assert.deepEqual(P.records(live),{});
  assert.match(P.renderPlannedDay(day),/Easy bike spin/);
 });
+
+test('Coach names only catalog movements in contextual phase steps without inferring a load',()=>{
+ const prior=globalThis.RW;
+ try {
+   globalThis.RW={EX_RAW:[['Barbell bench press'],['Elliptical — intervals']]};
+   const first={exId:'barbell-bench-press',name:'Private equipment note',kind:'strength',sets:[{t:'n',done:false}]};
+   const cardio={exId:'elliptical-intervals',kind:'cardio',sets:[{t:'n',min:''}]};
+   const w={exercises:[first,cardio],phaseTargets:{version:1,warmup:5,cooldown:5}};
+   assert.match(P.coachStatus(w,'warmup','guide','full'),/Barbell bench press/);
+   assert.match(P.nextGuidedCue(w,{e:first,si:0}).message,/Barbell bench press/);
+   assert.match(P.renderPlannedDay({items:[{kind:'main',exId:first.exId},{kind:'cardio',exId:cardio.exId}]}),/Barbell bench press/);
+   assert.doesNotMatch(P.coachStatus(w,'warmup','guide','full'),/Private equipment note|\d+ lb/);
+   cardio.sets[0].min='5';
+   first.sets[0].done=true;
+   assert.match(P.coachStatus(w,'cooldown','guide','full'),/Elliptical — intervals/);
+   assert.match(P.nextGuidedCue(w,null).message,/Elliptical — intervals/);
+   const liftingOnly={...w,exercises:[first,{...cardio,sets:[{t:'n',min:''}]}]};
+   assert.doesNotMatch(P.coachStatus(liftingOnly,'cooldown','guide','full'),/Elliptical — intervals/);
+   assert.doesNotMatch(P.coachStatus({...w,readiness:{level:'urgent'}},'cooldown','guide','full'),/Elliptical/);
+ } finally {globalThis.RW=prior;}
+});

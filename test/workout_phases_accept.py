@@ -12,7 +12,10 @@ async def main():
         window.Audio=class extends EventTarget {play(){return Promise.reject(Error("media blocked"));}pause(){}};
         window.AudioContext=class {
           constructor(){this.state="suspended";this.currentTime=0;this.destination={};window.mockWorkoutAudio=this;}
-          resume(){window.audioResumeCount++;if(window.blockWorkoutAudio)return Promise.reject(Error("simulated audio interruption"));this.state="running";return Promise.resolve();}
+          resume(){window.audioResumeCount++;
+            if(window.blockWorkoutAudio)return Promise.reject(Error("simulated audio interruption"));
+            if(window.deferPhaseUnlock)return new Promise(resolve=>{window.finishPhaseUnlock=()=>{this.state="running";resolve();};});
+            this.state="running";return Promise.resolve();}
           createGain(){return {connect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}}};}
           createOscillator(){const ctx=this;return {frequency:{},connect(){},disconnect(){},
             start(){if(ctx.state==="running")window.timerTones.push(this.frequency.value);},
@@ -50,6 +53,23 @@ async def main():
         await expect(g).to_contain_text("Warm-up: 5 min")
         await g.get_by_role("button",name="Undo warm-up record").click()
         await expect(g.locator("#phaseMinutes_warmup")).to_be_visible()
+        await expect(g.get_by_text("Rehearse Barbell bench press",exact=False)).to_be_visible()
+        await g.locator("#phaseTarget_warmup").fill("1")
+        await g.get_by_role("button",name="Start warm-up timer").click()
+        await expect(g.locator("#phaseClock")).to_be_visible()
+        # A delayed browser audio unlock must not sound after the completed
+        # phase timer was explicitly discarded.
+        await page.evaluate("()=>{window.timerTones=[];window.deferPhaseUnlock=true;window.mockWorkoutAudio.state='suspended';}")
+        await page.clock.fast_forward(60100)
+        await expect(g.locator("#phaseReached")).to_contain_text("Warm-up time reached")
+        await page.wait_for_function("()=>!!window.finishPhaseUnlock")
+        await g.get_by_role("button",name="Discard timer",exact=True).evaluate("button=>button.click()")
+        await expect(g.locator("#phaseClock")).to_have_count(0)
+        await page.evaluate("()=>{window.deferPhaseUnlock=false;window.finishPhaseUnlock();}")
+        await page.clock.run_for(500)
+        assert await page.evaluate("()=>window.timerTones")==[], "discarding the timer cancels its pending chime"
+        assert not (await page.evaluate("()=>window.__rw.state.ACTIVE")).get("prePost",{}).get("warmup")
+        # The following real timer still sounds.
         await g.locator("#phaseTarget_warmup").fill("1")
         await g.get_by_role("button",name="Start warm-up timer").click()
         await expect(g.locator("#phaseClock")).to_be_visible()
