@@ -3571,6 +3571,17 @@ function applyGuidedSetEdit(action, exercise, set) {
   }
   return false;
 }
+function canDeferNextStation(workout,next) {
+  return !!next&&!workout.interval&&!workout.outdoorRun&&
+    !next.e.sets.some(set=>recordedSet(next.e,set))&&
+    (next.e.deferCount||0)<1&&
+    workout.exercises.slice(next.ei+1).some(e=>!e.skipped&&e.sets.some(set=>!recordedSet(e,set)));
+}
+function previewOccupiedNextStation(workout,completedExercise) {
+  const next=nextOpenSet();
+  if(ACTIVE!==workout||!next||next.e.uid===completedExercise||!canDeferNextStation(workout,next))return null;
+  return {target:guidedWorkoutKey(workout),exercise:next.e.uid,name:next.e.name};
+}
 async function dispatchGuidedAction(action) {
   const workout = ACTIVE, next = nextOpenSet(), set = next?.e.sets[next.si];
   if(action?.type==="get_workout_equipment"&&["workout","profile"].includes(action.scope))
@@ -3758,8 +3769,7 @@ async function dispatchGuidedAction(action) {
           !replaceWorkoutExercise(draft,draft.exercises[next.ei],replacement)) return {ok:false, reason:"invalid"};
     } else if (action.type === "defer_exercise") {
       // RW-P49.03: move the unstarted current exercise behind the remaining work, once.
-      if (!next || action.exercise !== next.e.uid || next.e.sets.some(z => recordedSet(next.e,z)) ||
-          !workout.exercises.slice(next.ei + 1).some(e => !e.skipped && e.sets.some(z => !recordedSet(e,z)))) return {ok:false, reason:"invalid"};
+      if (!next || action.exercise !== next.e.uid || !canDeferNextStation(workout,next)) return {ok:false, reason:"invalid"};
       const moved = RWAdjust.deferExercise(draft, next.e.uid);
       if (!moved.ok) return {ok:false, reason:"invalid"};
       draft.exercises = moved.workout.exercises;
@@ -7597,12 +7607,16 @@ function liveCoachSetDraft(workout,words) {
   const feedback=command.setEffort?RWGuided.setEffortFeedback(command.setEffort):null;
   const summary=`${e.name}, set ${number}: ${command.reps} reps at ${amount}.${feedback?" Feedback: "+feedback.note+".":""}`;
   const target=guidedSetKey(workout,next),workoutTarget=guidedWorkoutKey(workout),expires=Date.now()+45000;
-  return {text:"The set is ready to review. Tap Confirm set in BeyondRep. Nothing was logged yet.",summary,commit:async()=>{
+  const busy=command.nextStationBusy===true;
+  return {text:"The set is ready to review. Tap Confirm set in BeyondRep. Nothing was logged yet."+(busy?" The next station is a separate choice; confirming this set won’t change the order.":""),summary,commit:async()=>{
     if(ACTIVE!==workout||Date.now()>expires||document.hidden)return {text:"That set review expired. Nothing was logged."};
     const result=await dispatchGuidedAction({type:"log_set",target,workoutTarget,
       values:{w:command.bodyweight?"":String(command.load),r:String(command.reps),u:S.settings.units},...(feedback?{setEffort:feedback.note}:{})});
-    return result.ok?{text:"Logged "+summary+(result.pain?" Stop that movement if it hurts.":""),saved:true}
-      :{text:result.message||(result.reason==="storage"?"The set couldn’t be saved. Check Train and try again.":"The workout or next set changed. Nothing was logged.")};
+    if(!result.ok)return {text:result.message||(result.reason==="storage"?"The set couldn’t be saved. Check Train and try again.":"The workout or next set changed. Nothing was logged.")};
+    const station=busy&&result.feedbackSaved&&!result.pain?(guide.reviewStationAfterSet?.(workout,e.uid)?
+      " Close this panel to review the occupied station in Train. Your rest and order haven’t changed.":
+      " I couldn’t identify a next station to move here. Check Train; the order hasn’t changed."):"";
+    return {text:"Logged "+summary+(result.pain?" Stop that movement if it hurts.":station),saved:true};
   }};
 }
 function liveCoachFeedbackDraft(workout,words) {
@@ -9142,6 +9156,8 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
 }
 async function coachVoiceTurn(words, {confirm = false} = {}) {
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
+  const stationHint=guide.stationConfirmationHint?.(words);
+  if(stationHint)return {text:stationHint,saved:false};
   if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
   const t = RWCoachActions.normalize(words), parsed = RWGuided.parse(words);
   const yes = parsed.type === "confirm" || /^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(t);
@@ -11237,6 +11253,8 @@ document.addEventListener("click", async e => {
     case "guideEasy": await guide.submit("too easy"); break;
     case "guideConfirm": await guide.submit("confirm"); break;
     case "guideCancel": await guide.submit("cancel"); break;
+    case "guideStationMove": await guide.stationDecision(true); break;
+    case "guideStationKeep": await guide.stationDecision(false); break;
     case "guideStop": if (A) { A.guidanceOff = true; void saveActive(); } guide.stop(); break;
     case "guideForget": if (A?.exercises[ei]) guide.forgetLoad(A.exercises[ei]); closeSheet(); break;
     case "ask": ask(b.dataset.q); break;
@@ -11464,7 +11482,7 @@ const guide = RWGuidedSession.install({
       || prevSetsFor(e.exId)?.sets.filter(z => z.t === "n")[e.sets.slice(0,si).filter(z => z.t === "n").length];
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
-  dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
+  dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, previewOccupiedNextStation, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
   savePromptAnswer:saveGuidedPromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits,
 });
 

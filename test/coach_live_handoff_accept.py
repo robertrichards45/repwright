@@ -282,6 +282,56 @@ async def main():
         await page.locator("#liveCoachSend").click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("No working sets or cardio blocks are left")
         assert len(handshakes)==3
+        # Confirming a compound Live set reviews the busy station separately
+        # in Train. Neither the tool nor the Confirm set button changes order.
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          Object.assign(s.settings,{guideAutoStart:false,restDefault:30,guideEffort:false});
+          await RWDB.put('kv','state',s);
+          const station=(uid,name,exId,kind,reps,rest)=>({uid,name,exId,kind,
+            target:{sets:1,reps,rest},sets:[{id:uid+'-set',t:'n',done:false,w:'',r:'',u:'lb'}]});
+          await RWDB.put('kv','active',{id:'live-occupied',name:'Live occupied station',start:Date.now(),swaps:[],
+            exercises:[station('bench','Barbell bench press','barbell-bench-press','strength','8',30),
+              station('bike','Spin bike','spin-bike-steady','cardio','10 min',0),
+              station('curl','Dumbbell curl','dumbbell-curl','strength','10',0)]});
+        }""")
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideEffort").uncheck()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideStart").click()
+        before=await page.evaluate("()=>RWDB.get('kv','active')")
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        status=page.locator("#liveCoachStatus")
+        await expect(status).to_contain_text("Connected")
+        await tool("beyondrep_review_set","busy-station-set",
+                   "First set done: seven reps at 135 pounds, and it felt about right, but the next machine is occupied")
+        await expect(review).to_contain_text("Barbell bench press, set 1: 7 reps at 135 lb.")
+        await expect(review).to_contain_text("Feedback: it felt about right")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        await tool("beyondrep_confirm","busy-station-model-confirm","yes","heard")
+        await page.wait_for_function("()=>fixtureCoachEvents.some(e=>e.item?.call_id==='busy-station-model-confirm')")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        await review.get_by_role("button",name="Confirm set",exact=True).click()
+        await expect(status).to_contain_text("Close this panel to review the occupied station in Train.")
+        after=await page.evaluate("()=>RWDB.get('kv','active')")
+        saved_set=after["exercises"][0]["sets"][0]
+        assert (saved_set["r"],saved_set["w"],saved_set["done"],saved_set["feedback"])==(
+            "7","135",True,{"note":"it felt about right","effort":"right","stoppedEarly":False})
+        assert [e["uid"] for e in after["exercises"]]==["bench","bike","curl"]
+        assert after["exercises"][1:]==before["exercises"][1:]
+        rest=await page.evaluate("()=>window.__rw.restEnd()")
+        assert rest==after["restEnd"] and rest>await page.evaluate("()=>Date.now()")
+        await page.get_by_role("button",name="Close",exact=True).click()
+        choice=page.get_by_role("region",name="Review occupied station",exact=True)
+        await expect(choice).to_contain_text("Move Spin bike to the end of today’s workout?")
+        await choice.get_by_role("button",name="Keep workout order",exact=True).click()
+        await expect(choice).to_have_count(0)
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==after
+        assert await page.evaluate("()=>window.__rw.restEnd()")==rest
+        assert len(handshakes)==4
+        assert not await page.evaluate("()=>JSON.stringify(fixtureCoachEvents).includes('it felt about right')")
         assert not other_calls, other_calls
         assert not errors, errors
         await ctx.close()

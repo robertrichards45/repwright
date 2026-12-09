@@ -116,11 +116,17 @@
     const exact=splitSetEffort("set, "+input);
     return exact?.effort&&exact.note===input?{note:input,effort:exact.effort,stoppedEarly:false}:null;
   }
+  // An explicit handoff may follow a validated paired set. The station words
+  // never become part of the athlete's effort note or specify a replacement.
+  const terminalNextStation=/(?:[;,]\s*(?:(?:and|but)\s+)?|[.]\s+|\s+(?:and|but)\s+)(?:(?:the|my)\s+)?next\s+(?:machine|station)(?:\s+is|['’]s)\s+(?:busy|occupied|taken|in use)[.!]?$/i;
+  const pairedSetLead=/^(?:i (?:did|got|logged|finish(?:ed)?)(?:\s|$)|(?:did|got|log)(?:\s|$)|set complete(?:\b|[:.,-])|(?:(?:first|second|third|fourth|fifth|sixth) set|set \d{1,2}) (?:done|complete|finished)\b)/i;
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
     if (/^(?:(?:hey|ok|okay) coach|coach|u+m+|u+h+|h+m+|e+rm|a+h+|huh)?$/.test(text)) return {type:"ignore"};
-    const compound=splitSetEffort(input);
+    const source=input.trim(), station=source.length<=260&&!/[\r\n]/.test(source)?terminalNextStation.exec(source):null;
+    const pair=station?source.slice(0,station.index).trim():input;
+    const compound=splitSetEffort(pair);
     if(compound){
       const statement=compound.head.replace(/^(?:okay|ok|hey) coach[,.:]?\s+/i,"");
       const label=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)\s*[:.,-]?\s*(.+)$/i.exec(statement);
@@ -130,9 +136,10 @@
         if(!compound.effort||!logged.bodyweight&&(logged.load==null||!logged.unit))return {type:"invalid_set_effort"};
         const ordinal=label?(label[2]?Number(label[2]):["first","second","third","fourth","fifth","sixth"].indexOf(label[1]?.toLowerCase())+1):null;
         if(label&&!ordinal)return {type:"invalid_set_effort"};
-        return {...logged,setEffort:compound.note,...(ordinal?{ordinal}:{})};
+        return {...logged,setEffort:compound.note,...(ordinal?{ordinal}:{}),...(station?{nextStationBusy:true}:{})};
       }
     }
+    if(station&&pairedSetLead.test(pair.replace(/^(?:okay|ok|hey) coach[,.:]?\s+/i,"")))return {type:"invalid_set_effort"};
     // RW-06.01: everyday ways of saying the same commands.
     if (/^(?:ow|ouch)?[, ]*(?:(?:my|the) [a-z ]{1,24} (?:hurts|is hurting|aches|is in pain)|(?:that|it) (?:hurt|hurts)|i (?:felt|feel|have) (?:a )?(?:sharp |some )?pain(?: in my [a-z ]{1,24})?|pain in my [a-z ]{1,24})$/.test(text))
       return {type:"record_effort", value:"pain"};

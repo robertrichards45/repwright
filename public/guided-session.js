@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     let typedPortionLease=null;
     const manualPortionTap=Symbol("on-screen Guided Voice check-in");
@@ -736,6 +736,7 @@ window.RWGuidedSession = (() => {
     function afterSet(set, exercise) {
       if (!enabled()) return;
       delete session.deferredPrompt;
+      delete session.stationChoice;
       session.conversation?.refreshFeedback?.();
       const finished = exercise && exercise.sets.every(z => z.done);
       if (exercise?.kind === "cardio" && heartRateOn() && !set.hr) {
@@ -849,6 +850,63 @@ window.RWGuidedSession = (() => {
       const z = e?.sets.find(z => z.id === camera.set && z.t === "n" && z.done);
       return z ? {e,z} : null;
     }
+    function reviewStationAfterSet(workout,completedExercise) {
+      if(!enabled()||document.hidden||location.hash!=="#train"||state().ACTIVE!==workout)return false;
+      const candidate=previewOccupiedNextStation?.(workout,completedExercise);
+      if(!candidate)return false;
+      session.stationChoice={...candidate,workout,route:location.hash,expires:Date.now()+90000};
+      render();return true;
+    }
+    function currentStationChoice() {
+      const choice=session?.stationChoice;
+      if(!choice||!enabled()||document.hidden||location.hash!==choice.route||Date.now()>=choice.expires||
+         state().ACTIVE!==choice.workout||workoutTarget?.(choice.workout)!==choice.target)return null;
+      return choice;
+    }
+    function stationConfirmationHint(text){
+      if(session?.pending||!currentStationChoice())return null;
+      const words=String(text||"").trim().toLowerCase().replaceAll("’","'");
+      const intent=RWGuided.parse(words).type;
+      const unscoped=/^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good|no|nope|never ?mind|don't|leave it)\b/.test(words);
+      if(intent!=="confirm"&&intent!=="cancel"&&!unscoped)return null;
+      return "Use the occupied-station review buttons, or say ‘move the next exercise to the end’ or ‘keep the workout order.’ Nothing else changed.";
+    }
+    function stationChoiceMarkup() {
+      const choice=currentStationChoice();
+      return choice?`<section class="stack" aria-label="Review occupied station">
+        <p class="small" style="margin:0">Set and feedback saved. Move ${esc(choice.name)} to the end of today’s workout? Your rest stays the same.</p>
+        <div class="row"><button type="button" class="btn sm pri" data-act="guideStationMove">Move this exercise</button>
+        <button type="button" class="btn sm ghost" data-act="guideStationKeep">Keep workout order</button></div>
+        <p class="small mute" style="margin:0">Or tell Coach “move the next exercise to the end.”</p></section>`:"";
+    }
+    async function stationDecision(move) {
+      const scope=session,choice=currentStationChoice();
+      if(!scope||!scope.stationChoice)return false;
+      if(scope.applying)return true;
+      delete scope.stationChoice;
+      if(!choice){
+        render();toast("The workout changed. No exercise was moved.");return true;
+      }
+      if(!move){
+        render();toast("Workout order kept.");return true;
+      }
+      scope.applying=true;
+      let result;
+      try{result=await dispatchAction({type:"defer_exercise",target:choice.target,exercise:choice.exercise});}
+      catch{result={ok:false};}
+      finally{scope.applying=false;}
+      if(scope!==session||!enabled())return true;
+      render();
+      if (!result.ok) return (toast("I couldn’t move that exercise. Your logged set is unchanged."),true);
+      toast(`Moved ${result.exercise} to the end of this workout.`);
+      return true;
+    }
+    function stationPhrase(text){
+      const words=String(text||"").trim().toLowerCase().replace(/[.!]+$/,"");
+      if(words==="move the next exercise to the end")return "move";
+      if(words==="keep the workout order")return "keep";
+      return null;
+    }
     function controls() {
       if (!enabled()) return `<button class="btn sm pri" data-act="guideStart">Guided Coach</button>`;
       return `<div class="card stack"><b>Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>
@@ -858,7 +916,7 @@ window.RWGuidedSession = (() => {
         ${canListen() ? `<button class="btn sm ghost" data-act="guideMicToggle">${micMuted() ? "Unmute microphone" : "Mute microphone"}</button>` : ""}
         ${!session.pending && cameraSet() ? '<button class="btn sm" data-act="guideHard">Too hard</button><button class="btn sm" data-act="guideRight">About right</button><button class="btn sm" data-act="guideEasy">Too easy</button>' : ''}
         ${session.pending ? '<button class="btn sm" data-act="guideConfirm">Confirm</button><button class="btn sm" data-act="guideCancel">Cancel</button>' : ''}
-        <button class="btn sm ghost" data-act="guideStop">End guidance</button></div></div>`;
+        <button class="btn sm ghost" data-act="guideStop">End guidance</button></div>${stationChoiceMarkup()}</div>`;
     }
     function type(commandOnly = false, manualPortion = null) {
       if (!enabled()) return;
@@ -898,6 +956,10 @@ window.RWGuidedSession = (() => {
         event.preventDefault();
         const text = input.value.trim();
         if (!text) return;
+        const occupied=stationPhrase(text);
+        if(occupied&&scope.stationChoice&&ownsView()){
+          closeSheet();await stationDecision(occupied==="move");return;
+        }
         if(target){closeSheet();void answerPrompt(text,target,true);return;}
         const actions=window.RWCoachActions;
         const words=typeof savedPortionTurn==="function"?actions?.normalize?.(text):null;
@@ -1125,12 +1187,13 @@ window.RWGuidedSession = (() => {
       if (!enabled()) { toast("Turn on Guided Coach inside a workout first."); return; }
       listen(true);
     });
-    window.addEventListener("hashchange",revokeTypedPortionLease);
+    window.addEventListener("hashchange",()=>{revokeTypedPortionLease();if(session)delete session.stationChoice;});
     window.addEventListener("pagehide",revokeTypedPortionLease);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return;
       revokeTypedPortionLease();
       if(!session)return;
+      delete session.stationChoice;
       if (prompted?.type === "effort" && validPromptTarget(prompted)) prompted.controller.abort();
       else clearPrompt();
       clearTimeout(listenTimer);
@@ -1240,6 +1303,13 @@ window.RWGuidedSession = (() => {
       }
       if (!enabled()) return;
       if(result.pain)return announceSetReceipt("Set and feedback saved. Stop that movement if it hurts.",{feedbackSaved:true,pain:true});
+      if(result.feedbackSaved&&old.nextStationBusy){
+        if(reviewStationAfterSet(ACTIVE,n.e.uid)){
+          if(!currentPrompt())return announceSetReceipt("Set and feedback saved. Review the occupied next station on screen.",{feedbackSaved:true});
+          return; // A live effort or heart-rate prompt keeps its own status.
+        }
+        if(!currentPrompt())return announceSetReceipt("Set and feedback saved. I couldn’t identify a next station I can move. Check Train; the order hasn’t changed.",{feedbackSaved:true});
+      }
       if(currentPrompt())return;
       const rest = state().restEnd;
       const receipt=result.feedbackSaved?"Set and feedback saved. ":"";
@@ -1251,6 +1321,14 @@ window.RWGuidedSession = (() => {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       const {ACTIVE,S} = state();
       const reply = message => say(message,true);
+      const occupied=stationPhrase(text);
+      if(occupied&&session.stationChoice&&(!expectedPrompt||currentPrompt(expectedPrompt)))
+        return stationDecision(occupied==="move");
+      const stationHint=stationConfirmationHint(text);
+      if(stationHint){
+        if(currentPrompt())toast(stationHint);else status(stationHint);
+        return;
+      }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
       const walkthrough=phaseGuideTurn?.(text);
@@ -1513,8 +1591,9 @@ window.RWGuidedSession = (() => {
         const amount = load === "" ? " at bodyweight" : ` at ${load} ${unit === "kg" ? "kilograms" : "pounds"}${n.e.loadBasis === "each" ? " each" : n.e.loadBasis === "total" ? " total" : ""}`;
         const usingHistory = command.load === null && !command.bodyweight && z.w === "";
         return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE),
-          values:{w:String(load), r:String(command.reps), u:unit},...(feedback?{privateRead:true,setEffort:feedback.note}:{})},
-          `${n.e.name}, ${command.reps} reps${amount}${converted}${usingHistory ? ", using the last logged load" : ""}.${feedback?" Feedback for this set: "+feedback.note+".":""}${feedback?.effort==="pain"?" Stop that movement if it hurts.":""} Confirm or cancel.`);
+          values:{w:String(load), r:String(command.reps), u:unit},...(feedback?{privateRead:true,setEffort:feedback.note}:{}),
+          ...(command.nextStationBusy===true?{nextStationBusy:true}:{})},
+          `${n.e.name}, ${command.reps} reps${amount}${converted}${usingHistory ? ", using the last logged load" : ""}.${feedback?" Feedback for this set: "+feedback.note+".":""}${feedback?.effort==="pain"?" Stop that movement if it hurts.":command.nextStationBusy?" Confirm only the set here; the station is a separate choice.":""} Confirm or cancel.`);
       }
       if (command.type === "effort") {
         const filmed = cameraSet();
@@ -1596,7 +1675,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, canListenForPhaseGuide, listenForPhaseGuide, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();
