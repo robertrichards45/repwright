@@ -1570,40 +1570,67 @@ window.RWPremium = (() => {
       $("#rwVoiceAdapt", dialog).onchange = e => { S.voiceAdapt = e.target.checked; saveState(); };
       $("#rwVoicePreview", dialog).onclick = playEncouragement;
     }
-    let musicPlayer, musicSource;
+    let musicPlayer, musicSource, musicName, musicPanel, musicNotice = "";
+    function updateMusicControls() {
+      if (!musicPanel?.isConnected) return;
+      const play = $("#rwMusicPlay", musicPanel), stop = $("#rwMusicStop", musicPanel);
+      const status = $("#rwMusicStatus", musicPanel);
+      if (musicSource) {
+        const action = musicPlayer.ended || musicPlayer.currentTime === 0 ? "Play" : "Resume";
+        play.textContent = musicPlayer.paused || musicPlayer.ended ? action : "Pause";
+        status.textContent = musicNotice || (musicPlayer.ended ? "Finished: " : musicPlayer.paused ? (musicPlayer.currentTime ? "Paused: " : "Ready: ") : "Playing: ") + musicName;
+      } else {
+        play.textContent = "Play";
+        status.textContent = musicNotice || "No audio file selected.";
+      }
+      play.disabled = stop.disabled = !musicSource;
+    }
     function musicDialog() {
-      const dialog = sheet(`<h3>Workout music</h3><p class="small mute">Play an audio file on this device or open your music service and start playback there.</p>
+      // The installed iOS wrapper already intercepts these two links and opens
+      // them outside the WebView. In a browser, don't replace the workout tab.
+      const external = window.ReactNativeWebView ? "" : ' target="_blank" rel="noopener noreferrer"';
+      const dialog = musicPanel = sheet(`<h3>Workout music</h3>
+        <p class="small mute">Play an audio file here, or start playback in your music service without leaving your workout page.</p>
         <div class="row"><label class="btn">Choose audio file<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden></label>
-        <a class="btn" href="https://open.spotify.com/">Spotify</a><a class="btn" href="https://music.apple.com/">Apple Music</a></div>
-        <p class="small mute" id="rwMusicStatus" aria-live="polite"></p><div class="row"><button class="btn" id="rwMusicPlay">Play / pause</button><button class="btn" id="rwMusicStop">Stop</button><button class="btn" data-act="close">Done</button></div>`);
-      musicPlayer ||= new Audio();
-      const status = $("#rwMusicStatus", dialog);
-      const play = async () => {
-        try { await musicPlayer.play(); status.textContent = "Playing your audio file."; }
-        catch { status.textContent = "Couldn’t play this file. Try MP3 or M4A."; }
-      };
+        <a class="btn" href="https://open.spotify.com/"${external}>Open Spotify</a><a class="btn" href="https://music.apple.com/"${external}>Open Apple Music</a></div>
+        <p class="small mute">If another music app was paused, resume it in that app or in iPhone Control Center. BeyondRep can only control the audio file you play here.</p>
+        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicStop">Stop</button><button class="btn" data-act="close">Done</button></div>`);
+      if (!musicPlayer) {
+        musicPlayer = new Audio();
+        for (const event of ["playing", "pause", "ended"]) musicPlayer.addEventListener(event, updateMusicControls);
+      }
       $("#rwAudioFile", dialog).onchange = e => {
         const file = e.target.files?.[0];
         if (!file) return;
         musicPlayer.pause();
         if (musicSource) URL.revokeObjectURL(musicSource);
         musicSource = URL.createObjectURL(file);
+        musicName = file.name;
+        musicNotice = "";
         musicPlayer.src = musicSource;
-        status.textContent = "Audio selected. Tap Play / pause to start.";
+        updateMusicControls();
       };
-      $("#rwMusicPlay", dialog).onclick = () => {
-        if (!musicSource) { status.textContent = "Choose an audio file first."; return; }
-        if (musicPlayer.paused) void play();
-        else { musicPlayer.pause(); status.textContent = "Paused."; }
+      $("#rwMusicPlay", dialog).onclick = async () => {
+        if (!musicSource) return;
+        const source = musicSource;
+        musicNotice = "";
+        if (musicPlayer.paused || musicPlayer.ended) {
+          try { await musicPlayer.play(); }
+          catch { if (musicSource === source) musicNotice = "Couldn’t play this file. Try MP3 or M4A."; }
+        } else musicPlayer.pause();
+        updateMusicControls();
       };
       $("#rwMusicStop", dialog).onclick = () => {
         musicPlayer.pause();
         if (musicSource) URL.revokeObjectURL(musicSource);
-        musicSource = null;
+        musicSource = musicName = null;
         musicPlayer.removeAttribute("src");
         musicPlayer.load();
-        status.textContent = "Stopped.";
+        $("#rwAudioFile", dialog).value = "";
+        musicNotice = "Stopped.";
+        updateMusicControls();
       };
+      updateMusicControls();
     }
     document.addEventListener("click", async event => {
       const button = event.target.closest("[data-premium]");

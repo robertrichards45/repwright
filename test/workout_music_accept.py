@@ -1,0 +1,102 @@
+"""Verify foreground workout music against local fixtures only, not an OS music service."""
+import asyncio
+import io
+import os
+import wave
+
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+
+
+def wav_fixture():
+    fixture = io.BytesIO()
+    with wave.open(fixture, "wb") as clip:
+        clip.setnchannels(1)
+        clip.setsampwidth(2)
+        clip.setframerate(8000)
+        clip.writeframes(bytes(2 * 8000 * 15))
+    return fixture.getvalue()
+
+
+async def run():
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        for width in (320, 390):
+            context = await browser.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
+                                                service_workers="block")
+            errors = []
+
+            async def route(request):
+                url = request.request.url
+                if url == "https://open.spotify.com/":
+                    return await request.fulfill(content_type="text/html", body="<h1>Mock music service</h1>")
+                if not url.startswith(BASE + "/"):
+                    return await request.abort()
+                if request.request.method != "GET" or url.startswith(BASE + "/api/") and url != BASE + "/api/health":
+                    return await request.abort()
+                return await request.continue_()
+
+            await context.route("**/*", route)
+            page = await context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            await page.goto(BASE + "/#train")
+            await page.wait_for_function("() => Boolean(window.RWDB && window.__rw?.state.S)")
+            await page.evaluate("""async () => {
+              const t=Date.now();
+              const cfg=await RWDB.get('kv','state');
+              await RWDB.put('kv','state',{...cfg,settings:{...cfg?.settings, guideAutoStart:false}});
+              await RWDB.put('kv','active',{id:'music-fixture',name:'Working set',start:t-20000,restEnd:t+180000,
+                restFor:'Bench',swaps:[],exercises:[{uid:'a',exId:'barbell-bench-press',name:'Barbell bench press',
+                  kind:'strength',target:{sets:2,reps:'8',rest:60},
+                  sets:[{id:'a1',t:'n',r:'8',w:'95',u:'lb',done:true,at:t-1200},{id:'a2',t:'n'}]}]});
+            }""")
+            await page.reload()
+            launch = page.get_by_role("button", name="Workout music", exact=True)
+            await expect(launch).to_be_visible()
+            assert await launch.evaluate("element => Boolean(element.closest('#thumbbar'))")
+            assert await page.evaluate("() => document.documentElement.scrollWidth === window.innerWidth")
+            await expect(page.locator("#timer")).to_be_visible()
+            before = await page.evaluate("() => RWDB.get('kv','active')")
+            await launch.click()
+            music = page.get_by_role("dialog", name="Workout music")
+            await expect(music).to_be_visible()
+            await expect(music.get_by_role("button", name="Play", exact=True)).to_be_disabled()
+            await music.locator("#rwAudioFile").set_input_files(
+                {"name": "Tempo fixture.wav", "mimeType": "audio/wav", "buffer": wav_fixture()}
+            )
+            await music.get_by_role("button", name="Play", exact=True).click()
+            await expect(music.get_by_role("status")).to_have_text("Playing: Tempo fixture.wav")
+            await music.get_by_role("button", name="Done", exact=True).click()
+            await expect(music).to_have_count(0)
+            await expect(page.locator("#timer")).to_be_visible()
+            await page.get_by_text("Workout audio",exact=True).click()
+            await page.get_by_role("button", name="Talk to Coach", exact=True).click()
+            coach = page.get_by_role("dialog",name="Talk to Coach")
+            await expect(coach).to_be_visible()
+            await coach.get_by_role("button",name="Close",exact=True).click()
+            await launch.click()
+            await expect(music.get_by_role("status")).to_have_text("Playing: Tempo fixture.wav")
+            await music.get_by_role("button", name="Pause", exact=True).click()
+            await expect(music.get_by_role("status")).to_have_text("Paused: Tempo fixture.wav")
+            await music.get_by_role("button", name="Resume", exact=True).click()
+            await expect(music.get_by_role("status")).to_have_text("Playing: Tempo fixture.wav")
+            await expect(music.get_by_role("link", name="Open Apple Music")).to_have_attribute("target", "_blank")
+            async with page.expect_popup() as opened:
+                await music.get_by_role("link", name="Open Spotify").click()
+            popup = await opened.value
+            await expect(popup.get_by_role("heading", name="Mock music service")).to_be_visible()
+            assert page.url == BASE + "/#train"
+            await popup.close()
+            await music.get_by_role("button", name="Stop", exact=True).click()
+            await expect(music.get_by_role("status")).to_have_text("Stopped.")
+            await music.get_by_role("button", name="Done", exact=True).click()
+            await expect(page.locator("#timer")).to_be_visible()
+            assert await page.evaluate("() => RWDB.get('kv','active')") == before
+            assert not errors, errors
+            await context.close()
+        await browser.close()
+        print("PASS visible Train Music control, real local playback/pause/resume/stop, mocked service opens separately, workout and timer unchanged at 320 and 390 px")
+
+
+asyncio.run(run())

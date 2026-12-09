@@ -191,6 +191,7 @@ window.RWGuidedSession = (() => {
           const explicit = entry === "typed" || (entry === "spoken" && command === "question" && !text.includes("?"));
           await answerPrompt(text,target,explicit);
           return {text:turn.text || "No feedback was saved. Try again on the exercise card.",
+            spokenReceipt:turn.spokenReceipt,
             retryFeedback:prompted === target && validPromptTarget(deferred)};
         } finally {
           if (prompted === target) {
@@ -316,7 +317,7 @@ window.RWGuidedSession = (() => {
       if (blob.size > (blob.type === "audio/wav" ? 2200000 : 1000000)) throw new Error("Voice cue is too large.");
       return blob;
     }
-    async function say(text, explicit = false, localPhaseFallback = false, privateRead = false) {
+    async function say(text, explicit = false, localPhaseFallback = false, privateRead = false, spokenText = text) {
       if (!available()) return;
       status(text);
       if (session.conversation || (!explicit && session.quiet) || !session.spoken || session.listening || document.hidden) return;
@@ -327,10 +328,10 @@ window.RWGuidedSession = (() => {
       const controller = request = new AbortController();
       if (!cloudReady) {
         // These cues are already built locally. Do not select a network-backed OS voice.
-        return speakOnDevice(text, controller.signal, scope.style, true);
+        return speakOnDevice(spokenText, controller.signal, scope.style, true);
       }
       try {
-        const blob = await voiceBlob(text, scope, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
+        const blob = await voiceBlob(spokenText, scope, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
         if (session !== scope || request !== controller || scope.listening || document.hidden) return;
         if (canListen()) {
           const data = await blobToB64(blob);
@@ -516,7 +517,14 @@ window.RWGuidedSession = (() => {
         render();
         const location = target.set ? target.exercise.name + ", set " + setNumber(target.exercise,target.exercise.sets.indexOf(target.set)) : target.exercise.name;
         const receipt = (target.set ? "Saved feedback for " : "I saved how that felt for ") + location + ".";
-        return say(receipt + (parsed.effort === "pain" ? " Stop the movement if it hurts." : ""), false, false, true);
+        if (parsed.effort === "pain") return say(receipt + " Stop the movement if it hurts.", false, false, true);
+        // Only a generic success receipt can use cloud speech. Never send
+        // the athlete’s feedback or exercise name to synthesize this cue.
+        const spokenReceipt = "Feedback saved.";
+        if (session.localTurn) session.localTurn.spokenReceipt = spokenReceipt;
+        if (state().S.settings.deviceRoutineReadback === true)
+          return say(receipt,false,false,true,spokenReceipt);
+        return say(receipt,false,false,false,spokenReceipt);
       }
     }
     async function persistPromptAnswer(target,value) {

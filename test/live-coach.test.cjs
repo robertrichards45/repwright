@@ -259,7 +259,35 @@ test("a spoken feedback answer stays on device and keeps the prompt captured at 
   refresh();
   await listeners.get("rw-guided-result")({detail:{id:native.at(-1).id,text:"151"}});
   assert.equal(nodes.get("#liveCoachStatus").textContent,"That check-in expired.");
-  assert.deepEqual(spoken,["That check-in expired."]);
+  assert.deepEqual(spoken,[], "an expired private answer remains visible without changing the speaking voice");
+});
+
+test("only a generic successful feedback receipt uses the selected AI voice", async () => {
+  const nodes=new Map(), listeners=new Map(), native=[], cloud=[], device=[];
+  const key={}, target={key,kind:"effort",question:"How did it feel?"};
+  const dialog={isConnected:true,querySelector(id){
+    if(!nodes.has(id))nodes.set(id,{pause(){},play:async()=>{},setAttribute(){}});
+    return nodes.get(id);
+  }};
+  const window={addEventListener:(name,fn)=>listeners.set(name,fn),
+    speechSynthesis:{speak:cue=>device.push(cue.text)},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}}};
+  runInNewContext(readFileSync(require.resolve("../public/live-coach.js"),"utf8"),{
+    window,document:{body:{},hidden:false,addEventListener(){}},navigator:{},AbortSignal,AbortController,
+    setTimeout,clearTimeout,URL:{createObjectURL:()=>"fixture:audio"},
+    MutationObserver:class{observe(){}},
+    fetch:async(url,req)=>{cloud.push({url,body:JSON.parse(req.body)});return {ok:true,blob:async()=>({})};},
+  });
+  window.RWLiveCoach.open({sheet:()=>dialog,voice:"cedar",onDeviceCheckIn:true,replyAudioAvailable:true,
+    native:m=>native.push(m),feedback:{get:()=>target,observe(){},
+      answer:async()=>({text:"Saved feedback for private exercise.",spokenReceipt:"Feedback saved."})}});
+  nodes.get("#liveCoachFeedbackSpeak").onclick();
+  await listeners.get("rw-guided-result")({detail:{id:native.at(-1).id,text:"My original private answer"}});
+  assert.equal(cloud.length,1);
+  assert.equal(cloud[0].url,"/api/guided-voice");
+  assert.equal(cloud[0].body.voice,"cedar");
+  assert.equal(cloud[0].body.text,"Feedback saved.");
+  assert.deepEqual(device,[]);
+  assert.equal(nodes.get("#liveCoachStatus").textContent,"Saved feedback for private exercise.");
 });
 
 test("automatic feedback waits for the prompt, limits capture, and stops when the round changes", async () => {

@@ -1,5 +1,6 @@
 """Live audio is mocked; a real local save works without sending the feedback to AI."""
 import asyncio
+import json
 import os
 from playwright.async_api import async_playwright, expect
 
@@ -29,9 +30,10 @@ async def main():
           const track={enabled:true,stop(){window.fixtureMicStopped++;}};
           Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{window.fixtureMicOpened++;
             return {getTracks:()=>[track],getAudioTracks:()=>[track]};}});
+          window.fixtureCoachEvents=[];
           window.RTCPeerConnection=class{
             constructor(){window.fixtureCoachPeer=this;}
-            createDataChannel(){return this.events={send(){},close(){}};}
+            createDataChannel(){return this.events={send(data){window.fixtureCoachEvents.push(JSON.parse(data));},close(){}};}
             addTrack(){}
             createOffer(){return {sdp:'mock-offer'};}
             setLocalDescription(offer){this.localDescription=offer;}
@@ -80,6 +82,52 @@ async def main():
         await expect(page.locator("[data-set-feedback]")).to_contain_text("sixth rep")
         row = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0]")
         assert row["feedback"]["note"] == "Too hard after the sixth rep"
+
+        # A live conversation can stage a real set even when Guided Coach
+        # is not running. Model tool calls cannot commit it.
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          s.voiceEngine='cedar';s.settings.guideAutoStart=false;s.settings.restDefault=0;
+          await RWDB.put('kv','state',s);
+          await RWDB.put('kv','active',{id:'live-set-test',name:'Live logging',start:Date.now(),swaps:[],
+            exercises:[{uid:'bench',name:'Barbell bench press',exId:'barbell-bench-press',kind:'strength',
+              target:{sets:2,reps:8,rest:0},sets:[{id:'one',t:'n',done:false,w:""},{id:'two',t:'n',done:false,w:""}]}]});
+        }""")
+        await page.reload()
+        await page.goto(BASE+"/#coach")
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
+        assert len(handshakes)==2 and json.loads(handshakes[-1])["setCapture"] is True
+        assert json.loads(handshakes[-1])["voice"]=="cedar"
+        async def tool(name,call_id,words,key="request"):
+            await page.evaluate("""([name,call_id,words,key])=>{
+              fixtureCoachPeer.events.onmessage({data:JSON.stringify({type:'response.function_call_arguments.done',
+                name,call_id,arguments:JSON.stringify({[key]:words})})});
+            }""",[name,call_id,words,key])
+        async def sets():
+            return await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
+        await tool("beyondrep_review_set","set-review","First set done: eight reps at 135 pounds")
+        review=page.get_by_role("region",name="Review set to log")
+        await expect(review).to_contain_text("Barbell bench press, set 1: 8 reps at 135 lb.")
+        assert not any(z["done"] for z in await sets())
+        await tool("beyondrep_confirm","model-confirm","yes","heard")
+        await page.wait_for_function("()=>fixtureCoachEvents.some(e=>e.item?.call_id==='model-confirm')")
+        assert not any(z["done"] for z in await sets())
+        await review.get_by_role("button",name="Confirm set",exact=True).click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Logged Barbell bench press, set 1")
+        assert (await sets())[0]["r"]=="8" and (await sets())[0]["w"]=="135"
+        assert len(handshakes)==2 and await page.evaluate("fixtureMicStopped")==0
+
+        await tool("beyondrep_review_set","stale-review","Second set done: seven reps at 140 pounds")
+        await expect(review).to_contain_text("set 2: 7 reps at 140 lb")
+        await page.evaluate("""async()=>{
+          const entry=await RWDB.get('kv','active');
+          entry.exercises[0].sets[1].r="9";
+          await RWDB.put('kv','active',entry);
+        }""")
+        await review.get_by_role("button",name="Confirm set",exact=True).click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Nothing was logged")
+        assert not (await sets())[1]["done"] and (await sets())[1]["r"]=="9"
         assert not other_calls, other_calls
         assert not errors, errors
         await browser.close()

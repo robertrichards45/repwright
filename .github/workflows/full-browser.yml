@@ -80,6 +80,7 @@ jobs:
           python test/mic_mute_accept.py
           python test/multiwindow_accept.py
           python test/navigation_accept.py
+          python test/workout_music_accept.py
           python test/new_user_calm_accept.py
           python test/nutrition_accept.py
           python test/premium.py

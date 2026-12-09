@@ -28,6 +28,10 @@ test("change tools are offered only when the app can handle them, and give the m
   assert.match(withTools.instructions, /except through the two BeyondRep tools/);
   assert.equal(withTools.model, plain.model, "no model change");
   assert.equal(withTools.max_output_tokens, plain.max_output_tokens);
+  const withSet=await sessionFor({changes:true,setCapture:true});
+  assert.deepEqual(withSet.tools.map(t=>t.name),["beyondrep_change","beyondrep_confirm","beyondrep_review_set"]);
+  assert.match(withSet.instructions,/must tap Confirm set/);
+  assert.equal(withSet.audio.output.voice,withTools.audio.output.voice);
 });
 
 test("the phone answers tool calls through the app and asks the model to speak the result", async () => {

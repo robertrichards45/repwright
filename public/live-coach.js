@@ -5,7 +5,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -20,7 +20,7 @@ window.RWLiveCoach = (() => {
         <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button><button class="btn ghost" id="liveCoachPreviewStop">Stop</button></div>
         <p class="small mute">Each style reads the same line so you can compare its delivery.</p>` : `<p class="small mute" id="liveCoachDelivery" data-style="${savedStyle}">Delivery: ${styles[savedStyle]}</p>`}
       ${previewOnly ? "" : `<p>${commandTurn ? "Log a set, change your rest, or ask a workout question." : "Start a two-way conversation about your workout."}</p>
-      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. It doesn’t save workout entries. Don’t use live Coach while driving. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
+      <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. ${setCapture ? "A set is only logged after you tap Confirm set." : "It doesn’t save workout entries."} Don’t use live Coach while driving. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
       ${previewOnly ? "" : `<p class="small mute" id="liveCoachLimitNotice" role="status" hidden></p>`}
@@ -35,6 +35,10 @@ window.RWLiveCoach = (() => {
           <button class="btn ghost" id="liveCoachFeedbackStop" hidden>Stop feedback mic</button>
           <button class="btn ghost" id="liveCoachFeedbackSkip">Skip feedback</button></div>
       </div>` : ""}
+      ${setCapture ? `<section class="card stack" id="liveCoachSetReview" aria-label="Review set to log" hidden>
+        <p class="small" id="liveCoachSetSummary"></p><div class="row">
+        <button type="button" class="btn pri" id="liveCoachSetSave">Confirm set</button>
+        <button type="button" class="btn" id="liveCoachSetCancel">Cancel set review</button></div></section>` : ""}
       ${!previewOnly && pendingCommand ? `<div class="row" id="liveCoachPending" hidden>
         <p class="small" id="liveCoachPendingText"></p>
         <button class="btn pri" id="liveCoachConfirm">Confirm</button>
@@ -76,6 +80,11 @@ window.RWLiveCoach = (() => {
     const pendingText = pending && dialog.querySelector("#liveCoachPendingText");
     const confirmButton = pending && dialog.querySelector("#liveCoachConfirm");
     const cancelButton = pending && dialog.querySelector("#liveCoachCancel");
+    const setReview=setCapture&&dialog.querySelector("#liveCoachSetReview");
+    const setSummary=setReview&&dialog.querySelector("#liveCoachSetSummary");
+    const setSave=setReview&&dialog.querySelector("#liveCoachSetSave");
+    const setCancel=setReview&&dialog.querySelector("#liveCoachSetCancel");
+    let setDraft=null,setSaving=false;
     const lastFeedback = lastSetFeedback && dialog.querySelector("#liveCoachLastSetFeedback");
     const feedbackCard = feedback && dialog.querySelector("#liveCoachFeedback");
     const feedbackHold = feedback && dialog.querySelector("#liveCoachFeedbackHold");
@@ -117,6 +126,11 @@ window.RWLiveCoach = (() => {
         status.textContent = "Feedback mic off.";
       }
       const busy = !!(call || speech);
+      if(setReview){
+        setReview.hidden=!setDraft;
+        setSummary.textContent=setDraft?.summary||"";
+        setSave.disabled=setCancel.disabled=setSaving;
+      }
       if (lastFeedback) {
         lastFeedback.hidden = (!call && !!target) || !lastSetFeedback.available();
         lastFeedback.disabled = !!speech;
@@ -203,7 +217,7 @@ window.RWLiveCoach = (() => {
       if(previous?.url)URL.revokeObjectURL(previous.url);
       sound.hidden=true;
     }
-    async function speak(message, settings, deviceOnly = false, installedOnly = false) {
+    async function speak(message, settings, deviceOnly = false, installedOnly = false, selectedOnly = false) {
       stopPlayback();
       const installed = installedOnly && allowDeviceFallback &&
         window.RWPersonalities?.pickDeviceVoice((window.speechSynthesis?.getVoices?.() || []).filter(v => v.localService === true),navigator.language);
@@ -232,7 +246,7 @@ window.RWLiveCoach = (() => {
           if (!message) throw error;
         }
       }
-      if (message && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      if (message && (!selectedOnly || deviceOnly || installedOnly) && window.speechSynthesis && window.SpeechSynthesisUtterance) {
         const cue = window.RWPersonalities?.deviceCue(message, settings.style, intensity, window) || new window.SpeechSynthesisUtterance(message);
         if (installed) { cue.voice = installed; cue.lang = installed.lang; }
         current.device = true;
@@ -265,12 +279,42 @@ window.RWLiveCoach = (() => {
       },automatic ? FEEDBACK_LISTEN_MS : 18000);
       native({type:"guidedListen", id:current.id});
     }
+    function reviewSet(words) {
+      if(!setCapture||setSaving||document.hidden||!dialog.isConnected)return null;
+      const result=setCapture.review(words);
+      if(!result)return null;
+      // Only this local screen owns the commit; tool output never includes it.
+      setDraft=result.commit?result:null;
+      status.textContent=result.text;
+      controls();
+      return result;
+    }
+    if(setReview){
+      setSave.onclick=async()=>{
+        const draft=setDraft;
+        if(!draft||setSaving||document.hidden||!dialog.isConnected)return;
+        setSaving=true;
+        controls();
+        let result;
+        try{result=await draft.commit();}catch{result={text:"The set couldn’t be saved. Check Train and try again."};}
+        finally{setDraft=null;setSaving=false;if(dialog.isConnected)controls();}
+        if(dialog.isConnected)status.textContent=result.text;
+      };
+      setCancel.onclick=()=>{if(!setSaving){setDraft=null;controls();status.textContent="Canceled. No set was logged.";}};
+    }
     async function runTurn(current, words, spoken) {
       try {
         if (!words) { status.textContent = "No check-in heard. Tap to try again."; return; }
         const isCurrent = () => current === speech && !document.hidden && dialog.isConnected;
         const target = spoken ? current.feedbackCandidate : feedback?.get();
         const key = current.feedbackKey || (target?.matches?.(words) ? target.key : null);
+        if(!key&&setCapture?.local){
+          const set=reviewSet(words);
+          if(set){
+            if(spoken&&set.commit)await speak("Review the set on screen, then tap Confirm set.",selection(),deviceRoutineReadback,false,true);
+            return;
+          }
+        }
         const local = key ? await feedback.answer(key,words,current.controller.signal,
           current.feedbackKey ? (spoken ? "spoken" : "typed") : undefined) :
           await commandTurn?.(words,current.controller.signal,{installedVoicePrivateReadback:true});
@@ -284,7 +328,10 @@ window.RWLiveCoach = (() => {
             status.textContent += " Your answer is still here to edit or retry.";
           }
           locallyMuted ||= !!local?.muted;
-          if (spoken && !local?.muted && !local?.quiet) await speak(status.textContent,selection(),!!key || deviceRoutineReadback,local?.privateRead === true);
+          // Spoken feedback can use the chosen voice without sending the
+          // athlete’s answer or detailed workout status to speech synthesis.
+          const line=key?local?.spokenReceipt:status.textContent;
+          if (spoken && line && !local?.muted && !local?.quiet) await speak(line,selection(),deviceRoutineReadback,local?.privateRead === true,!!key);
           return;
         }
         if (!speechTurn) {
@@ -363,6 +410,7 @@ window.RWLiveCoach = (() => {
       if (checkIn) attemptedFeedback = checkIn.key;
       const usedAudio=!!(call||speech?.listening||playback||readingFeedback);
       call = null;
+      if(previous&&!setSaving)setDraft=null;
       if (previous && onEnd) {
         try { onEnd({reason, ...evidence, duration:Date.now() - (previous.startedAt || Date.now()), connected:!!previous.connected,
           online:navigator.onLine !== false, wentOffline:!!previous.wentOffline, audioRouteChanged:Date.now() - (previous.routeChangedAt || 0) < 8000}); } catch {}
@@ -388,14 +436,15 @@ window.RWLiveCoach = (() => {
     }
 
     async function runChangeTool(current, data) {
-      if (call !== current || !changeTurn || !current.events || typeof data.call_id !== "string") return;
+      if (call !== current || (!changeTurn&&!setCapture) || !current.events || typeof data.call_id !== "string") return;
       let args = {};
       try { args = JSON.parse(data.arguments || "{}"); } catch {}
       let result;
       try {
         const words = data.name === "beyondrep_confirm" ? String(args.heard || "").slice(0, 80) : String(args.request || "").slice(0, 300);
-        result = ["beyondrep_change", "beyondrep_confirm"].includes(data.name) && words.trim()
-          ? await changeTurn(words, {confirm:data.name === "beyondrep_confirm"}) : null;
+        if(data.name==="beyondrep_review_set"&&setCapture&&words.trim())result=reviewSet(words);
+        else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim())
+          result=await changeTurn(words,{confirm:data.name==="beyondrep_confirm"});
       } catch { result = null; }
       if (call !== current) return;
       const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
@@ -535,7 +584,7 @@ window.RWLiveCoach = (() => {
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
           signal:current.abort.signal,
           body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof context === "function" ? context() : context, greet:current.greet && !history.length,
-            ...(history.length ? {recent:history.slice(-10)} : {}), ...(changeTurn ? {changes:true} : {}), ...selected}),
+            ...(history.length ? {recent:history.slice(-10)} : {}), ...(changeTurn ? {changes:true} : {}), ...(setCapture ? {setCapture:true} : {}), ...selected}),
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));
