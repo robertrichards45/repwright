@@ -174,6 +174,8 @@ test('listed legacy preparation survives without assigning an inferred timer or 
  assert.match(note,/Light practice sets: 2 sets · 5 reps/);
  assert.doesNotMatch(note,/Working movement/);
  assert.equal(P.scheduledTargets(day),null);
+ assert.equal(P.scheduledWarmup(day).steps[0].duration,"6 min","explicit legacy units survive without creating a timer");
+ assert.equal(note.split("6 min").length,2,"the display does not duplicate the legacy duration");
  const live={...workout(),warmupNote:note};
  assert.equal(P.nextGuidedCue(live,{e:{name:'Working movement'}}).phase,'warmup');
  assert.equal(P.timer(live),null);
@@ -391,4 +393,84 @@ test("default guide steps, unavailable gear, recorded phases, readiness and the 
   assert.equal(localStep({...w,phaseTimer:P.timerChange(w,{phase:"warmup",action:"start",minutes:1},0)},lease),null);
   assert.equal(P.startPhaseStepTimer(localStep(w,lease),NaN),null);
   assert.equal(P.startPhaseStepTimer(null,0),null);
+});
+
+test("authored warm-up rows keep each planned field and ordering through written steps, without acting on any target",()=>{
+ const planDay={name:"Imported upper day",items:[
+   {kind:"warmup",ex:"Easy rowing",type:"Cardio",sets:1,reps:"easy pace",durationSeconds:180,load:"Level 3",note:"Build gradually"},
+   {kind:"strength",ex:"Do not treat main lift as preparation",sets:4,reps:"8"},
+   {kind:"warmup",ex:"Empty-bar practice",type:"Rehearsal",sets:"2",reps:"5 reps",load:"45 lb",note:"Pause between sets"}]};
+ const original=structuredClone(planDay);
+ const authored=P.scheduledWarmup(planDay);
+ assert.deepEqual(authored,{version:1,steps:[
+   {kind:"warmup",name:"Easy rowing",type:"Cardio",sets:1,reps:"easy pace",load:"Level 3",duration:"180 sec",note:"Build gradually"},
+   {kind:"warmup",name:"Empty-bar practice",type:"Rehearsal",sets:2,reps:"5 reps",load:"45 lb",duration:"",note:"Pause between sets"}]});
+ assert.equal(P.listedWarmup(planDay),"Easy rowing: Build gradually / Empty-bar practice: Pause between sets",
+   "typed/share legacy projection does not gain richer authored fields");
+ const live={...workout(),authoredWarmup:authored,warmupNote:P.listedWarmup(planDay),phaseStepOrder:{version:1,warmup:["opening","lift"]}};
+ const written=P.plan("warmup","upper",live);
+ assert.deepEqual(written.authoredWarmup,authored);
+ assert.deepEqual(written.steps,[
+   "Easy rowing: Cardio · 1 set · easy pace · Level 3 · 180 sec — Build gradually",
+   "Empty-bar practice: Rehearsal · 2 sets · 5 reps · 45 lb — Pause between sets"]);
+ const activeMarkup=P.render(live,"upper");
+ assert.match(activeMarkup,/<section class="stack" aria-label="Plan warm-up note"><ul class="small"><li>Easy rowing: Cardio/);
+ assert.equal(activeMarkup.split("Build gradually").length,2,"the written step is visible once, not duplicated as a note");
+ assert.deepEqual(written.stepKeys,["opening","authored-1"]);
+ assert.equal(written.routine,null);
+ assert.equal(written.minutes,null);
+ assert.equal(P.phaseStepTimerTarget(live,{phase:"warmup",lease:Symbol(),index:0,canUseActivity:()=>true}),null);
+ assert.equal(P.timer(live),null);
+ assert.deepEqual(P.records(live),{});
+ assert.equal(P.scheduledTargets(live),null,"the authored duration does not set a whole-phase timer target");
+ assert.deepEqual(planDay,original);
+});
+
+test("authored warm-up snapshot is bounded, strictly revalidated, and rendered as text instead of markup",()=>{
+ const script='<img src="bad" onerror="run()">';
+ const row={kind:"warmup",ex:"private \u202ename",type:" x\n y ",
+   sets:"140",reps:"x".repeat(160),load:{value:125},duration:5,note:script+"\u0000"+"W".repeat(400),unknown:"discard"};
+ const day={name:"Imported",items:[row,...Array.from({length:16},()=>({kind:"warmup",ex:"Other"})),{kind:"strength",ex:"Working"}]};
+ const saved=P.scheduledWarmup(day);
+ assert.equal(saved.steps.length,8);
+ assert.equal(saved.steps[0].name,"private name");
+ assert.equal(saved.steps[0].type,"x y");
+ assert.equal(saved.steps[0].sets,null);
+ assert.equal(saved.steps[0].reps.length,90);
+ assert.equal(saved.steps[0].load,"");
+ assert.equal(saved.steps[0].duration,"","bare minutes vs seconds are not guessed");
+ assert.equal(saved.steps[0].note.length,280);
+ assert.ok(!Object.hasOwn(saved.steps[0],"unknown"));
+ assert.equal(P.authoredWarmup({authoredWarmup:{version:3,steps:saved.steps}}),null);
+ assert.equal(P.authoredWarmup({authoredWarmup:{version:1,steps:[{kind:"strength",name:"wrong phase"}]}}),null);
+ for(const markup of [P.renderPlannedDay(day),P.render({...workout(),authoredWarmup:saved},'upper')]){
+   assert.match(markup,/&lt;img src=/);
+   assert.doesNotMatch(markup,/<img src="bad"/);
+ }
+});
+
+test("explicit newer routines and readiness gates take precedence over written scripts; audio/status never read them out",()=>{
+ const authored=P.scheduledWarmup({items:[{kind:"warmup",ex:"Private authored lift",sets:2,reps:"5",load:"95 lb",note:"PRIVATE AUTHORED NOTE"}]});
+ const live={...workout(),authoredWarmup:authored,warmupNote:"PRIVATE AUTHORED NOTE"};
+ const next={e:live.exercises[0],si:0};
+ assert.match(P.nextGuidedCue(live,next).message,/^Start with your planned warm-up\. .*optional written warm-up steps in Train/);
+ for(const result of [P.nextGuidedCue(live,next).message,P.coachStatus(live,"warmup","guide","upper"),P.savedWarmupStatus(live,"upper")]){
+   assert.doesNotMatch(result,/95 lb|PRIVATE AUTHORED NOTE|Private authored lift/);
+ }
+ const explicit={...live,phaseRoutines:{version:1,warmup:[
+   {id:"spin-bike-steady",minutes:2},{id:"elliptical-steady",minutes:3}]}};
+ const saved=P.plan("warmup","upper",explicit,[],()=>true);
+ assert.equal(saved.authoredWarmup,null);
+ assert.match(saved.steps[0],/2 min on the stationary bike/);
+ const incompatible=P.plan("warmup","upper",explicit,[],()=>false);
+ assert.equal(incompatible.routine,null);
+ assert.equal(incompatible.authoredWarmup,null,"an unavailable explicit routine does not fall back to written loads");
+ assert.doesNotMatch(P.render(explicit,"upper",[],false,()=>false),/95 lb|PRIVATE AUTHORED NOTE/);
+ const lower={...live,readiness:{level:"reduce"}};
+ const warning={...live,readiness:{level:"urgent"}};
+ assert.equal(P.plan("warmup","upper",lower).authoredWarmup,null);
+ assert.deepEqual(P.plan("warmup","upper",warning).steps,[]);
+ assert.equal(P.plan("warmup","upper",live,["bad knee"]).authoredWarmup,null);
+ for(const w of [lower,warning])assert.doesNotMatch(P.render(w,"upper"),/95 lb|PRIVATE AUTHORED NOTE/);
+ assert.doesNotMatch(P.nextGuidedCue(lower,next).message,/written warm-up steps|PRIVATE AUTHORED NOTE/);
 });
