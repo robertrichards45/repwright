@@ -4,6 +4,117 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+async def photo_review_item_controls(browser):
+    """One synthetic photo estimate; edits and removals stay local until Save."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    estimates=[]
+    unexpected=[]
+    async def route(r):
+        url=r.request.url.split("?")[0]
+        if not url.startswith(BASE+"/"):
+            return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if url.endswith("/api/ai"):
+            estimates.append(r.request.post_data_json)
+            return await r.fulfill(json={"json":{"items":[
+                {"name":"Fixture sandwich","portion":"half","cal":190,"protein":None,"carbs":20,"fat":4},
+                {"name":"False extra soup","portion":"one bowl","cal":140,"protein":4,"carbs":8,"fat":2}],
+                "notes":"Synthetic multi-item estimate."}})
+        if r.request.method!="GET":
+            unexpected.append(url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda err:errors.append(str(err)))
+    await page.goto(BASE+"/#fuel")
+    await page.get_by_role("button",name="Choose meal photo",exact=True).wait_for()
+    day=await page.evaluate("""async()=>{
+      const st=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(st.settings,{nutritionOn:true,aiConsent:true,aiConsentProvider:'openai'});
+      st.profile.age=30;
+      await RWDB.put('kv','state',st);
+      const d=new Date(), date=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+      await RWDB.put('meals',date,[{id:'existing',name:'Existing diary entry',src:'manual',cal:100,protein:0}]);
+      return date;
+    }""")
+    await page.reload()
+    saved=lambda:page.evaluate("day=>RWDB.get('meals',day)",day)
+    before=await saved()
+    selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
+    await page.locator("#mealPhoto").set_input_files(selected)
+    draft=page.get_by_role("region",name="Food estimate")
+    preview=draft.get_by_role("img",name="Selected meal photo preview")
+    await expect(preview).to_be_visible()
+    original=await preview.get_attribute("src")
+    details=draft.get_by_label("Portion or ingredients (optional)")
+    await details.fill("Only half of this sandwich")
+    await page.locator("#mealPhoto").set_input_files(selected)
+    await expect(draft.get_by_role("status")).to_contain_text("That photo is already selected. Your preview is unchanged.")
+    await expect(preview).to_have_attribute("src",original)
+    await expect(details).to_have_value("Only half of this sandwich")
+    assert not estimates and await saved()==before
+    await draft.get_by_role("button",name="Estimate this photo",exact=True).click()
+    await expect(draft.get_by_role("button",name="Save 2 items",exact=True)).to_be_visible()
+    assert len(estimates)==1 and "Only half of this sandwich" in estimates[0]["prompt"]
+    assert len(estimates[0]["images"])==1 and await saved()==before
+    names=draft.get_by_label("Food & portion")
+    calories=draft.get_by_label("Calories",exact=True)
+    await names.first.fill("Edited sandwich (half)")
+    await calories.first.fill("215")
+    false_name=await names.nth(1).input_value()
+    assert "False extra soup" in false_name
+    await expect(draft.get_by_role("button",name=f"Remove {false_name} from estimate",exact=True)).to_be_visible()
+    remove=draft.locator("[data-remove-pf]")
+    undo=draft.get_by_role("button",name="Undo last removal",exact=True)
+    await remove.nth(1).click()
+    await expect(names).to_have_count(1)
+    await expect(names.first).to_have_value("Edited sandwich (half)")
+    await expect(calories.first).to_have_value("215")
+    await expect(draft.get_by_role("button",name="Save 1 item",exact=True)).to_be_enabled()
+    assert len(estimates)==1 and await saved()==before
+
+    # Reselecting the exact source through Retake must not discard
+    # edited rows or the ability to put the removed item back.
+    async with page.expect_file_chooser() as retake:
+        await draft.get_by_role("button",name="Retake meal photo",exact=True).click()
+    await (await retake.value).set_files(selected)
+    await expect(draft.get_by_role("status")).to_contain_text("That photo is already selected. Your reviewed edits are unchanged.")
+    await expect(names).to_have_count(1)
+    await expect(names.first).to_have_value("Edited sandwich (half)")
+    await expect(calories.first).to_have_value("215")
+    await expect(undo).to_be_enabled()
+    assert len(estimates)==1 and await saved()==before
+
+    await undo.click()
+    await expect(names).to_have_count(2)
+    await expect(names.first).to_have_value("Edited sandwich (half)")
+    await expect(calories.first).to_have_value("215")
+    assert "False extra soup" in await names.nth(1).input_value()
+    await remove.nth(1).click()
+    await remove.first.click()
+    await expect(names).to_have_count(0)
+    await expect(draft).to_contain_text("No items left to save. Undo the removal or discard this estimate.")
+    await expect(draft.locator('[data-act="addPending"]:enabled')).to_have_count(0)
+    assert len(estimates)==1 and await saved()==before
+
+    await undo.click()
+    await expect(names).to_have_count(1)
+    await expect(names.first).to_have_value("Edited sandwich (half)")
+    await expect(calories.first).to_have_value("215")
+    assert len(estimates)==1 and await saved()==before
+    await draft.get_by_role("button",name="Save 1 item",exact=True).click()
+    await expect(draft).to_have_count(0)
+    after=await saved()
+    assert after[:-1]==before and len(after)==len(before)+1
+    assert after[-1]["name"]=="Edited sandwich (half)" and after[-1]["cal"]==215
+    assert after[-1]["carbs"]==20 and after[-1]["fat"]==4 and "protein" not in after[-1]
+    assert len(estimates)==1 and not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -450,6 +561,7 @@ async def main():
         await expect(scanner.get_by_role("button",name="Use live camera",exact=True)).to_be_enabled()
         await camera_ctx.close()
         assert not errors,errors
+        await photo_review_item_controls(b)
         await b.close()
-    print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry and rotated live-frame fallback, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty and stale photo picker protection")
+    print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry and rotated live-frame fallback, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty, local item removal and stale photo picker protection")
 asyncio.run(main())
