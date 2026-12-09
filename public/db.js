@@ -426,27 +426,49 @@ window.RWDB = (() => {
       if(JSON.stringify(current)!==expected)return false;
       await req(store.put(next,id));return true;
     }),
-    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
+      if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
       const read = store.get("active");
       read.onerror = () => reject(read.error);
       read.onsuccess = () => {
         if (JSON.stringify(read.result) !== expected) return resolve(false);
         const writeActive = () => {
-          if (restDeadline!==undefined&&(!Number.isFinite(restDeadline)||read.result?.restEnd!==restDeadline||Date.now()>=restDeadline))return resolve(false);
+          const now=Date.now();
+          if (restDeadline!==undefined&&(!Number.isFinite(restDeadline)||read.result?.restEnd!==restDeadline||now>=restDeadline))return resolve(false);
+          // Read the clock inside the same transaction that verifies the
+          // exact workout. A queued pause must not add time back to rest.
+          if(restTransition==="pause"){
+            const left=restDeadline-now;
+            if(!Number.isInteger(left)||left<1||left>900000||next.restEnd!==0)return resolve(false);
+            next.restPausedMs=left;
+          }else if(restTransition==="resume"){
+            const left=read.result?.restPausedMs;
+            if(read.result?.restEnd!==0||!Number.isInteger(left)||left<1||left>900000||Object.hasOwn(next,"restPausedMs"))return resolve(false);
+            next.restEnd=now+left;
+          }else if(restTransition!==undefined)return resolve(false);
           try {
             const write = store.put(next, "active");
             write.onerror = () => reject(write.error);
             write.onsuccess = () => resolve(true);
           } catch (error) { reject(error); }
         };
-        if(expectedGymProfiles===undefined)return writeActive();
+        const verifyWarmupState=()=>{
+          if(expectedWarmupState===undefined)return writeActive();
+          const state=store.get("state");
+          state.onerror=()=>reject(state.error);
+          state.onsuccess=()=>{
+            if(JSON.stringify(state.result??null)!==expectedWarmupState)return resolve(false);
+            writeActive();
+          };
+        };
+        if(expectedGymProfiles===undefined)return verifyWarmupState();
         // Keep the reviewed workout and saved gym profiles in the same write transaction.
         const gyms=store.get("gymProfiles");
         gyms.onerror=()=>reject(gyms.error);
         gyms.onsuccess=()=>{
           if(JSON.stringify(gyms.result??null)!==expectedGymProfiles)return resolve(false);
-          writeActive();
+          verifyWarmupState();
         };
       };
     })),

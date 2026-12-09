@@ -249,6 +249,9 @@
     // A between-set rest command must name rest; "the rest" alone can
     // mean the remainder of the workout, so only accept it with "timer".
     const restWords=text.replace(/^coach[:,]?\s+/,"");
+    const restHold=source.length<=100&&!/[\r\n]/.test(source)&&
+      /^(?:(?:can|could|would) you )?(?:please )?(pause|resume|unpause) (?:(?:the|this|my) )?(?:(?:current|lifting|between[ -]set) )?rest(?: timer| period)?(?: now)?(?: please)?$/.exec(restWords);
+    if(restHold)return {type:restHold[1]==="pause"?"pause_rest_timer":"resume_rest_timer"};
     if(/^(?:(?:can|could|would) you )?(?:please )?(?:skip|end|cancel|stop) (?:(?:(?:the|this|my|current) )?(?:current )?rest timer|(?:(?:this|my|current) )?rest|(?:the |this |my )?(?:current )?rest period)(?: now| please)?$/.test(restWords))
       return {type:"skip_rest_timer"};
     const restQuestion=restWords.replace(/ please$/,"");

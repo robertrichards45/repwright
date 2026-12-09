@@ -59,6 +59,9 @@ async def main():
         await expect(reply).to_contain_text("No feedback is saved for Barbell bench press, set 2")
         await expect(reply).to_contain_text("On-device answer")
         await ask("What did I log for my last set?", "Logged Barbell bench press, set 2: 8 reps, 135 lb, RPE 7. No feedback")
+        rir_question="How many reps in reserve did I log for my last set?"
+        await ask(rir_question,"No reps-in-reserve rating")
+        await expect(reply).to_contain_text("Barbell bench press, set 2")
         await ask("Last set feedback from my last workout", "Too hard; written note saved")
         await expect(page.locator("#chat .msg.a").last).to_contain_text("Barbell back squat, set 2")
         await ask("Show me my last logged set from my last workout", "5 reps. Feedback is saved")
@@ -104,10 +107,41 @@ async def main():
         assert await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")==chat
         await page.evaluate("""async()=>{
           const active=await RWDB.get('kv','active');
+          active.exercises[0].sets[1].rir=0;
+          await RWDB.put('kv','active',active);
+        }""")
+        rir_baseline=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
+        await ask(rir_question,"0 reps in reserve")
+        await expect(reply).to_contain_text("Barbell bench press, set 2")
+        await ask("What did I log for my last set?","0 reps in reserve")
+        await expect(reply).to_contain_text("8 reps, 135 lb, RPE 7")
+        await expect(reply).not_to_contain_text("Saved elsewhere, not copied into chat")
+        await ask("How many reps in reserve did I log for my last set in my last workout?","No reps-in-reserve rating")
+        await expect(reply).to_contain_text("Barbell back squat, set 2")
+        await page.goto(BASE+"/#train")
+        voice=page.get_by_role("button",name="Voice check-in",exact=True)
+        if not await voice.is_visible():
+            await page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await page.locator("#guideSpoken").uncheck()
+            await page.locator("#guideStart").click()
+        opens=await page.evaluate("()=>__feedbackNative.filter(m=>m.type==='guidedListen').length")
+        await voice.click()
+        await page.wait_for_function("n=>__feedbackNative.filter(m=>m.type==='guidedListen').length>n",arg=opens)
+        await page.evaluate("""text=>{
+          const {id}=__feedbackNative.findLast(m=>m.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+        }""",rir_question)
+        await expect(page.locator("#guidedStatus")).to_contain_text("0 reps in reserve")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press, set 2")
+        await page.goto(BASE+"/#coach")
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==rir_baseline
+        await page.evaluate("""async()=>{
+          const active=await RWDB.get('kv','active');
           active.exercises[0].sets[0].at=active.exercises[0].sets[1].at;
           await RWDB.put('kv','active',active);
         }""")
         await ask("Show my last logged set", "doesn’t show the order those sets were completed")
+        await ask(rir_question,"doesn’t show the order those sets were completed")
         await field.fill("Show the saved note for my last set")
         await page.get_by_role("button",name="Send",exact=True).click()
         await expect(note.locator("#coachSetNoteBody")).to_contain_text("doesn’t reliably show which set was last")

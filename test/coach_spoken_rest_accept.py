@@ -216,6 +216,91 @@ async def main():
             assert await read() == before
             assert await cancellations() == before_native
 
+        # Freeze the exact running deadline once; neither a reload nor the
+        # former deadline passing may advance the paused clock or schedule audio.
+        starts=lambda:page.evaluate("()=>fixtureNative.filter(x=>x.type==='restStart')")
+        clock=lambda:page.evaluate("()=>Date.now()")
+        await guide("rest")
+        initial=await read()
+        before_cancel=await cancellations()
+        before_start=await starts()
+        await say("Pause my rest timer")
+        await expect(status).to_contain_text("Pause the current rest timer?")
+        await expect(confirm).to_have_count(1)
+        assert await read()==initial
+        assert await cancellations()==before_cancel and await starts()==before_start
+        before_pause=await clock()
+        await say("confirm")
+        await expect(status).to_contain_text("Rest timer paused.")
+        after_pause=await clock()
+        frozen=await read()
+        remaining=frozen["restPausedMs"]
+        assert initial["restEnd"]-after_pause <= remaining <= initial["restEnd"]-before_pause
+        assert frozen=={**initial,"restEnd":0,"restPausedMs":remaining}
+        assert await cancellations()==before_cancel+1 and await starts()==before_start
+        await say("I did seven reps at 135 pounds")
+        await expect(status).to_contain_text("Resume or skip the paused rest timer before logging another set.")
+        assert await read()==frozen and await starts()==before_start
+        await page.add_init_script("""(()=>{const future=Number(sessionStorage.getItem('fixtureFuture'));
+          if(future){const original=Date.now;Date.now=()=>original()+future;}})()""")
+        await page.evaluate("()=>sessionStorage.setItem('fixtureFuture','180000')")
+        await page.reload()
+        await expect(page.locator("#timer")).to_contain_text("Rest paused")
+        await expect(page.locator("#restCompletion")).to_be_hidden()
+        assert await clock()>initial["restEnd"]
+        assert await read()==frozen and not await starts()
+        await page.goto(BASE+"/#coach")
+        await ask("Rest timer status")
+        await expect(chat.locator(".msg.a").last).to_contain_text("Rest timer paused:")
+        await ask("Resume rest")
+        card=chat.locator(".cc-card").filter(has_text="Resume the paused rest timer").last
+        apply=card.get_by_role("button",name="Make this change",exact=True)
+        await expect(apply).to_be_visible()
+        assert await read()==frozen and not await starts()
+        before_resume=await clock()
+        await apply.click()
+        await expect(chat.locator(".msg.a").last).to_contain_text("Rest timer resumed.")
+        after_resume=await clock()
+        resumed=await read()
+        assert before_resume+remaining <= resumed["restEnd"] <= after_resume+remaining
+        assert resumed=={**initial,"restEnd":resumed["restEnd"]}
+        native_resume=await starts()
+        assert len(native_resume)==1 and native_resume[0]["title"]==initial["restFor"]
+        assert abs(native_resume[0]["seconds"]*1000-remaining)<2000
+        await page.goto(BASE+"/#train")
+        await page.set_viewport_size({"width":320,"height":744})
+        await page.evaluate("()=>document.documentElement.style.setProperty('--ts','1.5')")
+        pause=page.locator('#timer button[data-act="rest"][data-d="pause"]')
+        resume=page.locator('#timer button[data-act="rest"][data-d="resume"]')
+        assert await page.locator("#timer").evaluate("""timer=>{
+          const box=timer.getBoundingClientRect();
+          return timer.scrollWidth<=timer.clientWidth+1&&[...timer.querySelectorAll('button')].every(button=>{
+            const region=button.getBoundingClientRect();
+            return region.left>=box.left&&region.right<=box.right&&region.width>=44;
+          });
+        }""")
+        await pause.click()
+        await expect(resume).to_be_visible()
+        train_frozen=await read()
+        assert train_frozen["restEnd"]==0 and train_frozen["restPausedMs"]>0
+        await resume.click()
+        await expect(pause).to_be_visible()
+        assert (await read())["exercises"]==initial["exercises"]
+        await page.evaluate("()=>sessionStorage.removeItem('fixtureFuture')")
+        await page.set_viewport_size({"width":390,"height":844})
+        await page.reload()
+
+        await guide("rest")
+        current=await read()
+        await say("Pause my rest timer")
+        await expect(confirm).to_have_count(1)
+        newer={**current,"restEnd":current["restEnd"]+45000}
+        await page.evaluate("w=>RWDB.put('kv','active',w)",newer)
+        c0,s0=await cancellations(),await starts()
+        await confirm.click()
+        await expect(page.get_by_text(re.compile(r"rest timer changed", re.I)).first).to_be_visible()
+        assert await read()==newer and await cancellations()==c0 and await starts()==s0
+
         # Install a mock phone voice so a fallback cannot go unnoticed.
         # Offline detailed rest text must not leave the device or use the
         # phone voice unless routine readbacks were explicitly enabled.

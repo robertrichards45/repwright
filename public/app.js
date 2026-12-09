@@ -1904,7 +1904,7 @@ function phaseWalkthrough(workout,phase){
   const ownerPath=location.hash, lease={};
   const clearStepTimer=()=>{stepAlarm?.abort();stepAlarm=null;stepTimer=null;noticed=false;};
   const timerTarget=()=>!authored&&location.hash===ownerPath&&dialog.isConnected&&
-    restEnd<=Date.now()&&!workoutPhaseWrite&&!finishingWorkout&&!workout.interval&&!workout.outdoorRun&&
+    restEnd<=Date.now()&&!pausedLiftingRestMs(workout)&&!workoutPhaseWrite&&!finishingWorkout&&!workout.interval&&!workout.outdoorRun&&
     engine.phaseStepTimerTarget(workout,{phase,lease,index:order[cursor],category:phaseCategory(workout),
       limits:trainingProfile().limits,canUseActivity:id=>phaseActivityFits(workout,id)});
   const dialog=sheet(`<h3>${label} steps</h3><p class="small mute">Go at an easy pace. ${initial.routine?"Timed steps have optional countdowns. Start each countdown yourself; nothing is recorded.":"This guide doesn’t start a timer or record activity."}</p><div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">Close guide</button></div>`);
@@ -2131,6 +2131,7 @@ VIEWS.train = () => {
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
   <div id="setFeedbackDraftRegion" ${draftNotice ? "" : "hidden"}>${draftNotice}</div>
   ${guide.controls()}
+  ${guidedExerciseRampCard(A)}
   ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote(),id=>phaseActivityFits(A,id)) : ""}
   <details class="card"><summary>Workout audio</summary><div class="row">
     ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
@@ -2146,7 +2147,7 @@ VIEWS.train = () => {
   <div class="thumbbar" id="thumbbar">
     <div class="row between"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
     <p id="restCompletion" role="status" class="small mute" style="margin:0" ${restCompletionText(A) ? "" : "hidden"}>${esc(restCompletionText(A))}</p>
-    ${A.interval ? intervalHtml(A.interval) : `${restEnd > Date.now() ? timerHtml() : ""}
+    ${A.interval ? intervalHtml(A.interval) : `${restEnd > Date.now() || pausedLiftingRestMs(A) ? timerHtml() : ""}
     <div class="row tb-main">${next ? nextSetBar(next) : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri" data-act="finishW">Finish</button>`}</div>`}
   </div>`;
 };
@@ -2700,6 +2701,7 @@ function trackNativeRun(exercise, set) {
 function trackRun(exercise, foreground = false) {
   const workout = ACTIVE;
   if (workout.interval) return toast("Stop the interval timer before starting GPS tracking.");
+  if(pausedLiftingRestMs(workout))return toast("Resume or skip the paused rest timer before starting GPS tracking.");
   const pending = workout.outdoorRun;
   const set = pending?.exercise === exercise.uid ? exercise.sets.find(z => z.id === pending.set) : exercise.sets.find(z => !z.done);
   if (!set || set.done) return;
@@ -2836,6 +2838,7 @@ function startIntervals(exercise) {
   const workout = ACTIVE;
   if (workout.interval || exercise?.kind !== "cardio" || exercise.skipped) return;
   if (workout.outdoorRun) return toast("Finish or discard your outdoor run first.");
+  if(pausedLiftingRestMs(workout))return toast("Resume or skip the paused rest timer first.");
   const duration = cardioTiming(exercise);
   const sets = exercise.sets.filter(z => !z.done).map(z => z.id);
   if (!duration || !sets.length) return;
@@ -3036,7 +3039,19 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
   if(route()==="train")render();
   return promise;
 }
-function timerHtml() { const left = Math.max(0, Math.ceil((restEnd - Date.now()) / 1000)); return `<div class="timer" id="timer" data-until="${restEnd}" role="timer" aria-live="off"><div class="t-wrap"><span class="small">Rest${restFor ? " · " + esc(restFor) : ""}</span><span class="t" id="tleft">${Math.floor(left / 60)}:${pad(left % 60)}</span></div><button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="skip">Skip</button></div>`; }
+function pausedLiftingRestMs(workout) {
+  const left=workout?.restPausedMs;
+  return workout?.restEnd===0&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
+    Number.isInteger(left)&&left>0&&left<=900000?left:0;
+}
+function timerHtml() {
+  const paused=pausedLiftingRestMs(ACTIVE), left=Math.max(0,Math.ceil((paused||restEnd-Date.now())/1000));
+  return `<div class="timer" id="timer" data-until="${restEnd}" role="timer" aria-live="off">
+    <div class="t-wrap"><span class="small">${paused?"Rest paused":"Rest"}${restFor?" · "+esc(restFor):""}</span><span class="t" id="tleft">${Math.floor(left/60)}:${pad(left%60)}</span></div>
+    ${paused?'<button data-act="rest" data-d="resume" aria-label="Resume rest timer">Resume</button>':
+      '<button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="pause" aria-label="Pause rest timer">Pause</button>'}
+    <button data-act="rest" data-d="skip">Skip</button></div>`;
+}
 function hasExactLiftingRest(workout,deadline) {
   return !!workout&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
     Number.isFinite(deadline)&&deadline>Date.now()&&workout.restEnd===deadline;
@@ -3048,12 +3063,67 @@ async function liftingRestReadback() {
     const saved=await RWDB.get("kv","active");
     if(ACTIVE!==active||saved?.id!==active.id)return "The workout changed. Check the current timer in Train.";
     if(saved.interval||saved.outdoorRun||saved.phaseTimer)return "No lifting rest timer is running.";
+    const paused=pausedLiftingRestMs(saved);
+    if(paused)return `Rest timer paused: ${Math.ceil(paused/1000)} seconds remaining.`;
     if(!hasExactLiftingRest(saved,saved.restEnd))return "No rest timer is running.";
     const seconds=Math.ceil((saved.restEnd-Date.now())/1000);
     return seconds>0?`Rest timer: ${seconds} second${seconds===1?"":"s"} remaining.`:"No rest timer is running.";
   }catch{return "I couldn’t verify the current rest timer. Check Train.";}
 }
+async function transitionPausedLiftingRest(workout,change,target,coach=false) {
+  const fail=(message,reason="changed")=>{
+    if(!coach)toast(message);
+    return {ok:false,reason,message};
+  };
+  const changed="The rest timer changed. Review it in Train.";
+  if(!workout||ACTIVE!==workout||typeof target!=="string")return fail(changed);
+  await waitForLocalActiveWrites();
+  if(ACTIVE!==workout||guidedWorkoutKey(workout)!==target)return fail(changed);
+  if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)
+    return fail("Another workout change is saving. Try again.","busy");
+  const isPause=change==="pause", isResume=change==="resume", deadline=workout.restEnd;
+  if(isPause ? (!hasExactLiftingRest(workout,deadline)||deadline!==restEnd||deadline-Date.now()>900000) :
+    (!(isResume||change==="skip")||restEnd!==0||!pausedLiftingRestMs(workout)))return fail(changed);
+  const draft=JSON.parse(target);
+  draft.restEnd=0;
+  delete draft.restPausedMs;
+  if(change==="skip"){draft.restFor="";delete draft.restSource;}
+  const direction=isPause?{restDeadline:deadline,restTransition:"pause"}:isResume?{restTransition:"resume"}:undefined;
+  let saved=false,verified=false;
+  guidedWrite=restControlWrite=true;
+  try {
+    saved=await RWDB.compareAndPutActive(target,draft,direction);
+    verified=saved&&guidedWorkoutKey(await RWDB.get("kv","active"))===guidedWorkoutKey(draft);
+  }catch{
+    if(saved)queueOtherWindowRefresh();
+    return fail("Couldn’t verify the rest timer change. Check Train.","storage");
+  }finally{guidedWrite=restControlWrite=false;}
+  if(!verified||ACTIVE!==workout||guidedWorkoutKey(workout)!==target){
+    if(ACTIVE===workout)activeSyncBase??=target;
+    queueOtherWindowRefresh();
+    return fail(changed);
+  }
+  invalidateRestCompletion();
+  restEnd=workout.restEnd=draft.restEnd;
+  restFor=workout.restFor=draft.restFor;
+  if(isPause)workout.restPausedMs=draft.restPausedMs;
+  else delete workout.restPausedMs;
+  if(change==="skip")delete workout.restSource;
+  const seconds=Math.ceil((restEnd-Date.now())/1000);
+  if(seconds>0)native({type:"restStart",seconds,title:restFor});
+  else native({type:"restCancel"});
+  const focusInside=!!document.activeElement?.closest("#timer");
+  if(route()==="train"){
+    render();
+    if(focusInside&&!document.hidden)$(`#timer [data-d="${isPause?"resume":"pause"}"]`)?.focus();
+  }
+  if(change==="skip"&&!coach&&guide.enabled())void guide.nextCue();
+  return {ok:true,message:isPause?"Rest timer paused. Your workout log is unchanged.":
+    isResume?"Rest timer resumed. Your workout log is unchanged.":"Rest timer skipped. Your workout log is unchanged."};
+}
 async function changeRestTimer(workout,deadline,change,coachTarget=null) {
+  if(change==="pause"||change==="resume"||change==="skip"&&pausedLiftingRestMs(workout))
+    return transitionPausedLiftingRest(workout,change,coachTarget??guidedWorkoutKey(workout),typeof coachTarget==="string");
   const coach=typeof coachTarget==="string";
   const fail=(message,reason="changed")=>{
     if(!coach&&message)toast(message);
@@ -3352,7 +3422,7 @@ function restoreSavedRestClock(workout,previous=null) {
   // cancels the old alert; boot never has an alarm to carry forward.
   if (workout?.id && workout.id === previous?.id && workout.start === previous.start &&
       !workout.interval && !previous.interval && workout.restEnd === previous.restEnd &&
-      workout.restFor === previous.restFor && sameJson(workout.restSource,previous.restSource) &&
+      workout.restFor === previous.restFor && workout.restPausedMs===previous.restPausedMs&&sameJson(workout.restSource,previous.restSource) &&
       sameJson(workout.exercises,previous.exercises)) {
     const sameReceipt = restCompletion?.workout === previous;
     if (sameReceipt) restCompletion.workout = workout;
@@ -3362,14 +3432,14 @@ function restoreSavedRestClock(workout,previous=null) {
   const deadline=workout?.restEnd;
   const restored=Number.isFinite(deadline)&&deadline>0;
   restEnd=restored&&deadline>Date.now() ? deadline : 0;
-  restFor=restEnd ? workout.restFor || "" : "";
+  restFor=restEnd||pausedLiftingRestMs(workout) ? workout.restFor || "" : "";
   // This is a receipt for a deadline that is already in the past, not a
   // new timer or evidence that an alert sounded. Leave the saved record alone.
   restCompletion=restored&&!restEnd&&!workout.interval ? {workout,outcome:"elapsedSaved"} : null;
 }
 function restCompletionText(workout) {
   const receipt = restCompletion;
-  if (!workout || receipt?.workout !== workout || restEnd || workout.interval) return "";
+  if (!workout || receipt?.workout !== workout || restEnd || workout.interval||pausedLiftingRestMs(workout)) return "";
   const details = {
     disabled:" Timer chimes are off in Settings.",
     hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
@@ -3408,6 +3478,11 @@ function restBelongsToSet(workout,exercise,set) {
   return !!source&&!!set.id&&Number.isFinite(set.at)&&source.exercise===exercise.uid&&source.set===set.id&&source.at===set.at;
 }
 function startRest(e, set, notify = true) {
+  if(pausedLiftingRestMs(ACTIVE)){
+    delete ACTIVE.restPausedMs;
+    restFor=ACTIVE.restFor="";
+    delete ACTIVE.restSource;
+  }
   // In a superset, rest only after the last exercise of the group for that round.
   if (e.group) { const grp = ACTIVE.exercises.filter(x => x.group === e.group && !x.skipped); const last = grp[grp.length - 1]; if (last !== e) return; }
   const sec = e.kind === "cardio" && e.target ? e.target.rest ?? S.settings.restDefault : e.target?.rest || S.settings.restDefault;
@@ -3425,8 +3500,8 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   }
   const e = ACTIVE.exercises[ei], z = e.sets[si]; const before = JSON.stringify(z);
   const previousRest = {restEnd, restFor};
-  const originalRest = {restEnd:workout.restEnd, restFor:workout.restFor, restSource:workout.restSource};
-  const cancelCurrentRest=z.done&&restEnd>Date.now()&&workout.restEnd===restEnd&&restBelongsToSet(workout,e,z);
+  const originalRest = {restEnd:workout.restEnd, restFor:workout.restFor, restSource:workout.restSource,restPausedMs:workout.restPausedMs};
+  const cancelCurrentRest=z.done&&(pausedLiftingRestMs(workout)||restEnd>Date.now()&&workout.restEnd===restEnd)&&restBelongsToSet(workout,e,z);
   const restoreSet = () => {
     const original = JSON.parse(before);
     for (const key of Object.keys(z)) if (!Object.hasOwn(original,key)) delete z[key];
@@ -3452,6 +3527,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     delete z.rir;
     if(cancelCurrentRest){
       restEnd=workout.restEnd=0;restFor=workout.restFor="";
+      delete workout.restPausedMs;
       delete workout.restSource;
     }
     if (e.kind === "cardio") z.excludeFromWorkout = true;
@@ -3499,8 +3575,8 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     const expectedUndo=guidedWorkoutKey(workout),draftUndo=JSON.parse(expectedUndo),previous=JSON.parse(before);
     if(!previous.done && e.kind==="cardio")previous.excludeFromWorkout=true;
     draftUndo.exercises[ei].sets[si]=previous;
-    const cancelRest=z.done&&workout.restEnd===restEnd&&restEnd>Date.now()&&restBelongsToSet(workout,e,z);
-    if(cancelRest){draftUndo.restEnd=0;draftUndo.restFor="";delete draftUndo.restSource;}
+    const cancelRest=z.done&&(pausedLiftingRestMs(workout)||workout.restEnd===restEnd&&restEnd>Date.now())&&restBelongsToSet(workout,e,z);
+    if(cancelRest){draftUndo.restEnd=0;draftUndo.restFor="";delete draftUndo.restSource;delete draftUndo.restPausedMs;}
     guidedWrite=true;
     try {
       if(!await RWDB.compareAndPutActive(expectedUndo,draftUndo)){
@@ -3510,7 +3586,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
       if(ACTIVE===workout && guidedWorkoutKey(workout)===expectedUndo){
         restoreSet();
         if(!z.done && e.kind==="cardio")z.excludeFromWorkout=true;
-        if(cancelRest){workout.restEnd=0;workout.restFor="";delete workout.restSource;restEnd=0;restFor="";native({type:"restCancel"});}
+        if(cancelRest){workout.restEnd=0;workout.restFor="";delete workout.restSource;delete workout.restPausedMs;restEnd=0;restFor="";native({type:"restCancel"});}
         render();
       } else {
         if(ACTIVE===workout)activeSyncBase??=expectedUndo;
@@ -3599,7 +3675,7 @@ function exactRepeatSameLoad(workout,next,command){
   if(command.type==="invalid_repeat_same_load"||!Number.isInteger(command.reps)||command.reps<1||command.reps>100)
     return {ok:false,message:repeatSameLoadHelp};
   if(!workout)return fail("Start a workout in Train before logging a set.");
-  if(workout.interval||workout.outdoorRun||workout.phaseTimer||restEnd>Date.now()||workout.restEnd>Date.now())
+  if(workout.interval||workout.outdoorRun||workout.phaseTimer||pausedLiftingRestMs(workout)||restEnd>Date.now()||workout.restEnd>Date.now())
     return fail("Finish the current timer before logging another set.");
   const e=next?.e, current=e?.sets[next.si], prior=e?.sets[next.si-1];
   if(!e||e.kind!=="strength"||e.assisted||e.timed||e.sides||e.group||current?.t!=="n"||current.side||current.done)
@@ -3773,6 +3849,10 @@ function previewOccupiedNextStation(workout,completedExercise) {
 async function dispatchGuidedAction(action) {
   const workout = ACTIVE, next = nextOpenSet(), set = next?.e.sets[next.si];
   if(action?.type==="get_rest_timer")return {ok:true,message:await liftingRestReadback()};
+  if(action?.type==="pause_rest_timer"||action?.type==="resume_rest_timer"){
+    if(typeof action.target!=="string")return {ok:false,message:"The rest timer changed. Review it in Train."};
+    return transitionPausedLiftingRest(workout,action.type==="pause_rest_timer"?"pause":"resume",action.target,true);
+  }
   if(action?.type==="skip_rest_timer"){
     if(typeof action.target!=="string"||!Number.isFinite(action.deadline))
       return {ok:false,message:"The rest timer changed. Try the current timer instead."};
@@ -3855,7 +3935,7 @@ async function dispatchGuidedAction(action) {
   guidedWrite = true;
   try {
     if (action.type === "log_set") {
-      if (!set || set.done || restEnd > Date.now() || action.target !== guidedSetKey(workout,next) ||
+      if (!set || set.done || restEnd > Date.now() || pausedLiftingRestMs(workout)||action.target !== guidedSetKey(workout,next) ||
           (action.workoutTarget != null && action.workoutTarget !== expected)) return {ok:false, reason:"changed"};
       const values = action.values;
       if(action.repeatSameLoad===true){
@@ -3949,8 +4029,8 @@ async function dispatchGuidedAction(action) {
     }
     const now = Date.now();
     const last = lastGuidedEdits.has(action.type) ? lastLoggedSet(workout) : null;
-    const cancelRest = action.type === "undo_last_set" && last && restEnd > now &&
-      workout.restEnd===restEnd&&restBelongsToSet(workout,last.exercise,last.set);
+    const cancelRest = action.type === "undo_last_set" && last &&
+      (pausedLiftingRestMs(workout)||restEnd>now&&workout.restEnd===restEnd)&&restBelongsToSet(workout,last.exercise,last.set);
     if (lastGuidedEdits.has(action.type)) {
       if (!last || action.exercise !== last.exercise.uid || action.set !== last.set.id) return {ok:false, reason:"changed"};
       const exercise = draft.exercises[last.ei], entry = exercise.sets[last.si];
@@ -3959,7 +4039,7 @@ async function dispatchGuidedAction(action) {
         delete entry.at;
         delete entry.rir;
         if (last.exercise.kind === "cardio") entry.excludeFromWorkout = true;
-        if (cancelRest) { draft.restEnd = 0; draft.restFor = ""; delete draft.restSource; }
+        if (cancelRest) { draft.restEnd = 0; draft.restFor = ""; delete draft.restSource;delete draft.restPausedMs; }
       } else if(action.type==="record_set_rir"){
         const reviewed=reviewedSetRir(workout,action);
         if(!reviewed.ok||reviewed.exerciseId!==last.exercise.uid||reviewed.set!==last.set.id)return {ok:false,reason:"invalid",message:reviewed.message};
@@ -3976,7 +4056,7 @@ async function dispatchGuidedAction(action) {
         Object.assign(entry,reviewed.values);
       } else if (!applyGuidedSetEdit(action,exercise,entry)) return {ok:false, reason:"invalid"};
     } else if (action.type === "extend_rest_timer" || action.type === "start_rest_timer") {
-      if (!Number.isInteger(action.seconds) || action.seconds < 5 || action.seconds > 300 ||
+      if (pausedLiftingRestMs(workout)||!Number.isInteger(action.seconds) || action.seconds < 5 || action.seconds > 300 ||
           (action.type === "extend_rest_timer") !== (restEnd > now)) return {ok:false, reason:"invalid"};
       draft.restEnd = Math.max(now, restEnd) + action.seconds * 1000;
       if (draft.restEnd - now > 900000) return {ok:false, reason:"invalid"};
@@ -4056,6 +4136,7 @@ async function dispatchGuidedAction(action) {
         restEnd = workout.restEnd = 0;
         restFor = workout.restFor = "";
         delete workout.restSource;
+        delete workout.restPausedMs;
         native({type:"restCancel"});
       }
       render();
@@ -4085,6 +4166,101 @@ function warmupSets(work, unit) {
 }
 const smallestStep = unit => { const pl = S.settings.plates.filter(Boolean); const m = pl.length ? Math.min(...pl) * 2 : 5; return unit === "kg" ? rnd(m * KG, .5) || 1 : m; };
 function platesFor(target, bar, avail) { let side = (target - bar) / 2; const out = []; if (side < 0) return {out, left:side}; for (const p of avail.slice().sort((a, b) => b - a)) while (side >= p - 1e-9) { out.push(p); side -= p; } return {out, left:Math.round(side * 100) / 100}; }
+function guidedExerciseRamp(workout){
+  if(!workout||workout!==ACTIVE||route()!=="train"||!guide.canOfferExerciseRamp?.()||
+     workout.interval||workout.outdoorRun||workout.phaseTimer!=null||restEnd>Date.now()||
+     workout.restEnd>Date.now()||pausedLiftingRestMs(workout)>0||workoutPhaseWrite||guidedWrite||
+     equipmentTodayWrite||finishingWorkout)return null;
+  const phases=window.RWWorkoutPhases, next=nextOpenSet(), exercise=next?.e, working=exercise?.sets[next.si];
+  if(!phases||!exercise?.uid||!working?.id||working.t!=="n"||exercise.group||exercise.workoutLoadLimit||
+     exercise.sets.some(z=>z.t==="w"||recordedSet(exercise,z))||
+     phases.authoredWarmup(workout)||workout.warmupNote||workout.exercises.some(exerciseReportedPain))return null;
+  const profile=trainingProfile();
+  const prep=phases.plan("warmup",sessionCategory(workout)||"general",workout,profile.limits);
+  if(prep.warning||prep.restricted||profile.limits?.length)return null;
+  const equipment=exOf(exercise.exId).e;
+  if(workout.equipmentToday?.version===1&&!hasEquip(equipment,confirmedEquipment(workout.equipmentToday.available)))return null;
+  const ramp=phases.barbellRamp(exercise,equipment,S.settings.bar,S.settings.plates);
+  return ramp.sets.length?{exercise,working}:null;
+}
+function guidedExerciseRampCard(workout){
+  const target=guidedExerciseRamp(workout);
+  if(!target)return "";
+  const {exercise,working}=target;
+  return `<section class="card stack" aria-label="Optional lift warm-up">
+    <p class="small mute">Review optional warm-up sets for your next lift. This won’t start a timer or log any sets.</p>
+    <button type="button" class="btn sm" data-act="guidedWarmupRamp" data-exercise="${esc(exercise.uid)}" data-set="${esc(working.id)}">Review warm-up sets for ${esc(exercise.name)}</button>
+  </section>`;
+}
+function warmupRampPlateHint(set){
+  const bar=Number(S.settings.bar), weight=toLb(Number(set.w),set.u);
+  if(!Number.isFinite(weight)||!Number.isFinite(bar))return "";
+  if(Math.abs(weight-bar)<=0.02)return " · empty bar";
+  const sizes=[...new Set(S.settings.plates.map(Number).filter(size=>Number.isFinite(size)&&size>0&&size<=100))];
+  const {out,left}=platesFor(weight+0.01,bar,sizes);
+  return out.length&&Math.abs(left)<=0.01?` · each side: ${out.join(" + ")} lb`:"";
+}
+function reviewExerciseRamp(workout,exercise,guidedWorking=null){
+  const phases=window.RWWorkoutPhases, ei=workout?.exercises.indexOf(exercise);
+  if(!exercise||!phases||!(ei>=0))return;
+  const unsafe=()=>exerciseReportedPain(exercise)||phases.plan("warmup",sessionCategory(workout)||"general",workout).warning;
+  const busy=()=>workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout;
+  const guidanceStillCurrent=()=>{
+    if(!guidedWorking)return true;
+    const current=guidedExerciseRamp(workout);
+    return current?.exercise===exercise&&current.working===guidedWorking;
+  };
+  if(busy())return toast("Finish the current save first.");
+  if(!guidanceStillCurrent())return toast("The workout changed. Review the current lift in Train.");
+  if(unsafe())return toast("Stop and review the reported symptoms before adding warm-up sets.");
+  const working=exercise.sets.find(z=>!z.done&&z.t==="n");
+  if(working&&RWGuided.exceedsEquipmentLoadLimit(exercise,working.w,working.u))
+    return toast("The working weight exceeds the equipment limit. Review it before generating warm-up sets.");
+  const setup=()=>JSON.stringify([S.settings.bar,S.settings.plates,S.settings.units]);
+  const ramp=phases.barbellRamp(exercise,exOf(exercise.exId).e,S.settings.bar,S.settings.plates);
+  if(!ramp.sets.length){
+    const messages={manual:"For this equipment, add a set and mark it W; enter a comfortable light load manually.",started:"Working sets have started. Add any additional preparation manually.",target:"Enter the next working-set weight and unit first.",equipment:"Check your bar and plate settings.",light:"Working load is at or below the bar. Rehearse unloaded if appropriate."};
+    return toast(messages[ramp.reason]||"No suitable automatic warm-up sets.");
+  }
+  const expected=JSON.stringify(workout), expectedSetup=setup();
+  const dialog=sheet(`<h3>Confirm today’s working weight</h3><p>Use <b>${esc(working.w)} ${esc(working.u)}</b> for ${esc(exercise.name)}? This may be a saved weight. Confirm it only if it is your planned load for this workout.</p>
+    <ul>${ramp.sets.map(z=>`<li>${z.w} ${z.u} × ${z.r}${guidedWorking?esc(warmupRampPlateHint(z)):""}</li>`).join("")}</ul><p class="small mute">Optional warm-up sets. Check that you have enough plates, and skip any load that does not feel appropriate.${guidedWorking?" Plate suggestions use your configured sizes, not your available inventory. You can also add a lighter warm-up set manually and mark it W.":""}</p>
+    <div class="row"><button class="btn pri" id="confirmWarmupRamp">Confirm and add warm-up sets</button><button class="btn" data-act="close">Cancel</button></div>`);
+  const stillCurrent=()=>dialog.isConnected&&ACTIVE===workout&&JSON.stringify(workout)===expected&&setup()===expectedSetup&&
+    !unsafe()&&guidanceStillCurrent();
+  dialog.querySelector("#confirmWarmupRamp").onclick=async()=>{
+    if(busy())return toast("Finish the current save first.");
+    const stale=()=>{if(dialog.isConnected)closeSheet();return toast("Workout or equipment changed. Review the working weight and try again.");};
+    if(!stillCurrent())return stale();
+    let expectedWarmupState;
+    if(guidedWorking){
+      let saved;
+      try{saved=await RWDB.get("kv","state");}catch(error){return warnSave(error);}
+      if(!stillCurrent()||saved?.settings&&JSON.stringify([
+        saved.settings.bar??S.settings.bar,saved.settings.plates??S.settings.plates,saved.settings.units??S.settings.units
+      ])!==expectedSetup)return stale();
+      expectedWarmupState=JSON.stringify(saved??null);
+      if(busy())return toast("Finish the current save first.");
+    }
+    const next=JSON.parse(expected), sets=next.exercises[ei].sets;
+    const completed=sets.filter(z=>z.t==="w"&&z.done);
+    const workingSets=sets.filter(z=>z.t!=="w");
+    const newSets=ramp.sets.filter(w=>!completed.some(z=>Number(z.w)===w.w&&z.u===w.u))
+      .map(w=>({id:uid(),t:"w",w:w.w,u:w.u,r:w.r,rpe:"",done:false}));
+    if(!newSets.length){closeSheet();return toast("These warm-up loads are already recorded.");}
+    next.exercises[ei].sets=[...completed,...newSets,...workingSets];
+    workoutPhaseWrite=true;
+    try{
+      if(!await RWDB.compareAndPutActive(expected,next,guidedWorking?{expectedWarmupState}:undefined))
+        return toast(guidedWorking?"Workout or equipment changed. Review the warm-up sets before adding them.":
+          "Workout changed in another tab. Reopen it before adding warm-ups.");
+      if(ACTIVE!==workout||JSON.stringify(workout)!==expected)return toast("Workout changed. Reopen it to review the saved warm-ups.");
+      exercise.sets=next.exercises[ei].sets;
+      if(dialog.isConnected)closeSheet();
+      render();toast(`Added ${newSets.length} optional warm-up sets (not counted in records)`);
+    }catch(error){warnSave(error);}finally{workoutPhaseWrite=false;}
+  };
+}
 function heartRateRequest(message) {
   return new Promise(resolve => {
     const id = uid();
@@ -4969,7 +5145,7 @@ async function finishWorkout(expected) {
   }
   const unloggedExercises = A.exercises.filter(e => !e.skipped && !e.sets.some(z => recordedSet(e,z))).map(e => e.name);
   const sess = {...A, end, exercises:kept, volumeLb:Math.round(vol), setCount:sets, prs, source:"repwright",
-    ...(unloggedExercises.length ? {unloggedExercises} : {})}; delete sess.restEnd; delete sess.restFor; delete sess.phaseTimer;
+    ...(unloggedExercises.length ? {unloggedExercises} : {})}; delete sess.restEnd; delete sess.restFor; delete sess.restPausedMs; delete sess.restSource; delete sess.phaseTimer;
   const reviewProvider = SERVER.provider || S.settings.aiConsentProvider;
   if (automaticWorkoutReviewsEnabled()&&hasAiConsent(reviewProvider)) sess.coachReview = {status:"pending", provider:reviewProvider};
   if (!await RWDB.commitFinishedWorkout(expected,sess)) return false;
@@ -6583,7 +6759,11 @@ async function restoreBackup(d, preferences) {
   SESS.push(...sessions.values());
   SESS.sort((a,b) => b.start - a.start);
   for (const [date,items] of meals) FOOD[date] = items;
-  if (active) { ACTIVE = active; restEnd = 0; restFor = ""; invalidateRestCompletion(); }
+  if(active){
+    ACTIVE=active;
+    if(pausedLiftingRestMs(active))restoreSavedRestClock(active);
+    else {restEnd=0;restFor="";invalidateRestCompletion();}
+  }
   planWeek = null;
   return {...bodyResult,fitnessConflicts:fitnessMerge?.conflicts||0,gymFull:gymMerge?.full||0};
 }
@@ -8054,7 +8234,7 @@ function liveCoachSetDraft(workout,words) {
   if(command.type==="invalid_set_effort")return {text:"Give the exact reps and weight with units and one short rating, or take each step separately. Nothing was logged."};
   if(command.type!=="set")return null;
   if(ACTIVE!==workout||!workout)return {text:"Start or reopen the workout in Train before logging a set."};
-  if(workout.interval||workout.outdoorRun||workout.phaseTimer||restEnd>Date.now())
+  if(workout.interval||workout.outdoorRun||workout.phaseTimer||pausedLiftingRestMs(workout)||restEnd>Date.now())
     return {text:"Finish the current timer before logging another set."};
   const next=nextOpenSet(),e=next?.e,z=e?.sets[next.si];
   if(!z||e.kind!=="strength"||e.assisted||e.timed||e.sides||e.group||z.t!=="n")
@@ -8072,7 +8252,7 @@ function liveCoachSetDraft(workout,words) {
   const target=guidedSetKey(workout,next),workoutTarget=guidedWorkoutKey(workout),expires=Date.now()+45000, units=S.settings.units;
   const busy=command.nextStationBusy===true;
   const canRetry=()=>ACTIVE===workout&&!document.hidden&&Date.now()<expires&&S.settings.units===units&&
-    !workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&!(restEnd>Date.now())&&
+    !workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&!pausedLiftingRestMs(workout)&&!(restEnd>Date.now())&&
     guidedWorkoutKey(workout)===workoutTarget&&guidedSetKey(workout,nextOpenSet())===target;
   return {text:"The set is ready to review. Tap Confirm set in BeyondRep. Nothing was logged yet."+(busy?" The next station is a separate choice; confirming this set won’t change the order.":""),summary,canRetry,commit:async()=>{
     if(!canRetry())return {text:"That set review expired or the workout changed. Nothing was logged."};
@@ -8199,12 +8379,12 @@ function liveCoach(previewOnly = false) {
       if(commandEnabled&&!localIntent.casual&&["confirm","cancel"].includes(restIntent)&&releaseGuidance.privateApproval?.(
         Math.max(recentMovementNoWriteReply(words,localIntent)??0,recentRestNoWriteReply(words,localIntent)??0)))
         return releaseGuidance.command?.(words,signal,options);
-      if(restIntent==="get_rest_timer"||restIntent==="skip_rest_timer"){
+      if(restIntent==="get_rest_timer"||restTimerEditIntent(restIntent)){
         releaseGuidance.revokePrivateReview?.();
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
-      const localReadOnly=RWGuided.nextMovementQuestion?.(words)||RWGuided.machineDistanceQuestion(words);
+      const localReadOnly=RWGuided.nextMovementQuestion?.(words)||RWGuided.machineDistanceQuestion(words)||setRirStatusRequested(words);
       if(localReadOnly)releaseGuidance.revokePrivateReview?.();
       if(localReadOnly||recentMovementNoWriteReply(words)!==null){
         const result=await coachVoiceChange(words);
@@ -8243,7 +8423,10 @@ function liveCoach(previewOnly = false) {
         return {text:"Use the local Coach check-in to review the previous load. Nothing was logged.",saved:false};
       if(RWGuided.machineDistanceQuestion(words))
         return {text:"Use the on-device Coach check-in to read your saved machine distance.",saved:false};
-      if(["skip_rest_timer","get_rest_timer"].includes(RWGuided.parse(words).type)||pendingCoachChange()?.restTimer)
+      if(setRirStatusRequested(words))
+        return {text:"Use the on-device Coach check-in to read your saved reps-in-reserve rating.",saved:false};
+      const timerIntent=RWGuided.parse(words).type;
+      if(timerIntent==="get_rest_timer"||restTimerEditIntent(timerIntent)||pendingCoachChange()?.restTimer)
         return {text:"Use the written rest review in BeyondRep to control the timer. Nothing was changed here.",saved:false};
       if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
         return {text:"Choose the workout scope in BeyondRep. Nothing was changed here.",saved:false};
@@ -8691,6 +8874,7 @@ function reviewCoachRest(command,question) {
   if (workout.interval || workout.outdoorRun || workout.phaseTimer)
     return toast("Finish or review the current timer in Train first.");
   if (command.type === "invalid_rest") return toast("Choose a rest change from 5 seconds to 5 minutes.");
+  if(pausedLiftingRestMs(workout))return toast("Resume or skip the paused rest timer first.");
   const extend = command.type === "extend_rest_timer";
   if (extend !== (restEnd > Date.now()))
     return toast(extend ? "No rest timer is running. Ask to start rest first." : "Rest is already running. Ask to extend it.");
@@ -8731,7 +8915,7 @@ async function reviewCoachSet(question,repeatCommand=null) {
   if (!guidedNumber(reps,1,200) || !guidedNumber(weight,0.01,2000)) return toast("Use 1 to 200 reps and a positive weight up to 2000.");
   if (unit !== S.settings.units) return toast(`This workout uses ${S.settings.units}. Use those units or enter the set in Train.`);
   if (!workout) return toast("Start a workout in Train before logging a set.");
-  if (workout.interval || workout.outdoorRun || workout.phaseTimer || restEnd > Date.now())
+  if (workout.interval || workout.outdoorRun || workout.phaseTimer || pausedLiftingRestMs(workout)||restEnd > Date.now())
     return toast("Finish the current timer before logging another set.");
   if (!exercise || exercise.kind !== "strength" || exercise.timed || exercise.assisted || exercise.sides || exercise.group || z?.t !== "n")
     return toast("Use Train to log this set. Typed logging is for regular strength working sets.");
@@ -8911,17 +9095,25 @@ async function showCoachSavedSetNote(question){
     return write(note?`${label}: “${note.length>400?note.slice(0,400)+"…":note}”`:`There is no written note saved for ${label}.`);
   }catch{return write("I couldn’t check the saved workout. Open Train or History to see the note.");}
 }
-function coachLocalSetFeedbackStatus(question) {
-  if (question.length > 120) return null;
-  const q = question.trim().toLowerCase().replace(/\s+/g," ").replace(/[?!.]$/,"");
+function coachSetStatusRequest(question) {
+  if(typeof question!=="string"||question.length>120||/[\r\n]/.test(question))return null;
+  const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"")
+    .replace(/^(?:(?:hey|ok|okay) )?coach[,.:]? +/,"");
+  const history=/last workout$/.test(q);
+  const rir=/^(?:how many reps in reserve (?:did i (?:log|record|save)|were (?:logged|recorded|saved)) (?:for|on)|what (?:was|is) (?:my |the )?(?:logged |saved )?rir (?:for|on)) (?:my |the )?last (?:logged )?set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
+  if(rir)return {mode:"rir",history};
   const request = /^(?:(?:show|read) (?:me )?|did (?:you|coach) (?:save|log) )?(?:(?:my|the) )?last set feedback(?: (?:in|from) (?:my|the) last workout)?$/.test(q) ||
     /^(?:is|was) (?:my|the) last set feedback (?:saved|logged)(?: (?:in|from) (?:my|the) last workout)?$/.test(q) ||
     /^(?:did (?:you|coach) (?:save|log)|what did i log for) (?:my |the )?feedback (?:on|for) (?:my |the )?last set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
   const record = /^(?:(?:what did i log (?:for|on)|did (?:you|coach) (?:save|log)|show(?: me)?) (?:my |the )?last (?:logged )?set|last logged set)(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
-  if (!request && !record) return null;
-  return readCommittedSetStatus(record,/last workout$/.test(q));
+  return record||request?{mode:record?"record":"feedback",history}:null;
 }
-async function readCommittedSetStatus(record, requestedHistory) {
+const setRirStatusRequested=words=>coachSetStatusRequest(words)?.mode==="rir";
+function coachLocalSetFeedbackStatus(question){
+  const request=coachSetStatusRequest(question);
+  return request?readCommittedSetStatus(request.mode,request.history):null;
+}
+async function readCommittedSetStatus(mode, requestedHistory) {
   let result;
   try { result=await RWDB.readWorkoutForCoach(requestedHistory,Date.now()); }
   catch { return "I couldn’t check saved workout records on this device. Open Train or History to check the set."; }
@@ -8935,16 +9127,18 @@ async function readCommittedSetStatus(record, requestedHistory) {
   const {exercise,set,si} = latest, label = setLabelSeq(exercise)[si];
   const location = `${exercise.name}, set ${label}${previous ? ` (${fmtDate(workout.start)})` : ""}`;
   const feedback = set.feedback;
+  const rir=exercise.kind==="strength"&&validActualRir(set.rir)?set.rir+" reps in reserve":"";
+  if(mode==="rir")return rir?`Logged ${rir} for ${location}.`:`No reps-in-reserve rating is saved for ${location}.`;
   const effort = Object.hasOwn(EFFORTS,feedback?.effort) ? EFFORTS[feedback.effort] : "";
-  const details = [effort, feedback?.stoppedEarly === true ? "stopped early" : "", typeof feedback?.note === "string" && feedback.note.trim() ? "written note saved" : ""].filter(Boolean);
-  if (record) {
+  const details = [effort, feedback?.stoppedEarly === true ? "stopped early" : "", typeof feedback?.note === "string" && feedback.note.trim() ? "written note saved" : "",rir].filter(Boolean);
+  if (mode==="record") {
     const positive = value => ["string","number"].includes(typeof value) && Number.isFinite(Number(value)) && Number(value)>0;
     const metrics = exercise.kind === "cardio"
       ? [positive(set.min) ? `${Number(set.min)} min` : "", positive(set.hr) ? `average heart rate ${Number(set.hr)} BPM` : ""]
       : [exercise.timed ? (positive(set.sec) ? `${Number(set.sec)} sec` : "") : (positive(set.r) ? `${Number(set.r)} reps` : ""),
         positive(set.w) && ["lb","kg"].includes(set.u) ? `${Number(set.w)} ${set.u}${exercise.assisted ? " assistance"
           : exercise.loadBasis === "each" ? " each" : exercise.loadBasis === "total" ? " total" : ""}` : "",
-        positive(set.rpe) ? `RPE ${Number(set.rpe)}` : ""];
+        positive(set.rpe) ? `RPE ${Number(set.rpe)}` : "",rir];
     const saved = metrics.filter(Boolean);
     return `Logged ${location}${saved.length ? ": " + saved.join(", ") : ", with no recorded " + (exercise.kind === "cardio" ? "duration or heart rate" : "reps, time, or load")}. ${details.length ? "Feedback is saved." : "No feedback is saved for this set."}`;
   }
@@ -10046,16 +10240,27 @@ function recentRestNoWriteReply(words,parsed=RWGuided.parse(words)){
   const at=latest?.restNoWriteAt, now=Date.now();
   return latest?.local===true&&Number.isFinite(at)&&now>=at&&now-at<90000?at:null;
 }
-async function coachRestSkip(q) {
-  const active=ACTIVE, deadline=restEnd;
-  if(!hasExactLiftingRest(active,deadline))return coachPost(q,"No lifting rest timer is running.",{restNoWriteAt:Date.now()});
-  const target=guidedWorkoutKey(active);
-  return offerCoachChange(q,{title:"Skip the current rest timer",scopeLabel:"This rest timer only",restTimer:true,
-    rows:[{label:"Lifting rest timer",before:"Counting down",after:"Stop early"}]},async()=>{
-      if(ACTIVE!==active)return {ok:false,stale:true,message:"The rest timer changed. Try the current timer instead."};
-      const result=await dispatchGuidedAction({type:"skip_rest_timer",target,deadline});
+const restTimerEditIntent=type=>["skip_rest_timer","pause_rest_timer","resume_rest_timer"].includes(type);
+function localRestReview(workout,type){
+  const left=pausedLiftingRestMs(workout), deadline=restEnd;
+  const mode=type==="pause_rest_timer"?"pause":type==="resume_rest_timer"?"resume":"skip";
+  const running=hasExactLiftingRest(workout,deadline), valid=mode==="pause"?running:mode==="resume"?left:running||left;
+  if(!valid)return {ok:false,message:mode==="resume"?"No lifting rest timer is paused.":"No lifting rest timer is running."};
+  const target=guidedWorkoutKey(workout);
+  const title=mode==="pause"?"Pause the current rest timer":mode==="resume"?"Resume the paused rest timer":"Skip the current rest timer";
+  return {ok:true,target,deadline,title,mode,before:left?"Paused":"Counting down",
+    after:mode==="pause"?"Pause":mode==="resume"?"Keep counting down":"Stop early"};
+}
+async function coachRestTimer(q,type) {
+  const active=ACTIVE, review=localRestReview(active,type);
+  if(!review.ok)return coachPost(q,review.message,{restNoWriteAt:Date.now()});
+  const expires=Date.now()+90000;
+  return offerCoachChange(q,{title:review.title,scopeLabel:"This rest timer only",restTimer:true,
+    rows:[{label:"Lifting rest timer",before:review.before,after:review.after}]},async()=>{
+      if(ACTIVE!==active||Date.now()>=expires)return {ok:false,stale:true,message:"The rest timer changed or the review expired. Try the current timer instead."};
+      const result=await dispatchGuidedAction({type,target:review.target,deadline:review.deadline});
       return result.ok?result:{...result,stale:result.reason!=="storage"};
-    },"Skip the current rest timer? Your workout log will stay unchanged.");
+    },review.title+"? Your workout log will stay unchanged.");
 }
 async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
@@ -10064,11 +10269,12 @@ async function coachChangeTurn(q, stage = "all") {
   const rir=actualRirIntent(q);
   if(rir){await coachLocalSetRir(q,rir);return true;}
   if(cardioMetricPairIntent(parsed.type)){await coachActiveCardioMetricPair(q,parsed);return true;}
-  if(parsed.type==="skip_rest_timer"){await coachRestSkip(q);return true;}
+  if(restTimerEditIntent(parsed.type)){await coachRestTimer(q,parsed.type);return true;}
   if(parsed.type==="get_rest_timer"){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
-  if(RWGuided.nextMovementQuestion?.(q)||RWGuided.machineDistanceQuestion(q)){
+  const privateRirRead=setRirStatusRequested(q);
+  if(RWGuided.nextMovementQuestion?.(q)||RWGuided.machineDistanceQuestion(q)||privateRirRead){
     movementReadPending++;
-    try{await coachPost(q,await (coachLocalMachineDistance(q)??coachNextMovement(q)),{movementNoWriteAt:Date.now()});}
+    try{await coachPost(q,await (privateRirRead?coachLocalSetFeedbackStatus(q):coachLocalMachineDistance(q)??coachNextMovement(q)),{movementNoWriteAt:Date.now()});}
     finally{movementReadPending--;}
     return true;
   }
@@ -11884,48 +12090,12 @@ document.addEventListener("click", async e => {
     case "addSet": { const e2 = A.exercises[ei], ss = e2.sets; const l = ss[ss.length - 1] || {}; if (e2.sides) { ss.push(blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"L"}), blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"R"})); } else ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
     case "setOptions": { const e2 = A.exercises[ei]; if (e2) setOptionsSheet(e2); break; }
     case "rest": await changeRestTimer(A,Number(b.closest("#timer")?.dataset.until),b.dataset.d); break;
-    case "warmups": {
-      const workout=A, exercise=workout?.exercises[ei], phases=window.RWWorkoutPhases;
-      if(!exercise||!phases)break;
-      const unsafe=()=>exerciseReportedPain(exercise)||phases.plan("warmup",sessionCategory(workout)||"general",workout).warning;
-      const busy=()=>workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout;
-      if(busy()){toast("Finish the current save first.");break;}
-      if(unsafe()){toast("Stop and review the reported symptoms before adding warm-up sets.");break;}
-      const working=exercise.sets.find(z=>!z.done&&z.t==="n");
-      if(working&&RWGuided.exceedsEquipmentLoadLimit(exercise,working.w,working.u)){
-        toast("The working weight exceeds the equipment limit. Review it before generating warm-up sets.");
-        break;
-      }
-      const setup=()=>JSON.stringify([S.settings.bar,S.settings.plates]);
-      const ramp=phases.barbellRamp(exercise,exOf(exercise.exId).e,S.settings.bar,S.settings.plates);
-      if(!ramp.sets.length){
-        const messages={manual:"For this equipment, add a set and mark it W; enter a comfortable light load manually.",started:"Working sets have started. Add any additional preparation manually.",target:"Enter the next working-set weight and unit first.",equipment:"Check your bar and plate settings.",light:"Working load is at or below the bar. Rehearse unloaded if appropriate."};
-        toast(messages[ramp.reason]||"No suitable automatic warm-up sets.");break;
-      }
-      const expected=JSON.stringify(workout), expectedSetup=setup();
-      const dialog=sheet(`<h3>Confirm today’s working weight</h3><p>Use <b>${esc(working.w)} ${esc(working.u)}</b> for ${esc(exercise.name)}? This may be a saved weight. Confirm it only if it is your planned load for this workout.</p>
-        <ul>${ramp.sets.map(z=>`<li>${z.w} ${z.u} × ${z.r}</li>`).join("")}</ul><p class="small mute">Optional warm-up sets. Check that you have enough plates, and skip any load that does not feel appropriate.</p>
-        <div class="row"><button class="btn pri" id="confirmWarmupRamp">Confirm and add warm-up sets</button><button class="btn" data-act="close">Cancel</button></div>`);
-      dialog.querySelector("#confirmWarmupRamp").onclick=async()=>{
-        if(busy())return toast("Finish the current save first.");
-        if(ACTIVE!==workout||JSON.stringify(workout)!==expected||setup()!==expectedSetup||unsafe()){
-          closeSheet();return toast("Workout or equipment changed. Review the working weight and try again.");
-        }
-        const next=JSON.parse(expected), sets=next.exercises[ei].sets;
-        const completed=sets.filter(z=>z.t==="w"&&z.done);
-        const workingSets=sets.filter(z=>z.t!=="w");
-        const newSets=ramp.sets.filter(w=>!completed.some(z=>Number(z.w)===w.w&&z.u===w.u))
-          .map(w=>({id:uid(),t:"w",w:w.w,u:w.u,r:w.r,rpe:"",done:false}));
-        if(!newSets.length){closeSheet();return toast("These warm-up loads are already recorded.");}
-        next.exercises[ei].sets=[...completed,...newSets,...workingSets];
-        workoutPhaseWrite=true;
-        try{
-          if(!await RWDB.compareAndPutActive(expected,next))return toast("Workout changed in another tab. Reopen it before adding warm-ups.");
-          if(ACTIVE!==workout||JSON.stringify(workout)!==expected)return toast("Workout changed. Reopen it to review the saved warm-ups.");
-          exercise.sets=next.exercises[ei].sets;
-          closeSheet();render();toast(`Added ${newSets.length} optional warm-up sets (not counted in records)`);
-        }catch(error){warnSave(error);}finally{workoutPhaseWrite=false;}
-      };
+    case "warmups": reviewExerciseRamp(A,A?.exercises[ei]); break;
+    case "guidedWarmupRamp": {
+      const target=guidedExerciseRamp(A);
+      if(target?.exercise.uid===b.dataset.exercise&&target.working.id===b.dataset.set)
+        reviewExerciseRamp(A,target.exercise,target.working);
+      else toast("The workout changed. Review the current lift in Train.");
       break;
     }
     case "platesFor": { const e2 = A.exercises[ei]; const z = e2.sets.find(s => !s.done && s.w !== "") || e2.sets.find(s => s.w !== ""); const w = z ? toLb(+z.w, z.u) : 0; if (!w) { toast("Enter a weight first"); break; } const {out, left} = platesFor(w, S.settings.bar, S.settings.plates); sheet(`<h3>${esc(e2.name)} · ${rnd(w, .5)} lb</h3><div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side on a ${S.settings.bar} lb bar</span></div>${platesSvg(out)}${left > 0 ? `<p class="small" style="color:var(--warn)">Not exact with your plates — ${left} lb short per side.</p>` : ""}<button class="btn" data-act="close">Close</button>`); break; }
@@ -11982,7 +12152,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "cancelW": if(equipmentTodayWrite){toast("Finish the current save first.");break;} if (A.outdoorRun) { toast("Discard the outdoor run from its tracker first."); break; } sheet(`<h3>Discard this workout?</h3><p class="mute">Nothing from it will be saved.</p><div class="row"><button class="btn pri" data-act="discardActive">Discard</button><button class="btn" data-act="close">Keep going</button></div>`); break;
-    case "discardActive": if(equipmentTodayWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
+    case "discardActive": if(equipmentTodayWrite||restControlWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex,activeWrittenGuideContext(b)); break;
     case "returnWrittenGuide": returnFromWrittenGuide(b); break;
     case "fav": { const id=b.dataset.ex, original=b.closest("#sheet"), returnContext=activeWrittenGuideContext(b); S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id]; await saveState(); if(original?.isConnected)exDetail(id,returnContext); break; }
@@ -12398,7 +12568,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
