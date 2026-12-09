@@ -164,6 +164,17 @@
         ? {type:"workout_load_limit",weight:amount,unit:/^k/.test(reading[2])?"kg":"lb"}
         : {type:"invalid_workout_load_limit"};
     }
+    // A between-set rest command must name rest; "the rest" alone can
+    // mean the remainder of the workout, so only accept it with "timer".
+    const restWords=text.replace(/^coach[:,]?\s+/,"");
+    if(/^(?:(?:can|could|would) you )?(?:please )?(?:skip|end|cancel|stop) (?:(?:(?:the|this|my|current) )?(?:current )?rest timer|(?:(?:this|my|current) )?rest|(?:the |this |my )?(?:current )?rest period)(?: now| please)?$/.test(restWords))
+      return {type:"skip_rest_timer"};
+    const restQuestion=restWords.replace(/ please$/,"");
+    if(/^(?:please )?(?:check|show) (?:(?:the|my|this) )?(?:current )?rest timer$/.test(restQuestion)
+      || /^how much (?:rest|rest time) (?:is |do i have )?(?:still )?(?:left|remaining)$/.test(restQuestion)
+      || /^how long (?:is )?(?:(?:my|this|the) )?rest (?:left|remaining)$/.test(restQuestion)
+      || /^(?:how (?:much (?:time )?|long )(?:is |do i have )?(?:still )?|what(?:'s| is) )(?:left|remaining) (?:on|in) (?:(?:the|my|this) )?rest timer$/.test(restQuestion))
+      return {type:"get_rest_timer"};
     const more = /^(?:give me )?(\d+|[a-z]+) more (seconds?|minutes?)(?: (?:of )?rest)?$/.exec(text);
     if (more && readNumber(more[1]) > 0) {
       const seconds = readNumber(more[1]) * (more[2].startsWith("minute") ? 60 : 1);

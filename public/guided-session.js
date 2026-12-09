@@ -960,6 +960,9 @@ window.RWGuidedSession = (() => {
         if(occupied&&scope.stationChoice&&ownsView()){
           closeSheet();await stationDecision(occupied==="move");return;
         }
+        if(["get_rest_timer","skip_rest_timer"].includes(RWGuided.parse(text).type)){
+          closeSheet();void submit(text);return;
+        }
         if(target){closeSheet();void answerPrompt(text,target,true);return;}
         const actions=window.RWCoachActions;
         const words=typeof savedPortionTurn==="function"?actions?.normalize?.(text):null;
@@ -1172,7 +1175,7 @@ window.RWGuidedSession = (() => {
         }
       }
       if (prompt && text) {
-        if (prompt.type === "effort" || ["pause_coach","resume_coach","mute_coach_mic"].includes(RWGuided.parse(text).type)) void submit(text, prompt, explicitFeedback);
+        if (prompt.type === "effort" || ["pause_coach","resume_coach","mute_coach_mic","get_rest_timer","skip_rest_timer"].includes(RWGuided.parse(text).type)) void submit(text, prompt, explicitFeedback);
         else void answerPrompt(text, prompt);
       }
       else if (!prompt && text && target === targetKey(currentSet())) void submit(text);
@@ -1234,6 +1237,7 @@ window.RWGuidedSession = (() => {
           const advanced = old.command.phase === "warmup" && ["performed","skipped"].includes(old.command.mode) && !session.quiet;
           return say(advanced ? result.message + " " + describeStep(currentSet()) : result.message,true);
         }
+        if (old.command.type === "skip_rest_timer") return say(result.message,true,false,true);
         if (old.command.type === "workout_equipment") return say(result.message,true);
         if (["workout_load_limit","under_limit_targets"].includes(old.command.type)) return say(result.message,true,false,true);
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
@@ -1331,6 +1335,27 @@ window.RWGuidedSession = (() => {
       }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      const timerRefused=session.restSkipRefusedAt;
+      if(!session.pending&&Number.isFinite(timerRefused)&&Date.now()>=timerRefused&&Date.now()-timerRefused<30000&&
+        (["confirm","cancel"].includes(command.type)||/^(?:ok|okay|apply it|sounds good)$/i.test(text.trim())))
+        return status("No rest timer change is waiting for confirmation. Use the button on the other review to apply it.");
+      delete session.restSkipRefusedAt;
+      if(["get_rest_timer","skip_rest_timer"].includes(command.type)&&expectedPrompt&&!currentPrompt(expectedPrompt))
+        return status("That check-in expired. Your answer wasn’t saved.");
+      if(command.type==="get_rest_timer"){
+        const scope=session,result=await dispatchAction(command);
+        if(session===scope&&available()&&!document.hidden)return say(result.message,true,false,true);
+        return;
+      }
+      if(command.type==="skip_rest_timer"){
+        const deadline=state().restEnd,target=workoutTarget?.(ACTIVE);
+        if(!target||!Number.isFinite(deadline)||deadline<=Date.now()||ACTIVE?.interval||ACTIVE?.outdoorRun||ACTIVE?.phaseTimer||ACTIVE?.restEnd!==deadline){
+          session.restSkipRefusedAt=Date.now();
+          return status("No lifting rest timer is running.");
+        }
+        return propose({kind:"action",privateRead:true,command:{...command,target,deadline}},
+          "Skip the current rest timer? Confirm or cancel. Your workout log will stay unchanged.");
+      }
       const walkthrough=phaseGuideTurn?.(text);
       if(walkthrough)return S.settings.deviceRoutineReadback===true?say(walkthrough,true,false,true):status(walkthrough);
       const brief=briefTurn?.(text);
