@@ -9078,6 +9078,11 @@ function liveCoach(previewOnly = false) {
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
     commandTurn:!previewOnly ? async (words,signal,options) => {
       if(signal.aborted)return null;
+      if(RWGuided.isUnscopedPresentPain?.(words)){
+        releaseGuidance.revokeForUnscopedPain?.();
+        const result=await coachVoiceChange(words);
+        return signal.aborted?null:{text:result?.text||presentPainReadOnly,quiet:true};
+      }
       const resume=coachResumeActiveWorkout(words,()=>!signal.aborted);
       if(resume){const result=await resume;return signal.aborted?null:{text:result.text,quiet:true};}
       const start=coachStartTodayWorkout(words,()=>!signal.aborted);
@@ -9136,6 +9141,7 @@ function liveCoach(previewOnly = false) {
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
       // A generative provider cannot stage or confirm a correction of actual
       // workout data. Typed/on-device controls go through commandTurn instead.
+      if(RWGuided.isUnscopedPresentPain?.(words))return {text:presentPainReadOnly,saved:false};
       if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
       if(RWCoachActions.parseEquipmentCap(words)?.capScope||pendingCoachChange()?.equipmentCapScope)
         return {text:"Use the on-device equipment review to choose today’s workout or one saved gym. Nothing was changed here.",saved:false};
@@ -11253,6 +11259,7 @@ function coachWorkingSetSkip(q,request){
       finally{equipmentTodayWrite=false;}
     },`Skip only set ${number} of ${exercise.name} in this workout? Open its review and choose Make this change. Nothing has been skipped yet.`);
 }
+const presentPainReadOnly="Stop the movement if it hurts. Open Train to review the current exercise. Nothing was logged or changed by this report.";
 const movementUnrelatedReply="That was just a readback. To make a workout change, use the button on its review.";
 let movementReadPending=0;
 function recentMovementNoWriteReply(words,parsed=RWGuided.parse(words)){
@@ -11315,6 +11322,10 @@ async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
+  if(RWGuided.isUnscopedPresentPain?.(q)){
+    await coachPost(q,presentPainReadOnly,{movementNoWriteAt:Date.now()});
+    return true;
+  }
   const namedCorrection=coachNamedSetCorrectionRequest(q);
   if(namedCorrection){await coachNamedSetCorrection(q,namedCorrection);return true;}
   const skipRequest=coachWorkingSetSkipRequest(q);
@@ -12169,6 +12180,7 @@ async function coachFromFeedback(q, want) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
+    if(RWGuided.isUnscopedPresentPain?.(q)){await coachPost(q,presentPainReadOnly,{movementNoWriteAt:Date.now()});return;}
     const resume=coachResumeActiveWorkout(q,()=>route()==="coach");
     if(resume){
       const result=await resume;
@@ -13891,7 +13903,7 @@ const guide = RWGuidedSession.install({
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
   dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, previewOccupiedNextStation, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
-  savePromptAnswer:saveGuidedPromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits,
+  savePromptAnswer:saveGuidedPromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits,presentPainReadOnly,
 });
 
 const premiumBridge=RWPremium.install({

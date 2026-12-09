@@ -1549,3 +1549,18 @@ test("timed hold cues describe only exact prescribed durations in seconds",()=>{
     {seconds:3.5},{seconds:"40.0"},{seconds:true},{seconds:Infinity},undefined,null,
   ])assert.equal(fmt(target),"This is a timed hold. Log the actual seconds you held.",JSON.stringify(target));
 });
+
+test("only a standalone present body symptom is unscoped pain",()=>{
+  for(const words of ["My knee hurts", "My left shoulder hurts right now.", "my wrist is hurting",
+    "Hey Coach, my back hurts!", "OK Coach: my lower back is aching now", "Coach, my right elbow is in pain."])
+    assert.equal(RWGuided.isUnscopedPresentPain(words),true,words);
+  for(const words of [
+    "This set felt painful", "The last set hurt", "That hurt", "My knee hurt during the set",
+    "My knee hurts on set 2", "First set done: 8 reps at 135 pounds, and my knee hurts",
+    "Does my knee hurt?", "My knee hurts?", "If my knee hurts", "When my knee hurts, what should I do?",
+    "My workout hurts", "My bank account hurts", "My back hurts and stop the timer", "My knee hurts. Log it.",
+    "My knee hurts\n", "I feel pain in my knee", "My left shoulder wasn’t hurting", "My wrists hurt",null
+  ])assert.equal(RWGuided.isUnscopedPresentPain(words),false,String(words));
+  assert.deepEqual(RWGuided.parse("My knee hurts"),{type:"record_effort",value:"pain"},
+    "existing deliberate scoped feedback still uses the existing parser behavior");
+});
