@@ -571,8 +571,21 @@
     const parts=amount.split(/[ -]/), n=parts.length===2 ? (cardioTens[parts[0]]??NaN)+num(parts[1]) : cardioTens[amount]??num(amount);
     return n*(unit.startsWith("min")?60:1);
   }
+  function foldCardioCompound(text) {
+    // The "and" in a single steady duration is not a divider between
+    // exercises or between work and recovery intervals.
+    const pair=new RegExp(String.raw`\b`+cardioDuration+String.raw`\s+(?:and\s+)?`+cardioDuration+
+      String.raw`(?!\s+(?:hard|work|fast|on|easy|rest|recovery|off)\b)`,"gi");
+    return text.replace(pair,(phrase,first,firstUnit,second,secondUnit)=>{
+      if(!/^min/i.test(firstUnit)||!/^sec/i.test(secondUnit))return phrase;
+      const minutes=cardioSecondsFrom(first.toLowerCase(),"min")/60;
+      const seconds=cardioSecondsFrom(second.toLowerCase(),"sec");
+      return Number.isInteger(minutes)&&Number.isInteger(seconds)&&seconds>=0&&seconds<60
+        ? `${minutes*60+seconds} seconds` : phrase;
+    });
+  }
   function cardioSectionTiming(text) {
-    const t=normalize(text);
+    const t=foldCardioCompound(normalize(text));
     if(/\b\d+(?:\.\d+)?\s*(?:-|–|to)\s*\d+(?:\.\d+)?\s*(?:min|sec)|\b\d+(?:\.\d+)?\s*(?:mi|miles?|km|kilomet(?:er|re)s?|watts?|rpm|rounds?)\b|\b(?:hundred|thousand|longer by|shorter by)\b/.test(t))return null;
     const values=[...t.matchAll(new RegExp(String.raw`\b`+cardioDuration,"g"))].map(m=>cardioSecondsFrom(m[1],m[2]));
     if(values.length===2){
@@ -624,7 +637,7 @@
     const details=m[2].trim().replace(/[?!]+$/,"")
       .replace(/^(?:(?:a few |some )?different exercises|a mix of)\s*(?:(?:like|such as)\s+)?/i,"")
       .replace(/\s+(?:(?:just |for )?today(?: only)?|tomorrow(?: only)?|for (?:this workout only|future workouts)|this workout only|going forward|moving forward|from now on|permanently)$/i,"");
-    const pieces=details.split(/\s*[,;]+\s*(?:and\s+)?|\s+(?:and|plus|then)\s+/i).map(x=>x.trim()).filter(Boolean);
+    const pieces=foldCardioCompound(details).split(/\s*[,;]+\s*(?:and\s+)?|\s+(?:and|plus|then)\s+/i).map(x=>x.trim()).filter(Boolean);
     if(!split&&pieces.length<2)return null; // The existing single-movement swap still handles this.
     const machineList=(name)=>{
       const words=name.split(/\s+/);
@@ -646,7 +659,7 @@
       const timing=cardioSectionTiming(clean);
       const hasTiming=new RegExp(cardioDuration,"i").test(clean);
       if(hasTiming&&(!timing||timing.invalid||timing.rest))return null;
-      const name=clean.replace(new RegExp(cardioDuration,"gi")," ").replace(/\bfor\b/g," ").trim().replace(/\s+/g," ");
+      const name=clean.replace(new RegExp(cardioDuration,"gi")," ").replace(/\b(?:for|of)\b/g," ").trim().replace(/\s+/g," ");
       const exId=CARDIO_SPLIT_NAMES.find(([re])=>re.test(name))?.[1];
       return exId?{exId,seconds:timing?.work??null}:!hasTiming?machineList(name):null;
     });

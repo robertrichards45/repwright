@@ -370,14 +370,14 @@ async def main():
               "one-workout split leaves other exercises, completed logs and saved plan unchanged")
         await tap("coachChangeUndo")
         check(await db("return await RWDB.get('kv','active')")==original,"undo restores the original block exactly")
-        r=await say("Split the elliptical into 5 minutes elliptical, 10 minutes bike and 5 minutes rowing")
+        r=await say("Split the elliptical into 5 minutes and 30 seconds of elliptical, 10 minutes bike and four minutes thirty seconds rowing")
         await page.get_by_role("button",name="Future workouts",exact=True).click()
         await page.get_by_text("Replace only Elliptical",exact=False).first.wait_for()
         check(await prog()==plan_original,"future split is also previewed before confirmation")
         reply=await tap("coachChangeConfirm")
         edited=await prog()
         future=[bl for bl in edited["blocks"] if len(bl["days"][0]["items"])==5]
-        check(future and all([x["reps"] for x in bl["days"][0]["items"][1:4]]==["5 min","10 min","5 min"] for bl in future),
+        check(future and all([x["reps"] for x in bl["days"][0]["items"][1:4]]==["5:30","10 min","4:30"] for bl in future),
               f"future plan saves only the exact split and respects explicit minutes ({reply})")
         check(all(bl["days"][0]["items"][0]==plan_original["blocks"][0]["days"][0]["items"][0] and
               bl["days"][0]["items"][-1]==plan_original["blocks"][0]["days"][0]["items"][-1] for bl in future) and

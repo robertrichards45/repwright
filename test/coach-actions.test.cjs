@@ -224,6 +224,11 @@ test("recognizes one cardio block without turning the request into a whole-worko
   assert.deepEqual(C.parseCardioSection("I only have 20 minutes for the elliptical").timing,{work:1200,rest:0});
   assert.deepEqual(C.cardioSectionTiming("twenty five minutes"),{work:1500,rest:0});
   assert.equal(C.cardioSectionTiming("one hundred and five minutes"),null);
+  assert.deepEqual(C.parseCardioSection("Change the treadmill to 5 minutes and 30 seconds today").timing,{work:330,rest:0});
+  assert.deepEqual(C.cardioSectionTiming("five minutes thirty seconds"),{work:330,rest:0});
+  assert.equal(C.cardioSectionTiming("five minutes and 75 seconds"),null);
+  assert.equal(C.cardioSectionTiming("5 minutes and 30 seconds easy"),null);
+  assert.equal(C.cardioSectionTiming("5 minutes and 30 seconds to 6 minutes"),null);
   assert.equal(C.parseCardioSection("Make my whole workout cardio"),null);
   assert.equal(C.parseCardioSection("Should I change my cardio to 20 minutes?"),null);
   assert.equal(C.parseCardioSection("Change the treadmill workout I logged yesterday to 20 minutes"),null);
@@ -239,6 +244,11 @@ test("splits one cardio block without dropping movements or guessing partial dur
   const timed=C.parseCardioSplit("Split my elliptical into 5-minute elliptical, 10-minute bike and 5-minute rowing just today");
   assert.equal(timed.splitScope,"once");
   assert.deepEqual(timed.split.segments.map(x=>x.seconds),[300,600,300]);
+  const spoken=C.parseCardioSplit("Split my elliptical into 5 minutes and 30 seconds of elliptical, bike for ten minutes, and rowing for four minutes thirty seconds today only");
+  assert.equal(spoken.split.error,"");
+  assert.equal(spoken.splitScope,"once");
+  assert.deepEqual(spoken.split.segments.map(x=>x.seconds),[330,600,270]);
+  assert.match(C.parseCardioSplit("Split my elliptical into 5 minutes and 95 seconds of elliptical and bike for ten minutes").split.error,/supported/);
   assert.equal(C.parseCardioSplit("Split my elliptical into elliptical, bike and rowing moving forward").splitScope,"future");
   assert.deepEqual(C.parseCardioSplit("Break my elliptical up into different exercises like elliptical bike and row machine").split.segments,parsed.split.segments);
   assert.deepEqual(C.parseCardioSplit("Replace elliptical with elliptical, bike and rowing").split.segments,parsed.split.segments);
