@@ -776,3 +776,24 @@ test('scope clarification never strips date, recurrent, conditional or negated c
    "Set the warm-up sequence to 5 minutes bike and elliptical",
  ]) assert.equal(C.parseUnscopedPhaseRoutineBundle(phrase),null,phrase);
 });
+
+test("exact early-stop duration is reserved for automatic cardio exercise feedback",()=>{
+ for(const words of ["I stopped four minutes early.","I stopped 4 minutes early","I stopped one minute early!",
+    "I stopped forty-two minutes early","I stopped sixty minutes early"]){
+   assert.equal(C.automaticCardioEarlyReply(words),true,words);
+   assert.equal(C.automaticEffortReply(words,"cardio-exercise"),true,words);
+   for(const scope of [undefined,"set","exercise"])assert.equal(C.automaticEffortReply(words,scope),false,words);
+ }
+ for(const words of ["I stopped after six minutes","I stopped four minutes early because I got a call",
+    "I stopped four minutes early, and log a set","I stopped four minutes early but my knee hurts",
+    "I stopped four minutes early?","Did I stop four minutes early?","I stopped, four minutes early",
+    "I stopped 2.5 minutes early","I stopped zero minutes early","I stopped sixty-one minutes early",
+    "I stopped twenty twelve minutes early","I stopped\nfour minutes early","She stopped four minutes early"]){
+   assert.equal(C.automaticCardioEarlyReply(words),false,words);
+   assert.equal(C.automaticEffortReply(words,"cardio-exercise"),false,words);
+ }
+ assert.equal(C.automaticEffortReply("This exercise felt good","cardio-exercise"),true);
+ assert.equal(C.automaticEffortReply("This set felt good","cardio-exercise"),false);
+ assert.equal(C.automaticEffortReply("I stopped because my grip slipped","cardio-exercise"),true);
+ assert.equal(C.automaticCardioEarlyReply("I stopped because my grip slipped"),false);
+});

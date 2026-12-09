@@ -3994,15 +3994,15 @@ function overallExerciseFeedback(feedback) {
   const summary=exerciseFeedbackText(feedback);
   return summary ? `<p class="small mute" data-exercise-feedback><b>Overall exercise feedback:</b> ${esc(summary)}</p>` : "";
 }
-function applyExerciseFeedback(exercise, set, input, {effort, stoppedEarly, actualMinutes, enjoyment, at} = {}) {
+function applyExerciseFeedback(exercise, set, input, {effort, stoppedEarly, actualMinutes, enjoyment, at, cardioEarlyNote} = {}) {
   const parsed = RWGuided.parseFeedback(input);
   const feedback = {effort:parsed.effort === "pain" ? "pain" : effort || parsed.effort, note:parsed.note, stoppedEarly:stoppedEarly ?? ((set || exercise).feedback?.stoppedEarly || parsed.stoppedEarly) };
-  feedback.stoppedEarly ||= parsed.stoppedEarly;
+  feedback.stoppedEarly ||= cardioEarlyNote === true || parsed.stoppedEarly;
   const target = set || exercise;
   if (!set && Object.hasOwn(ENJOYMENT,enjoyment ?? target.feedback?.enjoyment)) feedback.enjoyment = enjoyment ?? target.feedback.enjoyment;
   if (!feedback.effort && !feedback.note && !feedback.stoppedEarly && !feedback.enjoyment && !(actualMinutes > 0)) return false;
   target.feedback = feedback;
-  if (!set && exercise.kind === "cardio" && exercise.sets.length === 1 && !cardioInterval(exercise.target)) {
+  if (cardioEarlyNote !== true && !set && exercise.kind === "cardio" && exercise.sets.length === 1 && !cardioInterval(exercise.target)) {
     const planned = cardioSeconds(exercise.target?.reps) / 60;
     const actual = Number(actualMinutes) || (parsed.earlyMinutes && planned > parsed.earlyMinutes ? planned - parsed.earlyMinutes : parsed.actualMinutes);
     if (actual > 0 && actual <= 300) {
@@ -4026,6 +4026,12 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   }
   const expected = guidedWorkoutKey(workout), draft = JSON.parse(expected);
   const updated = draft.exercises[index], updatedSet = updated.sets[setIndex];
+  // A conversational early-stop report is a note, not authority to
+  // replace measured minutes or complete a previously unlogged round.
+  if (options.cardioEarlyNote === true && (type !== "effort" || set || updated.kind !== "cardio" ||
+      !updated.sets.some(row=>row.done===true) || window.RWCoachActions?.automaticCardioEarlyReply?.(value) !== true)) {
+    return {ok:false,reason:"invalid"};
+  }
   if (type === "heartRate") {
     if (!updatedSet || updatedSet.hr || !/^\d{1,3}$/.test(value) || Number(value) < 1 || Number(value) > 300) {
       return {ok:false,reason:"changed"};

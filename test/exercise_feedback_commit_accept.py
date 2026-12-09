@@ -46,6 +46,10 @@ async def anchored_automatic_effort(browser):
         ("exercise","This set felt good",False),
         ("set","This set felt good",True),
         ("exercise","This exercise felt good",True),
+        ("exercise","I stopped four minutes early",False),
+        ("cardio-hr","I stopped four minutes early",False),
+        ("cardio","I stopped four minutes early to get home",False),
+        ("cardio","I stopped four minutes early",True),
     ]:
         await page.evaluate("""async mode=>{
           const state=(await RWDB.get('kv','state'))??window.__rw.state.S;
@@ -55,39 +59,62 @@ async def anchored_automatic_effort(browser):
           const row=(id)=>({id,t:'n',w:'125',r:'8',u:'lb'});
           const lift=(uid,exId,name,sets)=>({uid,exId,name,kind:'strength',
             target:{sets:sets.length,reps:8,rest:120},sets});
-          await RWDB.put('kv','active',{id:'anchored-'+mode,name:'Exact effort scope',start:Date.now(),swaps:[],
+          const now=Date.now(), workout={id:'anchored-'+mode,name:'Exact effort scope',start:now-181000,swaps:[],
             exercises:[lift('bench','barbell-bench-press','Barbell bench press',[row('recorded'),...(mode==='set'?[row('next')]:[])]),
-              lift('curl','dumbbell-curl','Dumbbell curl',[row('other')])]});
+              lift('curl','dumbbell-curl','Dumbbell curl',[row('other')])]};
+          if(mode.startsWith('cardio')){
+            workout.exercises[0]={uid:'bike',exId:'spin-bike-steady',name:'Spin bike',kind:'cardio',
+              target:{sets:1,reps:'10 min',rest:0},sets:[{id:'recorded',t:'n',dist:'0.70 mi'}]};
+            // Resume a real ten-minute timer already three minutes in. Finish
+            // via Train and compare the resulting measured time, not 10-4=6.
+            workout.interval={steady:true,work:600,recovery:0,exercise:'bike',exId:'spin-bike-steady',
+              sets:['recorded'],index:0,phase:'work',end:now+420000};
+          }
+          await RWDB.put('kv','active',workout);
         }""",mode)
         await page.goto(BASE+"/#train")
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideSpoken").check()
+        if mode=="cardio-hr":
+            await page.locator("#guideHeartRate").check()
         await page.locator("#guideStart").click()
         # A transcript without a matching opened microphone has no authority.
         no_prompt=await read()
         anchor="This set felt good" if mode=="set" else "This exercise felt good"
         await page.evaluate("text=>effortReply('not-an-active-listen',text)",anchor)
         assert await read()==no_prompt
-        await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
-        await expect(status).to_contain_text("Listening for your feedback")
+        if mode.startswith("cardio"):
+            await page.get_by_role("button",name="Finish cardio",exact=True).click()
+        else:
+            await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+        await expect(status).to_contain_text("Listening for your BPM" if mode=="cardio-hr" else "Listening for your feedback")
         before=await read()
         target=before["exercises"][0]
-        assert target["sets"][0]["done"] and not target["sets"][0].get("feedback") and not target.get("feedback")
+        measured=target["sets"][0]
+        assert measured["done"] and not measured.get("feedback")
+        if mode.startswith("cardio"):
+            assert not before.get("interval") and 3 <= float(measured["min"]) < 3.5
+            assert measured["dist"]=="0.70 mi" and measured["at"]>before["start"]
+            assert target["feedback"]=={"stoppedEarly":True}
+        else:
+            assert not target.get("feedback")
         token=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen')?.id")
         assert token
         await page.evaluate("([id,text])=>effortReply(id,text)",[token,phrase])
         if not should_save:
-            await expect(status).to_contain_text("Nothing was saved")
+            await expect(status).to_contain_text("Say your heart rate as a number" if mode=="cardio-hr" else "Nothing was saved")
             # Even exact valid effort cannot reuse a consumed automatic window.
             await page.evaluate("([id,text])=>effortReply(id,text)",[token,anchor])
             assert await read()==before
             continue
         receipt="Saved feedback for Barbell bench press, set 1." if mode=="set" else "I saved how that felt for Barbell bench press."
+        if mode=="cardio":
+            receipt="Saved your early-stop note for Spin bike. Logged time stayed the same."
         await expect(status).to_contain_text(receipt)
         after=await read()
-        expected={"note":phrase,"effort":"right","stoppedEarly":False}
+        expected={"note":phrase,"effort":"" if mode=="cardio" else "right","stoppedEarly":mode=="cardio"}
         if mode=="set":
             target["sets"][0]["feedback"]=expected
         else:
