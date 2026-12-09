@@ -1,6 +1,7 @@
-"""Exercise-level feedback is acknowledged only after a committed write."""
+"""Exercise-level and private workout feedback require a committed write."""
 import asyncio
 import os
+import re
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
@@ -19,6 +20,7 @@ async def main():
             await r.continue_()
         await ctx.route("**/*",route)
         page = await ctx.new_page()
+        page.set_default_timeout(8000)
         errors = []
         page.on("pageerror",lambda e:errors.append(str(e)))
         await page.goto(BASE+"/#today")
@@ -141,8 +143,147 @@ async def main():
         assert await page.evaluate("""async()=>{
           const e=(await RWDB.get('kv','active')).exercises[0];return e.sets[0].done&&e.feedback.note==='It felt about right after the correction.';
         }""")
+        async def completed_active(workout_id, name):
+            await page.evaluate("""async([id,name])=>{
+              const start=Date.now()-120000,state=window.__rw.state.S;
+              Object.assign(state.settings,{guideAutoStart:false,guideQuiet:false,automaticWorkoutReviews:false,aiConsent:false});
+              await RWDB.put('kv','state',state);
+              await RWDB.put('kv','active',{id,name,start,swaps:[],exercises:[
+                {uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                  target:{sets:1,reps:8,rest:0},sets:[{id:'recorded',t:'n',w:'125',u:'lb',r:'8',done:true,at:start+60000}]}
+              ]});
+            }""", [workout_id, name])
+            await page.goto(BASE+"/#train")
+            await page.reload()
+
+        manual_id, guided_id = "manual-overall-fixture", "guided-overall-fixture"
+        private_note = "Private recap marker: a separate personal reflection"
+        newer_note = "Newer workout notes from another window"
+        section = page.get_by_role("region",name="Private workout feedback",exact=True)
+        rating = section.locator('select[name="effort"]')
+        note = section.locator('textarea[name="note"]')
+        save_overall = section.get_by_role("button",name="Save workout feedback",exact=True)
+        await completed_active(manual_id,"Manually completed feedback fixture")
+        await page.locator('[data-act="finishW"]').first.click()
+        await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
+        await expect(section).to_be_visible()
+        await rating.select_option("7")
+        await note.fill(private_note)
+        await page.evaluate("""(id)=>{
+          const commit=RWDB.compareAndPutCardioSession;
+          window.__feedbackFailures=0;
+          RWDB.compareAndPutCardioSession=(key,...args)=>{
+            if(key!==id)return commit(key,...args);
+            RWDB.compareAndPutCardioSession=commit;
+            window.__feedbackFailures++;
+            return Promise.reject(Error('injected first whole-session write failure'));
+          };
+        }""",manual_id)
+        await save_overall.click()
+        await expect(section.get_by_role("status")).to_contain_text(re.compile("couldn.t save|try again|could not save",re.I))
+        await expect(rating).to_have_value("7")
+        await expect(note).to_have_value(private_note)
+        assert await page.evaluate("()=>window.__feedbackFailures") == 1
+        assert await page.evaluate("async id=>!(await RWDB.get('sessions',id)).overallFeedback",manual_id)
+
+        # Pretend another tab edited independent fields after this form opened.
+        await page.evaluate("""async([id,note])=>{
+          const latest=await RWDB.get('sessions',id);
+          latest.workoutNote=note;
+          latest.exercises[0].feedback={note:'Independent exercise edit',effort:'right',stoppedEarly:false};
+          await RWDB.put('sessions',id,latest);
+        }""",[manual_id,newer_note])
+        await save_overall.click()
+        await expect(section.get_by_role("status")).to_contain_text(re.compile(r"^(?:Private )?Workout feedback saved\b|^Saved\b",re.I))
+        manual = await page.evaluate("id=>RWDB.get('sessions',id)",manual_id)
+        assert manual["overallFeedback"] == {"version":1,"effort":7,"note":private_note},manual
+        assert manual["workoutNote"] == newer_note
+        assert manual["exercises"][0]["feedback"]["note"] == "Independent exercise edit"
+        assert manual["exercises"][0]["sets"][0]["r"] == "8"
+        await page.goto(BASE+"/#session/"+manual_id)
+        await page.reload()
+        await expect(page.get_by_role("heading",name="Manually completed feedback fixture")).to_be_visible()
+        await expect(rating).to_have_value("7")
+        await expect(note).to_have_value(private_note)
+        safe_contexts = await page.evaluate("""async id=>{
+          const saved=await RWDB.get('sessions',id);
+          return [sessionText(saved),JSON.stringify(workoutReviewData(saved)),coachSystem('How did that workout go?')];
+        }""",manual_id)
+        assert all(private_note not in context and "overallFeedback" not in context for context in safe_contexts), safe_contexts
+        assert await page.evaluate("""async()=>{
+          const {settings}=await RWDB.get('kv','state');
+          return settings.automaticWorkoutReviews===false && settings.aiConsent===false;
+        }""")
+
+        # A draft cannot silently overwrite newer feedback for the same workout.
+        await note.fill("Draft stays visible on conflict")
+        await page.evaluate("""async id=>{
+          const latest=await RWDB.get('sessions',id);
+          latest.overallFeedback={version:1,effort:8,note:'More recent private feedback'};
+          await RWDB.put('sessions',id,latest);
+        }""",manual_id)
+        await save_overall.click()
+        await expect(section.get_by_role("status")).to_contain_text("changed in another window")
+        await expect(note).to_have_value("Draft stays visible on conflict")
+        assert await page.evaluate("async id=>(await RWDB.get('sessions',id)).overallFeedback.note",manual_id) == "More recent private feedback"
+        await section.get_by_role("button",name="Load saved feedback",exact=True).click()
+        await expect(rating).to_have_value("8")
+        await expect(note).to_have_value("More recent private feedback")
+
+        # A typed readback opens the exact newest History form without posting
+        # the private reflection to chat or any provider.
+        await page.goto(BASE+"/#coach")
+        await page.locator("#coachIn").fill("Show my last workout feedback")
+        await page.locator("#coachForm").get_by_role("button",name="Send",exact=True).click()
+        await page.wait_for_url("**/#session/"+manual_id)
+        await expect(rating).to_be_focused()
+        await expect(note).to_have_value("More recent private feedback")
+        chat=await page.evaluate("async()=>JSON.stringify((await RWDB.get('kv','chat'))||[])")
+        assert "More recent private feedback" not in chat and private_note not in chat
+        assert not posts,posts
+
+        # Identical latest end times are ambiguous even when one note exists.
+        await page.evaluate("""async id=>{
+          const newest=await RWDB.get('sessions',id);
+          const {overallFeedback,...other}=newest;
+          await RWDB.put('sessions','same-finish-fixture',{...other,id:'same-finish-fixture'});
+        }""",manual_id)
+        await page.goto(BASE+"/#coach")
+        await page.locator("#coachIn").fill("Show my last workout feedback")
+        await page.locator("#coachForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page.get_by_text("Two workouts share the latest finish time. Choose the one you mean in History.",exact=True)).to_be_visible()
+        assert page.url.endswith("/#coach")
+        assert await page.evaluate("async id=>(await RWDB.get('sessions',id)).overallFeedback.note",manual_id) == "More recent private feedback"
+        await page.evaluate("()=>RWDB.del('sessions','same-finish-fixture')")
+
+        # Enter through Guided's real command/confirmation route, then skip
+        # the same optional recap form. The exact saved session remains intact.
+        await completed_active(guided_id,"Guided completed feedback fixture")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideEffort").uncheck()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideStart").click()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("Finish workout")
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Finish the workout and save your logged sets")
+        await page.locator('[data-act="guideConfirm"]').click()
+        recap=page.get_by_role("dialog")
+        await expect(recap).to_contain_text("Workout complete")
+        await expect(section).to_be_visible()
+        await expect(rating).to_have_value("")
+        await expect(note).to_have_value("")
+        await recap.get_by_role("button",name="Done",exact=True).click()
+        assert await page.evaluate("async id=>!(await RWDB.get('sessions',id)).overallFeedback",guided_id)
+        await page.goto(BASE+"/#session/"+guided_id)
+        await page.reload()
+        await expect(page.get_by_role("heading",name="Guided completed feedback fixture")).to_be_visible()
+        await expect(rating).to_have_value("")
+        await expect(note).to_have_value("")
+        assert await page.evaluate("async id=>(await RWDB.get('sessions',id)).exercises[0].sets[0].r",guided_id) == "8"
+
         assert not posts and not errors, (posts,errors)
         await browser.close()
-    print("PASS exercise feedback waits for committed active/History writes; failures retain the draft and can retry.")
+    print("PASS exercise and private whole-workout feedback commit locally; manual and Guided finishes, retry, skip, History and privacy checks passed.")
 
 asyncio.run(main())

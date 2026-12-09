@@ -4163,6 +4163,147 @@ function workoutNotesEditor(workout) {
     }
   };
 }
+// This private reflection is separate from coaching notes and AI evidence.
+// Keep an unsaved draft in memory across a History rerender, never in exports.
+const overallFeedbackDrafts = new Map();
+const overallFeedbackMax = 1000;
+function hasOverallFeedbackEntry(session) {
+  return typeof session?.id==="string" && Number.isFinite(session.start) &&
+    Array.isArray(session.exercises) && !session.completionOnly;
+}
+const overallFeedbackSignature = session => JSON.stringify(Object.hasOwn(session,"overallFeedback")?[session.overallFeedback]:[]);
+const overallFeedbackIdentity = session => JSON.stringify([session.id,session.start,session.source]);
+function storedOverallFeedback(session) {
+  const value=session.overallFeedback;
+  return {effort:value?.version===1&&Number.isInteger(value.effort)&&value.effort>=1&&value.effort<=10?String(value.effort):"",
+    note:value?.version===1&&typeof value.note==="string"?value.note.slice(0,overallFeedbackMax):""};
+}
+function overallWorkoutFeedbackHtml(session) {
+  if(!hasOverallFeedbackEntry(session))return "";
+  const current=storedOverallFeedback(session);
+  return `<section class="card stack" aria-label="Private workout feedback">
+    <h3>How did the whole workout feel?</h3>
+    <p class="small mute">Optional. This stays in this device’s workout history. It isn’t sent to AI or included in backups or exports.</p>
+    <form class="stack" data-overall-workout-feedback="${esc(session.id)}">
+      <label class="f">Overall effort (optional)<select name="effort" aria-label="Overall effort (optional)">
+        <option value="">Not rated</option>${Array.from({length:10},(_,i)=>i+1).map(n=>`<option value="${n}"${String(n)===current.effort?" selected":""}>${n}${n===1?" · Very easy":n===10?" · Maximum effort":""}</option>`).join("")}
+      </select></label>
+      <label class="f">Private workout feedback (optional)<textarea name="note" aria-label="Private workout feedback (optional)" rows="2" maxlength="${overallFeedbackMax}" placeholder="What felt good or hard?">${esc(current.note)}</textarea></label>
+      <div class="row wrap"><button type="submit" class="btn sm">Save workout feedback</button>
+        <button type="button" class="btn sm" data-feedback-reload hidden>Load saved feedback</button></div>
+      <p class="small mute" role="status"></p>
+    </form>
+  </section>`;
+}
+function bindOverallWorkoutFeedback(root,session) {
+  const form=root?.querySelector?.("[data-overall-workout-feedback]");
+  if(!form||form.dataset.overallWorkoutFeedback!==session?.id)return;
+  const id=session.id, identity=overallFeedbackIdentity(session);
+  const [effort,note]=[form.elements.namedItem("effort"),form.elements.namedItem("note")];
+  const save=form.querySelector('[type="submit"]'), reload=form.querySelector("[data-feedback-reload]"), status=form.querySelector('[role="status"]');
+  let base=overallFeedbackSignature(session);
+  const draftFor=()=>{
+    const saved=overallFeedbackDrafts.get(id);
+    return saved?.identity===identity?saved:null;
+  };
+  const draft=()=>{
+    const existing=draftFor();
+    if(existing)return existing;
+    const next={identity,base,effort:effort.value,note:note.value,status:"",busy:false,conflict:false};
+    overallFeedbackDrafts.set(id,next);
+    // Browsing many workouts should not accumulate unbounded private text.
+    if(overallFeedbackDrafts.size>12)for(const [key,entry] of overallFeedbackDrafts){
+      if(key!==id&&!entry.busy){overallFeedbackDrafts.delete(key);break;}
+    }
+    return next;
+  };
+  const show=(entry,applyValues=false)=>{
+    if(applyValues&&entry){effort.value=entry.effort;note.value=entry.note;}
+    status.textContent=entry?.status||"";
+    [effort,note,save,reload].forEach(control=>{control.disabled=!!entry?.busy;});
+    reload.hidden=!entry?.conflict;
+  };
+  const sameEntry=latest=>hasOverallFeedbackEntry(latest)&&overallFeedbackIdentity(latest)===identity;
+  const cache=(latest,expected)=>{
+    const i=SESS.findIndex(s=>s.id===id);
+    if(i>=0&&JSON.stringify(SESS[i])===expected)SESS[i]=latest;
+    else queueOtherWindowRefresh();
+  };
+  show(draftFor(),true);
+  form.addEventListener("input",()=>{
+    const data=draft();
+    if(data.busy)return;
+    data.effort=effort.value;data.note=note.value;
+    if(!data.conflict)data.status="";
+    show(data);
+  });
+  reload.onclick=async()=>{
+    const data=draftFor();
+    if(!data||data.busy||!data.conflict)return;
+    data.busy=true;show(data);
+    const expected=JSON.stringify(SESS.find(s=>s.id===id));
+    try{
+      const latest=await RWDB.get("sessions",id);
+      if(!sameEntry(latest)){data.status="This workout is no longer available. Your draft is still here.";return;}
+      const saved=storedOverallFeedback(latest);
+      base=data.base=overallFeedbackSignature(latest);
+      Object.assign(data,saved,{status:"Latest saved feedback loaded.",conflict:false});
+      cache(latest,expected);
+      show(data,true);
+    }catch{data.status="Couldn’t load the saved feedback. Your draft is still here.";}
+    finally{data.busy=false;show(data);}
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const data=draft();
+    if(data.busy)return;
+    data.effort=effort.value;data.note=note.value;
+    if((data.effort&&!/^(?:[1-9]|10)$/.test(data.effort))||data.note.length>overallFeedbackMax){
+      data.status="Choose 1–10 for effort and keep the note to 1,000 characters.";show(data);return;
+    }
+    const text=data.note.trim(), rating=data.effort?Number(data.effort):null;
+    const value=text||rating!==null?{version:1,effort:rating,note:text}:null;
+    const wanted=JSON.stringify(value?[value]:[]);
+    data.busy=true;data.status="Saving feedback…";show(data);
+    const expected=JSON.stringify(SESS.find(s=>s.id===id));
+    try{
+      const latest=await RWDB.get("sessions",id);
+      if(!sameEntry(latest)){data.status="This workout is no longer available. Your draft is still here.";return;}
+      const version=overallFeedbackSignature(latest);
+      if(version!==data.base&&version!==wanted){
+        data.conflict=true;
+        data.status="Feedback changed in another window. Your draft is still here. Copy it before loading the saved version.";
+        return;
+      }
+      if(version!==wanted){
+        const next={...latest};
+        if(value)next.overallFeedback=value;else delete next.overallFeedback;
+        if(!await RWDB.compareAndPutCardioSession(id,JSON.stringify(latest),next)){
+          data.status="This workout changed before feedback could save. Your draft is still here. Try again.";
+          return;
+        }
+      }
+      const verified=await RWDB.get("sessions",id);
+      if(!sameEntry(verified)||overallFeedbackSignature(verified)!==wanted){
+        data.status="Couldn’t verify the save. Your draft is still here.";return;
+      }
+      cache(verified,expected);
+      base=data.base=wanted;
+      Object.assign(data,storedOverallFeedback(verified),{conflict:false,
+        status:value?"Workout feedback saved.":version===wanted?"No workout feedback saved.":"Workout feedback cleared."});
+      show(data,true);
+    }catch{data.status="Couldn’t save workout feedback. Your draft is still here. Try again.";}
+    finally{
+      data.busy=false;
+      // A History rerender can replace the form while IndexedDB is working.
+      // Notify all views of this exact same workout without rebuilding its recap.
+      for(const live of $$("[data-overall-workout-feedback]")){
+        if(live.dataset.overallWorkoutFeedback===id)live.dispatchEvent(new Event("overallfeedbackupdated"));
+      }
+    }
+  };
+  form.addEventListener("overallfeedbackupdated",()=>show(draftFor(),true));
+}
 const reviewsInFlight = new Set();
 const automaticWorkoutReviewsEnabled=()=>S.settings.automaticWorkoutReviews!==false;
 function workoutReviewEvidence(exercise) {
@@ -4336,25 +4477,28 @@ async function reviewWorkout(session,retryChangedLog=true,automatic=false){
   if(revised&&SESS.includes(revised))await reviewWorkout(revised,false,automatic);
 }
 async function performWorkoutReview(session, automatic, onRevised) {
-  if (!canReviewWorkout() || reviewsInFlight.has(session.id) || session.coachReview?.status === "ready" || !SESS.includes(session)) return;
+  const signature=RWDB.workoutReviewSignature||JSON.stringify;
+  const provider=SERVER.provider, expected=signature(session);
+  // Match by id and review evidence, not object identity. Private feedback and
+  // other-window refreshes can replace the view without altering the review input.
+  const view=()=>SESS.find(entry=>entry.id===session.id)||null;
+  const matchesView=()=>signature(view())===expected;
+  const initial=view();
+  if(!canReviewWorkout()||reviewsInFlight.has(session.id)||initial?.coachReview?.status==="ready"||!initial||!matchesView())return;
   reviewsInFlight.add(session.id);
-  refreshWorkoutReview(session);
-  const provider = SERVER.provider, expected = JSON.stringify(session);
-  let current = session;
-  // Match by id, not object identity: another window's save reloads SESS with new objects mid-review.
-  const view = () => SESS.find(entry => entry.id === session.id) || null;
-  const matchesView = () => { const v = view(); return !!v && JSON.stringify(v) === expected; };
+  refreshWorkoutReview(initial);
+  let current=initial;
   function reconcile(latest) {
     const i = SESS.findIndex(entry => entry.id === session.id);
     if (i < 0) { current = null; return; }
-    if (JSON.stringify(SESS[i]) !== expected) { current = SESS[i]; return; }   // the view is already newer
+    if (signature(SESS[i]) !== expected) { current = SESS[i]; return; }   // the view is already newer
     current = latest;
     if (latest) SESS[i] = latest;
     else SESS = SESS.filter((_, k) => k !== i);
   }
   try {
     const stored = await RWDB.get("sessions",session.id);
-    if (JSON.stringify(stored) !== expected) { reconcile(stored); return; }
+    if (signature(stored) !== expected) { reconcile(stored); return; }
     const savedSettings=automatic?(await RWDB.get("kv","state"))?.settings:null;
     if (!matchesView() || !hasAiConsent(provider) || SERVER.provider !== provider ||
       (automatic&&(!automaticWorkoutReviewsEnabled()||savedSettings?.automaticWorkoutReviews===false))) return;
@@ -4380,8 +4524,8 @@ async function performWorkoutReview(session, automatic, onRevised) {
     warnSave(error);
   } finally {
     reviewsInFlight.delete(session.id);
-    if (current === session && view() !== session) current = view();
-    if (current !== session && route() === "session" && routeArg() === session.id) {
+    if(current===initial&&view()!==initial)current=view();
+    if (current !== initial && route() === "session" && routeArg() === session.id) {
       if (current) render();
       else go("history");
     }
@@ -4392,7 +4536,7 @@ async function performWorkoutReview(session, automatic, onRevised) {
     // An already requested manual review may follow one corrected version.
     // Merely changing a distance label must not schedule a new AI request.
     const manualCorrection=!automatic&&reviewNow?.status==="stale"&&(!reviewNow.provider||reviewNow.provider===provider);
-    if(onRevised&&!removed&&JSON.stringify(current)!==expected&&(pendingReview||manualCorrection))onRevised(current);
+    if(onRevised&&!removed&&signature(current)!==expected&&(pendingReview||manualCorrection))onRevised(current);
   }
 }
 function resumeWorkoutReviews() {
@@ -4440,11 +4584,13 @@ async function finishWorkout(expected) {
   const recap=sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${workoutDuration(sess.end - sess.start)} total</p>
   <div class="grid2" style="margin:12px 0"><div class="kpi"><span class="v">${sets}</span><span class="l">Working sets (warm-ups not counted)</span></div><div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div></div>
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
+  ${overallWorkoutFeedbackHtml(sess)}
   <details class="card"><summary>How each exercise felt</summary>${kept.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(sess,e,i)}</div>`).join("")}</details>
   ${workoutReviewHtml(sess)}
   <p class="small" style="margin:8px 0 0"><button class="btn sm ghost" data-act="reportProblem" data-screen="recap" data-cat="data">Report a problem with this recap</button></p>
   ${swaps.length && swapPlan ? `<div class="card stack" style="margin-top:12px"><b>You swapped exercises today.</b><p class="small mute" style="margin:0">Your saved routine is unchanged. Apply any swap permanently?</p>${swaps.map((s, i) => `<label class="radio"><input type="checkbox" data-swap="${i}"> ${esc(exOf(s.from).n)} → ${esc(exOf(s.to).n)} (all phases, ${DOWL[A.dow]})</label>`).join("")}<button class="btn" id="applySwaps">Apply selected</button></div>` : ""}
   <div class="row" style="margin-top:12px"><button class="btn pri" data-act="close">Done</button><button class="btn" data-act="copyText" data-id="${esc(sess.id)}">Share workout</button><a class="btn" href="#session/${sess.id}" data-act="close">View session</a></div>`);
+  bindOverallWorkoutFeedback(recap,sess);
   const apply=$("#applySwaps",recap);
   if(apply)apply.onclick=async()=>{
     if(planEditSaving||apply.disabled||!recap.isConnected)return;
@@ -4669,6 +4815,7 @@ VIEWS.session = () => {
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${(window.RWWorkoutPhases?.historySummary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.historySummary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}
+  ${overallWorkoutFeedbackHtml(s)}
   ${["repwright","past-workout","strong"].includes(s.source) ? workoutReviewHtml(s) : ""}
   ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
@@ -4693,6 +4840,15 @@ VIEWS.session = () => {
   ${s.exercises.some(e => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run)) ? `<details class="card"><summary>Cardio distance settings</summary>${s.exercises.map((e,i) => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run) ? `<div class="stack"><b>${esc(e.name)}</b>${cardioDistanceFields(e,i,s.id)}</div>` : "").join("")}</details>` : ""}
   ${s.source === "repwright" ? `<div class="card stack"><h3>Exercise feedback</h3>${s.exercises.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(s,e,i)}</div>`).join("")}</div>` : ""}
   <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Share workout</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
+};
+let focusOverallFeedbackId=null;
+VIEWS.session.after=()=>{
+  const id=routeArg(), root=$("#view"), session=SESS.find(s=>s.id===id);
+  bindOverallWorkoutFeedback(root,session);
+  if(!focusOverallFeedbackId)return;
+  const focus=focusOverallFeedbackId===id;
+  focusOverallFeedbackId=null;
+  if(focus)root.querySelector("[data-overall-workout-feedback] select")?.focus();
 };
 function weekData(offset, today = new Date()) {
   const p = prog(); const ws = mondayOf(today); ws.setDate(ws.getDate() + 7 * offset); const we = new Date(ws); we.setDate(we.getDate() + 7);
@@ -5375,7 +5531,7 @@ function backupStatus() {
   const days = b ? Math.floor((Date.now() - b.at) / 864e5) : null;
   const due = SESS.length > 0 && (!b || (days >= 14 && since > 0) || since >= 10);
   const text = !b ? (SESS.length ? `No backup file created yet. ${SESS.length} workouts exist only on this device.` : "No workouts to back up yet.")
-    : `Last backup file created ${new Date(b.at).toLocaleDateString()} with ${b.sessions} workouts and ${b.programs} plans.${since ? ` ${since} newer ${since === 1 ? "workout isn’t" : "workouts aren’t"} in it.` : " It includes everything logged since."}`;
+    : `Last backup file created ${new Date(b.at).toLocaleDateString()} with ${b.sessions} workouts and ${b.programs} plans.${since ? ` ${since} newer ${since === 1 ? "workout isn’t" : "workouts aren’t"} in it.` : " It includes your completed workout records at that time."}`;
   return {due, text};
 }
 function routeName() { return (location.hash.slice(1).split("/")[0] || "today").replace(/[^a-z0-9-]/g, "").slice(0, 40) || "today"; }
@@ -5758,12 +5914,12 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </div>
   <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   <label class="switch"><input type="checkbox" id="automaticWorkoutReviews" ${automaticWorkoutReviewsEnabled()?"checked":""}> Automatically request AI workout reviews</label>
-  <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI workout review can send logged sets, recorded cardio metrics, comparable past sets, written workout feedback, goals, and limitations when AI access is available. This is separate from Coach chat and Live voice.</p>
+  <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI workout review can send logged sets, recorded cardio metrics, comparable past sets, written workout feedback, goals, and limitations when AI access is available. Private whole-workout feedback isn’t sent. This is separate from Coach chat and Live voice.</p>
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
-  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
+  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
 // Owner model check: hear and read the current OpenAI models next to their replacements before the shutdowns.
 let MODEL_CHECK = null;
 const modelCheckPicks = () => (S.modelCheck && typeof S.modelCheck === "object" ? S.modelCheck : (S.modelCheck = {voice:{}, text:{}}));
@@ -7393,6 +7549,7 @@ function liveCoach(previewOnly = false) {
       if(signal.aborted)return null;
       const music=coachMusicTurn(words,signal);
       if(music)return music;
+      if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,quiet:true};
       if(coachSetNoteRequested(words))return {text:"Type that request in Coach chat to open the private note on screen.",quiet:true};
       if(coachWorkoutBriefRequested(words)||coachWorkoutRemainingRequested(words)){
         const text=await coachLocalSchedule(words);
@@ -7411,6 +7568,7 @@ function liveCoach(previewOnly = false) {
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
       // A generative provider cannot stage or confirm a correction of actual
       // workout data. Typed/on-device controls go through commandTurn instead.
+      if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
       if(coachSetNoteRequested(words))return {text:"Open Coach chat to see the private note on screen.",saved:false};
       if(coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
         return {text:"Open the written review in BeyondRep to correct that saved set. Nothing was changed here.",saved:false};
@@ -7803,6 +7961,29 @@ function coachLocalReference(question) {
     return `It’s been ${workoutDuration(Date.now()-ACTIVE.start)} since this workout started, including rest.`;
   }
   return null;
+}
+function coachOverallFeedbackRequested(question) {
+  if(typeof question!=="string"||question.length>135)return false;
+  const q=RWCoachActions.normalize(question).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"");
+  return /^(?:(?:show|display|open|read) (?:me )?(?:my |the )?(?:private |saved )?last workout feedback|(?:show|display|open|read) (?:me )?(?:my |the )?(?:private |saved )?feedback (?:for|from|on) (?:my |the )?last workout|what did i (?:write|save|record) (?:for|on) (?:my |the )?last workout)$/.test(q);
+}
+const coachPrivateFeedbackHint="Type that request in Coach chat to open your private workout feedback in History.";
+async function openCoachOverallFeedback() {
+  const here=location.hash;
+  const stillHere=()=>route()==="coach"&&location.hash===here&&!document.hidden;
+  try{
+    const now=Date.now(), all=(await RWDB.all("sessions")).map(([,session])=>session);
+    if(!stillHere())return;
+    const completed=all.filter(session=>hasOverallFeedbackEntry(session)&&Number.isFinite(session.end)&&
+        session.end>=session.start&&session.end<=now).sort((a,b)=>b.end-a.end);
+    const latest=completed[0];
+    if(!latest)return toast("I couldn’t find a completed workout on this device.");
+    if(completed[1]?.end===latest.end)return toast("Two workouts share the latest finish time. Choose the one you mean in History.");
+    // The note is never appended to chat, read aloud, or passed to the provider.
+    refreshSavedHistory(all.sort((a,b)=>b.start-a.start));
+    focusOverallFeedbackId=latest.id;
+    go(`session/${encodeURIComponent(latest.id)}`);
+  }catch{if(stillHere())toast("I couldn’t check your saved workout feedback. Open History to find the workout.");}
 }
 function coachSetNoteRequested(question){
   if(typeof question!=="string"||question.length>135)return false;
@@ -8565,6 +8746,7 @@ function coachVoiceChange(words, options = {}) {
 }
 async function coachVoiceTurn(words, {confirm = false} = {}) {
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
+  if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
   const t = RWCoachActions.normalize(words), parsed = RWGuided.parse(words);
   const yes = parsed.type === "confirm" || /^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(t);
   const no = parsed.type === "cancel" || /^(?:no|nope|cancel|never ?mind|don't|leave it|stop)\b/.test(t);
@@ -9244,6 +9426,7 @@ async function ask(q) {
     if(phaseGuide){await coachPost(q,phaseGuide);return;}
     const music=coachMusicTurn(q);
     if(music){const result=await music;if(result?.text)await coachPost(q,result.text);return;}
+    if(coachOverallFeedbackRequested(q)){await openCoachOverallFeedback();return;}
     if(coachSetNoteRequested(q)){await showCoachSavedSetNote(q);return;}
     if(await coachChangeTurn(q,"answers"))return;
     if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseFuturePhaseActivity(q)||RWCoachActions.parseFuturePhaseRoutine(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
@@ -10483,8 +10666,8 @@ document.addEventListener("click", async e => {
         const settings={...state.settings};
         for(const key of ["aiPass","aiConsent","aiConsentProvider","liveVoiceConsent"])delete settings[key];
         backup={app:"Repwright",version:1,exported:new Date(at).toISOString(),state:{...state,settings},
-          programs:saved.programs,sessions:saved.sessions.sort((a,b)=>b.start-a.start),meals:saved.meals,
-          ...(saved.active ? {active:saved.active} : {})};
+          programs:saved.programs,sessions:saved.sessions.map(({overallFeedback,...session})=>session).sort((a,b)=>b.start-a.start),meals:saved.meals,
+          ...(saved.active ? {active:Object.fromEntries(Object.entries(saved.active).filter(([key])=>key!=="overallFeedback"))} : {})};
         if(saved.fitnessTests!=null)backup.fitnessTests=(await RWFitnessTests.prepareBackupMerge(undefined,saved.fitnessTests)).next;
         if(saved.gymProfiles!=null)backup.gymProfiles=RWNamedGyms.normalize(saved.gymProfiles,Object.keys(RW.EQUIP));
         if(saved.workoutTargets!=null)backup.workoutTargets=RWWorkoutTargets.mergeBackup(null,saved.workoutTargets).next;
@@ -10502,7 +10685,7 @@ document.addEventListener("click", async e => {
       b.disabled=false; render();
       break;
     }
-    case "wipe": sheet(`<h3>Delete all BeyondRep data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
+    case "wipe": sheet(`<h3>Delete all BeyondRep data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them. Private whole-workout feedback is not included in backups and cannot be restored.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
     case "wipeYes": await RWDB.wipe(); location.hash = "#today"; location.reload(); break;
     case "sharePlan": {
       const p=PROGS[b.dataset.id];
@@ -10512,7 +10695,7 @@ document.addEventListener("click", async e => {
     case "shareDay": shareTextSheet("Daily workout recap", "", ymd()); break;
     case "shareRecord": { const r = RWRecords.milestones(SESS).recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
-    case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); go("history"); toast("Session deleted", async () => { SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
+    case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); overallFeedbackDrafts.delete(b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); go("history"); toast("Session deleted", async () => { SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
     case "mcPlay": void modelCheckPlay(+b.dataset.i, b.dataset.engine === "replacement" ? "replacement" : "current"); break;
     case "mcAsk": void modelCheckAsk(+b.dataset.i); break;
     case "mcPick": {
@@ -10850,7 +11033,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text):null),phaseGuideTurn:coachPhaseGuideTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text):null),phaseGuideTurn:coachPhaseGuideTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

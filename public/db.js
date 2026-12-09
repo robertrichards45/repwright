@@ -31,6 +31,13 @@ window.RWDB = (() => {
     });
   }
   const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  // Private whole-workout reflections are not reviewed or sent to the provider.
+  // Ignore just this field when comparing evidence, retaining it in every write.
+  const workoutReviewSignature=session=>{
+    if(!session||!Object.hasOwn(session,"overallFeedback"))return JSON.stringify(session);
+    const {overallFeedback,...reviewed}=session;
+    return JSON.stringify(reviewed);
+  };
   const scheduleStamp=state=>JSON.stringify({program:state?.activeProgramId??null,start:state?.startDate??null,
     pause:!!state?.pause,overrides:state?.dayOverrides||{},dismissed:state?.missedDismissed||{}});
   return {
@@ -375,12 +382,13 @@ window.RWDB = (() => {
         transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Weekly review could not be saved."));
       });
     },
+    workoutReviewSignature,
     saveWorkoutReview: (id, expected, review) => tx("sessions", "readwrite", store => new Promise((resolve, reject) => {
       const read = store.get(id);
       read.onerror = () => reject(read.error);
       read.onsuccess = () => {
         const latest = read.result;
-        if (!latest || JSON.stringify(latest) !== expected) return resolve({saved:false,latest});
+        if (!latest || workoutReviewSignature(latest) !== expected) return resolve({saved:false,latest});
         try {
           const write = store.put({...latest, coachReview:review},id);
           write.onerror = () => reject(write.error);
