@@ -58,6 +58,41 @@ async def rearm_existing_rest(browser):
     await page.clock.run_for(12000)
     await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
     assert await page.evaluate("()=>restTones")==[880], "the current timer still chimes once"
+
+    # A second window saves a workout note while this window's next
+    # completed timer is still unlocking its local speaker.
+    other=await ctx.new_page()
+    # Only the original window runs the actual workout clock.
+    await other.route("**/passive-workout-writer",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+    await other.goto(BASE+"/passive-workout-writer")
+    await page.bring_to_front()
+    await page.get_by_role("button",name="Complete set 3",exact=True).evaluate("button=>button.click()")
+    await expect(page.locator("#timer")).to_be_visible()
+    await page.evaluate("()=>{window.restContext.state='suspended';window.delayRestResume=true;}")
+    await page.clock.run_for(await page.evaluate("()=>window.__rw.restEnd()-Date.now()"))
+    await page.evaluate("()=>tickFn()")
+    await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+    assert await page.evaluate("()=>restResumes.length>0")
+    await page.wait_for_function("async () => (await RWDB.get('kv','active')).restEnd === 0",polling=20)
+    await page.evaluate("""() => {
+        RWDB.onOtherWindowWrite(message => {
+            queueOtherWindowRefresh(message);
+            if(message.store === 'kv') window.noteRefreshQueued = true;
+        });
+    }""")
+    await other.evaluate("""async()=>{
+        const workout=await RWDB.get('kv','active');
+        workout.workoutNote='A note from another window';
+        await RWDB.put('kv','active',workout);
+    }""")
+    await page.wait_for_function("()=>window.noteRefreshQueued === true",polling=20)
+    await page.clock.run_for(140)
+    await expect(page.get_by_role("button",name="Edit workout notes",exact=True)).to_be_visible()
+    await page.evaluate("()=>{window.delayRestResume=false;for(const resolve of restResumes.splice(0))resolve();}")
+    await page.clock.run_for(150)
+    assert await page.evaluate("()=>restTones")==[880,880], "the note does not cancel the current alarm"
+    await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+    await other.close()
     assert not provided
     await ctx.close()
 
