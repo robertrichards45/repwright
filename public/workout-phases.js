@@ -16,6 +16,30 @@
     if((workout?.exercises||[]).some(e=>e.skipped==='pain'||e.feedback?.effort==='pain'||(e.sets||[]).some(z=>z.feedback?.effort==='pain')))return 'Do not push through pain. Stop the painful movement and seek appropriate assessment if symptoms persist or are concerning.';
     return null;
   }
+  let catalog, movementNames;
+  const strengthExercise=e=>['strength','main','superset','power','acc'].includes(e.kind);
+  function catalogName(exercise){
+    const current=root.RW?.EX_RAW;
+    if(!exercise||!Array.isArray(current))return "";
+    // Never take a name from private notes, custom fields, or imported text.
+    // These recommendations may also be played using the selected AI voice.
+    if(current!==catalog){
+      catalog=current;
+      movementNames=new Map(current.map(([name])=>[String(name).toLowerCase().normalize("NFKD")
+        .replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""),name]));
+    }
+    return movementNames.get(exercise.exId)||"";
+  }
+  function phaseMovements(workout){
+    const available=(Array.isArray(workout?.exercises)?workout.exercises:[]).filter(e=>e&&!e.skipped);
+    const firstLift=catalogName(available.find(strengthExercise));
+    const firstCardio=catalogName(available.find(e=>e.kind==="cardio"));
+    const recentCardio=available.filter(e=>e.kind==="cardio"&&e.sets?.some(z=>recorded(e,z))).at(-1);
+    return {firstLift,firstCardio,cooldownCardio:catalogName(recentCardio)};
+  }
+  const liftStep=name=>`Rehearse ${name||"the planned movement"} unloaded or with a comfortably light load. Use the existing warm-up set controls for a non-fatiguing ramp-up based on your confirmed working weight.`;
+  const cardioStep=name=>`Rehearse ${name||"the planned cardio movement"} at an easy pace before increasing intensity. Do not start with a hard interval.`;
+  const easeStep=name=>`Gradually ease the pace ${name?"during "+name:"of your cardio"} rather than stopping abruptly if it is safe to continue gently.`;
   function plan(phase,category,workout={},limits=[]){
     if(!validPhase(phase))throw Error('Unknown phase');
     category=validCategory(category)?category:'general';
@@ -24,17 +48,18 @@
     const lower=workout.readiness?.level&&workout.readiness.level!=='keep';
     const usable=Array.isArray(workout?.exercises)?workout.exercises.filter(e=>e&&!e.skipped):[];
     const hasCardio=usable.some(e=>e.kind==='cardio');
-    const hasStrength=usable.some(e=>['strength','main','superset','power'].includes(e.kind));
+    const hasStrength=usable.some(strengthExercise), names=phaseMovements(workout);
     const lift=hasStrength||['upper','lower','full'].includes(category);
     const cardio=hasCardio||category==='cardio';
     let steps;
     if(phase==='warmup'){
       steps=['Begin with an easy activity you can do comfortably; gradually increase effort while staying able to talk.'];
-      if(lift)steps.push('Rehearse the planned movement unloaded or with a comfortably light load. Use the existing warm-up set controls for a non-fatiguing ramp-up based on your confirmed working weight.');
-      if(cardio)steps.push('Rehearse the planned cardio movement at an easy pace before increasing intensity. Do not start with a hard interval.');
+      if(lift)steps.push(liftStep(names.firstLift));
+      if(cardio)steps.push(cardioStep(names.firstCardio));
       if(!lift&&!cardio)steps.push('Rehearse the planned movements in a comfortable range without adding fatigue.');
     }else{
-      steps=[cardio?'Gradually ease the pace of your cardio rather than stopping abruptly if it is safe to continue gently.':'Ease out of the session with comfortable, light movement if appropriate.'];
+      const completedCardio=usable.some(e=>e.kind==='cardio'&&e.sets?.some(z=>recorded(e,z)));
+      steps=[completedCardio||cardio&&!hasWork(workout)?easeStep(names.cooldownCardio):'Ease out of the session with comfortable, light movement if appropriate.'];
       steps.push('Optional gentle mobility or stretching within a comfortable range; breathe normally. Stop if uncomfortable.');
     }
     if(restricted||lower)steps.push('Respect your reported limitations and readiness; omit any unsuitable movements and keep the effort easy.');
@@ -163,7 +188,10 @@
     }
     const intro=phase==='warmup'?'Start with your planned warm-up. Begin at an easy pace.':'Working sets are done. Ease into your planned cool-down.';
     const duration=targets?.[phase]?' Your optional target is '+targets[phase]+' minutes.':'';
-    const details=phase==='warmup'&&hasNote?' Your plan’s movements are listed in the warm-up card.':'';
+    const names=phaseMovements(workout);
+    const details=phase==='warmup'?(hasNote?' Your plan’s movements are listed in the warm-up card.':
+      names.firstLift?" "+liftStep(names.firstLift).split(". Use ")[0]+".":names.firstCardio?" "+cardioStep(names.firstCardio):""):
+      names.cooldownCardio?" "+easeStep(names.cooldownCardio):"";
     return {phase,showNote:phase==='warmup'&&hasNote,message:intro+duration+details+' Say “start '+label.toLowerCase()+'” for a timer or “skip '+label.toLowerCase()+'” to move on.'};
   }
   function coachStatus(workout,phase,mode,category,limits=[],now=Date.now()){
@@ -256,7 +284,7 @@
   }
   function renderPlannedDay(day,limits=[],category='general'){
     if(!Array.isArray(day?.items))return '';
-    const exercises=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest').map(({kind})=>({kind}));
+    const exercises=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest').map(({kind,exId})=>({kind,exId}));
     if(!exercises.length)return '';
     const state={exercises};
     return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
