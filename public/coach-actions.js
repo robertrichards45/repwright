@@ -219,7 +219,7 @@
     historyCorrectionNoWrite:true
   });
   // Find the record and build a correction proposal. Returns {proposal} or {question} (never guesses between matches).
-  function planHistoryCorrection(sessions, request, library, now = Date.now()) {
+  function planHistoryCorrection(sessions, request, library, now = Date.now(), verifiedSparseLabels) {
     if (!request) return {question:"Which workout, exercise and set should I correct?"};
     if (request.sidedTarget) return sidedHistoryRefusal();
     const candidates = sessionForDay(sessions, request, now);
@@ -236,34 +236,58 @@
     const cardioAsk = Number.isFinite(request.distance) || Number.isFinite(request.heartRate);
     const relevant = cardioAsk ? matches.filter(m => m.exercise.kind === "cardio") : matches.filter(m => request.feedback && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) ? true : m.exercise.kind === "strength");
     if (!relevant.length) return {question: want ? `I couldn’t find ${want.n} in that workout. Which exercise was it?` : "Which exercise should I correct?"};
+    const wholeExerciseFeedback=request.feedback&&!request.set&&!Number.isFinite(request.weight)&&!Number.isInteger(request.reps)&&!cardioAsk;
+    const hasPositions=exercise=>exercise.sets?.some(row=>row&&Object.hasOwn(row,"recordedPosition"));
+    if(relevant.length>1&&!wholeExerciseFeedback&&relevant.some(entry=>hasPositions(entry.exercise)))
+      return {invalid:"More than one exercise could have that saved set or round. Open History and choose the exact row. No set was changed.",historyCorrectionNoWrite:true};
     if (relevant.length > 1 && !(cardioAsk && relevant.length === relevant.filter(m => m.exercise.exId === relevant[0].exercise.exId).length && pool.length === 1))
       return {question:`That workout has ${relevant.length} matching exercises. Which one: ${[...new Set(relevant.map(m => m.exercise.name))].slice(0, 4).join(", ")}?`};
     const {session, exercise, ei} = relevant[0];
-    const wholeExerciseFeedback=request.feedback&&!request.set&&!Number.isFinite(request.weight)&&!Number.isInteger(request.reps)&&!cardioAsk;
     // A member sees paired labels (1L/1R) and completed rows can be sparse.
     // The ordinal of the next array entry is not the set number or side.
     if(!wholeExerciseFeedback && (exercise.sides===true||exercise.sets?.some(row=>row?.side!=null)))
       return sidedHistoryRefusal();
     const sets = workingSets(exercise);
+    const sparse=hasPositions(exercise);
+    let exactSparseTarget = null;
+    if (sparse && !wholeExerciseFeedback) {
+      const labels = verifiedSparseLabels?.(exercise);
+      const candidate = Array.isArray(labels) && labels.length === exercise.sets.length && labels.every(label => typeof label === "string");
+      if (candidate) {
+        const requested = Number.isSafeInteger(request.set) && request.set > 0 ? String(request.set) : null;
+        const matching = requested ? sets.filter(({index}) => labels[index] === requested) : [];
+        const target = requested ? (matching.length === 1 ? matching[0] : null)
+          : request.set === -1 ? sets.at(-1)
+          : request.set == null && sets.length === 1 ? sets[0] : null;
+        const label = target && labels[target.index];
+        if (label && /^[1-9]\d*$/.test(label) && target.set.t === "n" &&
+            labels.filter(value => value === label).length === 1) exactSparseTarget = {...target, label};
+      }
+      if (!exactSparseTarget) return {
+        invalid:"I couldn’t verify that exact recorded set or round. Open the workout in History and choose its saved row. No set was changed.",
+        historyCorrectionNoWrite:true
+      };
+    }
     const date = new Date(session.start);
     const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
     const base = {kind:"history", sessionId:session.id, sessionStart:session.start, exerciseIndex:ei, exerciseId:exercise.exId,
       exerciseName:exercise.name, expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`};
     if (request.feedback && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) && !cardioAsk) {
-      const target = request.set ? sets[request.set === -1 ? sets.length - 1 : request.set - 1] : null;
+      const target = exactSparseTarget || (request.set ? sets[request.set === -1 ? sets.length - 1 : request.set - 1] : null);
       if (request.set && !target) return {question:`${exercise.name} has ${sets.length} logged sets. Which set?`};
       return {proposal:{...base, op:"history_feedback", setIndex:target ? target.index : null, value:request.feedback.slice(0, 300),
-        title:`Save feedback on ${when} ${exercise.name}`, rows:[{label:target ? `Set ${request.set === -1 ? sets.length : request.set} feedback` : "Exercise feedback",
+        title:`Save feedback on ${when} ${exercise.name}`, rows:[{label:target ? `Set ${exactSparseTarget?.label ?? (request.set === -1 ? sets.length : request.set)} feedback` : "Exercise feedback",
           before:(target ? target.set.feedback?.note : exercise.feedback?.note) || "none", after:request.feedback.slice(0, 300)}],
         reason:"So Coach can use it when planning your next sessions.", major:false}};
     }
     if (!sets.length) return {question:`${exercise.name} has no completed sets to correct.`};
     const index = request.set === -1 ? sets.length - 1 : request.set ? request.set - 1 : sets.length === 1 ? 0 : null;
-    if (index == null) return {question:`${exercise.name} has ${sets.length} logged sets. Which set should I correct?`};
-    const target = sets[index];
+    if (index == null && !exactSparseTarget) return {question:`${exercise.name} has ${sets.length} logged sets. Which set should I correct?`};
+    const target = exactSparseTarget || sets[index];
     if (!target) return {question:`${exercise.name} only has ${sets.length} logged sets. Which set should I correct?`};
     const set = target.set;
     if (cardioAsk) {
+      const scopeRow = exactSparseTarget ? `${set.interval ? "Round" : "Set"} ${exactSparseTarget.label}` : null;
       const rows = [], changes = {};
       if (Number.isFinite(request.distance)) {
         if (!(request.distance > 0 && request.distance <= 500)) return {invalid:"That distance isn’t realistic. Check the number."};
@@ -275,9 +299,9 @@
         changes.heartRate = request.heartRate;
         rows.push({label:"Average heart rate", before:set.hr ? `${set.hr} bpm` : "not recorded", after:`${request.heartRate} bpm`});
       }
-      return {proposal:{...base, op:"history_cardio", setIndex:target.index, changes, title:`Correct ${when} ${exercise.name}`, rows,
+      return {proposal:{...base, op:"history_cardio", setIndex:target.index, changes, title:`Correct ${when} ${exercise.name}${scopeRow ? ", " + scopeRow.toLowerCase() : ""}`, rows,
         reason:"Corrects the logged reading. Plans and future targets don’t change.", major:false,
-        confirm:`I found ${when} ${exercise.name}. I’ll change ${rows.map(r => `${r.label.toLowerCase()} from ${r.before} to ${r.after}`).join(" and ")}. Is that right?`}};
+        confirm:`I found ${when} ${exercise.name}${scopeRow ? ", " + scopeRow.toLowerCase() : ""}. I’ll change ${rows.map(r => `${r.label.toLowerCase()} from ${r.before} to ${r.after}`).join(" and ")}. Is that right?`}};
     }
     const unit = request.unit || set.u || "lb";
     const weight = Number.isFinite(request.weight) ? request.weight : Number(set.w);
@@ -285,13 +309,14 @@
     if (!(weight > 0 && weight <= 2000) || !(Number.isInteger(reps) && reps >= 1 && reps <= 200))
       return {invalid:"Corrections need a weight above 0 (up to 2000) and 1–200 whole reps."};
     if (unit !== set.u) return {question:`That set was logged in ${set.u}. Give the corrected weight in ${set.u}.`};
-    if (weight === Number(set.w) && reps === Number(set.r)) return {invalid:`Set ${index + 1} already shows ${set.w} ${set.u} for ${set.r} reps.`};
-    const label = `Set ${index + 1}`;
+    const ordinal = exactSparseTarget?.label ?? index + 1;
+    if (weight === Number(set.w) && reps === Number(set.r)) return {invalid:`Set ${ordinal} already shows ${set.w} ${set.u} for ${set.r} reps.`};
+    const label = `Set ${ordinal}`;
     return {proposal:{...base, op:"history_strength", setIndex:target.index, weight, reps, unit,
       title:`Correct ${when} ${exercise.name}, ${label.toLowerCase()}`,
       rows:[{label, before:`${set.w} ${set.u} × ${set.r}`, after:`${weight} ${unit} × ${reps}`}],
       reason:"Volume and personal records are recalculated. Future plan targets don’t change.", major:false,
-      confirm:`I found ${when} ${exercise.name}. You recorded ${set.r} reps at ${set.w} ${set.u === "lb" ? "pounds" : "kilograms"} for set ${index + 1}. I’ll correct that to ${reps} reps at ${weight} ${unit === "lb" ? "pounds" : "kilograms"}. Is that right?`}};
+      confirm:`I found ${when} ${exercise.name}. You recorded ${set.r} reps at ${set.w} ${set.u === "lb" ? "pounds" : "kilograms"} for set ${ordinal}. I’ll correct that to ${reps} reps at ${weight} ${unit === "lb" ? "pounds" : "kilograms"}. Is that right?`}};
   }
 
   // -------- program changes --------

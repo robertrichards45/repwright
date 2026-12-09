@@ -1218,3 +1218,45 @@ test("unsupported numbered private note reads remain local without authorizing d
     "Show the note for my last set",
   ])assert.equal(C.isNamedSetNoteReadRequest(question),false,question);
 });
+
+test("sparse bilateral History corrections select verified original labels instead of compacted indices", () => {
+  const day = bench("sparse", NOW - DAY, [[135,8],[140,7]]);
+  const [lift,bike] = day.exercises;
+  const mark = (row,n) => ({...row,recordedPosition:{position:n,working:n,shared:n,csv:n}});
+  lift.sets = lift.sets.map((row,i) => mark(row,i+2));
+  bike.sets = [2,3].map(n => mark({...bike.sets[0],id:"cardio"+n,interval:{work:30,recovery:60}},n));
+  const verify = e => e.sets.map(row => String(row.recordedPosition.working));
+  const plan = (request, verifier=verify) => C.planHistoryCorrection([day], request, LIB, NOW, verifier);
+  const req = {daysAgo:1,exercise:"barbell bench press",weight:145,unit:"lb",reps:9};
+  for (const set of [1,4,undefined]) assert.equal(plan({...req,set}).historyCorrectionNoWrite,true);
+  assert.equal(C.planHistoryCorrection([day],{...req,set:2},LIB,NOW).historyCorrectionNoWrite,true);
+  assert.equal(plan({...req,set:2},() => null).historyCorrectionNoWrite,true);
+  assert.equal(plan({...req,set:2},() => ["2","2"]).historyCorrectionNoWrite,true);
+  assert.equal(plan({...req,set:2},() => ["A","3"]).historyCorrectionNoWrite,true);
+  const first = plan({...req,set:2}).proposal;
+  assert.equal(first.setIndex,0);
+  assert.equal(first.rows[0].label,"Set 2");
+  assert.match(first.confirm,/set 2\./);
+  const last = plan({...req,set:-1}).proposal;
+  assert.equal(last.setIndex,1);
+  assert.equal(last.rows[0].label,"Set 3");
+  assert.equal(plan({daysAgo:1,exercise:"barbell bench press",set:1,feedback:"Hard"}).historyCorrectionNoWrite,true);
+  const feedback=plan({daysAgo:1,exercise:"barbell bench press",set:2,feedback:"Hard"}).proposal;
+  assert.equal(feedback.setIndex,0);
+  assert.equal(feedback.rows[0].label,"Set 2 feedback");
+  assert.equal(plan({daysAgo:1,exercise:"barbell bench press",feedback:"Hard"},() => null).proposal.setIndex,null);
+  const cardio = {daysAgo:1,exercise:"treadmill run",heartRate:152};
+  assert.equal(plan({...cardio,set:1}).historyCorrectionNoWrite,true);
+  const secondRound = plan({...cardio,set:2}).proposal;
+  assert.equal(secondRound.setIndex,0);
+  assert.match(secondRound.title,/round 2/);
+  assert.match(secondRound.confirm,/round 2\./);
+  const duplicate=structuredClone(day);
+  duplicate.exercises.push({...structuredClone(bike),uid:"separate-bike"});
+  const refused=C.planHistoryCorrection([duplicate],{...cardio,set:2},LIB,NOW,verify);
+  assert.equal(refused.historyCorrectionNoWrite,true);
+  assert.equal(refused.proposal,undefined);
+  lift.sets.splice(1,1);
+  assert.equal(plan(req).proposal.rows[0].label,"Set 2");
+  assert.equal(C.planHistoryCorrection(SESSIONS,{...req,set:2},LIB,NOW).proposal.rows[0].label,"Set 2");
+});

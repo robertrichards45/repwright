@@ -116,10 +116,91 @@ async def selected_reply_voice_outage(browser):
         await ctx.close()
 
 
+async def delayed_health_enables_explicit_start(browser):
+    """A health response updates an open Live dialog without starting a call."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    hold_health=False
+    health_requested=asyncio.Event()
+    health_release=asyncio.Event()
+    handshakes=[]; unexpected=[]
+    async def route(r):
+        url=r.request.url.split("?",1)[0]
+        if not url.startswith(BASE+"/"):
+            return await r.abort()
+        if url.endswith("/api/health"):
+            if hold_health:
+                health_requested.set()
+                await health_release.wait()
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if url.endswith("/api/live-coach"):
+            handshakes.append(r.request.post_data_json["sdp"])
+            return await r.fulfill(body="mock-answer")
+        if r.request.method!="GET":
+            unexpected.append(url)
+            return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.delayedHealthMic=0;
+      const track={enabled:true,stop(){}};
+      Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
+        delayedHealthMic++;return {getTracks:()=>[track],getAudioTracks:()=>[track]};
+      }});
+      window.RTCPeerConnection=class{
+        addTrack(){}
+        createDataChannel(){return this.events={send(){},close(){}};}
+        createOffer(){return {sdp:'delayed-health-offer'};}
+        setLocalDescription(offer){this.localDescription=offer;}
+        setRemoteDescription(){this.events.onopen();}
+        close(){}
+      };""")
+    page=await ctx.new_page()
+    page.set_default_timeout(5000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#coach")
+    opener=page.get_by_role("button",name="Talk to Coach",exact=True).first
+    await expect(opener).to_be_visible()
+    await page.evaluate("""async()=>{
+      const state=window.__rw.state.S;
+      Object.assign(state.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:true,coachMicMuted:false});
+      await RWDB.put('kv','state',state);
+    }""")
+    hold_health=True
+    try:
+        await page.reload()
+        await asyncio.wait_for(health_requested.wait(),timeout=5)
+        await opener.click()
+        panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+        status=panel.locator("#liveCoachStatus")
+        start=panel.get_by_role("button",name="Start live voice",exact=True)
+        field=panel.get_by_role("textbox",name="Command or question",exact=True)
+        await expect(status).to_contain_text("checking",ignore_case=True)
+        await expect(start).to_be_disabled()
+        await expect(field).to_be_enabled()
+        await field.fill("Keep my unfinished typed question")
+        await panel.evaluate("el=>{window.originalDelayedHealthDialog=el;}")
+        assert not handshakes and not unexpected and await page.evaluate("()=>delayedHealthMic") == 0
+        async with page.expect_response(lambda response:response.url.endswith("/api/health") and response.ok):
+            health_release.set()
+        await expect(start).to_be_enabled()
+        await expect(field).to_have_value("Keep my unfinished typed question")
+        assert await panel.evaluate("el=>el===window.originalDelayedHealthDialog")
+        await start.evaluate("el=>el.click()")  # An untrusted event must not bill or open the mic.
+        assert not handshakes and not unexpected and await page.evaluate("()=>delayedHealthMic") == 0
+        await start.click()
+        await expect(status).to_contain_text("Connected")
+        assert handshakes==["delayed-health-offer"] and await page.evaluate("()=>delayedHealthMic") == 1,(handshakes,await page.evaluate("()=>delayedHealthMic"))
+        assert not unexpected and not errors,(unexpected,errors)
+    finally:
+        health_release.set()
+        await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         await direct_coach_entry_focus(browser)
+        await delayed_health_enables_explicit_start(browser)
         await selected_reply_voice_outage(browser)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
         handshakes, other_calls = [], []
@@ -320,6 +401,8 @@ async def main():
         }""")
         await page.reload()
         await page.goto(BASE+"/#coach")
+        # This case exercises the existing ready-at-open auto-start path.
+        await page.wait_for_function("()=>typeof SERVER!=='undefined' && SERVER.checked && SERVER.ai")
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
         assert len(handshakes)==2 and json.loads(handshakes[-1])["setCapture"] is True
@@ -436,6 +519,8 @@ async def main():
         }""",saved_workout)
         await page.reload()
         await page.goto(BASE+"/#coach")
+        # This case exercises the existing ready-at-open auto-start path.
+        await page.wait_for_function("()=>typeof SERVER!=='undefined' && SERVER.checked && SERVER.ai")
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
         await tool("beyondrep_review_set","dropped-review","First set done: eight reps at 135 pounds, and it felt too light")
@@ -518,6 +603,8 @@ async def main():
         }""")
         await page.reload()
         await page.goto(BASE+"/#coach")
+        # This case exercises the existing ready-at-open auto-start path.
+        await page.wait_for_function("()=>typeof SERVER!=='undefined' && SERVER.checked && SERVER.ai")
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
         count=len(handshakes)

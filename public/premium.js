@@ -1807,6 +1807,20 @@ window.RWPremium = (() => {
     }
     async function musicCommand(action,signal){
       if(signal?.aborted||document.hidden)return null;
+      if(action==="status"){
+        // Report only the observed app-owned player; do not change its
+        // intent, recovery offer or lease, or reveal a local filename.
+        const text=ownsInterruptedMusic(interruptedMusic)
+          ? "Workout music is paused in BeyondRep. Tap Resume workout music in Train."
+          : !musicPlayer||!musicSource ? "No workout music file is selected in BeyondRep."
+          : pendingMusicStart&&ownsMusicStart(pendingMusicStart)&&musicWantsPlayback&&musicPlayer.paused
+            ? "Workout music is starting in BeyondRep."
+          : musicPlayer.ended ? "The selected workout music has finished in BeyondRep."
+          : !musicPlayer.paused ? "Workout music is playing."
+          : musicPlayer.currentTime>0 ? "Workout music is paused in BeyondRep."
+          : "Workout music is ready but not playing in BeyondRep.";
+        return {text,quiet:true};
+      }
       if(action==="external")return {text:"BeyondRep can open Spotify or Apple Music, but can’t control their playback here.",quiet:true};
       if(!musicPlayer||!musicSource)return {text:"Choose an audio file in Workout music first.",quiet:true};
       if(action==="next"){
