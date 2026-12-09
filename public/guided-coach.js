@@ -703,7 +703,7 @@
 
   // Pair rounds only when the saved row order and recorded completions
   // prove an exact A1/B1/A2/B2 prefix. This never repairs or reorders a log.
-  function resolvePairedGuidedSet(exercises,index){
+  function resolvePairedGuidedSets(exercises,index){
     if(!Array.isArray(exercises)||!Number.isInteger(index)||index<0||index>=exercises.length)return null;
     const group=exercises[index]?.group;
     if(typeof group!=="string"||!group.trim())return null;
@@ -719,21 +719,24 @@
         row.excludeFromWorkout||row.interval||row.run||(row.sec!=null&&row.sec!=="")||row.feedback?.effort==="pain"||
         (row.done!==undefined&&row.done!==false&&row.done!==true))))return null;
     if(members[0].sets.length!==members[1].sets.length)return null;
-    let next=null,lastAt=0;
+    const next=[];
+    let lastAt=0;
     for(let si=0;si<members[0].sets.length;si++){
       for(let member=0;member<2;member++){
         const row=members[member].sets[si];
         if(row.done===true){
-          if(next||!Number.isSafeInteger(row.at)||row.at<=lastAt)return null;
+          if(next.length||!Number.isSafeInteger(row.at)||row.at<=lastAt)return null;
           lastAt=row.at;
         }else{
           if(row.at!=null)return null;
-          next??={ei:pair[member],si};
+          if(next.length<2)next.push({ei:pair[member],si});
         }
       }
     }
     return next;
   }
+
+  const resolvePairedGuidedSet=(exercises,index)=>resolvePairedGuidedSets(exercises,index)?.[0]??null;
 
   const voices = ["marin", "cedar", "coral", "verse", "sage", "ash", "alloy", "ballad", "echo", "shimmer"];
   const styleVoices = P.autoVoices;
@@ -759,7 +762,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {resolvePairedGuidedSet, isUnscopedPresentPain, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

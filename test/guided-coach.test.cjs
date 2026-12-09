@@ -1618,10 +1618,12 @@ test("Guided paired set uses exact A1/B1/A2/B2 prefix without rewriting rows",()
   for(const [i,next] of order.entries()){
     const snapshot=JSON.stringify(exercises);
     assert.deepEqual(RWGuided.resolvePairedGuidedSet(exercises,1),next);
+    assert.deepEqual(RWGuided.resolvePairedGuidedSets(exercises,1),order.slice(i,i+2));
     assert.equal(JSON.stringify(exercises),snapshot);
     Object.assign(exercises[next.ei].sets[next.si],{done:true,at:1000+i});
   }
   assert.equal(RWGuided.resolvePairedGuidedSet(exercises,2),null);
+  assert.deepEqual(RWGuided.resolvePairedGuidedSets(exercises,2),[]);
   assert.equal(RWGuided.resolvePairedGuidedSet(exercises,0),null);
 });
 test("Guided paired set fails closed for legacy ambiguity or unsupported pair structure",()=>{
@@ -1648,6 +1650,7 @@ test("Guided paired set fails closed for legacy ambiguity or unsupported pair st
     const exercises=exactPairedStrength();
     mutate(exercises);
     assert.equal(RWGuided.resolvePairedGuidedSet(exercises,1),null,String(mutate));
+    assert.equal(RWGuided.resolvePairedGuidedSets(exercises,1),null,String(mutate));
   }
 });
 
