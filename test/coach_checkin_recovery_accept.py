@@ -214,7 +214,7 @@ async def main():
             await RWDB.put('kv','state',s);
             await RWDB.put('kv','active',{id:'mute-fixture',name:'Muted check-in',start:Date.now(),swaps:[],
               exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
-                target:{sets:2,reps:8,rest:60},sets:[{id:'one',t:'n'},{id:'two',t:'n'}]}]});
+                target:{sets:2,reps:8,rest:60},sets:[{id:'one',t:'n'},{id:'two',t:'n'},{id:'three',t:'n'}]}]});
         }""")
         await page.goto(BASE + "/#train")
         await page.reload()
@@ -248,6 +248,19 @@ async def main():
         await page.get_by_role("button",name="Type check-in",exact=True).click()
         await expect(sheet).to_contain_text("Barbell bench press · Set 1")
         await sheet.get_by_label("Workout feedback",exact=True).fill("Grip shifted on the last rep.")
+        # A workout-wide edit lands after the question and just before its write.
+        await page.evaluate("""() => {
+          const compare = RWDB.compareAndPutActive;
+          window.__feedbackWriteAttempts = 0;
+          RWDB.compareAndPutActive = async (before,after) => {
+            if (++__feedbackWriteAttempts === 1) {
+              const current = await RWDB.get('kv','active');
+              current.workoutNote = 'Worked out during lunch';
+              await RWDB.put('kv','active',current);
+            }
+            return compare(before,after);
+          };
+        }""")
         await sheet.get_by_role("button",name="Save check-in",exact=True).click()
         await expect(guided).to_contain_text("Saved feedback for Barbell bench press, set 1.")
         sets=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
@@ -255,6 +268,42 @@ async def main():
         assert (await page.evaluate("()=>__mic.filter(m=>m.type==='guidedListen').length"))==1
         await page.get_by_role("button",name="Type check-in",exact=True).click()
         await expect(sheet.get_by_label("Command or question",exact=True)).to_be_visible()
+        assert await page.evaluate("() => __feedbackWriteAttempts") == 2
+        assert await page.evaluate("async () => (await RWDB.get('kv','active')).workoutNote") == "Worked out during lunch"
+        await expect(page.locator("[data-set-feedback]").first).to_contain_text("Grip shifted on the last rep.")
+        await page.keyboard.press("Escape")
+        # The same set changing is not safe to retry. Another window's newer
+        # answer must never be overwritten by Coach's stale prompt.
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideEffort").check()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideStart").click()
+        for col,value in [("w","115"),("r","7")]:
+            await page.locator(f'input[data-in="{col}"][data-ei="0"][data-si="1"]').fill(value)
+        await done(1).click()
+        await expect(guided).to_contain_text("How did that set feel")
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await sheet.get_by_label("Workout feedback",exact=True).fill("This came from an old prompt")
+        await page.evaluate("""() => {
+          const compare = RWDB.compareAndPutActive;
+          window.__feedbackWriteAttempts = 0;
+          RWDB.compareAndPutActive = async (before,after) => {
+            if (++__feedbackWriteAttempts === 1) {
+              const active = await RWDB.get('kv','active');
+              active.exercises[0].sets[1].feedback = {effort:'hard',note:'Newer exact set answer'};
+              await RWDB.put('kv','active',active);
+            }
+            return compare(before,after);
+          };
+        }""")
+        await sheet.get_by_role("button",name="Save check-in",exact=True).click()
+        await expect(guided).to_contain_text("Your answer wasn’t saved")
+        assert await page.evaluate("() => __feedbackWriteAttempts") == 1
+        sets = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets")
+        assert sets[0]["feedback"]["note"] == "Grip shifted on the last rep."
+        assert sets[1]["feedback"]["note"] == "Newer exact set answer"
+        assert not await page.evaluate("() => sessionStorage.getItem('beyondrep.set-feedback-retry.v1')")
         assert not errors, errors
         assert not requests, requests
         await browser.close()
