@@ -316,6 +316,47 @@
     if(!count)return {invalid:"There’s no future workout on that weekday with a different phase setting. Nothing changed."};
     return {count,rows,next:{...program,blocks:finish(blocks)}};
   }
+  function planFuturePhaseRoutineBundle(program,{weekday,firstWeek,routines,readRoutine,routineText}={}){
+    const phases=["warmup","cooldown"];
+    const clean=(phase,rows)=>{
+      if(!Array.isArray(rows)||rows.some(row=>!row)||typeof readRoutine!=="function")return null;
+      try{return readRoutine(phase,rows);}catch{return null;}
+    };
+    const wanted=Object.fromEntries(phases.map(phase=>[phase,clean(phase,routines?.[phase])]));
+    if(!Number.isInteger(weekday)||weekday<0||weekday>6||!Number.isInteger(firstWeek)||firstWeek<1||
+       phases.some(phase=>!wanted[phase]))
+      return {invalid:"Choose one weekday and two or three different activities with exact whole minutes for each sequence. Nothing changed."};
+    const total=program?.weeksTotal;
+    if(!Number.isInteger(total)||firstWeek>total||!Array.isArray(program?.blocks)||program.blocks.some(block=>!Array.isArray(block?.weeks)))
+      return {invalid:"This program has no future workouts to edit. Nothing changed."};
+    const groups=program.blocks.map(block=>({original:block, split:isolateWeeks({blocks:[block]},firstWeek,total)}));
+    const blocks=groups.flatMap(group=>group.split),changed=new Set(),rows=[],weeks=new Set();
+    // Each future occurrence must resolve to one block and one eligible day.
+    const occurrences=new Map();
+    for(const block of blocks.filter(block=>block._target))
+      for(const week of block.weeks)occurrences.set(week,(occurrences.get(week)||0)+1);
+    if([...occurrences].some(([week,count])=>!Number.isInteger(week)||count!==1))
+      return {invalid:"Some future workouts overlap in your saved plan. I didn’t change either sequence."};
+    const display=value=>routineText?.(value)||"Coach suggestion";
+    for(const block of blocks.filter(block=>block._target)){
+      const matches=Array.isArray(block.days)?block.days.filter(day=>day?.dow===weekday):[];
+      if(matches.length>1)return {invalid:"More than one workout uses that weekday in a future week. I didn’t change either sequence."};
+      if(matches.length!==1||!Array.isArray(matches[0].items)||
+         !matches[0].items.some(item=>item&&item.kind!=="rest"&&item.kind!=="warmup"))continue;
+      const day=matches[0], current=day.phaseRoutines?.version===1?day.phaseRoutines:{};
+      const before=Object.fromEntries(phases.map(phase=>[phase,clean(phase,current[phase])]));
+      if(phases.every(phase=>JSON.stringify(before[phase])===JSON.stringify(wanted[phase])))continue;
+      day.phaseRoutines={...current,version:1,...clone(wanted)};
+      changed.add(block);
+      for(const week of block.weeks)weeks.add(week);
+      if(rows.length<6)for(const phase of phases)rows.push({
+        label:`${day.name||"Workout day"} · ${phase==="warmup"?"Warm-up":"Cool-down"}`,
+        before:display(before[phase]),after:display(wanted[phase])
+      });
+    }
+    if(!weeks.size)return {invalid:"There’s no future workout on that weekday with different phase sequences. Nothing changed."};
+    return {count:weeks.size,rows,next:{...program,blocks:groups.flatMap(({original,split})=>split.some(block=>changed.has(block))?finish(split):[clone(original)])},weeks:[...weeks].sort((a,b)=>a-b)};
+  }
   const itemName = (item, library) => item.ex || library.find(x => x.id === item.exId)?.n || item.exId;
 
   // Replace one exercise. Sets and reps carry over; the old load does not (different movement, different strength).
@@ -865,35 +906,69 @@
     if(!m||!m[1]&&!m[4]||/\b(?:going forward|moving forward|from now on|every week)\b/.test(m[3]))return null;
     return {phase:m[2].startsWith("warm")?"warmup":"cooldown",routine:phaseRoutineRows(m[3])};
   }
-  function parseActivePhaseRoutineBundle(words){
+  function phaseRoutineBundleClauses(words,scope){
     const raw=String(words||"").normalize("NFKC").trim();
     if(raw.length>1000)return null;
     // Retain list/command separators that generic normalize intentionally drops.
     const text=raw.split(/([,;])/).map((part,index)=>index%2?part:normalize(part)).join("")
       .replace(/^(?:(?:hey |ok |okay )?coach[:,]?\s*)?(?:(?:can|could|would) you )?(?:please )?/,"");
-    const headline=String.raw`(?:set|change|make) (?:my |the )?(today's )?(warm[ -]?up|cool[ -]?down) (?:activity )?sequence\b`;
+    const headline=String.raw`(?:set|change|make) (?:my |the )?(`+scope+String.raw`)?(warm[ -]?up|cool[ -]?down) (?:activity )?sequence\b`;
     const first=new RegExp("^"+headline).exec(text);
     if(!first)return null;
     const subsequent=new RegExp(String.raw`(?:\s*[,;]+\s*(?:and\s+)?|\s+and\s+)(?:please )?`+headline,"g");
     const rest=text.slice(first[0].length), clauses=[...rest.matchAll(subsequent)];
     if(!clauses.some(clause=>clause[2].startsWith("warm")!==first[2].startsWith("warm")))return null;
-    if(new RegExp(String.raw`\b(?:tomorrow|yesterday|last|next|future|past|permanent(?:ly)?|every|all workouts|all sessions|rest of|going forward|moving forward|from now on|\d{4}-\d{2}-\d{2}|`+DAYS.join("|")+String.raw`)\b`).test(text))return null;
-    const currentTail=/(?:\s|[,;])+(?:for )?(?:this workout only|today only)$/;
-    const current=currentTail.exec(rest);
-    if(!first[1]&&!current&&!clauses.some(clause=>clause[1]))return null;
-    const invalid={routines:null,invalid:true};
-    if(clauses.length!==1)return invalid;
+    return {text,first,rest,clauses};
+  }
+  function phaseRoutineBundleRows(first,rest,clauses,tail){
+    if(clauses.length!==1)return null;
     const [second]=clauses;
-    const content=[rest.slice(0,second.index),rest.slice(second.index+second[0].length,current?.index)];
+    const content=[rest.slice(0,second.index),rest.slice(second.index+second[0].length,tail?.index)];
     const routines={};
     for(const [i,phase] of [first[2],second[2]].entries()){
       const body=/^\s+(?:to|as)\s+(.+)$/.exec(content[i]);
-      if(!body)return invalid;
+      if(!body)return null;
       const rows=phaseRoutineRows(body[1]);
-      if(rows.some(row=>!row))return invalid;
+      if(rows.some(row=>!row))return null;
       routines[phase.startsWith("warm")?"warmup":"cooldown"]=rows;
     }
-    return {routines};
+    return routines;
+  }
+  function parseActivePhaseRoutineBundle(words){
+    const parsed=phaseRoutineBundleClauses(words,"today's ");
+    if(!parsed)return null;
+    const {text,first,rest,clauses}=parsed;
+    if(new RegExp(String.raw`\b(?:tomorrow|yesterday|last|next|future|past|permanent(?:ly)?|every|all workouts|all sessions|rest of|going forward|moving forward|from now on|\d{4}-\d{2}-\d{2}|`+DAYS.join("|")+String.raw`)\b`).test(text))return null;
+    const current=/(?:\s|[,;])+(?:for )?(?:this workout only|today only)$/.exec(rest);
+    if(!first[1]&&!current&&!clauses.some(clause=>clause[1]))return null;
+    const routines=phaseRoutineBundleRows(first,rest,clauses,current);
+    return routines?{routines}:{routines:null,invalid:true};
+  }
+  function parseFuturePhaseRoutineBundle(words){
+    const day=DAYS.join("|");
+    const parsed=phaseRoutineBundleClauses(words,"(?:"+day+")'s ");
+    if(!parsed)return null;
+    const {text,first,rest,clauses}=parsed;
+    const tail=/(?:\s|[,;])+(?:going forward|moving forward|from now on)$/.exec(rest);
+    if(!tail||/\b(?:today|this workout|this session|tomorrow|yesterday|last|next|past|only|one time|this time|just once|going forward|moving forward|from now on|\d{4}-\d{2}-\d{2})\b/.test(text.slice(0,text.length-rest.length+tail.index)))return null;
+    const weekdays=[...text.matchAll(new RegExp(String.raw`\b(`+day+String.raw`)\b`,"g"))].map(hit=>hit[1]);
+    const scoped=[first,...clauses].flatMap(clause=>clause[1]?[clause[1].slice(0,-3)]:[]);
+    if(!scoped.length||scoped.length!==weekdays.length||new Set(weekdays).size!==1)return null;
+    const weekday=DAYS.indexOf(scoped[0]),routines=phaseRoutineBundleRows(first,rest,clauses,tail);
+    return routines?{weekday,routines}:{weekday,routines:null,invalid:true};
+  }
+  function parseUnscopedPhaseRoutineBundle(words){
+    const parsed=phaseRoutineBundleClauses(words,"");
+    if(!parsed)return null;
+    const {text,first,rest,clauses}=parsed;
+    // This lane only asks where to apply an edit. Never reinterpret an
+    // explicit but unsupported calendar scope, caveat or negative command.
+    const scope=String.raw`today|tonight|tomorrow|yesterday|now|next|last|previous|upcoming|past|future|current|active|every|each|always|never|only|once|permanen\w*|this (?:workout|session|training|week|month|year|time)|saved (?:plan|schedule)|(?:for|in|throughout) (?:my |the |this )?(?:program|plan|schedule|workout|session)|(?:whole|entire|all) (?:program|plan|workouts?|sessions?|weeks?)|recur\w*|weeks?|months?|years?|days?|weekday|weekend|daily|weekly|monthly|tues?|weds?|thurs?|fri|sat|sun|mon|january|february|march|april|may|june|july|august|september|october|november|december`;
+    const caveat=/\b(?:if|unless|provided|assuming|suppose|hypothetically|not|no|don't|doesn't|didn't|can't|couldn't|won't|wouldn't|shouldn't|should|whether|instead of|what about|rather than)\b/;
+    if(new RegExp(String.raw`\b(?:`+scope+"|"+DAYS.join("|")+String.raw`)\b`).test(text)||caveat.test(text)||
+       /\b(?:moving|going) forward\b|\b\d{1,4}[-/]\d{1,2}(?:[-/]\d{1,4})?\b|\b\d{1,4}\.\d{1,2}\.\d{1,4}\b|\bon (?:the )?\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\b|\b(?:jan|feb|mar|apr|jul|aug|sep|sept|oct|nov|dec)\.?\s+\d{1,2}\b/.test(text))return null;
+    const routines=phaseRoutineBundleRows(first,rest,clauses);
+    return routines?{routines}:{routines:null,invalid:true};
   }
   function parseFuturePhaseRoutine(words){
     const text=normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:(?:can|could|would) you )?(?:please )?/,"");
@@ -1101,8 +1176,8 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,planFuturePhaseTarget,
+  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

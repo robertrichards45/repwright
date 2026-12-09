@@ -666,3 +666,94 @@ test('phase bundle fails closed if incomplete, malformed, duplicated, or not exp
    "Set today's warm-up sequence to 4 minutes stationary bike and then 2 minutes elliptical",
  ]) assert.equal(C.parseActivePhaseRoutineBundle(phrase),null,phrase);
 });
+
+test('future paired phase request has one explicit recurring weekday in either order',()=>{
+ const warmup=[{id:'spin-bike-steady',minutes:4},{id:'elliptical-steady',minutes:2}];
+ const cooldown=[{id:'rowing-machine-steady',minutes:3},{id:'spin-bike-steady',minutes:2}];
+ const expected={weekday:1,routines:{warmup,cooldown}};
+ for(const phrase of [
+   "Set Monday’s warm-up sequence to 4 minutes stationary bike then 2 minutes elliptical; and set the cool-down sequence to 3 minutes rowing machine then 2 minutes stationary bike going forward",
+   "Set the cool-down sequence to 3 minutes rowing machine, 2 minutes stationary bike and set Monday's warm-up sequence to 4 minutes stationary bike and then 2 minutes elliptical moving forward",
+   "Hey Coach, change Monday's cool-down sequence to 3 minutes rowing machine and 2 minutes stationary bike; set Monday's warm-up sequence to 4 minutes stationary bike; 2 minutes elliptical from now on."
+ ]) assert.deepEqual(C.parseFuturePhaseRoutineBundle(phrase),expected,phrase);
+ for(const phrase of [
+   "Don't set Monday's warm-up sequence to 4 minutes stationary bike and set the cooldown sequence to 3 minutes rowing machine going forward",
+   "Set today's warm-up sequence to 4 minutes stationary bike and set Monday's cooldown sequence to 3 minutes rowing machine going forward",
+   "Set Monday's warm-up sequence to 4 minutes stationary bike and set today's cooldown sequence to 3 minutes rowing machine going forward",
+   "Set Monday's warm-up sequence to 4 minutes stationary bike and set Tuesday's cooldown sequence to 3 minutes rowing machine going forward",
+   "Set Monday's warm-up sequence to 4 minutes stationary bike today only and set Monday's cooldown sequence to 3 minutes rowing machine going forward",
+   "Set Monday's warm-up sequence to 4 minutes stationary bike going forward and set Monday's cooldown sequence to 3 minutes rowing machine going forward",
+   "Set the warm-up sequence to 4 minutes stationary bike and set the cooldown sequence to 3 minutes rowing machine going forward",
+   "Set Monday's warm-up sequence to 4 minutes stationary bike and 2 minutes elliptical going forward",
+ ]) assert.equal(C.parseFuturePhaseRoutineBundle(phrase),null,phrase);
+ for(const phrase of [
+   "Set Monday's warm-up sequence and set the cooldown sequence to 3 minutes rowing machine going forward",
+   "Set Monday's warm-up sequence to 4 minutes stationary bike and set the cooldown sequence to 3 seconds rowing machine from now on",
+   "Set Monday's warm-up sequence to 4 minutes stationary bike and set the cooldown sequence to 3 minutes rowing machine; change the warm-up sequence to 5 minutes elliptical moving forward",
+ ]) assert.deepEqual(C.parseFuturePhaseRoutineBundle(phrase),{weekday:1,routines:null,invalid:true},phrase);
+});
+
+test('future paired phase planning validates both, keeps unchanged blocks intact and reports exact changed weeks',()=>{
+ const P=require('../public/workout-phases.js');
+ const bike={id:'spin-bike-steady',minutes:4},elliptical={id:'elliptical-steady',minutes:2},rower={id:'rowing-machine-steady',minutes:3};
+ const routines={warmup:[bike,elliptical],cooldown:[rower,bike]};
+ const input={weekday:1,firstWeek:2,routines,readRoutine:P.readRoutine,routineText:P.routineText};
+ const monday={dow:1,name:'Monday',items:[{kind:'strength',id:'spare'}],
+   phaseRoutines:{version:1,warmup:routines.warmup,cooldown:[bike,rower],metadata:'preserved'},phaseTargets:{version:1,warmup:4}};
+ const tuesday={...monday,dow:2,name:'Tuesday'};
+ const noChange={...monday,phaseRoutines:{version:1,...routines}};
+ const rest={...monday,items:[{kind:'rest'},{kind:'warmup'}]};
+ const template=(weeks,days)=>({weeks,days,name:'Block'});
+ const p={id:'training',weeksTotal:10,blocks:[
+   template([1,2,3],[monday,tuesday]),template([4],[noChange,tuesday]),template([5],[tuesday]),
+   template([6],[rest,tuesday]),template([7,8],[noChange,tuesday])]};
+ const original=structuredClone(p);
+ const result=C.planFuturePhaseRoutineBundle(p,input);
+ assert.deepEqual(result.weeks,[2,3]);
+ assert.equal(result.count,2);
+ assert.deepEqual(result.next.blocks[0],template([1],[monday,tuesday]));
+ assert.deepEqual(result.next.blocks[1].days[0],{...monday,phaseRoutines:{...monday.phaseRoutines,...routines}});
+ assert.deepEqual(result.next.blocks[1].days[1],tuesday);
+ assert.deepEqual(result.next.blocks.slice(2),original.blocks.slice(1));
+ assert.deepEqual(result.rows.map(row=>row.label),["Monday · Warm-up","Monday · Cool-down"]);
+ assert.equal(result.rows[0].before,result.rows[0].after);
+ assert.notEqual(result.rows[1].before,result.rows[1].after);
+ assert.deepEqual(p,original);
+ assert.ok(C.planFuturePhaseRoutineBundle(p,{...input,routines:{...routines,cooldown:[rower,rower]}}).invalid);
+ assert.ok(C.planFuturePhaseRoutineBundle(p,{...input,firstWeek:11}).invalid);
+ assert.ok(C.planFuturePhaseRoutineBundle(result.next,input).invalid);
+ assert.match(C.planFuturePhaseRoutineBundle({...p,blocks:[...p.blocks,template([7],[monday])]},input).invalid,/overlap/);
+ const duplicate=p.blocks.map((block,i)=>i===2?template([5],[monday,monday,tuesday]):block);
+ assert.match(C.planFuturePhaseRoutineBundle({...p,blocks:duplicate},input).invalid,/More than one workout/);
+ assert.deepEqual(p,original);
+});
+
+test('an unscoped explicit two-phase bundle preserves both sequences for one scope question',()=>{
+ const bike={id:'spin-bike-steady',minutes:5},row={id:'rowing-machine-steady',minutes:2};
+ const expected={routines:{warmup:[bike,row],cooldown:[{...row,minutes:3},{...bike,minutes:2}]}};
+ for(const phrase of [
+   "Change my warm-up sequence to five minutes stationary bike then two minutes rowing machine; and set my cool-down sequence to three minutes rowing machine then two minutes stationary bike",
+   "Coach, can you set the cool-down sequence to 3 minutes rowing machine, 2 minutes stationary bike and set the warm-up sequence to 5 minutes stationary bike, 2 minutes rowing machine?",
+ ]) assert.deepEqual(C.parseUnscopedPhaseRoutineBundle(phrase),expected,phrase);
+ for(const phrase of [
+   "Set the warm-up sequence to 5 minutes stationary bike; and set the cool-down sequence",
+   "Set the warm-up sequence to 5 minutes stationary bike; set the cool-down sequence to 3 seconds rowing machine",
+   "Set the warm-up sequence to 5 minutes stationary bike; set the cool-down sequence to 2.5 minutes rowing machine",
+   "Set the warm-up sequence to 5 minutes stationary bike; set the cool-down sequence to 3 minutes rowing machine; change the warm-up sequence to 2 minutes elliptical",
+ ]) assert.deepEqual(C.parseUnscopedPhaseRoutineBundle(phrase),{routines:null,invalid:true},phrase);
+});
+
+test('scope clarification never strips date, recurrent, conditional or negated context',()=>{
+ const base="Set the warm-up sequence to 5 minutes stationary bike and set the cool-down sequence to 3 minutes rowing machine";
+ for(const phrase of [
+   base.replace('the warm-up',"today's warm-up"),
+   base.replace('the cool-down',"Monday's cool-down")+' going forward',
+   base.replace('the warm-up',"today's warm-up")+' from now on',
+   base+' this workout only',base+' for the current session',base+' today',base+' tomorrow',
+   base+' for Wed.',base+' for November 12',base+' for Dec. 12',base+' on 2026-12-09',base+' on 12/09',base+' on the 12th',
+   base+' on all recurring workouts',base+' if my knee feels better',base+' unless I skip training',
+   base+' but not the cool-down',
+   "Don't "+base,"Should I "+base,"If the bike is free, "+base,
+   "Set the warm-up sequence to 5 minutes bike and elliptical",
+ ]) assert.equal(C.parseUnscopedPhaseRoutineBundle(phrase),null,phrase);
+});

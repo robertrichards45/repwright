@@ -7770,7 +7770,8 @@ function liveCoach(previewOnly = false) {
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||coachSetPairRequested(words)||coachActivePhaseRequest(words)||(RWCoachActions.parseFuturePhaseTarget(words)||RWCoachActions.parseFuturePhaseActivity(words)||RWCoachActions.parseFuturePhaseRoutine(words))||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
+      if(cardio||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
+         coachUnscopedPhaseRequest(words)||pairedPhaseQuestion()||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
         if(r)return {text:r.text,quiet:true};
@@ -7784,6 +7785,8 @@ function liveCoach(previewOnly = false) {
       if(coachSetNoteRequested(words))return {text:"Open Coach chat to see the private note on screen.",saved:false};
       if(["skip_rest_timer","get_rest_timer"].includes(RWGuided.parse(words).type)||pendingCoachChange()?.restTimer)
         return {text:"Use the written rest review in BeyondRep to control the timer. Nothing was changed here.",saved:false};
+      if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
+        return {text:"Choose the workout scope in BeyondRep. Nothing was changed here.",saved:false};
       if(coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
         return {text:"Open the written review in BeyondRep to correct that saved set. Nothing was changed here.",saved:false};
       return coachVoiceChange(words,options);
@@ -7894,13 +7897,14 @@ function coachActivePhaseRequest(words) {
   return {phase:m[2].startsWith("warm")?"warmup":"cooldown",minutes:Number.isFinite(Number(m[3]))?Number(m[3]):wordsToMinutes.indexOf(m[3])};
 }
 async function coachActivePhaseRoutine(q,{phase,routine,routines,invalid}){
-  if(invalid)return coachPost(q,"Give both activity sequences and the exact whole minutes for each activity, for this workout only. Nothing changed.");
+  const reject=message=>routines!==undefined?pairedPhaseNoWrite(q,message):coachPost(q,message);
+  if(invalid)return reject("Give both activity sequences and the exact whole minutes for each activity, for this workout only. Nothing changed.");
   const workout=ACTIVE,engine=window.RWWorkoutPhases;
-  if(!workout||!engine)return coachPost(q,"Start a workout in Train before changing its activity sequence. Nothing changed.");
+  if(!workout||!engine)return reject("Start a workout in Train before changing its activity sequence. Nothing changed.");
   const requested=routines||{[phase]:routine};
   const phases=["warmup","cooldown"].filter(key=>Object.hasOwn(requested,key));
   if(!phases.length||phases.length!==Object.keys(requested).length)
-    return coachPost(q,"I couldn’t identify the phases to change. Nothing changed.");
+    return reject("I couldn’t identify the phases to change. Nothing changed.");
   const both=phases.length===2, labels={warmup:"Warm-up",cooldown:"Cool-down"};
   const allowPlan=key=>{
     if(mayAdjustPhaseRoutine(workout,key))return true;
@@ -7912,7 +7916,7 @@ async function coachActivePhaseRoutine(q,{phase,routine,routines,invalid}){
   };
   const fits=id=>phaseActivityFits(workout,id), unavailable=()=>phases.find(key=>!allowPlan(key));
   const blocked=unavailable();
-  if(blocked)return coachPost(q,both?`The ${labels[blocked].toLowerCase()} can’t be edited right now, so I didn’t change either phase.`:
+  if(blocked)return reject(both?`The ${labels[blocked].toLowerCase()} can’t be edited right now, so I didn’t change either phase.`:
     "That phase can’t be edited right now. Nothing changed.");
   const selected={}, current={};
   try{
@@ -7923,9 +7927,9 @@ async function coachActivePhaseRoutine(q,{phase,routine,routines,invalid}){
       selected[key]=engine.readRoutine(key,requested[key],fits);
       if(!selected[key])throw Error("Choose two or three supported activities for each phase you want to change.");
     }
-  }catch(error){return coachPost(q,error.message+" Nothing changed.");}
+  }catch(error){return reject(error.message+" Nothing changed.");}
   if(phases.every(key=>JSON.stringify(selected[key])===JSON.stringify(current[key])))
-    return coachPost(q,both?"Those sequences are already set for this workout. Nothing changed.":"That sequence is already set for this workout. Nothing changed.");
+    return reject(both?"Those sequences are already set for this workout. Nothing changed.":"That sequence is already set for this workout. Nothing changed.");
   const expected=guidedWorkoutKey(workout), draft=JSON.parse(expected);
   draft.phaseRoutines={...(engine.scheduledRoutines(workout)||{}),version:1,...selected};
   const rows=phases.map(key=>({label:labels[key],before:engine.routineText(current[key])||"Coach suggestion",after:engine.routineText(selected[key])}));
@@ -7976,7 +7980,149 @@ async function coachActivePhaseTarget(q,request){
         after:()=>{if(route()==="train")render();}};
     },`Change only this workout’s ${label.toLowerCase()} ${detail} to ${movement?chosen:`${minutes} minutes`}? This won’t start the timer, log activity, or change the saved plan.`);
 }
+function coachUnscopedPhaseRequest(words) {
+  return window.RWCoachActions?.parseUnscopedPhaseRoutineBundle?.(words)||null;
+}
+function pairedPhaseQuestion() {
+  return ["pairedPhaseScope","pairedPhaseWeekday"].includes(coachChangeQuestion?.kind)?coachChangeQuestion:null;
+}
+const pairedPhaseNoWriteCopy="Neither phase change is waiting for confirmation. Use the button on the other review to apply it.";
+function pairedPhaseNoWrite(q,message,at=Date.now()) {
+  return coachPost(q,message,{pairedPhaseNoWriteAt:at});
+}
+function recentPairedPhaseNoWrite(text,parsed){
+  if(!coachApprovalDirection(text,parsed))return null;
+  const latest=CHAT.findLast(row=>row.role==="assistant");
+  const at=latest?.pairedPhaseNoWriteAt, now=Date.now();
+  return latest?.local===true&&Number.isFinite(at)&&now>=at&&now-at<90000?at:null;
+}
+async function askPairedPhaseScope(q,request){
+  if(request.invalid||!request.routines)
+    return pairedPhaseNoWrite(q,"Give two or three supported activities and exact whole minutes for each phase. Nothing changed.");
+  const program=prog();
+  if(!program&&!ACTIVE)return pairedPhaseNoWrite(q,"Start a workout or activate a saved program before deciding where to change both phases. Nothing changed.");
+  return coachAsk(q,"Should both activity sequences change for this workout only, or for future workouts?",
+    {kind:"pairedPhaseScope",routines:request.routines,workout:guidedWorkoutKey(ACTIVE),programId:program?.id??null,
+      program:program?JSON.stringify(program):null,schedule:program?RWDB.scheduleStamp(S):null,
+      until:Date.now()+120000},
+    [["current","This workout only"],["future","Future workouts"]]);
+}
+async function continuePairedPhaseScope(q,asked,parsed,text){
+  const currentScope=asked.kind==="pairedPhaseScope";
+  const days=asked.weekdays||[];
+  const choice=currentScope?
+    (/^(?:this workout only|today only|just this workout)$/.test(text)?"current":
+      /^(?:future workouts|going forward|from now on)$/.test(text)?"future":null):
+    days.find(day=>[day.label.toLowerCase(),"on "+day.label.toLowerCase(),day.label.toLowerCase()+"s"].includes(text))?.dow;
+  const direction=coachApprovalDirection(text,parsed);
+  if(choice==null&&!direction)return false;
+  const fail=async message=>{
+    if(coachChangeQuestion===asked){coachChangeQuestion=null;await pairedPhaseNoWrite(q,message);}
+    return true;
+  };
+  const expired="That scope question expired. Ask again before making either phase change.";
+  if(direction==="cancel"||Date.now()>=asked.until)
+    return fail(direction==="cancel"?"No phase changes were made.":expired);
+  if(asked.resolving){
+    await coachPost(q,"I’m checking that scope. Nothing changed.");
+    return true;
+  }
+  if(choice==null){
+    await coachPost(q,"Choose a scope before confirming either sequence. Nothing changed.",
+      {choices:asked.choices.map(([value,label])=>({value,label}))});
+    return true;
+  }
+  // Keep owning resolution while awaiting storage. A generic reply must not
+  // fall through to an unrelated older approval during either read.
+  asked.resolving=true;
+  if(choice==="current"){
+    if(!asked.workout)return fail("There isn’t a workout in progress. Start one before choosing this workout only.");
+    const saved=await RWDB.get("kv","active").catch(()=>null);
+    if(coachChangeQuestion!==asked)return true;
+    if(Date.now()>=asked.until)return fail(expired);
+    if(guidedWorkoutKey(saved)!==asked.workout||guidedWorkoutKey(ACTIVE)!==asked.workout)
+      return fail("The workout changed. Ask again before choosing a scope.");
+    coachChangeQuestion=null;
+    await coachActivePhaseTarget(q,{routines:asked.routines});return true;
+  }
+  if(!asked.programId)return fail("There isn’t a saved active program. Choose one before changing future workouts.");
+  const [stored,settings]=await Promise.all([RWDB.get("programs",asked.programId),RWDB.get("kv","state")]).catch(()=>[]);
+  if(coachChangeQuestion!==asked)return true;
+  if(Date.now()>=asked.until)return fail(expired);
+  const program=prog();
+  if(program?.id!==asked.programId||!settings||S.pause||settings.pause||JSON.stringify(program)!==asked.program||
+    JSON.stringify(stored)!==asked.program||RWDB.scheduleStamp(S)!==asked.schedule||RWDB.scheduleStamp(settings)!==asked.schedule)
+    return fail("The saved plan or schedule changed. Ask again before choosing a scope.");
+  if(choice==="future"){
+    const weekdays=DOWL.map((label,dow)=>({label,dow})).filter(({dow})=>program.blocks.some(block=>block.days.some(day=>
+      day.dow===dow&&day.items.some(item=>item.kind!=="warmup"&&item.kind!=="rest"))));
+    if(!weekdays.length)return fail("There aren’t any scheduled workout weekdays in this plan. Nothing changed.");
+    await coachAsk(q,"Which weekday should get both sequences going forward?",
+      {...asked,kind:"pairedPhaseWeekday",resolving:false,weekdays},weekdays.map(({label})=>[label.toLowerCase(),label]));
+    return true;
+  }
+  coachChangeQuestion=null;
+  await coachFuturePhaseTarget(q,{weekday:choice,routines:asked.routines});
+  return true;
+}
+function coachFuturePhaseRequest(words){
+  const C=window.RWCoachActions;
+  return C?.parseFuturePhaseRoutineBundle?.(words)||C?.parseFuturePhaseTarget(words)||C?.parseFuturePhaseActivity(words)||C?.parseFuturePhaseRoutine(words);
+}
+async function coachFuturePhaseBundle(q,request){
+  if(request.invalid||!request.routines)return pairedPhaseNoWrite(q,"Choose one future weekday and give both sequences with whole minutes. Nothing changed.");
+  const program=prog(), start=S.startDate, engine=window.RWWorkoutPhases;
+  if(!program||!start||S.pause||!engine)return pairedPhaseNoWrite(q,"An active scheduled plan is needed to make that future change. Nothing changed.");
+  const starts=parseYmd(start), dow=request.weekday;
+  if(!Number.isFinite(+starts)||ymd(starts)!==start||!Number.isInteger(dow)||dow<0||dow>6)
+    return pairedPhaseNoWrite(q,"I couldn’t verify that future weekday on your schedule. Nothing changed.");
+  const mondayOrder=day=>(day+6)%7;
+  const targetDate=week=>addDays(mondayOf(starts),(week-1)*7+mondayOrder(dow));
+  const earliestDate=now=>{
+    const tomorrow=addDays(now,1);
+    return calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow;
+  };
+  const firstFor=now=>{
+    const earliest=earliestDate(now), week=programWeekAt(earliest,start);
+    return week+Number(mondayOrder(dow)<mondayOrder(earliest.getDay()));
+  };
+  const now=new Date(), firstWeek=firstFor(now);
+  const plan=RWCoachActions.planFuturePhaseRoutineBundle?.(program,{
+    ...request,firstWeek,readRoutine:engine.readRoutine,routineText:engine.routineText
+  });
+  if(!plan||plan.invalid)return pairedPhaseNoWrite(q,plan?.invalid||"I couldn’t build the paired plan edit. Nothing changed.");
+  const fits=(p,profile)=>{
+    const rules=trainingProfile(p,profile), all=Object.values(request.routines).flat();
+    return !rules.limits?.length&&all.every(({id})=>{
+      const exercise=EXI.get(id);
+      return !!exercise&&allowed(exercise,rules);
+    });
+  };
+  if(!fits(program,S.profile))return pairedPhaseNoWrite(q,"A machine in those sequences doesn’t fit your saved plan’s equipment or activity rules. Nothing changed.");
+  // Recurring edits must not overwrite an occurrence that is already started,
+  // logged, moved, or explicitly rest. Refuse the bundle rather than quietly
+  // saving just a subset. Recheck the same set of occurrences at the write.
+  const matchesOccurrence=(p,settings,history,active)=>{
+    if(!fits(p,settings.profile||RW.DEFAULT_PROFILE))return false;
+    const changed=Object.values(settings.dayOverrides||{});
+    return plan.weeks.every(week=>{
+      const date=targetDate(week), item=coachCardioDay(p,date,settings,history,active);
+      return calendarDay(date)>=calendarDay(earliestDate(now))&&!settings.dayOverrides?.[ymd(date)]&&
+        !changed.some(override=>override?.type==="moved"&&override.wk===week&&override.dow===dow)&&
+        item?.week===week&&item.dow===dow;
+    });
+  };
+  if(!matchesOccurrence(program,S,SESS,ACTIVE))
+    return pairedPhaseNoWrite(q,"A matching workout is already started, logged, moved, or marked as rest. I didn’t change either sequence.");
+  const weekday=DOWL[dow], scopeLabel=`Future ${weekday} workouts only`;
+  return offerProgramPlan(q,plan,{title:`Warm-up and cool-down activity sequences on future ${weekday}s`,
+    label:scopeLabel,phaseTarget:true,scheduleGuard:{...coachCardioScheduleGuard(now),matchesOccurrence},
+    revalidate:()=>prog()?.id===program.id&&!S.pause&&S.startDate===start&&firstFor(new Date())===firstWeek&&fits(program,S.profile),
+    reason:"Today’s workout, other weekdays and completed logs stay unchanged. This won’t start timers or log activity.",
+    confirm:`Set both activity sequences in ${plan.count} future ${weekday} ${plan.count===1?"workout":"workouts"}? Nothing changes until you confirm.`});
+}
 async function coachFuturePhaseTarget(q,request){
+  if(Object.hasOwn(request,"routines"))return coachFuturePhaseBundle(q,request);
   const program=prog(), start=S.startDate, movement=request.activity!==undefined, steps=request.routine!==undefined;
   const engine=window.RWWorkoutPhases, activityLabel=engine?.activityLabel;
   let routine;
@@ -9313,9 +9459,13 @@ async function coachChangeTurn(q, stage = "all") {
   const text = C.normalize(q), parsed = RWGuided.parse(q);
   if(parsed.type==="skip_rest_timer"){await coachRestSkip(q);return true;}
   if(parsed.type==="get_rest_timer"){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
+  const scopeQuestion=stage!=="requests"?pairedPhaseQuestion():null;
+  if(scopeQuestion&&await continuePairedPhaseScope(q,scopeQuestion,parsed,text))return true;
   // 1. Answers to a pending suggestion, by voice or text.
   const pending = stage === "requests" ? null : pendingCoachChange();
   if(stage!=="requests"){
+    const phaseNoWriteAt=recentPairedPhaseNoWrite(text,parsed);
+    if(phaseNoWriteAt!==null){await pairedPhaseNoWrite(q,pairedPhaseNoWriteCopy,phaseNoWriteAt);return true;}
     const restNoWriteAt=recentRestNoWriteReply(q,parsed);
     if(restNoWriteAt!==null){await coachPost(q,restUnrelatedReply,{restNoWriteAt});return true;}
     const foodIntakeNoWriteAt=recentFoodIntakeNoWriteReply(q);
@@ -9336,7 +9486,7 @@ async function coachChangeTurn(q, stage = "all") {
     return true;
   }
   // 2. Answers to a question Coach just asked (scope or choice).
-  const asked = stage !== "requests" && coachChangeQuestion && Date.now() - coachChangeQuestion.at < 15 * 60000 ? coachChangeQuestion : null;
+  const asked = stage !== "requests" && coachChangeQuestion && !pairedPhaseQuestion() && Date.now() - coachChangeQuestion.at < 15 * 60000 ? coachChangeQuestion : null;
   if (asked) {
     const choice = asked.choices?.find(([value, label]) => text === C.normalize(label) || text === value) ||
       asked.choices?.find(([value]) => value === C.scopeOf(q) || (value === "current" && /\b(?:today|just this|this workout|this time)\b/.test(text)) ||
@@ -9362,8 +9512,10 @@ async function coachChangeTurn(q, stage = "all") {
   if(["update_set_pair","invalid_update_set_pair"].includes(parsed.type)){await coachActiveSetPair(q,parsed);return true;}
   const phaseTarget=coachActivePhaseRequest(q);
   if(phaseTarget){await coachActivePhaseTarget(q,phaseTarget);return true;}
-  const futurePhase=C.parseFuturePhaseTarget(q)||C.parseFuturePhaseActivity(q)||C.parseFuturePhaseRoutine(q);
+  const futurePhase=coachFuturePhaseRequest(q);
   if(futurePhase){await coachFuturePhaseTarget(q,futurePhase);return true;}
+  const paired=coachUnscopedPhaseRequest(q);
+  if(paired){await askPairedPhaseScope(q,paired);return true;}
   const history = C.scopeOf(q) === "history" && C.parseHistoryCorrection(q);
   if (history) { await coachHistory(q, history); return true; }
   const cap = C.parseEquipmentCap(q);
@@ -9956,7 +10108,7 @@ async function ask(q) {
       return;
     }
     if(await coachChangeTurn(q,"answers"))return;
-    if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseFuturePhaseActivity(q)||RWCoachActions.parseFuturePhaseRoutine(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
+    if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
     const onDevice=coachLocalWorkoutRecap(q)??equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
