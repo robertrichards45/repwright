@@ -136,6 +136,43 @@ async def main(combined_only=False):
         await expect(status).to_contain_text("Dumbbell curl")
         assert await read()==paused
         assert not blocked and not errors,(blocked,errors)
+
+        # Ordinary typed Coach should use the same current saved owner,
+        # without leaving an older timer card actionable or going to AI.
+        await guide("combined")
+        await page.goto(BASE+"/#coach")
+        initial_chat=await read()
+        before_chat_cancels=await cancellations()
+        chat=page.locator("#chat")
+        async def send_chat(text):
+            await page.locator("#coachIn").fill(text)
+            await page.locator("#coachForm").get_by_role("button",name="Send",exact=True).click()
+        await send_chat("Pause rest")
+        paused_card=chat.locator(".cc-card").filter(has_text="Pause the current rest timer").last
+        await expect(paused_card.get_by_role("button",name="Make this change",exact=True)).to_be_visible()
+        await send_chat("How much rest is left, and what exercise follows this exercise?")
+        last_line=chat.locator(".msg.a").last
+        await expect(last_line).to_contain_text(re.compile(r"Rest timer: [1-9]\d* seconds? remaining\."))
+        await expect(last_line).to_contain_text("Dumbbell curl")
+        await expect(last_line).to_contain_text("On-device answer")
+        await expect(paused_card.get_by_role("button",name="Make this change",exact=True)).to_have_count(0)
+        await expect(paused_card.get_by_role("status")).to_contain_text("Cancelled")
+        await send_chat("yes")
+        await expect(last_line).to_contain_text("That was just a readback")
+        await send_chat("What exercise follows this exercise and skip the rest timer")
+        await expect(last_line).to_contain_text("Ask separately to change the timer")
+        assert await read()==initial_chat and await cancellations()==before_chat_cancels
+        await send_chat("Pause rest")
+        await expect(paused_card.get_by_role("button",name="Make this change",exact=True)).to_be_visible()
+        await paused_card.get_by_role("button",name="Make this change",exact=True).click()
+        await expect(last_line).to_contain_text("Rest timer paused.")
+        chat_paused=await read()
+        assert chat_paused["restEnd"]==0 and chat_paused["restPausedMs"]>0
+        assert chat_paused["restSource"]==initial_chat["restSource"] and chat_paused["exercises"]==initial_chat["exercises"]
+        await send_chat("What exercise follows this exercise; rest timer status")
+        await expect(last_line).to_contain_text(re.compile(r"Rest timer paused: [1-9]\d* seconds? remaining\."))
+        await expect(last_line).to_contain_text("Dumbbell curl")
+        assert await read()==chat_paused and not blocked and not errors,(blocked,errors)
         if combined_only:
             await browser.close()
             print("PASS: combined lifting-rest and following movement reads stay local and cannot approve an old pause")
