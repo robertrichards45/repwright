@@ -331,7 +331,7 @@ test("progression takes structured working-set feedback and the comparable worko
   first.exercises[0].sets.push({done:true,t:"d",r:"4",w:"5",u:"kg",feedback:{effort:"easy"}});
   const before = structuredClone([first,second]);
   const {signals,plan} = reviewOf([second,first]);
-  assert.deepEqual(signals.anchor,{weight:205,unit:"lb",basis:"",gymProfileId:null});
+  assert.deepEqual(signals.anchor,{weight:205,unit:"lb",basis:"",gymProfileId:null,repFloor:6,repCeiling:8,requiredSets:3});
   assert.equal(signals.hard,0);
   assert.equal(plan.increase,10);
   assert.deepEqual([first,second],before,"no review mutates saved workout records");
@@ -405,4 +405,71 @@ test("progression requires full distinct and comparable recent trained days in t
   const wt=reviewOf([a,b,noWork]);
   assert.equal(wt.signals.sessions,2,"warm-ups do not count as trained sessions");
   assert.ok(!reviewOf([{start:NOW - DAY, exercises:[null]}, a, {start:NOW - 3*DAY}]).plan.increase);
+});
+
+function progressionPlan(days, weeks=[1,2,3]) {
+  return {id:"p",weeksTotal:Math.max(...weeks),blocks:[{name:"Training",weeks,days}]};
+}
+const benchMain = (load="205 lb", overrides={}) => ({exId:feedbackLift,kind:"main",ex:"Bench",sets:3,reps:"6–8",load,rest:180,note:"Stay controlled.",...overrides});
+const planDay = (dow, ...items) => ({dow,name:`Day ${dow}`,items});
+const progression = (p, options={}) => C.planComparableFeedbackIncrease(p, {
+  exId:feedbackLift,anchor:{weight:205,unit:"lb",basis:"",repFloor:6,repCeiling:8,requiredSets:3},increase:10,firstWeek:2,...options}, LIB);
+const dayItems = (p,week,dow) => p.blocks.find(b=>b.weeks.includes(week))?.days.find(d=>d.dow===dow)?.items;
+
+test("feedback increases exactly one future comparable prescription, not the block or program", () => {
+  const p = progressionPlan([
+    planDay(1,benchMain()),
+    planDay(2,benchMain("75% 1RM")),
+    planDay(3,benchMain("RPE 8")),
+    planDay(4,benchMain("255 lb")),
+    planDay(5,benchMain()),
+    planDay(6,benchMain(),{exId:"back-squat",load:"250 lb"}),
+    planDay(0,benchMain())
+  ]);
+  const before = structuredClone(p);
+  const r = progression(p,{firstDow:2,exclude:[{week:2,dow:5}]});
+  assert.deepEqual(r.target,{week:2,dow:6,exId:feedbackLift,weight:215,unit:"lb",basis:""});
+  assert.equal(r.count,1);
+  assert.equal(r.rows[0].before,"205 lb");
+  assert.equal(r.rows[0].after,"215 lb");
+  assert.deepEqual(p,before,"the proposal never updates its input");
+  for (const week of [1,2,3]) for (const dow of [0,1,2,3,4,5,6]) {
+    const expected = structuredClone(dayItems(p,week,dow));
+    if (week === 2 && dow === 6) expected[0].load = "215 lb";
+    assert.deepEqual(dayItems(r.next,week,dow),expected,`week ${week}, day ${dow}`);
+  }
+});
+
+test("feedback does not invent a load, guess the training basis, or select an ambiguous occurrence", () => {
+  for (const [label,...items] of [
+    ["missing explicit load",benchMain("")],["percentage",benchMain("75%")],["RPE",benchMain("rpe 7")],
+    ["vague cue",benchMain("heavy")],["higher existing load",benchMain("205.5 lb")],["lower existing load",benchMain("200 lb")],
+    ["different units",benchMain("205 kg")],["different basis",benchMain("205 lb total")],
+    ["wrong set count",benchMain("205 lb",{sets:4})],["wrong reps",benchMain("205 lb",{reps:"7–8"})],
+    ["a test",benchMain("205 lb",{kind:"test"})],["accessory",benchMain("205 lb",{kind:"acc"})],["assisted",benchMain("205 lb",{assisted:true})],
+    ["duplicates",benchMain(),benchMain()],["conflicting load convention",benchMain("205 lb each",{loadBasis:"total"})]
+  ]) assert.ok(progression(progressionPlan([planDay(3,...items)])).invalid,label);
+  const p = progressionPlan([planDay(1,benchMain()),planDay(0,benchMain())]);
+  assert.equal(progression(p,{firstDow:0}).target.dow,0);
+  assert.equal(progression(p,{firstDow:0,exclude:[{week:2,dow:0}]}).target.week,3);
+  assert.equal(progression(p,{firstDow:0,exclude:[{week:2,dow:0}]}).target.dow,1);
+  assert.ok(progression(p,{increase:20}).invalid);
+  assert.ok(progression(p,{increase:0}).invalid);
+  assert.ok(progression(p,{increase:-5}).invalid);
+});
+
+test("feedback preserves explicit per-hand and total pounds/kilos with no conversion", () => {
+  for (const [basis,load,field,expected] of [
+    ["each","70 kg per hand",undefined,"72.5 kg per hand"],
+    ["each","70 kg","each","72.5 kg each"],
+    ["total","70 kg total","total","72.5 kg total"],
+    ["total","70 kg combined",undefined,"72.5 kg combined"]
+  ]) {
+    const p = progressionPlan([planDay(5,benchMain(load,{loadBasis:field}))]);
+    const r = progression(p,{anchor:{weight:70,unit:"kg",basis,repFloor:6,repCeiling:8,requiredSets:3},increase:2.5});
+    assert.equal(r.rows[0]?.after,expected);
+    assert.equal(r.target.basis,basis);
+  }
+  const unclear = progressionPlan([planDay(5,benchMain("70 kg"))]);
+  assert.ok(progression(unclear,{anchor:{weight:70,unit:"kg",basis:"each",repFloor:6,repCeiling:8,requiredSets:3},increase:2.5}).invalid);
 });

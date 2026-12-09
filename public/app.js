@@ -325,16 +325,16 @@ async function activateProgram(id, startDate = null) {
   Object.assign(S, changes);
   if (!sameProgram) { planWeek = null; editBuf = null; }
 }
-function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog()) {
+function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog(), userProfile = S.profile) {
   const f = p?.preferences;
-  const rules = [S.profile,f].filter(Boolean).map(profile => RW.withActivityPreferences?.(profile))
+  const rules = [userProfile,f].filter(Boolean).map(profile => RW.withActivityPreferences?.(profile))
     .filter(rule=>rule && (rule.activities.length || rule.excludedActivities.length || rule.onlyActivities));
   const preferredActivities = [...new Set(rules.flatMap(rule=>rule.activities))];
-  const profile = f ? {...S.profile, goals:[f.goal || S.profile.goals?.[0]], experience:f.experience || S.profile.experience,
-    sessionMin:Number(f.minutes) || S.profile.sessionMin, daysPerWeek:Number(f.days) || S.profile.daysPerWeek,
-    equipment:f.gear || S.profile.equipment, limits:[...new Set([...(S.profile.limits || []), ...(f.limits || [])])],
-    noBodyweight:!!(f.noBodyweight || S.profile.noBodyweight), avoid:[S.profile.avoid,f.avoid].filter(Boolean).join(", ")
-  } : S.profile;
+  const profile = f ? {...userProfile, goals:[f.goal || userProfile.goals?.[0]], experience:f.experience || userProfile.experience,
+    sessionMin:Number(f.minutes) || userProfile.sessionMin, daysPerWeek:Number(f.days) || userProfile.daysPerWeek,
+    equipment:f.gear || userProfile.equipment, limits:[...new Set([...(userProfile.limits || []), ...(f.limits || [])])],
+    noBodyweight:!!(f.noBodyweight || userProfile.noBodyweight), avoid:[userProfile.avoid,f.avoid].filter(Boolean).join(", ")
+  } : userProfile;
   return {...profile, activityRules:rules, preferredActivities};
 }
 function curWeek(p = prog(), startDate = S.startDate) { if (!p) return 1; return Math.max(1, Math.min(p.weeksTotal || 12, programWeekAt(new Date(),startDate))); }
@@ -3610,7 +3610,6 @@ async function dispatchGuidedAction(action) {
         if(!sameJson(saved,draft))return {ok:false,reason:"unverified",message:"I couldn’t verify both corrections. Check Train before trying again."};
         return {ok:true,exercise:last.exercise.name,undo:{type:"active",before:expected,after:JSON.stringify(draft)}};
       }
-      return {ok:true, exercise:last.exercise.name};      render();
       return {ok:true, exercise:last.exercise.name};
     }
     if (action.type === "skip_exercise") next.e.skipped = "busy";
@@ -8137,7 +8136,7 @@ function persistCoachChat() {
 }
 function coachChangeCard(c) {
   const live = c.status === "pending" && coachChangeHandlers.has(c.id);
-  const status = {saving:"Saving…", saved:"Saved", cancelled:"Cancelled — nothing changed", undone:"Undone", stale:"Not saved — the records changed", pending:live ? "" : "Expired — ask again"}[c.status] || "";
+  const status = {saving:"Saving…", saved:"Saved", cancelled:"Cancelled — nothing changed", undone:"Undone", stale:"Not saved — the records changed", unverified:"Save not verified — check the workout or plan", pending:live ? "" : "Expired — ask again"}[c.status] || "";
   return `<div class="cc-card${c.major ? " major" : ""}" data-change="${esc(c.id)}"><div class="cc-head"><span class="fp-kicker">${c.status === "saved" ? "SAVED CHANGE" : "PROPOSED CHANGE"}</span>${c.scope ? `<span class="tag">${esc(c.scope)}</span>` : ""}</div>
     <b class="cc-title">${esc(c.title)}</b>
     ${c.rows?.length ? `<ul class="cc-rows">${c.rows.map(r => `<li><span class="small mute">${esc(r.label)}</span>${r.before && !/^(?:not saved|no limit saved|none|not recorded)$/i.test(r.before) ? `<span class="cc-before">${esc(r.before)}</span><span aria-hidden="true"> → </span><span class="sr-only">changes to</span>` : ""}<span class="cc-after">${esc(r.after)}</span></li>`).join("")}</ul>` : ""}
@@ -8189,11 +8188,19 @@ async function confirmCoachChange(id) {
     await coachPost(null, result.message);
     result.after?.();
   } else {
+    if(result?.reason==="unverified"){
+      noteIncident("save.unverified",{op:"coach-change",detail:"Readback did not verify the saved change."});
+      message.change.status="unverified";
+      coachChangeHandlers.delete(id);
+      await coachPost(null,result.message||"I couldn’t verify the save. Check the records before trying again.");
+      return result;
+    }
     // A changed record (stale) is normal concurrency, not a defect; a failed or unverified write is.
     if (!result?.stale) noteIncident(/couldn’t confirm/.test(result?.message || "") ? "save.unverified" : "coach.change_failed",
       {op:"coach-change", detail:String(result?.message || "no result").slice(0, 120)});
-    message.change.status = result?.stale ? "stale" : "pending";
-    if (result?.stale) coachChangeHandlers.delete(id);
+    const needsReview=result?.stale||result?.reason==="review-invalid";
+    message.change.status = needsReview ? "stale" : "pending";
+    if (needsReview) coachChangeHandlers.delete(id);
     // Something else saved first. Re-check the same request against the latest records (once) instead of making the
     // athlete repeat it; the new proposal still needs a fresh yes.
     if (result?.stale && handler.q && route() !== "plan") {
@@ -8227,7 +8234,7 @@ async function undoCoachChange(id) {
 }
 
 // ---- validated writers (existing functions underneath) ----
-async function coachProgramWrite(programId, expected, blocks, label, scheduleGuard=null) {
+async function coachProgramWrite(programId, expected, blocks, label, scheduleGuard=null, evidenceGuard=null) {
   if (planEditSaving) return {ok:false, message:"Another plan change is saving. Try again in a moment."};
   if (editBuf?.programId === programId) return {ok:false, message:"Save or cancel the plan edit you have open first."};
   const current = PROGS[programId];
@@ -8240,12 +8247,16 @@ async function coachProgramWrite(programId, expected, blocks, label, scheduleGua
   try {
     if(scheduleGuard&&!RWDB.compareAndPutScheduledProgram)
       return {ok:false,message:"Reload BeyondRep before saving this scheduled change."};
-    const written=scheduleGuard?await RWDB.compareAndPutScheduledProgram(programId,expected,next,scheduleGuard):
+    if(evidenceGuard&&!RWDB.compareAndPutFeedbackProgram)
+      return {ok:false,message:"Reload BeyondRep before saving an evidence-based change."};
+    const written=evidenceGuard?await RWDB.compareAndPutFeedbackProgram(programId,expected,next,evidenceGuard):
+      scheduleGuard?await RWDB.compareAndPutScheduledProgram(programId,expected,next,scheduleGuard):
       await RWDB.compareAndPutProgram(programId,expected,next);
     if(!written)
-      return {ok:false, stale:true, message:"Your plan or schedule changed. Ask me again."};
-    const stored = await RWDB.get("programs", programId);
-    if (JSON.stringify(stored) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t confirm the plan saved. Check Plan before trying again."};
+      return evidenceGuard?{ok:false,reason:"review-invalid",message:"The saved training evidence, equipment or schedule changed. Ask Coach to review again."}:
+        {ok:false,stale:true,message:"Your plan or schedule changed. Ask me again."};
+    const stored = await RWDB.get("programs", programId).catch(()=>null);
+    if (JSON.stringify(stored) !== JSON.stringify(next)) return {ok:false,reason:"unverified",message:"I couldn’t confirm the plan saved. Check Plan before trying again."};
     PROGS[programId] = stored;
     return {ok:true, stored};
   } finally { planEditSaving = false; }
@@ -8366,7 +8377,7 @@ function coachPlanTarget(scope, q) {
   if (scope === "phase") return {scope:"phase", week:curWeek(), dow:null, label:"Rest of this phase"};
   return {scope:"program", week:curWeek(), dow:null, label:"All future workouts in this program"};
 }
-function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, revalidate = null, revalidateFailure = "", scheduleGuard = null}) {
+function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
@@ -8374,7 +8385,7 @@ function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true,
     confirm:confirm || `${title} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
       if(revalidate&&!await revalidate())return {ok:false,stale:!revalidateFailure,message:revalidateFailure||"The schedule changed. Check the new scope before confirming."};
-      const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${name}`,scheduleGuard);
+      const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${name}`,scheduleGuard,evidenceGuard);
       if (!r.ok) return r;
       if (["plan","today","train"].includes(route())) render();
       return {ok:true, message:`Saved to your plan: ${name.charAt(0).toLowerCase() + name.slice(1)} (${label.toLowerCase()}). You can undo it here or in Edit history.`,
@@ -9037,14 +9048,12 @@ function offerGymLimit(q, gym, raw, movement, weight, unit, say) {
 async function coachFromFeedback(q, want) {
   const p=prog();
   if(!p)return false;
+  const local=async message=>{await coachPost(q,message);return true;};
   const lib=coachKnownExercises(), week=curWeek(), block=blockFor(p,week);
   const mains=[...new Set(block.days.flatMap(d=>d.items.filter(i=>i.kind==="main").map(i=>i.exId)))];
-  if(!mains.length)return coachPost(q,"This training phase doesn’t have a main lifting target I can review. Nothing changed.");
-  const inputs=async()=>{
-    const [rows,rawGyms,active,settings]=await Promise.all([RWDB.all("sessions"),RWDB.get("kv","gymProfiles"),RWDB.get("kv","active"),RWDB.get("kv","state")]);
-    return {sessions:rows.map(([,row])=>row),gyms:RWNamedGyms.normalize(rawGyms??null,Object.keys(RW.EQUIP)),active,settings};
-  };
-  const review=({sessions,gyms,active,settings})=>mains.map(exId=>{
+  if(!mains.length)return local("This training phase doesn’t have a main lifting target I can review. Nothing changed.");
+  const review=({sessions,gyms:rawGyms,active,state:settings})=>mains.map(exId=>{
+    const gyms=RWNamedGyms.normalize(rawGyms??null,Object.keys(RW.EQUIP));
     const name=exOf(exId).n, signals=RWCoachActions.feedbackSignals(sessions,exId,4,{programId:p.id});
     const anchor=signals.anchor, verdict=RWCoachActions.feedbackProposal(signals,{name,load:anchor?.weight||0});
     if(!verdict.increase||!anchor)return {exId,name,verdict};
@@ -9054,41 +9063,51 @@ async function coachFromFeedback(q, want) {
     const caps=[exercise?.workoutLoadLimit,RWNamedGyms.loadLimit(gym,exId,anchor.basis),RWNamedGyms.loadLimit(gym,exId,"")];
     const exceeds=caps.some(cap=>cap&&RWGuided.exceedsEquipmentLoadLimit({workoutLoadLimit:cap},next,anchor.unit));
     const restricted=workout&&(workout.readiness?.level&&workout.readiness.level!=="keep"||exercise&&exerciseReportedPain(exercise));
-    const profile=trainingProfile(p);
+    const profile=trainingProfile(p,settings?.profile||S.profile);
     if(settings?.pause||S.pause||restricted||!allowed(exOf(exId),profile))
       return {exId,name,verdict:{hold:`I’ll keep ${name} unchanged while your current readiness, plan, or equipment rules don’t support adding load.`}};
     if(exceeds)return {exId,name,verdict:{hold:`A higher ${name} target would exceed your recorded equipment limit. I’ll keep it unchanged.`}};
-    const load=`${next} ${anchor.unit}${anchor.basis? " "+anchor.basis:""}`;
-    return {exId,name,verdict,load};
+    return {exId,name,verdict,anchor};
   });
-  let findings;
-  try{findings=review(await inputs());}catch{return coachPost(q,"I couldn’t verify the saved training evidence. Nothing changed.");}
-  if(prog()?.id!==p.id)return coachPost(q,"The active plan changed. Ask again before reviewing an increase.");
+  let snapshot,findings;
+  try{snapshot=await RWDB.readCoachProgressionEvidence();findings=review(snapshot);}
+  catch{return local("I couldn’t verify the saved training evidence. Nothing changed.");}
+  if(prog()?.id!==p.id||snapshot.state?.activeProgramId!==p.id)return local("The active plan changed. Ask again before reviewing an increase.");
   const safety=findings.find(f=>f.verdict.safety);
   if(safety){await coachPost(q,safety.verdict.safety);return true;}
-  const up=findings.filter(f=>f.load);
+  const up=findings.filter(f=>f.anchor);
   if(!up.length){
     const lines=findings.map(f=>f.verdict.wait||f.verdict.hold||(f.verdict.decrease?`${f.name}: ${f.verdict.why} Consider holding the weight.`:"")).filter(Boolean);
     await coachPost(q,(lines.length?lines.slice(0,3).join(" "):"I don’t have enough recorded feedback yet.")+" I’ll keep watching your sets and feedback before changing loads.");
     return true;
   }
-  let next=p, rows=[];
-  const reviewed=[];
-  for(const f of up){
-    const r=RWCoachActions.planPrescription(next,{exId:f.exId,changes:{load:f.load},scope:"program",currentWeek:week},lib);
-    if(r.invalid)continue;
-    next=r.next;rows.push(...r.rows.slice(0,2));reviewed.push(f);
+  if(!snapshot.state.startDate||snapshot.state.pause)
+    return local("There’s no unpaused schedule to update. Nothing changed.");
+  const now=new Date(), tomorrow=addDays(now,1), starts=parseYmd(snapshot.state.startDate);
+  if(!Number.isFinite(+starts))return local("The plan’s start date couldn’t be verified. Nothing changed.");
+  const first=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow;
+  const firstWeek=programWeekAt(first,snapshot.state.startDate), firstDow=first.getDay();
+  const overrideList=Object.values(snapshot.state.dayOverrides||{});
+  const exclude=[];
+  const limitDate=addDays(now,14);
+  for(const phase of p.blocks)for(const wk of phase.weeks)for(const day of phase.days){
+    const date=addDays(mondayOf(starts),(wk-1)*7+(day.dow+6)%7);
+    if(phase!==block||calendarDay(date)<calendarDay(first)||calendarDay(date)>calendarDay(limitDate)||
+       snapshot.state.dayOverrides?.[ymd(date)]||overrideList.some(move=>move?.type==="moved"&&move.wk===wk&&move.dow===day.dow)||
+       (snapshot.active&&matchesPlanDay(snapshot.active,p,wk,day.dow))||snapshot.sessions.some(row=>matchesPlanDay(row,p,wk,day.dow)))
+      exclude.push({week:wk,dow:day.dow});
   }
-  if(next===p)return coachPost(q,"I don’t have a supported upcoming target to change. Nothing changed.");
-  await offerProgramPlan(q,{next,rows},{title:`Increase ${reviewed.map(f=>f.name).join(" and ")}`,label:"All future workouts",
-    reason:reviewed.map(f=>f.verdict.why).join(" "),
-    confirm:`${reviewed.map(f=>`${f.verdict.why} I suggest ${f.name} at ${f.load}.`).join(" ")} Save that to your plan?`,
-    revalidateFailure:"The saved training evidence or equipment limits changed. Ask Coach to review again; nothing was saved.",
-    revalidate:async()=>{
-      const latest=review(await inputs());
-      return prog()?.id===p.id&&curWeek()===week&&!latest.some(f=>f.verdict.safety)&&
-        reviewed.every(f=>latest.some(row=>row.exId===f.exId&&row.load===f.load));
-    }});
+  const candidates=up.map(f=>({f,plan:RWCoachActions.planComparableFeedbackIncrease(p,{exId:f.exId,anchor:f.anchor,increase:f.verdict.increase,
+    firstWeek,firstDow,exclude},lib)})).filter(x=>x.plan.target)
+    .sort((a,b)=>a.plan.target.week-b.plan.target.week||(a.plan.target.dow+6)%7-(b.plan.target.dow+6)%7);
+  if(!candidates.length)return local("I couldn’t find an upcoming planned load that matches those sets and reps. I left your planned weights alone.");
+  const {f,plan}=candidates[0], {week:wk,dow}=plan.target;
+  const date=addDays(mondayOf(starts),(wk-1)*7+(dow+6)%7);
+  const label=`${fmtDate(date)} only`;
+  const validUntil=+new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+  await offerProgramPlan(q,plan,{title:`Update the next matching ${f.name} target`,label,
+    reason:f.verdict.why,confirm:`${f.verdict.why} Set that lift to ${plan.rows[0].after} on ${fmtDate(date)}? Other workouts and loads stay unchanged.`,
+    evidenceGuard:{key:snapshot.key,validUntil}});
   return true;
 }
 

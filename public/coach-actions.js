@@ -452,6 +452,61 @@
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
   }
 
+  // Feedback can recommend one comparable, untouched planned workout, never a
+  // program-wide prescription. "No target" is not evidence of a planned load.
+  const repRange = value => /^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/.exec(String(value ?? ""));
+  const PROGRAM_DAYS = [1,2,3,4,5,6,0];
+  function feedbackStep(weight, unit) {
+    return unit === "kg" ? (weight >= 90 ? 5 : 2.5) : (weight >= 200 ? 10 : 5);
+  }
+  function planComparableFeedbackIncrease(program, {exId,anchor,increase,firstWeek,firstDow = 1,exclude = []} = {}, library = []) {
+    const {weight,unit,basis,repFloor,repCeiling,requiredSets} = anchor || {};
+    const total = program?.weeksTotal;
+    const invalid = {invalid:"I couldn’t find an upcoming planned load that matches those sets and reps. Nothing changed."};
+    if (typeof exId !== "string" || !exId || !Number.isFinite(weight) || weight <= 0 ||
+        !["lb","kg"].includes(unit) || !["","each","total"].includes(basis) ||
+        !Number.isInteger(repFloor) || !Number.isInteger(repCeiling) || repFloor < 1 || repCeiling < repFloor || repCeiling > 30 ||
+        !Number.isInteger(requiredSets) || requiredSets < 2 || requiredSets > 10 ||
+        !Number.isFinite(increase) || increase <= 0 || increase > feedbackStep(weight,unit) ||
+        !Number.isInteger(total) || total > 520 || !Number.isInteger(firstWeek) || firstWeek < 1 || firstWeek > total ||
+        !PROGRAM_DAYS.includes(firstDow) || !Array.isArray(program?.blocks) || !Array.isArray(exclude) ||
+        program.blocks.some(b => !Array.isArray(b?.weeks) || !Array.isArray(b.days))) return invalid;
+    const nextWeight = Number((weight + increase).toFixed(2));
+    if (nextWeight <= weight || nextWeight > 2000) return invalid;
+    const excluded = new Set(exclude.filter(x => x && Number.isInteger(x.week) && PROGRAM_DAYS.includes(x.dow)).map(x => `${x.week}:${x.dow}`));
+    for (let week = firstWeek; week <= total; week++) {
+      const blocks = program.blocks.filter(b => b.weeks.includes(week));
+      if (blocks.length !== 1) continue;
+      for (const dow of PROGRAM_DAYS.slice(week === firstWeek ? PROGRAM_DAYS.indexOf(firstDow) : 0)) {
+        if (excluded.has(`${week}:${dow}`)) continue;
+        const days = blocks[0].days.filter(d => d?.dow === dow);
+        if (days.length !== 1 || !Array.isArray(days[0].items)) continue;
+        const matched = days[0].items.filter(i => i?.exId === exId);
+        if (matched.length !== 1) continue;
+        const item = matched[0];
+        if (item.kind !== "main" || item.assisted || item.timed || item.sides ||
+            !(typeof item.sets === "number" || /^\d+$/.test(item.sets ?? "")) || Number(item.sets) !== requiredSets) continue;
+        const reps = repRange(item.reps);
+        if (!reps || Number(reps[1]) !== repFloor || Number(reps[2] || reps[1]) !== repCeiling) continue;
+        const load = /^(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)(?:\s+(each|per hand|per dumbbell|total|for both|combined))?$/i.exec(String(item.load ?? "").trim());
+        if (!load || Number(load[1]) !== weight || load[2].toLowerCase() !== unit) continue;
+        const suffix = load[3]?.toLowerCase();
+        const writtenBasis = !suffix ? "" : ["each","per hand","per dumbbell"].includes(suffix) ? "each" : "total";
+        const fieldBasis = item.loadBasis ?? "";
+        if (!["","each","total"].includes(fieldBasis) || (writtenBasis && fieldBasis && writtenBasis !== fieldBasis) ||
+            (writtenBasis || fieldBasis) !== basis) continue;
+        const proposed = `${nextWeight} ${unit}${suffix ? " " + suffix : basis ? " " + basis : ""}`;
+        const nextBlocks = isolateWeeks(program,week,week);
+        const targetDay = nextBlocks.find(b => b._target).days.find(d => d.dow === dow);
+        targetDay.items.find(i => i?.exId === exId).load = proposed;
+        return {next:{...clone(program),blocks:finish(nextBlocks)},count:1,weeks:[week,week],
+          rows:[{label:`${itemName(item, library)} · ${days[0].name || "Workout"}, week ${week}`,before:item.load,after:proposed}],
+          target:{week,dow,exId,weight:nextWeight,unit,basis}};
+      }
+    }
+    return invalid;
+  }
+
   // A cloud Coach proposal: a short list of allowed operations, each validated against the saved plan and library.
   // The model never writes anything; unknown, unsafe or unmatched operations are rejected and listed.
   const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes"]);
@@ -589,7 +644,7 @@
       const easySets = done.filter((z, i) => z.feedback?.effort === "easy" || setNotes[i].some(positiveNote)).length;
       const easy = !!done.length && !hard && (e.feedback?.effort === "easy" || exerciseNotes.some(positiveNote) ||
         easySets >= Math.ceil(done.length / 2));
-      const range = /^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/.exec(String(e.target?.reps || ""));
+      const range = repRange(e.target?.reps);
       const floor = Number(range?.[1]), ceiling = Number(range?.[2] || range?.[1]);
       const required = Number(e.target?.sets);
       const repsHit = range && floor > 0 && ceiling >= floor && ceiling <= 30 && !!done.length &&
@@ -610,7 +665,7 @@
       // top-level ID on older/imported records; the actual selected gym wins.
       const gymProfileId = [s.equipmentToday?.gym?.id, s.gymProfileId].find(id => typeof id === "string" && id.trim()) ?? null;
       rows.push({s, easy, eligible:complete && !!repsHit,
-        anchor:Object.freeze({weight, unit, basis, gymProfileId}),
+        anchor:Object.freeze({weight, unit, basis, gymProfileId, repFloor:floor, repCeiling:ceiling, requiredSets:required}),
         setup:JSON.stringify([s.programId ?? null, gymProfileId, equipmentKey(s), floor, ceiling, e.target?.sets ?? null])});
     }
     out.easy = easyDays.size;
@@ -632,7 +687,7 @@
     if (signals.hard) return {hold:`Your recent feedback for ${name} includes hard work. I won’t suggest adding load while the evidence conflicts.`};
     if (signals.ready && signals.anchor && Number(load) === signals.anchor.weight && (avgRpe == null || avgRpe <= 7.5)) {
       const weight = signals.anchor.weight;
-      const step = signals.anchor.unit === "kg" ? (weight >= 90 ? 5 : 2.5) : (weight >= 200 ? 10 : 5);
+      const step = feedbackStep(weight,signals.anchor.unit);
       if (weight + step <= 2000)
         return {increase:step, why:`Your two most recent comparable ${name} sessions felt easy and you hit the top of your rep target${avgRpe ? ` (average RPE ${avgRpe.toFixed(1)})` : ""}.`};
     }
@@ -921,7 +976,7 @@
   }
 
   const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,planFuturePhaseTarget,
-    planEquipmentCap, planShorten, planDays, planPrescription, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

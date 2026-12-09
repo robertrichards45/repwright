@@ -1,7 +1,7 @@
 import os
 import asyncio
 from playwright.async_api import async_playwright
-URL="http://localhost:3123/"; res=[]
+URL=os.environ.get("REPWRIGHT_PREMIUM_URL", "http://localhost:3123/").rstrip("/") + "/"; res=[]
 def ok(c,m): res.append(("PASS " if c else "FAIL ")+m)
 async def main():
     async with async_playwright() as p:
