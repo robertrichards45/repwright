@@ -8,12 +8,29 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         context = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
-        bodies = []
+        bodies, handshakes = [], []
+        await context.add_init_script("""(()=>{
+          const track={enabled:true,readyState:'live',stop(){}};
+          Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>({
+            getTracks:()=>[track],getAudioTracks:()=>[track]
+          })});
+          window.RTCPeerConnection=class {
+            addTrack(){}
+            createDataChannel(){return this.events={send(){},close(){}};}
+            createOffer(){return {sdp:'mock-offer'};}
+            setLocalDescription(o){this.localDescription=o;}
+            setRemoteDescription(){this.events.onopen();}
+            close(){}
+          };
+        })();""")
         async def route(r):
             url = r.request.url
             if not url.startswith(BASE + "/"): return await r.abort()
             if url.endswith("/api/health"):
                 return await r.fulfill(json={"ok":True,"ai":True,"passcode":True,"model":"fixture","provider":"openai","reports":False})
+            if url.endswith("/api/live-coach"):
+                handshakes.append(json.loads(r.request.post_data))
+                return await r.fulfill(body="mock-answer")
             if url.endswith("/api/voice") or url.endswith("/api/guided-voice"):
                 bodies.append((url.rsplit("/",1)[1], json.loads(r.request.post_data)))
                 return await r.fulfill(status=200, body=b"ID3fixture", headers={"content-type":"audio/mpeg"})
@@ -23,7 +40,7 @@ async def main():
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE)
         await page.evaluate("""async () => { const S = window.__rw.state.S; S.voiceStyle = 'drill'; S.voiceEngine = 'ash';
-          Object.assign(S.settings, {aiPass:'fixture', aiConsent:true, aiConsentProvider:'openai', coachIntensity:'high'}); await window.RWDB.put('kv','state',S); }""")
+          Object.assign(S.settings, {aiPass:'fixture', aiConsent:true, aiConsentProvider:'openai', coachIntensity:'high', liveVoiceConsent:false}); await window.RWDB.put('kv','state',S); }""")
         await page.goto(BASE + "/#settings/coach"); await page.reload()
         await page.locator("[data-act=previewCoachVoice]").first.click()
         await expect(page.locator("#liveCoachSample")).to_be_visible()
@@ -38,7 +55,59 @@ async def main():
             assert body["style"] == "drill" and body["voice"] == "ash" and body["intensity"] == "high", body
         assert bodies[1][1]["text"] == "Set up. Eyes forward. Begin.", bodies[1]
         assert "Don’t push through pain" in bodies[2][1]["text"]
+
+        async def saved():
+            return await page.evaluate("""async()=>{const s=await RWDB.get("kv","state");return [s.voiceStyle,s.voiceEngine];}""")
+
+        preview=page.get_by_role("dialog",name="Coach voice")
+        # Audition both channels in the preview, then stop and abandon them.
+        await page.select_option("#liveCoachStyle","calm")
+        await page.select_option("#liveCoachVoice","cedar")
+        await page.select_option("#liveCoachSample","rally")
+        await page.locator("#liveCoachPreview").click()
+        await page.wait_for_function("()=>document.querySelector('#liveCoachStatus').textContent.includes('Calm · cedar')")
+        assert bodies[3][1]["style"] == "calm" and bodies[3][1]["voice"] == "cedar",bodies[3]
+        await page.locator("#liveCoachPreviewStop").click()
+        await expect(preview.get_by_role("status")).to_have_text("Stopped.")
+        assert await saved()==["drill","ash"],"audition selectors and Stop cannot save settings"
+        await preview.get_by_role("button",name="Close",exact=True).click()
+        await page.locator("[data-act=previewCoachVoice]").first.click()
+        await expect(page.locator("#liveCoachStyle")).to_have_value("drill")
+        await expect(page.locator("#liveCoachVoice")).to_have_value("ash")
+        await page.select_option("#liveCoachVoice","marin")
+        await preview.get_by_role("button",name="Close",exact=True).click()
+        assert await saved()==["drill","ash"],"abandoning a changed selection without Stop cannot save"
+        await page.locator("[data-act=previewCoachVoice]").first.click()
+        apply=preview.get_by_role("button",name="Use these settings",exact=True)
+        await expect(apply).to_be_disabled()
+        await page.select_option("#liveCoachStyle","calm")
+        await page.select_option("#liveCoachVoice","cedar")
+        await expect(apply).to_be_enabled()
+        await apply.evaluate("(button)=>{button.click();button.click();}")
+        await expect(apply).to_be_disabled()
+        await page.wait_for_function("""async()=>{const s=await RWDB.get('kv','state');return s.voiceStyle==='calm'&&s.voiceEngine==='cedar';}""")
+        assert len(bodies)==4,"using settings is local, not a new synthesis request"
+        await preview.get_by_role("button",name="Close",exact=True).click()
+        await page.reload()
+        await expect(page.locator("#coachStyleSetting")).to_have_value("calm")
+        await expect(page.locator("#coachVoiceSetting")).to_have_value("cedar")
+        # Verify the actual next session receives what was explicitly selected.
+        await page.goto(BASE+"/#coach")
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        live=page.get_by_role("dialog",name="Talk to Coach")
+        await live.get_by_role("button",name="Start live voice",exact=True).click()
+        await expect(live.get_by_role("status").first).to_contain_text("Connected")
+        assert len(handshakes)==1 and handshakes[0]["style"]=="calm" and handshakes[0]["voice"]=="cedar",handshakes
+        await live.get_by_role("button",name="End conversation",exact=True).click()
+        await live.get_by_role("button",name="Close",exact=True).click()
+        await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');delete s.settings.aiPass;await RWDB.put('kv','state',s);}""")
+        await page.goto(BASE+"/#settings/coach")
+        await page.reload()
+        await page.locator("[data-act=previewCoachVoice]").first.click()
+        await expect(preview.get_by_role("button",name="Play voice sample")).to_be_disabled()
+        await expect(preview.get_by_role("status")).to_contain_text("needed for voice samples")
+        assert len(bodies)==4 and len(handshakes)==1
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium 390px: Preview this Coach plays neutral, style and pain samples with the exact style/voice/intensity; Stop works")
+    print("PASS Chromium 390px: Coach samples preserve exact request settings; abandoned auditions don't save; applying survives reload and is used by the next Coach")
 asyncio.run(main())

@@ -1364,6 +1364,22 @@ window.RWGuidedSession = (() => {
       }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      if(RWGuided.nextMovementQuestion?.(text)){
+        const scope=session, hadPending=!!scope.pending;
+        scope.pending=null;
+        if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+        scope.movementReadAt=Date.now();
+        if(hadPending)render();
+        const result=await briefTurn?.(text);
+        if(session===scope&&available()&&!scope.localTurn?.signal.aborted&&!document.hidden)
+          return status(result||"Open Train to see what follows the current movement.");
+        return;
+      }
+      const movementReadAt=session.movementReadAt;
+      if(Number.isFinite(movementReadAt)&&Date.now()>=movementReadAt&&Date.now()-movementReadAt<15*60000&&
+         (["confirm","cancel"].includes(command.type)||command.type==="question"&&/^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good|no|nope|cancel|never ?mind|don't|leave it|stop)\b/i.test(text.trim())))
+        return status("That was just a readback. Open the exact workout review before making a change.");
+      delete session.movementReadAt;
       const timerRefused=session.restSkipRefusedAt;
       if(Number.isFinite(timerRefused)&&Date.now()>=timerRefused&&Date.now()-timerRefused<30000&&
         (["confirm","cancel"].includes(command.type)||command.type==="question"&&/^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good|no|nope|cancel|never ?mind|don't|leave it|stop)\b/i.test(text.trim())))

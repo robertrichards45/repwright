@@ -19,8 +19,9 @@ window.RWLiveCoach = (() => {
       ${previewOnly ? `<div class="grid2"><label class="f">Delivery<select id="liveCoachStyle">${options(Object.keys(styles),key=>styles[key])}</select></label>
         <label class="f">Voice<select id="liveCoachVoice"><option value="auto">Match the delivery style</option>${options(voices,key=>key[0].toUpperCase()+key.slice(1))}</select></label></div>
         <label class="f">Sample<select id="liveCoachSample"><option value="neutral">Same line for every style</option><option value="rally">Encouragement in this style</option><option value="set">Set confirmation</option><option value="rest">Rest cue</option><option value="pain">Pain response (calm in every style)</option></select></label>
-        <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button><button class="btn ghost" id="liveCoachPreviewStop">Stop</button></div>
-        <p class="small mute">Each style reads the same line so you can compare its delivery.</p>` : `<p class="small mute" id="liveCoachDelivery" data-style="${savedStyle}">Delivery: ${styles[savedStyle]}</p>`}
+        <div class="row"><button class="btn" id="liveCoachPreview">Play voice sample</button><button class="btn ghost" id="liveCoachPreviewStop">Stop</button>
+        <button class="btn pri" type="button" id="liveCoachPreviewApply" disabled>Use these settings</button></div>
+        <p class="small mute">Compare samples without changing your saved Coach. Choose Use these settings to keep this delivery and voice.</p>` : `<p class="small mute" id="liveCoachDelivery" data-style="${savedStyle}">Delivery: ${styles[savedStyle]}</p>`}
       ${previewOnly ? "" : `<p>${commandTurn ? "Log a set, change your rest, or ask a workout question." : "Start a two-way conversation about your workout."}</p>
       <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. ${setCapture ? "A set is only logged after you tap Confirm set." : "It doesn’t save workout entries."} Don’t use live Coach while driving. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
@@ -74,6 +75,7 @@ window.RWLiveCoach = (() => {
     const styleSelect = dialog.querySelector("#liveCoachStyle");
     const voiceSelect = dialog.querySelector("#liveCoachVoice");
     const preview = dialog.querySelector("#liveCoachPreview");
+    const previewApply = previewOnly && dialog.querySelector("#liveCoachPreviewApply");
     const turn = dialog.querySelector("#liveCoachTurn");
     const form = commandTurn ? dialog.querySelector("#liveCoachCommand") : null;
     const textInput = form && dialog.querySelector("#liveCoachText");
@@ -105,11 +107,24 @@ window.RWLiveCoach = (() => {
       const style=previewOnly?styleSelect.value:savedStyle, voice=previewOnly?voiceSelect.value:savedVoice;
       return {style,intensity,adult:adult===true,voice:voice==="auto"?window.RWPersonalities?.get(style)?.autoVoice||catalog?.styleVoices[style]||"marin":voice};
     };
+    let appliedStyle=savedStyle, appliedVoice=savedVoice;
+    const changedPreviewSelection=()=>Object.hasOwn(styles,styleSelect.value)&&
+      (voiceSelect.value==="auto"||voices.includes(voiceSelect.value))&&
+      (styleSelect.value!==appliedStyle||voiceSelect.value!==appliedVoice);
     if(previewOnly)styleSelect.onchange = voiceSelect.onchange = () => {
       if (call || speech) return;
       stopPlayback();
       if (previewAvailable) status.textContent = "";
-      onSelection?.(styleSelect.value,voiceSelect.value);
+      controls();
+    };
+    if(previewApply)previewApply.onclick=()=>{
+      if(call||speech||document.hidden||!dialog.isConnected||!onSelection||!changedPreviewSelection())return;
+      appliedStyle=styleSelect.value;
+      appliedVoice=voiceSelect.value;
+      onSelection(appliedStyle,appliedVoice);
+      status.textContent="Settings selected for your next Coach session."+
+        (previewAvailable?"":" Voice samples still need an OpenAI connection and app passcode.");
+      controls();
     };
     const blocked = unavailable || (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia
       ? "Live voice needs microphone and WebRTC support. Open BeyondRep on your iPhone or in Safari." : "");
@@ -179,7 +194,11 @@ window.RWLiveCoach = (() => {
           void Promise.resolve().then(() => promptForFeedback(target.key));
         }
       }
-      if(previewOnly){preview.disabled=busy||!previewAvailable;voiceSelect.disabled=styleSelect.disabled=busy;}
+      if(previewOnly){
+        preview.disabled=busy||!previewAvailable;
+        voiceSelect.disabled=styleSelect.disabled=busy;
+        if(previewApply)previewApply.disabled=busy||!onSelection||!changedPreviewSelection();
+      }
     }
     function cancelFeedbackReading() {
       const previous = readingFeedback;
