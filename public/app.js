@@ -3106,18 +3106,29 @@ function startIntervals(exercise) {
   delete workout.restSource;
   invalidateRestCompletion();
   native({type:"restCancel"});
-  workout.interval = {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work", end:Date.now() + duration.work * 1000};
+  workout.interval = {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work",
+    end:Date.now() + duration.work * 1000,...(duration.steady?{}:{clockId:uid()})};
   void actx?.resume().catch(() => {});
   void cardioTimerSignal(workout,workout.interval,880);
   void saveActive();
   render();
   void guide.cardioStarted?.(exercise,duration);
 }
-function logInterval(set, work, recovery, end, effort) {
+function logInterval(set, work, recovery, end, effort, naturalClock=null) {
   set.done = true;
   set.at = end;
   set.min = ((work + recovery) / 60).toFixed(2);
   set.interval = effort ? {work, recovery, effort} : {work, recovery};
+  delete set.intervalClockId;
+  delete set.intervalClockRound;
+  // Only a naturally finished recovery grants this proof. The stable timer
+  // identity is unchanged by pause/resume, but a new run gets a new identity.
+  if(naturalClock?.phase==="recovery"&&typeof naturalClock.clockId==="string"&&/^[a-z0-9]{8,64}$/.test(naturalClock.clockId)&&
+     naturalClock.work===work&&naturalClock.recovery===recovery&&Number.isSafeInteger(naturalClock.index)&&naturalClock.index>=0&&naturalClock.index<48&&
+     naturalClock.sets?.[naturalClock.index]===set.id){
+    set.intervalClockId=naturalClock.clockId;
+    set.intervalClockRound=naturalClock.index;
+  }
 }
 let pendingSteadySave = null, steadySaveIssue = null;
 function commitSteadyFinish(workout,timer,exercise,now,stop) {
@@ -3251,7 +3262,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
         continue;
       }
       recoveryId=null;
-      logInterval(set,clock.work,clock.recovery,clock.end,effort);completed.push(set);
+      logInterval(set,clock.work,clock.recovery,clock.end,effort,clock);completed.push(set);
       clock.index++;
       if(clock.index===clock.sets.length)delete draft.interval;
       else {clock.phase="work";clock.end+=clock.work*1000;}
@@ -3832,6 +3843,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
       row.querySelectorAll("input[data-in]").forEach(inp => { if (!inp.value && inp.placeholder) z[inp.dataset.in] = inp.placeholder; });
     }
     if (e.kind === "strength" && z.w !== "" && z.u !== S.settings.units) z.u = S.settings.units;
+    if(e.kind==="cardio"){delete z.intervalClockId;delete z.intervalClockRound;}
     z.done = true; z.at = Date.now();
     if (!strict) haptic("light");
     if(restSeconds===undefined)startRest(e,z,!strict);
@@ -3845,7 +3857,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
       delete workout.restPausedMs;
       delete workout.restSource;
     }
-    if (e.kind === "cardio") z.excludeFromWorkout = true;
+    if (e.kind === "cardio") {z.excludeFromWorkout = true;delete z.intervalClockId;delete z.intervalClockRound;}
   }
   if (strict) {
     try {

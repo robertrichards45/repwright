@@ -1564,3 +1564,42 @@ test("only a standalone present body symptom is unscoped pain",()=>{
   assert.deepEqual(RWGuided.parse("My knee hurts"),{type:"record_effort",value:"pain"},
     "existing deliberate scoped feedback still uses the existing parser behavior");
 });
+
+function recoveredIntervalBpm({legacy=false,advance=false,result={}}={}){
+  const now=Date.now(), clockId="round-clock-positive", set={id:"round-row",done:false};
+  const exercise={uid:"bike-lane",exId:"spin-bike-intervals",kind:"cardio",sets:[set]};
+  const ACTIVE={id:"draft-workout",start:now-120000,exercises:[exercise]};
+  const deadline=now+10000, duration={work:25,recovery:30};
+  ACTIVE.interval={...duration,exercise:exercise.uid,exId:exercise.exId,sets:[set.id],index:0,phase:"recovery",end:deadline,
+    ...(legacy?{}:{clockId})};
+  const proof={bpm:146,captured:now-5000,started:ACTIVE.start,workoutId:ACTIVE.id,exerciseId:exercise.uid,exId:exercise.exId,
+    setId:set.id,row:0,round:0,deadline,...duration,effort:"",...(legacy?{}:{clockId})};
+  let stored=JSON.stringify([proof]);
+  const window={addEventListener(){},sessionStorage:{getItem:()=>stored,setItem:(_,v)=>{stored=v;},removeItem:()=>{stored=null;}}};
+  const document={addEventListener(){}};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{window,document,RWGuided,setTimeout,clearTimeout});
+  const guide=window.RWGuidedSession.install({state:()=>({ACTIVE,S:{settings:{}}})});
+  const read=()=>guide.unsavedIntervalHeartRate(ACTIVE,exercise,set);
+  assert.equal(read(),null,"a running interval is not recovery proof");
+  if(advance){
+    const running=ACTIVE.interval;
+    ACTIVE.interval={...running,end:0,pausedMs:8000};
+    assert.equal(read(),null,"a valid pause does not make the round reviewable yet");
+    ACTIVE.interval={...running,end:deadline+20000};
+    assert.equal(read(),null,"same-ID resume remains incomplete");
+  }
+  delete ACTIVE.interval;
+  Object.assign(set,{done:true,at:deadline+(advance?20000:0),interval:duration,
+    ...(legacy?{}:{intervalClockId:clockId,intervalClockRound:0}),...result});
+  return read();
+}
+test("spoken BPM draft proof accepts the same naturally finished clock after pause and resume",()=>{
+  assert.equal(recoveredIntervalBpm({advance:true}),146);
+  assert.equal(recoveredIntervalBpm({legacy:true}),146,"old drafts can still match their exact original deadline");
+});
+test("spoken BPM draft proof rejects replacements, the wrong round, and shifted legacy deadlines",()=>{
+  assert.equal(recoveredIntervalBpm({result:{intervalClockId:"replacement-clock"}}),null);
+  assert.equal(recoveredIntervalBpm({result:{intervalClockRound:1}}),null);
+  assert.equal(recoveredIntervalBpm({result:{intervalClockRound:undefined}}),null);
+  assert.equal(recoveredIntervalBpm({legacy:true,advance:true}),null);
+});
