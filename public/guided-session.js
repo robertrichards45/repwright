@@ -317,11 +317,13 @@ window.RWGuidedSession = (() => {
       if (blob.size > (blob.type === "audio/wav" ? 2200000 : 1000000)) throw new Error("Voice cue is too large.");
       return blob;
     }
-    async function say(text, explicit = false, localPhaseFallback = false, privateRead = false, spokenText = text) {
+    async function say(text, explicit = false, localPhaseFallback = false, privateRead = false, spokenText = text, cachedOnly = false) {
       if (!available()) return;
       status(text);
       if (session.conversation || (!explicit && session.quiet) || !session.spoken || session.listening || document.hidden) return;
       const cloudReady = !privateRead && audioReady();
+      const cached=cachedOnly&&cloudReady?clipCache.get(clipKey(spokenText,session)):null;
+      if(cachedOnly&&!cached)return;
       if (!cloudReady && (!(localPhaseFallback || privateRead) || state().S.settings.deviceVoiceFallback === false)) return;
       silence();
       const scope = session;
@@ -331,7 +333,7 @@ window.RWGuidedSession = (() => {
         return speakOnDevice(spokenText, controller.signal, scope.style, true);
       }
       try {
-        const blob = await voiceBlob(spokenText, scope, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
+        const blob = cached||await voiceBlob(spokenText, scope, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
         if (session !== scope || request !== controller || scope.listening || document.hidden) return;
         if (canListen()) {
           const data = await blobToB64(blob);
@@ -343,6 +345,14 @@ window.RWGuidedSession = (() => {
       } catch {
         if (session === scope && request === controller && !controller.signal.aborted) status(text + " (Audio unavailable.)");
       }
+    }
+    function announceSetAndEffort(text,pain=false){
+      // Keep the athlete's exact feedback on-screen. Use the already
+      // preloaded selected voice, never a paid request or surprise phone voice.
+      const line="Feedback saved.";
+      if(state().S.settings.deviceRoutineReadback===true)
+        return say(text,false,false,true,pain?"Feedback saved. Stop that movement if it hurts.":line);
+      return say(text,false,false,false,line,true);
     }
     function validPromptTarget(target) {
       const workout = state().ACTIVE;
@@ -1042,13 +1052,14 @@ window.RWGuidedSession = (() => {
           : "That set changed or its values are invalid. Check in again."),true,false,old.privateRead===true);
       }
       if (!enabled()) return;
-      if(result.pain)return say("Set and feedback saved. Stop that movement if it hurts.",true,false,true);
+      if(result.pain)return announceSetAndEffort("Set and feedback saved. Stop that movement if it hurts.",true);
       if(currentPrompt())return;
       const rest = state().restEnd;
       const receipt=result.feedbackSaved?"Set and feedback saved. ":"";
       const text = rest ? `${receipt||"Got it. "}Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : (receipt||"Logged. ") + describeStep(currentSet());
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
-      return say(text,false,false,result.feedbackSaved===true);
+      if(result.feedbackSaved)return announceSetAndEffort(text);
+      return say(text);
     }
     async function submit(text, expectedPrompt, explicitFeedback = false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
@@ -1059,7 +1070,11 @@ window.RWGuidedSession = (() => {
       const walkthrough=phaseGuideTurn?.(text);
       if(walkthrough)return S.settings.deviceRoutineReadback===true?say(walkthrough,true,false,true):status(walkthrough);
       const brief=briefTurn?.(text);
-      if(brief)return status(brief);
+      if(brief){
+        const scope=session,result=await brief;
+        if(session===scope&&available()&&!session.localTurn?.signal.aborted&&!document.hidden)return status(result);
+        return;
+      }
       const music=musicTurn?.(text,session.localTurn?.signal);
       if(music){
         const result=await music;

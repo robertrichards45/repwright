@@ -238,6 +238,10 @@ async def main():
         assert (await sets())[0]["r"]=="8" and (await sets())[0]["w"]=="135"
         assert (await sets())[0]["feedback"]=={"note":"it felt too light","effort":"easy","stoppedEarly":False}
         assert len(handshakes)==3 and await page.evaluate("fixtureMicOpened")==1
+        await page.locator("#liveCoachText").fill("What’s left in my workout?")
+        await page.locator("#liveCoachSend").click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("No working sets or cardio blocks are left")
+        assert len(handshakes)==3
         assert not other_calls, other_calls
         assert not errors, errors
         await browser.close()

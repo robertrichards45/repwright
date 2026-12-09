@@ -7264,7 +7264,10 @@ function liveCoach(previewOnly = false) {
       if(signal.aborted)return null;
       const music=coachMusicTurn(words,signal);
       if(music)return music;
-      if(coachWorkoutBriefRequested(words))return {text:coachLocalSchedule(words),quiet:true};
+      if(coachWorkoutBriefRequested(words)||coachWorkoutRemainingRequested(words)){
+        const text=await coachLocalSchedule(words);
+        return signal.aborted?null:{text,quiet:true};
+      }
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
@@ -7710,6 +7713,49 @@ function coachWorkoutBriefRequested(words){
   const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
   return /^(?:what(?:'s| is) (?:my )?(?:full )?training (?:for )?today|(?:read|show|tell) (?:me )?(?:my |the )?(?:full )?(?:workout|training plan) (?:for )?today|walk me through (?:my |the )?(?:full )?workout (?:for )?today)$/.test(q);
 }
+function coachWorkoutRemainingRequested(words){
+  if(typeof words!=="string"||words.length>105)return false;
+  const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
+  return /^(?:what(?:'s| is) (?:still )?(?:left|remaining) (?:in|for|of) (?:my |this |the |today's )?(?:workout|session)|what do i (?:still )?have left in (?:my |this |the )?workout|how many (?:working )?sets (?:are left|do i have left)(?: in (?:my |this |the )?workout)?|show (?:me )?what(?:'s| is) left in (?:my |this |the )?workout)$/.test(q);
+}
+async function coachWorkoutRemaining(){
+  const current=ACTIVE;
+  if(!current)return "There isn’t a workout in progress. Start one in Train to see what’s left.";
+  const sameSession=()=>ACTIVE?.id===current.id&&ACTIVE?.start===current.start;
+  const saved=await RWDB.get("kv","active").catch(()=>null);
+  if(!sameSession()||saved?.id!==current.id||saved.start!==current.start||!Array.isArray(saved.exercises))
+    return "I couldn’t verify the active workout. Check Train before continuing.";
+  if(!saved.exercises.length)return "There aren’t any exercises in this workout yet. Add one in Train.";
+  const lines=[], left=[];
+  const phases=window.RWWorkoutPhases, recorded=phases?.records(saved)||{};
+  const risky=saved.readiness?.level==="urgent"||saved.exercises.some(exerciseReportedPain);
+  if(risky)lines.push("Stop the painful activity if it hurts and seek appropriate help for concerning symptoms.");
+  if(phases?.canChange(saved,"warmup")&&!recorded.warmup&&!risky)
+    lines.push("Warm-up is still optional and unlogged.");
+  if(Number.isFinite(saved.restEnd)&&saved.restEnd>Date.now())
+    lines.push(`Your rest timer has ${Math.ceil((saved.restEnd-Date.now())/1000)} seconds left.`);
+  if(saved.interval)lines.push("A cardio interval timer is active. Check Train for its live countdown.");
+  if(saved.outdoorRun)lines.push("An outdoor tracker is active. Check Train for the live readings.");
+  let lift=0, rounds=0, blocks=0, skipped=0;
+  for(const e of saved.exercises){
+    if(e.skipped){skipped++;continue;}
+    const pending=(e.sets||[]).filter(z=>z.t!=="w"&&z.done!==true).length;
+    if(!pending)continue;
+    const isCardio=e.kind==="cardio", unit=isCardio?(cardioInterval(e.target)?"round":"block"):"set";
+    if(unit==="round")rounds+=pending;else if(isCardio)blocks+=pending;else lift+=pending;
+    const name=String(e.name||"Exercise").replace(/\s+/g," ").trim().slice(0,70)||"Exercise";
+    left.push(`${name} (${pending} ${unit}${pending===1?"":"s"})`);
+  }
+  if(left.length){
+    const subtotals=[lift?`${lift} working set${lift===1?"":"s"}`:"",blocks?`${blocks} cardio block${blocks===1?"":"s"}`:"",rounds?`${rounds} cardio round${rounds===1?"":"s"}`:""].filter(Boolean);
+    lines.push(`Not marked complete: ${subtotals.join(" and ")}. ${left.slice(0,4).join("; ")}.`);
+    if(left.length>4)lines.push(`Open Train for ${left.length-4} more unfinished exercise${left.length===5?"":"s"}.`);
+  }else lines.push("No working sets or cardio blocks are left on the current list.");
+  if(skipped)lines.push(`${skipped} skipped exercise${skipped===1?" isn’t":"s aren’t"} counted.`);
+  if(!risky&&!recorded.cooldown&&(!left.length||phases?.scheduledTargets(saved)?.cooldown))
+    lines.push("Cool-down is optional and not logged.");
+  return lines.join(" ");
+}
 function coachWorkoutBrief(workout,active){
   const engine=window.RWWorkoutPhases;
   const name=text=>String(text??"").replace(/\s+/g," ").trim();
@@ -7755,6 +7801,7 @@ function coachWorkoutBrief(workout,active){
 }
 // Use the same calendar and one-time overrides as Today. Interpret only exact read-only questions.
 function coachLocalSchedule(question) {
+  if(coachWorkoutRemainingRequested(question))return coachWorkoutRemaining();
   if (question.length > 100) return null;
   const q = question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
   if (/^(?:workout reminder status|are (?:my )?workout reminders (?:on|enabled)|what time are (?:my )?workout reminders)$/.test(q)) {
@@ -10534,7 +10581,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachWorkoutBriefRequested(text)?coachLocalSchedule(text):null,phaseGuideTurn:coachPhaseGuideTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text):null,phaseGuideTurn:coachPhaseGuideTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

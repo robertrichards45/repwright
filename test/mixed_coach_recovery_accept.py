@@ -82,6 +82,11 @@ async def scenario(pw,width):
     await expect(status).to_contain_text("Confirm or cancel")
     await one_command("confirm")
     await expect(page.get_by_role("region",name="Workout preparation and recovery")).to_contain_text("Warm-up: 1 min")
+    if width==390:
+        before_progress=await page.evaluate("()=>RWDB.get('kv','active')")
+        await one_command("How many sets do I have left in my workout?")
+        await expect(status).to_contain_text("Not marked complete: 2 working sets and 3 cardio rounds")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before_progress
     await one_command("I did eight at one hundred thirty-five pounds")
     await expect(status).to_contain_text("Confirm or cancel")
     await one_command("confirm")
@@ -184,6 +189,9 @@ async def scenario(pw,width):
         reached=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[1].sets")
         assert [z.get("hr") for z in reached]==["146","154",None],reached
         assert not reached[2].get("done"),reached
+        await one_command("What’s left in my workout?")
+        await expect(status).to_contain_text("Not marked complete: 1 cardio round. Spin bike (1 round).")
+        assert await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[1].sets")==reached
         await one_command("log cool-down for two minutes")
         await expect(status).to_contain_text("Confirm or cancel")
         await one_command("confirm")

@@ -138,6 +138,32 @@ async def run():
                 await music.get_by_role("button", name="Resume", exact=True).click()
                 await expect(music.get_by_role("status")).to_have_text("Playing: Tempo fixture.wav")
                 assert len(handshakes)==3
+                await music.get_by_role("button", name="Done", exact=True).click()
+                await page.get_by_role("button", name="Talk to Coach", exact=True).click()
+                await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")
+                # Delay the old call’s resume until a new call has already
+                # started. A late browser play event must not interrupt it.
+                await page.evaluate(f"""()=>{{
+                  const a={player}, old=a.play.bind(a);
+                  window.delayedLocalMusic=null; window.lateLocalMusicSettled=false;
+                  a.play=()=>{{a.play=old;return new Promise((resolve,reject)=>{{
+                    window.delayedLocalMusic=()=>old().then(resolve,reject).finally(()=>lateLocalMusicSettled=true);
+                  }});}};
+                }}""")
+                await coach.get_by_role("button", name="End conversation", exact=True).click()
+                await page.wait_for_function("()=>typeof delayedLocalMusic==='function'")
+                await coach.get_by_role("button", name="Start live voice", exact=True).click()
+                await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")
+                await page.evaluate("()=>{void delayedLocalMusic();}")
+                await page.wait_for_function("()=>lateLocalMusicSettled")
+                await page.wait_for_function(f"()=>{player}.paused")
+                assert await page.evaluate(f"()=>{player}.src.startsWith('blob:')")
+                await coach.get_by_role("button", name="End conversation", exact=True).click()
+                await page.wait_for_function(f"()=>!{player}.paused")
+                assert len(handshakes)==5
+                await coach.get_by_role("button", name="Close", exact=True).click()
+                await launch.click()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Tempo fixture.wav")
             await expect(music.get_by_role("link", name="Open Apple Music")).to_have_attribute("target", "_blank")
             async with page.expect_popup() as opened:
                 await music.get_by_role("link", name="Open Spotify").click()

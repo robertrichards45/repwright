@@ -225,6 +225,7 @@ async def main():
         assert any(turn["content"]=="Legacy local-only reply" for turn in await page.evaluate("()=>RWDB.get('kv','chat')"))
 
         await ask("Machine distance so far", "There isn’t an active workout")
+        await ask("How many sets do I have left in my workout?", "There isn’t a workout in progress")
         followup="Can you explain that training advice in plain language?"
         await ask(followup, "Fixture personalized schedule advice.", local=False)
         assert len(sent)==2 and all(req["task"]=="coach" for req in sent) and not errors
@@ -236,7 +237,10 @@ async def main():
             exercises:[
             {exId:'spin-bike-intervals',uid:'m1',name:'Spin bike',kind:'cardio',distanceMode:'cumulative',distanceUnit:'mi',odometerStart:'0.1 mi',
              target:{sets:3,reps:'30 s hard',rest:60},
-             sets:[{id:'a',done:true,min:'1.5',dist:'0.2'},{id:'b',done:true,min:'1.5',dist:'0.9'},{id:'c',dist:'99'}]}
+             sets:[{id:'a',done:true,min:'1.5',dist:'0.2'},{id:'b',done:true,min:'1.5',dist:'0.9'},{id:'c',dist:'99'}]},
+            {exId:'barbell-bench-press',uid:'lift',name:'Bench press',kind:'strength',target:{sets:2,reps:'6'},sets:[
+              {id:'warm',t:'w'},{id:'lift1',t:'n',done:true,r:'6',w:'135'},{id:'lift2',t:'n',r:'6',w:'135'}]},
+            {exId:'barbell-back-squat',uid:'skip',name:'Squat',kind:'strength',skipped:'busy',target:{sets:1,reps:'5'},sets:[{id:'skip1',t:'n'}]}
           ]});
         }""")
         await page.reload()
@@ -247,6 +251,11 @@ async def main():
         await expect(brief).to_contain_text("Warm-up: 5 min optional target; 2 min reported performed")
         await expect(brief).to_contain_text("3 rounds, 30 s hard, 60 sec recovery, 2 working sets or rounds logged")
         await expect(brief).to_contain_text("Cool-down: 3 min optional target")
+        await ask("Hey Coach, what’s left in my workout?", "Not marked complete: 1 working set and 1 cardio round.")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Spin bike (1 round); Bench press (1 set)")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("1 skipped exercise isn’t counted.")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Cool-down is optional and not logged.")
+        await expect(page.locator("#chat .msg.a").last).not_to_contain_text("99")
         await ask("How far have I gone on this machine?", "Spin bike: 0.8 mi covered")
         assert await page.evaluate("()=>RWDB.get('kv','active')")==active
         await offline(False)
