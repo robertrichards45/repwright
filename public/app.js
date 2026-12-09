@@ -12692,36 +12692,52 @@ VIEWS.camera.after = async () => {
     const m = await import("./pose.js");
     const root = $("#camRoot");
     if (!root) return;
+    const cameraRoute=location.hash;
+    const ownsCamera=()=>root.isConnected&&location.hash===cameraRoute&&!document.hidden;
+    const cloudCueAllowed=()=>ownsCamera()&&!featureOff("cloud-voice")&&aiReady()&&!SERVER.paused&&
+      SERVER.provider==="openai"&&hasAiConsent("openai")&&!!S.settings.aiPass;
     let controller, audio, audioUrl;
+    const interruptCue=()=>{if(!ownsCamera())stopCue();};
     function stopCue() {
       controller?.abort();
+      controller=null;
+      document.removeEventListener("visibilitychange",interruptCue);
       audio?.pause();
+      audio=null;
       if (audioUrl) URL.revokeObjectURL(audioUrl);
       audioUrl = null;
       window.speechSynthesis?.cancel();
     }
     async function speakCue(text) {
+      if(!ownsCamera())return;
       stopCue();
       if (S.voiceEngine === "device") {
         const local = window.speechSynthesis && RWGuided.personalities.deviceCue(text, S.voiceStyle || "motivational", S.settings.coachIntensity, window);
         if (local) speechSynthesis.speak(local);
         return;
       }
-      if (/^(?:[1-5]|Go)$/.test(text) || featureOff("cloud-voice") || !SERVER.online || SERVER.provider !== "openai" || !S.settings.aiPass) return;
+      // A cached access code is not permission to send a camera cue to AI.
+      if (/^(?:[1-5]|Go)$/.test(text) || !cloudCueAllowed()) return;
       const cue = controller = new AbortController();
+      document.addEventListener("visibilitychange",interruptCue);
+      let playing=false;
       try {
         const res = await fetch("/api/guided-voice", {
           method:"POST", signal:AbortSignal.any([cue.signal, AbortSignal.timeout(5000)]),
           headers:{"content-type":"application/json", "x-rw-provider":"openai", "x-rw-pass":S.settings.aiPass},
           body:JSON.stringify({text, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S), intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true}),
         });
-        if (!res.ok) return;
+        if (!res.ok || cue.signal.aborted || !cloudCueAllowed()) return;
         const blob = await res.blob();
-        if (cue.signal.aborted || !root.isConnected || document.hidden) return;
+        if (cue.signal.aborted || !cloudCueAllowed()) return;
         audioUrl = URL.createObjectURL(blob);
         audio = new Audio(audioUrl);
+        const retire=()=>{if(controller===cue)stopCue();};
+        audio.addEventListener("ended",retire,{once:true});
+        audio.addEventListener("error",retire,{once:true});
         await audio.play();
-      } catch {}
+        playing=!cue.signal.aborted&&cloudCueAllowed();
+      } catch {} finally {if(!playing&&controller===cue)stopCue();}
     }
     m.mountCoach(root, {settings:S.settings, exercise:routeArg(), hasActive:!!ACTIVE, speakCue, stopCue, countdownChime:playCountdownChime,
       onUseReps:async (reps, exerciseId, summary) => {

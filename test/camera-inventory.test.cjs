@@ -19,7 +19,8 @@ test("camera analysis code makes no network requests and keeps clips on the devi
     assert.doesNotMatch(src, /\bfetch\(|XMLHttpRequest|sendBeacon|new WebSocket|\/api\//, f);
   }
   assert.match(pose, /import\("\/vendor\/mediapipe\//);
-  assert.match(pose, /nothing is uploaded/i);
+  assert.match(pose, /camera footage and analysis stay on this device/i);
+  assert.match(pose, /if you allow OpenAI voice, BeyondRep sends the short cue text, not footage or clips/i);
   assert.match(pose, /RWDB\.put\("clips"/); assert.match(pose, /RWDB\.del\("clips"/);
   assert.match(pose, /saved only on this phone/);
 });

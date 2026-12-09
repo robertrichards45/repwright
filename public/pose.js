@@ -1,10 +1,11 @@
-// Camera coach UI. Runs pose tracking on the phone (MediaPipe, on-device). Nothing is uploaded.
+// Camera coach UI. Pose tracking and camera footage stay on-device; optional AI voice only receives cue text.
 import {createSquatAnalyzer, frameStatus} from "./squat.mjs";
 import {createPushupAnalyzer, pushupFrame} from "./pushup.mjs";
 import {createPlankAnalyzer, plankFrame} from "./plank.mjs";
 import {createBarbellAnalyzer, benchFrame, deadliftFrame} from "./barbell-form.mjs";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let landmarker = null, stream = null, raf = 0, rec = null, recChunks = [], recStart = 0, wakeLock = null, stopCue;
+let countdownAudio = null;
 
 const SUPPORT = `<table class="reptable"><thead><tr><th>Exercise · angle</th><th>Status</th></tr></thead><tbody>
 <tr><td>Bodyweight squat · side view</td><td><span class="tag ok">Rep count, lowering time, bottom pause, depth consistency</span></td></tr>
@@ -31,14 +32,22 @@ async function loadModel(status) {
   try { landmarker = await make("GPU"); } catch { landmarker = await make("CPU"); }
   return landmarker;
 }
+function stopCountdownAudio() {
+  countdownAudio?.abort();
+  countdownAudio = null;
+}
 function stop() {
+  stopCountdownAudio();
   cancelAnimationFrame(raf); raf = 0;
   if (rec && rec.state !== "inactive") try { rec.stop(); } catch {}
   if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   stopCue?.();
 }
-window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#camera")) stop(); });
+window.addEventListener("hashchange", () => {
+  if (!location.hash.startsWith("#camera")) stop();
+  else stopCountdownAudio();
+});
 
 export function mountCoach(root, ctx) {
   stopCue = ctx.stopCue;
@@ -53,7 +62,7 @@ export function mountCoach(root, ctx) {
   function intro() {
     stop();
     root.innerHTML = `<h1>Camera coach</h1>
-    <p class="mute" style="margin:0">Counts your reps and measures what the camera can actually see: lowering time, pauses and depth consistency. Analysis runs on this phone — nothing is uploaded.</p>
+    <p class="mute" style="margin:0">Counts your reps and measures lowering time, pauses and depth consistency. Camera footage and analysis stay on this device. If you allow OpenAI voice, BeyondRep sends the short cue text, not footage or clips.</p>
     <div class="card">${SUPPORT}</div>
     <div class="card stack"><h3>Set up</h3>${GUIDE}<ul class="small" style="margin:0"><li>Phone at hip height, 6–10 ft away, your <b>side</b> facing it</li><li>Whole body in frame, head to feet, with a little space</li><li>Even light from the front, nothing bright behind you</li><li>Fitted clothes help it find your hips and knees</li></ul></div>
     <div class="card stack"><label class="f">Exercise<select id="camExercise">${Object.entries(exerciseNames).map(([id,name])=>`<option value="${id}" ${opt.exercise === id ? "selected" : ""}>${name}</option>`).join("")}</select></label><fieldset class="fs"><legend>Camera</legend><label class="radio"><input type="radio" name="fc" value="user" checked> Front (selfie) camera — see yourself</label><label class="radio"><input type="radio" name="fc" value="environment"> Rear camera — better quality</label></fieldset>
@@ -122,15 +131,21 @@ export function mountCoach(root, ctx) {
     cancelAnimationFrame(raf);
     const button=root.querySelector("#startSet"), activeStream=stream;
     if(!button||button.disabled||!activeStream)return;
+    stopCountdownAudio();
+    const controller=countdownAudio=new AbortController(), path=location.hash;
+    const stillOwned=()=>countdownAudio===controller&&root.isConnected&&vid.isConnected&&
+      stream===activeStream&&vid.srcObject===activeStream&&location.hash===path;
     button.disabled=true;
     const big = root.querySelector("#big"); big.hidden = false;
     for (let i = 5; i >= 1; i--) {
       big.textContent = i;
       say(String(i), opt.voice);
       await new Promise(r => setTimeout(r, 1000));
-      if (!root.isConnected||stream!==activeStream) return;
+      if (!stillOwned()) return;
     }
-    ctx.countdownChime?.(880);
+    // Browser playback may settle after Go. Stop, camera replacement
+    // and navigation must retire the old stream's chime before then.
+    void ctx.countdownChime?.(880,controller.signal,false,stillOwned);
     big.textContent = "Go"; say("Go", opt.voice); setTimeout(() => { big.hidden = true; }, 600);
     track(vid);
   }
@@ -145,6 +160,7 @@ export function mountCoach(root, ctx) {
     const end = () => {
       if (ended) return;
       ended = true; cancelAnimationFrame(raf);
+      stopCountdownAudio();
       const summary = A.summary();
       if (isPlank()) {
         stop();
