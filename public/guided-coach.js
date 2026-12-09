@@ -728,8 +728,7 @@
     return P.exerciseLine(style, exercise.name, focus[turn % focus.length]);
   }
 
-  function describeTimedStrengthTarget(target){
-    const unknown="This is a timed hold. Log the actual seconds you held.";
+  function exactTimedStrengthSeconds(target){
     const explicit=typeof target==="string"?target:target?.reps;
     const text=typeof explicit==="string"&&explicit.length<=40
       ? /^(\d{1,4})\s*(seconds?|secs?|s|minutes?|mins?|m)$/i.exec(explicit.trim()):null;
@@ -740,9 +739,15 @@
     const dedicated=typeof raw==="number"?raw:typeof raw==="string"&&/^\d{1,4}$/.test(raw.trim())?Number(raw):null;
     // A bare number in reps (or passed directly) does not establish a unit.
     // Prefer an explicit seconds field only when no conflicting text is present.
-    if(secondsField&&(!bound(dedicated)||(explicit!=null&&String(explicit).trim()!==""&&stated!==dedicated)))return unknown;
+    if(secondsField&&(!bound(dedicated)||(explicit!=null&&String(explicit).trim()!==""&&stated!==dedicated)))return null;
     const seconds=secondsField?dedicated:stated;
-    return bound(seconds)?`Aim for ${seconds} second${seconds===1?"":"s"}.`:unknown;
+    return bound(seconds)?seconds:null;
+  }
+
+  function describeTimedStrengthTarget(target){
+    const seconds=exactTimedStrengthSeconds(target);
+    return seconds!==null?`Aim for ${seconds} second${seconds===1?"":"s"}.`:
+      "This is a timed hold. Log the actual seconds you held.";
   }
 
   // Pair rounds only when the saved row order and recorded completions
@@ -806,7 +811,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

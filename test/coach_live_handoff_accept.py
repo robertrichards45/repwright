@@ -196,9 +196,195 @@ async def delayed_health_enables_explicit_start(browser):
         await ctx.close()
 
 
+async def typed_timed_hold_in_talk(browser,*,stale=False,spoken=False):
+    context=await browser.new_context(service_workers="block")
+    calls=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            calls.append(r.request.url)
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await context.route("**/*",local)
+    if spoken:
+        await context.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+          window.timedBridge=[];
+          window.ReactNativeWebView={postMessage:raw=>timedBridge.push(JSON.parse(raw))};""")
+    page=await context.new_page()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const now=Date.now(), s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,guideEffort:false,guideSpoken:false,guideAutoStart:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'talk-hold',start:now-3000,name:'Exact timed hold',swaps:[],
+        exercises:[{uid:'hold',exId:'front-plank',name:'Front plank',kind:'time',
+          target:{sets:1,reps:'30 sec',rest:0},sets:[{id:'work',t:'n',done:false}]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+    panel=page.get_by_role("dialog",name="Talk to Coach")
+    field=panel.get_by_role("textbox",name="Command or question")
+    confirm=panel.get_by_role("button",name="Confirm set",exact=True)
+    status=panel.locator("#liveCoachStatus")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    before=await read()
+    await field.fill("Second set done: 45 seconds")
+    await field.press("Enter")
+    await expect(status).to_contain_text("doesn’t match the next unfinished timed set")
+    await expect(confirm).to_be_hidden()
+    assert await read()==before
+    if spoken:
+        tap=panel.get_by_role("button",name="Tap to speak",exact=True)
+        await tap.evaluate("b=>b.click()")
+        assert await page.evaluate("()=>!timedBridge.some(m=>m.type==='guidedListen')")
+        await tap.click()
+        await page.evaluate("""()=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{
+          id:timedBridge.findLast(m=>m.type==='guidedListen').id,text:'First set done: 45.5 seconds'}}))""")
+        await expect(status).to_contain_text("actual whole seconds")
+        await expect(confirm).to_be_hidden()
+        assert await read()==before
+        assert await page.evaluate("()=>timedBridge.filter(m=>m.type==='guidedListen').length===1")
+        await tap.click()
+        await page.evaluate("""()=>{
+          const op=timedBridge.findLast(m=>m.type==='guidedListen');
+          const reply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+          reply('not-the-current-id','First set done: 31 seconds');
+          reply(op.id,'First set done: 45 seconds');
+          reply(op.id,'First set done: 77 seconds');
+        }""")
+    else:
+        await field.fill("First set done: 45 seconds")
+        await field.press("Enter")
+    await expect(panel.locator("#liveCoachSetSummary")).to_contain_text("Front plank, set 1: 45 seconds")
+    await expect(confirm).to_be_visible()
+    await confirm.evaluate("button=>button.click()")
+    await field.fill("yes")
+    await field.press("Enter")
+    await expect(status).to_contain_text("Nothing was logged")
+    assert await read()==before
+    if stale:
+        changed=await page.evaluate("""async()=>{
+          const active=await RWDB.get('kv','active');
+          active.workoutNote='Changed after preview';
+          await RWDB.put('kv','active',active);
+          return active;
+        }""")
+        await confirm.click()
+        await expect(status).to_contain_text("timed set changed")
+        assert await read()==changed and not calls,calls
+        await context.close()
+        return
+    await confirm.click()
+    await expect(status).to_contain_text("Saved Front plank, set 1: 45 seconds")
+    saved=await read()
+    row=saved["exercises"][0]["sets"][0]
+    assert row["done"] and row["sec"]=="45" and not row.get("r")
+    assert saved["exercises"][0]["target"]==before["exercises"][0]["target"] and not calls,calls
+    if spoken:
+        assert await page.evaluate("()=>timedBridge.filter(m=>m.type==='guidedListen').length===2")
+    await context.close()
+
+
+async def numbered_pair_in_talk(browser,*,stale=False):
+    context=await browser.new_context(service_workers="block")
+    calls=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            calls.append(r.request.url)
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await context.route("**/*",local)
+    page=await context.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const now=Date.now(), s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,guideEffort:false,guideSpoken:false,guideAutoStart:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'talk-sides',start:now-3000,name:'Exact numbered sides',swaps:[],
+        exercises:[{uid:'sides',exId:'one-arm-dumbbell-row',name:'One-arm dumbbell row',kind:'strength',sides:true,loadBasis:null,
+          target:{sets:1,reps:'8',rest:40},sets:[{id:'left',t:'n',side:'L',done:false},{id:'right',t:'n',side:'R',done:false}]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+    panel=page.get_by_role("dialog",name="Talk to Coach")
+    field=panel.get_by_role("textbox",name="Command or question")
+    confirm=panel.get_by_role("button",name="Confirm set",exact=True)
+    status=panel.locator("#liveCoachStatus")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    before=await read()
+    async def say(text):
+        await field.fill(text)
+        await field.press("Enter")
+    await say("Log set 1 right: 8 reps at 35 pounds")
+    await expect(status).to_contain_text("don’t match the next unfinished left/right strength set")
+    await expect(confirm).to_be_hidden()
+    assert await read()==before
+
+    await say("Log set 1 left: 8 reps at 35 pounds")
+    await expect(panel.locator("#liveCoachSetSummary")).to_contain_text("set 1 left: 8 reps at 35 lb")
+    await confirm.evaluate("button=>button.click()")
+    await say("yes")
+    await expect(status).to_contain_text("Nothing was logged")
+    assert await read()==before
+    await say("Log set 2 left: 9 reps at 55 pounds")
+    await expect(status).to_contain_text("don’t match the next unfinished left/right strength set")
+    await expect(confirm).to_be_hidden()
+    assert await read()==before
+    await say("Log set 1 left: 8 reps at 35 pounds")
+    await expect(confirm).to_be_visible()
+    if stale:
+        changed=await page.evaluate("""async()=>{
+          const w=await RWDB.get('kv','active');
+          w.exercises[0].sets[1].w='99';
+          await RWDB.put('kv','active',w);
+          return w;
+        }""")
+        await confirm.click()
+        await expect(status).to_contain_text("The workout changed")
+        assert await read()==changed and not calls,calls
+        await context.close()
+        return
+    await confirm.click()
+    await expect(status).to_contain_text("Logged One-arm dumbbell row, set 1 left")
+    left=await read()
+    assert left["restSource"]["set"]=="left" and left["exercises"][0]["sets"][1]==before["exercises"][0]["sets"][1]
+    await say("Log set 1 right: 7 reps at 35 pounds")
+    await expect(status).to_contain_text("timer is still running")
+    assert await read()==left
+    await page.clock.fast_forward(left["restEnd"]-await page.evaluate("()=>Date.now()")+500)
+    await say("Log set 1 right: 7 reps at 35 pounds")
+    await expect(panel.locator("#liveCoachSetSummary")).to_contain_text("set 1 right: 7 reps at 35 lb")
+    await confirm.click()
+    await expect(status).to_contain_text("Logged One-arm dumbbell row, set 1 right")
+    paired=await read()
+    row=paired["exercises"][0]["sets"][1]
+    assert (row["r"],row["w"],row["done"])==("7","35",True)
+    assert paired["exercises"][0]["sets"][0]==left["exercises"][0]["sets"][0]
+    assert paired["restSource"]["set"]=="right" and paired["restEnd"]>row["at"]
+    await say("Log set 1 right: 7 reps at 35 pounds")
+    await expect(status).to_contain_text("timer is still running")
+    assert await read()==paired and not calls,calls
+    await context.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
+        await typed_timed_hold_in_talk(browser)
+        await typed_timed_hold_in_talk(browser,stale=True)
+        await typed_timed_hold_in_talk(browser,spoken=True)
+        await numbered_pair_in_talk(browser)
+        await numbered_pair_in_talk(browser,stale=True)
         await direct_coach_entry_focus(browser)
         await delayed_health_enables_explicit_start(browser)
         await selected_reply_voice_outage(browser)

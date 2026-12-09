@@ -230,12 +230,12 @@ async def scheduled_hollow_hold(browser):
     await expect(page.locator(".toast")).to_contain_text("Enter the actual hold time")
     assert await read()==before and not await page.evaluate("()=>window.__rw.restEnd()")
 
-    await seconds.fill("41")
+    await seconds.fill("21")
     await seconds.press("Tab")
     await done.click()
     await page.wait_for_function("async()=>(await RWDB.get('kv','active'))?.exercises[0].sets[0].done===true")
     first=(await read())["exercises"][0]["sets"][0]
-    assert first["sec"]=="41" and not first.get("r"),first
+    assert first["sec"]=="21" and not first.get("r"),first
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -246,7 +246,7 @@ async def scheduled_hollow_hold(browser):
     await checkin.get_by_role("button",name="Send",exact=True).click()
     await expect(page.locator("#guidedStatus")).to_contain_text("Hollow body hold, set 2. Aim for 30 seconds.")
     await expect(page.locator("#guidedStatus")).not_to_contain_text("reps")
-    await expect(page.locator("#guidedStatus")).not_to_contain_text("41 seconds")
+    await expect(page.locator("#guidedStatus")).not_to_contain_text("21 seconds")
     assert await read()==staged and posted==[]
     await page.get_by_role("button",name="Type check-in",exact=True).click()
     await checkin.get_by_role("textbox",name="Command or question").fill("Second set done: 47 seconds")
@@ -265,13 +265,41 @@ async def scheduled_hollow_hold(browser):
     final=await page.evaluate("id=>RWDB.get('sessions',id)",saved["id"])
     assert final["exercises"][0]["sets"]==[actual_first,actual_second]
     await page.keyboard.press("Escape")
+    await page.goto(BASE+"/#coach")
+    message=page.get_by_role("textbox",name="Message")
+    await expect(message).to_be_visible()
+    await message.fill("How did my last workout go?")
+    await message.press("Enter")
+    recap=page.locator("#chat .msg.a").last
+    await expect(recap).to_contain_text("Set 1: 21 seconds")
+    await expect(recap).to_contain_text("Set 2: 47 seconds")
+    await expect(recap).to_contain_text("Saved target: 30 seconds per set.")
+    assert await page.evaluate("id=>RWDB.get('sessions',id)",saved["id"])==final
+
+    # An older row with only reps or an excluded reading isn't a timed hold.
+    await page.evaluate("""async source=>{
+      const legacy=structuredClone(source);
+      legacy.id='legacy-hollow-uncertain';legacy.name='Older hold';
+      legacy.start-=86400000;legacy.end-=86400000;
+      const lift=legacy.exercises[0];
+      lift.sets[0].sec='';lift.sets[0].r='99';
+      lift.sets[1].sec='47';lift.sets[1].excludeFromWorkout=true;
+      await RWDB.put('sessions',legacy.id,legacy);
+    }""",final)
+    await message.fill("How did my workout on 2026-12-06 go?")
+    await message.press("Enter")
+    await expect(recap).to_contain_text("Saved workout: Older hold")
+    await expect(recap).to_contain_text("No measured hold times are saved.")
+    await expect(recap).not_to_contain_text("99 seconds")
+    await expect(recap).not_to_contain_text("47 seconds")
+    await expect(recap).not_to_contain_text("Saved target: 30 seconds per set.")
     await page.goto(BASE+"/#progress")
     async with page.expect_download() as download:
         await page.get_by_role("button",name="Sets (CSV)",exact=True).click()
     downloaded=await download.value
     rows=csv.DictReader(io.StringIO(Path(await downloaded.path()).read_text(encoding="utf-8-sig")))
     assert [(r["seconds"],r["reps"],r["minutes"]) for r in rows if r["exercise_id"]=="hollow-body-hold"]==[
-        ("41","",""),("47","","")
+        ("21","",""),("47","","")
     ]
     assert not posted,posted
     await ctx.close()

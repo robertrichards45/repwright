@@ -4492,6 +4492,7 @@ function numberedTimedSetReview(workout,next,action) {
      restEnd>Date.now()||workout?.restEnd>Date.now()||phaseGuideController?.dialog?.isConnected)
     return {ok:false,reason:"busy",message:"Finish the current timer or close the phase guide first. Nothing was logged."};
   if(!workout?.id||!Number.isFinite(workout.start)||!e?.uid||!z?.id||(!(e.kind==="strength"&&e.timed===true)&&!builtInTimedHold(e,z))||
+     (action.talkVisible&&!builtInTimedHold(e,z))||
      e.skipped||e.assisted||e.sides||e.group||z.side||z.done||z.t!=="n"||
      typeof e.name!=="string"||!e.name.trim()||workout.exercises.filter(row=>row.uid===e.uid).length!==1||
      e.sets.filter(row=>row.id===z.id).length!==1)
@@ -4505,20 +4506,27 @@ function numberedTimedSetReview(workout,next,action) {
 }
 async function dispatchNumberedTimedSet(workout,action) {
   await waitForLocalActiveWrites();
-  if(ACTIVE!==workout)return {ok:false,reason:"changed",message:timedSetChanged};
+  if(ACTIVE!==workout||(action.talkVisible&&!action.talkVisible()))return {ok:false,reason:"changed",message:timedSetChanged};
   if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)
     return {ok:false,reason:"busy",message:"Another workout change is saving. Check Train and try again."};
   const next=nextOpenSet(), review=numberedTimedSetReview(workout,next,action);
   if(!review.ok)return review;
   if(action.type==="preview_numbered_timed_set"){
     const saved=await RWDB.get("kv","active").catch(()=>null);
-    if(ACTIVE!==workout||guidedWorkoutKey(saved)!==review.workoutTarget||
+    if(ACTIVE!==workout||(action.talkVisible&&!action.talkVisible())||guidedWorkoutKey(saved)!==review.workoutTarget||
        guidedWorkoutKey(workout)!==review.workoutTarget||!numberedTimedSetReview(workout,nextOpenSet(),action).ok)
       return {ok:false,reason:"changed",message:timedSetChanged};
     return review;
   }
   if(action.target!==review.target||action.workoutTarget!==review.workoutTarget)
     return {ok:false,reason:"changed",message:timedSetChanged};
+  if(action.talkVisible){
+    const saved=await RWDB.get("kv","active").catch(()=>null);
+    if(!action.talkVisible()||guidedWorkoutKey(saved)!==review.workoutTarget||
+       guidedWorkoutKey(workout)!==review.workoutTarget||guidedWrite||workoutPhaseWrite||equipmentTodayWrite||
+       finishingWorkout||!numberedTimedSetReview(workout,nextOpenSet(),action).ok)
+      return {ok:false,reason:"changed",message:timedSetChanged};
+  }
   const {ei,si,e}=next, set=e.sets[si], sec=String(review.seconds);
   const {id,start}=workout, exerciseId=e.uid, setId=set.id;
   guidedWrite=true;
@@ -5935,6 +5943,26 @@ function workoutLogRecapFacts(session,history=SESS) {
     if (exercise.skipped) {
       if (!result.reportedPain) add(1,`${name}: marked skipped in your log.`);
       continue;
+    }
+    if (exercise.kind === "time" && exercise.sets.some(set=>builtInTimedHold(exercise,set))) {
+      const order=verifiedFinishedSetPositions(exercise)||deriveSetPositions(exercise);
+      const measured=exercise.sets.flatMap((set,i)=>set.t==="n"&&set.done===true&&!set.excludeFromWorkout&&measuredTimedHold(exercise,set)?
+        [{i,seconds:actualHoldSeconds(set.sec),label:shareRowOrder(set,order[i])}]:[]);
+      if (measured.length) {
+        const target=RWGuided.exactTimedStrengthSeconds(exercise.target);
+        const fmt=seconds=>`${seconds} second${seconds===1?"":"s"}`;
+        const shortest=measured.reduce((a,b)=>a.seconds<=b.seconds?a:b);
+        // Keep the shortest verified hold visible in a bounded recap.
+        const shown=measured.length<=4?measured:
+          [...measured.slice(0,3),measured.slice(0,3).includes(shortest)?measured[3]:shortest];
+        const remaining=measured.length-shown.length;
+        add(target!==null&&shortest.seconds<target?2:3,
+          `${name}: ${shown.map(row=>`${row.label}: ${fmt(row.seconds)}`).join("; ")}.`+
+          (remaining?` ${remaining} more measured hold${remaining===1?"":"s"} in History.`:"")+
+          (target!==null?` Saved target: ${fmt(target)} per set.`:""));
+      } else {
+        add(3,`${name}: No measured hold times are saved.`);
+      }
     }
     if (result.plannedSeconds && result.loggedSeconds && result.loggedSeconds < result.plannedSeconds) {
       const gap = result.plannedSeconds - result.loggedSeconds;
@@ -9756,6 +9784,31 @@ function liveCoach(previewOnly = false) {
       if(retirePendingCoachRestReviews())await persistCoachChat();
       return coachRestAndFollowingRead(request,visible);
     }:undefined,
+    typedTimedSet:openedWorkout&&talkRoute==="#train"?async(request,panelVisible)=>{
+      const talkVisible=()=>panelVisible()&&location.hash===talkRoute&&timerAudioVisit===talkForeground&&
+        exactSidedHistoryVisit===talkVisit&&ACTIVE===openedWorkout&&!pendingCoachChange()&&!releaseGuidance.pending?.();
+      if(!talkVisible())return {text:"Finish or cancel the current check-in first. Nothing was logged."};
+      if(request.type!=="numbered_timed_set")return {text:"Give one exact set number and the actual whole seconds. Nothing was logged."};
+      const {ordinal,seconds}=request;
+      const action={ordinal,seconds,talkVisible};
+      const review=await dispatchNumberedTimedSet(openedWorkout,{...action,type:"preview_numbered_timed_set"});
+      if(!review.ok)return {text:review.message};
+      const expires=Date.now()+45000;
+      return {kind:"typed-timed",summary:review.message,text:"Tap Confirm set to save the exact timed hold. Nothing was logged.",
+        commit:async()=>{
+          if(!talkVisible()||Date.now()>=expires)return {text:timedSetChanged};
+          const result=await dispatchNumberedTimedSet(openedWorkout,{...action,type:"log_timed_set",
+            target:review.target,workoutTarget:review.workoutTarget});
+          return {text:result.message};
+        }};
+    }:undefined,
+    typedNumberedSide:openedWorkout&&talkRoute==="#train"?(words,panelVisible)=>{
+      if(!coachNumberedSideLead.test(words.trim()))return null;
+      const visible=()=>panelVisible()&&location.hash===talkRoute&&exactSidedHistoryVisit===talkVisit&&
+        timerAudioVisit===talkForeground&&ACTIVE===openedWorkout&&!pendingCoachChange()&&!releaseGuidance.pending?.();
+      return visible()?draftCoachNumberedSide(words,openedWorkout,visible):
+        {text:"Finish or cancel the current check-in first. Nothing was logged."};
+    }:undefined,
     typedAssistanceForm:openedWorkout?(words,options)=>liveCoachTypedAssistanceDraft(openedWorkout,words,options):undefined,
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
@@ -10311,15 +10364,15 @@ function exactCoachNumberedSide(workout,number,side){
      labels.filter(label=>label===number+"L"||label===number+"R").length!==2)return null;
   return {next,exercise,row,left,right};
 }
-async function reviewCoachNumberedSide(question){
+function draftCoachNumberedSide(question,workout,visible){
   const parsed=/^log\s+set\s+([1-9]\d?)\s+(left|right)\s*:\s*(\d{1,3})\s+reps?\s+at\s+(\d{1,4}(?:\.\d{1,2})?)\s*(lbs?|pounds?|kgs?|kilograms?)(?:\s+(each|total))?[.!]?$/i.exec(question.trim());
-  const no=message=>coachPost(null,message+" Nothing was logged.",{movementNoWriteAt:Date.now()});
+  const no=message=>({text:message+" Nothing was logged."});
   if(!parsed)return no("Give one numbered side, actual reps and weight in pounds or kilograms.");
   const [,number,rawSide,reps,load,rawUnit,rawBasis]=parsed, sideWord=rawSide.toLowerCase(), side=sideWord==="left"?"L":"R";
   const values={r:String(Number(reps)),w:String(Number(load)),u:/^k/i.test(rawUnit)?"kg":"lb"};
   if(!guidedNumber(values.r,1,200)||!guidedNumber(values.w,.01,2000)||values.u!==S.settings.units)
     return no(`Use 1 to 200 reps and a positive weight in ${S.settings.units}.`);
-  const workout=ACTIVE, expected=guidedWorkoutKey(workout), candidate=exactCoachNumberedSide(workout,number,side);
+  const expected=guidedWorkoutKey(workout), candidate=exactCoachNumberedSide(workout,number,side);
   if(!candidate)return no("That side and set number don’t match the next unfinished left/right strength set, or a timer is still running. Check Train.");
   const {exercise,row,left,right,next}=candidate;
   const basisOf=()=>exercise.loadBasis===undefined?loadBasisFor(exOf(exercise.exId)):exercise.loadBasis;
@@ -10329,25 +10382,18 @@ async function reviewCoachNumberedSide(question){
   if(RWGuided.exceedsEquipmentLoadLimit(exercise,values.w,values.u))return no("That weight exceeds today’s equipment limit.");
   const label=`${exercise.name}, set ${number} ${sideWord}`, amount=`${values.w} ${values.u}${basis==="each"?" each":basis==="total"?" total":""}`;
   const expires=Date.now()+30000, expectedPeer=JSON.stringify(side==="L"?right:left);
-  const dialog=sheet(`<h3>Review set to log</h3><p>${esc(label)}: ${esc(values.r)} reps at ${esc(amount)}.</p>
-    <p class="small mute">Only this side changes. Rest follows your workout settings.</p>
-    <div class="row"><button type="button" class="btn pri" id="confirmCoachSet">Confirm set</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
-  dialog.coachNumberedSideReview=true;
-  const button=$("#confirmCoachSet",dialog);
-  const finish=()=>{if(dialog.isConnected&&$("#sheet")===dialog)closeSheet();};
   const current=()=>{
-    if(!dialog.isConnected||$("#sheet")!==dialog||route()!=="coach"||document.hidden||Date.now()>expires||
+    if(!visible()||document.hidden||Date.now()>expires||
        ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||values.u!==S.settings.units||basisOf()!==basis)return false;
     const exact=exactCoachNumberedSide(workout,number,side);
     return exact?.exercise===exercise&&exact.row===row&&exact.left===left&&exact.right===right&&
       !RWGuided.exceedsEquipmentLoadLimit(exercise,values.w,values.u);
   };
   const editing=()=>guidedWrite||finishingWorkout||equipmentTodayWrite||workoutPhaseWrite;
-  button.onclick=async event=>{
-    if(!event.isTrusted||button.disabled||coachBusy)return;
-    const stale=()=>{finish();toast("The workout changed. No set was logged.");};
+  const summary=`${label}: ${values.r} reps at ${amount}.`;
+  return {kind:"typed-side",summary,text:"Confirm the exact side to save it. Nothing was logged.",commit:async()=>{
+    const stale=()=>({text:"The workout changed. No set was logged."});
     if(!current())return stale();
-    button.disabled=true;coachBusy=true;
     try{
       await waitForLocalActiveWrites();
       if(editing()||!current()||guidedWorkoutKey(await RWDB.get("kv","active"))!==expected||editing()||!current())return stale();
@@ -10358,13 +10404,32 @@ async function reviewCoachNumberedSide(question){
       if(saved?.id!==workout.id||saved?.start!==workout.start||lift?.uid!==exercise.uid||savedRow?.id!==row.id||
          savedRow?.side!==side||savedRow.done!==true||savedRow.r!==values.r||savedRow.w!==values.w||savedRow.u!==values.u||
          JSON.stringify(lift.sets[next.si+(side==="L"?1:-1)])!==expectedPeer){
-        finish();return toast("Couldn’t verify the save. Check Train before trying again.");
+        return {text:"Couldn’t verify the save. Check Train before trying again."};
       }
-      finish();
-      if(route()==="coach"&&!document.hidden)await coachPost(question,`Logged ${label}: ${values.r} reps at ${amount}.`,{movementNoWriteAt:Date.now()});
+      return {ok:true,text:`Logged ${summary}`};
     }catch(err){
       if(err?.message==="guided_stale")return stale();
-      finish();toast("Couldn’t verify the save. Check Train before trying again.");
+      return {text:"Couldn’t verify the save. Check Train before trying again."};
+    }
+  }};
+}
+async function reviewCoachNumberedSide(question){
+  let dialog;
+  const draft=draftCoachNumberedSide(question,ACTIVE,()=>!!dialog?.isConnected&&$("#sheet")===dialog&&route()==="coach");
+  if(!draft.commit)return coachPost(null,draft.text,{movementNoWriteAt:Date.now()});
+  dialog=sheet(`<h3>Review set to log</h3><p>${esc(draft.summary)}</p>
+    <p class="small mute">Only this side changes. Rest follows your workout settings.</p>
+    <div class="row"><button type="button" class="btn pri" id="confirmCoachSet">Confirm set</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+  dialog.coachNumberedSideReview=true;
+  const button=$("#confirmCoachSet",dialog);
+  button.onclick=async event=>{
+    if(!event.isTrusted||button.disabled||coachBusy)return;
+    button.disabled=true;coachBusy=true;
+    try{
+      const result=await draft.commit();
+      if(dialog.isConnected&&$("#sheet")===dialog)closeSheet();
+      if(result.ok&&route()==="coach"&&!document.hidden)await coachPost(question,result.text,{movementNoWriteAt:Date.now()});
+      else if(!result.ok)toast(result.text);
     }finally{coachBusy=false;if(route()==="coach")render();}
   };
 }
