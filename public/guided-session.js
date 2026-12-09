@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -2238,13 +2238,15 @@ window.RWGuidedSession = (() => {
         render();
         return status("Canceled. Nothing was logged.");
       }
-      if(command.type==="incomplete_numbered_set"){
+      const writtenOnly=typedReviewHint?.(text);
+      if(command.type==="incomplete_numbered_set"||writtenOnly){
         const hadPending=!!session.pending;
+        if(session.localTurn)session.localTurn.quiet=true;
         session.pending=null;
         if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
         session.movementReadAt=Date.now();
         if(hadPending)render();
-        return status(incompleteNumberedSetHelp||"Give the actual reps and weight with a unit, or say bodyweight. Nothing was logged.");
+        return status(writtenOnly||incompleteNumberedSetHelp||"Give the actual reps and weight with a unit, or say bodyweight. Nothing was logged.");
       }
       if(privateSetStatusRequested?.(text)){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired.");

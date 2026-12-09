@@ -544,6 +544,85 @@ async def same_weight_review(browser):
         assert (new[1]["id"],new[1]["w"],new[1]["u"],new[1]["r"],new[1]["done"])==("next","125","lb","10",True)
         assert after[0]["exercises"][0]==before[0]["exercises"][0] and after[1:]==before[1:]
 
+    async def seed_sides(duplicate=False):
+        await seed("quad-guided")
+        await page.evaluate('''async duplicate=>{
+          const w=await RWDB.get('kv','active');
+          const z=(id,side)=>({id,side,t:'n',done:false,w:'',r:'',u:'lb'});
+          w.exercises[1]={uid:'sided',exId:'half-kneeling-single-arm-cable-row',name:'Half-kneeling single-arm cable row',
+            kind:'strength',sides:true,target:{sets:2,reps:'8',rest:120},
+            sets:[z('pair1L','L'),z(duplicate?'pair1L':'pair1R','R'),z('pair2L','L'),z('pair2R','R')]};
+          await RWDB.put('kv','active',w);
+        }''',duplicate)
+        await page.reload()
+        await expect(field).to_be_visible()
+
+    left="Log set 1 left: 8 reps at 35 pounds"
+    right="Log set 1 right: 9 reps at 40 pounds"
+    for mode in ("normal","stale","duplicate"):
+        await seed_sides(mode=="duplicate")
+        initial=await read()
+        for wrong in (right, "Log set 3 left: 8 reps at 35 pounds"):
+            await type_request(wrong)
+            await expect(reply).to_contain_text("Nothing was logged")
+            await expect(review).not_to_be_visible()
+            assert await read()==initial
+        await type_request(left)
+        if mode=="duplicate":
+            await expect(reply).to_contain_text("Nothing was logged")
+            await expect(review).not_to_be_visible()
+            assert await read()==initial
+            continue
+        await expect(review).to_contain_text("Half-kneeling single-arm cable row, set 1 left: 8 reps at 35 lb")
+        await page.evaluate('''()=>{
+          document.querySelector('#coachIn').value='yes';
+          document.querySelector('#coachForm').requestSubmit();
+        }''')
+        await expect(page.locator(".toast")).to_contain_text("Use Confirm set on that review")
+        await page.evaluate("()=>document.querySelector('#confirmCoachSet').click()")
+        await expect(review).to_be_visible()
+        assert await read()==initial
+        if mode=="stale":
+            await page.evaluate('''async()=>{
+              const w=await RWDB.get('kv','active');
+              w.exercises[1].sets[1].w='45';
+              await RWDB.put('kv','active',w);
+            }''')
+            newer=await read()
+        await review.get_by_role("button",name="Confirm set",exact=True).click()
+        if mode=="stale":
+            await expect(page.locator(".toast")).to_contain_text("No set was logged")
+            assert await read()==newer
+            continue
+        await expect(reply).to_contain_text("Logged Half-kneeling single-arm cable row, set 1 left")
+        saved=await read()
+        actual=saved[0]["exercises"][1]["sets"][0]
+        assert (actual["id"],actual["side"],actual["done"],actual["r"],actual["w"],actual["u"])==("pair1L","L",True,"8","35","lb")
+        initial[0]["exercises"][1]["sets"][0]=actual
+        initial[0].update(restEnd=actual["at"]+120000,restFor="Half-kneeling single-arm cable row",
+                          restSource={"exercise":"sided","set":"pair1L","at":actual["at"]})
+        assert saved==initial, "only the exact left row and its normal rest may change"
+        await page.reload()
+        assert await read()==saved
+        await type_request(right)
+        await expect(reply).to_contain_text("Nothing was logged")
+        assert await read()==saved
+        await page.goto(BASE+"/#train")
+        await page.locator('#timer [data-act="rest"][data-d="skip"]').click()
+        await page.goto(BASE+"/#coach")
+        after_rest=await read()
+        await type_request(right)
+        await expect(review).to_contain_text("set 1 right: 9 reps at 40 lb")
+        await review.get_by_role("button",name="Confirm set",exact=True).click()
+        await expect(reply).to_contain_text("Logged Half-kneeling single-arm cable row, set 1 right")
+        final=await read()
+        actual=final[0]["exercises"][1]["sets"][1]
+        assert (actual["id"],actual["side"],actual["done"],actual["r"],actual["w"],actual["u"])==("pair1R","R",True,"9","40","lb")
+        after_rest[0]["exercises"][1]["sets"][1]=actual
+        after_rest[0].update(restEnd=actual["at"]+120000,restFor="Half-kneeling single-arm cable row",
+                             restSource={"exercise":"sided","set":"pair1R","at":actual["at"]})
+        assert final==after_rest
+
     await seed("typed")
     before=await read()
     await type_request(short)
@@ -588,6 +667,33 @@ async def same_weight_review(browser):
     await review.get_by_role("button",name="Confirm set",exact=True).click()
     await expect(page.get_by_text("No set was logged.",exact=False)).to_be_visible()
     assert await read()==newer and not paid
+
+    for private_question,hint in (
+        (left, "Type the exact numbered side in Coach chat"),
+        ("How much rest is left, and how much protein have I logged today?", "Use Coach text to check your rest timer"),
+    ):
+        await seed("quad-guided")
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        async def local_checkin(words):
+            await page.get_by_role("button",name="Type check-in",exact=True).click()
+            sheet=page.get_by_role("dialog",name="Coach check-in")
+            await sheet.locator("#guideInput").fill(words)
+            await sheet.get_by_role("button",name="Send",exact=True).click()
+            await expect(sheet).to_have_count(0)
+        before=await read()
+        await local_checkin("Same weight, ten reps")
+        await expect(guide_confirm).to_have_count(1)
+        await local_checkin(private_question)
+        await expect(status).to_contain_text(hint)
+        # A subsequent answer cannot pick up the unrelated reviewed bench set.
+        await local_checkin("confirm")
+        await expect(guide_confirm).to_have_count(0)
+        await expect(status).to_contain_text("Open the exact workout review")
+        assert await read()==before and not paid
 
     for mode in ("guided","guided-handoff","guided-readback"):
         await seed(mode)

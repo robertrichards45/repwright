@@ -54,20 +54,60 @@ async def main():
         await ctx.set_offline(True)
         await page.wait_for_timeout(350)
         await ask("Rest timer status", "No rest timer is running.")
-        await page.locator("#coachIn").fill("Start rest for 30 seconds")
+        await page.locator("#coachIn").fill("Start rest for 3 minutes")
         await page.get_by_role("button",name="Send",exact=True).click()
         await page.get_by_role("button",name="Confirm rest").click()
         await expect(page.locator("#chat .msg.a").last).to_contain_text("Rest is running")
         before=await page.evaluate("async()=>RWDB.get('kv','active')")
-        await ask("How long is left on the rest timer?", re.compile(r"Rest timer: (?:[1-9]|[12][0-9]|30) seconds? remaining"))
+        await ask("How long is left on the rest timer?", re.compile(r"Rest timer: [1-9][0-9]{0,2} seconds? remaining"))
         await ask("How long has my workout been running?", re.compile(r"It’s been \d+:\d+ since this workout started, including rest"))
         assert await page.evaluate("async()=>RWDB.get('kv','active')")==before and sent==[]
         await ctx.set_offline(False)
         await page.goto(BASE+"/#settings")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
+        await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.aiConsent===true")
+        await page.evaluate("""async()=>{
+          const now=new Date(), day=new Date(+now-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+          await RWDB.put('meals',day,[{id:'readback-food',name:'Protein sample',protein:25,src:'manual'},
+            {id:'readback-unknown',name:'Unknown amount',src:'manual'}]);
+        }""")
+        await page.goto(BASE+"/#coach")
+        scope=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('meals'),RWDB.all('sessions')])")
+        exact=await scope()
+        combined="How much rest is left, and how much protein have I logged today?"
+        await ask(combined,"Recorded protein today: 25 g from 1 of 2 saved food entries.")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text(re.compile(r"Rest timer: \d+ seconds? remaining"))
+        assert await scope()==exact and sent==[] and page.url.endswith("/#coach")
+        await ask("What are my logged calories today; rest timer status","Rest timer:")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("no reliable calorie amount is recorded.")
+        for unsafe in (
+            "How much rest is left, and how much protein have I logged today? Skip the rest timer.",
+            "How much rest is left, and how much protein have I logged today? My private note: PINCH OF CINNAMON.",
+        ):
+            await ask(unsafe,"Nothing changed")
+            assert "PINCH OF CINNAMON" not in await page.locator("#chat .msg.a").last.inner_text()
+            await expect(page.locator('[data-act="coachChangeConfirm"]')).to_have_count(0)
+            assert await scope()==exact and sent==[] and page.url.endswith("/#coach")
+        await page.goto(BASE+"/#train")
+        launch=page.get_by_role("button",name="Talk to Coach",exact=True).first
+        if not await launch.is_visible():
+            await page.locator("summary").get_by_text("Workout audio",exact=True).click()
+        await launch.click()
+        field=page.locator("#liveCoachText")
+        await field.fill(combined)
+        await page.locator("#liveCoachSend").click()
+        status=page.locator("#liveCoachStatus")
+        await expect(status).to_contain_text("Recorded protein today: 25 g from 1 of 2 saved food entries.")
+        await expect(status).to_contain_text(re.compile(r"Rest timer: \d+ seconds? remaining"))
+        await field.fill("Skip the rest timer and log 2 grams of protein.")
+        await page.locator("#liveCoachSend").click()
+        await expect(status).to_contain_text("Nothing changed")
+        assert await scope()==exact and sent==[] and page.url.endswith("/#train")
+        await page.locator("#liveCoachClose").click()
         await page.goto(BASE+"/#coach")
         await ask("What does RPE mean for my knees?", "Fixture personalized answer.",local=False)
         assert len(sent)==1 and sent[0]["task"]=="coach" and errors==[]
+        assert "Recorded protein today" not in str(sent[0]) and "PINCH OF CINNAMON" not in str(sent[0])
         await browser.close()
     print("PASS Chromium: exact workout terms and timer readbacks work offline without changing state; personalized questions keep normal Coach routing.")
 
