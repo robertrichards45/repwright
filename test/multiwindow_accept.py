@@ -115,13 +115,47 @@ async def main():
         await a.locator("#pickQ").fill("Barbell curl")
         await a.locator('#pickList [data-pick="barbell-curl"]').first.click()
         await log(a,0,0,"60","9")
+        # Saving a whole-workout note must not overwrite a simultaneous set
+        # update or force the athlete to discard what they were typing.
+        await a.get_by_role("button",name="Workout notes",exact=True).click()
+        note_form=a.locator("#workoutNotesForm")
+        note=note_form.locator("textarea")
+        await note.fill("Warm-up felt smooth")
+        await b.evaluate("""async()=>{
+          const current=await RWDB.get('kv','active');
+          current.exercises[0].sets[0].feedback={effort:'right',note:'Steady last rep'};
+          await RWDB.put('kv','active',current);
+        }""")
+        await expect(note).to_have_value("Warm-up felt smooth")
+        await note_form.get_by_role("button",name="Save notes",exact=True).click()
+        await expect(note_form).to_have_count(0)
+        await expect(a.locator("[data-set-feedback]")).to_contain_text("Steady last rep")
+        combined=await a.evaluate("()=>RWDB.get('kv','active')")
+        assert combined["workoutNote"]=="Warm-up felt smooth"
+        assert combined["exercises"][0]["sets"][0]["feedback"]["note"]=="Steady last rep"
+
+        # A newer edit to the actual note is different: keep it, show an
+        # explicit conflict, and leave the stale editor's draft available.
+        await a.get_by_role("button",name="Edit workout notes",exact=True).click()
+        await note.fill("My overlapping edit")
+        await b.evaluate("""async()=>{
+          const current=await RWDB.get('kv','active');
+          current.workoutNote='Note saved elsewhere';
+          await RWDB.put('kv','active',current);
+        }""")
+        await note_form.get_by_role("button",name="Save notes",exact=True).click()
+        await expect(a.get_by_role("status").filter(has_text="Your notes weren’t saved")).to_be_visible()
+        await expect(note).to_have_value("My overlapping edit")
+        assert await a.evaluate("async()=>(await RWDB.get('kv','active')).workoutNote")=="Note saved elsewhere"
+        await note_form.get_by_role("button",name="Cancel",exact=True).click()
+        await a.wait_for_function("()=>window.__rw.state.ACTIVE?.workoutNote==='Note saved elsewhere'")
         saved_id=await a.evaluate("""async()=>{
           const current=await RWDB.get('kv','active');
           current.workoutNote='Newer note from the stored workout';
           await RWDB.put('kv','active',current);
           return current.id;
         }""")
-        assert await a.evaluate("()=>!window.__rw.state.ACTIVE.workoutNote")
+        assert await a.evaluate("()=>window.__rw.state.ACTIVE.workoutNote")=="Note saved elsewhere"
         await a.locator("[data-act=finishW]").first.click()
         await a.wait_for_timeout(500)
         unchanged=await a.evaluate("()=>RWDB.get('kv','active')")
