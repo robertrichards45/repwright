@@ -2147,6 +2147,7 @@ VIEWS.train = () => {
   </div>
   <div class="thumbbar" id="thumbbar">
     <div class="row between"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
+    ${premiumBridge.musicRecoveryMarkup?.()||""}
     <p id="cardioCompletion" role="status" class="small mute" style="margin:0" ${cardioCompletionText(A)?"":"hidden"}>${esc(cardioCompletionText(A))}</p>
     <p id="restCompletion" role="status" class="small mute" style="margin:0" ${restCompletionText(A) ? "" : "hidden"}>${esc(restCompletionText(A))}</p>
     ${A.interval ? intervalHtml(A.interval) : `${restEnd > Date.now() || pausedLiftingRestMs(A) ? timerHtml() : ""}
@@ -12890,6 +12891,7 @@ const premiumBridge=RWPremium.install({
       controller = sw.controller;
     });
     sw.register("./sw.js", {updateViaCache:"none"}).then(registration => {
+      if(typeof registration?.update!=="function")return;
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden && navigator.onLine) void registration.update().catch(() => {});
       });

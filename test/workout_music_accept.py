@@ -279,6 +279,89 @@ async def run():
                 await music.get_by_role("button",name="Done",exact=True).click()
                 assert await page.evaluate("() => RWDB.get('kv','active')") == before
                 assert await page.evaluate("()=>fixturePlayers.every(a=>!a.src.startsWith('blob:'))")
+                await page.evaluate("""()=>{
+                  window.musicHiddenFixture=false;
+                  Object.defineProperty(document,'hidden',{configurable:true,get:()=>musicHiddenFixture});
+                  window.musicHidden=(value)=>{window.musicHiddenFixture=value;document.dispatchEvent(new Event('visibilitychange'));};
+                }""")
+                resume_in_train=page.locator('[data-premium="resumeInterruptedMusic"]')
+                loopback_track=lambda name:{"name":name,"mimeType":"audio/wav","buffer":wav_fixture()}
+                await launch.click()
+                await music.locator("#rwAudioFile").set_input_files(loopback_track("Interrupted fixture.wav"))
+                await music.get_by_role("button",name="Play",exact=True).click()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Interrupted fixture.wav")
+                await music.get_by_role("button",name="Done",exact=True).click()
+                await page.evaluate(f"""()=>{{
+                  const a={player};window.interruptedFixture=a;window.interruptedSource=a.src;
+                  window.interruptedPlayCalls=0;const play=a.play.bind(a);
+                  a.play=(...args)=>{{interruptedPlayCalls++;return play(...args);}};
+                  a.currentTime=9;
+                }}""")
+                await page.wait_for_function("()=>interruptedFixture.currentTime>=9")
+                async def interrupt_with_live():
+                    count=len(handshakes)
+                    await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+                    await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")
+                    assert len(handshakes)==count+1
+                    await page.evaluate("()=>musicHidden(true)")
+                    await expect(coach.locator("#liveCoachStatus")).to_contain_text("left the foreground")
+                    calls=len(handshakes)
+                    await page.evaluate("()=>musicHidden(false)")
+                    await coach.get_by_role("button",name="Close",exact=True).click()
+                    assert len(handshakes)==calls
+                    return calls
+                calls=await interrupt_with_live()
+                await expect(resume_in_train).to_be_visible()
+                await expect(resume_in_train).to_have_accessible_name("Resume workout music")
+                assert await page.evaluate("()=>interruptedFixture.paused&&interruptedFixture.currentTime>=9&&interruptedPlayCalls===0")
+                held=await page.evaluate("()=>interruptedFixture.currentTime")
+                await resume_in_train.click()
+                await page.wait_for_function("()=>!interruptedFixture.paused")
+                assert await page.evaluate(f"ms=>{player}===interruptedFixture&&interruptedFixture.src===interruptedSource&&interruptedFixture.currentTime>=ms&&interruptedPlayCalls===1",held)
+                await expect(resume_in_train).to_be_hidden()
+                assert len(handshakes)==calls
+                await launch.click()
+                await music.get_by_role("button",name="Pause",exact=True).click()
+                await music.get_by_role("button",name="Done",exact=True).click()
+                await interrupt_with_live()
+                await expect(resume_in_train).to_be_hidden()
+                assert await page.evaluate("()=>interruptedFixture.paused&&interruptedPlayCalls===1")
+                await launch.click()
+                await music.get_by_role("button",name="Resume",exact=True).click()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Interrupted fixture.wav")
+                await music.get_by_role("button",name="Done",exact=True).click()
+                calls=await interrupt_with_live()
+                await expect(resume_in_train).to_be_visible()
+                old_resume=await resume_in_train.element_handle()
+                await launch.click()
+                await music.locator("#rwAudioFile").set_input_files(loopback_track("Replacement fixture.wav"))
+                await expect(music.get_by_role("status")).to_have_text("Ready: Replacement fixture.wav")
+                await music.get_by_role("button",name="Done",exact=True).click()
+                await expect(resume_in_train).to_be_hidden()
+                await old_resume.evaluate("b=>b.click()")
+                assert await page.evaluate(f"()=>{player}!==interruptedFixture&&{player}.paused&&{player}.currentTime===0&&interruptedFixture.paused&&interruptedPlayCalls===2")
+                assert len(handshakes)==calls and await page.evaluate("()=>RWDB.get('kv','active')")==before
+                await launch.click()
+                await music.get_by_role("button",name="Play",exact=True).click()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Replacement fixture.wav")
+                await music.get_by_role("button",name="Done",exact=True).click()
+                calls=await interrupt_with_live()
+                await expect(resume_in_train).to_be_visible()
+                writer=await context.new_page()
+                await writer.route("**/passive-music-workout",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+                await writer.goto(BASE+"/passive-music-workout")
+                await page.bring_to_front()
+                await writer.evaluate("""async()=>{
+                  const row=await RWDB.get('kv','active');
+                  await RWDB.put('kv','active',{...row,id:'replacement-workout-for-music',start:row.start+1});
+                }""")
+                await page.wait_for_function("()=>window.__rw.state.ACTIVE?.id==='replacement-workout-for-music'")
+                await expect(resume_in_train).to_be_hidden()
+                assert await page.evaluate(f"()=>{player}.paused") and len(handshakes)==calls
+                await writer.close()
+                await launch.click()
+                await music.get_by_role("button",name="Stop",exact=True).click()
+                await music.get_by_role("button",name="Done",exact=True).click()
                 await page.evaluate("""async()=>{
                   const now=new Date(), iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
                   const monday=new Date(now);monday.setDate(now.getDate()-(now.getDay()+6)%7);
