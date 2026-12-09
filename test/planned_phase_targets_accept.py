@@ -207,6 +207,34 @@ async def main():
         await typed("confirm")
         await expect(status).to_contain_text("Next up,")
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["prePost"]["warmup"]["status"]=="skipped"
+        # Offline mixed phase: preview and reorder optional instructions,
+        # then go one at a time without logging a set, timer, or duration.
+        await page.evaluate("""async()=>{
+          const e=(id,name,kind)=>({uid:id,exId:id,name,kind,target:{sets:1,reps:8},sets:[{id:id,t:'n',done:false,w:''}]});
+          await RWDB.put('kv','active',{id:'walkthrough-fixture',name:'Mixed guidance',start:Date.now(),swaps:[],
+            phaseTargets:{version:1,warmup:7,cooldown:4},
+            exercises:[e('barbell-bench-press','Barbell bench press','strength'),e('spin-bike-steady','Spin bike','cardio')]});
+        }""")
+        await page.reload()
+        await page.goto(BASE+"/#train")
+        guide_before=await page.evaluate("()=>RWDB.get('kv','active')")
+        await phases.get_by_role("button",name="Go through warm-up steps",exact=True).click()
+        walk=page.get_by_role("dialog",name="Warm-up steps")
+        await expect(walk.get_by_role("button",name="Move step 2 up",exact=True)).to_be_disabled()
+        await walk.get_by_role("button",name="Move step 3 up",exact=True).click()
+        await walk.get_by_role("button",name="Start steps",exact=True).click()
+        step=walk.get_by_role("status")
+        await expect(step).to_contain_text("Step 1 of 3")
+        await expect(step).not_to_contain_text("Barbell bench press")
+        await walk.get_by_role("button",name="Next step",exact=True).click()
+        await expect(step).to_contain_text("Step 2 of 3")
+        await expect(step).to_contain_text("easy pace")
+        await walk.get_by_role("button",name="Skip step",exact=True).click()
+        await expect(step).to_contain_text("Barbell bench press")
+        await walk.get_by_role("button",name="Finish guide",exact=True).click()
+        await expect(step).to_contain_text("Nothing was recorded")
+        await walk.get_by_role("button",name="Close guide",exact=True).click()
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==guide_before
         assert not any("/api/ai" in u for u in requests)
         assert not errors,errors
         await browser.close()

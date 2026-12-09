@@ -1640,6 +1640,63 @@ function editPhaseOpening(workout,phase){
     });
   };
 }
+function phaseWalkthrough(workout,phase){
+  const engine=window.RWWorkoutPhases;
+  if(!workout||!engine||!["warmup","cooldown"].includes(phase))return;
+  const read=()=>{
+    if(ACTIVE!==workout||!engine.canChange(workout,phase)||engine.records(workout)[phase])return null;
+    const info=engine.plan(phase,phaseCategory(workout),workout,trainingProfile().limits,id=>phaseActivityFits(workout,id));
+    return info.warning?null:info;
+  };
+  const initial=read();
+  if(!initial?.steps.length)return toast("This phase isn’t available right now. Check Train.");
+  const label=phase==="warmup"?"Warm-up":"Cool-down", original=JSON.stringify(initial.steps);
+  let order=engine.stepSequence(initial.steps).map(x=>x.index), cursor=-1;
+  const dialog=sheet(`<h3>${label} steps</h3><p class="small mute">Go at an easy pace. This guide doesn’t start a timer or record activity.</p><div class="stack" id="phaseStepGuide"></div><div class="row"><button class="btn" data-act="close">Close guide</button></div>`);
+  const host=$("#phaseStepGuide",dialog);
+  const draw=()=>{
+    if(!dialog.isConnected)return;
+    const current=read();
+    if(!current||JSON.stringify(current.steps)!==original){
+      host.innerHTML='<p role="status">The workout or its guidance changed. Close and reopen these steps. Nothing was recorded.</p>';
+      return;
+    }
+    const sequence=engine.stepSequence(current.steps,order);
+    if(cursor<0){
+      host.innerHTML=`<p class="small mute">${esc(current.note||"")} The easy opening stays first. You can reorder later suggestions for this guide.</p>
+        <ol>${sequence.map((row,i)=>`<li><p>${esc(row.text)}</p>${i>0&&sequence.length>2?`<div class="row wrap">
+        <button type="button" class="btn sm" data-step-move="-1" data-step-index="${i}" aria-label="Move step ${i+1} up" ${i<2?"disabled":""}>Move up</button>
+        <button type="button" class="btn sm" data-step-move="1" data-step-index="${i}" aria-label="Move step ${i+1} down" ${i===sequence.length-1?"disabled":""}>Move down</button>
+        </div>`:''}</li>`).join("")}</ol><button type="button" class="btn pri" data-step-guide="begin">Start steps</button>`;
+      return;
+    }
+    if(cursor>=sequence.length){
+      host.innerHTML=`<p role="status">End of ${label.toLowerCase()} guide. Nothing was recorded. Log only what you actually did in Train, or move on.</p><button type="button" class="btn sm" data-step-guide="restart">Review steps again</button>`;
+      return;
+    }
+    host.innerHTML=`<div class="card stack" role="status"><b>Step ${cursor+1} of ${sequence.length}</b><p>${esc(sequence[cursor].text)}</p></div>
+      <div class="row wrap"><button type="button" class="btn pri" data-step-guide="next">${cursor===sequence.length-1?"Finish guide":"Next step"}</button>
+      <button type="button" class="btn sm" data-step-guide="skip">Skip step</button>${cursor>0?'<button type="button" class="btn sm" data-step-guide="previous">Previous step</button>':""}</div>`;
+  };
+  host.addEventListener("click",event=>{
+    const target=event.target.closest("button");
+    if(!target||target.disabled||!dialog.isConnected)return;
+    if(target.dataset.stepMove&&cursor<0){
+      const i=Number(target.dataset.stepIndex), shifted=i+Number(target.dataset.stepMove);
+      if(!Number.isInteger(i)||!Number.isInteger(shifted)||i<1||shifted<1||i>=order.length||shifted>=order.length)return;
+      [order[i],order[shifted]]=[order[shifted],order[i]];
+      draw();host.querySelector(`[data-step-index="${shifted}"]:not([disabled])`)?.focus();return;
+    }
+    const action=target.dataset.stepGuide;
+    if(action==="begin")cursor=0;
+    else if(action==="previous")cursor=Math.max(0,cursor-1);
+    else if(action==="next"||action==="skip")cursor++;
+    else if(action==="restart")cursor=-1;
+    else return;
+    draw();host.querySelector("button:not([disabled])")?.focus();
+  });
+  draw();
+}
 function prepareWorkoutPhase(workout,phase,action,mode,minutes){
   if(!workout||!window.RWWorkoutPhases||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)throw Error("Finish the current save first.");
   if(restEnd>Date.now()&&!(action==="timer"&&mode==="discard"))throw Error("Finish the current rest timer first.");
@@ -9517,6 +9574,7 @@ document.addEventListener("click", async e => {
   const a = b.dataset.act, A = ACTIVE, ei = +b.dataset.ei, si = +b.dataset.si;
   if(workoutPhaseWrite||finishingWorkout)return;
   switch (a) {
+    case "phaseWalkthrough": phaseWalkthrough(A,b.dataset.phase); break;
     case "editPhaseOpening": editPhaseOpening(A,b.dataset.phase); break;
     case "phaseTimer": await changeWorkoutPhase(b.dataset.phase,"timer",b.dataset.mode); break;
     case "phaseLog": await changeWorkoutPhase(b.dataset.phase,"performed"); break;
