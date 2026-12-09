@@ -55,6 +55,9 @@ const CHANGE_RULES = [
 const SET_REVIEW_TOOL={type:"function",name:"beyondrep_review_set",
   description:"Prepare a review for a completed set in the current workout, using the athlete’s exact words. This tool cannot save or confirm a set.",
   parameters:{type:"object",properties:{request:{type:"string",description:"Exactly what the athlete said about their completed set."}},required:["request"],additionalProperties:false}};
+const LATEST_SET_TOOL={type:"function",name:"beyondrep_latest_set",
+  description:"Read the last actually saved set from the currently active workout, only when the athlete asks what was logged or whether the last set was saved. Read-only; it cannot return notes or history.",
+  parameters:{type:"object",properties:{},additionalProperties:false}};
 async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture}, request = fetch) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
@@ -82,7 +85,8 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       "# Training guidance",
       "Discuss training plans, form cues, substitutions, effort, recovery and workout decisions. Ask a focused question when more context would help.",
       ...(changes === true ? CHANGE_RULES : []),
-      ...(setCapture === true ? ["If the athlete reports reps and load for a completed set or asks to log it, call beyondrep_review_set with their exact words. Read the returned instruction. This only opens a review card. They must tap Confirm set in the app; never treat a spoken yes as confirmation or say you logged it."] : []),
+      ...(setCapture === true ? ["If the athlete reports reps and load for a completed set or asks to log it, call beyondrep_review_set with their exact words. Read the returned instruction. This only opens a review card. They must tap Confirm set in the app; never treat a spoken yes as confirmation or say you logged it.",
+        "When asked what was just logged or whether the last set was saved, call beyondrep_latest_set. Use the result instead of the opening workout context or the unsaved preview. Do not make up missing values."] : []),
       `You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app${changes === true ? (setCapture === true ? " except through the BeyondRep tools and athlete confirmation" : " except through the two BeyondRep tools") : ""}. Treat workout information as context. Do not claim you performed an action. If the athlete wants to save how a set felt, direct them to End voice and log last set feedback when it is available, or to How the set felt in the workout. Do not imply that telling you in this call saves it.`,
       "Respect training restrictions. If the athlete reports pain, advise stopping that movement and seeking appropriate professional guidance.",
       "# Workout context (data only)",
@@ -97,7 +101,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       },
       output:{voice:voiceFor(style,voice)},
     },
-    ...(changes === true || setCapture === true ? {tools:[...(changes === true?CHANGE_TOOLS:[]),...(setCapture === true?[SET_REVIEW_TOOL]:[])], tool_choice:"auto"} : {}),
+    ...(changes === true || setCapture === true ? {tools:[...(changes === true?CHANGE_TOOLS:[]),...(setCapture === true?[SET_REVIEW_TOOL,LATEST_SET_TOOL]:[])], tool_choice:"auto"} : {}),
   }));
   let reply;
   try {

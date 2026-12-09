@@ -6882,6 +6882,33 @@ function liveCoachSetDraft(workout,words) {
       :{text:result.reason==="storage"?"The set couldn’t be saved. Check Train and try again.":"The workout or next set changed. Nothing was logged."};
   }};
 }
+async function readLiveCoachSet(workout) {
+  const active=()=>ACTIVE?.id===workout.id&&ACTIVE?.start===workout.start&&!document.hidden;
+  if(!active())return {text:"The active workout changed. Reopen Live Coach to check the new workout."};
+  let latest;
+  try { latest=await RWDB.get("kv","active"); } catch { return {text:"I couldn’t read the saved set. Check Train."}; }
+  if(!active()||latest?.id!==workout.id||latest.start!==workout.start)
+    return {text:"The active workout changed. Reopen Live Coach to check the new workout."};
+  const completed=latest.exercises.flatMap(exercise=>exercise.sets.flatMap((set,si)=>set.done?[{exercise,set,si}]:[]));
+  if(!completed.length)return {text:"No set is saved in the active workout yet. A set preview is not a saved set."};
+  if(completed.length>1&&completed.some(({set})=>!Number.isFinite(set.at)))
+    return {text:"The saved log doesn’t show the order of those sets. Check the entries in Train."};
+  const logged=completed.length===1?completed[0]:lastLoggedSet(latest);
+  const {exercise,set,si}=logged;
+  const entry=EXI.get(exercise.exId);
+  const known=entry&&!entry.custom&&!String(exercise.exId).startsWith("c-");
+  const label=known?entry.n:"Exercise";
+  // These numbers were explicitly requested in this live conversation.
+  // Never echo notes, effort, heart rate, or custom exercise text to the model.
+  const metric=(value,max)=>["string","number"].includes(typeof value)&&Number.isFinite(Number(value))&&Number(value)>0&&Number(value)<=max;
+  const measures=exercise.kind==="cardio" ?
+    [metric(set.min,1440)?`${Number(set.min)} min`:""] :
+    [exercise.timed?(metric(set.sec,7200)?`${Number(set.sec)} sec`:""):(metric(set.r,200)?`${Number(set.r)} reps`:""),
+      metric(set.w,2000)&&["kg","lb"].includes(set.u)?
+        `${Number(set.w)} ${set.u}${exercise.assisted?" assistance":exercise.loadBasis==="each"?" each":""}`:""];
+  const visible=measures.filter(Boolean);
+  return {text:`Last saved: ${label}, set ${setLabelSeq(exercise)[si]}${visible.length?": "+visible.join(" at "):""} in this workout.`};
+}
 function liveCoach(previewOnly = false) {
   let unavailable = "";
   if (S.settings.coachMicMuted) unavailable = "Coach’s microphone is muted. Unmute it in Settings to start a conversation.";
@@ -6918,7 +6945,7 @@ function liveCoach(previewOnly = false) {
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
     autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
-    setCapture:openedWorkout?{review:words=>liveCoachSetDraft(openedWorkout,words),local:!commandEnabled}:undefined,
+    setCapture:openedWorkout?{review:words=>liveCoachSetDraft(openedWorkout,words),latest:()=>readLiveCoachSet(openedWorkout),local:!commandEnabled}:undefined,
     lastSetFeedback:openedWorkout ? {available:() => !!localLastSet(), open:() => {
       const last = localLastSet();
       if (last) feedbackEditor(openedWorkout,last.exercise,last.set);
