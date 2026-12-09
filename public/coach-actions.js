@@ -674,11 +674,15 @@
   const concernNote = text => CONCERN.test(text.replace(/\b(?:no|without) (?:pain|dizziness|numbness|swelling|injury)\b/g, ""));
   // Only classify replies inside an automatic post-effort listening window. This is a
   // transcript filter, not speaker recognition. An explicit tap/type may capture free-form notes.
-  function automaticEffortReply(text) {
+  function automaticEffortReply(text,scope) {
     if (typeof text !== "string" || !text.length || text.length > 180) return false;
     const raw = text.normalize("NFKC").trim();
     if (/[.;!?]\s*[^.;!?\s]|["“”]/.test(raw)) return false;
     const t = normalize(raw);
+    // An explicit subject is not interchangeable with the other feedback
+    // prompt. Unanchored legacy replies retain the same allowlist.
+    const anchor=/^this (set|exercise)\b/.exec(t)?.[1];
+    if(anchor&&anchor!==scope)return false;
     if (singleAutomaticEffort(t)) return true;
     // Permit exactly one contrast between two known pieces of feedback. The second
     // clause has its own allowlist: no requests, unrelated context, or side intents.
@@ -693,7 +697,7 @@
   }
 
   const EXACT_EFFORT = /^(?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?(?:easy|hard)|just right|about right|right on target|good|fine|pain|no pain)$/;
-  const FELT_EFFORT = /^(?:it|(?:that|the|my last) (?:set|rep|interval)|that) (?:felt|was) (?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?(?:easy|hard|good|heavy|light)|fine|just right|about right)$/;
+  const FELT_EFFORT = /^(?:it|this (?:set|exercise)|(?:that|the|my last) (?:set|rep|interval)|that) (?:felt|was) (?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?(?:easy|hard|good|heavy|light)|fine|just right|about right)$/;
   const REP_EFFORT = /^(?:(?:it|that (?:set|rep)|that) (?:felt|was) )?(?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?hard) (?:after|on|by) (?:the |my )?(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|last|final|\d{1,2}(?:st|nd|rd|th)?) reps?|(?:rep|set|interval) (?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten))$/;
   const STOPPED_EFFORT = /^i stopped(?: (?:that|the|my) (?:set|rep|interval))?(?: early)? because (?:my grip slipped|(?:it|that set) (?:felt|was) too (?:hard|heavy))$/;
   const BODY_EFFORT = /^(?:my (?:left |right )?(?:knees?|shoulders?|wrists?|elbows?|ankles?|hips?|(?:lower |upper )?back|neck|feet|foot|hamstrings?|calves|calf|quads?|chest) (?:really )?(?:hurts?|hurt a little|started hurting|felt (?:sore|painful)|(?:is|are) (?:(?:a little|very) )?sore)(?: (?:on|during|after) (?:that|the last|my last) (?:rep|set|interval))?)$/;

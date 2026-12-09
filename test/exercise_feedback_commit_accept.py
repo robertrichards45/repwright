@@ -7,6 +7,97 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
+async def anchored_automatic_effort(browser):
+    """Recognized native replies are accepted only in the exact open effort prompt."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    posts=[]
+    async def no_provider(r):
+        if r.request.method!="GET":
+            posts.append(r.request.url)
+            return await r.abort()
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",no_provider)
+    await ctx.add_init_script("""
+      window.RW_NATIVE={guidedCoach:true};
+      window.effortMic=[];
+      window.ReactNativeWebView={postMessage(raw){effortMic.push(JSON.parse(raw));}};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Offline fixture',lang:'en-US',localService:true}]},
+        cancel(){},speak(utterance){setTimeout(()=>utterance.onend?.(),0);}
+      }});
+      window.effortReply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+    """)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+    status=page.locator("#guidedStatus")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    for mode, phrase, should_save in [
+        ("set","I left my keys in the locker",False),
+        ("exercise","This exercise felt good, but my boss called",False),
+        ("set","This exercise felt good",False),
+        ("exercise","This set felt good",False),
+        ("set","This set felt good",True),
+        ("exercise","This exercise felt good",True),
+    ]:
+        await page.evaluate("""async mode=>{
+          const state=(await RWDB.get('kv','state'))??window.__rw.state.S;
+          Object.assign(state.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,
+            guidedWarmupOffer:false,deviceVoiceFallback:true,coachMicMuted:false,aiConsent:false});
+          await RWDB.put('kv','state',state);
+          const row=(id)=>({id,t:'n',w:'125',r:'8',u:'lb'});
+          const lift=(uid,exId,name,sets)=>({uid,exId,name,kind:'strength',
+            target:{sets:sets.length,reps:8,rest:120},sets});
+          await RWDB.put('kv','active',{id:'anchored-'+mode,name:'Exact effort scope',start:Date.now(),swaps:[],
+            exercises:[lift('bench','barbell-bench-press','Barbell bench press',[row('recorded'),...(mode==='set'?[row('next')]:[])]),
+              lift('curl','dumbbell-curl','Dumbbell curl',[row('other')])]});
+        }""",mode)
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideEffort").check()
+        await page.locator("#guideSpoken").check()
+        await page.locator("#guideStart").click()
+        # A transcript without a matching opened microphone has no authority.
+        no_prompt=await read()
+        anchor="This set felt good" if mode=="set" else "This exercise felt good"
+        await page.evaluate("text=>effortReply('not-an-active-listen',text)",anchor)
+        assert await read()==no_prompt
+        await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+        await expect(status).to_contain_text("Listening for your feedback")
+        before=await read()
+        target=before["exercises"][0]
+        assert target["sets"][0]["done"] and not target["sets"][0].get("feedback") and not target.get("feedback")
+        token=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen')?.id")
+        assert token
+        await page.evaluate("([id,text])=>effortReply(id,text)",[token,phrase])
+        if not should_save:
+            await expect(status).to_contain_text("Nothing was saved")
+            # Even exact valid effort cannot reuse a consumed automatic window.
+            await page.evaluate("([id,text])=>effortReply(id,text)",[token,anchor])
+            assert await read()==before
+            continue
+        receipt="Saved feedback for Barbell bench press, set 1." if mode=="set" else "I saved how that felt for Barbell bench press."
+        await expect(status).to_contain_text(receipt)
+        after=await read()
+        expected={"note":phrase,"effort":"right","stoppedEarly":False}
+        if mode=="set":
+            target["sets"][0]["feedback"]=expected
+        else:
+            target["feedback"]=expected
+        assert after==before, "only the intended set or exercise feedback can change"
+        await page.reload()
+        assert await read()==after
+    assert not posts and not errors,(posts,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -283,7 +374,8 @@ async def main():
         assert await page.evaluate("async id=>(await RWDB.get('sessions',id)).exercises[0].sets[0].r",guided_id) == "8"
 
         assert not posts and not errors, (posts,errors)
+        await anchored_automatic_effort(browser)
         await browser.close()
-    print("PASS exercise and private whole-workout feedback commit locally; manual and Guided finishes, retry, skip, History and privacy checks passed.")
+    print("PASS exercise and private whole-workout feedback commit locally; manual and Guided finishes, retry, skip, History, automatic effort and privacy checks passed.")
 
 asyncio.run(main())

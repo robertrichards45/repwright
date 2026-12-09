@@ -170,6 +170,7 @@ window.RWGuidedSession = (() => {
       release.feedback = () => {
         const target = feedback();
         return target ? {key:target, question:target.question, kind:target.type, name:target.exercise?.name,
+          effortScope:target.type==="effort" ? (target.set ? "set" : "exercise") : null,
           scopeLabel:target.type==="effort" ? target.set
             ? `Set ${setNumber(target.exercise,target.exercise.sets.indexOf(target.set))} feedback`
             : "Overall exercise feedback" : "",
@@ -1160,7 +1161,7 @@ window.RWGuidedSession = (() => {
           setMicMuted(true);
           return;
         }
-        if(!text || !skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text)){
+        if(!text || !skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text,prompt.set?"set":"exercise")){
           native({type:"guidedStop"});
           if(currentPrompt(prompt)) status(!text&&notice ? "Mic off. " + notice + " Nothing was saved."
             : "Mic off. I didn’t hear set or exercise feedback. Tap Voice check-in or type it. Nothing was saved.");

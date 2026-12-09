@@ -28,7 +28,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
         return nodes.get(selector);
       },
     },
-    setTimeout() {}, clearTimeout() {}, fetch, AbortSignal, RWGuided,
+    setTimeout() {}, clearTimeout() {}, fetch, AbortController, AbortSignal, RWGuided,
     location:{hash:'#train'}, navigator:{onLine:true},
     RW:{EX_RAW:[], ROBERT_PROFILE:{}, GUIDES:{}},
     RWDB:{
