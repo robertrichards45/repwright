@@ -1060,7 +1060,7 @@ async def timed_guided_review(browser):
     assert posted==[] and errors==[],(posted,errors)
     await ctx.close()
 
-async def numbered_set_once_rest(browser):
+async def numbered_set_once_rest(browser,*,spoken=False):
     """Review and commit a measured set and its one-time rest together."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
@@ -1070,14 +1070,20 @@ async def numbered_set_once_rest(browser):
         if not request.url.startswith(BASE+"/"):
             return await route.abort()
         if request.url.endswith("/api/health"):
-            return await route.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            return await route.fulfill(json={"ok":True,"ai":not spoken,"provider":"openai","passcode":False})
         if request.method=="POST":
             posted.append(request.url)
             return await route.abort()
         await route.continue_()
     await ctx.route("**/*",local_only)
     await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true};window.atomicRestBridge=[];
-      window.ReactNativeWebView={postMessage:raw=>atomicRestBridge.push(JSON.parse(raw))};""")
+      window.ReactNativeWebView={postMessage:raw=>atomicRestBridge.push(JSON.parse(raw))};
+      window.privateSetSpeech=[];
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices(){return [{name:'Installed Coach fixture',localService:true,lang:'en-US'}]},cancel(){},
+        speak(u){privateSetSpeech.push(u.text);window.finishPrivateSummary=()=>u.onend?.();}
+      }});""")
     page=await ctx.new_page()
     page.set_default_timeout(8000)
     await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
@@ -1098,7 +1104,12 @@ async def numbered_set_once_rest(browser):
     await page.goto(BASE+"/#train")
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Speak workout cues",exact=True).set_checked(spoken)
+    if spoken:
+        await page.locator("#guideConfirmationMic").check()
+        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.evaluate("""()=>Object.assign(window.__rw.state.S.settings,
+          {deviceVoiceFallback:true,deviceRoutineReadback:true})""")
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     checkin=page.get_by_role("dialog",name="Coach check-in")
     status=page.locator("#guidedStatus")
@@ -1117,6 +1128,49 @@ async def numbered_set_once_rest(browser):
         await expect(confirm).to_be_visible()
 
     baseline=await read()
+    if spoken:
+        async def request(text):
+            await page.evaluate("""text=>{
+              dispatchEvent(new Event('rw-guided-wake'));
+              const start=atomicRestBridge.findLast(x=>x.type==='guidedListen');
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:start.id,text}}));
+            }""",text)
+        listens=lambda:page.evaluate("()=>atomicRestBridge.filter(x=>x.type==='guidedListen')")
+        await request(command)
+        await expect(confirm).to_be_visible()
+        await page.wait_for_function("()=>privateSetSpeech.some(x=>x.includes('90-second rest timer'))")
+        assert len(await listens())==1 and await read()==baseline and await rest_events()==[]
+        # A second Shortcut cannot bypass the still-playing private summary.
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        assert len(await listens())==1
+        await page.evaluate("()=>window.finishPrivateSummary()")
+        await page.wait_for_function("()=>atomicRestBridge.filter(x=>x.type==='guidedListen').length===2")
+        op=(await listens())[-1]
+        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'yes'}}))""",op["id"])
+        await expect(status).to_contain_text("Nothing was logged or started")
+        await tell("confirm this set and rest")
+        assert await read()==baseline and await rest_events()==[]
+        await tell("cancel")
+        await request("Second set done: seven reps at one hundred thirty-five pounds, then rest for ninety seconds")
+        await page.wait_for_function("()=>privateSetSpeech.filter(x=>x.includes('90-second rest timer')).length===2")
+        await page.evaluate("()=>window.finishPrivateSummary()")
+        await page.wait_for_function("()=>atomicRestBridge.filter(x=>x.type==='guidedListen').length===4")
+        op=(await listens())[-1]
+        await page.evaluate("""id=>{
+          const reply=id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'confirm this set and rest'}}));
+          reply('unmatched');reply(id);reply(id);
+        }""",op["id"])
+        await expect(status).to_contain_text("Started one 90-second rest timer")
+        stored=await read()
+        row=stored[0]["exercises"][0]["sets"][1]
+        assert (row["r"],row["w"],row["done"])==("7","135",True)
+        assert stored[0]["restEnd"]==row["at"]+90000 and stored[0]["restSource"]["set"]=="second"
+        assert stored[0]["exercises"][0]["sets"][::2]==baseline[0]["exercises"][0]["sets"][::2]
+        await page.wait_for_function("()=>privateSetSpeech.includes('Set saved. Your rest timer is running.')")
+        assert len(await listens())==4 and [m["seconds"] for m in await rest_events()]==[90]
+        assert stored[1]==baseline[1] and not posted,posted
+        await ctx.close()
+        return
     await tell("I did 7 reps at 135 pounds")
     await expect(confirm).to_be_visible()
     await tell("Skip the rest timer and log 8 reps at 135 pounds")
@@ -1883,6 +1937,7 @@ async def main():
 
         await guided_exact_assistance(browser)
         await numbered_set_once_rest(browser)
+        await numbered_set_once_rest(browser,spoken=True)
         await paired_cardio_metrics(browser)
         await same_weight_review(browser)
         await written_preview_is_not_spoken_echo(browser)
