@@ -324,6 +324,71 @@ async def run():
                   window.musicHidden=(value)=>{window.musicHiddenFixture=value;document.dispatchEvent(new Event('visibilitychange'));};
                 }""")
                 resume_in_train=page.locator('[data-premium="resumeInterruptedMusic"]')
+                # Real ended event while the page is hidden: prepare the
+                # next track, but only a trusted Train tap may start it.
+                await launch.click()
+                await music.locator("#rwAudioFile").set_input_files(tracks[:2])
+                await music.get_by_role("button",name="Play",exact=True).click()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Playlist first.wav")
+                await page.evaluate(f"""()=>{{
+                  window.hiddenFinishedPlayer={player};
+                  window.hiddenNextStarts=0;
+                  const play=window.fixtureOriginalMediaPlay=HTMLMediaElement.prototype.play;
+                  HTMLMediaElement.prototype.play=function(){{
+                    if(this!==hiddenFinishedPlayer&&this.src.startsWith("blob:"))hiddenNextStarts++;
+                    return play.call(this);
+                  }};
+                  musicHidden(true);
+                  hiddenFinishedPlayer.currentTime=hiddenFinishedPlayer.duration-0.08;
+                }}""")
+                await expect(music.get_by_text("Track 2 of 2",exact=True)).to_be_visible(timeout=2200)
+                await expect(resume_in_train).to_be_hidden()
+                assert await page.evaluate(f"()=>{player}!==hiddenFinishedPlayer&&{player}.paused&&{player}.currentTime===0&&hiddenNextStarts===0")
+                await page.evaluate("()=>musicHidden(false)")
+                await music.get_by_role("button",name="Done",exact=True).click()
+                await expect(resume_in_train).to_be_visible()
+                assert await page.evaluate("()=>hiddenNextStarts===0")
+                await resume_in_train.click()
+                await page.wait_for_function(f"()=>!{player}.paused&&hiddenNextStarts===1")
+                await expect(resume_in_train).to_be_hidden()
+                # Ending the last track while hidden leaves it finished.
+                await launch.click()
+                await page.evaluate(f"()=>{{musicHidden(true);{player}.currentTime={player}.duration-0.08;}}")
+                await expect(music.get_by_role("status")).to_have_text("Finished: Playlist second.wav")
+                await page.evaluate("()=>musicHidden(false)")
+                await expect(resume_in_train).to_be_hidden()
+                assert await page.evaluate("()=>hiddenNextStarts===1")
+                await page.evaluate("()=>{HTMLMediaElement.prototype.play=fixtureOriginalMediaPlay;}")
+                await music.locator("#rwAudioFile").set_input_files(tracks[:2])
+                await music.get_by_role("button",name="Play",exact=True).click()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Playlist first.wav")
+                await music.get_by_role("button",name="Done",exact=True).click()
+                await page.evaluate("""()=>{
+                  window.RW_NATIVE={guidedCoach:true};window.musicBridge=[];
+                  window.ReactNativeWebView={postMessage:raw=>musicBridge.push(JSON.parse(raw))};
+                  window.voiceNextStarts=0;
+                  HTMLMediaElement.prototype.play=function(){
+                    if(this.src.startsWith('blob:')&&++voiceNextStarts===1)
+                      return Promise.reject(new DOMException("Needs a tap","NotAllowedError"));
+                    return fixtureOriginalMediaPlay.call(this);
+                  };
+                  render();
+                }""")
+                await dictate_music("Hey Coach, next track","Next track selected. Tap Resume workout music in Train.")
+                await expect(resume_in_train).to_be_visible()
+                assert await page.evaluate(f"()=>{player}.paused&&{player}.currentTime===0&&voiceNextStarts===1")
+                await resume_in_train.click()
+                await page.wait_for_function(f"()=>!{player}.paused&&voiceNextStarts===2")
+                await expect(resume_in_train).to_be_hidden()
+                await page.evaluate("""()=>{
+                  HTMLMediaElement.prototype.play=fixtureOriginalMediaPlay;
+                  delete window.ReactNativeWebView;delete window.RW_NATIVE;
+                }""")
+                await launch.click()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Playlist second.wav")
+                await music.get_by_role("button",name="Stop",exact=True).click()
+                await music.get_by_role("button",name="Done",exact=True).click()
+                assert await page.evaluate("()=>RWDB.get('kv','active')")==before
                 loopback_track=lambda name:{"name":name,"mimeType":"audio/wav","buffer":wav_fixture()}
                 await launch.click()
                 await music.locator("#rwAudioFile").set_input_files(loopback_track("Interrupted fixture.wav"))

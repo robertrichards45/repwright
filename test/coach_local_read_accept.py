@@ -295,6 +295,23 @@ async def main():
                            "couldn’t verify the next movement in this superset")
         assert await recorded_work()==snap and not paid
         await ctx.set_offline(False)
+        await page.evaluate("""async()=>{
+          const w=await RWDB.get('kv','active'),start=Date.now()-60000;
+          w.id='partial-cardio-readback';w.start=start;w.name='Bike fixture';
+          w.exercises=[{uid:'reading-bike',exId:'spin-bike-steady',name:'Spin bike',kind:'cardio',
+            sets:[{id:'reading-1',t:'n',done:false,hr:'154'},
+              {id:'ignored-reading',t:'n',done:false,hr:'190',excludeFromWorkout:true}]}];
+          await RWDB.put('kv','active',w);
+        }""")
+        await page.reload()
+        await expect(field).to_be_visible()
+        await ctx.set_offline(True)
+        partial_before=await recorded_work()
+        read=await ask_numbered("How am I doing so far?","No completed working sets or cardio rows yet",
+          "You entered cardio readings on 1 row that isn’t marked complete yet")
+        assert "154" not in read and "190" not in read
+        assert await recorded_work()==partial_before and not paid
+        await ctx.set_offline(False)
         await page.goto(BASE+"/#settings")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await page.goto(BASE+"/#coach")

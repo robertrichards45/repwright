@@ -1163,7 +1163,9 @@ test('Finish preserves sparse cardio round labels without inferring an interveni
   assert.match(text,/Round 3:.*160 bpm/);
   assert.doesNotMatch(text,/Round 2:|Since previous round|Distance covered from starting reading/);
   assert.match(text,/Last machine reading: 1 mi \(incomplete readings; combined total unavailable\)/);
-  assert.equal(app.workoutReviewData(session).exercises[0].machineDistance.combinedTotalUnavailable,true);
+  const review=app.workoutReviewData(session).exercises[0];
+  assert.equal(review.machineDistance.combinedTotalUnavailable,true);
+  assert.deepEqual(Array.from(review.sets,row=>row.recordedLabel),['Round 1','Round 3']);
   const csv=app.exportSetsCsv().split('\n').slice(1).map(line=>line.split(',')[5]);
   assert.deepEqual(csv,['1','3']);
 });
