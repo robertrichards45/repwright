@@ -23,6 +23,24 @@ async def main():
         await page.get_by_role("button", name="Add exercise", exact=True).click()
         await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click(); await page.wait_for_timeout(150)
+        # Connecting and disconnecting in the middle of a set entry must not
+        # replace the focused input, move its caret, or drop the next digit.
+        entry=page.locator('input[data-ei="0"][data-si="0"][data-in="w"]')
+        await entry.fill("13")
+        await entry.evaluate("field=>{window.editingWorkoutWeight=field;field.setSelectionRange(1,1);}")
+        net=page.locator("#netDot")
+        await expect(net).to_be_visible()
+        for offline in [False,True]:
+            await ctx.set_offline(offline)
+            if offline: await expect(net).to_be_visible()
+            else: await expect(net).to_be_hidden()
+            assert await entry.evaluate("field=>field===window.editingWorkoutWeight && document.activeElement===field && field.selectionStart===1")
+            await expect(entry).to_have_value("13")
+        await entry.press("End")
+        await page.keyboard.type("5")
+        await expect(entry).to_have_value("135")
+        await page.wait_for_function("async()=>(await RWDB.get('kv','active')).exercises[0].sets[0].w==='135'")
+
         async def log(si, w, r):
             await page.locator(f'input[data-ei="0"][data-si="{si}"][data-in="w"]').fill(w)
             await page.locator(f'input[data-ei="0"][data-si="{si}"][data-in="r"]').fill(r)
@@ -67,6 +85,6 @@ async def main():
         assert cancel == "AbortError", cancel
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium 390px: full workout in airplane mode with rest timer and mid-workout reload; AI reports offline instead of answering; 429, HTML 503, dropped connection and timeout give plain retryable messages; user cancel stays a cancel")
+    print("PASS Chromium 390px: full workout in airplane mode with stable input during reconnects, rest timer and mid-workout reload; AI reports offline instead of answering; 429, HTML 503, dropped connection and timeout give plain retryable messages; user cancel stays a cancel")
 
 asyncio.run(main())
