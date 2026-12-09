@@ -4451,6 +4451,11 @@ const setWithRestUnverified="I couldn’t verify the set and rest timer. Check T
 function reviewedSetWithRest(workout,next,action){
   const fail=message=>({ok:false,message});
   const e=next?.e,z=e?.sets[next.si],{ordinal,reps,load,unit,basis,bodyweight,restSeconds}=action;
+  const withFeedback=Object.hasOwn(action,"setEffort")||Object.hasOwn(action,"setRir");
+  const feedback=withFeedback?RWGuided.setEffortFeedback(action.setEffort):null;
+  const effortBand={easy:"easy",right:"about right",hard:"hard"}[feedback?.effort];
+  if(withFeedback&&(!effortBand||feedback.note!==`This set felt ${effortBand}`||!validActualRir(action.setRir)||z?.feedback))
+    return fail("Name the actual reps and load, a supported effort rating and 0–10 reps in reserve, then give the rest in seconds. Nothing was logged or started.");
   if(!Number.isInteger(ordinal)||ordinal<1||ordinal>48||!Number.isInteger(restSeconds)||restSeconds<5||restSeconds>300||
      !Number.isInteger(reps)||reps<1||reps>200||
      (bodyweight!==true&&(typeof load!=="number"||!guidedNumber(String(load),.01,2000)||!["lb","kg"].includes(unit)))||
@@ -4472,11 +4477,14 @@ function reviewedSetWithRest(workout,next,action){
   if(bodyweight!==true&&((loadBasis==="each"&&basis!=="each")||(loadBasis!=="each"&&basis==="each")||
      (basis==="total"&&loadBasis!=="total")))return fail(loadBasis==="each"?"Say the weight per hand and add “each.” Nothing was logged or started.":
      "Use the full weight in this exercise’s workout unit. Nothing was logged or started.");
-  const values={w:bodyweight===true?"":String(load),r:String(reps),u:units};
+  const values={w:bodyweight===true?"":String(load),r:String(reps),u:units,
+    ...(withFeedback?{feedback,rir:action.setRir}:{})};
   const amount=bodyweight===true?"bodyweight":`${load} ${unit}${loadBasis==="each"?" each":""}`;
   const detail=`${e.name}, set ${ordinal}: ${reps} reps at ${amount}`;
+  const effortText=withFeedback?` ${feedback.note}. ${action.setRir} reps in reserve.`:"";
   return {ok:true,target:guidedSetKey(workout,next),workoutTarget:guidedWorkoutKey(workout),ordinal,restSeconds,
-    values,detail,message:`${detail}. Start one ${restSeconds}-second rest timer? Tap Confirm or Cancel. The plan’s usual rest stays the same.`};
+    values,detail,...(withFeedback?{rir:action.setRir,effort:feedback.effort}:{}),
+    message:`${detail}.${effortText} Start one ${restSeconds}-second rest timer? Tap Confirm or Cancel. The plan’s usual rest stays the same.`};
 }
 async function dispatchSetWithRest(workout,action){
   await waitForLocalActiveWrites();
@@ -4502,12 +4510,15 @@ async function dispatchSetWithRest(workout,action){
     const saved=await RWDB.get("kv","active"),exercise=saved?.exercises?.[ei],row=exercise?.sets?.[si];
     if(ACTIVE!==workout||saved?.id!==id||saved.start!==start||exercise?.uid!==e.uid||
        row?.id!==set.id||row.done!==true||row.at!==set.at||row.r!==values.r||row.w!==values.w||row.u!==values.u||
+       (values.feedback&&(!sameJson(row.feedback,values.feedback)||row.rir!==values.rir))||
        !restBelongsToSet(saved,exercise,row)||saved.restFor!==e.name||saved.restEnd!==workout.restEnd||
        saved.restEnd!==row.at+restSeconds*1000)
       return {ok:false,reason:"unverified",message:setWithRestUnverified};
-    // Do not open a new prompt after this view is no longer the current workout.
-    if(visibleTrainWorkout(workout))guide.afterSet(set,e);
-    return {...review,message:`Saved ${review.detail}. Started one ${restSeconds}-second rest timer.`};
+    // Leave the separate end-of-exercise check-in intact, but never repeat
+    // the set question when this exact review already supplied its answer.
+    if(visibleTrainWorkout(workout))guide.afterSet(set,e,{skipAutomaticSetQuestion:!!values.feedback});
+    const kept=values.feedback?` Saved effort and ${values.rir} reps in reserve.`:"";
+    return {...review,message:`Saved ${review.detail}.${kept} Started one ${restSeconds}-second rest timer.`};
   }catch(error){
     if(error?.message==="guided_stale"){queueOtherWindowRefresh();return {ok:false,reason:"changed",message:setWithRestChanged};}
     return {ok:false,reason:"unverified",message:setWithRestUnverified};
