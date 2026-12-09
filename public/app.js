@@ -4306,8 +4306,9 @@ function bindOverallWorkoutFeedback(root,session) {
 }
 const reviewsInFlight = new Set();
 const automaticWorkoutReviewsEnabled=()=>S.settings.automaticWorkoutReviews!==false;
+const workoutReviewSets=exercise=>exercise.sets.filter(set=>set.done&&["n","a"].includes(set.t||"n")&&set.side!=="R");
 function workoutReviewEvidence(exercise) {
-  const sets = exercise.sets.filter(set => set.done && ["n","a"].includes(set.t || "n") && set.side !== "R");
+  const sets=workoutReviewSets(exercise);
   const planned = Number(exercise.target?.sets);
   const plannedSets = Number.isInteger(planned) && planned > 0 ? planned : undefined;
   const reportedPain = exercise.skipped === "pain" || exercise.feedback?.effort === "pain" ||
@@ -4334,18 +4335,30 @@ function workoutReviewEvidence(exercise) {
   const plannedSeconds = plannedSets === 1 && !cardioInterval(exercise.target) ? cardioSeconds(exercise.target?.reps) || undefined : undefined;
   return {...evidence, loggedSeconds, plannedSeconds};
 }
-function workoutLogRecap(session) {
+const workoutRecapName=(value,fallback)=>typeof value==="string"&&value.trim()?value.replace(/\s+/g," ").trim().slice(0,100):fallback;
+function workoutRecapLoggedWork(session) {
+  let strength=0,cardio=0,other=0;
+  for(const exercise of session.exercises){
+    const count=exercise.sets.filter(set=>set.done===true&&set.t!=="w").length;
+    if(exercise.kind==="strength")strength+=count;
+    else if(exercise.kind==="cardio")cardio+=count;
+    else other+=count;
+  }
+  return [strength&&`${strength} working set${strength===1?"":"s"}`,
+    cardio&&`${cardio} cardio entr${cardio===1?"y":"ies"}`,
+    other&&`${other} other workout entr${other===1?"y":"ies"}`].filter(Boolean).join(" and ");
+}
+function workoutLogRecapFacts(session,history=SESS) {
+  if(session.completionOnly)return {summary:"This workout was marked done. No working sets or cardio details were logged.",unfinished:false,bullets:[]};
   const points = [];
   const add = (priority, text) => points.push({priority,text});
   for(const line of window.RWWorkoutPhases?.historySummary(session)||[])add(3,line);
-  const normalSets = session.exercises.reduce((total,exercise) =>
-    total + exercise.sets.filter(set => set.done && set.t !== "w").length,0);
-  const summary = normalSets
-    ? `You logged ${normalSets} working set${normalSets === 1 ? "" : "s"}${session.end > session.start ? " in " + workoutDuration(session.end - session.start) : ""}.`
-    : session.completionOnly ? "This history entry records workout completion." : "Your workout feedback is saved.";
+  const logged=workoutRecapLoggedWork(session);
+  const summary=logged?`You logged ${logged}${session.end>session.start?" in "+workoutDuration(session.end-session.start):""}.`:
+    "No working sets or cardio entries were recorded in this workout.";
   for (const exercise of session.exercises) {
     const result = workoutReviewEvidence(exercise);
-    const {name} = exercise;
+    const name=workoutRecapName(exercise.name,"Exercise");
     if (result.reportedPain) add(0,`${name}: you reported pain. Review this movement before progressing.`);
     if (exercise.skipped) {
       if (!result.reportedPain) add(1,`${name}: marked skipped in your log.`);
@@ -4359,6 +4372,8 @@ function workoutLogRecap(session) {
       }
     } else if (result.stoppedEarly) {
       add(1,`${name}: you reported stopping early.`);
+    } else if(!result.reportedPain&&result.plannedSeconds&&result.loggedSeconds>=result.plannedSeconds){
+      add(3,`${name}: ${runClock(result.loggedSeconds)} logged, meeting the ${runClock(result.plannedSeconds)} time target.`);
     }
     const unit = exercise.kind === "cardio" && (result.timedRounds || cardioInterval(exercise.target)) ? "rounds" : "sets";
     const shortfall = result.plannedSets && result.loggedSets < result.plannedSets
@@ -4367,12 +4382,16 @@ function workoutLogRecap(session) {
       const detail = `${result.belowRepTarget} set${result.belowRepTarget === 1 ? "" : "s"} below the ${result.minimumReps}-rep target minimum.`;
       add(1,`${name}: ${detail}${shortfall ? " " + shortfall : ""}`);
     } else if (shortfall) add(2,`${name}: ${shortfall}`);
+    else if(!result.reportedPain&&!result.stoppedEarly&&result.minimumReps&&result.plannedSets&&result.loggedSets>=result.plannedSets&&
+       workoutReviewSets(exercise).every(set=>/^\d+$/.test(String(set.r??"").trim())&&Number(set.r)>=result.minimumReps)){
+      add(3,`${name}: ${result.loggedSets} working set${result.loggedSets===1?"":"s"} met the ${result.minimumReps}-rep minimum.`);
+    }
     if (result.timedRounds) {
       add(3,`${name}: ${runClock(result.workSeconds)} work + ${runClock(result.recoverySeconds)} recovery across ${result.timedRounds} timed round${result.timedRounds === 1 ? "" : "s"}.`);
     }
   }
   if (Array.isArray(session.unloggedExercises) && session.unloggedExercises.length) {
-    const names = session.unloggedExercises.slice(0,3).join(", ");
+    const names = session.unloggedExercises.slice(0,3).map(name=>workoutRecapName(name,"exercise")).join(", ");
     const more = session.unloggedExercises.length - 3;
     add(2,`No work logged for ${names}${more > 0 ? " and " + more + " more" : ""}.`);
   }
@@ -4383,13 +4402,18 @@ function workoutLogRecap(session) {
   const firstDay = new Date(start);
   firstDay.setHours(0,0,0,0);
   firstDay.setDate(firstDay.getDate() - 6);
-  const prior = SESS.filter(other => other.id !== session.id && other.start >= +firstDay && other.start <= start);
+  const prior = history.filter(other => other && other.id !== session.id && other.start >= +firstDay && other.start <= start);
   if (prior.length) {
     const distinctDays = new Set([session,...prior].map(other => ymd(new Date(other.start)))).size;
     add(4,`You logged ${prior.length + 1} workouts across ${distinctDays} training day${distinctDays === 1 ? "" : "s"} in the seven days through this workout.`);
   }
-  const bullets = points.sort((a,b) => a.priority - b.priority).slice(0,5);
-  return `<p>${esc(summary)}${unfinished ? " Your next sessions stay as planned; missed work isn’t added on top of them." : ""}</p>${bullets.length ? `<ul>${bullets.map(point => `<li>${esc(point.text)}</li>`).join("")}</ul>` : ""}`;
+  const bullets=points.sort((a,b)=>a.priority-b.priority).slice(0,5).map(point=>point.text);
+  return {summary,unfinished,bullets};
+}
+const workoutRecapUnfinished="Your next sessions stay as planned; missed work isn’t added on top of them.";
+function workoutLogRecap(session) {
+  const {summary,unfinished,bullets}=workoutLogRecapFacts(session);
+  return `<p>${esc(summary)}${unfinished?" "+workoutRecapUnfinished:""}</p>${bullets.length?`<ul>${bullets.map(text=>`<li>${esc(text)}</li>`).join("")}</ul>`:""}`;
 }
 function workoutReviewData(session) {
   const facts = (value, keys) => Object.fromEntries(keys.filter(key => value?.[key] != null && value[key] !== "")
@@ -7551,6 +7575,8 @@ function liveCoach(previewOnly = false) {
       if(music)return music;
       if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,quiet:true};
       if(coachSetNoteRequested(words))return {text:"Type that request in Coach chat to open the private note on screen.",quiet:true};
+      const recap=coachLocalWorkoutRecap(words);
+      if(recap){const text=await recap;return signal.aborted?null:{text,quiet:true};}
       if(coachWorkoutBriefRequested(words)||coachWorkoutRemainingRequested(words)){
         const text=await coachLocalSchedule(words);
         return signal.aborted?null:{text,quiet:true};
@@ -7968,17 +7994,65 @@ function coachOverallFeedbackRequested(question) {
   return /^(?:(?:show|display|open|read) (?:me )?(?:my |the )?(?:private |saved )?last workout feedback|(?:show|display|open|read) (?:me )?(?:my |the )?(?:private |saved )?feedback (?:for|from|on) (?:my |the )?last workout|what did i (?:write|save|record) (?:for|on) (?:my |the )?last workout)$/.test(q);
 }
 const coachPrivateFeedbackHint="Type that request in Coach chat to open your private workout feedback in History.";
+function latestCompletedWorkout(sessions,now,{includeMarked=false,allowRecordedDate=false}={}) {
+  const completed=sessions.flatMap(session=>{
+    if(typeof session?.id!=="string"||!Array.isArray(session.exercises)||!Number.isFinite(session.start)||
+       (!includeMarked&&session.completionOnly))return [];
+    // Past-workout and Strong entries can have a recorded date without a
+    // recorded finish time. Never guess their order within the same day.
+    const imported=allowRecordedDate&&["past-workout","strong"].includes(session.source);
+    const dated=imported&&(session.dateOnly===true||session.end==null);
+    if(!dated&&(!Number.isFinite(session.end)||session.end<session.start))return [];
+    const time=dated?+addDays(new Date(session.start),0):session.end;
+    return time<=now?[{session,time,dated,day:ymd(new Date(time))}]:[];
+  }).sort((a,b)=>b.time-a.time);
+  const first=completed[0]||null;
+  const sameDate=first?completed.filter(row=>row.day===first.day):[];
+  return {latest:first?.session||null,displayTime:first?.time??null,
+    tied:!!first&&completed[1]?.time===first.time,uncertainDate:sameDate.length>1&&sameDate.some(row=>row.dated)};
+}
+function coachWorkoutRecapRequest(words) {
+  if(typeof words!=="string"||words.length>130)return null;
+  const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
+  if(/^(?:how did (?:my |the )?(?:last|most recent) (?:saved )?workout go|how did i do (?:in|on|during) (?:my |the )?(?:last|most recent) (?:saved )?workout|(?:show|give) (?:me )?(?:my |the )?(?:last workout recap|recap of (?:my |the )?last workout))$/.test(q))return "last";
+  if(/^(?:how am i doing so far|how (?:did i do|am i doing) (?:in|on|during) (?:this|my current|the current) workout)$/.test(q))return "current";
+  return /^(?:how did i do|how did my workout go)$/.test(q)?"auto":null;
+}
+function coachLocalWorkoutRecap(words) {
+  const scope=coachWorkoutRecapRequest(words);
+  if(!scope)return null;
+  return (async()=>{
+    try{
+      if(scope!=="last"){
+        const active=await RWDB.get("kv","active");
+        if(active||ACTIVE){
+          const matches=!ACTIVE||(active?.id===ACTIVE.id&&active.start===ACTIVE.start);
+          if(!matches||!Array.isArray(active?.exercises))return "Your workout is still in progress. Open Train to verify what’s logged so far.";
+          const logged=workoutRecapLoggedWork(active);
+          return `Your workout is still in progress. ${logged?`You’ve logged ${logged} so far.`:"No working sets or cardio entries have been logged yet."} Open Train for what’s left, or ask “How did my last workout go?” for the saved recap.`;
+        }
+        if(scope==="current")return "There isn’t a workout in progress. Ask “How did my last workout go?” for the saved recap.";
+      }
+      const history=(await RWDB.all("sessions")).map(([,session])=>session);
+      const {latest,displayTime,tied,uncertainDate}=latestCompletedWorkout(history,Date.now(),{includeMarked:true,allowRecordedDate:true});
+      if(uncertainDate)return "More than one workout was logged on the latest date, and their finish order isn’t recorded. Choose the one you mean in History.";
+      if(tied)return "Two workouts share the latest finish time. Choose the one you mean in History.";
+      if(!latest)return "I couldn’t find a completed workout on this device.";
+      const {summary,unfinished,bullets}=workoutLogRecapFacts(latest,history);
+      return [`Last saved workout: ${workoutRecapName(latest.name,"Workout")} (${fmtDate(displayTime)}). ${summary}`,
+        ...bullets,unfinished?workoutRecapUnfinished:"","Based only on what you logged."].filter(Boolean).join(" ");
+    }catch{return "I couldn’t check the saved workout log on this device. Open History to choose a workout.";}
+  })();
+}
 async function openCoachOverallFeedback() {
   const here=location.hash;
   const stillHere=()=>route()==="coach"&&location.hash===here&&!document.hidden;
   try{
     const now=Date.now(), all=(await RWDB.all("sessions")).map(([,session])=>session);
     if(!stillHere())return;
-    const completed=all.filter(session=>hasOverallFeedbackEntry(session)&&Number.isFinite(session.end)&&
-        session.end>=session.start&&session.end<=now).sort((a,b)=>b.end-a.end);
-    const latest=completed[0];
+    const {latest,tied}=latestCompletedWorkout(all,now);
     if(!latest)return toast("I couldn’t find a completed workout on this device.");
-    if(completed[1]?.end===latest.end)return toast("Two workouts share the latest finish time. Choose the one you mean in History.");
+    if(tied)return toast("Two workouts share the latest finish time. Choose the one you mean in History.");
     // The note is never appended to chat, read aloud, or passed to the provider.
     refreshSavedHistory(all.sort((a,b)=>b.start-a.start));
     focusOverallFeedbackId=latest.id;
@@ -9432,7 +9506,7 @@ async function ask(q) {
     if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseFuturePhaseActivity(q)||RWCoachActions.parseFuturePhaseRoutine(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
-    const onDevice=equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
+    const onDevice=coachLocalWorkoutRecap(q)??equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
       window.RWNutritionReview?.mealTimeAnswer?.(q,S)??coachLocalEquipment(q)??coachLocalSavedWarmup(q)??
       window.RWWorkoutTargets?.readback?.(q,workoutTargets,SESS,new Date())??
       window.RWWorkoutReminders?.presetReadback?.(q,workoutReminderPresets)??null;
@@ -11033,7 +11107,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text):null),phaseGuideTurn:coachPhaseGuideTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text):null),phaseGuideTurn:coachPhaseGuideTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
