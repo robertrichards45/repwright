@@ -1497,37 +1497,137 @@ function feedbackTargetEditor(workout, exercise) {
   dialog.querySelector("#useFeedbackTarget").onclick = () => choose("apply");
   dialog.querySelector("#keepFeedbackTarget").onclick = () => choose("keep");
 }
-async function startDay(wk, dow) {
-  const p = prog(); const d = dayFor(p, wk, dow); if (!d) return;
-  ACTIVE = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:window.RWWorkoutPhases?.listedWarmup?.(d) ?? ((d.items.find(i => i.kind === "warmup") || {}).note || ""), swaps:[]};
+function buildScheduledWorkout(p, d, wk, dow) {
+  const draft = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:window.RWWorkoutPhases?.listedWarmup?.(d) ?? ((d.items.find(i => i.kind === "warmup") || {}).note || ""), swaps:[]};
   const authoredWarmup=window.RWWorkoutPhases?.scheduledWarmup?.(d);
-  if(authoredWarmup)ACTIVE.authoredWarmup=authoredWarmup;
+  if(authoredWarmup)draft.authoredWarmup=authoredWarmup;
   const planned=window.RWWorkoutPhases?.scheduledTargets(d);
-  if(planned)ACTIVE.phaseTargets=planned;
+  if(planned)draft.phaseTargets=planned;
   const activities=window.RWWorkoutPhases?.scheduledActivities(d);
-  if(activities)ACTIVE.phaseActivities=activities;
+  if(activities)draft.phaseActivities=activities;
   const routines=window.RWWorkoutPhases?.scheduledRoutines(d);
-  if(routines)ACTIVE.phaseRoutines=routines;
-  if(window.RWWorkoutPhases?.scheduledSequence(d))ACTIVE.phaseStepOrder={version:1,warmup:d.phaseStepOrder.warmup.slice()};
-  guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
+  if(routines)draft.phaseRoutines=routines;
+  if(window.RWWorkoutPhases?.scheduledSequence(d))draft.phaseStepOrder={version:1,warmup:d.phaseStepOrder.warmup.slice()};
+  guide.applySaved(draft, S.guidedLoads, S.settings.units);
   const recentTargets = S.voiceAdapt ? S.voiceRepPreferences?.[p.id] : null;
-  for (const exercise of ACTIVE.exercises) {
+  for (const exercise of draft.exercises) {
     const hint = recentTargets?.[exercise.exId];
     const range = String(exercise.target?.reps || "").match(/^\s*(\d+)\s*[-–]\s*(\d+)\s*$/);
     if (exercise.kind !== "strength" || !hint || !range || Date.now() - hint.at > 21 * 86400000 ||
         !Number.isInteger(hint.reps) || hint.reps < Number(range[1]) || hint.reps > Number(range[2])) continue;
     for (const set of exercise.sets) set.r = String(hint.reps);
-    (ACTIVE.adjustLog ||= []).push({title:`${exercise.name}: ${hint.reps} reps from recent coach feedback`});
+    (draft.adjustLog ||= []).push({title:`${exercise.name}: ${hint.reps} reps from recent coach feedback`});
   }
-  if (S.settings.readinessCheckIn !== false) return readinessCheckIn(ACTIVE);
-  await saveActive(); native({type:"keepAwake", on:true}); guide.autoStart?.(); go("train");
+  return draft;
+}
+function publishNewWorkout(draft,view,requestedGuide=false) {
+  ACTIVE=draft;
+  activeSyncBase=null;
+  if(view?.isConnected)closeSheet();
+  native({type:"keepAwake",on:true});
+  if(!requestedGuide)guide.autoStart?.();
+  go("train");
+  if(!requestedGuide)return true;
+  const guided=guide.startRequested?.(ACTIVE)===true;
+  if(route()==="train")render();
+  toast(guided?"Started today’s guided workout.":"Started today’s workout. Open Guided Coach when ready.");
+  return true;
+}
+let manualWorkoutStarting=false;
+async function persistManualWorkoutStart(draft,view=null) {
+  if(manualWorkoutStarting||ACTIVE||document.hidden||(view&&!view.isConnected))return false;
+  const hash=location.hash;
+  manualWorkoutStarting=true;
+  if(view)for(const button of view.querySelectorAll("button"))button.disabled=true;
+  try{
+    // Keep the established persisted shape, omitting transient undefined fields.
+    const storedDraft=JSON.parse(JSON.stringify(draft));
+    // Do not overwrite a start from another tab while this check-in is open.
+    const existing=await RWDB.get("kv","active");
+    if(existing!=null||ACTIVE||document.hidden||location.hash!==hash||(view&&!view.isConnected)||
+       !await RWDB.compareAndPutActive(JSON.stringify(existing),storedDraft)){
+      if(view?.isConnected)closeSheet();
+      toast("Another workout is already in progress or the start was canceled.");
+      queueOtherWindowRefresh();return false;
+    }
+    return publishNewWorkout(storedDraft,view);
+  }catch{
+    if(view?.isConnected)for(const button of view.querySelectorAll("button"))button.disabled=false;
+    toast("I couldn’t save the workout on this device. Nothing was started.");return false;
+  }finally{manualWorkoutStarting=false;}
+}
+async function startDay(wk, dow) {
+  const p = prog(), d = p && dayFor(p, wk, dow); if (!d) return;
+  const draft=buildScheduledWorkout(p,d,wk,dow);
+  if(S.settings.readinessCheckIn!==false)return readinessCheckIn(draft,{commit:view=>persistManualWorkoutStart(draft,view)});
+  return persistManualWorkoutStart(draft);
+}
+let coachStartLease=null;
+function coachStartTodayWorkout(words,acceptsInput) {
+  const actions=window.RWCoachActions;
+  if(actions?.parseStartTodayWorkout?.(words))return startTodayFromCoach(acceptsInput);
+  if(actions?.isUnsupportedWorkoutStart?.(words))
+    return Promise.resolve({text:"I can only start today’s scheduled workout here. Nothing was started."});
+  return null;
+}
+async function startTodayFromCoach(acceptsInput) {
+  if(document.hidden||!acceptsInput())return {text:"Nothing was started."};
+  if(ACTIVE)return {text:"You already have a workout in progress. Nothing new was started."};
+  if(coachStartLease?.saving||coachStartLease?.view?.isConnected)
+    return {text:"Today’s workout already has a check-in open. Nothing new was started."};
+  const program=prog();
+  if(!program)return {text:"There isn’t an active program on this device."};
+  if(S.pause)return {text:"Your program is paused. Nothing was started."};
+  const next=nextPlanned(program);
+  if(next?.inDays!==0||!next.day.items.some(row=>row.kind!=="rest"))
+    return {text:"There isn’t an uncompleted workout scheduled for today."};
+  if(typeof RWDB.compareAndStartScheduledWorkout!=="function")
+    return {text:"Reload BeyondRep before starting your scheduled workout. Nothing was started."};
+  const now=new Date(), openRoute=location.hash, localDay=ymd(now), sourceSheet=$("#sheet");
+  const tomorrow=addDays(now,1);tomorrow.setHours(0,0,0,0);
+  const guard={programId:program.id,programExpected:JSON.stringify(program),scheduleExpected:RWDB.scheduleStamp(S),
+    localDay,validUntil:Math.min(Date.now()+15*60000,+tomorrow),wk:next.wk,dow:next.day.dow};
+  const lease=coachStartLease={view:null,saving:false};
+  const draft=buildScheduledWorkout(program,next.day,next.wk,next.day.dow);
+  const commit=async view=>{
+    if(coachStartLease!==lease||lease.saving)return false;
+    const current=()=>coachStartLease===lease&&!ACTIVE&&!document.hidden&&location.hash===openRoute&&
+      (view?view.isConnected:acceptsInput());
+    if(!current())return false;
+    lease.view=view||null;lease.saving=true;
+    if(view)for(const button of view.querySelectorAll("button"))button.disabled=true;
+    let result,storedDraft;
+    try {
+      // The readiness sheet is only a draft; start measurement at commit.
+      draft.start=Date.now();
+      storedDraft=JSON.parse(JSON.stringify(draft));
+      result=await RWDB.compareAndStartScheduledWorkout(guard,storedDraft,current);
+    }catch{result={saved:false,reason:"storage"};}
+    finally{lease.saving=false;}
+    if(!result?.saved){
+      if(view?.isConnected)closeSheet();
+      const msg=result?.reason==="active"?"You already have a workout in progress. Nothing new was started.":
+        result?.reason==="completed"?"That scheduled workout is already logged. Nothing new was started.":
+        result?.reason==="expired"?"That start request expired. Ask again for today’s workout.":
+        result?.reason==="storage"?"I couldn’t save the workout on this device. Nothing was started.":
+        "Your schedule changed. Reopen Coach before starting today’s workout.";
+      toast(msg); return {text:msg};
+    }
+    return publishNewWorkout(storedDraft,view||sourceSheet,true);
+  };
+  if(S.settings.readinessCheckIn!==false){
+    lease.view=readinessCheckIn(draft,{commit,persistAnswers:false,onView:view=>{lease.view=view;}});
+    return {text:"Answer or skip the optional workout check-in before starting."};
+  }
+  const result=await commit(null);
+  return result===true?{started:true,text:"Started today’s guided workout."}:result||{text:"Nothing was started."};
 }
 // Optional pre-workout check-in (RW-P47.01/02/04). Skippable in one tap; today's answers are reused.
 function lastSessionWasHard() {
   const last = SESS.find(s => !s.completionOnly);
   return !!last && Date.now() - last.start < 3 * 864e5 && last.exercises.some(e => e.feedback?.effort === "hard" || e.sets.some(z => z.feedback?.effort === "hard"));
 }
-function readinessCheckIn(draft) {
+function readinessCheckIn(draft,{commit=null,persistAnswers=true,onView=null}={}) {
   const today = S.readinessToday?.date === ymd() ? S.readinessToday.answers : {};
   const pick = (name, label, opts) => `<div class="stack" style="gap:4px"><b class="small">${label}</b><div class="chips">${opts.map(([v,l]) =>
     `<label class="chip"><input type="radio" name="rc_${name}" value="${v}" ${today[name] === v ? "checked" : ""}>${l}</label>`).join("")}</div></div>`;
@@ -1537,8 +1637,8 @@ function readinessCheckIn(draft) {
     <label class="f">Time available<select id="rcMinutes"><option value="">Full session (about ${Math.ceil(sessionMinutes(draft.exercises))} min)</option>${[15,20,25,30,40,45,60].map(m => `<option value="${m}" ${today.minutes === m ? "selected" : ""}>${m} min</option>`).join("")}</select></label>
     <label class="f">Anything hurting, or tell Coach how you feel<input type="text" id="rcText" placeholder="e.g. lower back is sore, slept 5 hours" value="${esc(today.text || "")}"></label>
     <div class="row"><button class="btn pri" id="rcGo">Continue</button><button class="btn" id="rcSkip">Skip</button></div>`);
-  const start = async () => { closeSheet(); await saveActive(); native({type:"keepAwake", on:true}); guide.autoStart?.(); go("train"); };
-  dialog.querySelector("#rcSkip").onclick = start;
+  const start = async (view=dialog) => view.isConnected&&await commit(view)===true;
+  dialog.querySelector("#rcSkip").onclick = () => start(dialog);
   dialog.querySelector("#rcGo").onclick = async () => {
     const text = dialog.querySelector("#rcText").value.trim();
     const parsed = RWAdjust.parseCheckIn(text);
@@ -1546,13 +1646,20 @@ function readinessCheckIn(draft) {
     const minutes = Number(dialog.querySelector("#rcMinutes").value) || parsed.minutes || null;
     // Taps win over parsed text for the same field; text adds pain and safety signals.
     const answers = {...parsed, ...Object.fromEntries(Object.entries(tapped).filter(([,v]) => v)), minutes};
-    S.readinessToday = {date:ymd(), answers:{...tapped, minutes, text}};
-    void saveState();
+    if(persistAnswers){
+      S.readinessToday = {date:ymd(), answers:{...tapped, minutes, text}};
+      void saveState();
+    }
     const proposal = RWAdjust.proposeReadiness(draft, answers, {hardLastSession:lastSessionWasHard()});
     draft.readiness = {at:Date.now(), answers:{...answers, text:undefined}, level:proposal.level, applied:false};
-    if (proposal.level === "keep" && !proposal.advice && !proposal.minutes) { toast("Checked in. Train as planned."); return start(); }
-    showReadiness(draft, proposal, start);
+    if (proposal.level === "keep" && !proposal.advice && !proposal.minutes) {
+      if(persistAnswers)toast("Checked in. Train as planned.");
+      return start(dialog);
+    }
+    const review=showReadiness(draft,proposal,start);
+    onView?.(review);
   };
+  return dialog;
 }
 function describeReadinessChange(c) {
   return c.type === "load" ? `${c.name}: about ${Math.round((1 - c.factor) * 100)}% lighter`
@@ -1569,16 +1676,23 @@ function showReadiness(draft, proposal, start) {
     <div class="row">${urgent ? `<button class="btn pri" id="rdStop">Don’t train today</button><button class="btn ghost" id="rdAnyway">Start anyway</button>`
       : list.length ? `<button class="btn pri" id="rdUse">Use these changes</button><button class="btn" id="rdKeep">Keep my plan</button>`
       : `<button class="btn pri" id="rdKeep">Start workout</button>`}</div>`);
-  const shorten = () => { if (proposal.minutes && sessionMinutes(ACTIVE.exercises) > proposal.minutes) showProposal(proposeShort(proposal.minutes)); };
-  dialog.querySelector("#rdStop")?.addEventListener("click", () => { ACTIVE = null; closeSheet(); toast("No workout started. Take care of yourself today."); render(); });
-  dialog.querySelector("#rdAnyway")?.addEventListener("click", start);
-  dialog.querySelector("#rdKeep")?.addEventListener("click", async () => { await start(); shorten(); });
-  dialog.querySelector("#rdUse")?.addEventListener("click", async () => {
+  const shorten = () => { if (ACTIVE?.id===draft.id&&proposal.minutes&&sessionMinutes(ACTIVE.exercises)>proposal.minutes) showProposal(proposeShort(proposal.minutes)); };
+  dialog.querySelector("#rdStop")?.addEventListener("click", () => { if(ACTIVE===draft)ACTIVE=null; closeSheet(); toast("No workout started. Take care of yourself today."); render(); });
+  dialog.querySelector("#rdAnyway")?.addEventListener("click", () => start(dialog));
+  dialog.querySelector("#rdKeep")?.addEventListener("click", async () => { if(await start(dialog))shorten(); });
+  dialog.querySelector("#rdUse")?.addEventListener("click", async event => {
+    if(event.currentTarget.disabled)return;
+    event.currentTarget.disabled=true;
+    const prior={exercises:draft.exercises,applied:draft.readiness.applied,adjustLog:draft.adjustLog};
     const {workout, undo} = RWAdjust.applyChanges(draft, proposal.changes);
-    ACTIVE = Object.assign(draft, {exercises:workout.exercises});
-    ACTIVE.readiness.applied = true;
-    (ACTIVE.adjustLog ||= []).push({at:Date.now(), title:`Check-in: ${proposal.title.toLowerCase()}`, diff:list});
-    await start();
+    draft.exercises=workout.exercises;
+    draft.readiness.applied=true;
+    draft.adjustLog=[...(prior.adjustLog||[]),{at:Date.now(),title:`Check-in: ${proposal.title.toLowerCase()}`,diff:list}];
+    if(!await start(dialog)){
+      draft.exercises=prior.exercises;draft.readiness.applied=prior.applied;
+      if(prior.adjustLog)draft.adjustLog=prior.adjustLog;else delete draft.adjustLog;
+      return;
+    }
     toast("Applied to today only", async () => {
       if (!ACTIVE || ACTIVE.id !== draft.id || !RWAdjust.canUndo(ACTIVE, undo, proposal.changes)) return toast("Sets were logged, so this can’t be undone.");
       ACTIVE.exercises = RWAdjust.undoChanges(ACTIVE, undo).exercises; ACTIVE.readiness.applied = false; ACTIVE.adjustLog.pop();
@@ -1586,12 +1700,13 @@ function showReadiness(draft, proposal, start) {
     });
     shorten();
   });
+  return dialog;
 }
 async function startBlank(from) {
-  ACTIVE = {id:uid(), name:from ? from.name : "Workout", start:Date.now(), exercises:[], swaps:[]};
-  if (from) ACTIVE.exercises = from.exercises.filter(e => !e.skipped).map(e => { const ex = makeExercise({exId:e.exId, sets:e.sets.filter(z => z.t !== "w").length || 3, reps:"", rest:S.settings.restDefault}); return ex; });
-  guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
-  await saveActive(); native({type:"keepAwake", on:true}); guide.autoStart?.(); go("train");
+  const draft = {id:uid(), name:from ? from.name : "Workout", start:Date.now(), exercises:[], swaps:[]};
+  if (from) draft.exercises = from.exercises.filter(e => !e.skipped).map(e => { const ex = makeExercise({exId:e.exId, sets:e.sets.filter(z => z.t !== "w").length || 3, reps:"", rest:S.settings.restDefault}); return ex; });
+  guide.applySaved(draft, S.guidedLoads, S.settings.units);
+  return persistManualWorkoutStart(draft,$("#sheet"));
 }
 function setLabelSeq(e) { let n = 0; return e.sets.map(z => { if (z.t === "w") return "W"; if (z.t === "d") return "D"; if (z.side !== "R") n++; return z.side ? `${z.t === "a" ? "A" : ""}${n}${z.side}` : z.t === "a" ? "A" : String(n); }); }
 let workoutPhaseWrite = false;
@@ -7587,6 +7702,8 @@ function liveCoach(previewOnly = false) {
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
     commandTurn:!previewOnly ? async (words,signal,options) => {
       if(signal.aborted)return null;
+      const start=coachStartTodayWorkout(words,()=>!signal.aborted);
+      if(start){const result=await start;return {text:result.text,quiet:true};}
       const music=coachMusicTurn(words,signal);
       if(music)return music;
       const intakeReply=coachIntakeVoiceReply(words);
@@ -8236,6 +8353,11 @@ function coachWorkoutBrief(workout,active,{includePlanNote=true}={}){
   if(active&&restEnd>Date.now())lines.push(`Rest timer: ${Math.ceil((restEnd-Date.now())/1000)} sec left.`);
   if(active&&workout.interval)lines.push("The cardio timer is running. Open Train to see its current round.");
   lines.push(phase("cooldown"));
+  if(!active){
+    const main=estMinutes({...workout,items:work});
+    if(Number.isFinite(main)&&main>0)lines.push(`Main work estimate: about ${main} minutes, separate from optional warm-up and cool-down.`);
+    if(work.length)lines.push("To begin, ask me to start today’s guided workout.");
+  }
   return lines.join(" ");
 }
 // Use the same calendar and one-time overrides as Today. Interpret only exact read-only questions.
@@ -9705,6 +9827,12 @@ async function coachFromFeedback(q, want) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
+    const start=coachStartTodayWorkout(q,()=>route()==="coach");
+    if(start){
+      const result=await start;
+      if(!result.started&&!coachStartLease?.view?.isConnected&&route()==="coach")await coachPost(q,result.text);
+      return;
+    }
     const phaseGuide=coachPhaseGuideTurn(q);
     if(phaseGuide){await coachPost(q,phaseGuide);return;}
     const music=coachMusicTurn(q);

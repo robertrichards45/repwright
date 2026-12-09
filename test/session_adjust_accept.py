@@ -34,6 +34,7 @@ async def main():
         await page.locator("[data-act=startDay]").first.click()
         await expect(page.locator(".sheet h3")).to_have_text("Quick check-in")
         await page.locator("#rcSkip").click()
+        await expect(page).to_have_url(BASE + "/#train")
         active = await page.evaluate("async () => (await window.RWDB.get('kv','active'))")
         assert [len(e["sets"]) for e in active["exercises"]] == [4, 3, 3, 3], active
         assert "readiness" not in active
@@ -57,6 +58,7 @@ async def main():
         await page.locator("#rcGo").click()
         await expect(page.locator(".sheet h3")).to_have_text("Take it easier today")
         await page.locator("#rdUse").click()
+        await expect(page).to_have_url(BASE + "/#train")
         active = await page.evaluate("async () => (await window.RWDB.get('kv','active'))")
         assert [len(e["sets"]) for e in active["exercises"]] == [4, 2, 2, 2], active
         assert active["readiness"]["applied"] is True

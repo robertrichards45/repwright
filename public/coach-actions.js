@@ -24,6 +24,37 @@
       .replace(/[?!.,;]+(?=\s|$)/g, " ").replace(/:(?=\s|$)/g, " :").replace(/\s+/g, " ").trim();
   }
 
+  // A launch is deliberately narrower than a Coach question or workout edit.
+  // Accept only the complete imperative with today's or the scheduled workout;
+  // do not use the normalizer that could remove an internal clause boundary.
+  function workoutStartCommandWords(text) {
+    if(typeof text!=="string"||text.length>120||/[\u0000-\u001f\u007f-\u009f?]/.test(text))return null;
+    const words=text.normalize("NFKC").toLowerCase().replace(/[‘’]/g,"'").trim().replace(/\s+/g," ");
+    if(words.includes("?"))return null;
+    return words.replace(/[.!]$/,"")
+      .replace(/^(?:(?:hey|ok|okay),? )?coach[:,]? /,"")
+      .replace(/^please /,"").replace(/^let's /,"")
+      .replace(/(?:,? please)$/,"");
+  }
+  function parseStartTodayWorkout(text) {
+    const command=workoutStartCommandWords(text)?.replace(/ now$/,"");
+    return /^(?:start|begin) (?:today's (?:(?:scheduled|guided) )?workout|(?:my|the) (?:(?:scheduled|guided) )?workout (?:for )?today|(?:my|the) scheduled workout|(?:my|the) (?:guided )?workout scheduled for today)$/.test(command)
+      ? {guided:true} : null;
+  }
+  // Clearly intended launches that cannot be safely routed to Today's lane.
+  // This is a no-write response, not a date resolver or a fuzzy start intent.
+  const otherStartDay=String.raw`(?:tomorrow|yesterday|(?:next|last|this) (?:week|month)|(?:next |last |this )?(?:${DAYS.join("|")})|(?:the )?day (?:after tomorrow|before yesterday)|later today|(?:this|tomorrow|yesterday) (?:morning|afternoon|evening))`;
+  const otherStartDate=String.raw`(?:[1-9]\d{3}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])(?:/[1-9]\d{3})?|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) (?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?:,? [1-9]\d{3})?)`;
+  const unsupportedTimedStart=new RegExp(String.raw`^(?:${otherStartDay}'s (?:(?:scheduled|guided) )?workout|(?:my |the )?(?:(?:scheduled|guided) )?workout(?: i missed)? (?:(?:scheduled )?for |on )?(?:${otherStartDay}|${otherStartDate})|(?:my |the )?(?:guided )?workout from ${otherStartDay})$`);
+  function isUnsupportedWorkoutStart(text) {
+    const command=workoutStartCommandWords(text);
+    const rest=command?.match(/^(?:start|begin) (.+)$/)?.[1];
+    if(!rest||parseStartTodayWorkout(text))return false;
+    return unsupportedTimedStart.test(rest)||
+      /^(?:(?:a |my |the )?(?:(?:last|previous|next|missed|guided|next scheduled) )?workout(?: i missed)?|(?:(?:a |an |my |the |today's )?(?:blank|unscheduled|unplanned|ad hoc|quick start) workout|a new workout)(?: (?:for )?today)?)$/.test(rest)||
+      /^(?:today's (?:(?:scheduled|guided) )?workout|(?:my |the )?(?:(?:scheduled|guided) )?workout today) at (?:[01]?\d|2[0-3])(?::[0-5]\d)?(?: ?[ap]m)?$/.test(rest);
+  }
+
   // Which records the person means. null = unclear (ask, only if the request needs it).
   function scopeOf(text) {
     const t = normalize(text);
@@ -1040,7 +1071,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,planFuturePhaseTarget,
+  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,planFuturePhaseTarget,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
