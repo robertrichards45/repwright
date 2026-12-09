@@ -7425,18 +7425,67 @@ function renderFoodDraft(){
     body=`<p class="small mute">This is an estimate, not a measured serving. Confirm the food and portion, edit any values, and leave unknown macros blank. Saving logs these values for ${esc(draft.day)}.</p>
       ${draft.ambiguous?`<p class="small" style="color:var(--warn)">${esc(draft.ambiguous)}</p>`:""}
       ${draft.notes?`<p class="small mute">${esc(draft.notes)}</p>`:""}
-      ${draft.rows.map((f,i)=>`<div class="grid5"><label class="f">Food & portion<input type="text" maxlength="120" data-pf="${i}" data-k="name" value="${esc(f.name)}"></label>
-      ${foodEstimateFields.map(k=>`<label class="f">${({cal:"Calories",protein:"Protein (g)",carbs:"Carbs (g)",fat:"Fat (g)"})[k]}<input type="text" inputmode="decimal" maxlength="20" data-pf="${i}" data-k="${k}" value="${esc(f[k])}" placeholder="Unknown"></label>`).join("")}</div>`).join("")}
-      <p class="small" id="foodDraftStatus" role="status">${esc(draft.error||"")}</p><button type="button" class="btn pri" data-act="addPending" ${draft.saving?"disabled":""}>Save ${draft.rows.length} item${draft.rows.length===1?"":"s"}</button>
+      ${draft.rows.map(f=>`<div class="stack" data-estimate-row><div class="grid5"><label class="f">Food & portion<input type="text" maxlength="120" data-pf="${esc(f.id)}" data-k="name" value="${esc(f.name)}"></label>
+      ${foodEstimateFields.map(k=>`<label class="f">${({cal:"Calories",protein:"Protein (g)",carbs:"Carbs (g)",fat:"Fat (g)"})[k]}<input type="text" inputmode="decimal" maxlength="20" data-pf="${esc(f.id)}" data-k="${k}" value="${esc(f[k])}" placeholder="Unknown"></label>`).join("")}</div>
+      <div><button type="button" class="btn sm ghost" data-remove-pf="${esc(f.id)}" aria-label="${esc(foodEstimateRemovalLabel(f))}" ${draft.saving?"disabled":""}>Remove item</button></div></div>`).join("")}
+      ${draft.removedRow?`<button type="button" class="btn sm" data-food-undo-remove ${draft.saving?"disabled":""}>Undo last removal</button>`:""}
+      <p class="small" id="foodDraftStatus" role="status">${esc(draft.error||(!draft.rows.length?"No items left to save. Undo the removal or discard this estimate.":""))}</p>
+      ${draft.rows.length?`<button type="button" class="btn pri" data-act="addPending" ${draft.saving?"disabled":""}>Save ${draft.rows.length} item${draft.rows.length===1?"":"s"}</button>`:""}
       ${draft.source==="photo"?`<p class="small mute">A replacement photo starts a new preview. Nothing is sent until you ask for another estimate.</p>
       <button type="button" class="btn" data-act="retakeFoodPhoto" ${draft.saving?"disabled":""}>Retake meal photo</button>`:""}`;
   }
   out.innerHTML=`<section class="card stack" aria-label="Food estimate"><h3>${draft.stage==="review"?"Review before saving":"Meal estimate"}</h3>${body}<div>${discard}</div></section>`;
   const details=$("#mealPhotoDetails",out);
   if(details)details.oninput=()=>{if(currentFoodDraft(draft)&&!draft.saving)draft.details=details.value.slice(0,180);};
+  const editable=element=>currentFoodDraft(draft)&&draft.stage==="review"&&!draft.saving&&out.contains(element);
   for(const input of $$("[data-pf]",out))input.oninput=()=>{
-    if(currentFoodDraft(draft)&&!draft.saving)draft.rows[Number(input.dataset.pf)][input.dataset.k]=input.value;
+    if(!editable(input))return;
+    const row=draft.rows.find(f=>f.id===input.dataset.pf);
+    if(!row)return;
+    row[input.dataset.k]=input.value;
+    if(input.dataset.k==="name")
+      input.closest("[data-estimate-row]")?.querySelector("[data-remove-pf]")?.setAttribute("aria-label",foodEstimateRemovalLabel(row));
   };
+  for(const button of $$("[data-remove-pf]",out))button.onclick=()=>{
+    if(!editable(button))return;
+    const index=draft.rows.findIndex(f=>f.id===button.dataset.removePf);
+    if(index<0)return;
+    const [row]=draft.rows.splice(index,1);
+    draft.removedRow={index,row};
+    draft.error="";
+    renderFoodDraft();
+    ($("#foodAI [data-food-undo-remove]"))?.focus();
+  };
+  const undo=$("#foodAI [data-food-undo-remove]");
+  if(undo)undo.onclick=()=>{
+    if(!editable(undo)||!draft.removedRow)return;
+    const {index,row}=draft.removedRow;
+    if(!draft.rows.some(f=>f.id===row.id))draft.rows.splice(index,0,row);
+    draft.removedRow=null;
+    draft.error="";
+    renderFoodDraft();
+    [...$$('#foodAI [data-pf][data-k="name"]')].find(input=>input.dataset.pf===row.id)?.focus();
+  };
+}
+function foodEstimateRemovalLabel(row){
+  return `Remove ${row.name.trim()||"this item"} from estimate`;
+}
+async function foodPreviewFingerprint(photo){
+  // Keep only a local, in-memory fingerprint of the compressed preview for
+  // duplicate detection after the image itself has been cleared.
+  if(!globalThis.crypto?.subtle||!photo.arrayBuffer)return null;
+  try{
+    const digest=await globalThis.crypto.subtle.digest("SHA-256",await photo.arrayBuffer());
+    return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
+  }catch{return null;}
+}
+async function identicalFoodPreview(previous,photo){
+  if(!previous||previous.size!==photo.size||!previous.arrayBuffer||!photo.arrayBuffer)return false;
+  try{
+    const [a,b]=await Promise.all([previous.arrayBuffer(),photo.arrayBuffer()]);
+    const bytes=new Uint8Array(b);
+    return new Uint8Array(a).every((byte,index)=>byte===bytes[index]);
+  }catch{return false;}
 }
 async function prepareFoodPhoto(file,retake=null){
   if(foodDraft?.saving||["loading","preparing"].includes(foodDraft?.stage))return;
@@ -7453,10 +7502,20 @@ async function prepareFoodPhoto(file,retake=null){
     const blob=await shrink(file,1024);
     if(!currentFoodDraft(draft))return;
     if(!blob)throw Error("Photo unavailable");
+    const fingerprint=await foodPreviewFingerprint(blob);
+    const identical=(fingerprint&&fingerprint===previous?.photoFingerprint)||await identicalFoodPreview(previous?.photo,blob);
+    if(!currentFoodDraft(draft))return;
+    if(identical){
+      draft.stage=stage;
+      draft.error=stage==="review"?"That photo is already selected. Your reviewed edits are unchanged."
+        :"That photo is already selected. Your preview is unchanged.";
+      renderFoodDraft();
+      return;
+    }
     const preview=URL.createObjectURL(blob);
     if(draft.url)URL.revokeObjectURL(draft.url);
-    Object.assign(draft,{source:"photo",photo:blob,url:preview,attempted:false,stage:"photo",
-      details:retake?draft.details:null,rows:null,text:null,ambiguous:"",notes:""});
+    Object.assign(draft,{source:"photo",photo:blob,photoFingerprint:fingerprint,url:preview,attempted:false,stage:"photo",
+      details:retake?draft.details:null,rows:null,removedRow:null,text:null,ambiguous:"",notes:""});
   }catch(error){
     if(!currentFoodDraft(draft))return;
     const reason=error.message==="Choose a nonempty meal photo up to 25 MB."?error.message:"Couldn’t open that photo. Try another JPEG or PNG, or enter the meal manually.";
@@ -7494,7 +7553,7 @@ async function estimateFoodDraft(draft){
       return {id:uid(),name,...fields,src:photo?"photo estimate (reviewed)":"AI estimate (reviewed)"};
     });
     if(!rows.length)throw Error("No food could be identified. Try a clearer photo or enter the meal manually.");
-    draft.rows=rows;draft.stage="review";
+    draft.rows=rows;draft.removedRow=null;draft.stage="review";
     for(const key of ["ambiguous","notes"])draft[key]=typeof estimate[key]==="string"?estimate[key].slice(0,500):"";
     if(draft.url)URL.revokeObjectURL(draft.url);
     draft.url=null;draft.photo=null;draft.text=null;draft.details=null;
@@ -7508,7 +7567,7 @@ async function estimateFoodDraft(draft){
 }
 async function saveFoodDraft(){
   const draft=foodDraft;
-  if(!currentFoodDraft(draft)||draft.stage!=="review"||draft.saving)return;
+  if(!currentFoodDraft(draft)||draft.stage!=="review"||draft.saving||!draft.rows.length)return;
   const status=$("#foodDraftStatus"), items=[];
   for(const row of draft.rows){
     const name=row.name.trim();
