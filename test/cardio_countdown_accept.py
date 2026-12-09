@@ -70,12 +70,23 @@ async def return_from_sleep(browser):
             await page.wait_for_function("async()=>!(await RWDB.get('kv','active')).restEnd")
         if kind=="warmup":
             await expect(page.locator("#phaseReached")).to_contain_text("Warm-up time reached")
+            await expect(page.locator("#phaseReached")).to_contain_text("didn’t play while BeyondRep was away")
             assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("prePost")
         if kind=="steady":
             await expect(page.locator("#intervalTimer")).to_have_count(0)
-            assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"][0]["min"]=="1.00"
+            receipt=page.locator('#cardioCompletion[role=status]')
+            await expect(receipt).to_contain_text("Cardio complete and logged.")
+            await expect(receipt).to_contain_text("The in-app chime didn’t play while BeyondRep was away or interrupted.")
+            active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+            done=await active()
+            assert "interval" not in done and done["exercises"][0]["sets"][0]["min"]=="1.00"
+            assert done["exercises"][0]["sets"][0]["done"] and not done["exercises"][0]["sets"][1].get("done")
+            await page.evaluate("()=>window.dispatchEvent(new Event('rw-health-resume'))")
+            await page.clock.fast_forward(1600)
+            assert await active()==done
         if kind=="interval":
             await expect(page.get_by_text("Recover · Round 1 of 2",exact=True)).to_be_visible()
+            await expect(page.locator('#cardioCompletion[role=status]')).to_be_hidden()
         assert await page.evaluate("()=>window.cardioTones")==[],kind
         assert await page.evaluate("()=>window.timerVibrations")==[],kind
     # The next boundary is later than the return. It still plays and logs the
@@ -86,6 +97,51 @@ async def return_from_sleep(browser):
     assert await page.evaluate("()=>window.cardioTones")==[880]
     stored=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
     assert stored[0]["interval"]=={"work":30,"recovery":60} and not stored[1].get("done")
+    receipt=page.locator('#cardioCompletion[role=status]')
+    for outcome,detail in [("disabled","Timer chimes are off in Settings."),
+                           ("unavailable","BeyondRep couldn’t start the chime.")]:
+        await page.evaluate("""async outcome=>{
+          const now=Date.now(),state=await RWDB.get('kv','state');
+          Object.assign(state.settings,{sound:outcome!=='disabled',vibrate:false});
+          await RWDB.put('kv','state',state);
+          const e={uid:'receipt-bike',exId:'spin-bike-steady',name:'Spin bike',kind:'cardio',
+            target:{sets:1,reps:'1 min'},sets:[{id:'receipt-round',t:'n'}]};
+          await RWDB.put('kv','active',{id:'receipt-'+outcome,name:'Receipt fixture',start:now-52000,swaps:[],exercises:[e],
+            interval:{steady:true,work:60,recovery:0,exercise:e.uid,exId:e.exId,sets:['receipt-round'],index:0,phase:'work',end:now+8000}});
+        }""",outcome)
+        await page.reload()
+        await expect(page.locator('#intervalTimer')).to_be_visible()
+        await expect(receipt).to_be_hidden()
+        await page.evaluate("""async outcome=>{
+          if(outcome==='unavailable'){
+            AudioContext.prototype.createOscillator=()=>{throw Error('fixture local audio unavailable')};
+            window.Audio=undefined;
+            await armWorkoutAudio(true);
+          }
+        }""",outcome)
+        delay=await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()+500")
+        await page.clock.fast_forward(delay)
+        await expect(receipt).to_have_text("Cardio complete and logged. "+detail)
+        durable=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert "interval" not in durable and durable["exercises"][0]["sets"][0]["done"]
+        assert durable["exercises"][0]["sets"][0]["min"]=="1.00"
+        await page.clock.fast_forward(5000)
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==durable
+        assert await page.evaluate("()=>cardioTones")==[]
+    # On this same page, replacement from another window must retire the
+    # prior cardio receipt rather than leave it visible on the next workout.
+    writer=await ctx.new_page()
+    await writer.route("**/passive-cardio-receipt",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+    await writer.goto(BASE+"/passive-cardio-receipt")
+    await page.bring_to_front()
+    await writer.evaluate("""async()=>{
+      const row=await RWDB.get('kv','active');
+      await RWDB.put('kv','active',{...row,id:'replacement-for-cardio-receipt',
+        name:'New workout after cardio receipt',start:row.start+1});
+    }""")
+    await page.clock.run_for(250)
+    await expect(receipt).to_be_hidden()
+    assert await page.evaluate("()=>window.__rw.state.ACTIVE.id")=="replacement-for-cardio-receipt"
     assert not errors,errors
     await ctx.close()
 
@@ -165,6 +221,7 @@ async def pending_cardio_chime_ownership(browser):
     await seed("natural-completion")
     await unlock()
     assert await page.evaluate("()=>cardioTones")==[880], "a naturally finished interval can chime after its own removal"
+    await expect(page.locator("#cardioCompletion")).to_have_text("Cardio intervals complete and logged. BeyondRep started the in-app chime.")
 
     await seed("stopped")
     await page.locator('[data-act=stopIntervals]').evaluate("button=>button.click()")
@@ -384,6 +441,7 @@ async def main():
         await expect(page.locator("#intervalLeft")).to_have_count(0)
         await page.clock.fast_forward(61000)
         assert await page.evaluate("()=>window.cardioTones")==[880]
+        await expect(page.locator("#cardioCompletion")).to_be_hidden()
 
         # The finish chime can signal elapsed time, but must not imply the
         # set was saved. Failed storage retains the exact duration for retry.
@@ -399,6 +457,7 @@ async def main():
         await page.clock.fast_forward(61000)
         await expect(page.get_by_role("button",name="Retry saving cardio",exact=True)).to_be_visible()
         await expect(page.locator("#intervalLeft")).to_have_text("1:00")
+        await expect(page.locator("#cardioCompletion")).to_be_hidden()
         still=await page.evaluate("()=>RWDB.get('kv','active')")
         assert still["interval"]["steady"] and not still["exercises"][0]["sets"][0].get("done"),still
         assert await page.evaluate("()=>window.cardioTones")==[880,880]
@@ -409,6 +468,7 @@ async def main():
         await expect(page.locator("#intervalLeft")).to_have_count(0)
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"][0]["min"]=="1.00"
         assert await page.evaluate("()=>window.cardioTones")==[880,880]
+        await expect(page.locator("#cardioCompletion")).to_have_text("Cardio complete and logged. BeyondRep started the in-app chime.")
         # Fail the handoff from recovery to the next timed round.
         await page.evaluate("""async()=>{
           await RWDB.put('kv','active',{id:'interval-fault',name:'Intervals',start:Date.now(),swaps:[],

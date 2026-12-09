@@ -89,7 +89,7 @@ async def main():
         before=await page.evaluate("()=>window.__rw.state.ACTIVE")
         assert not before.get("prePost",{}).get("warmup")
         await page.reload()
-        await expect(g.locator("#phaseReached")).to_contain_text("Warm-up time reached")
+        await expect(g.locator("#phaseReached")).to_contain_text("BeyondRep won’t replay its chime.")
         await page.clock.run_for(750)
         assert (await page.evaluate("()=>window.timerTones"))==[]
         await g.get_by_role("button",name="Review elapsed time").click()
@@ -161,6 +161,7 @@ async def main():
         assert await page.evaluate("()=>window.__rw.state.ACTIVE.phaseTimer.target") == 60
         await page.clock.fast_forward(61000)
         await expect(g.locator("#phaseReached")).to_contain_text("Cool-down time reached")
+        await expect(g.locator("#phaseReached")).to_contain_text("Timer chimes are off in Settings.")
         assert (await page.evaluate("()=>window.timerTones"))==[]
         await page.locator("[data-act=finishW]").first.click()
         await expect(page.locator(".toast")).to_contain_text("Review or discard")
