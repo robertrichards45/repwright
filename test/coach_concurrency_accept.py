@@ -1,6 +1,7 @@
 """BR3-02 residual: Coach changes, manual logging, voice and a second window can't collide, double-apply or erase
 each other. Two windows share one device store (same browser context). Synthetic data, paid network blocked."""
 import asyncio, json, os, sys
+from datetime import datetime, timezone
 from playwright.async_api import async_playwright
 
 BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
@@ -15,13 +16,18 @@ def check(cond, label):
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
-        ctx = await browser.new_context(viewport={"width":390, "height":844})
+        ctx = await browser.new_context(viewport={"width":390, "height":844}, timezone_id="UTC")
+        # Both tabs must mean the same day when they say “yesterday”, even
+        # if the actual CI run crosses midnight between their requests.
+        fixture_time = datetime(2026, 12, 8, 16, tzinfo=timezone.utc)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         errors = []
         A = await ctx.new_page(); A.set_default_timeout(8000); A.on("pageerror", lambda e: errors.append("A " + str(e)[:150]))
+        await A.clock.set_fixed_time(fixture_time)
         await A.goto(BASE); await A.wait_for_timeout(400); await A.evaluate(SEED); await A.evaluate(ACTIVE)
         await A.goto(BASE + "/#coach"); await A.reload(); await A.wait_for_timeout(800)
         B = await ctx.new_page(); B.set_default_timeout(8000); B.on("pageerror", lambda e: errors.append("B " + str(e)[:150]))
+        await B.clock.set_fixed_time(fixture_time)
         await B.goto(BASE + "/#train"); await B.wait_for_timeout(900)
         db = lambda pg, expr: pg.evaluate(f"async()=>{{{expr}}}")
         last = lambda pg: pg.evaluate("()=>([...document.querySelectorAll('#chat .msg.a')].at(-1)||{}).innerText||''")
@@ -83,6 +89,8 @@ async def main():
         await B.goto(BASE + "/#coach"); await B.wait_for_timeout(700)
         q = "Yesterday on my second bench press set, I did 225 pounds for eight reps, not 205."
         await say(A, q); await say(B, q)
+        check(await A.locator("[data-act=coachChangeConfirm]").count() >= 1 and await B.locator("[data-act=coachChangeConfirm]").count() >= 1,
+              "both windows preview the same saved yesterday set before either applies")
         await A.locator("[data-act=coachChangeConfirm]").last.click(); await A.wait_for_timeout(800)
         await B.locator("[data-act=coachChangeConfirm]").last.click(); await B.wait_for_timeout(800)
         y = await db(A, "return await RWDB.get('sessions','y')")

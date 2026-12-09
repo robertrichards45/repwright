@@ -145,10 +145,24 @@ async def scenario(pw,width):
         await panel.get_by_role("button",name="Save feedback").click()
         await expect(panel.locator("#liveCoachStatus")).to_contain_text("Saved")
     await panel.get_by_role("button",name="Close",exact=True).click()
-    await page.locator('input[data-ei="0"][data-si="1"][data-in="r"]').fill("7")
-    await page.locator('input[data-ei="0"][data-si="1"][data-in="w"]').fill("135")
     final_lift=page.locator('[data-act=doneSet][data-ei="0"][data-si="1"]')
-    await final_lift.click()
+    if width==390:
+        await page.clock.fast_forward(31000)
+        before_bundle=await page.evaluate("()=>RWDB.get('kv','active')")
+        await one_command("First set done: seven reps at 135 pounds, and it felt about right")
+        await expect(status).to_contain_text("set number doesn’t match")
+        await one_command("Second set done: seven reps at 135 pounds, and it felt about right")
+        await expect(status).to_contain_text("Feedback for this set: it felt about right")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before_bundle
+        await one_command("confirm")
+        await expect(final_lift).to_have_attribute("aria-pressed","true")
+        rows=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
+        assert (rows[1]["r"],rows[1]["w"],rows[1]["done"],rows[1]["feedback"])==("7","135",True,{"note":"it felt about right","effort":"right","stoppedEarly":False})
+        assert rows[0]==before_bundle["exercises"][0]["sets"][0]
+    else:
+        await page.locator('input[data-ei="0"][data-si="1"][data-in="r"]').fill("7")
+        await page.locator('input[data-ei="0"][data-si="1"][data-in="w"]').fill("135")
+        await final_lift.click()
     await expect(final_lift).to_have_attribute("aria-pressed","true")
     if width==390:
         await page.clock.fast_forward(31000)
@@ -192,8 +206,9 @@ async def scenario(pw,width):
     first, second=saved["exercises"][0]["sets"]
     assert (first["r"],first["w"],second["r"],second["w"])==("8","135","7","135"),(first,second)
     expected_note="Good, but the weight was too light" if width==390 else "My grip slipped on the last rep"
-    assert first["feedback"]["note"]==expected_note and not second.get("feedback")
+    assert first["feedback"]["note"]==expected_note
     if width==390:
+        assert second["feedback"]=={"note":"it felt about right","effort":"right","stoppedEarly":False}
         assert first["feedback"]["effort"]=="easy"
         assert saved["volumeLb"]==2025
     assert saved["setCount"]==(4 if width==390 else 3) and saved["volumeLb"]==2025 and saved["prePost"]["warmup"]["minutes"]==1
@@ -205,12 +220,13 @@ async def scenario(pw,width):
         share=await page.evaluate("()=>sessionText(window.__rw.state.SESS.find(s=>s.id==='mixed'))")
         assert "146" in share and "154" in share and "Cool-down" in share,share
     else:
+        assert not second.get("feedback")
         actual=saved["exercises"][1]["sets"][0]
         assert float(actual["min"])==11.25, actual
     assert not await page.evaluate("()=>RWDB.get('kv','active')")
     assert posts==["/api/live-coach"] and not blocked and not errors,(posts,blocked,errors)
     await browser.close()
-    print(f"PASS {width}px mixed guided recovery: one exact note, cardio, and durable History; no provider call.")
+    print(f"PASS {width}px mixed guided recovery: exact set feedback, cardio, and durable History; no provider call.")
 async def main():
     async with async_playwright() as pw:
         for width in (320, 390, 430):

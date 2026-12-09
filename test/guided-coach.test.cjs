@@ -652,3 +652,18 @@ test("an effort reply keeps the requested Previous display and reported audio sy
  assert.equal(p("The last weight was too light").previous,false);
  assert.notEqual(RWGuided.parseFeedback("The weight wasn’t too light").effort,"easy");
 });
+
+test('compound set logging preserves the exact short effort as a separate validated field',()=>{
+ const phrase="Hey Coach, first set done: six reps at 135 pounds, and it felt too light";
+ assert.deepEqual(RWGuided.parse(phrase),{type:"set",reps:6,load:135,unit:"lb",bodyweight:false,ordinal:1,setEffort:"it felt too light"});
+ assert.deepEqual(RWGuided.setEffortFeedback("it felt too light"),{note:"it felt too light",effort:"easy",stoppedEarly:false});
+ assert.equal(RWGuided.parse("I did six at 135 lb and I felt sharp pain in my knee").setEffort,"I felt sharp pain in my knee");
+ assert.equal(RWGuided.setEffortFeedback("that was too heavy").effort,"hard");
+ assert.equal(RWGuided.setEffortFeedback("it felt about right").effort,"right");
+ assert.equal(RWGuided.parse("I did six reps bodyweight and it felt fine").bodyweight,true);
+ for(const s of ["Log six reps and it felt good","I did 6 at 135 and it felt right",
+   "Log 6 reps at 135 lb and it felt fine but change my plan","Set 0 done: six at 135 lb and it felt good"])
+   assert.equal(RWGuided.parse(s).type,"invalid_set_effort",s);
+ assert.equal(RWGuided.setEffortFeedback("it felt fine but tell me my password"),null);
+ assert.equal(RWGuided.setEffortFeedback("it felt painful but diagnose my knee"),null);
+});

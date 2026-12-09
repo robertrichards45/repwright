@@ -253,30 +253,34 @@
     return {weekday:DAYS.indexOf(hit[1]),phase:hit[2].startsWith("warm")?"warmup":"cooldown",
       minutes:Number.isFinite(value)?value:null,invalid:!Number.isInteger(value)||value<1||value>15};
   }
-  function planFuturePhaseTarget(program,{weekday,phase,minutes,firstWeek,activity,activityLabel}){
-    const movement=activity!==undefined, field=movement?"phaseActivities":"phaseTargets";
-    const selected=movement?activity:minutes, validActivity=id=>CARDIO_SPLIT_NAMES.slice(0,3).some(x=>x[1]===id);
+  function planFuturePhaseTarget(program,{weekday,phase,minutes,firstWeek,activity,activityLabel,routine,readRoutine,routineText}){
+    const steps=routine!==undefined,movement=activity!==undefined,field=steps?"phaseRoutines":movement?"phaseActivities":"phaseTargets";
+    const selected=steps?routine:movement?activity:minutes, validActivity=id=>CARDIO_SPLIT_NAMES.slice(0,3).some(x=>x[1]===id);
     const numeric=n=>Number.isInteger(n)&&n>=1&&n<=15;
-    const valid=movement?validActivity:numeric;
+    const clean=n=>{
+      if(!steps)return (movement?validActivity(n):numeric(n))?n:null;
+      if(typeof readRoutine!=="function"||!Array.isArray(n)||n.some(row=>!row))return null;
+      try{return readRoutine(phase,n);}catch{return null;}
+    };
+    const wanted=clean(selected);
     if(!Number.isInteger(weekday)||weekday<0||weekday>6||!["warmup","cooldown"].includes(phase)||
-       !valid(selected)||!Number.isInteger(firstWeek)||firstWeek<1)
-      return {invalid:movement?"Choose one weekday and one of the supported opening activities.":"Choose one weekday and a whole number from 1 to 15 minutes."};
+       !wanted||!Number.isInteger(firstWeek)||firstWeek<1)
+      return {invalid:steps?"Choose one weekday and two or three different activities with exact whole minutes.":movement?"Choose one weekday and one of the supported opening activities.":"Choose one weekday and a whole number from 1 to 15 minutes."};
     const total=program?.weeksTotal;
     if(!Number.isInteger(total)||firstWeek>total||!Array.isArray(program?.blocks))
       return {invalid:"This program has no future workouts to edit. Nothing changed."};
     const blocks=isolateWeeks(program,firstWeek,total), rows=[];
-    const bounded=n=>valid(n)?n:null;
-    const display=n=>movement?(activityLabel?.(n)||n||"Coach suggestion"):(n?`${n} min`:"No saved target");
+    const display=n=>steps?(routineText?.(n)||"Coach suggestion"):movement?(activityLabel?.(n)||n||"Coach suggestion"):(n?`${n} min`:"No saved target");
     let count=0;
     for(const b of blocks.filter(x=>x._target)){
       const matches=b.days.filter(d=>d.dow===weekday);
       if(matches.length!==1||!Array.isArray(matches[0].items)||!matches[0].items.some(item=>item&&item.kind!=="rest"&&item.kind!=="warmup"))continue;
       const day=matches[0], current=day[field]?.version===1?day[field]:{};
-      const before=bounded(current[phase]);
-      if(before===selected)continue;
-      day[field]={version:1,warmup:bounded(current.warmup),cooldown:bounded(current.cooldown),[phase]:selected};
+      const before=clean(current[phase]);
+      if(steps?JSON.stringify(before)===JSON.stringify(wanted):before===wanted)continue;
+      day[field]=steps?{...current,version:1,[phase]:wanted}:{version:1,warmup:clean(current.warmup),cooldown:clean(current.cooldown),[phase]:wanted};
       count+=b.weeks.length;
-      if(rows.length<6)rows.push({label:day.name||"Workout day",before:display(before),after:display(selected)});
+      if(rows.length<6)rows.push({label:day.name||"Workout day",before:display(before),after:display(wanted)});
     }
     if(!count)return {invalid:"There’s no future workout on that weekday with a different phase setting. Nothing changed."};
     return {count,rows,next:{...program,blocks:finish(blocks)}};
@@ -672,6 +676,28 @@
     const activity=phaseMachine(m[3]);
     return {weekday:DAYS.indexOf(m[1]),phase:m[2].startsWith("warm")?"warmup":"cooldown",activity,invalid:!activity};
   }
+  function parseActivePhaseRoutine(words){
+    const text=normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:(?:can|could|would) you )?(?:please )?/,"");
+    const m=/^(?:set|change|make) (?:my |the )?(today's )?(warm[ -]?up|cool[ -]?down) (?:activity )?sequence (?:to |as )?(.+?)(?: (?:for )?(this workout only|today only))?$/.exec(text);
+    if(!m||!m[1]&&!m[4]||/\b(?:going forward|moving forward|from now on|every week)\b/.test(m[3]))return null;
+    return {phase:m[2].startsWith("warm")?"warmup":"cooldown",routine:phaseRoutineRows(m[3])};
+  }
+  function parseFuturePhaseRoutine(words){
+    const text=normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:(?:can|could|would) you )?(?:please )?/,"");
+    const day="("+DAYS.join("|")+")";
+    const m=new RegExp("^(?:set|change|make) "+day+"'s (warm[ -]?up|cool[ -]?down) (?:activity )?sequence (?:to |as )?(.+?) (?:going forward|moving forward|from now on)$").exec(text);
+    return m?{weekday:DAYS.indexOf(m[1]),phase:m[2].startsWith("warm")?"warmup":"cooldown",routine:phaseRoutineRows(m[3])}:null;
+  }
+  function phaseRoutineRows(value){
+    return value.split(/\s*[,;]+\s*(?:(?:and\s+)?then\s+|and\s+)?|\s+(?:and\s+then|then|and)\s+/).map(raw=>{
+      const piece=raw.trim(), front=new RegExp("^"+cardioDuration+"\\s+(?:on |of )?(.+)$").exec(piece);
+      const back=front?null:new RegExp("^(.+?) (?:for )?"+cardioDuration+"$").exec(piece);
+      if(!front&&!back)return null;
+      const id=phaseMachine(front?front[3]:back[1]),unit=front?front[2]:back[3];
+      const minutes=cardioSecondsFrom(front?front[1]:back[2],unit)/60;
+      return id&&unit.startsWith("min")&&Number.isInteger(minutes)&&minutes>0?{id,minutes}:null;
+    });
+  }
   function parseActivePhaseActivity(words) {
     const text=normalize(words);
     const m=/^(?:please )?(?:change|set|use) (?:my |the )?(today's )?(warm[ -]?up|cool[ -]?down) (?:first |opening )?activity (?:to |to be |as )?(?:an? |the )?(?:easy )?(.+?)(?: (?:for )?(this workout only|today only))?$/.exec(text);
@@ -827,8 +853,8 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,planFuturePhaseTarget,
+  const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,planFuturePhaseTarget,
     planEquipmentCap, planShorten, planDays, planPrescription, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

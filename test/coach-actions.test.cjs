@@ -276,3 +276,36 @@ test("future phase edits require explicit scope and preserve other workouts and 
  assert.deepEqual(days(6)[0].items,p.blocks[1].days[0].items);
  assert.match(C.planFuturePhaseTarget(p,{...q,firstWeek:9}).invalid,/no future/i);
 });
+
+test('Coach recognizes explicitly today-only prepared phase sequences with exact minutes',()=>{
+ const m=C.parseActivePhaseRoutine("Hey Coach, change today's warm-up sequence to four minutes on rowing machine, then 2 minutes stationary bike.");
+ assert.deepEqual(m,{phase:'warmup',routine:[{id:'rowing-machine-steady',minutes:4},{id:'spin-bike-steady',minutes:2}]});
+ const cooldown=C.parseActivePhaseRoutine('Set my cool-down sequence to stationary bike for two minutes and then rowing machine for three minutes, this workout only');
+ assert.deepEqual(cooldown,{phase:'cooldown',routine:[{id:'spin-bike-steady',minutes:2},{id:'rowing-machine-steady',minutes:3}]});
+ assert.equal(C.parseActivePhaseRoutine('Set my warm-up sequence to 4 minutes rowing machine, then 2 minutes stationary bike'),null);
+ assert.equal(C.parseActivePhaseRoutine("Set today's warm-up sequence to 4 minutes rowing machine then 2 minutes stationary bike from now on"),null);
+ assert.deepEqual(C.parseActivePhaseRoutine("Set today's warm-up sequence to one minute elliptical and five seconds stationary bike").routine,[{id:'elliptical-steady',minutes:1},null]);
+ assert.deepEqual(C.parseActivePhaseRoutine("Set today's warm-up sequence to an easy bike ride").routine,[null]);
+});
+
+test('explicit future phase sequence keeps today, the other phase and other days exact',()=>{
+ const P=require('../public/workout-phases.js');
+ const req=C.parseFuturePhaseRoutine("Change Monday's warm-up sequence to four minutes elliptical then 2 minutes rower moving forward");
+ assert.equal(req.weekday,1);
+ assert.equal(C.parseFuturePhaseRoutine("Change Monday's warm-up sequence to 4 minutes elliptical then 2 minutes rower"),null);
+ const monday={dow:1,name:'Monday training',items:[{kind:'strength'}],phaseRoutines:{version:1,cooldown:[
+   {id:'rowing-machine-steady',minutes:3},{id:'spin-bike-steady',minutes:2}]}};
+ const tuesday={...monday,dow:2,name:'Tuesday training'};
+ const program={weeksTotal:3,blocks:[{name:'Selected phase',weeks:[1,2,3],days:[monday,tuesday]}]};
+ const before=structuredClone(program);
+ const input={...req,firstWeek:2,readRoutine:P.readRoutine,routineText:P.routineText};
+ const result=C.planFuturePhaseTarget(program,input);
+ assert.equal(result.count,2);
+ assert.deepEqual(result.next.blocks[0].days,[monday,tuesday]);
+ assert.deepEqual(result.next.blocks[1].days[1],tuesday);
+ assert.deepEqual(result.next.blocks[1].days[0].phaseRoutines.cooldown,monday.phaseRoutines.cooldown);
+ assert.deepEqual(result.next.blocks[1].days[0].phaseRoutines.warmup,req.routine);
+ assert.deepEqual(program,before);
+ assert.match(C.planFuturePhaseTarget(result.next,input).invalid,/no future workout.+different phase setting/i);
+ assert.ok(C.planFuturePhaseTarget(program,{...input,routine:[req.routine[0],req.routine[0]]}).invalid);
+});

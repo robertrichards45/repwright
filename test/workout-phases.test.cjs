@@ -277,3 +277,27 @@ test('a saved phase order must match the canonical cues and never changes the op
  assert.deepEqual(P.plan('warmup','general',{...w,phaseStepOrder:{version:1,warmup:['lift','opening','cardio']}}).stepKeys,['opening','lift','cardio']);
  assert.equal(P.phaseStepOrder(['opening','lift','cardio'],['opening','lift','fake']),null);
 });
+
+test('a phase routine keeps exact activity order and minutes without changing time or logging work',()=>{
+ const rows=[{id:'rowing-machine-steady',minutes:'4'},{id:'spin-bike-steady',minutes:'3'}];
+ const valid=P.readRoutine('warmup',rows);
+ const w={id:'routine',exercises:[],phaseTargets:{version:1,warmup:5},phaseRoutines:{version:1,warmup:valid}};
+ const info=P.plan('warmup','general',w);
+ assert.deepEqual(info.routine,[{id:'rowing-machine-steady',minutes:4},{id:'spin-bike-steady',minutes:3}]);
+ assert.match(info.steps[0],/4 min on the rowing machine/);
+ assert.match(info.steps[1],/3 min on the stationary bike/);
+ assert.match(P.nextGuidedCue(w,{}).message,/4 min on the rowing machine, then 3 min on the stationary bike/);
+ assert.equal(P.scheduledTargets(w).warmup,5);
+ assert.equal(P.timerView(w),null);
+ assert.deepEqual(P.records(w),{});
+ assert.equal(P.plan('warmup','general',w,[],id=>id!=='rowing-machine-steady').routine,null);
+ assert.equal(P.plan('warmup','general',{...w,readiness:{level:'reduce'}}).routine,null);
+ assert.equal(P.plan('warmup','general',w,['test restriction']).routine,null);
+ assert.equal(P.plan('warmup','general',{...w,readiness:{level:'urgent'}}).routine,undefined);
+ assert.equal(P.readRoutine('warmup',[{id:'',minutes:''}]),null);
+ for(const invalid of [[rows[0]],[rows[0],rows[0]],[rows[0],{id:'spin-bike-steady',minutes:'12'}],
+   [rows[0],{id:'bad',minutes:'3'}],[rows[0],{id:'spin-bike-steady',minutes:'3.5'}]]) {
+   assert.throws(()=>P.readRoutine('warmup',invalid));
+ }
+ assert.throws(()=>P.readRoutine('warmup',rows,()=>false));
+});

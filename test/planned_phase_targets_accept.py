@@ -159,6 +159,12 @@ async def main():
         await page.get_by_label("Cool-down opening activity",exact=True).select_option("spin-bike-steady")
         await expect(page.get_by_label("Warm-up sequence",exact=True)).to_have_value("cardio-first")
         await page.get_by_label("Warm-up sequence",exact=True).select_option("")
+        planned_routine=page.locator('details[data-plan-phase-routine="cooldown"]')
+        await planned_routine.locator("summary").click()
+        await planned_routine.get_by_label("Activity 1",exact=True).select_option("spin-bike-steady")
+        await planned_routine.get_by_label("Step 1 planned minutes",exact=True).fill("2")
+        await planned_routine.get_by_label("Activity 2",exact=True).select_option("rowing-machine-steady")
+        await planned_routine.get_by_label("Step 2 planned minutes",exact=True).fill("3")
         await page.get_by_role("button",name="Save changes").click()
         await expect(page.locator(".toast")).to_contain_text("Saved")
         program=(await page.evaluate("()=>RWDB.all('programs')"))[0][1]
@@ -166,6 +172,10 @@ async def main():
         assert next(d for d in days(program["revisions"][0]["blocks"]) if d["dow"]==1)["phaseTargets"]["warmup"]==7
         assert next(d for d in days(program["blocks"]) if d["dow"]==1)["phaseActivities"]=={"version":1,"warmup":None,"cooldown":"spin-bike-steady"}
         assert "phaseStepOrder" not in next(d for d in days(program["blocks"]) if d["dow"]==1)
+        selected_routine=next(d for d in days(program["blocks"]) if d["dow"]==1)["phaseRoutines"]
+        assert selected_routine=={"version":1,"cooldown":[{"id":"spin-bike-steady","minutes":2},{"id":"rowing-machine-steady","minutes":3}]}
+        assert all("phaseRoutines" not in d for d in days(program["blocks"]) if d["dow"]!=1)
+        assert "phaseRoutines" not in (await page.evaluate("()=>RWDB.get('kv','active')"))
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseStepOrder"]["warmup"]==["opening","cardio","lift"]
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseActivities"]["warmup"]=="rowing-machine-steady"
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseTargets"]["warmup"]==7
@@ -186,9 +196,12 @@ async def main():
         # A legacy plan may list warm-up movements in plan rows with no
         # authored note or phase target. Start must still cue them first.
         await page.evaluate("""async p=>{
-          p.id="fixture-listed-warmup";p.name="Listed warm-up only";
+          p.id="fixture-listed-warmup";p.name="Listed warm-up only";p.weeksTotal=3;
+          if(p.preferences)p.preferences.gear=[...(p.preferences.gear||[]),'rw','bk'];
+          for(const key of ["blocks","original"]){p[key]=p[key].slice(0,1);p[key][0].weeks=[1,2,3];}
           for(const group of [p.blocks,p.original])for(const block of group)for(const day of block.days){
             delete day.phaseTargets;
+            day.phaseRoutines={version:1,cooldown:[{id:"spin-bike-steady",minutes:2},{id:"rowing-machine-steady",minutes:3}]};
             day.items=[
               {kind:"warmup",ex:"Easy bike spin",sets:1,reps:"6 min",load:"Easy",rest:0,note:""},
               {kind:"warmup",ex:"Light practice sets",sets:2,reps:"5 reps",rest:0},
@@ -212,6 +225,7 @@ async def main():
         await expect(note).to_contain_text("Light practice sets")
         data=await page.evaluate("()=>RWDB.get('kv','active')")
         assert not data.get("phaseTargets") and not data.get("phaseTimer") and not data.get("prePost")
+        assert data.get("phaseRoutines",{}).get("cooldown")==selected_routine["cooldown"]
         assert all(row["name"] not in {"Easy bike spin","Light practice sets"} for row in data["exercises"])
         await typed("skip warm-up")
         await typed("confirm")
@@ -222,6 +236,7 @@ async def main():
         await page.evaluate("""async()=>{
           const e=(id,name,kind)=>({uid:id,exId:id,name,kind,target:{sets:1,reps:8},sets:[{id:id,t:'n',done:false,w:''}]});
           await RWDB.put('kv','active',{id:'walkthrough-fixture',name:'Mixed guidance',start:Date.now(),swaps:[],
+            equipmentToday:{version:1,available:['bb','rw','bk']},
             phaseTargets:{version:1,warmup:7,cooldown:4},
             exercises:[e('barbell-bench-press','Barbell bench press','strength'),e('spin-bike-steady','Spin bike','cardio')]});
         }""")
@@ -278,6 +293,67 @@ async def main():
         await page.locator(".toast").get_by_role("button",name="Undo",exact=True).click()
         await page.wait_for_function("async()=>(await RWDB.get('kv','active'))?.phaseStepOrder?.warmup?.[1]==='cardio'")
         assert await page.evaluate("()=>RWDB.get('kv','active')")==ordered
+        # Replace only the opening with a real two-activity sequence, without
+        # touching the independent timer, saved plan, working sets, or logs.
+        plan_before_routine=await page.evaluate("()=>RWDB.all('programs')")
+        await phases.get_by_role("button",name="Edit warm-up activity sequence",exact=True).click()
+        routine=page.get_by_role("dialog",name="Edit warm-up activity sequence")
+        await routine.get_by_label("Activity 1",exact=True).select_option("rowing-machine-steady")
+        await routine.get_by_label("Step 1 planned minutes",exact=True).fill("4")
+        await routine.get_by_label("Activity 2",exact=True).select_option("spin-bike-steady")
+        await routine.get_by_label("Step 2 planned minutes",exact=True).fill("12")
+        await routine.get_by_role("button",name="Save sequence",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("at most 15 minutes total")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==ordered
+        await routine.get_by_label("Step 2 planned minutes",exact=True).fill("2")
+        await routine.get_by_role("button",name="Save sequence",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Activity sequence saved for this workout")
+        saved_routine=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert saved_routine["phaseRoutines"]=={"version":1,"warmup":[{"id":"rowing-machine-steady","minutes":4},{"id":"spin-bike-steady","minutes":2}]}
+        assert {k:v for k,v in saved_routine.items() if k!="phaseRoutines"}==ordered
+        assert await page.evaluate("()=>RWDB.all('programs')")==plan_before_routine
+        await page.reload()
+        await expect(phases.locator("#phaseTarget_warmup")).to_have_value("7")
+        await expect(status).to_contain_text("4 min on the rowing machine, then 2 min on the stationary bike")
+        await phases.get_by_role("button",name="Go through warm-up steps",exact=True).click()
+        await walk.get_by_role("button",name="Start steps",exact=True).click()
+        await expect(walk.get_by_role("status")).to_contain_text("Planned: 4 min on the rowing machine")
+        await walk.get_by_role("button",name="Next step",exact=True).click()
+        await expect(walk.get_by_role("status")).to_contain_text("Planned: 2 min on the stationary bike")
+        await walk.get_by_role("button",name="Close guide",exact=True).click()
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==saved_routine
+        await phases.get_by_role("button",name="Edit warm-up activity sequence",exact=True).click()
+        await routine.get_by_role("button",name="Restore Coach suggestion",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("suggested activities restored")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==ordered
+        await page.locator(".toast").get_by_role("button",name="Undo",exact=True).click()
+        await expect(phases).to_contain_text("Planned: 4 min on the rowing machine")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==saved_routine
+        await typed("Change today's warm-up sequence to five minutes on the rowing machine, then two minutes on the stationary bike")
+        await expect(status).to_contain_text("activity sequence to 5 min rowing machine; 2 min stationary bike")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==saved_routine
+        await typed("confirm")
+        await expect(status).to_contain_text("activity sequence saved for this workout only")
+        voice_recipe=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert voice_recipe["phaseRoutines"]["warmup"][0]["minutes"]==5
+        assert {k:v for k,v in voice_recipe.items() if k!="phaseRoutines"}==ordered
+        await typed("Change today's warm-up sequence to five minutes stationary bike and four minutes stationary bike")
+        await expect(status).to_contain_text("different activities")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==voice_recipe
+        before_future=await page.evaluate("()=>RWDB.get('programs','fixture-listed-warmup')")
+        await typed("Change Monday's warm-up sequence to four minutes rowing machine then two minutes stationary bike going forward")
+        await expect(status).to_contain_text("2 future Monday workouts")
+        assert await page.evaluate("()=>RWDB.get('programs','fixture-listed-warmup')")==before_future
+        await typed("confirm")
+        await expect(status).to_contain_text("Saved")
+        future=await page.evaluate("()=>RWDB.get('programs','fixture-listed-warmup')")
+        on=lambda b:next(d for d in b["days"] if d["dow"]==1)
+        assert on(future["blocks"][0])==on(before_future["blocks"][0])
+        assert future["blocks"][0]["weeks"]==[1]
+        assert future["blocks"][1]["weeks"]==[2,3]
+        assert on(future["blocks"][1])["phaseRoutines"]["warmup"]==[{"id":"rowing-machine-steady","minutes":4},{"id":"spin-bike-steady","minutes":2}]
+        assert on(future["blocks"][1])["phaseRoutines"]["cooldown"]==selected_routine["cooldown"]
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==voice_recipe
         assert not any("/api/ai" in u for u in requests)
         assert not errors,errors
         await browser.close()
