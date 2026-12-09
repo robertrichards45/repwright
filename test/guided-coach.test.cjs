@@ -1533,3 +1533,19 @@ test("malformed set and rest mixtures never degrade to a timed set, partial log,
   assert.equal(RWGuided.parse("First set done: 45 seconds").type,"numbered_timed_set");
   assert.equal(RWGuided.parse("Rest for 75 seconds").type,"start_rest_timer");
 });
+
+test("timed hold cues describe only exact prescribed durations in seconds",()=>{
+  const fmt=RWGuided.describeTimedStrengthTarget;
+  assert.equal(fmt({reps:"30 sec",sec:44}),"Aim for 30 seconds.");
+  assert.equal(fmt({reps:"1 SECOND"}),"Aim for 1 second.");
+  assert.equal(fmt({reps:"2 minutes"}),"Aim for 120 seconds.");
+  assert.equal(fmt("30s"),"Aim for 30 seconds.");
+  assert.equal(fmt({seconds:60}),"Aim for 60 seconds.");
+  assert.equal(fmt({seconds:"7200",reps:"120 min"}),"Aim for 7200 seconds.");
+  for(const target of [
+    30,"30",{reps:30},{reps:"30"},{sec:30},{reps:"15–30 sec"},{reps:"30 sec if able"},
+    {reps:"30.5 sec"},{reps:"30.0 sec"},{reps:"0 sec"},{reps:"7201 s"},{reps:"121 min"},
+    {reps:"1:30"},{reps:"30 sec\nthen rest"},{seconds:40,reps:"30 sec"},{seconds:40,reps:"30–40 sec"},
+    {seconds:3.5},{seconds:"40.0"},{seconds:true},{seconds:Infinity},undefined,null,
+  ])assert.equal(fmt(target),"This is a timed hold. Log the actual seconds you held.",JSON.stringify(target));
+});

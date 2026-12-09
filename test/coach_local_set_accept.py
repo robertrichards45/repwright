@@ -242,6 +242,13 @@ async def scheduled_hollow_hold(browser):
     staged=await read()
     await page.get_by_role("button",name="Type check-in",exact=True).click()
     checkin=page.get_by_role("dialog",name="Coach check-in")
+    await checkin.get_by_role("textbox",name="Command or question").fill("What's next?")
+    await checkin.get_by_role("button",name="Send",exact=True).click()
+    await expect(page.locator("#guidedStatus")).to_contain_text("Hollow body hold, set 2. Aim for 30 seconds.")
+    await expect(page.locator("#guidedStatus")).not_to_contain_text("reps")
+    await expect(page.locator("#guidedStatus")).not_to_contain_text("41 seconds")
+    assert await read()==staged and posted==[]
+    await page.get_by_role("button",name="Type check-in",exact=True).click()
     await checkin.get_by_role("textbox",name="Command or question").fill("Second set done: 47 seconds")
     await checkin.get_by_role("button",name="Send",exact=True).click()
     status=page.locator("#guidedStatus")

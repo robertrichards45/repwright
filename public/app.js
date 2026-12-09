@@ -216,6 +216,8 @@ function redrawAfterConnectionChange(){
   if(route()==="fitnesstests"&&$("#fitnessTestHost > section"))return;
   render();
 }
+// Last successful health policy is for already-cached, on-device voice cues only.
+let lastCueHealth=null;
 async function checkServer() {
   try {
     const r = await fetch("/api/health", {cache:"no-store"});
@@ -224,6 +226,7 @@ async function checkServer() {
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
     SERVER = {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
       disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : []};
+    lastCueHealth={provider,passcode:SERVER.passcode,disabled:SERVER.disabled.slice()};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
       S.settings.aiConsent = false;
       S.settings.aiConsentProvider = null;
@@ -231,7 +234,7 @@ async function checkServer() {
       await saveState();
     }
   }
-  catch { SERVER = {ai:false, checked:true, online:false}; }
+  catch { SERVER = {ai:false, checked:true, online:false, cacheVoiceHealth:lastCueHealth}; }
   redrawAfterConnectionChange();
   resumeWorkoutReviews();
 }

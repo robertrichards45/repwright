@@ -68,24 +68,27 @@ async def main():
         await quiet_live_handoff(browser)
         await failed_checkin_voice(browser)
         await final_effort_never_generates_audio(browser)
+        await final_effort_never_generates_audio(browser,after_offline="nonfinal")
+        await final_effort_never_generates_audio(browser,after_offline="final")
+        await final_effort_never_generates_audio(browser,after_offline="switched")
         await browser.close()
     print("PASS Chromium 390px: generic Coach prefetch uses cache-only requests; cold clips add no generation and warm cues replay locally")
 
-async def final_effort_never_generates_audio(browser):
+async def final_effort_never_generates_audio(browser,*,after_offline=None):
     """A cache miss still offers exact written feedback without paid synthesis."""
-    for warmed in (True, False):
+    for warmed in ((True,) if after_offline=="switched" else (True, False)):
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
         await ctx.add_init_script("""
           window.RW_NATIVE={guidedCoach:true};
-          window.effortBridge=[];window.effortAudio=[];window.effortPhone=[];
+          window.effortBridge=[];window.effortAudio=[];window.effortPlayed=[];window.effortPhone=[];
           window.ReactNativeWebView={postMessage(raw){effortBridge.push(JSON.parse(raw))}};
           window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
           Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture',lang:'en-US',localService:true}]},
             cancel(){},speak(u){effortPhone.push(u.text);u.onend?.();}}});
           window.AudioContext=class{state='running';destination={};currentTime=0;
             resume(){return Promise.resolve();}
-            decodeAudioData(buf){effortAudio.push(new TextDecoder().decode(buf));return Promise.resolve({duration:.01});}
-            createBufferSource(){return{connect(){},disconnect(){},stop(){},start(){queueMicrotask(()=>this.onended?.());}};}
+            decodeAudioData(buf){const fixtureTag=new TextDecoder().decode(buf);effortAudio.push(fixtureTag);return Promise.resolve({duration:.01,fixtureTag});}
+            createBufferSource(){return{connect(){},disconnect(){},stop(){},start(){if(this.buffer?.fixtureTag)effortPlayed.push(this.buffer.fixtureTag);queueMicrotask(()=>this.onended?.());}};}
           };
         """)
         voices=[]; errors=[]; preloaded=asyncio.Event()
@@ -111,16 +114,17 @@ async def final_effort_never_generates_audio(browser):
         await page.clock.install()
         await page.goto(BASE+"/#today")
         await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
-        await page.evaluate("""async()=>{
-          const s=window.__rw.state.S, now=Date.now();
+        await page.evaluate("""async mode=>{
+          const s=window.__rw.state.S, now=Date.now(), more=mode==='nonfinal'||mode==='switched';
           s.voiceEngine='coral';s.voiceStyle='calm';
           Object.assign(s.settings,{aiPass:'fixture',aiConsent:true,aiConsentProvider:'openai',guideSpoken:true,
-              guideEffort:true,guideAutoStart:false,guidedWarmupOffer:false,deviceRoutineReadback:false,deviceVoiceFallback:true});
+              guideEffort:true,guideAutoStart:false,guidedWarmupOffer:false,deviceRoutineReadback:false,deviceVoiceFallback:mode===null});
           await RWDB.put('kv','state',s);
-          await RWDB.put('kv','active',{id:'final-effort-audio',start:now-5000,name:'One-set lift',swaps:[],
+          await RWDB.put('kv','active',{id:'final-effort-audio',start:now-5000,name:'Workout cue fixture',swaps:[],
             exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
-              target:{sets:1,reps:8,rest:90},sets:[{id:'set',t:'n',r:'8',w:'135',u:'lb'}]}]});
-        }""")
+              target:{sets:more?2:1,reps:8,rest:90},sets:[{id:'set',t:'n',r:'8',w:'135',u:'lb'},
+                ...(more?[{id:'later',t:'n',r:'8',w:'135',u:'lb'}]:[])]}]});
+        }""",after_offline)
         await page.goto(BASE+"/#train")
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
@@ -131,9 +135,54 @@ async def final_effort_never_generates_audio(browser):
         try: await asyncio.wait_for(preloaded.wait(),timeout=6)
         except TimeoutError: raise AssertionError(voices) from None
         await page.clock.run_for(200)
-        await page.evaluate("async()=>{await armWorkoutAudio(true);window.effortPhone=[];window.effortAudio=[]}")
+        await page.evaluate("async()=>{await armWorkoutAudio(true);window.effortPhone=[];window.effortAudio=[];effortPlayed.length=0}")
+        if after_offline:
+            calls_before=list(voices)
+            await page.evaluate("""()=>{
+              const fetchBeforeDrop=window.fetch;window.afterDropVoice=[];window.healthDropSettled=false;
+              window.fetch=(input,opts)=>{
+                const url=String(input?.url??input);
+                if(url.includes('/api/guided-voice'))afterDropVoice.push(JSON.parse(opts?.body||'{}'));
+                if(url.includes('/api/health')){
+                  window.healthDropSettled=true;
+                  return Promise.reject(new TypeError('Fixture: connection unavailable after disconnect'));
+                }
+                return fetchBeforeDrop(input,opts);
+              };
+              effortBridge.length=0;
+              window.dispatchEvent(new Event('offline'));
+            }""")
+            await ctx.set_offline(True)
+            await page.wait_for_function("()=>navigator.onLine===false")
+            if after_offline=="switched":
+                # A previously warmed Coral clip must not speak for a new choice.
+                await page.evaluate("()=>window.__rw.state.S.voiceEngine='cedar'")
+            if after_offline=="final":
+                # A resumed tab can recheck health even when its connection is still broken.
+                await page.evaluate("()=>window.dispatchEvent(new Event('online'))")
+                await page.wait_for_function("()=>window.healthDropSettled===true")
+                await expect(page.locator("#netDot")).to_be_visible()
         await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
         status=page.locator("#guidedStatus")
+        if after_offline:
+            if warmed and after_offline!="switched":
+                await expect(status).to_contain_text("Listening for your feedback")
+                assert await page.evaluate("()=>effortPlayed")==["fixture-selected-coral"]
+                assert await page.evaluate("()=>effortBridge.filter(m=>m.type==='guidedListen').length")==1
+            else:
+                fallback="Tap Voice check-in or type how this set or exercise felt." if after_offline in ("nonfinal","switched") else "Tap Type check-in to answer or skip this final set."
+                await expect(status).to_contain_text(fallback)
+                assert not await page.evaluate("()=>effortPlayed.length || effortBridge.some(m=>m.type==='guidedListen')")
+            rows=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
+            assert rows[0]["done"] and not rows[0].get("feedback")
+            if after_offline in ("nonfinal","switched"): assert not rows[1].get("done")
+            phone,requests=await page.evaluate("()=>[effortPhone,afterDropVoice]")
+            # Cache-only fetches enqueued before the browser's disconnect can
+            # reach the route callback later, but nothing may start after it.
+            pending_lookups=voices[len(calls_before):]
+            assert not phone and not requests and all(cache for _,cache,_ in pending_lookups) and not errors,(after_offline,warmed,phone,requests,pending_lookups,errors)
+            await ctx.close()
+            continue
         if warmed:
             await expect(status).to_contain_text("Listening for your feedback")
             assert await page.evaluate("()=>effortAudio")==["fixture-selected-coral"]
