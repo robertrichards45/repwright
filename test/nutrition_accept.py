@@ -11,6 +11,136 @@ async def manual(page, **v):
     await page.locator("[data-act=saveManual]").click()
     await page.wait_for_timeout(250)
 
+async def direct_train_typed_portion(browser):
+    """Only the deliberate typed Train panel may open a private portion review."""
+    context=await browser.new_context(viewport={"width":390,"height":844},timezone_id="UTC",service_workers="block")
+    posts=[]
+    async def offline(route):
+        url=route.request.url.split("?")[0]
+        if not url.startswith(BASE+"/"):
+            return await route.abort()
+        if route.request.method=="POST":
+            posts.append(url)
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await context.route("**/*",offline)
+    await context.add_init_script("""window.portionPanelBridge=[]; window.portionPanelSpeech=[]; window.portionPanelMedia=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>portionPanelBridge.push(JSON.parse(raw))};
+      if(window.speechSynthesis) speechSynthesis.speak=utterance=>portionPanelSpeech.push(utterance.text);
+      const play=HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play=function(){portionPanelMedia.push(this.src);return play.call(this);};
+    """)
+    page=await context.new_page()
+    page.set_default_timeout(6000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    today="2026-12-09"
+    question="I ate 1 saved portion of Turkey wrap for lunch today"
+    await page.clock.install(time=today+"T12:00:00Z")
+    await page.goto(BASE+"/#coach")
+    await expect(page.locator("#coachIn")).to_be_visible()
+    await page.evaluate("""async day=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s.settings,{nutritionOn:true,aiConsent:false,liveVoiceConsent:false,coachMicMuted:false,guideAutoStart:false});
+      const now=Date.now(), at=now-1000;
+      await RWDB.put('kv','state',s);
+      await RWDB.put('meals','2026-12-08',[{id:'exact-portion',name:'Turkey wrap',cal:360,protein:24,fat:0,src:'manual'}]);
+      await RWDB.put('meals',day,[{id:'neighbor-meal',name:'Fruit',cal:80,src:'manual'}]);
+      await RWDB.put('kv','active',{id:'direct-food-workout',name:'Direct local panel workout',
+        start:now-120000,restEnd:at+600000,restFor:'Bench press',restSource:{exercise:'bench',set:'first',at},swaps:[],exercises:[
+          {uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:2,reps:'8',rest:120},
+          sets:[{id:'first',t:'n',w:'125',r:'8',u:'lb',done:true,at},{id:'second',t:'n',w:'',r:'',u:'lb',done:false}]}]});
+    }""",today)
+    await page.goto(BASE+"/#train")
+    await page.reload()
+    await page.wait_for_function("()=>window.__rw?.state.ACTIVE?.id==='direct-food-workout' && window.__rw.restEnd()>Date.now()")
+    launch=page.get_by_role("button",name="Talk to Coach",exact=True)
+    direct=page.locator("#liveCoachCommand")
+    food=page.get_by_role("region",name="Review saved food portion",exact=True)
+    log=food.get_by_role("button",name="Log this portion",exact=True)
+    dialog=page.get_by_role("dialog")
+    read=lambda:page.evaluate("""day=>Promise.all([RWDB.get('meals',day),RWDB.get('meals','2026-12-08'),
+      RWDB.get('kv','active'),RWDB.get('kv','chat')])""",today)
+    before=await read()
+    async def open_panel():
+        if not await launch.is_visible():
+            await page.locator("summary").get_by_text("Workout audio",exact=True).click()
+        await launch.click()
+        await expect(direct).to_be_visible()
+    async def type_in_panel(text):
+        await open_panel()
+        await direct.get_by_role("textbox",name="Command or question").fill(text)
+        await direct.get_by_role("button",name="Send",exact=True).click()
+    assert await page.evaluate("()=>window.__rw.restEnd()")==before[2]["restEnd"]
+    await open_panel()
+    await direct.get_by_role("textbox",name="Command or question").fill(question)
+    await direct.evaluate("node=>node.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
+    await expect(page.locator("#liveCoachStatus")).to_contain_text("Your diary hasn’t changed.")
+    await expect(food).to_have_count(0)
+    assert await read()==before
+    await dialog.get_by_role("button",name="Close",exact=True).click()
+    await type_in_panel(question)
+    await expect(food).to_be_visible()
+    await expect(food).to_contain_text("Turkey wrap")
+    await expect(food).to_contain_text("Lunch")
+    await expect(food).to_contain_text("360")
+    assert page.url.endswith("/#train") and await read()==before,"typed review is private and does not log or alter the rest"
+    assert await page.evaluate("""()=>!portionPanelSpeech.length&&!portionPanelMedia.length&&
+      !portionPanelBridge.some(m=>['guidedListen','guidedCue'].includes(m.type))""")
+    await log.click()
+    undo=dialog.get_by_role("button",name="Undo food entry",exact=True)
+    await expect(undo).to_be_visible()
+    after=await read()
+    assert after[0][:-1]==before[0] and after[1:]==before[1:],after
+    assert after[0][-1]["coachIntake"]=={"version":1,"meal":"lunch","quantity":1}
+    assert after[0][-1]["name"]=="Turkey wrap" and after[0][-1]["cal"]==360 and "carbs" not in after[0][-1]
+    await undo.click()
+    await expect(undo).to_have_count(0)
+    assert await read()==before and await page.evaluate("()=>window.__rw.restEnd()")==before[2]["restEnd"]
+    await page.keyboard.press("Escape")
+    await expect(dialog).to_have_count(0)
+
+    await type_in_panel(question)
+    await expect(log).to_be_visible()
+    hidden_log=await log.element_handle()
+    await page.evaluate("""()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    await expect(dialog).to_have_count(0)
+    await page.evaluate("()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));}")
+    await hidden_log.evaluate("button=>button.click()")
+    assert await read()==before and await page.evaluate("()=>window.__rw.restEnd()") == before[2]["restEnd"]
+
+    await type_in_panel(question)
+    await expect(log).to_be_visible()
+    stale_log=await log.element_handle()
+    replacement=await page.evaluate("""async()=>{
+      const old=await RWDB.get('kv','active');
+      const next={...old,id:'new-direct-food-workout',start:old.start+1};
+      await RWDB.put('kv','active',next);
+      return next;
+    }""")
+    # If the view has not reacted to the refresh yet, its explicit
+    # handler must independently check the durable workout before saving.
+    await stale_log.evaluate("button=>{if(button.isConnected)button.click();}")
+    await expect(log).to_have_count(0)
+    assert await read()==[before[0],before[1],replacement,before[3]],"a replaced workout retires the local food approval"
+    await page.reload()
+    await open_panel()
+    await page.get_by_role("button",name="Tap to speak",exact=True).click()
+    heard=await page.evaluate("()=>portionPanelBridge.findLast(m=>m.type==='guidedListen').id")
+    await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[heard,question])
+    await expect(page.locator("#liveCoachStatus")).to_contain_text("Your diary hasn’t changed.")
+    await expect(food).to_have_count(0)
+    assert page.url.endswith("/#train") and await read()==[before[0],before[1],replacement,before[3]]
+    assert await page.evaluate("()=>!portionPanelSpeech.length&&!portionPanelMedia.length&&!portionPanelBridge.some(m=>m.type==='guidedCue')")
+    assert not posts and not errors,(posts,errors)
+    await context.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -511,6 +641,7 @@ async def main():
         assert await coach.evaluate("()=>!__nutritionPhoneSpeech.length&&!__nutritionNative.some(m=>m.type==='guidedCue')")
         assert not requests,requests
         await coach_ctx.close()
+        await direct_train_typed_portion(browser)
         await browser.close()
     print("PASS Chromium 390px: food amounts parse (1,200 kcal, negatives), calories from macros, carb/fat totals, delete undo, past-midnight logging goes to the new day, food CSV named BeyondRep, local dates, duplicate import, atomic rollback, and reviewed offline Coach portion intake")
 

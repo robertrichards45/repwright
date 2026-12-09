@@ -9474,6 +9474,7 @@ function liveCoach(previewOnly = false) {
       }
       return commandEnabled?releaseGuidance.command?.(words,signal,options):null;
     } : undefined,
+    savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
       // A generative provider cannot stage or confirm a correction of actual
       // workout data. Typed/on-device controls go through commandTurn instead.
@@ -11461,6 +11462,39 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
     };
   };
   return true;
+}
+function trainPanelSavedPortionForm(text,workout,blocked){
+  if(route()!=="train")return null;
+  const request=readCoachIntake(text);
+  if(!request)return null;
+  if(request.unsupported)return {message:"Nothing was logged. Enter one exact saved portion, meal and day, or use Manual entry in Nutrition."};
+  if(blocked||guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)
+    return {message:"Finish the open workout check-in or review first. Nothing was logged."};
+  if(ACTIVE!==workout||document.hidden||workout.interval||workout.phaseTimer||workout.outdoorRun)
+    return {message:"This workout changed or a cardio or phase timer is active. Nothing was logged."};
+  const path=location.hash;
+  const view=sheet('<h3>Saved food review</h3><p class="small mute">This review stays on your device and won’t change your workout or its rest timer.</p><p class="small mute" data-guide-portion-status role="status"></p><button class="btn ghost" type="button" data-act="close">Return to workout</button>');
+  let active=true,claimed=false;
+  const valid=()=>active&&view.isConnected&&$("#sheet")===view&&location.hash===path&&!document.hidden&&ACTIVE===workout&&
+    !workout.interval&&!workout.phaseTimer&&!workout.outdoorRun&&!finishingWorkout;
+  const release=()=>{
+    active=false;
+    observer.disconnect();
+    document.removeEventListener("visibilitychange",visibility);
+    window.removeEventListener("hashchange",leave);
+  };
+  function leave(){release();if($("#sheet")===view)closeSheet();}
+  function visibility(){if(document.hidden)leave();}
+  const observer=new MutationObserver(()=>{if(!view.isConnected)release();});
+  observer.observe(document.body,{childList:true});
+  document.addEventListener("visibilitychange",visibility);
+  window.addEventListener("hashchange",leave);
+  const take=()=>{
+    if(claimed||!valid()||guidedWrite||workoutPhaseWrite||equipmentTodayWrite)return false;
+    claimed=true;return true;
+  };
+  void guidedSavedPortionTurn(text,{request,workout,view,valid,take,release});
+  return {opened:true};
 }
 async function coachVoiceTurn(words, {confirm = false} = {}) {
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
