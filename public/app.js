@@ -3427,7 +3427,28 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   }
   guidedWrite = true;
   try {
-    if (!await RWDB.compareAndPutActive(expected,draft)) return {ok:false,reason:"changed"};
+    if (!await RWDB.compareAndPutActive(expected,draft)) {
+      // A concurrent workout-wide edit (for example, a workout note) need
+      // not lose a recognized set answer. Retry once, against the saved
+      // workout, only while the original exercise and last set are exact.
+      if (type !== "effort" || !set || !updatedSet.feedback || !workout.id ||
+          !exercise.uid || !set.id || !Number.isFinite(set.at)) return {ok:false,reason:"changed"};
+      const latest = await RWDB.get("kv","active");
+      const latestExercise = latest?.exercises?.[index], latestSet = latestExercise?.sets?.[setIndex];
+      if (ACTIVE !== workout || guidedWorkoutKey(workout) !== expected || localActiveWrites || !target.valid() ||
+          latest?.id !== workout.id || latest.start !== workout.start ||
+          !latestSet || JSON.stringify(latestExercise) !== JSON.stringify(exercise) ||
+          lastLoggedSet(latest)?.set !== latestSet) return {ok:false,reason:"changed"};
+      const latestKey = guidedWorkoutKey(latest);
+      latestSet.feedback = updatedSet.feedback;
+      if (!await RWDB.compareAndPutActive(latestKey,latest)) return {ok:false,reason:"changed"};
+      if (ACTIVE === workout) {
+        activeSyncBase ??= expected;
+        if (guidedWorkoutKey(workout) === expected) set.feedback = latestSet.feedback;
+      }
+      queueOtherWindowRefresh();
+      return {ok:true};
+    }
     if (ACTIVE === workout && guidedWorkoutKey(workout) === expected) {
       const {sets,...fields} = updated;
       Object.assign(exercise,fields);
