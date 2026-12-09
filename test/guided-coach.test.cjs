@@ -1603,3 +1603,50 @@ test("spoken BPM draft proof rejects replacements, the wrong round, and shifted 
   assert.equal(recoveredIntervalBpm({result:{intervalClockRound:undefined}}),null);
   assert.equal(recoveredIntervalBpm({legacy:true,advance:true}),null);
 });
+
+function exactPairedStrength(){
+  const row=id=>({id,t:"n",done:false});
+  return [
+    {uid:"before",kind:"strength",sets:[row("initial")]},
+    {uid:"a",group:"A",kind:"strength",sets:[row("a1"),row("a2")]},
+    {uid:"b",group:"A",kind:"strength",sets:[row("b1"),row("b2")]},
+    {uid:"after",kind:"strength",sets:[row("later")]},
+  ];
+}
+test("Guided paired set uses exact A1/B1/A2/B2 prefix without rewriting rows",()=>{
+  const exercises=exactPairedStrength(), order=[{ei:1,si:0},{ei:2,si:0},{ei:1,si:1},{ei:2,si:1}];
+  for(const [i,next] of order.entries()){
+    const snapshot=JSON.stringify(exercises);
+    assert.deepEqual(RWGuided.resolvePairedGuidedSet(exercises,1),next);
+    assert.equal(JSON.stringify(exercises),snapshot);
+    Object.assign(exercises[next.ei].sets[next.si],{done:true,at:1000+i});
+  }
+  assert.equal(RWGuided.resolvePairedGuidedSet(exercises,2),null);
+  assert.equal(RWGuided.resolvePairedGuidedSet(exercises,0),null);
+});
+test("Guided paired set fails closed for legacy ambiguity or unsupported pair structure",()=>{
+  for(const mutate of [
+    x=>x[2].sets[0].done=true,
+    x=>Object.assign(x[1].sets[1],{done:true,at:1000}),
+    x=>{Object.assign(x[1].sets[0],{done:true,at:1001});Object.assign(x[2].sets[0],{done:true,at:1000});},
+    x=>{for(const i of [1,2])Object.assign(x[i].sets[0],{done:true,at:1000});},
+    x=>x[1].sets[0].at=1000,
+    x=>x[2].sets.pop(),
+    x=>x[2].sets[0].t="w",
+    x=>x[2].sets[0].side="L",
+    x=>x[2].sets[0].sec="30",
+    x=>x[2].uid=x[1].uid,
+    x=>x[3].sets[0].id=x[1].sets[0].id,
+    x=>x[2].skipped="busy",
+    x=>x[2].timed=true,
+    x=>x[2].assisted=true,
+    x=>x[2].sides=true,
+    x=>x[2].kind="cardio",
+    x=>x[3].group="A",
+    x=>[x[2],x[3]]=[x[3],x[2]],
+  ]){
+    const exercises=exactPairedStrength();
+    mutate(exercises);
+    assert.equal(RWGuided.resolvePairedGuidedSet(exercises,1),null,String(mutate));
+  }
+});
