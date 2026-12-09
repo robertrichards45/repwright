@@ -368,6 +368,79 @@ window.SpeechSynthesisUtterance=class { constructor(text){this.text=text;} };
     assert not posts,posts
     await ctx.close()
 
+async def local_countdown_tick_fallback(browser):
+    """Quiet ticks use short app-local audio and cannot survive their exact second."""
+    ctx=await browser.new_context(service_workers="block")
+    blocked=[]
+    async def route(r):
+        if r.request.method!="GET" or not r.request.url.startswith(BASE+"/"):
+            blocked.append(r.request.url)
+            return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script(SPEECH+"""
+      AudioContext.prototype.createOscillator=()=>{throw Error("Oscillator unavailable");};
+      window.timerMediaCalls=[];
+      const objectURL=URL.createObjectURL.bind(URL), sizes=new Map();
+      URL.createObjectURL=blob=>{const url=objectURL(blob);sizes.set(url,blob.size);return url;};
+      window.Audio=class extends EventTarget {
+        constructor(url){super();this.src=url;this.bytes=sizes.get(url);this.paused=true;}
+        play(){
+          this.paused=false;timerMediaCalls.push(this);
+          if(window.holdLastTick&&this.bytes<10000)return new Promise(resolve=>{window.settleLastTick=resolve;});
+          return Promise.resolve();
+        }
+        pause(){this.paused=true;}
+      };
+    """)
+    page=await ctx.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    async def seed(id):
+        await page.evaluate("""async id=>{
+          const now=Date.now(),state=(await RWDB.get('kv','state'))??window.__rw.state.S;
+          Object.assign(state.settings,{sound:true,intervalCountdown:true,guideQuiet:true,guideAutoStart:false,aiConsent:false});
+          const exercise={uid:'fallback-bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',
+            target:{sets:1,reps:'30 s hard',rest:30},sets:[{id:'tick-round',t:'n'}]};
+          await RWDB.put('kv','state',state);
+          await RWDB.put('kv','active',{id,name:'Countdown fixture',start:now-12000,swaps:[],exercises:[exercise],
+            interval:{exercise:exercise.uid,exId:exercise.exId,sets:['tick-round'],index:0,
+              phase:'recovery',work:30,recovery:30,end:now+6000}});
+        }""",id)
+        await page.reload()
+        await expect(page.locator("#intervalTimer")).to_be_visible()
+    records=lambda:page.evaluate("()=>timerMediaCalls.map(({bytes,paused,src})=>({short:bytes<10000,paused,src}))")
+    await seed("three-ticks")
+    await page.clock.run_for(6250)
+    await expect(page.locator("#cardioCompletion")).to_contain_text("started the in-app chime")
+    calls=await records()
+    assert [c["short"] for c in calls]==[True,True,True,False],calls
+    assert all(c["paused"] and c["src"]=="" for c in calls[:3]),calls
+    assert await page.evaluate("()=>__said")==[]
+    assert await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done")
+    await seed("delayed-tick")
+    # Only the final countdown second's playback is held. Move wall time
+    # beyond the boundary without letting the media promise settle first.
+    await page.evaluate("""()=>{
+      const prev=Date.now, offset=window.__rw.state.ACTIVE.interval.end-prev()-650;
+      Date.now=()=>prev()+offset;
+      window.holdLastTick=true;
+      tickIntervals(Date.now());
+    }""")
+    assert await page.evaluate("()=>typeof settleLastTick==='function'")
+    await page.evaluate("""()=>{
+      const prev=Date.now, offset=window.__rw.state.ACTIVE.interval.end-prev()+1;
+      Date.now=()=>prev()+offset;
+      return tickIntervals(Date.now());
+    }""")
+    await expect(page.locator("#cardioCompletion")).to_contain_text("started the in-app chime")
+    await page.evaluate("()=>settleLastTick()")
+    calls=await records()
+    assert [c["short"] for c in calls]==[True,False] and calls[0]["paused"] and calls[0]["src"]=="",calls
+    assert not blocked,blocked
+    await ctx.close()
+
 async def failed_spoken_interval_reading(browser, *, interrupted_write=False, paused_recovery=False):
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -769,6 +842,7 @@ async def main():
         await pending_cardio_chime_ownership(browser)
         await quiet_countdown_modes(browser)
         await quiet_countdown_modes(browser,selected_ai=True)
+        await local_countdown_tick_fallback(browser)
         await failed_spoken_interval_reading(browser)
         await failed_spoken_interval_reading(browser,interrupted_write=True)
         await failed_spoken_interval_reading(browser,paused_recovery=True)

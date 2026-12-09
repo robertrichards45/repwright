@@ -596,7 +596,21 @@ async def main():
         assert await persisted()==saved_lift
         await steps.get_by_role("button",name="Start step timer",exact=True).click()
         await expect(steps.get_by_role("timer",name="Step time left")).to_contain_text("2:00")
-        await page.clock.fast_forward(121000)
+        await page.clock.fast_forward(15000)
+        await steps.get_by_role("button",name="Pause step timer",exact=True).click()
+        clock=steps.get_by_role("timer",name="Step time left")
+        frozen=await clock.inner_text()
+        assert frozen in ("1:45","1:44"),frozen
+        await expect(steps).to_contain_text("Step timer paused.")
+        await page.clock.fast_forward(125000)
+        await expect(clock).to_have_text(frozen)
+        assert await page.evaluate("()=>window.liftPhaseTones")==[]
+        assert await persisted()==saved_lift
+        await steps.get_by_role("button",name="Resume step timer",exact=True).click()
+        await expect(clock).to_have_text(frozen)
+        await page.clock.fast_forward(103000)
+        assert await page.evaluate("()=>window.liftPhaseTones")==[]
+        await page.clock.fast_forward(3000)
         await expect(steps).to_contain_text("Step time is up.")
         await expect(steps).to_contain_text("BeyondRep started the in-app chime.")
         assert await page.evaluate("()=>window.liftPhaseTones")==[660]
@@ -605,11 +619,42 @@ async def main():
         await expect(steps).to_contain_text("Step 2 of 2")
         await steps.get_by_role("button",name="Start step timer",exact=True).click()
         await expect(steps.get_by_role("timer",name="Step time left")).to_contain_text("3:00")
+        await steps.get_by_role("button",name="Pause step timer",exact=True).click()
+        await expect(steps.get_by_role("button",name="Resume step timer",exact=True)).to_be_visible()
+        await steps.get_by_role("button",name="Close steps").click()
+        await view.click()
+        await steps.get_by_role("button",name="Start steps",exact=True).click()
+        await expect(steps.get_by_role("button",name="Resume step timer",exact=True)).to_be_hidden()
         await steps.get_by_role("button",name="Close steps").click()
         await page.clock.fast_forward(181000)
         assert await page.evaluate("()=>window.liftPhaseTones")==[660]
         assert await persisted()==saved_lift
+
+        # Cross-window updates are normally deferred while this sheet is open.
+        # An exact paused timer must still disappear as soon as ownership changes.
+        await view.click()
+        await steps.get_by_role("button",name="Start steps",exact=True).click()
+        await steps.get_by_role("button",name="Start step timer",exact=True).click()
+        await steps.get_by_role("button",name="Pause step timer",exact=True).click()
+        writer=await page.context.new_page()
+        await writer.route("**/author-step-peer",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+        await writer.goto(BASE+"/author-step-peer")
+        peer={**saved_lift,"id":"peer-replacement-owned"}
+        await writer.evaluate("row=>RWDB.put('kv','active',row)",peer)
+        await expect(steps).to_contain_text("The workout or its guidance changed.")
+        await expect(steps.get_by_role("button",name="Resume step timer",exact=True)).to_have_count(0)
+        await page.clock.fast_forward(125000)
+        assert await page.evaluate("()=>window.liftPhaseTones")==[660]
+        assert await persisted()==peer
+        await steps.get_by_role("button",name="Close steps").click()
+        await writer.evaluate("row=>RWDB.put('kv','active',row)",saved_lift)
+        await writer.close()
         await page.goto(BASE+"/#coach")
+        await page.reload()
+        await page.locator("#coachIn").fill("Resume the step timer")
+        await page.get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#chat")).to_contain_text("Open the exact phase steps before controlling a step timer.")
+        assert await persisted()==saved_lift
         await page.locator("#coachIn").fill("Show warm-up steps for Barbell bench press")
         await page.get_by_role("button",name="Send",exact=True).click()
         await expect(steps).to_contain_text("2 min easy stationary bike")

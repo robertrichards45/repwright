@@ -687,6 +687,9 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
   // microphone lease immediately if another tab may have started a workout.
   if(privateWorkoutDictation&&(event?.store==="kv"||event?.store==="sessions"))
     stopPrivateWorkoutDictation("Workout data changed in another window. Your draft is unchanged.");
+  // The sheet defers normal refresh. Do not keep a step lease or alarm on a
+  // possibly replaced workout; the other-window event identifies only its store.
+  if(event?.store==="kv")phaseGuideController?.invalidate?.();
   queueOtherWindowRefresh();
 });
 document.addEventListener("focusout", () => { if (otherWindowChanged) queueOtherWindowRefresh(); });
@@ -747,6 +750,7 @@ function render() {
   if(appLoaded) {
     cancelOutdatedPhaseAlarm();
     if(cardioChime&&!cardioChime.owns())invalidateCardioChime();
+    if(intervalCountdownCue&&!intervalCountdownCue.owns())invalidateIntervalCountdown();
     if(cardioCompletion&&!ownsCardioCompletion(cardioCompletion,ACTIVE))cardioCompletion=null;
   }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
@@ -2108,8 +2112,12 @@ function coachPhaseGuideTurn(words){
   const action=text==="start the phase guide"||text==="start steps"?"begin":
     text==="next step"?"next":text==="skip this step"?"skip":text==="previous step"?"previous":
     text==="repeat this step"?"repeat":text==="start the step timer"||text==="start step timer"?"startTimer":
-    text==="cancel the step timer"||text==="cancel step timer"?"cancelTimer":null;
-  if(!action||!phaseGuideController?.dialog.isConnected)return null;
+    text==="cancel the step timer"||text==="cancel step timer"?"cancelTimer":
+    text==="pause the step timer"||text==="pause step timer"?"pauseTimer":
+    text==="resume the step timer"||text==="resume step timer"?"resumeTimer":null;
+  if(!action)return null;
+  if(!phaseGuideController?.dialog.isConnected)return ["pauseTimer","resumeTimer"].includes(action)?
+    "Open the exact phase steps before controlling a step timer. Nothing was changed.":null;
   return phaseGuideController.advance(action);
 }
 function phaseWalkthrough(workout,phase,lift=null){
@@ -2133,14 +2141,15 @@ function phaseWalkthrough(workout,phase,lift=null){
   if(!initial?.steps.length){toast("This phase isn’t available right now. Check Train.");return false;}
   const label=phase==="warmup"?"Warm-up":"Cool-down", original=JSON.stringify(initial.steps);
   const authored=!!initial.authoredWarmup, approvedRoutineKey=lift?JSON.stringify(initial.routine):null;
-  const sameGuide=info=>info&&!!info.authoredWarmup===authored&&JSON.stringify(info.steps)===original&&
+  let invalidated=false;
+  const sameGuide=info=>!invalidated&&info&&!!info.authoredWarmup===authored&&JSON.stringify(info.steps)===original&&
     (!lift||JSON.stringify(info.routine)===approvedRoutineKey);
   const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!lift&&!authored&&!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
   const canonical=keys.map((_,index)=>index), stored=!lift&&workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
   let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null;
   const clearStepTimer=()=>{stepAlarm?.controller?.abort();stepAlarm=null;stepTimer=null;};
   const timerTarget=()=>{
-    if(authored||ACTIVE!==workout||location.hash!==ownerPath||!dialog.isConnected||
+    if(invalidated||authored||ACTIVE!==workout||location.hash!==ownerPath||!dialog.isConnected||
        restEnd>Date.now()||pausedLiftingRestMs(workout)||workoutPhaseWrite||finishingWorkout||workout.interval||workout.outdoorRun)return null;
     const settings={...options(),lease,index:order[cursor]};
     return lift?engine.exercisePhaseStepTimerTarget?.(workout,{...settings,exerciseUid:lift.uid,approvedRoutineKey}):
@@ -2177,6 +2186,8 @@ function phaseWalkthrough(workout,phase,lift=null){
     host.innerHTML=`<div class="card stack" role="status"><b>Step ${cursor+1} of ${sequence.length}</b><p>${esc(sequence[cursor].text)}</p><span id="phaseStepTimerMessage"></span></div>
       ${countdown?`<div class="row wrap"><output role="timer" aria-label="Step time left" id="phaseStepClock"></output>
       <button type="button" class="btn sm" data-step-guide="startTimer" ${clock&&!clock.reached?"hidden":""}>${clock?.reached?"Restart step timer":"Start step timer"}</button>
+      <button type="button" class="btn sm" data-step-guide="pauseTimer" ${clock&&!clock.reached&&!clock.paused?"":"hidden"}>Pause step timer</button>
+      <button type="button" class="btn sm" data-step-guide="resumeTimer" ${clock?.paused?"":"hidden"}>Resume step timer</button>
       <button type="button" class="btn sm" data-step-guide="cancelTimer" ${clock&&!clock.reached?"":"hidden"}>Cancel step timer</button></div>`:""}<div class="row wrap"><button type="button" class="btn pri" data-step-guide="next">${cursor===sequence.length-1?"Finish guide":"Next step"}</button>
       <button type="button" class="btn sm" data-step-guide="skip">Skip step</button>${cursor>0?'<button type="button" class="btn sm" data-step-guide="previous">Previous step</button>':""}</div>`;
     tickStepTimer();
@@ -2189,6 +2200,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       const output=$("#phaseStepClock",host), cancel=host.querySelector('[data-step-guide="cancelTimer"]');
       if(output)output.textContent="";
       if(cancel)cancel.hidden=true;
+      for(const button of host.querySelectorAll('[data-step-guide="pauseTimer"],[data-step-guide="resumeTimer"]'))button.hidden=true;
       const start=host.querySelector('[data-step-guide="startTimer"]');
       if(start)start.hidden=true;
       const status=$("#phaseStepTimerMessage",host);
@@ -2201,6 +2213,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       if(output.textContent!==value)output.textContent=value;
     }
     if(!view.reached)return;
+    for(const button of host.querySelectorAll('[data-step-guide="pauseTimer"],[data-step-guide="resumeTimer"]'))button.hidden=true;
     const start=host.querySelector('[data-step-guide="startTimer"]'), cancel=host.querySelector('[data-step-guide="cancelTimer"]');
     if(start){start.textContent="Restart step timer";start.hidden=false;}
     if(cancel)cancel.hidden=true;
@@ -2237,10 +2250,29 @@ function phaseWalkthrough(workout,phase,lift=null){
     if(!dialog.isConnected||saving)return "The phase guide isn’t available.";
     const current=read();
     if(!sameGuide(current)){clearStepTimer();draw();return "The workout changed. Reopen these steps.";}
+    if(action==="pauseTimer"||action==="resumeTimer"){
+      if(document.hidden)return "Return to the phase guide to control this step timer.";
+      const target=timerTarget();
+      if(stepTimer&&!engine.phaseStepTimerView(stepTimer,target)){
+        tickStepTimer();
+        return "The step timer changed. Nothing was recorded.";
+      }
+      const pause=action==="pauseTimer";
+      const changed=engine.changePhaseStepTimer(stepTimer,target,pause?"pause":"resume");
+      if(!changed)return pause?"No step timer is running.":"No step timer is paused.";
+      clearStepTimer();stepTimer=changed;
+      draw();
+      const message=pause?"Step timer paused. Nothing was recorded.":"Step timer resumed. Nothing will be recorded.";
+      const status=$("#phaseStepTimerMessage",host);
+      if(status)status.textContent=message;
+      return message;
+    }
     if(action==="startTimer"){
       const target=timerTarget();
       if(document.hidden||!target)return "This step can’t be timed right now. Finish any other timer first.";
-      if(stepTimer&&!engine.phaseStepTimerView(stepTimer,target)?.reached)return "This step timer is already running.";
+      const clock=engine.phaseStepTimerView(stepTimer,target);
+      if(clock?.paused)return "This step timer is paused. Choose Resume step timer.";
+      if(clock&&!clock.reached)return "This step timer is already running.";
       clearStepTimer();
       stepTimer=engine.startPhaseStepTimer(target);
       if(!stepTimer)return "The step timer didn’t start.";
@@ -2267,7 +2299,8 @@ function phaseWalkthrough(workout,phase,lift=null){
     if(authored)return `Step ${cursor+1} of ${order.length} is shown in the phase guide.`;
     return `Step ${cursor+1} of ${order.length}: ${current.steps[order[cursor]]}`;
   };
-  phaseGuideController={dialog,advance,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,stopAlarm:()=>stepAlarm?.controller?.abort()};
+  phaseGuideController={dialog,advance,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,
+    stopAlarm:()=>stepAlarm?.controller?.abort(),invalidate:()=>{invalidated=true;clearStepTimer();draw();}};
   host.addEventListener("click",async event=>{
     const target=event.target.closest("button");
     if(!target||target.disabled||saving||!dialog.isConnected)return;
@@ -2296,10 +2329,13 @@ function phaseWalkthrough(workout,phase,lift=null){
       return offerUndoPhaseSetting(outcome,"phaseStepOrder",reset?"Default step order restored.":"Step order saved for this workout only.");
     }
     if(action==="startTimer")void armWorkoutAudio(true);
-    if(action==="startTimer"||action==="cancelTimer"){
+    if(["startTimer","cancelTimer","pauseTimer","resumeTimer"].includes(action)){
+      const previous=stepTimer;
       const message=advance(action), status=$("#phaseStepTimerMessage",host);
+      if(action==="resumeTimer"&&stepTimer&&stepTimer!==previous)void armWorkoutAudio(true);
       if(status)status.textContent=message;
-      host.querySelector('[data-step-guide="'+(stepTimer?'cancelTimer':'startTimer')+'"]:not([hidden])')?.focus();
+      const next=action==="pauseTimer"?"resumeTimer":action==="resumeTimer"?"pauseTimer":stepTimer?'cancelTimer':'startTimer';
+      host.querySelector('[data-step-guide="'+next+'"]:not([hidden])')?.focus();
       return;
     }
     if(action)advance(action);
@@ -3227,6 +3263,7 @@ function intervalHtml(timer) {
 }
 let cardioChime = null;
 function invalidateCardioChime() {
+  invalidateIntervalCountdown();
   cardioChime?.controller.abort();
   cardioChime=null;
 }
@@ -3850,21 +3887,32 @@ function passiveWorkoutPhoneCue(text) {
 }
 // RW-18.03: one local cue per second before a cardio interval boundary.
 // Quiet coaching and On demand keep the countdown as timer ticks, not speech.
-let lastCountdown = "";
+let intervalCountdownCue=null;
+function invalidateIntervalCountdown() {
+  intervalCountdownCue?.controller.abort();
+  intervalCountdownCue=null;
+}
 function intervalCountdown(timer, now, stop) {
+  if(intervalCountdownCue&&!intervalCountdownCue.owns())invalidateIntervalCountdown();
   if (stop || document.hidden || S.settings.intervalCountdown === false || hasIntervalPauseMarker(timer)||
       intervalClockWrite===timer || !(timer.end > now)) return;
-  const left = Math.ceil((timer.end - now) / 1000), key = `${timer.exercise}:${timer.index}:${timer.phase}:${left}`;
-  if (left < 1 || left > 3 || key === lastCountdown) return;
-  lastCountdown = key;
+  const left=Math.ceil((timer.end-now)/1000);
+  if(left<1||left>3||intervalCountdownCue)return;
+  const workout=ACTIVE,{end,index,phase}=timer,controller=new AbortController();
+  const owns=()=>intervalCountdownCue===receipt&&ACTIVE===workout&&workout?.interval===timer&&
+    timer.end===end&&timer.index===index&&timer.phase===phase&&!document.hidden&&
+    S.settings.intervalCountdown!==false&&!hasIntervalPauseMarker(timer)&&intervalClockWrite!==timer&&
+    Math.ceil((end-Date.now())/1000)===left;
+  const receipt=intervalCountdownCue={controller,owns};
   const cue=passiveWorkoutPhoneCue(String(left));
   if(cue){try{window.speechSynthesis.speak(cue);return;}catch{}}
-  if (S.settings.sound) playLocalTimerTone(actx,660,.2,.13);
+  if(S.settings.sound&&!playLocalTimerTone(actx,660,.2,.13,controller.signal))
+    void playTimerMedia(660,controller.signal,false,owns,true);
 }
 // Same-device playback only: a short local PCM tone for browsers that can't
 // start the oscillator. No recording, external media request, or AI call.
-function localTimerWave(frequency) {
-  const rate=16000,count=rate*.45, bytes=new ArrayBuffer(44+count*2),v=new DataView(bytes);
+function localTimerWave(frequency,shortTick=false) {
+  const rate=16000,count=rate*(shortTick ? .13 : .45), bytes=new ArrayBuffer(44+count*2),v=new DataView(bytes);
   const tag=(offset,value)=>{for(let n=0;n<value.length;n++)v.setUint8(offset+n,value.charCodeAt(n));};
   tag(0,"RIFF");v.setUint32(4,bytes.byteLength-8,true);tag(8,"WAVE");tag(12,"fmt ");
   v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
@@ -3877,12 +3925,13 @@ function localTimerWave(frequency) {
   return new Blob([bytes],{type:"audio/wav"});
 }
 let timerMedia=null;
-function playTimerMedia(frequency,signal,diagnostic=false,stillOwned) {
+function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=false) {
   if(signal?.aborted||stillOwned?.()===false||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
     return Promise.resolve(false);
   // The abortable Help check must never steal the fallback player from
   // an actual workout timer. A real alarm can replace a diagnostic instead.
-  if(diagnostic && timerMedia && !timerMedia.diagnostic)return Promise.resolve("busy");
+  // An optional short tick must not interrupt an existing alarm.
+  if (timerMedia && (shortTick || diagnostic && !timerMedia.diagnostic))return Promise.resolve("busy");
   timerMedia?.dispose(!diagnostic && timerMedia.diagnostic ? "busy" : false);
   return new Promise(resolve=>{
     let player,url,deadline,disposed=false;
@@ -3900,19 +3949,19 @@ function playTimerMedia(frequency,signal,diagnostic=false,stillOwned) {
       resolve(result);
     }
     try{
-      url=URL.createObjectURL(localTimerWave(frequency));
+      url=URL.createObjectURL(localTimerWave(frequency,shortTick));
       player=new window.Audio(url);
       timerMedia={diagnostic,dispose};
       player.addEventListener("ended",cancel,{once:true});
       player.addEventListener("error",cancel,{once:true});
       document.addEventListener("visibilitychange",visibility);
       signal?.addEventListener("abort",cancel,{once:true});
-      deadline=setTimeout(dispose,650);
+      deadline=setTimeout(dispose,shortTick?250:650);
       void Promise.resolve(player.play()).then(()=>{
         if(disposed)return;
         if(document.hidden||!S.settings.sound||stillOwned?.()===false){dispose();return;}
         clearTimeout(deadline);
-        deadline=setTimeout(dispose,1100);
+        deadline=setTimeout(dispose,shortTick?200:1100);
         resolve(true);
       },cancel);
     }catch{dispose();}
