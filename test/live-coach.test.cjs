@@ -169,14 +169,16 @@ test("tap to speak opens one native listening window and voices only the matchin
   }};
   const window = {addEventListener:(event,handler)=>listeners.set(event,handler),
     SpeechSynthesisUtterance:class {constructor(text){this.text=text;}},
-    speechSynthesis:{speak(cue){spoken.push(cue.text);},cancel(){}},
+    RWPersonalities:{pickDeviceVoice:voices=>voices[0],deviceCue:text=>({text})},
+    speechSynthesis:{getVoices:()=>[{name:"Installed test voice",lang:"en-US",localService:true}],
+      speak(cue){assert.equal(cue.voice.name,"Installed test voice");spoken.push(cue.text);},cancel(){}},
   };
   const document = {body:{},hidden:false,addEventListener:(event,handler)=>listeners.set(event,handler)};
   runInNewContext(readFileSync(require.resolve("../public/live-coach.js"),"utf8"),{
     window,document,
     navigator:{},AbortController,setTimeout,clearTimeout,MutationObserver:class{observe(){}},
   });
-  window.RWLiveCoach.open({sheet:()=>dialog,voice:'cedar',style:'intense',previewAvailable:false,
+  window.RWLiveCoach.open({sheet:()=>dialog,voice:'cedar',style:'intense',previewAvailable:false,allowDeviceFallback:true,
     native:message=>native.push(message),speechTurn:async messages=>{
       assert.equal(messages.at(-1).content,'What should I work on today?');
       return 'Start with your planned bench sets.';

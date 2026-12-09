@@ -280,14 +280,24 @@ window.RWGuidedSession = (() => {
         status(micMuted() ? "Coach’s microphone is muted." : "Coach is ready.");
         const deferred = scope.deferredPrompt;
         delete scope.deferredPrompt;
+        const cardioHandoff = scope.cardioHandoff;
+        delete scope.cardioHandoff;
         if (document.hidden) { scope.restCueDue = false; return; }
         if (validPromptTarget(deferred)) void askPrompt({...deferred,quietHandoff,textOnly:quietHandoff || !!deferred.panelSpoken});
         else if (scope.restCueDue && !resting()) void nextCue(true,quietHandoff);
+        else {
+          const handoff=cardioHandoff?.message();
+          if(handoff)status(handoff);
+        }
         scope.restCueDue = false;
       };
       release.notice = () => {
         if(ownsPanel()&&token.feedbackUndoNotice&&!validPromptTarget(scope.deferredPrompt))
           return "Set was undone. Feedback check-in closed. Nothing was saved.";
+        if(ownsPanel()&&!validPromptTarget(scope.deferredPrompt)){
+          const handoff=scope.cardioHandoff?.message();
+          if(handoff)return handoff;
+        }
         const notice = scope.restNotice;
         if (!ownsPanel() || scope.quiet || !notice || resting()) return "";
         const next = currentSet(), phase = phaseCue(next);
@@ -778,7 +788,7 @@ window.RWGuidedSession = (() => {
       if (!heartRateOn() || set.hr) return false;
       return askPrompt({type:"heartRate", question:heartQuestion, exercise, set, valid:() => !set.hr && valid(), followUp});
     }
-    function exerciseDone(exercise, manual = false, chain = null) {
+    function exerciseDone(exercise, manual = false, chain = null, cardioHandoff = null) {
       if (!enabled() || (!session.askEffort && !manual) || exercise.skipped || ((exercise.feedback?.effort || exercise.feedback?.note) && !manual)) return;
       // An overall check-in belongs to a particular run of this exercise.
       // Reopened sets, a substitution or a newer note invalidate an old answer,
@@ -786,9 +796,30 @@ window.RWGuidedSession = (() => {
       const snapshot = () => JSON.stringify([exercise.exId,exercise.feedback??null,
         exercise.sets.map(set=>[set.id,!!set.done,set.at??null])]);
       const expected=snapshot();
-      return askPrompt({type:"effort", exercise, explicitFeedback:manual, textOnly:chain?.textOnly, finalSetOverall:!!chain,
+      return askPrompt({type:"effort", exercise, explicitFeedback:manual, textOnly:chain?.textOnly, finalSetOverall:!!chain, cardioHandoff,
         valid:() => snapshot()===expected&&(!chain||chain.valid()),
         question:"How did that exercise feel overall? Tell me what went well or why you stopped, or say skip."});
+    }
+    function intervalDone(exercise,set){
+      const scope=session, workout=state().ACTIVE, at=set?.at;
+      const message=()=>{
+        if(!enabled()||session!==scope||state().ACTIVE!==workout||scope.quiet||document.hidden||
+           workout.interval||workout.outdoorRun||workout.phaseTimer||resting()||scope.pending||
+           !workout.exercises.includes(exercise)||exercise.skipped||!exercise.sets.includes(set)||
+           set.done!==true||set.at!==at||exercise.feedback?.effort==="pain")return "";
+        const next=currentSet(), phase=phaseCue(next);
+        if(phase)return phase.message;
+        return next?describe(next):"";
+      };
+      if(!enabled()||scope.quiet||document.hidden||!exercise||!set||!Number.isFinite(at))return;
+      // Keep an opted-in feedback question first. Its written save/skip
+      // receipt can include the next step without starting any other timer.
+      if(scope.askEffort&&!(exercise.feedback?.effort||exercise.feedback?.note))return exerciseDone(exercise,false,null,message);
+      if(currentPrompt()||scope.listening||scope.applying)return;
+      const hint=message();
+      if(!hint)return;
+      if(scope.conversation){scope.cardioHandoff={message};scope.conversation.refreshFeedback?.();}
+      else status(hint); // The interval chime has already handled sound.
     }
     function setEffortPrompt(exercise, set, textOnly = false) {
       const loggedAt = set.at;
@@ -850,7 +881,8 @@ window.RWGuidedSession = (() => {
         if(!target.set&&unsavedExerciseFeedback(target.exercise))
           return status("Open the exercise feedback editor in Train to review or explicitly discard your unsaved answer.");
         discardSetFeedback(target.exercise,target.set);
-        status("Feedback skipped.");
+        const handoff=target.cardioHandoff?.();
+        status("Feedback skipped."+(handoff?" "+handoff:""));
         const advance=spokenSkip&&target.finalSetFollowUp;
         endPrompt(target,!advance);
         if(advance)void advance({textOnly:false});
@@ -885,7 +917,8 @@ window.RWGuidedSession = (() => {
         const pain = parsed.effort === "pain";
         const caution = "Stop the movement if it hurts.";
         if (session.localTurn && !pain) session.localTurn.spokenReceipt = line;
-        const announce=announceRoutineReceipt(pain ? receipt + " " + caution : receipt, line, pain ? line + " " + caution : line);
+        const handoff=!pain&&target.cardioHandoff?.();
+        const announce=announceRoutineReceipt(pain ? receipt + " " + caution : receipt+(handoff?" "+handoff:""), line, pain ? line + " " + caution : line);
         if(!target.finalSetFollowUp||pain)return announce;
         await announce;
         void target.finalSetFollowUp({textOnly:!!session?.localTurn});
@@ -926,6 +959,8 @@ window.RWGuidedSession = (() => {
         if(session!==scope||state().ACTIVE!==workout)return;
         lines.push(recorded?"I noted the voice cutoff on this device.":"I couldn’t save a local audio note. Your workout is still open.");
       }
+      const handoff=saved&&parsed.effort!=="pain"&&target.cardioHandoff?.();
+      if(handoff)lines.push(handoff);
       // Avoid sending an athlete's private measurement, diagnosis, or note to
       // speech synthesis. The written receipt reports each outcome separately.
       status(lines.join(" "));
@@ -2676,7 +2711,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:()=>setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:()=>setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, exerciseDone, intervalDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();
