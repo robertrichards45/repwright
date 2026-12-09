@@ -1,6 +1,6 @@
 """Chromium acceptance for Coach previews (RW-VOICE.21/22). Voice endpoints are stubbed; no provider is called."""
 import asyncio, json, os
-from playwright.async_api import async_playwright, expect
+from playwright.async_api import Error, async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
@@ -9,8 +9,16 @@ async def main():
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         context = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         bodies, handshakes = [], []
+        hold_sample=False
+        waiting,release,settled=(asyncio.Event() for _ in range(3))
         await context.add_init_script("""(()=>{
           const track={enabled:true,readyState:'live',stop(){}};
+          const originalPlay=HTMLMediaElement.prototype.play;
+          window.previewPlays=[];
+          HTMLMediaElement.prototype.play=function(){
+            if(this.id!=='liveCoachAudio'||!this.getAttribute('src'))return originalPlay.call(this);
+            previewPlays.push(this.getAttribute('src'));return Promise.resolve();
+          };
           Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>({
             getTracks:()=>[track],getAudioTracks:()=>[track]
           })});
@@ -24,6 +32,7 @@ async def main():
           };
         })();""")
         async def route(r):
+            nonlocal hold_sample
             url = r.request.url
             if not url.startswith(BASE + "/"): return await r.abort()
             if url.endswith("/api/health"):
@@ -33,6 +42,18 @@ async def main():
                 return await r.fulfill(body="mock-answer")
             if url.endswith("/api/voice") or url.endswith("/api/guided-voice"):
                 bodies.append((url.rsplit("/",1)[1], json.loads(r.request.post_data)))
+                if hold_sample:
+                    hold_sample=False
+                    waiting.set()
+                    await release.wait()
+                    try:
+                        await r.fulfill(status=200,body=b"ID3 stale sample",content_type="audio/mpeg")
+                    except Error:
+                        if not r.request.failure:
+                            raise
+                    finally:
+                        settled.set()
+                    return
                 return await r.fulfill(status=200, body=b"ID3fixture", headers={"content-type":"audio/mpeg"})
             await r.continue_()
         await context.route("**/*", route)
@@ -91,6 +112,29 @@ async def main():
         await page.reload()
         await expect(page.locator("#coachStyleSetting")).to_have_value("calm")
         await expect(page.locator("#coachVoiceSetting")).to_have_value("cedar")
+        await page.get_by_role("button",name="Compare voice samples",exact=True).click()
+        sample=preview.locator("#liveCoachSample")
+        await sample.select_option("set")
+        hold_sample=True
+        await preview.get_by_role("button",name="Play voice sample",exact=True).click()
+        await asyncio.wait_for(waiting.wait(),timeout=8)
+        await expect(preview.get_by_role("status")).to_have_text("Generating sample…")
+        assert "Logged." in bodies[4][1]["text"]
+        await sample.select_option("rest")
+        release.set()
+        await asyncio.wait_for(settled.wait(),timeout=8)
+        await expect(preview.get_by_role("status")).to_have_text("")
+        assert await page.evaluate("()=>previewPlays")==[]
+        assert not await page.locator("#liveCoachAudio").get_attribute("src")
+        await preview.get_by_role("button",name="Play voice sample",exact=True).click()
+        await expect(preview.get_by_role("status")).to_have_text("Calm · cedar")
+        assert len(await page.evaluate("()=>previewPlays"))==1
+        assert "Ninety seconds of rest." in bodies[5][1]["text"]
+        await sample.select_option("pain")
+        assert not await page.locator("#liveCoachAudio").get_attribute("src")
+        await expect(preview.get_by_role("status")).to_have_text("")
+        assert len(bodies)==6 and await saved()==["calm","cedar"]
+        await preview.get_by_role("button",name="Close",exact=True).click()
         # Verify the actual next session receives what was explicitly selected.
         await page.goto(BASE+"/#coach")
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
@@ -106,7 +150,7 @@ async def main():
         await page.locator("[data-act=previewCoachVoice]").first.click()
         await expect(preview.get_by_role("button",name="Play voice sample")).to_be_disabled()
         await expect(preview.get_by_role("status")).to_contain_text("needed for voice samples")
-        assert len(bodies)==4 and len(handshakes)==1
+        assert len(bodies)==6 and len(handshakes)==1
         assert not errors, errors
         await browser.close()
     print("PASS Chromium 390px: Coach samples preserve exact request settings; abandoned auditions don't save; applying survives reload and is used by the next Coach")

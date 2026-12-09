@@ -115,12 +115,17 @@ window.RWLiveCoach = (() => {
     const changedPreviewSelection=()=>Object.hasOwn(styles,styleSelect.value)&&
       (voiceSelect.value==="auto"||voices.includes(voiceSelect.value))&&
       (styleSelect.value!==appliedStyle||voiceSelect.value!==appliedVoice);
-    if(previewOnly)styleSelect.onchange = voiceSelect.onchange = () => {
-      if (call || speech) return;
-      stopPlayback();
-      if (previewAvailable) status.textContent = "";
-      controls();
-    };
+    const sampleSelect=previewOnly&&dialog.querySelector("#liveCoachSample");
+    if(previewOnly){
+      const cancelAudition = () => {
+        if (call || speech) return;
+        stopPlayback();
+        if (previewAvailable) status.textContent = "";
+        controls();
+      };
+      styleSelect.onchange = voiceSelect.onchange = cancelAudition;
+      if(sampleSelect)sampleSelect.onchange = cancelAudition;
+    }
     if(previewApply)previewApply.onclick=()=>{
       if(call||speech||document.hidden||!dialog.isConnected||!onSelection||!changedPreviewSelection())return;
       appliedStyle=styleSelect.value;
@@ -851,7 +856,7 @@ window.RWLiveCoach = (() => {
     if(previewOnly)preview.onclick = async () => {
       if (call || speech || !previewAvailable) return;
       const settings = selection();
-      const text = sampleText(dialog.querySelector("#liveCoachSample")?.value, settings.style);
+      const text = sampleText(sampleSelect?.value, settings.style);
       status.textContent = "Generating sample…";
       try {
         const sample = await speak(text || null,settings);

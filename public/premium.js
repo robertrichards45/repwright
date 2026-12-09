@@ -1615,7 +1615,7 @@ window.RWPremium = (() => {
       musicPlayer?.pause();
       updateMusicControls();
     }
-    async function playWorkoutFile(signal, stillValid){
+    async function playWorkoutFile(signal, stillValid, onHiddenCancel){
       if(signal?.aborted||document.hidden||stillValid?.()===false||!musicPlayer||!musicSource)return "cancelled";
       interruptedMusic=null;
       const request={player:musicPlayer,source:musicSource,epoch:++musicEpoch,stillValid};
@@ -1631,7 +1631,11 @@ window.RWPremium = (() => {
         request.player.pause();
         updateMusicControls();
       };
-      const hide=()=>{if(document.hidden)abort();};
+      const hide=()=>{
+        if(!document.hidden||cancelled)return;
+        abort();
+        if(ownsMusicStart(request))onHiddenCancel?.();
+      };
       signal?.addEventListener("abort",abort,{once:true});
       document.addEventListener("visibilitychange",hide);
       try{
@@ -1683,7 +1687,14 @@ window.RWPremium = (() => {
         }
         if(reason==="sheet-closed"||document.hidden)return;
         musicNotice="";
-        const start=playWorkoutFile(), resumeEpoch=musicEpoch;
+        const start=playWorkoutFile(undefined,undefined,()=>{
+          // The foreground resume may still be pending at backgrounding.
+          // Offer the same file on return without waiting or playing again.
+          if(offerPausedMusic(workout)){
+            musicNotice="Tap Resume to continue your workout music.";
+            updateMusicControls();
+          }
+        }), resumeEpoch=musicEpoch;
         void start.then(result=>{
           if(result==="blocked"&&musicEpoch===resumeEpoch&&musicSource===source&&musicPlayer===player){
             // A browser can refuse the automatic play after Coach closes.
