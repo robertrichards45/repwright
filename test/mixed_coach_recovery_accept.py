@@ -1,5 +1,5 @@
 """No-charge mixed workout recovery journey: synthetic hardware and provider streams."""
-import asyncio,os
+import asyncio,os,re
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
@@ -658,7 +658,7 @@ async def paired_private_feedback_handoff(browser):
     await ctx.close()
     print("PASS offline pairing: recovering private A1 feedback after B1 leaves the exact pair rest and all other rows unchanged.")
 
-async def natural_mixed_workout_finishes_in_history(browser):
+async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False):
     """Real Guided work, rest and natural cardio completion reach a confirmed cool-down and Share."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
@@ -739,33 +739,60 @@ async def natural_mixed_workout_finishes_in_history(browser):
     pending_cooldown=await read()
     assert not pending_cooldown[0].get("interval") and not pending_cooldown[0].get("phaseTimer")
     assert not pending_cooldown[0]["prePost"].get("cooldown") and pending_cooldown[1]==[]
-    await prepare("Log cool-down for two minutes","Confirm or cancel")
+    await prepare("Skip cool-down" if skip_cooldown else "Log cool-down for two minutes","Confirm or cancel")
     await confirm.click()
-    await expect(page.get_by_role("region",name="Workout preparation and recovery")).to_contain_text("Cool-down: 2 min")
+    await expect(page.get_by_role("region",name="Workout preparation and recovery")).to_contain_text(
+        "Cool-down: skipped" if skip_cooldown else "Cool-down: 2 min")
+    exact_before_finish=(await read())[0]["exercises"]
     await prepare("Finish workout","Finish the workout and save your logged sets?")
     await confirm.click()
     recap=page.locator("#sheet")
     await expect(recap.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+    await expect(recap.locator(".kpi").filter(has_text="Working strength sets")).to_have_text(re.compile(r"^1\s*Working strength sets$"))
+    await expect(recap.locator(".kpi").filter(has_text="Measured cardio entries")).to_have_text(re.compile(r"^1\s*Measured cardio entries$"))
     await recap.get_by_role("link",name="View session",exact=True).click()
     await expect(page.get_by_role("heading",name="Natural mixed Guided workout",exact=True)).to_be_visible()
     await page.reload()
     await expect(page.get_by_role("heading",name="Natural mixed Guided workout",exact=True)).to_be_visible()
     await expect(page.get_by_text("Round time 1:30",exact=False)).to_be_visible()
+    await expect(page.locator(".fp-tile").filter(has_text="Working strength sets")).to_have_text(re.compile(r"^1\s*Working strength sets$"))
+    await expect(page.locator(".fp-tile").filter(has_text="Measured cardio entries")).to_have_text(re.compile(r"^1\s*Measured cardio entries$"))
     await page.get_by_role("button",name="Share workout",exact=True).click()
     share=await page.locator("#shareText").input_value()
+    cooldown="Cool-down: Planned 2 min · "+("skipped" if skip_cooldown else "2 min (reported performed)")
     for line in ("Barbell bench press","Set 1: 135 lb","8 reps","Round 1: Work 0:30","Recovery 1:00","Round time 1:30",
-                 "Warm-up: Planned 1 min · 1 min (reported performed)","Cool-down: Planned 2 min · 2 min (reported performed)"):
+                 "Warm-up: Planned 1 min · 1 min (reported performed)",cooldown):
         assert line in share,share
     active,sessions=await read()
     assert not active and len(sessions)==1
     _,saved=sessions[0]
-    assert saved["id"]=="natural-mixed-finish" and saved["setCount"]==2
+    assert saved["id"]=="natural-mixed-finish" and saved["setCount"]==2 and saved["volumeLb"]==1080
+    assert [e["sets"] for e in saved["exercises"]]==[e["sets"] for e in exact_before_finish]
+    assert saved["prePost"]["cooldown"]["status"]==("skipped" if skip_cooldown else "performed")
+    review=await page.evaluate("saved=>workoutReviewData(saved)",saved)
+    assert (review["workingSets"],review["cardioEntries"],review["otherWorkoutEntries"])==(1,1,0)
+    assert "loggedEntries" not in review
     assert saved["exercises"][0]["sets"][0]["id"]=="bench-actual"
     completed,=saved["exercises"][1]["sets"]
     assert completed["id"]=="true-round" and completed["interval"]=={"work":30,"recovery":60}
     assert not completed.get("hr") and not completed.get("dist")
     assert not saved.get("restEnd") and not saved.get("phaseTimer")
     assert not await page.evaluate("()=>naturalMixedBridge.some(m=>m.type==='guidedListen')")
+    if skip_cooldown:
+        # Old aggregate-only logs are useful, but don't fabricate a split.
+        await page.evaluate("""async()=>{
+          const start=Date.now()-86400000;
+          await RWDB.put('sessions','legacy-count',{id:'legacy-count',name:'Old count only',
+            source:'past-workout',start,end:start+360000,exercises:[],setCount:7,volumeLb:0,prs:[]});
+        }""")
+        await page.goto(BASE+"/#session/legacy-count")
+        await page.reload()
+        await expect(page.get_by_role("heading",name="Old count only",exact=True)).to_be_visible()
+        await expect(page.locator(".fp-tile").filter(has_text="Logged entries")).to_have_text(re.compile(r"^7\s*Logged entries$"))
+        await expect(page.get_by_text("Working strength sets",exact=True)).to_have_count(0)
+        await expect(page.get_by_text("Measured cardio entries",exact=True)).to_have_count(0)
+        legacy=await page.evaluate("async()=>workoutReviewData(await RWDB.get('sessions','legacy-count'))")
+        assert legacy["loggedEntries"]==7 and "workingSets" not in legacy and "cardioEntries" not in legacy
     assert not forbidden and not errors,(forbidden,errors)
     await ctx.close()
     print("PASS natural mixed Guided journey: warm-up, exact set/rest, full interval, cool-down, Finish, History and Share.")
@@ -777,6 +804,7 @@ async def main():
         browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await paired_private_feedback_handoff(browser)
         await natural_mixed_workout_finishes_in_history(browser)
+        await natural_mixed_workout_finishes_in_history(browser,skip_cooldown=True)
         await browser.close()
 
 asyncio.run(main())
