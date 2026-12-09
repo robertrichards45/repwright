@@ -3,15 +3,119 @@ Guided Coach. A stray wake word or filler sends no AI request and changes nothin
 the AI (control); "did 8 at 135" proposes the set, and the spoken acknowledgment comes only after the save;
 "undo that" removes it; "be quiet" pauses coaching. Synthetic data; AI is mocked and every request recorded."""
 import asyncio, os, json
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 CONSENT = """async () => { const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
   st.settings.aiConsent = true; st.settings.aiConsentProvider = 'openai'; st.settings.aiPass = 'pw'; await RWDB.put('kv','state', st); }"""
 
+async def scoped_confirmation_does_not_overhear(browser, mode):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    unexpected=[]
+    async def local_only(route):
+        req=route.request
+        if not req.url.startswith(BASE+"/") or req.method!="GET":
+            unexpected.append((req.method,req.url))
+            return await route.abort()
+        if req.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.scopedCoachBridge=[];window.scopedCoachSpeech=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>scopedCoachBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices(){return [{name:'Fixture installed',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){scopedCoachSpeech.push(u.text);queueMicrotask(()=>window.forceInaudible?u.onerror?.():u.onend?.());}
+      }});""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async mode=>{
+      const s=window.__rw.state.S,now=Date.now();s.voiceEngine='coral';
+      Object.assign(s.settings,{aiConsent:false,guideEffort:false,guideSpoken:true,
+        guideQuiet:false,guideAutoStart:false,guidedWarmupOffer:false,coachMicMuted:false,
+        guideConfirmationMic:mode!=='mic-opt-out',deviceRoutineReadback:mode!=='private-voice-off',
+        deviceVoiceFallback:mode!=='private-voice-off'});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'handsfree-negative',start:now-3000,name:'Exact local check-in',swaps:[],
+        exercises:[{uid:'press',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:1,reps:'8',rest:30},sets:[{id:'first',t:'n',done:false,w:'',r:'',u:'lb'}]}]});
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideStart").click()
+    status=page.locator("#guidedStatus")
+    await expect(status).to_be_visible()
+    await page.evaluate("mode=>{window.forceInaudible=mode==='audio-failed';scopedCoachBridge.length=0;scopedCoachSpeech.length=0;}",mode)
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    messages=lambda:page.evaluate("()=>scopedCoachBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
+    async def received(id,text):
+        await page.evaluate("([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))",[id,text])
+
+    # This is the native Shortcut entry point under test, not acoustic wake-word proof.
+    await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+    await page.wait_for_function("()=>scopedCoachBridge.filter(m=>m.type==='guidedListen').length===1")
+    first=(await messages())[0]
+    await received(first,"First set done: 7 reps at 135 pounds, then rest for 45 seconds")
+    confirm=page.locator('[data-act="guideConfirm"]')
+    await expect(confirm).to_be_visible()
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+
+    if mode in ("mic-opt-out","private-voice-off","audio-failed"):
+        await page.clock.run_for(1200)
+        assert await messages()==[first], "No audible, opted-in review may open another listener"
+        await received(first,"confirm this set and rest")
+        await confirm.evaluate("button=>button.click()")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before, "Synthetic confirmation must not authorize a set or timer"
+        assert not await page.evaluate("()=>window.__rw.restEnd()")
+        if mode=="private-voice-off":
+            assert not await page.evaluate("()=>scopedCoachSpeech.length")
+    else:
+        await page.wait_for_function("()=>scopedCoachBridge.filter(m=>m.type==='guidedListen').length===2")
+        followup=(await messages())[-1]
+        assert followup!=first
+        if mode=="queued-mute":
+            await page.evaluate("""()=>{
+              const write=RWDB.compareAndPutActive;
+              window.scopedWriteReached=false;window.scopedWriteFinished=false;
+              RWDB.compareAndPutActive=async(...args)=>{
+                await new Promise(resolve=>{window.releaseScopedWrite=resolve;scopedWriteReached=true;});
+                try{return await write(...args);}
+                finally{scopedWriteFinished=true;}
+              };
+            }""")
+            await received(followup,"confirm this set and rest")
+            await page.wait_for_function("()=>scopedWriteReached")
+            await page.get_by_role("button",name="Mute microphone",exact=True).click()
+            await page.evaluate("()=>releaseScopedWrite()")
+            await page.wait_for_function("()=>scopedWriteFinished")
+        else:
+            if mode=="muted":
+                await page.get_by_role("button",name="Mute microphone",exact=True).click()
+            else:
+                await page.evaluate("()=>location.hash='#today'")
+                await expect(page).to_have_url(BASE+"/#today")
+            await received(followup,"confirm this set and rest")
+        await page.clock.run_for(700)
+        assert await messages()==[first,followup], "Cancelled voice work must not restart the microphone"
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        assert not await page.evaluate("()=>window.__rw.restEnd()")
+    assert not await page.evaluate("()=>scopedCoachBridge.some(m=>m.type==='restStart')")
+    assert not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
+        for mode in ("mic-opt-out","private-voice-off","audio-failed","muted","left-train","queued-mute"):
+            await scoped_confirmation_does_not_overhear(browser,mode)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         await ctx.add_init_script("""window.__listen = []; window.RW_NATIVE = {guidedCoach:true};
           window.ReactNativeWebView = {postMessage(m) { window.__listen.push(JSON.parse(m)); }};""")

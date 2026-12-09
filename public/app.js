@@ -4076,7 +4076,7 @@ function startRest(e, set, notify = true) {
   ACTIVE.restSource={exercise:e.uid,set:set.id,at:set.at};
   if (notify) native({type:"restStart", seconds:sec, title:nextOpenSet()?.e.name || e.name});
 }
-async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds} = {}) {
+async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease} = {}) {
   const workout = ACTIVE;
   // A reviewed one-time rest is written in the same CAS as the set, but the
   // running clock is not published to the UI/native bridge until that CAS wins.
@@ -4138,7 +4138,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
       else {
         const draft=JSON.parse(JSON.stringify(workout));
         if(committedRest){Object.assign(draft,committedRest);delete draft.restPausedMs;}
-        if(!await RWDB.compareAndPutActive(expected,draft))throw new Error("guided_stale");
+        if(!await RWDB.compareAndPutActive(expected,draft,writeLease?{lease:writeLease}:undefined))throw new Error("guided_stale");
         if(committedRest&&ACTIVE===workout){
           Object.assign(workout,committedRest);
           delete workout.restPausedMs;
@@ -4587,7 +4587,7 @@ function reviewedSetWithRest(workout,next,action){
     message:`${detail}.${effortText} Start one ${restSeconds}-second rest timer? Tap Confirm or Cancel. The plan’s usual rest stays the same.`};
 }
 async function dispatchSetWithRest(workout,action){
-  const visible=()=>visibleTrainWorkout(workout)&&(!action.talkVisible||action.talkVisible());
+  const visible=()=>visibleTrainWorkout(workout)&&(!action.talkVisible||action.talkVisible())&&(!action.guidedReviewVisible||action.guidedReviewVisible());
   await waitForLocalActiveWrites();
   if(!workout||!visible())return {ok:false,reason:"changed",message:setWithRestChanged};
   if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)
@@ -4604,7 +4604,7 @@ async function dispatchSetWithRest(workout,action){
   if(action.target!==review.target||action.workoutTarget!==review.workoutTarget||
      !sameJson(action.reviewedValues,review.values))
     return {ok:false,reason:"changed",message:setWithRestChanged};
-  if(action.talkVisible){
+  if(action.talkVisible||action.guidedReviewVisible){
     const saved=await RWDB.get("kv","active").catch(()=>null);
     const current=reviewedSetWithRest(workout,nextOpenSet(),action);
     if(!visible()||guidedWorkoutKey(saved)!==review.workoutTarget||guidedWrite||workoutPhaseWrite||
@@ -4614,7 +4614,8 @@ async function dispatchSetWithRest(workout,action){
   const {ei,si,e}=next,set=e.sets[si],{id,start}=workout,{restSeconds,values}=review;
   guidedWrite=true;
   try {
-    await completeSet(ei,si,{usePlaceholders:false,strict:true,values,expected:review.workoutTarget,restSeconds,notifyGuide:false});
+    await completeSet(ei,si,{usePlaceholders:false,strict:true,values,expected:review.workoutTarget,restSeconds,notifyGuide:false,
+      writeLease:action.guidedReviewVisible?visible:undefined});
     const saved=await RWDB.get("kv","active"),exercise=saved?.exercises?.[ei],row=exercise?.sets?.[si];
     if(ACTIVE!==workout||saved?.id!==id||saved.start!==start||exercise?.uid!==e.uid||
        row?.id!==set.id||row.done!==true||row.at!==set.at||row.r!==values.r||row.w!==values.w||row.u!==values.u||
@@ -15142,7 +15143,7 @@ document.addEventListener("click", async e => {
         toast("Couldn’t verify the active workout for Guided Coach. Reopen Train and try again.");
       break;
     }
-    case "guideListen": guide.listen(); break;
+    case "guideListen": guide.listen(e.isTrusted); break;
     case "guideMicToggle": guide.setMicMuted(!S.settings.coachMicMuted); break;
     case "addMissedIntervalHeartRate": {
       if(A?.id!==b.dataset.workout)break;
