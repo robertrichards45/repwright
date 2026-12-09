@@ -97,10 +97,42 @@
     return {weekday:days.indexOf(match[1]),tomorrow:match[1]==="tomorrow"};
   }
   const remainingTarget = new RegExp("^(?:set|change) (?:the )?remaining (?:working )?sets (?:to|at) ("+workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?) (?:for|and) ("+workoutNumber+") reps?(?: today)?$");
+  function splitSetEffort(input){
+    const source=String(input??"").trim();
+    if(source.length>220)return null;
+    const parts=/^(.+?)(?:[;,]\s*(?:and\s+)?|\s+and\s+|[.]\s+)((?:(?:it|that|the set|this set)\s+(?:felt|was)|i\s+felt)\s+.+?)[.!]?$/i.exec(source);
+    if(!parts)return null;
+    const note=parts[2].trim();
+    const phrase=note.toLowerCase().replace(/^(?:(?:it|that|the set|this set) (?:felt|was)|i felt)\s+/,"");
+    const bands={easy:/^(?:(?:way |a little |very )?too (?:light|easy)|easy|very easy)$/,
+      right:/^(?:about right|just right|great|good|manageable|comfortable|fine)$/,
+      hard:/^(?:(?:way |a little |very )?too (?:hard|heavy)|hard|very hard|tough)$/,
+      pain:/^(?:pain|sharp pain|pain in my [a-z ]{1,24}|sharp pain in my [a-z ]{1,24})$/};
+    const effort=Object.entries(bands).find(([,regex])=>regex.test(phrase))?.[0];
+    return {head:parts[1].trim(),note,effort:effort||null};
+  }
+  function setEffortFeedback(input){
+    if(typeof input!=="string"||input.length>80)return null;
+    const exact=splitSetEffort("set, "+input);
+    return exact?.effort&&exact.note===input?{note:input,effort:exact.effort,stoppedEarly:false}:null;
+  }
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
     if (/^(?:(?:hey|ok|okay) coach|coach|u+m+|u+h+|h+m+|e+rm|a+h+|huh)?$/.test(text)) return {type:"ignore"};
+    const compound=splitSetEffort(input);
+    if(compound){
+      const statement=compound.head.replace(/^(?:okay|ok|hey) coach[,.:]?\s+/i,"");
+      const label=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)\s*[:.,-]?\s*(.+)$/i.exec(statement);
+      const head=statement.replace(/^log\s+(?:(?:my|the|this)\s+)?set\s*[:.,-]?\s*/i,"log ");
+      const logged=parse(label?"I did "+label[3]:head);
+      if(logged.type==="set"){
+        if(!compound.effort||!logged.bodyweight&&(logged.load==null||!logged.unit))return {type:"invalid_set_effort"};
+        const ordinal=label?(label[2]?Number(label[2]):["first","second","third","fourth","fifth","sixth"].indexOf(label[1]?.toLowerCase())+1):null;
+        if(label&&!ordinal)return {type:"invalid_set_effort"};
+        return {...logged,setEffort:compound.note,...(ordinal?{ordinal}:{})};
+      }
+    }
     // RW-06.01: everyday ways of saying the same commands.
     if (/^(?:ow|ouch)?[, ]*(?:(?:my|the) [a-z ]{1,24} (?:hurts|is hurting|aches|is in pain)|(?:that|it) (?:hurt|hurts)|i (?:felt|feel|have) (?:a )?(?:sharp |some )?pain(?: in my [a-z ]{1,24})?|pain in my [a-z ]{1,24})$/.test(text))
       return {type:"record_effort", value:"pain"};
@@ -428,7 +460,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

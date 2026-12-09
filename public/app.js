@@ -1201,6 +1201,7 @@ VIEWS.edit = () => {
   ${window.RWWorkoutPhases?.targetFields("edit",editBuf.phaseTargetValues||RWWorkoutPhases.scheduledTargets(D)||{})||""}
   ${window.RWWorkoutPhases?.activityFields(editBuf.phaseActivityValues||RWWorkoutPhases.scheduledActivities(D)||{},id=>plannedPhaseActivityFits(id,p))||""}
   ${window.RWWorkoutPhases?.phaseSequenceFields(D,editBuf.phaseSequenceValue)||""}
+  ${window.RWWorkoutPhases?["warmup","cooldown"].map(phase=>`<details class="card stack" data-plan-phase-routine="${phase}" ${editBuf.phaseRoutineValues?.[phase]?"open":""}><summary>Optional ${phase==="warmup"?"warm-up":"cool-down"} activity sequence</summary><p class="small mute">Choose 2 or 3 different easy activities, up to 15 minutes total. This replaces the suggested opening on the selected day without changing the phase timer or logging activity.</p>${RWWorkoutPhases.routineFields(editBuf.phaseRoutineValues?.[phase]||RWWorkoutPhases.phaseRoutine(D,phase)||[],id=>plannedPhaseActivityFits(id,p))}</details>`).join(""):""}
   ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
     <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(it.sets)}"></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
     <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label></div>`).join("")}
@@ -1239,6 +1240,16 @@ async function persistDayEdit(copy=false) {
         if(["warmup","cooldown"].some(k=>selected?.[k]&&selected[k]!==before[k]&&!plannedPhaseActivityFits(selected[k],p)))
           return toast("That activity doesn’t fit this plan’s equipment or activity rules.");
         if(selected)draft.phaseActivities=selected;else delete draft.phaseActivities;
+      }
+      if(edit.phaseRoutineValues){
+        const previous=RWWorkoutPhases.scheduledRoutines(draft)||{}, values={...previous,version:1};
+        for(const [phase,rows] of Object.entries(edit.phaseRoutineValues)){
+          const selected=RWWorkoutPhases.readRoutine(phase,rows,id=>previous[phase]?.some(row=>row.id===id)||plannedPhaseActivityFits(id,p));
+          if(JSON.stringify(selected)!==JSON.stringify(previous[phase]||null)&&selected?.some(row=>!plannedPhaseActivityFits(row.id,p)))
+            return toast("A machine in this sequence doesn’t fit the plan’s equipment or activity rules.");
+          if(selected)values[phase]=selected;else delete values[phase];
+        }
+        if(values.warmup||values.cooldown)draft.phaseRoutines=values;else delete draft.phaseRoutines;
       }
       if(edit.phaseSequenceValue!==undefined){
         if(edit.phaseSequenceValue==="cardio-first"){
@@ -1485,6 +1496,8 @@ async function startDay(wk, dow) {
   if(planned)ACTIVE.phaseTargets=planned;
   const activities=window.RWWorkoutPhases?.scheduledActivities(d);
   if(activities)ACTIVE.phaseActivities=activities;
+  const routines=window.RWWorkoutPhases?.scheduledRoutines(d);
+  if(routines)ACTIVE.phaseRoutines=routines;
   if(window.RWWorkoutPhases?.scheduledSequence(d))ACTIVE.phaseStepOrder={version:1,warmup:d.phaseStepOrder.warmup.slice()};
   guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
   const recentTargets = S.voiceAdapt ? S.voiceRepPreferences?.[p.id] : null;
@@ -1633,7 +1646,7 @@ function editPhaseOpening(workout,phase){
     const guidance=engine.plan(phase,"general",workout,trainingProfile().limits);
     return !guidance.warning&&!guidance.restricted&&phaseActivityFits(workout,id);
   };
-  const dialog=sheet(`<h3>Edit ${label.toLowerCase()} opening</h3><p class="small mute">This workout only. Your plan, timer target and recorded sets stay unchanged.</p>
+  const dialog=sheet(`<h3>Edit ${label.toLowerCase()} opening</h3><p class="small mute">This workout only. Your plan, timer target and recorded sets stay unchanged.${engine.phaseRoutine(workout,phase)?" Your saved sequence still takes priority; this sets the fallback opening.":""}</p>
     ${engine.activityFields(before,fits,phase)}<div class="row"><button class="btn pri" id="phaseOpeningSave">Save activity</button><button class="btn" data-act="close">Cancel</button></div>`);
   const save=$("#phaseOpeningSave",dialog);
   save.onclick=async()=>{
@@ -1651,6 +1664,46 @@ function editPhaseOpening(workout,phase){
     if(route()==="train"){render();guide.nextCue(false,true);}
     offerUndoPhaseSetting(result,"phaseActivities","Opening activity saved for this workout only.");
   };
+}
+function mayAdjustPhaseRoutine(workout,phase){
+  const engine=window.RWWorkoutPhases;
+  if(!mayAdjustPhaseSetting(workout,phase)||!engine.canChange(workout,phase))return false;
+  const guidance=engine.plan(phase,phaseCategory(workout),workout,trainingProfile().limits);
+  return !guidance.warning&&!guidance.restricted;
+}
+function editPhaseRoutine(workout,phase){
+  const engine=window.RWWorkoutPhases;
+  if(!workout||!engine||!["warmup","cooldown"].includes(phase))return;
+  const mayEdit=()=>mayAdjustPhaseRoutine(workout,phase);
+  if(!mayEdit())return toast("That phase can’t be edited right now.");
+  const label=phase==="warmup"?"warm-up":"cool-down", expected=guidedWorkoutKey(workout);
+  const original=engine.phaseRoutine(workout,phase);
+  const fits=id=>phaseActivityFits(workout,id);
+  const dialog=sheet(`<h3>Edit ${label} activity sequence</h3><p class="small mute">This workout only. Pick 2 or 3 different machines in order, up to 15 minutes total. This changes the guide only. The phase timer and workout log stay unchanged.</p>
+    ${engine.routineFields(original||[],fits)}<div class="row wrap"><button class="btn pri" id="phaseRoutineSave">Save sequence</button>
+    ${original?'<button class="btn" id="phaseRoutineReset">Restore Coach suggestion</button>':""}<button class="btn" data-act="close">Cancel</button></div>`);
+  const save=$("#phaseRoutineSave",dialog),reset=$("#phaseRoutineReset",dialog);
+  const apply=async clear=>{
+    if(save.disabled||!dialog.isConnected)return;
+    let selected;
+    try {
+      const fields=[...dialog.querySelectorAll("[data-phase-routine-activity]")];
+      const minutes=[...dialog.querySelectorAll("[data-phase-routine-minutes]")];
+      selected=clear?null:engine.readRoutine(phase,fields.map((field,i)=>({id:field.value,minutes:minutes[i].value})),fits);
+    } catch(error){return toast(error.message);}
+    if(JSON.stringify(selected)===JSON.stringify(original)){closeSheet();return;}
+    const draft=JSON.parse(expected), values={...(draft.phaseRoutines?.version===1?draft.phaseRoutines:{}),version:1};
+    if(selected) values[phase]=selected; else delete values[phase];
+    if(values.warmup||values.cooldown)draft.phaseRoutines=values;else delete draft.phaseRoutines;
+    save.disabled=true;if(reset)reset.disabled=true;
+    const result=await commitActivePhaseSetting(workout,expected,draft,"phaseRoutines",()=>mayEdit()&&(!selected||selected.every(({id})=>fits(id))));
+    if(!result.ok){save.disabled=false;if(reset)reset.disabled=false;return toast(result.message);}
+    if(dialog.isConnected)closeSheet();
+    if(route()==="train"){render();guide.nextCue(false,true);}
+    offerUndoPhaseSetting(result,"phaseRoutines",selected?"Activity sequence saved for this workout.":"Coach’s suggested activities restored.");
+  };
+  save.onclick=()=>apply(false);
+  if(reset)reset.onclick=()=>apply(true);
 }
 let phaseGuideController=null;
 function coachPhaseGuideTurn(words){
@@ -1678,7 +1731,7 @@ function phaseWalkthrough(workout,phase){
   const initial=read();
   if(!initial?.steps.length){toast("This phase isn’t available right now. Check Train.");return false;}
   const label=phase==="warmup"?"Warm-up":"Cool-down", original=JSON.stringify(initial.steps);
-  const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
+  const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
   const canonical=keys.map((_,index)=>index), stored=workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
   let order=canonical.slice(), cursor=-1, saving=false;
   const dialog=sheet(`<h3>${label} steps</h3><p class="small mute">Go at an easy pace. This guide doesn’t start a timer or record activity.</p><div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">Close guide</button></div>`);
@@ -1692,8 +1745,8 @@ function phaseWalkthrough(workout,phase){
     }
     const sequence=engine.stepSequence(current.steps,order);
     if(cursor<0){
-      host.innerHTML=`<p class="small mute">${esc(current.note||"")} The easy opening stays first. You can reorder later suggestions for this guide or save them for this workout only.</p>
-        <ol>${sequence.map((row,i)=>`<li><p>${esc(row.text)}</p>${i>0&&sequence.length>2?`<div class="row wrap">
+      host.innerHTML=`<p class="small mute">${esc(current.note||"")} ${current.routine?"Your saved activities are in order. Edit the activity sequence in Train to change them.":"The easy opening stays first. You can reorder later suggestions for this guide or save them for this workout only."}</p>
+        <ol>${sequence.map((row,i)=>`<li><p>${esc(row.text)}</p>${!current.routine&&i>0&&sequence.length>2?`<div class="row wrap">
         <button type="button" class="btn sm" data-step-move="-1" data-step-index="${i}" aria-label="Move step ${i+1} up" ${i<2?"disabled":""}>Move up</button>
         <button type="button" class="btn sm" data-step-move="1" data-step-index="${i}" aria-label="Move step ${i+1} down" ${i===sequence.length-1?"disabled":""}>Move down</button>
         </div>`:''}</li>`).join("")}</ol><div class="row wrap"><button type="button" class="btn pri" data-step-guide="begin">Start steps</button>
@@ -3367,8 +3420,17 @@ async function dispatchGuidedAction(action) {
             !(values.w === "" || guidedNumber(values.w,0,2000)) || !guidedNumber(values.r,1,200) ||
             !Number.isInteger(+values.r)) return {ok:false, reason:"invalid"};
       } else return {ok:false, reason:"invalid"};
-      await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values,expected});
-      return {ok:ACTIVE === workout, reason:"changed"};
+      const feedback=action.setEffort===undefined?null:RWGuided.setEffortFeedback(action.setEffort);
+      if(action.setEffort!==undefined&&(!feedback||next.e.kind!=="strength"||next.e.assisted||next.e.timed||next.e.sides||
+          next.e.group||set.t!=="n"||set.feedback||window.RWWorkoutPhases?.timer(workout)))
+        return {ok:false,reason:"invalid"};
+      await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values:feedback?{...values,feedback}:values,expected});
+      if(!feedback)return {ok:ACTIVE === workout, reason:"changed"};
+      const committed=await RWDB.get("kv","active").catch(()=>null), row=committed?.exercises?.[next.ei]?.sets?.[next.si];
+      if(committed?.id!==workout.id||committed?.exercises?.[next.ei]?.uid!==next.e.uid||
+         row?.id!==set.id||!row?.done||row.w!==values.w||row.r!==values.r||row.u!==values.u||!sameJson(row.feedback,feedback))
+        return {ok:false,reason:"unverified",message:"I couldn’t verify both the set and its feedback. Check Train before retrying."};
+      return {ok:true,feedbackSaved:true,pain:feedback.effort==="pain"};
     }
     if (action.target !== expected) return {ok:false, reason:"changed"};
     if (action.type === "finish_workout") {
@@ -7075,6 +7137,7 @@ function liveCoachSetDraft(workout,words) {
   const ordinals={first:1,second:2,third:3,fourth:4,fifth:5,sixth:6};
   const plain=words.replace(/^log\s+(?:(?:my|the|this)\s+)?set\s*[:.,-]?\s*/i,"log ");
   const command=RWGuided.parse(label?"I did "+label[3]:plain);
+  if(command.type==="invalid_set_effort")return {text:"Give the exact reps and weight with units and one short rating, or take each step separately. Nothing was logged."};
   if(command.type!=="set")return null;
   if(ACTIVE!==workout||!workout)return {text:"Start or reopen the workout in Train before logging a set."};
   if(workout.interval||workout.outdoorRun||workout.phaseTimer||restEnd>Date.now())
@@ -7090,14 +7153,15 @@ function liveCoachSetDraft(workout,words) {
   if(!command.bodyweight&&((basis==="each"&&command.basis!=="each")||(basis!=="each"&&command.basis==="each")))
     return {text:basis==="each"?"Say the weight per hand and add “each.” Nothing was logged.":"Say the full weight, not the weight per hand. Nothing was logged."};
   const amount=command.bodyweight?"bodyweight":`${command.load} ${command.unit}${basis==="each"?" each":""}`;
-  const summary=`${e.name}, set ${number}: ${command.reps} reps at ${amount}.`;
+  const feedback=command.setEffort?RWGuided.setEffortFeedback(command.setEffort):null;
+  const summary=`${e.name}, set ${number}: ${command.reps} reps at ${amount}.${feedback?" Feedback: "+feedback.note+".":""}`;
   const target=guidedSetKey(workout,next),workoutTarget=guidedWorkoutKey(workout),expires=Date.now()+45000;
   return {text:"The set is ready to review. Tap Confirm set in BeyondRep. Nothing was logged yet.",summary,commit:async()=>{
     if(ACTIVE!==workout||Date.now()>expires||document.hidden)return {text:"That set review expired. Nothing was logged."};
     const result=await dispatchGuidedAction({type:"log_set",target,workoutTarget,
-      values:{w:command.bodyweight?"":String(command.load),r:String(command.reps),u:S.settings.units}});
-    return result.ok?{text:"Logged "+summary,saved:true}
-      :{text:result.reason==="storage"?"The set couldn’t be saved. Check Train and try again.":"The workout or next set changed. Nothing was logged."};
+      values:{w:command.bodyweight?"":String(command.load),r:String(command.reps),u:S.settings.units},...(feedback?{setEffort:feedback.note}:{})});
+    return result.ok?{text:"Logged "+summary+(result.pain?" Stop that movement if it hurts.":""),saved:true}
+      :{text:result.message||(result.reason==="storage"?"The set couldn’t be saved. Check Train and try again.":"The workout or next set changed. Nothing was logged.")};
   }};
 }
 function liveCoachFeedbackDraft(workout,words) {
@@ -7204,7 +7268,7 @@ function liveCoach(previewOnly = false) {
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||coachActivePhaseRequest(words)||(RWCoachActions.parseFuturePhaseTarget(words)||RWCoachActions.parseFuturePhaseActivity(words))||pending?.cardioSection||pending?.phaseTarget||coachChangeQuestion?.kind?.startsWith("cardioSection")||
+      if(cardio||coachActivePhaseRequest(words)||(RWCoachActions.parseFuturePhaseTarget(words)||RWCoachActions.parseFuturePhaseActivity(words)||RWCoachActions.parseFuturePhaseRoutine(words))||pending?.cardioSection||pending?.phaseTarget||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
         if(r)return {text:r.text,quiet:true};
@@ -7305,6 +7369,8 @@ function reviewCoachPlanMove(move){
   };
 }
 function coachActivePhaseRequest(words) {
+  const routine=RWCoachActions.parseActivePhaseRoutine(words);
+  if(routine)return routine;
   const activity=RWCoachActions.parseActivePhaseActivity(words);
   if(activity)return activity;
   const text=RWCoachActions.normalize(words);
@@ -7313,7 +7379,31 @@ function coachActivePhaseRequest(words) {
   const wordsToMinutes=["","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen"];
   return {phase:m[2].startsWith("warm")?"warmup":"cooldown",minutes:Number.isFinite(Number(m[3]))?Number(m[3]):wordsToMinutes.indexOf(m[3])};
 }
-async function coachActivePhaseTarget(q,{phase,minutes,activity}){
+async function coachActivePhaseRoutine(q,{phase,routine}){
+  const workout=ACTIVE,engine=window.RWWorkoutPhases,label=phase==="warmup"?"Warm-up":"Cool-down";
+  if(!workout||!engine)return coachPost(q,"Start a workout in Train before changing its activity sequence. Nothing changed.");
+  const fits=id=>phaseActivityFits(workout,id), current=engine.phaseRoutine(workout,phase);
+  const mayEdit=()=>mayAdjustPhaseRoutine(workout,phase);
+  if(!mayEdit())return coachPost(q,"That phase can’t be edited right now. Nothing changed.");
+  let selected;
+  try {
+    if(routine.some(row=>!row))throw Error("Give the exact whole minutes for each activity, such as 4 minutes rowing machine, then 2 minutes stationary bike.");
+    selected=engine.readRoutine(phase,routine,fits);
+  }catch(error){return coachPost(q,error.message+" Nothing changed.");}
+  if(JSON.stringify(selected)===JSON.stringify(current))return coachPost(q,"That sequence is already set for this workout. Nothing changed.");
+  const expected=guidedWorkoutKey(workout), draft=JSON.parse(expected);
+  draft.phaseRoutines={...(engine.scheduledRoutines(workout)||{}),version:1,[phase]:selected};
+  const detail=engine.routineText(selected);
+  return offerCoachChange(q,{title:`${label} activity sequence`,scopeLabel:"This workout only",phaseTarget:true,
+    rows:[{label,before:engine.routineText(current)||"Coach suggestion",after:detail}]},async()=>{
+      const result=await commitActivePhaseSetting(workout,expected,draft,"phaseRoutines",()=>mayEdit()&&selected.every(({id})=>fits(id)));
+      if(!result.ok)return result;
+      return {...result,message:`${label} activity sequence saved for this workout only. No timer started and nothing was logged.`,
+        after:()=>{if(route()==="train"){render();guide.nextCue(false,true);}}};
+    },`Set this workout’s ${label.toLowerCase()} activity sequence to ${detail}? The timer, log and saved plan won’t change.`);
+}
+async function coachActivePhaseTarget(q,{phase,minutes,activity,routine}){
+  if(routine)return coachActivePhaseRoutine(q,{phase,routine});
   const workout=ACTIVE, engine=window.RWWorkoutPhases;
   const label=phase==="warmup"?"Warm-up":"Cool-down";
   const movement=activity!==undefined, chosen=movement?engine?.activityLabel(activity):null;
@@ -7336,33 +7426,38 @@ async function coachActivePhaseTarget(q,{phase,minutes,activity}){
   if(before[phase]===value)return coachPost(q,"That’s already set for this workout. Nothing changed.");
   const expected=guidedWorkoutKey(workout),draft=JSON.parse(expected);
   draft[phaseField]={version:1,warmup:before.warmup??null,cooldown:before.cooldown??null,[phase]:value};
-  const detail=movement?"opening activity":"target", after=movement?chosen:`${minutes} min`;
+  const detail=movement?(engine.phaseRoutine(workout,phase)?"fallback opening activity":"opening activity"):"target", after=movement?chosen:`${minutes} min`;
   const previous=movement?engine.activityLabel(before[phase])||"Coach suggestion":before[phase]?`${before[phase]} min`:"No saved target";
   return offerCoachChange(q,{title:`${label} ${detail}`,scopeLabel:"This workout only",phaseTarget:true,
     rows:[{label,before:previous,after}]},async()=>{
       const result=await commitActivePhaseSetting(workout,expected,draft,phaseField,()=>phaseCanChange()&&fits());
       if(!result.ok)return result;
-      return {...result,message:movement?`${label} opening activity saved: ${chosen}, for this workout only. No timer was started and no activity was logged.`:
+      return {...result,message:movement?`${label} ${detail} saved: ${chosen}, for this workout only. No timer was started and no activity was logged.`:
         `${label} target saved at ${minutes} minutes for this workout only. No timer was started and no activity was logged.`,
         after:()=>{if(route()==="train")render();}};
     },`Change only this workout’s ${label.toLowerCase()} ${detail} to ${movement?chosen:`${minutes} minutes`}? This won’t start the timer, log activity, or change the saved plan.`);
 }
 async function coachFuturePhaseTarget(q,request){
-  const program=prog(), start=S.startDate, movement=request.activity!==undefined;
-  const activityLabel=window.RWWorkoutPhases?.activityLabel;
+  const program=prog(), start=S.startDate, movement=request.activity!==undefined, steps=request.routine!==undefined;
+  const engine=window.RWWorkoutPhases, activityLabel=engine?.activityLabel;
+  let routine;
+  if(steps)try{
+    if(request.routine.some(row=>!row))throw Error("Give exact whole minutes for each activity.");
+    routine=engine.readRoutine(request.phase,request.routine);
+  }catch(error){return coachPost(q,error.message+" Nothing changed.");}
   if(request.invalid)return coachPost(q,movement?"Use stationary bike, elliptical, or rowing machine. Nothing changed.":"Use 1 to 15 whole minutes. Nothing changed.");
   if(!program||!start||S.pause)
     return coachPost(q,"An active scheduled plan is needed to make that future change. Nothing changed.");
-  const fits=()=>!movement||plannedPhaseActivityFits(request.activity,program);
+  const fits=()=>steps?routine?.every(({id})=>plannedPhaseActivityFits(id,program)):!movement||plannedPhaseActivityFits(request.activity,program);
   if(!fits())return coachPost(q,"That activity doesn’t fit your saved plan’s equipment or activity rules. Nothing changed.");
   const mondayOrder=dow=>(dow+6)%7;
   const firstFor=now=>Math.max(1,programWeekAt(now,start)+Number(mondayOrder(request.weekday)<=mondayOrder(now.getDay())));
   const now=new Date(),firstWeek=firstFor(now);
   const scheduleGuard={startDate:start,validUntil:+new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)};
-  const plan=RWCoachActions.planFuturePhaseTarget(program,{...request,firstWeek,activityLabel});
+  const plan=RWCoachActions.planFuturePhaseTarget(program,{...request,firstWeek,activityLabel,readRoutine:engine?.readRoutine,routineText:engine?.routineText});
   if(plan.invalid)return coachPost(q,plan.invalid);
   const phase=request.phase==="warmup"?"Warm-up":"Cool-down", weekday=DOWL[request.weekday];
-  const detail=movement?"opening activity":"target", value=movement?activityLabel(request.activity):`${request.minutes} minutes`;
+  const detail=steps?"activity sequence":movement?"opening activity":"target", value=steps?engine.routineText(routine):movement?activityLabel(request.activity):`${request.minutes} minutes`;
   return offerProgramPlan(q,plan,{title:`${phase} ${detail} on future ${weekday}s`,
     label:`Future ${weekday} workouts only`,phaseTarget:true,scheduleGuard,
     revalidate:()=>prog()?.id===program.id&&!S.pause&&S.startDate===start&&firstFor(new Date())===firstWeek&&fits(),
@@ -7474,7 +7569,10 @@ function reviewCoachRest(command,question) {
 }
 const coachTextSetLead = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set\b|\d+\s+reps?\b)/i;
 function reviewCoachSet(question) {
-  const match = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set(?:\s*:\s*|\s+))?(\d{1,3})\s+reps?\s+at\s+(\d{1,4}(?:\.\d{1,2})?)\s*(kg|kilograms?|lbs?|pounds?)(?:\s+(each|total))?[.!]?$/i.exec(question.trim());
+  const compound=RWGuided.splitSetEffort(question);
+  const feedback=compound&&RWGuided.setEffortFeedback(compound.note);
+  if(compound&&!feedback)return toast("Use one short effort rating or log the set and feedback separately. Nothing was logged.");
+  const match = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set(?:\s*:\s*|\s+))?(\d{1,3})\s+reps?\s+at\s+(\d{1,4}(?:\.\d{1,2})?)\s*(kg|kilograms?|lbs?|pounds?)(?:\s+(each|total))?[.!]?$/i.exec((compound?.head||question).trim());
   if (!match) return toast("Include reps, weight and units, like “Log 8 reps at 135 lb.” Use Train for bodyweight or timed sets.");
   const reps = String(Number(match[1])), weight = String(Number(match[2]));
   const unit = /^(?:kg|kilograms?)/i.test(match[3]) ? "kg" : "lb", spokenBasis = match[4]?.toLowerCase();
@@ -7492,7 +7590,7 @@ function reviewCoachSet(question) {
   const amount = `${weight} ${unit}${basis === "each" ? " each" : basis === "total" ? " total" : ""}`;
   const target = guidedSetKey(workout,next), workoutTarget = guidedWorkoutKey(workout), expires = Date.now()+30000;
   const showSet = `${exercise.name}, set ${setLabelSeq(exercise)[next.si]}`;
-  const dialog = sheet(`<h3>Review set to log</h3><p><b>${esc(showSet)}</b><br><span>${esc(reps)} reps at ${esc(amount)}</span></p>
+  const dialog = sheet(`<h3>Review set to log</h3><p><b>${esc(showSet)}</b><br><span>${esc(reps)} reps at ${esc(amount)}</span></p>${feedback?`<p>Feedback for this set: ${esc(feedback.note)}</p>`:""}${feedback?.effort==="pain"?'<p role="status">Stop that movement if it hurts.</p>':""}
     <p class="small mute">Only this unfinished set will change. Rest follows your workout settings.</p>
     <div class="row"><button class="btn pri" id="confirmCoachSet">Confirm set</button><button class="btn" data-act="close">Cancel</button></div>`);
   const confirm = $("#confirmCoachSet",dialog);
@@ -7505,10 +7603,10 @@ function reviewCoachSet(question) {
     }
     coachBusy = true;
     try {
-      const result = await dispatchGuidedAction({type:"log_set",target,workoutTarget,values:{w:weight,r:reps,u:unit}});
+      const result = await dispatchGuidedAction({type:"log_set",target,workoutTarget,values:{w:weight,r:reps,u:unit},...(feedback?{setEffort:feedback.note}:{})});
       if (dialog.isConnected) closeSheet();
-      if (!result.ok) return toast(result.reason === "storage" ? "The set couldn’t be saved. Check Train and try again." : "The workout changed. No set was logged.");
-      await chatAppend({role:"user",content:question,local:true},{role:"assistant",content:`Logged ${showSet}: ${reps} reps at ${amount}.`,local:true});
+      if (!result.ok) return toast(result.message||(result.reason === "storage" ? "The set couldn’t be saved. Check Train and try again." : "The workout changed. No set was logged."));
+      await chatAppend({role:"user",content:question,local:true},{role:"assistant",content:`Logged ${showSet}: ${reps} reps at ${amount}.${result.feedbackSaved?" Saved how it felt too.":""}${result.pain?" Stop that movement if it hurts.":""}`,local:true});
     } catch (error) { warnSave(error); }
     finally { coachBusy=false; render(); }
   };
@@ -7625,8 +7723,10 @@ function coachWorkoutBrief(workout,active){
     const label=which==="warmup"?"Warm-up":"Cool-down", words=[];
     if(timings?.[which])words.push(`${timings[which]} min optional target`);
     const opener=activities?.[which];
-    if(!disabled&&opener&&(active?phaseActivityFits(workout,opener):plannedPhaseActivityFits(opener)))
-      words.push("opening activity: "+engine.activityLabel(opener));
+    const fit=id=>active?phaseActivityFits(workout,id):plannedPhaseActivityFits(id);
+    const routine=(!active||!workout.readiness?.level||workout.readiness.level==="keep")&&engine?.phaseRoutine(workout,which);
+    if(!disabled&&routine&&routine.every(({id})=>fit(id)))words.push("activity sequence: "+engine.routineText(routine));
+    else if(!disabled&&opener&&fit(opener))words.push("opening activity: "+engine.activityLabel(opener));
     if(!disabled&&which==="warmup"&&prep)words.push(safe(prep,180));
     if(actual?.[which]?.status==="skipped")words.push("skipped in the log");
     if(actual?.[which]?.status==="performed")words.push(`${actual[which].minutes} min reported performed`);
@@ -8332,7 +8432,7 @@ async function coachChangeTurn(q, stage = "all") {
   // 3. New requests, most specific first. All of these run on the device.
   const phaseTarget=coachActivePhaseRequest(q);
   if(phaseTarget){await coachActivePhaseTarget(q,phaseTarget);return true;}
-  const futurePhase=C.parseFuturePhaseTarget(q)||C.parseFuturePhaseActivity(q);
+  const futurePhase=C.parseFuturePhaseTarget(q)||C.parseFuturePhaseActivity(q)||C.parseFuturePhaseRoutine(q);
   if(futurePhase){await coachFuturePhaseTarget(q,futurePhase);return true;}
   const history = C.scopeOf(q) === "history" && C.parseHistoryCorrection(q);
   if (history) { await coachHistory(q, history); return true; }
@@ -8832,7 +8932,7 @@ async function ask(q) {
     const music=coachMusicTurn(q);
     if(music){const result=await music;if(result?.text)await coachPost(q,result.text);return;}
     if(await coachChangeTurn(q,"answers"))return;
-    if((coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseFuturePhaseActivity(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
+    if((coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseFuturePhaseActivity(q)||RWCoachActions.parseFuturePhaseRoutine(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
     const onDevice=equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
@@ -9704,6 +9804,7 @@ document.addEventListener("click", async e => {
   const a = b.dataset.act, A = ACTIVE, ei = +b.dataset.ei, si = +b.dataset.si;
   if(workoutPhaseWrite||finishingWorkout)return;
   switch (a) {
+    case "editPhaseRoutine": editPhaseRoutine(A,b.dataset.phase); break;
     case "phaseWalkthrough": phaseWalkthrough(A,b.dataset.phase); break;
     case "phaseGuideVoice": if(phaseGuideController?.dialog.isConnected)guide.listenForPhaseGuide(); break;
     case "editPhaseOpening": editPhaseOpening(A,b.dataset.phase); break;
@@ -10253,6 +10354,14 @@ document.addEventListener("input", e => {
     editBuf.phaseTargetValues||={...window.RWWorkoutPhases?.scheduledTargets(editBuf.day)};
     editBuf.phaseTargetValues[t.dataset.rwPhaseTarget]=t.value;
     return;
+  }
+  if(editBuf&&route()==="edit"&&(Object.hasOwn(t.dataset,"phaseRoutineActivity")||Object.hasOwn(t.dataset,"phaseRoutineMinutes"))){
+    const block=t.closest("[data-plan-phase-routine]");
+    if(block){
+      const minutes=[...block.querySelectorAll("[data-phase-routine-minutes]")];
+      (editBuf.phaseRoutineValues||={})[block.dataset.planPhaseRoutine]=[...block.querySelectorAll("[data-phase-routine-activity]")].map((field,i)=>({id:field.value,minutes:minutes[i].value}));
+      return;
+    }
   }
   if(editBuf&&route()==="edit"&&Object.hasOwn(t.dataset,"rwPhaseSequence")){
     editBuf.phaseSequenceValue=t.value;

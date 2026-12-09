@@ -1032,19 +1032,23 @@ window.RWGuidedSession = (() => {
       const scope = session;
       scope.applying = true;
       let result;
-      try { result = await dispatchAction({type:"log_set", target:old.target, workoutTarget:old.workoutTarget, values:old.values}); }
+      try { result = await dispatchAction({type:"log_set", target:old.target, workoutTarget:old.workoutTarget, values:old.values,
+        ...(old.setEffort?{setEffort:old.setEffort}:{})}); }
       finally { scope.applying = false; }
       if (session !== scope || !enabled()) return;
       if (!result.ok) {
         render();
-        return say(result.reason === "storage" ? "That set couldn’t be saved. Check in again to retry."
-          : "That set changed or its values are invalid. Check in again.");
+        return say(result.message||(result.reason === "storage" ? "That set couldn’t be saved. Check in again to retry."
+          : "That set changed or its values are invalid. Check in again."),true,false,old.privateRead===true);
       }
-      if (!enabled() || currentPrompt()) return;
+      if (!enabled()) return;
+      if(result.pain)return say("Set and feedback saved. Stop that movement if it hurts.",true,false,true);
+      if(currentPrompt())return;
       const rest = state().restEnd;
-      const text = rest ? `Got it. Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : "Logged. " + describeStep(currentSet());
+      const receipt=result.feedbackSaved?"Set and feedback saved. ":"";
+      const text = rest ? `${receipt||"Got it. "}Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : (receipt||"Logged. ") + describeStep(currentSet());
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
-      return say(text);
+      return say(text,false,false,result.feedbackSaved===true);
     }
     async function submit(text, expectedPrompt, explicitFeedback = false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
@@ -1102,6 +1106,7 @@ window.RWGuidedSession = (() => {
         return;
       }
       if(command.type==="get_workout_load_limit")return say(RWGuided.describeEquipmentLoadLimit(n?.e),true,false,true);
+      if(command.type==="invalid_set_effort")return say("Give exact reps and weight with units and one short rating, or take each step separately. Nothing was logged.",true,false,true);
       if(command.type==="invalid_under_limit_targets")return say("Give a positive weight with its unit and tell me the number of reps.",true,false,true);
       if(command.type==="under_limit_targets"){
         const exercise=n?.e, limit=RWGuided.equipmentLoadLimit(exercise);
@@ -1277,6 +1282,11 @@ window.RWGuidedSession = (() => {
         }
         if (command.type !== "set" || n.e.kind !== "strength") return reply("That check-in doesn’t match the next exercise. Use the workout fields for this set.");
         const z = n.e.sets[n.si];
+        const feedback=command.setEffort?RWGuided.setEffortFeedback(command.setEffort):null;
+        if(feedback&&(n.e.assisted||n.e.timed||n.e.sides||n.e.group||z.t!=="n"||z.feedback||window.RWWorkoutPhases?.timer(ACTIVE)))
+          return say("Use Train for this set’s numbers and feedback. Nothing was logged.",true,false,true);
+        if(command.ordinal&&String(command.ordinal)!==String(setNumber(n.e,n.si)))
+          return say("That set number doesn’t match the next unfinished set. Nothing was logged.",true,false,true);
         const unit = command.unit || S.settings.units;
         if (unit !== S.settings.units) return reply(`Use the workout’s current unit, ${S.settings.units === "kg" ? "kilograms" : "pounds"}.`);
         const previous = previousLoad(n.e, n.si, unit);
@@ -1293,8 +1303,9 @@ window.RWGuidedSession = (() => {
           return say("The saved weight is above today’s equipment limit. Tell me the weight you actually used.",true,false,true);
         const amount = load === "" ? " at bodyweight" : ` at ${load} ${unit === "kg" ? "kilograms" : "pounds"}${n.e.loadBasis === "each" ? " each" : n.e.loadBasis === "total" ? " total" : ""}`;
         const usingHistory = command.load === null && !command.bodyweight && z.w === "";
-        return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE), values:{w:String(load), r:String(command.reps), u:unit}},
-          `${n.e.name}, ${command.reps} reps${amount}${converted}${usingHistory ? ", using the last logged load" : ""}. Confirm or cancel.`);
+        return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE),
+          values:{w:String(load), r:String(command.reps), u:unit},...(feedback?{privateRead:true,setEffort:feedback.note}:{})},
+          `${n.e.name}, ${command.reps} reps${amount}${converted}${usingHistory ? ", using the last logged load" : ""}.${feedback?" Feedback for this set: "+feedback.note+".":""}${feedback?.effort==="pain"?" Stop that movement if it hurts.":""} Confirm or cancel.`);
       }
       if (command.type === "effort") {
         const filmed = cameraSet();

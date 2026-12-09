@@ -58,13 +58,25 @@ async def main():
         await page.reload()
         await expect(page.locator("#coachIn")).to_be_visible()
         await ctx.set_offline(True)
-        await send("Log 8 reps at 135 lb", "Review set to log")
+        await send("Log 8 reps at 135 lb and it felt fine but change my program", "Use one short effort rating")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==stale
+        compound="Log 8 reps at 135 lb and it felt too light"
+        await send(compound, "Review set to log")
+        await expect(page.get_by_role("dialog")).to_contain_text("Feedback for this set: it felt too light")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==stale
+        await page.evaluate("()=>{window.realSetWrite=RWDB.compareAndPutActive;RWDB.compareAndPutActive=async()=>{throw new Error('fixture storage error');}}")
         await page.get_by_role("button",name="Confirm set").click()
-        await expect(page.locator("#chat .msg.a").last).to_contain_text("Logged Barbell bench press, set 1: 8 reps at 135 lb.")
+        await expect(page.locator(".toast")).to_contain_text("The set couldn’t be saved")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==stale
+        await page.evaluate("()=>RWDB.compareAndPutActive=window.realSetWrite")
+        await send(compound, "Review set to log")
+        await page.get_by_role("button",name="Confirm set").click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Logged Barbell bench press, set 1: 8 reps at 135 lb. Saved how it felt too.")
         valid=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
         sets=valid[0]["exercises"][0]["sets"]
         assert sets[0]["done"] and (sets[0]["r"],sets[0]["w"],sets[0]["u"])==("8","135","lb")
-        assert not any(z["done"] for z in sets[1:])
+        assert sets[0]["feedback"]=={"note":"it felt too light","effort":"easy","stoppedEarly":False}
+        assert not any(z["done"] or z.get("feedback") for z in sets[1:])
         assert valid[0]["workoutNote"]=="Edited from a different view"
         assert valid[1]==original[1]
         await page.goto(BASE+"/#train")

@@ -181,3 +181,20 @@ test('private plan CSV restores a supported mixed warm-up sequence and rejects u
  assert.throws(()=>parse([headings,lifting].join('\n')),/needs both strength and cardio/);
  assert.throws(()=>parse([headings,lifting.replace('cardio first','anything first'),cardio].join('\n')),/use cardio first/);
 });
+
+test('private plan CSV round-trips bounded phase routines, not private load and notes',()=>{
+ const headings=H+',warm-up minutes,cool-down minutes,warm-up activity,cool-down activity,warm-up sequence,warm-up activity sequence,cool-down activity sequence';
+ const source=row+',7,4,,,,4 min rowing machine; 2 min stationary bike,2 min elliptical; 3 min rowing machine';
+ const parsed=parse([headings,source].join('\n'));
+ const data=parsed.blocks[0].days[0];
+ const result=P.privateShareCsv({...parsed,source:'Imported from pasted plan'},resolve);
+ assert.doesNotMatch(result,/75 lb|Easy, no grind/);
+ assert.deepEqual(parse(result).blocks[0].days[0].phaseRoutines,data.phaseRoutines);
+ assert.deepEqual(data.phaseRoutines.warmup,[{id:'rowing-machine-steady',minutes:4},{id:'spin-bike-steady',minutes:2}]);
+ assert.throws(()=>parse([headings,source.replace('2 min stationary bike','12 min stationary bike')].join('\n')),/at most 15 minutes/);
+ assert.throws(()=>parse([headings,source.replace('2 min stationary bike','2 min rowing machine')].join('\n')),/different activities/);
+ assert.throws(()=>parse([headings,source.replace('2 min stationary bike','2 min stationary bike; 1 min mystery')].join('\n')),/use sequences like/);
+ const unsafe=structuredClone(parsed);
+ unsafe.blocks[0].days[0].phaseRoutines.warmup[0].privateNote='test fixture hidden note';
+ assert.equal(P.privateShareCsv({...unsafe,source:'Imported from pasted plan'},resolve),null);
+});

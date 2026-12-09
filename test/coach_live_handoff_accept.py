@@ -226,8 +226,9 @@ async def main():
         await page.goto(BASE+"/#coach")
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
-        await tool("beyondrep_review_set","dropped-review","First set done: eight reps at 135 pounds")
+        await tool("beyondrep_review_set","dropped-review","First set done: eight reps at 135 pounds, and it felt too light")
         await expect(review).to_contain_text("set 1: 8 reps at 135 lb")
+        await expect(review).to_contain_text("Feedback: it felt too light")
         await page.evaluate("""()=>{fixtureCoachPeer.connectionState='failed';fixtureCoachPeer.onconnectionstatechange()}""")
         await expect(page.locator("#liveCoachStatus")).to_contain_text("unsaved review is still here")
         assert len(handshakes)==3 and await page.evaluate("fixtureMicStopped")==1
@@ -235,6 +236,7 @@ async def main():
         await review.get_by_role("button",name="Confirm set",exact=True).click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Logged Barbell bench press")
         assert (await sets())[0]["r"]=="8" and (await sets())[0]["w"]=="135"
+        assert (await sets())[0]["feedback"]=={"note":"it felt too light","effort":"easy","stoppedEarly":False}
         assert len(handshakes)==3 and await page.evaluate("fixtureMicOpened")==1
         assert not other_calls, other_calls
         assert not errors, errors
