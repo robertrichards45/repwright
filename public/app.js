@@ -10229,7 +10229,7 @@ async function readCommittedSetStatus(mode, requestedHistory) {
   if (!latest) return `The log doesn’t show the order those sets were completed. Open ${where} to check a specific set.`;
   return formatCommittedSetStatus(latest,workout,where,mode,previous);
 }
-async function readCommittedNamedSetStatus({number,exercise}) {
+async function readCommittedNamedSetStatus({number,exercise,metric}) {
   const active=ACTIVE, expected=guidedWorkoutKey(active);
   if(!active)return "There isn’t an active workout. Open Train or choose a saved workout in History.";
   const saved=await RWDB.get("kv","active").catch(()=>null);
@@ -10247,7 +10247,27 @@ async function readCommittedNamedSetStatus({number,exercise}) {
   const labels=setLabelSeq(e);
   const rows=e.sets.flatMap((set,si)=>set.t==="n"&&labels[si]===String(number)?[{exercise:e,set,si}]:[]);
   if(rows.length!==1)return "That exact numbered set isn’t in the current workout. Open Train to check its labels.";
-  if(rows[0].set.done!==true)return `${e.name}, set ${number}, hasn’t been logged. Unfinished entries aren’t counted.`;
+  const row=rows[0].set;
+  if(row.done!==true||row.excludeFromWorkout)return `${e.name}, set ${number}, hasn’t been logged. Unfinished entries aren’t counted.`;
+  if(metric){
+    if(typeof e.uid!=="string"||!e.uid||saved.exercises.filter(item=>item?.uid===e.uid).length!==1||
+       typeof row.id!=="string"||!row.id||e.sets.filter(item=>item.id===row.id).length!==1)
+      return "I couldn’t verify the exact numbered row. Open Train to check the set.";
+    const label=`${e.name}, set ${number}`;
+    if(metric==="rir")return formatCommittedSetStatus(rows[0],saved,"Train","rir",false);
+    if(metric==="reps"){
+      const reps=typeof row.r==="number"||typeof row.r==="string"&&/^\d{1,4}$/.test(row.r)?Number(row.r):NaN;
+      return !e.timed&&!builtInTimedHold(e,row)&&Number.isSafeInteger(reps)&&reps>0&&reps<=1000
+        ?`Logged ${reps} ${reps===1?"rep":"reps"} for ${label}.`:`No rep count is saved for ${label}.`;
+    }
+    if(metric==="load"){
+      const load=typeof row.w==="number"||typeof row.w==="string"&&/^(?:\d{1,5}(?:\.\d{1,6})?|\.\d{1,6})$/.test(row.w)
+        ?Number(row.w):NaN;
+      const basis=e.assisted?" assistance":e.loadBasis==="each"?" each":e.loadBasis==="total"?" total":"";
+      return Number.isFinite(load)&&load>0&&load<=10000&&["lb","kg"].includes(row.u)
+        ?`Logged ${load} ${row.u}${basis} for ${label}.`:`No weight with a verified unit is saved for ${label}.`;
+    }
+  }
   return formatCommittedSetStatus(rows[0],saved,"Train","named",false);
 }
 function exactNamedRoundDistance(exercise,row){

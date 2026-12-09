@@ -9,9 +9,49 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
+async def direct_coach_entry_focus(browser):
+    """A keyboard user enters and leaves the local Coach dialog without losing their place."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    posts=[]
+    async def local(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            posts.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#today")
+    opener=page.get_by_role("button",name="Talk to Coach",exact=True)
+    panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+    async def open_panel():
+        await opener.focus()
+        await page.keyboard.press("Enter")
+        await expect(panel).to_be_visible()
+        await expect(panel.get_by_role("heading",name="Talk to Coach",exact=True)).to_be_focused()
+    await open_panel()
+    await panel.get_by_role("button",name="Close",exact=True).click()
+    await expect(panel).to_have_count(0)
+    await expect(opener).to_be_focused()
+    await open_panel()
+    await page.keyboard.press("Escape")
+    await expect(panel).to_have_count(0)
+    await expect(opener).to_be_focused()
+    # A navigation is different from dismissing the modal on the same screen.
+    await open_panel()
+    await panel.get_by_role("link",name="Coach settings",exact=True).click()
+    await expect(page).to_have_url(BASE+"/#settings/coach")
+    await expect(panel).to_have_count(0)
+    assert await opener.count()==0 and not posts,posts
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
+        await direct_coach_entry_focus(browser)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
         handshakes, other_calls = [], []
         async def route(r):
@@ -863,6 +903,14 @@ async def automatic_feedback(browser):
             assert len(await page.evaluate("()=>fixtureLivePlayback"))==(1 if cache=="warm" else 0)
             if cache=="warm":
                 assert await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].feedback.effort")=="easy"
+                snapshot=await page.evaluate("()=>RWDB.get('kv','active')")
+                calls_before=(len(general_chat),len(general_speech),len(receipts))
+                await page.locator("#liveCoachText").fill("How many reps did I record for set 1 of Barbell bench press?")
+                await page.locator("#liveCoachSend").click()
+                await expect(status).to_contain_text("Logged 8 reps for Barbell bench press, set 1.")
+                assert expected not in await status.inner_text()
+                assert await page.evaluate("()=>RWDB.get('kv','active')")==snapshot
+                assert (len(general_chat),len(general_speech),len(receipts))==calls_before
                 # General, explicit paid-capable speech still uses its original
                 # generation path (mocked response here, no provider egress).
                 n=await page.evaluate("()=>fixtureLocalTurns.length")
