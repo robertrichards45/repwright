@@ -3433,6 +3433,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     Object.assign(z,original);
   };
   if (!z.done) {
+    delete z.rir;
     if (values) Object.assign(z,values);
     const row = $(`#ex-${e.uid} tbody tr:nth-child(${si + 1})`);
     if (usePlaceholders && e.kind === "cardio" && si < Number(e.target?.sets)) {
@@ -3448,6 +3449,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   } else {
     z.done = false;
     delete z.at;
+    delete z.rir;
     if(cancelCurrentRest){
       restEnd=workout.restEnd=0;restFor=workout.restFor="";
       delete workout.restSource;
@@ -3665,7 +3667,35 @@ function reviewedCardioMetricPair(workout,action) {
   const before=[z.hr?z.hr+" BPM":"No heart rate",cardioDistance(e,z)?.value||"no distance"].join(" · ");
   return {ok:true,exercise:e.name,exerciseId:e.uid,set:z.id,target:guidedWorkoutKey(workout),before,after,dist};
 }
-const lastGuidedEdits = new Set(["undo_last_set","update_set","update_set_load","update_set_pair","record_heart_rate","record_distance","record_duration","record_effort","record_cardio_metric_pair"]);
+const validActualRir=value=>Number.isInteger(value)&&value>=0&&value<=10;
+const rirReviewHelp="Give one actual whole number from 0 to 10, like “three reps in reserve.” Nothing was saved.";
+function actualRirIntent(words) {
+  const text=String(words??"").trim();
+  const actual=text.replace(/^(?:(?:hey|ok|okay) coach[,.:]? )?(?:(?:log|record) (?:my )?)?/i,"");
+  const value=RWGuided.parseRepsInReserve(actual);
+  if(value!==null)return {type:"record_set_rir",value};
+  if(text.length>140||/[?\r\n]/.test(text))return null;
+  if(/^rir(?= *[:=]| *[-+]?\d| +(?:about|around|zero|one|two|three|four|five|six|seven|eight|nine|ten)\b|[.!]*$)/i.test(actual)||
+     /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|\d+)(?:[ -]+(?:or |to )?(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+))?(?: more in the tank| reps? in reserve)\b/i.test(actual))
+    return {type:"invalid_set_rir"};
+  return null;
+}
+function reviewedSetRir(workout,action) {
+  const fail=message=>({ok:false,message:message+" Nothing was saved."});
+  if(!validActualRir(action.value))return {ok:false,message:rirReviewHelp};
+  if(!workout||workout.interval||workout.outdoorRun||workout.phaseTimer)
+    return fail("Open the workout in Train when the cardio or phase tracker isn’t running.");
+  const last=lastLoggedSet(workout), e=last?.exercise, z=last?.set;
+  if(!z||!e.uid||!z.id||e.kind!=="strength"||e.skipped||e.assisted||e.timed||e.sides||e.group||z.t!=="n"||z.side||
+     workout.exercises.filter(row=>row.uid===e.uid).length!==1||e.sets.filter(set=>set.id===z.id).length!==1||
+     workout.exercises.some(row=>row.sets.some(set=>set!==z&&set.done&&(!Number.isFinite(set.at)||set.at===z.at))))
+    return fail("I couldn’t identify the last completed set as one regular lifting set.");
+  if(z.rir===action.value)return fail("That set already shows "+action.value+" reps in reserve.");
+  return {ok:true,exercise:e.name,exerciseId:e.uid,set:z.id,target:guidedWorkoutKey(workout),number:setLabelSeq(e)[last.si],
+    before:validActualRir(z.rir)?z.rir+" reps in reserve":"No reps-in-reserve rating",after:action.value+" reps in reserve"};
+}
+const rirUnverified="I couldn’t verify the reps-in-reserve rating. Refresh Train to check what was saved before trying again.";
+const lastGuidedEdits = new Set(["undo_last_set","update_set","update_set_load","update_set_pair","record_heart_rate","record_distance","record_duration","record_effort","record_cardio_metric_pair","record_set_rir"]);
 function reviewedSetPair(workout,action){
   if(!workout)return {ok:false,message:"Start or reopen the workout in Train before correcting a set."};
   if(workout.interval||workout.outdoorRun)return {ok:false,message:"Stop the active cardio tracker before correcting a lifting set."};
@@ -3752,6 +3782,14 @@ async function dispatchGuidedAction(action) {
     return {ok:true,message:coachEquipmentReadback(action.scope,workout)};
   if(action?.type==="preview_repeat_same_load")return previewRepeatSameLoad(workout,next,{...action,type:"repeat_same_load"});
   if(action?.type==="preview_cardio_metric_pair")return reviewedCardioMetricPair(workout,action);
+  if(action?.type==="preview_set_rir"){
+    const review=reviewedSetRir(workout,action);
+    if(!review.ok)return review;
+    const saved=await RWDB.get("kv","active").catch(()=>null);
+    if(ACTIVE!==workout||guidedWorkoutKey(workout)!==review.target||guidedWorkoutKey(saved)!==review.target)
+      return {ok:false,message:"The workout changed. Review the set in Train. Nothing was saved."};
+    return review;
+  }
   if (!workout || !action || !Object.hasOwn(action,"type")) return {ok:false, reason:"changed"};
   if(action.type==="preview_update_set_pair")return reviewedSetPair(workout,action);
   if(action.type==="under_limit_targets"){
@@ -3919,8 +3957,13 @@ async function dispatchGuidedAction(action) {
       if (action.type === "undo_last_set") {
         entry.done = false;
         delete entry.at;
+        delete entry.rir;
         if (last.exercise.kind === "cardio") entry.excludeFromWorkout = true;
         if (cancelRest) { draft.restEnd = 0; draft.restFor = ""; delete draft.restSource; }
+      } else if(action.type==="record_set_rir"){
+        const reviewed=reviewedSetRir(workout,action);
+        if(!reviewed.ok||reviewed.exerciseId!==last.exercise.uid||reviewed.set!==last.set.id)return {ok:false,reason:"invalid",message:reviewed.message};
+        entry.rir=action.value;
       } else if(action.type==="record_cardio_metric_pair"){
         const reviewed=reviewedCardioMetricPair(workout,action);
         if(!reviewed.ok||reviewed.exerciseId!==last.exercise.uid||reviewed.set!==last.set.id)return {ok:false,reason:"invalid",message:reviewed.message};
@@ -3986,6 +4029,15 @@ async function dispatchGuidedAction(action) {
     }
     if (last) {
       const entry = draft.exercises[last.ei].sets[last.si];
+      if(action.type==="record_set_rir"){
+        const saved=await RWDB.get("kv","active").catch(()=>null);
+        if(!sameJson(saved,draft)||ACTIVE!==workout||guidedWorkoutKey(workout)!==expected)
+          return {ok:false,reason:"unverified",message:rirUnverified};
+        last.set.rir=entry.rir;
+        render();
+        return {ok:true,message:`Saved ${entry.rir} reps in reserve for ${last.exercise.name}, set ${setLabelSeq(last.exercise)[last.si]}.`,
+          undo:{type:"active",before:expected,after:JSON.stringify(draft)}};
+      }
       if(action.type==="record_cardio_metric_pair"){
         const saved=await RWDB.get("kv","active").catch(()=>null);
         if(!sameJson(saved,draft)||ACTIVE!==workout||guidedWorkoutKey(workout)!==expected)
@@ -3998,7 +4050,7 @@ async function dispatchGuidedAction(action) {
           undo:{type:"active",before:expected,after:JSON.stringify(draft)}};
       }
       Object.assign(last.set,entry);
-      if (action.type === "undo_last_set") delete last.set.at;
+      if (action.type === "undo_last_set") {delete last.set.at;delete last.set.rir;}
       if (action.type === "record_distance") last.exercise.distanceMode = draft.exercises[last.ei].distanceMode;
       if (cancelRest) {
         restEnd = workout.restEnd = 0;
@@ -4019,6 +4071,7 @@ async function dispatchGuidedAction(action) {
     render();
     return {ok:true, exercise:next.e.name};
   } catch (error) {
+    if(action.type==="record_set_rir")return {ok:false,reason:"unverified",message:rirUnverified};
     if(action.type==="record_cardio_metric_pair")return {ok:false,reason:"unverified",message:"I couldn’t verify both readings. Refresh Train to check what was saved before trying again."};
     return {ok:false, reason:error.message === "guided_stale" ? "changed" : "storage"};
   } finally { guidedWrite = false; }
@@ -4113,9 +4166,9 @@ function lastStrengthSet(workout) {
     exercise.sets.filter(set => set.done && set.at).map(set => ({exercise,set}))).sort((a,b) => b.set.at - a.set.at)[0];
 }
 function setFeedbackSummary(set, label) {
-  const f = set.feedback;
-  if (!f) return "";
-  return `<p class="small mute" data-set-feedback><b>Set ${esc(label)} feedback:</b> ${esc([EFFORTS[f.effort], f.stoppedEarly ? "Stopped early" : "", f.note].filter(Boolean).join(" · "))}</p>`;
+  const f = set.feedback, rir=validActualRir(set.rir)&&set.done?set.rir+" reps in reserve":"";
+  if (!f&&!rir) return "";
+  return `<p class="small mute" data-set-feedback><b>Set ${esc(label)} feedback:</b> ${esc([EFFORTS[f?.effort], f?.stoppedEarly ? "Stopped early" : "", f?.note,rir].filter(Boolean).join(" · "))}</p>`;
 }
 const ENJOYMENT = {again:"I would do this again", different:"I’d prefer a different exercise"};
 function exerciseFeedbackText(feedback) {
@@ -8173,7 +8226,7 @@ function liveCoach(previewOnly = false) {
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
+      if(cardio||actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
          coachUnscopedPhaseRequest(words)||pairedPhaseQuestion()||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
@@ -8194,7 +8247,7 @@ function liveCoach(previewOnly = false) {
         return {text:"Use the written rest review in BeyondRep to control the timer. Nothing was changed here.",saved:false};
       if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
         return {text:"Choose the workout scope in BeyondRep. Nothing was changed here.",saved:false};
-      if(coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
+      if(actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
         return {text:"Open the written review in BeyondRep to correct that saved set. Nothing was changed here.",saved:false};
       return coachVoiceChange(words,options);
     },
@@ -9928,6 +9981,19 @@ function coachCloudChange(text) {
   return {content:content + (skipped ? "\n\n" + skipped.trim() : ""),
     change:{id, status:"pending", title, rows:plan.rows, reason:plan.reason, scope:label, major:true}};
 }
+async function coachLocalSetRir(q,parsed){
+  const noChange=message=>coachPost(q,message,{movementNoWriteAt:Date.now()});
+  if(parsed.type==="invalid_set_rir")return noChange(rirReviewHelp);
+  const review=await dispatchGuidedAction({...parsed,type:"preview_set_rir"});
+  if(!review.ok)return noChange(review.message);
+  const expires=Date.now()+90000;
+  return offerCoachChange(q,{title:"Log reps in reserve",localSetCorrection:true,scopeLabel:"This completed lifting set only",
+    rows:[{label:`${review.exercise}, set ${review.number}`,before:review.before,after:review.after}]},async()=>{
+      if(Date.now()>=expires)return {ok:false,stale:true,message:"That review expired. Ask again from Train."};
+      const result=await dispatchGuidedAction({...parsed,target:review.target,exercise:review.exerciseId,set:review.set});
+      return result.ok?result:{...result,stale:true,message:result.message||"The workout changed. Review the set in Train."};
+    },`Record ${review.after} for ${review.exercise}, set ${review.number}? Nothing changes until you confirm.`);
+}
 function coachCardioMetricPairRequested(words){
   return cardioMetricPairIntent(RWGuided.parse(words).type);
 }
@@ -9995,6 +10061,8 @@ async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
+  const rir=actualRirIntent(q);
+  if(rir){await coachLocalSetRir(q,rir);return true;}
   if(cardioMetricPairIntent(parsed.type)){await coachActiveCardioMetricPair(q,parsed);return true;}
   if(parsed.type==="skip_rest_timer"){await coachRestSkip(q);return true;}
   if(parsed.type==="get_rest_timer"){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
@@ -12330,7 +12398,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

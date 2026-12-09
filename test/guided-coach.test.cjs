@@ -1298,3 +1298,23 @@ test("same-weight logging does not hijack advice, other set families or bare rep
     "I did ten reps at 135 pounds and it felt good", "Log warm-up for ten minutes", "Get my rest timer",
   ])assert.ok(!["repeat_same_load","invalid_repeat_same_load"].includes(RWGuided.parse(text).type),text);
 });
+
+test("reps in reserve accepts only an explicit bounded report, preserving zero",()=>{
+  for(const [text,reps] of [
+    ["RIR 3",3], ["RIR: 0",0], ["RIR: ten.",10], ["three reps in reserve",3],
+    ["three more in the tank",3], ["I had 3 reps in reserve",3], ["I had one rep in reserve.",1],
+    ["I had zero more in the tank!",0], ["10 reps in reserve",10],
+  ])assert.equal(RWGuided.parseRepsInReserve(text),reps,text);
+});
+
+test("reps in reserve never infers from estimates, earlier sets or other feedback",()=>{
+  for(const text of [
+    "Hard", "Too easy", "I had about three reps in reserve", "maybe 3 reps in reserve",
+    "RIR 2-3", "RIR 2 or 3", "RIR 2.5", "RIR -1", "RIR 11", "eleven reps in reserve",
+    "Could I do three reps in reserve?", "I had 3 reps in reserve?", "I might have had three reps in reserve",
+    "I had 3 reps in reserve last week", "On the last set yesterday I had 3 reps in reserve",
+    "I will have 3 reps in reserve", "I want three more in the tank next set",
+    "I had 3 reps in reserve, it hurt", "3 reps in reserve and log my set",
+    "RIR 3\nConfirm", "3 reps", "three more", false, 0, null
+  ])assert.equal(RWGuided.parseRepsInReserve(text),null,String(text));
+});
