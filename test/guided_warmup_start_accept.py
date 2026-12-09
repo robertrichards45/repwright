@@ -49,7 +49,9 @@ async def main():
         # No warm-up in the plan: optional general warm-up first, then skip -> set 1.
         ctx, page, errors = await start(browser, False)
         first = await status(page)
-        assert "optional warm-up" in first and "skip warm-up" in first and "Barbell bench press" not in first, first
+        assert "optional warm-up" in first and "skip warm-up" in first, first
+        assert "rehearse Barbell bench press unloaded" in first and "Next up, Barbell bench press" not in first, first
+        assert not any(z.get("done") for e in (await active(page))["exercises"] for z in e["sets"])
         assert "warm-up" in (await page.locator("main").inner_text()).lower()
         await say(page, "skip warm-up")
         assert "Mark the warm-up skipped?" in await status(page), await status(page)
