@@ -240,7 +240,24 @@ window.addEventListener("offline", () => { SERVER.online = false; redrawAfterCon
 
 /* ================= native iPhone shell bridge (no-ops in a browser) ================= */
 const NATIVE = () => !!window.ReactNativeWebView;
-function native(msg) { try { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(msg)); } catch {} }
+let nativeGuidedCaptureId=null, privateWorkoutDictation=null;
+function native(msg) {
+  try {
+    if(!window.ReactNativeWebView)return false;
+    window.ReactNativeWebView.postMessage(JSON.stringify(msg));
+    if(msg.type==="guidedListen"||msg.type==="guidedStop"){
+      const previous=nativeGuidedCaptureId;
+      nativeGuidedCaptureId=msg.type==="guidedListen"?msg.id:null;
+      if(previous&&previous===privateWorkoutDictation?.id&&nativeGuidedCaptureId!==previous)
+        stopPrivateWorkoutDictation("Dictation ended. Your draft is unchanged.",false);
+    }
+    return true;
+  }catch{return false;}
+}
+window.addEventListener("rw-guided-result",event=>{
+  const id=event.detail?.id;
+  if(id!=null&&id===nativeGuidedCaptureId&&id!==privateWorkoutDictation?.id)nativeGuidedCaptureId=null;
+});
 const haptic = style => native({type:"haptic", style});
 /* ================= AI (server-side, opt-in) ================= */
 function aiReady() { return SERVER.ai && SERVER.online; }
@@ -605,6 +622,7 @@ function dismissSheet(event, expected = $("#sheet")) {
 function closeSheet() {
   const s=$("#sheet");
   if(s){
+    if(privateWorkoutDictation&&s.contains(privateWorkoutDictation.form))stopPrivateWorkoutDictation();
     if(phaseGuideController?.dialog===s){phaseGuideController.cancelTimer();phaseGuideController=null;}
     s.remove();
   }
@@ -658,7 +676,13 @@ async function refreshFromOtherWindow() {
   render();
   if (JSON.stringify(ACTIVE) !== before) toast(ACTIVE ? "Workout updated from another window." : "This workout was finished or discarded in another window.");
 }
-if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(queueOtherWindowRefresh);
+if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
+  // A recap sheet can defer normal cross-window refresh. End its local
+  // microphone lease immediately if another tab may have started a workout.
+  if(privateWorkoutDictation&&(event?.store==="kv"||event?.store==="sessions"))
+    stopPrivateWorkoutDictation("Workout data changed in another window. Your draft is unchanged.");
+  queueOtherWindowRefresh();
+});
 document.addEventListener("focusout", () => { if (otherWindowChanged) queueOtherWindowRefresh(); });
 // RW-P55.06: keyboard users can dismiss a sheet the same way a tap outside it does.
 document.addEventListener("keydown", e => { if (e.key === "Escape") dismissSheet(e); });
@@ -713,6 +737,7 @@ const routeArg = () => decodeURIComponent((location.hash || "").split("/").slice
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); }
 let lastRoute = null, appLoaded = false;
 function render() {
+  if(privateWorkoutDictation&&!privateWorkoutDictationAvailable())stopPrivateWorkoutDictation();
   if(appLoaded) {
     cancelOutdatedPhaseAlarm();
     if(cardioChime&&!cardioChime.owns())invalidateCardioChime();
@@ -5020,6 +5045,32 @@ function storedOverallFeedback(session) {
   return {effort:value?.version===1&&Number.isInteger(value.effort)&&value.effort>=1&&value.effort<=10?String(value.effort):"",
     note:value?.version===1&&typeof value.note==="string"?value.note.slice(0,overallFeedbackMax):""};
 }
+let privateWorkoutDictationNonce=0;
+const privateWorkoutDictationAvailable=()=>NATIVE()&&window.RW_NATIVE?.guidedCoach===true&&
+  !S.settings.coachMicMuted&&!ACTIVE;
+function stopPrivateWorkoutDictation(message="",stopNative=true){
+  const capture=privateWorkoutDictation;
+  if(!capture)return;
+  privateWorkoutDictation=null;
+  clearTimeout(capture.timeout);
+  capture.observer?.disconnect();
+  if(nativeGuidedCaptureId===capture.id){
+    nativeGuidedCaptureId=null;
+    if(stopNative)native({type:"guidedStop"});
+  }
+  if(capture.form.isConnected&&message)capture.status.textContent=message;
+  capture.update();
+}
+window.addEventListener("hashchange",()=>stopPrivateWorkoutDictation());
+window.addEventListener("pagehide",()=>stopPrivateWorkoutDictation());
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopPrivateWorkoutDictation();});
+window.addEventListener("rw-guided-result",event=>{
+  const capture=privateWorkoutDictation;
+  if(!capture||event.detail?.id!==capture.id||nativeGuidedCaptureId!==capture.id||capture.received)return;
+  capture.received=true;
+  nativeGuidedCaptureId=null; // Native has ended this exact one-shot before emitting its final result.
+  void capture.accept(event.detail);
+});
 function overallWorkoutFeedbackHtml(session) {
   if(!hasOverallFeedbackEntry(session))return "";
   const current=storedOverallFeedback(session);
@@ -5032,7 +5083,8 @@ function overallWorkoutFeedbackHtml(session) {
       </select></label>
       <label class="f">Private workout feedback (optional)<textarea name="note" aria-label="Private workout feedback (optional)" rows="2" maxlength="${overallFeedbackMax}" placeholder="What felt good or hard?">${esc(current.note)}</textarea></label>
       <div class="row wrap"><button type="submit" class="btn sm">Save workout feedback</button>
-        <button type="button" class="btn sm" data-feedback-reload hidden>Load saved feedback</button></div>
+        <button type="button" class="btn sm" data-feedback-reload hidden>Load saved feedback</button>
+        ${privateWorkoutDictationAvailable()?'<button type="button" class="btn sm" data-feedback-dictate>Dictate private feedback</button><button type="button" class="btn sm" data-feedback-stop-dictation hidden>Stop dictation</button>':""}</div>
       <p class="small mute" role="status"></p>
     </form>
   </section>`;
@@ -5043,6 +5095,13 @@ function bindOverallWorkoutFeedback(root,session) {
   const id=session.id, identity=overallFeedbackIdentity(session);
   const [effort,note]=[form.elements.namedItem("effort"),form.elements.namedItem("note")];
   const save=form.querySelector('[type="submit"]'), reload=form.querySelector("[data-feedback-reload]"), status=form.querySelector('[role="status"]');
+  const dictate=form.querySelector("[data-feedback-dictate]"), stop=form.querySelector("[data-feedback-stop-dictation]");
+  const updateDictation=()=>{
+    if(!dictate)return;
+    const owns=privateWorkoutDictation?.form===form;
+    dictate.disabled=owns||!!draftFor()?.busy;
+    stop.hidden=!owns;
+  };
   let base=overallFeedbackSignature(session);
   const draftFor=()=>{
     const saved=overallFeedbackDrafts.get(id);
@@ -5064,6 +5123,7 @@ function bindOverallWorkoutFeedback(root,session) {
     status.textContent=entry?.status||"";
     [effort,note,save,reload].forEach(control=>{control.disabled=!!entry?.busy;});
     reload.hidden=!entry?.conflict;
+    updateDictation();
   };
   const sameEntry=latest=>hasOverallFeedbackEntry(latest)&&overallFeedbackIdentity(latest)===identity;
   const cache=(latest,expected)=>{
@@ -5071,8 +5131,52 @@ function bindOverallWorkoutFeedback(root,session) {
     if(i>=0&&JSON.stringify(SESS[i])===expected)SESS[i]=latest;
     else queueOtherWindowRefresh();
   };
+  if(dictate)dictate.onclick=async event=>{
+    if(!event.isTrusted||privateWorkoutDictation||nativeGuidedCaptureId!=null||!privateWorkoutDictationAvailable()||
+       !form.isConnected||document.hidden||draftFor()?.busy||draftFor()?.conflict)return;
+    const sheetAtTap=form.closest("#sheet"), hash=location.hash;
+    const sameView=()=>form.isConnected&&location.hash===hash&&!document.hidden&&privateWorkoutDictationAvailable()&&
+      !draftFor()?.busy&&!draftFor()?.conflict&&$("#sheet")===sheetAtTap;
+    const isExact=async()=>{
+      const [latest,active]=await Promise.all([RWDB.get("sessions",id),RWDB.get("kv","active")]).catch(()=>[]);
+      return !active&&sameEntry(latest);
+    };
+    const idNonce=`private-feedback-${Date.now()}-${++privateWorkoutDictationNonce}`;
+    const capture=privateWorkoutDictation={id:idNonce,form,status,update:updateDictation,received:false};
+    const isCurrent=()=>privateWorkoutDictation===capture&&sameView();
+    const cancel=message=>{if(privateWorkoutDictation===capture)stopPrivateWorkoutDictation(message);};
+    capture.accept=async detail=>{
+      if(!isCurrent())return cancel();
+      const text=typeof detail.text==="string"&&!detail.notice?detail.text.replace(/[\u0000-\u001f\u007f-\u009f]/g," ").trim():"";
+      if(!text)return cancel("No private note was heard. Type it or try dictation again.");
+      const exact=await isExact();
+      if(!isCurrent())return cancel();
+      if(!exact)return cancel("This workout changed. Your draft is unchanged.");
+      const left=note.value, draftNote=left+(left.trim()?" "+text:text);
+      if(draftNote.length>overallFeedbackMax)return cancel("The note is full. Edit it before adding more dictation.");
+      stopPrivateWorkoutDictation("",false);
+      const data=draft();
+      note.value=data.note=draftNote;
+      data.effort=effort.value;
+      data.status="Dictation added to your draft. Edit it or choose Save workout feedback.";
+      show(data);
+    };
+    stop.onclick=()=>cancel("Dictation stopped. Your draft is unchanged.");
+    if(typeof MutationObserver==="function"){
+      capture.observer=new MutationObserver(()=>{if(!sameView())cancel();});
+      capture.observer.observe(document.body,{subtree:true,childList:true});
+    }
+    capture.timeout=setTimeout(()=>cancel("Dictation timed out. Type your feedback or try again."),15000);
+    updateDictation();status.textContent="Preparing on-device dictation…";
+    const exact=await isExact();
+    if(!isCurrent()||nativeGuidedCaptureId!=null)return cancel("Dictation couldn’t start. Your draft is unchanged.");
+    if(!exact)return cancel("This workout changed. Your draft is unchanged.");
+    status.textContent="Listening on this device. Speak once.";
+    if(!native({type:"guidedListen",id:idNonce}))return cancel("Couldn’t start on-device dictation. You can still type.");
+  };
   show(draftFor(),true);
-  form.addEventListener("input",()=>{
+  form.addEventListener("input",event=>{
+    if(event.target===note&&privateWorkoutDictation?.form===form)stopPrivateWorkoutDictation();
     const data=draft();
     if(data.busy)return;
     data.effort=effort.value;data.note=note.value;
@@ -5080,6 +5184,7 @@ function bindOverallWorkoutFeedback(root,session) {
     show(data);
   });
   reload.onclick=async()=>{
+    if(privateWorkoutDictation?.form===form)stopPrivateWorkoutDictation();
     const data=draftFor();
     if(!data||data.busy||!data.conflict)return;
     data.busy=true;show(data);
@@ -5097,6 +5202,7 @@ function bindOverallWorkoutFeedback(root,session) {
   };
   form.onsubmit=async event=>{
     event.preventDefault();
+    if(privateWorkoutDictation?.form===form)stopPrivateWorkoutDictation();
     const data=draft();
     if(data.busy)return;
     data.effort=effort.value;data.note=note.value;

@@ -234,7 +234,7 @@ async def same_weight_review(browser):
           if(mode==='wrong-unit')prior.u='kg';
           const bench={uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',
             target:{sets:3,reps:'8',load:'145 lb',rest:mode.startsWith('quad-')?120:0},
-            sets:[...((mode==='other-exercise'||mode==='quad-first')?[]:[prior]),row('next',false,''),row('untouched',false,'')]};
+            sets:[...((mode==='other-exercise'||mode==='quad-first')?[]:[prior]),row('next',false,''),...(mode==='quad-final'?[]:[row('untouched',false,'')])]};
           if(mode==='assisted')bench.assisted=true;
           if(mode==='timed')bench.timed=true;
           if(mode==='one-sided'){bench.sides=true;bench.sets[0].side='L';}
@@ -366,12 +366,12 @@ async def same_weight_review(browser):
     first="First set done: eight reps at 135 pounds, this set felt hard, and I had two reps left"
     second="Second set done: eight reps at 135 pounds, this set felt hard, and I had two reps left"
     approve=review.get_by_role("button",name="Confirm set",exact=True)
-    async def exact_four(before,idx):
-        await page.wait_for_function("async i=>(await RWDB.get('kv','active')).exercises[1].sets[i].rir===2",arg=idx)
+    async def exact_four(before,idx,rir=2):
+        await page.wait_for_function("async ([i,n])=>(await RWDB.get('kv','active')).exercises[1].sets[i].rir===n",arg=[idx,rir])
         after=await read()
         current=after[0]["exercises"][1]["sets"][idx]
         original=before[0]["exercises"][1]["sets"][idx]
-        assert (current["done"],current["r"],current["w"],current["u"],type(current["rir"]),current["rir"]) == (True,"8","135","lb",int,2)
+        assert (current["done"],current["r"],current["w"],current["u"],type(current["rir"]),current["rir"]) == (True,"8","135","lb",int,rir)
         assert current["feedback"]["effort"]=="hard" and current["feedback"]["note"]=="This set felt hard"
         assert current["at"]>=before[0]["start"]
         before[0]["exercises"][1]["sets"][idx]=current
@@ -460,6 +460,58 @@ async def same_weight_review(browser):
     await exact_four(before,1)
     assert await page.evaluate("()=>guidedRetryAttempts")==2
     assert await page.evaluate("()=>sameWeightMic.filter(m=>m.type==='restStart').length")==start_count+1
+    final_command=second.replace("two reps left","zero reps left")
+    receipt=page.get_by_role("status",name="Saved set receipt",exact=True)
+    async def prep_final():
+        await seed("quad-final")
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        prior=await read()
+        assert len(prior[0]["exercises"][1]["sets"])==2
+        await dictate(final_command)
+        await expect(status).to_contain_text("0 reps in reserve")
+        await expect(guide_confirm).to_have_count(1)
+        await expect(receipt).not_to_be_visible()
+        assert await read()==prior and not paid
+        return prior
+    for outcome in ("failed","stale","saved"):
+        prior=await prep_final()
+        if outcome=="failed":
+            await page.evaluate("""()=>{
+              const real=RWDB.compareAndPutActive;
+              RWDB.compareAndPutActive=async()=>{RWDB.compareAndPutActive=real;throw Error('fixture pre-commit failure');};
+            }""")
+        elif outcome=="stale":
+            await page.evaluate("""async()=>{
+              const active=await RWDB.get('kv','active');
+              active.workoutNote='Newer private note';await RWDB.put('kv','active',active);
+            }""")
+            prior=await read()
+        listens=await page.evaluate("()=>sameWeightMic.filter(m=>m.type==='guidedListen').length")
+        await guide_confirm.click()
+        if outcome!="saved":
+            if outcome=="failed":
+                await expect(page.get_by_role("button",name="Retry saving set",exact=True)).to_be_visible()
+            else:
+                await expect(status).to_contain_text(re.compile("changed|expired",re.I))
+            await expect(receipt).not_to_be_visible()
+            assert await read()==prior
+            continue
+        await exact_four(prior,1,0)
+        await expect(status).to_contain_text("How did that exercise feel overall?")
+        await expect(page.locator(".toast")).not_to_be_visible(timeout=7000)
+        await expect(receipt).to_be_visible()
+        for marker in ("Logged Barbell bench press, set 2: 8 reps at 135 lb","Effort: Hard","Reps in reserve: 0"):
+            await expect(receipt).to_contain_text(marker)
+        await expect(status).to_contain_text("How did that exercise feel overall?")
+        assert not (await read())[0]["exercises"][1].get("feedback")
+        assert await page.evaluate("()=>sameWeightMic.filter(m=>m.type==='guidedListen').length")==listens and not paid
+        await page.goto(BASE+"/#coach")
+        await expect(receipt).not_to_be_visible()
+        assert await read()==prior
     assert not paid and not errors,(paid,errors)
     await ctx.close()
 

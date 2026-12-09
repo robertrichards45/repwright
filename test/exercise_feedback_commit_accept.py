@@ -424,6 +424,13 @@ async def main():
 
         # Enter through Guided's real command/confirmation route, then skip
         # the same optional recap form. The exact saved session remains intact.
+        await page.add_init_script("""
+          window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+          window.reflectionMic=[];
+          window.ReactNativeWebView={postMessage:m=>reflectionMic.push(JSON.parse(m))};
+          window.fixtureHidden=false;
+          Object.defineProperty(document,'hidden',{get:()=>fixtureHidden});
+        """)
         await completed_active(guided_id,"Guided completed feedback fixture")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").uncheck()
@@ -439,7 +446,16 @@ async def main():
         await expect(section).to_be_visible()
         await expect(rating).to_have_value("")
         await expect(note).to_have_value("")
+        assert not await page.evaluate("()=>reflectionMic.some(m=>m.type==='guidedListen')")
+        await recap.get_by_role("button",name="Dictate private feedback",exact=True).click()
+        await page.wait_for_function("()=>reflectionMic.some(m=>m.type==='guidedListen')")
+        recap_id=await page.evaluate("()=>reflectionMic.findLast(m=>m.type==='guidedListen').id")
+        assert recap_id.startswith("private-feedback-")
+        prior_stops=await page.evaluate("()=>reflectionMic.filter(m=>m.type==='guidedStop').length")
         await recap.get_by_role("button",name="Done",exact=True).click()
+        await page.wait_for_function("n=>reflectionMic.filter(m=>m.type==='guidedStop').length>n",arg=prior_stops)
+        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',
+          {detail:{id,text:'Do not keep this late recap'}}))""",recap_id)
         assert await page.evaluate("async id=>!(await RWDB.get('sessions',id)).overallFeedback",guided_id)
         await page.goto(BASE+"/#session/"+guided_id)
         await page.reload()
@@ -447,6 +463,68 @@ async def main():
         await expect(rating).to_have_value("")
         await expect(note).to_have_value("")
         assert await page.evaluate("async id=>(await RWDB.get('sessions',id)).exercises[0].sets[0].r",guided_id) == "8"
+
+        await page.goto(BASE+"/#session/"+manual_id)
+        await expect(rating).to_have_value("8")
+        await expect(note).to_have_value("More recent private feedback")
+        before_dictate=await page.evaluate("id=>Promise.all([RWDB.get('sessions',id),RWDB.all('sessions'),RWDB.get('kv','active')])",manual_id)
+        start_dictation=section.get_by_role("button",name="Dictate private feedback",exact=True)
+        async def open_dictation():
+            n=await page.evaluate("()=>reflectionMic.filter(m=>m.type==='guidedListen').length")
+            await start_dictation.click()
+            await page.wait_for_function("n=>reflectionMic.filter(m=>m.type==='guidedListen').length>n",arg=n)
+            token=await page.evaluate("()=>reflectionMic.findLast(m=>m.type==='guidedListen').id")
+            assert token.startswith("private-feedback-")
+            return token
+        async def transcript(token,words):
+            await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[token,words])
+        assert not await page.evaluate("()=>reflectionMic.some(m=>m.type==='guidedListen')")
+        await note.fill("Typed private reflection to keep")
+        hidden_token=await open_dictation()
+        await page.evaluate("()=>{fixtureHidden=true;document.dispatchEvent(new Event('visibilitychange'))}")
+        await page.wait_for_function("()=>reflectionMic.some(m=>m.type==='guidedStop')")
+        await transcript(hidden_token,"Must ignore after becoming hidden")
+        await page.evaluate("()=>{fixtureHidden=false;document.dispatchEvent(new Event('visibilitychange'))}")
+        await expect(note).to_have_value("Typed private reflection to keep")
+        active_token=await open_dictation()
+        await transcript("wrong-private-reflection-nonce","Do not merge the wrong result")
+        await expect(note).to_have_value("Typed private reflection to keep")
+        phrase="Controlled private dictation after the cool-down"
+        await transcript(active_token,phrase)
+        await expect(note).to_have_value(re.compile("Typed private reflection to keep.*"+phrase,re.S))
+        draft=await note.input_value()
+        await transcript(active_token,"Do not append this late reply")
+        await expect(note).to_have_value(draft)
+        await expect(rating).to_have_value("8")
+        assert await page.evaluate("id=>Promise.all([RWDB.get('sessions',id),RWDB.all('sessions'),RWDB.get('kv','active')])",manual_id)==before_dictate
+        await save_overall.click()
+        await expect(section.get_by_role("status")).to_contain_text("Workout feedback saved.")
+        persisted=await page.evaluate("id=>RWDB.get('sessions',id)",manual_id)
+        assert persisted=={**before_dictate[0],"overallFeedback":{"version":1,"effort":8,"note":draft}}
+        await page.reload()
+        await expect(note).to_have_value(draft)
+        await expect(rating).to_have_value("8")
+        sources=await page.evaluate("""async id=>{
+          const saved=await RWDB.get('sessions',id);
+          return [sessionText(saved),JSON.stringify(workoutReviewData(saved)),coachSystem('How did my workout go?'),
+            JSON.stringify((await RWDB.get('kv','chat'))||[])];
+        }""",manual_id)
+        assert not any(phrase in source or "Typed private reflection to keep" in source for source in sources)
+
+        # If a workout starts in another tab while the reflection mic is
+        # open, the recap can still be visible but must stop this capture.
+        owner_token=await open_dictation()
+        before_stop=await page.evaluate("()=>reflectionMic.filter(m=>m.type==='guidedStop').length")
+        other=await ctx.new_page()
+        await other.route("**/private-feedback-passive",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+        await other.goto(BASE+"/private-feedback-passive")
+        await page.bring_to_front()
+        await other.evaluate("()=>RWDB.put('kv','active',{id:'other-active-workout',start:Date.now(),name:'Another window',exercises:[],swaps:[]})")
+        await page.wait_for_function("n=>reflectionMic.filter(m=>m.type==='guidedStop').length>n",arg=before_stop)
+        await transcript(owner_token,"This late draft belongs nowhere")
+        await expect(note).to_have_value(draft)
+        assert await page.evaluate("id=>RWDB.get('sessions',id)",manual_id)==persisted
+        await other.close()
 
         assert not posts and not errors, (posts,errors)
         await anchored_automatic_effort(browser)
