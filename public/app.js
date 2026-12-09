@@ -5543,12 +5543,14 @@ function feedbackEditor(session, exercise, set) {
     if (session !== ACTIVE && !SESS.includes(session)) return;
     const values = new FormData(event.currentTarget);
     const actual = Number(values.get("minutes"));
+    const editedActual=Number.isFinite(actual)&&actual>=0.01&&actual<=300&&!Object.is(actual,initialMinutes);
+    const recordedActual=cardio&&originalCardioSet.done===true&&Number.isFinite(initialMinutes)&&initialMinutes>0;
     const button = event.currentTarget.querySelector('button:not([type])');
     if (button.disabled) return;
     button.disabled = true;
     const options = {effort:values.get("effort"),stoppedEarly:values.has("stopped"),
-      actualMinutes:actual === initialMinutes ? 0 : actual,enjoyment:values.get("enjoyment"),
-      preserveRecordedCardioTime:!!unsaved&&cardio&&Object.is(actual,initialMinutes)};
+      actualMinutes:editedActual?actual:0,enjoyment:values.get("enjoyment"),
+      preserveRecordedCardioTime:cardio&&!editedActual&&(recordedActual||!!unsaved)};
     const result = historical ? await saveHistoricalFeedback(session,exercise,set,values.get("note"),options,originalSession)
       : await saveGuidedPromptAnswer({type:"effort",workout:session,exercise,set,manual:true,
         valid:() => (set || exercise).feedback === originalFeedback &&
