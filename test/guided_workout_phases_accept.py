@@ -7,6 +7,95 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 
+async def natural_interval_offers_optional_cooldown(browser, mode):
+    """The final timed interval hands off even when effort and BPM questions are off."""
+    effort=mode.startswith("feedback")
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                  service_workers="block",timezone_id="UTC")
+    forbidden=[]
+    async def local_only(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            forbidden.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.intervalHandoffBridge=[];window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>intervalHandoffBridge.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async mode=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,guideSpoken:false,
+        guideEffort:mode.startsWith('feedback'),guideHeartRate:false,guideConfirmationMic:false,guideCardio:true,guidedWarmupOffer:false,
+        intervalCountdown:false,sound:false});
+      await RWDB.put('kv','state',s);
+      const exercises=[{uid:'bike',exId:'spin-bike-intervals',kind:'cardio',name:'Spin bike',target:{sets:1,reps:'30 s hard',rest:60},
+        sets:[{id:'only-round',t:'n',done:false,min:'',dist:''}]}];
+      if(mode==='remaining')exercises.push({uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',
+        target:{sets:1,reps:'8',rest:90},sets:[{id:'bench-1',t:'n',done:false,r:'',w:'',u:'lb'}]});
+      await RWDB.put('kv','active',{id:'natural-interval-to-cooldown',name:'Natural interval handoff',start:Date.now()-120000,
+        phaseTargets:{version:1,cooldown:4},swaps:[],exercises});
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).set_checked(effort)
+    await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await page.locator("#ex-bike").get_by_role("button",name="Start intervals",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await expect(status).to_contain_text("Spin bike")
+    if mode=="panel":
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await expect(page.get_by_role("dialog")).to_be_visible()
+    remaining=lambda:page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
+    await page.clock.fast_forward((await remaining())+500)
+    await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.phase==='recovery'")
+    await page.clock.fast_forward((await remaining())+500)
+    await expect(page.locator("#cardioCompletion")).to_contain_text("Cardio intervals complete and logged.")
+    if mode=="cooldown":
+        await expect(status).to_contain_text("planned cool-down")
+        await expect(status).to_contain_text("4 minutes")
+    elif mode=="panel":
+        panel=page.get_by_role("dialog")
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("planned cool-down")
+        await panel.get_by_role("button",name="Close",exact=True).click()
+        await expect(status).to_contain_text("planned cool-down")
+    elif effort:
+        await expect(status).to_contain_text("How did that exercise feel overall?")
+        await expect(status).not_to_contain_text("planned cool-down")
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("Skip" if mode=="feedback-skip" else "This exercise felt about right.")
+        await page.locator("#guideForm button").click()
+        await expect(status).to_contain_text("Feedback skipped." if mode=="feedback-skip" else "I saved how that felt for Spin bike.")
+        await expect(status).to_contain_text("planned cool-down")
+    else:
+        await expect(status).not_to_contain_text("planned cool-down")
+        await expect(status).to_contain_text("Next up, Barbell bench press, set 1.")
+    final=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert not final.get("interval") and not final.get("phaseTimer") and not final.get("prePost")
+    only,=final["exercises"][0]["sets"]
+    assert only["id"]=="only-round" and only["done"] and only["interval"]=={"work":30,"recovery":60}
+    assert not only.get("hr") and not only.get("feedback")
+    if mode=="feedback":
+        assert final["exercises"][0]["feedback"]["effort"]=="right"
+    else:
+        assert not final["exercises"][0].get("feedback")
+    if mode=="remaining":
+        assert final["exercises"][1]["sets"][0]["done"] is False
+    assert not await page.evaluate("()=>intervalHandoffBridge.some(m=>m.type==='guidedListen')")
+    assert not forbidden and not errors,(forbidden,errors)
+    await ctx.close()
+    print(f"PASS natural Guided interval handoff: {mode}; no unsolicited mic, clock or phase write.")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -533,6 +622,8 @@ async def main():
         assert await persisted()==saved_lift
         assert not errors,errors
 
+        for mode in ("cooldown","panel","feedback","feedback-skip","remaining"):
+            await natural_interval_offers_optional_cooldown(browser,mode)
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 

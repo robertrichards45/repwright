@@ -7,8 +7,11 @@ BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 NATIVE="""window.RW_NATIVE={guidedCoach:true}; window.fixtureMic=[]; window.fixtureWords=[];
 window.ReactNativeWebView={postMessage(msg){const a=JSON.parse(msg);if(a.type==='guidedListen')window.fixtureMic.push(a.id);}};
 window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
-Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[];},cancel(){},speak(u){
-  window.fixtureWords.push(u.text); setTimeout(()=>u.onend?.(),0);
+Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[
+  {name:'Installed test phone voice',lang:'en-US',localService:true},
+  {name:'Network test browser voice',lang:'en-US',localService:false}
+];},cancel(){},speak(u){
+  window.fixtureWords.push({text:u.text,voice:u.voice?.name}); setTimeout(()=>u.onend?.(),0);
 }}});"""
 
 async def main():
@@ -77,6 +80,9 @@ async def main():
         await say("Can you explain bench setup?", "Fixture general advice.")
         await page.wait_for_function("()=>fixtureWords.length===3")
         assert len(speech)==2 and speech[-1]=="Fixture general advice."
+        rendered=await page.evaluate("()=>fixtureWords")
+        assert [entry["voice"] for entry in rendered]==["Installed test phone voice"]*3,rendered
+        assert rendered[-1]["text"]=="Fixture general advice."
         assert len(text)==1 and errors==[]
         await browser.close()
     print("PASS Chromium: routine spoken readbacks use cloud by default, phone voice when opted in, and general speech routing is unchanged.")

@@ -3499,7 +3499,9 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
       }
       if(!stop&&!draft.interval&&clock.index===clock.sets.length){
         toast("Cardio intervals complete");
-        void guide.exerciseDone?.(live);
+        const final=terminalRow&&live.sets.find(row=>row.id===terminalRow.id);
+        if(final)void guide.intervalDone?.(live,final);
+        else void guide.exerciseDone?.(live);
       }
     }
   })().finally(()=>{

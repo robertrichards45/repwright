@@ -48,10 +48,79 @@ async def direct_coach_entry_focus(browser):
     await ctx.close()
 
 
+async def selected_reply_voice_outage(browser):
+    """A failed selected-voice request must not bypass the phone fallback preference."""
+    for allow,installed in ((False,True),(True,True),(True,False)):
+        ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+        chat_calls, voice_calls=[], []
+        blocked=[]
+        async def mock(route):
+            url=route.request.url.split("?")[0]
+            if not url.startswith(BASE+"/"):
+                blocked.append(("egress",url))
+                return await route.abort()
+            if url.endswith("/api/health"):
+                return await route.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            if url.endswith("/api/ai"):
+                chat_calls.append(route.request.post_data_json)
+                return await route.fulfill(json={"text":"Fixture advice stays readable."})
+            if url.endswith("/api/guided-voice"):
+                voice_calls.append(route.request.post_data_json)
+                return await route.fulfill(status=503,json={"error":"Fixture voice outage"})
+            if route.request.method!="GET":
+                blocked.append((route.request.method,url))
+                return await route.abort()
+            await route.continue_()
+        await ctx.route("**/*",mock)
+        await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+          window.fixtureTurns=[];window.fixtureFallback=[];
+          window.ReactNativeWebView={postMessage:raw=>fixtureTurns.push(JSON.parse(raw))};
+          window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+          Object.defineProperty(window,'speechSynthesis',{value:{
+            getVoices(){return [{name:'Remote fixture',lang:'en-US',localService:false},
+              ...(window.fixtureInstalled===false?[]:[{name:'Installed fixture',lang:'en-US',localService:true}])]},
+            cancel(){},speak(u){fixtureFallback.push([u.text,u.voice?.name]);queueMicrotask(()=>u.onend?.());}
+          }});""")
+        page=await ctx.new_page()
+        errors=[]
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        await page.goto(BASE+"/#today")
+        await page.wait_for_function("()=>!!window.__rw?.state.S")
+        await page.evaluate("""async()=>{
+          const s=window.__rw.state.S;s.voiceEngine='cedar';
+          Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,
+              guideAutoStart:false,deviceRoutineReadback:false});
+          await RWDB.put('kv','state',s);
+        }""")
+        await page.goto(BASE+"/#settings/coach")
+        await page.reload()
+        fallback=page.get_by_label("Use my phone’s voice if the AI voice is unavailable",exact=True)
+        await fallback.set_checked(allow)
+        await page.wait_for_function("""async allow=>((await RWDB.get('kv','state')).settings.deviceVoiceFallback !== false) === allow""",arg=allow)
+        await page.goto(BASE+"/#today")
+        await page.evaluate("value=>window.fixtureInstalled=value",installed)
+        await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+        panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+        tap=panel.get_by_role("button",name="Tap to speak",exact=True)
+        await tap.click()
+        await page.evaluate("""()=>{const id=fixtureTurns.findLast(e=>e.type==='guidedListen').id;
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'How can I improve my foot placement?'}}));
+        }""")
+        await expect(panel.locator("#liveCoachStatus")).to_have_text("Fixture advice stays readable.")
+        await expect(tap).to_be_enabled()
+        assert len(chat_calls)==len(voice_calls)==1 and voice_calls[0]["voice"]=="cedar",(chat_calls,voice_calls)
+        actual=await page.evaluate("()=>fixtureFallback")
+        assert actual==([["Fixture advice stays readable.","Installed fixture"]] if allow and installed else []),actual
+        assert await page.evaluate("()=>fixtureTurns.filter(m=>m.type==='guidedListen').length")==1
+        assert not blocked and not errors,(blocked,errors)
+        await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         await direct_coach_entry_focus(browser)
+        await selected_reply_voice_outage(browser)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
         handshakes, other_calls = [], []
         async def route(r):

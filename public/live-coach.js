@@ -249,8 +249,9 @@ window.RWLiveCoach = (() => {
     }
     async function speak(message, settings, deviceOnly = false, installedOnly = false, selectedOnly = false, cacheOnly = false) {
       stopPlayback();
-      const installed = installedOnly && allowDeviceFallback &&
-        window.RWPersonalities?.pickDeviceVoice((window.speechSynthesis?.getVoices?.() || []).filter(v => v.localService === true),navigator.language);
+      const installedVoice = () => window.RWPersonalities?.pickDeviceVoice(
+        (window.speechSynthesis?.getVoices?.() || []).filter(v => v.localService === true),navigator.language);
+      const installed = installedOnly && allowDeviceFallback && installedVoice();
       if (installedOnly && !installed) return;
 
       const current = playback = {controller:new AbortController()};
@@ -276,9 +277,14 @@ window.RWLiveCoach = (() => {
           if (!message) throw error;
         }
       }
-      if (message && (!selectedOnly || deviceOnly || installedOnly) && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      // A selected voice failure is not consent to speak with the phone.
+      // The optional fallback is installed audio only; explicit routine device
+      // readback remains a separate choice, and cached-only misses stay quiet.
+      const fallback = installed || (!deviceOnly && !selectedOnly && allowDeviceFallback && installedVoice());
+      if (message && (deviceOnly || fallback) && playback === current && dialog.isConnected && !document.hidden &&
+          !current.controller.signal.aborted && window.speechSynthesis && window.SpeechSynthesisUtterance) {
         const cue = window.RWPersonalities?.deviceCue(message, settings.style, intensity, window) || new window.SpeechSynthesisUtterance(message);
-        if (installed) { cue.voice = installed; cue.lang = installed.lang; }
+        if (fallback) { cue.voice = fallback; cue.lang = fallback.lang; }
         current.device = true;
         cue.onend = cue.onerror = () => {
           if (playback === current) { playback = null; controls(); }
