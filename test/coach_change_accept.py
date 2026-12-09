@@ -603,9 +603,54 @@ async def exact_cardio_split_source_duration(browser):
     await expect(approval).to_have_count(1)
     assert await read()==before_refusal, "a refused one-off timing edit also fences bare yes/no after an intervening answer"
 
+    # Today's scheduled workout and an unfinished workout from yesterday
+    # both contain the exact machine and duration. They are not the same scope.
+    await seed([10,20])
+    await page.evaluate("""async()=>{
+      const workout=await RWDB.get('kv','active');
+      workout.start=Date.now()-86400000;
+      workout.exercises.unshift({uid:'logged-sibling',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+        sets:[{id:'logged-1',t:'n',done:true,r:'8',w:'135',u:'lb',at:workout.start+30000}]});
+      await RWDB.put('kv','active',workout);
+    }""")
+    await page.reload()
+    before=await read()
+    await say("Set the last elliptical block to 12 minutes this workout only")
+    await expect(approval).to_have_count(1)
+    old=await approval.get_attribute("data-id")
+    today_request=active_request.replace("in this workout only","today only")
+    refused=await say(today_request)
+    await expect(refused).to_contain_text("not today’s workout")
+    await expect(approval).to_have_count(0)
+    assert await page.locator(f'[data-change="{old}"]').count()==1, "older proposal remains visible only as a retired record"
+    await say("yes")
+    await say("no")
+    assert await read()==before, "date refusal cannot edit the old workout, plan, or History"
+
+    choices=await say(today_request.removesuffix(" today only"))
+    await expect(choices).to_contain_text("Choose")
+    refused_followup=await say("Today only")
+    await expect(refused_followup).to_contain_text("not today’s workout")
+    await expect(approval).to_have_count(0)
+    assert await read()==before
+
+    current=await say(active_request)
+    await expect(current).to_contain_text("This workout only")
+    await expect(approval).to_have_count(1)
+    await approval.click()
+    await page.locator('[data-act="coachChangeUndo"]').last.wait_for()
+    edited,plan,history=await read()
+    assert edited["exercises"][:2]==before[0]["exercises"][:2], "logged strength and unrelated cardio are exact"
+    assert [(row["exId"],row["target"]["reps"]) for row in edited["exercises"][2:]]==[
+        ("elliptical-steady","7 min"),("spin-bike-steady","7 min"),("rowing-machine-steady","6 min")]
+    assert plan==before[1] and history==before[2]
+    await page.locator('[data-act="coachChangeUndo"]').last.click()
+    await expect(page.locator("#chat .msg.a").last).to_contain_text("back the way it was")
+    assert await read()==before
+
     await seed([10,20])
     before=await read()
-    answer=await say(active_request)
+    answer=await say(today_request)
     await expect(approval).to_have_count(1)
     await expect(answer).to_contain_text("7 min")
     await expect(answer).to_contain_text("6 min")
@@ -620,6 +665,16 @@ async def exact_cardio_split_source_duration(browser):
     await page.locator('[data-act="coachChangeUndo"]').last.click()
     await expect(page.locator("#chat .msg.a").last).to_contain_text("back the way it was")
     assert await read()==before
+
+    # A valid same-day review cannot follow the workout into the next day.
+    await say(today_request)
+    await expect(approval).to_have_count(1)
+    await page.clock.set_fixed_time("2026-12-08T00:00:05Z")
+    await approval.click()
+    await expect(page.locator("#chat .msg.a").last).to_contain_text("no longer for today’s workout")
+    await expect(approval).to_have_count(0)
+    assert await read()==before
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
 
     await seed([30])
     mismatch=await read()

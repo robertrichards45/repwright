@@ -1120,6 +1120,24 @@ test("cardio split keeps an exact source-minute qualifier separate from all dest
 });
 
 
+test("cardio split distinguishes local calendar today, explicit current workout, and unresolved weekday",()=>{
+  const machines="elliptical, bike, and row machine";
+  const head="Split the 20-minute elliptical block into ";
+  for(const phrase of [head+machines+" today only",head+machines+" today",head+machines+" just today",`Split today’s 20-minute elliptical block into ${machines}`]){
+    const actual=C.parseCardioSplit(phrase);
+    assert.equal(actual.calendarToday,true,phrase);
+    assert.equal(actual.scope,"current",phrase);
+    assert.equal(actual.splitScope,"once",phrase);
+    assert.equal(actual.sourceSeconds,1200,phrase);
+    assert.equal(actual.split.error,"",phrase);
+  }
+  assert.equal(C.parseCardioSplit(head+machines+" in this workout only").calendarToday,undefined);
+  assert.equal(C.parseCardioSplit(head+machines+" tomorrow only").scope,"tomorrow");
+  assert.equal(C.parseCardioSplit(head+machines+" for today and tomorrow only").scope,"date");
+  assert.equal(C.parseCardioSplit(`Split Monday’s elliptical block into ${machines}`).scope,"date");
+  assert.equal(C.parseCardioSplit(`Split Monday’s elliptical block into ${machines} going forward`).scope,"program");
+});
+
 test("explicit in-this-workout cardio split keeps words out of the last segment",()=>{
   const plan=C.parseCardioSplit("Split the 20-minute elliptical block into elliptical, bike, and row machine in this workout only");
   assert.equal(plan.sourceSeconds,1200);
