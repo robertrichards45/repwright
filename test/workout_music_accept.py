@@ -15,7 +15,7 @@ def wav_fixture():
         clip.setnchannels(1)
         clip.setsampwidth(2)
         clip.setframerate(8000)
-        clip.writeframes(bytes(2 * 8000 * 15))
+        clip.writeframes(bytes(2 * 8000 * 45))
     return fixture.getvalue()
 
 
@@ -26,6 +26,26 @@ async def run():
             context = await browser.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
                                                 service_workers="block")
             errors = []
+            handshakes=[]
+            await context.add_init_script("""(()=>{
+              const OriginalAudio=window.Audio;
+              window.fixturePlayers=[];
+              window.Audio=function(...args){
+                const player=new OriginalAudio(...args); fixturePlayers.push(player);return player;
+              };
+              const track={enabled:true,readyState:'live',stop(){this.stopped=true;}};
+              Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
+                track.stopped=false;return {getTracks:()=>[track],getAudioTracks:()=>[track]};
+              }});
+              window.RTCPeerConnection=class {
+                addTrack(){}
+                createDataChannel(){return this.events={send(){},close(){}};}
+                createOffer(){return {sdp:'mock-offer'};}
+                setLocalDescription(o){this.localDescription=o;}
+                setRemoteDescription(){this.events.onopen();}
+                close(){}
+              };
+            })();""")
 
             async def route(request):
                 url = request.request.url
@@ -33,7 +53,12 @@ async def run():
                     return await request.fulfill(content_type="text/html", body="<h1>Mock music service</h1>")
                 if not url.startswith(BASE + "/"):
                     return await request.abort()
-                if request.request.method != "GET" or url.startswith(BASE + "/api/") and url != BASE + "/api/health":
+                if url == BASE + "/api/health":
+                    return await request.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+                if url == BASE + "/api/live-coach":
+                    handshakes.append(url)
+                    return await request.fulfill(body="mock-answer")
+                if request.request.method != "GET" or url.startswith(BASE + "/api/"):
                     return await request.abort()
                 return await request.continue_()
 
@@ -45,7 +70,7 @@ async def run():
             await page.evaluate("""async () => {
               const t=Date.now();
               const cfg=await RWDB.get('kv','state');
-              await RWDB.put('kv','state',{...cfg,settings:{...cfg?.settings, guideAutoStart:false}});
+              await RWDB.put('kv','state',{...cfg,settings:{...cfg?.settings, guideAutoStart:false,aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false}});
               await RWDB.put('kv','active',{id:'music-fixture',name:'Working set',start:t-20000,restEnd:t+180000,
                 restFor:'Bench',swaps:[],exercises:[{uid:'a',exId:'barbell-bench-press',name:'Barbell bench press',
                   kind:'strength',target:{sets:2,reps:'8',rest:60},
@@ -74,13 +99,45 @@ async def run():
             await page.get_by_role("button", name="Talk to Coach", exact=True).click()
             coach = page.get_by_role("dialog",name="Talk to Coach")
             await expect(coach).to_be_visible()
+            player="fixturePlayers.find(a=>a.src.startsWith('blob:'))"
+            assert await page.evaluate(f"()=>!{player}.paused")
+            await page.evaluate(f"()=>{{{player}.currentTime=3;}}")
+            await page.wait_for_function(f"()=>{player}.currentTime>=3")
+            await coach.get_by_role("button",name="Start live voice",exact=True).click()
+            await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")
+            assert await page.evaluate(f"()=>{player}.paused")
+            resume_at=await page.evaluate(f"()=>{player}.currentTime")
+            await coach.get_by_role("button",name="End conversation",exact=True).click()
+            await page.wait_for_function(f"()=>!{player}.paused")
+            assert await page.evaluate(f"()=>{player}.currentTime")>=resume_at
             await coach.get_by_role("button",name="Close",exact=True).click()
             await launch.click()
             await expect(music.get_by_role("status")).to_have_text("Playing: Tempo fixture.wav")
             await music.get_by_role("button", name="Pause", exact=True).click()
             await expect(music.get_by_role("status")).to_have_text("Paused: Tempo fixture.wav")
+            await music.get_by_role("button", name="Done", exact=True).click()
+            await page.get_by_role("button", name="Talk to Coach", exact=True).click()
+            await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")
+            await coach.get_by_role("button",name="Close",exact=True).click()
+            assert await page.evaluate(f"()=>{player}.paused"), "an intentional pause must not be reversed"
+            assert len(handshakes)==2
+            await launch.click()
             await music.get_by_role("button", name="Resume", exact=True).click()
             await expect(music.get_by_role("status")).to_have_text("Playing: Tempo fixture.wav")
+            if width==390:
+                await music.get_by_role("button", name="Done", exact=True).click()
+                await page.get_by_role("button", name="Talk to Coach", exact=True).click()
+                await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")
+                await page.evaluate(f"""()=>{{
+                  const a={player}, play=a.play.bind(a);
+                  a.play=()=>{{a.play=play;return Promise.reject(new DOMException("Needs a tap","NotAllowedError"));}};
+                }}""")
+                await coach.get_by_role("button", name="Close", exact=True).click()
+                await launch.click()
+                await expect(music.get_by_role("status")).to_have_text("Tap Resume to continue your workout music.")
+                await music.get_by_role("button", name="Resume", exact=True).click()
+                await expect(music.get_by_role("status")).to_have_text("Playing: Tempo fixture.wav")
+                assert len(handshakes)==3
             await expect(music.get_by_role("link", name="Open Apple Music")).to_have_attribute("target", "_blank")
             async with page.expect_popup() as opened:
                 await music.get_by_role("link", name="Open Spotify").click()

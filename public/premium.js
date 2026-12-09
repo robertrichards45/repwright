@@ -1570,7 +1570,25 @@ window.RWPremium = (() => {
       $("#rwVoiceAdapt", dialog).onchange = e => { S.voiceAdapt = e.target.checked; saveState(); };
       $("#rwVoicePreview", dialog).onclick = playEncouragement;
     }
-    let musicPlayer, musicSource, musicName, musicPanel, musicNotice = "";
+    let musicPlayer, musicSource, musicName, musicPanel, musicNotice = "", musicEpoch = 0;
+    function holdMusicForCoach(){
+      // This lease covers only an audio file the athlete chose inside
+      // BeyondRep. It never touches system music or another app.
+      if(!musicSource||!musicPlayer||musicPlayer.paused||musicPlayer.ended||document.hidden)return null;
+      const player=musicPlayer, source=musicSource, epoch=++musicEpoch;
+      let released=false;
+      player.pause();
+      return reason=>{
+        if(released)return;
+        released=true;
+        if(reason==="background"||reason==="sheet-closed"||document.hidden||musicEpoch!==epoch||
+           musicSource!==source||musicPlayer!==player||!player.paused||player.ended)return;
+        const onBlocked=()=>{
+          if(musicEpoch===epoch&&musicSource===source){musicNotice="Tap Resume to continue your workout music.";updateMusicControls();}
+        };
+        try{void Promise.resolve(player.play()).catch(onBlocked);}catch{onBlocked();}
+      };
+    }
     function updateMusicControls() {
       if (!musicPanel?.isConnected) return;
       const play = $("#rwMusicPlay", musicPanel), stop = $("#rwMusicStop", musicPanel);
@@ -1590,7 +1608,7 @@ window.RWPremium = (() => {
       // them outside the WebView. In a browser, don't replace the workout tab.
       const external = window.ReactNativeWebView ? "" : ' target="_blank" rel="noopener noreferrer"';
       const dialog = musicPanel = sheet(`<h3>Workout music</h3>
-        <p class="small mute">Play an audio file here, or start playback in your music service without leaving your workout page.</p>
+        <p class="small mute">Play an audio file here, or open your music service without leaving your workout page. Live Coach pauses audio files playing here and resumes the same file when you end the call.</p>
         <div class="row"><label class="btn">Choose audio file<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden></label>
         <a class="btn" href="https://open.spotify.com/"${external}>Open Spotify</a><a class="btn" href="https://music.apple.com/"${external}>Open Apple Music</a></div>
         <p class="small mute">If another music app was paused, resume it in that app or in iPhone Control Center. BeyondRep can only control the audio file you play here.</p>
@@ -1602,6 +1620,7 @@ window.RWPremium = (() => {
       $("#rwAudioFile", dialog).onchange = e => {
         const file = e.target.files?.[0];
         if (!file) return;
+        ++musicEpoch;
         musicPlayer.pause();
         if (musicSource) URL.revokeObjectURL(musicSource);
         musicSource = URL.createObjectURL(file);
@@ -1612,6 +1631,7 @@ window.RWPremium = (() => {
       };
       $("#rwMusicPlay", dialog).onclick = async () => {
         if (!musicSource) return;
+        ++musicEpoch;
         const source = musicSource;
         musicNotice = "";
         if (musicPlayer.paused || musicPlayer.ended) {
@@ -1621,6 +1641,7 @@ window.RWPremium = (() => {
         updateMusicControls();
       };
       $("#rwMusicStop", dialog).onclick = () => {
+        ++musicEpoch;
         musicPlayer.pause();
         if (musicSource) URL.revokeObjectURL(musicSource);
         musicSource = musicName = null;
@@ -1745,7 +1766,7 @@ window.RWPremium = (() => {
         if (["saveMeal","deleteSavedMeal","logSavedMeal"].includes(action)) await savedMealAction(action, button);
       } catch (error) { toast(error.message || "BeyondRep couldn’t finish that change."); }
     });
-    return {openFitnessBuilder,openCoachBuilder};
+    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach};
   }
   return {install};
 })();
