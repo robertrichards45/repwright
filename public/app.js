@@ -9834,6 +9834,9 @@ function liveCoach(previewOnly = false) {
           return {text:result.message};
         }};
     }:undefined,
+    typedNamedSwap:openedWorkout&&talkRoute==="#train"?(words,panelVisible)=>draftTypedTrainSwap(openedWorkout,words,
+      ()=>panelVisible()&&ACTIVE===openedWorkout&&location.hash===talkRoute&&exactSidedHistoryVisit===talkVisit&&
+        timerAudioVisit===talkForeground&&!pendingCoachChange()&&!releaseGuidance.pending?.()):undefined,
     typedNumberedSide:openedWorkout&&talkRoute==="#train"?(words,panelVisible)=>{
       if(!coachNumberedSideLead.test(words.trim()))return null;
       const visible=()=>panelVisible()&&location.hash===talkRoute&&exactSidedHistoryVisit===talkVisit&&
@@ -11651,13 +11654,13 @@ async function coachHistorySetWrite(sessionId, ei, si, weight, reps, expected, e
     return {ok:false, message:"I couldn’t confirm the correction saved. Check History before trying again."};
   return {ok:true, stored, before};
 }
-async function coachActiveWrite(P) {
+async function coachActiveWrite(P,{lease}={}) {
   if (!ACTIVE) return {ok:false, stale:true, message:"There’s no workout in progress any more."};
   // Another workout write is in flight (a set being logged, a phase change): not stale, so the proposal stays and a
   // second "yes" a moment later works.
   if (equipmentTodayWrite || guidedWrite || workoutPhaseWrite || finishingWorkout)
     return {ok:false, message:"Another workout update was saving. Say yes again in a moment."};
-  const result = await applyWorkoutProposal(P, true);
+  const result = await applyWorkoutProposal(P,true,false,lease);
   if (!result?.ok) return {ok:false, stale:!["storage","unverified"].includes(result?.reason), reason:result?.reason,
     message:result?.message || "The workout changed. Ask me again."};
   // Verify the exact transaction, not whichever state is current after
@@ -11838,13 +11841,8 @@ function namedActiveSwapIssue(workout,exercise,to){
   return "";
 }
 // Swap the rest of an exercise in the workout in progress. Completed sets stay under the original exercise.
-function offerActiveSwap(q, exercise, to, why, checkedNamed=false) {
-  const workout=ACTIVE;
-  const deny=message=>checkedNamed?refusedNamedActiveReplacement(q,message):coachPost(q,message);
-  if(checkedNamed){
-    const issue=namedActiveSwapIssue(workout,exercise,to);
-    if(issue)return deny(issue);
-  }
+function prepareActiveSwap(workout,exercise,to){
+  const deny=error=>({error});
   const index = workout.exercises.indexOf(exercise), open = exercise.sets.filter(z => !recordedSet(exercise, z)).length;
   if (!open) return deny(`${exercise.name} is already finished, so there’s nothing left to swap.`);
   // The app's own swap: completed sets stay on the original exercise, open sets move to the new one.
@@ -11855,6 +11853,48 @@ function offerActiveSwap(q, exercise, to, why, checkedNamed=false) {
   const after = draft.exercises;
   const P = {title:`Swap ${exercise.name} for ${to.n} today`, after,
     diff:[`${exercise.name} → ${to.n} for the ${open} remaining ${open === 1 ? "set" : "sets"}`], expectedWorkout:expected};
+  return {P,open,expected};
+}
+function draftTypedTrainSwap(workout,text,visible){
+  const raw=text.trim();
+  // This surface accepts only a single explicit current-workout replacement.
+  if(!/^replace\s+.+\s+with\s+.+\s+in this workout only[.!]?$/i.test(raw))return null;
+  const no=message=>({text:message+" Nothing changed."});
+  if(!visible())return no("Finish or cancel the current review first.");
+  const named=RWCoachActions.parseReplace(raw);
+  const nameKey=value=>RWCoachActions.normalize(value).replace(/\s*[-–—]\s*/g," ");
+  if(!named||named.scope!=="current")return no("Name both exercises and say this workout only.");
+  const from=workout.exercises.filter(e=>!e.skipped&&[e.name,EXI.get(e.exId)?.n]
+    .some(name=>name&&nameKey(name)===nameKey(named.from)));
+  if(from.length!==1)return no("I couldn’t identify one exact exercise in this workout.");
+  const to=coachKnownExercises().filter(e=>e.n&&nameKey(e.n)===nameKey(named.to));
+  if(to.length!==1)return no("I couldn’t identify one exact replacement in the exercise library.");
+  const exercise=from[0], replacement=to[0], issue=namedActiveSwapIssue(workout,exercise,replacement);
+  if(issue)return no(issue);
+  const result=prepareActiveSwap(workout,exercise,replacement);
+  if(result.error)return no(result.error);
+  const {P,open,expected}=result,expires=Date.now()+45000;
+  const available=()=>visible()&&Date.now()<expires&&guidedWorkoutKey(workout)===expected&&
+    !namedActiveSwapIssue(workout,exercise,replacement);
+  return {kind:"typed-active-swap",summary:`This workout only. ${P.diff[0]}. Pick a starting weight. Completed sets stay logged.`,
+    text:"Tap Make this change to replace only the remaining sets. Nothing changed.",commit:async()=>{
+      if(!available())return no("The workout changed after that replacement review. Ask again.");
+      const saved=await RWDB.get("kv","active").catch(()=>null);
+      if(!available()||guidedWorkoutKey(saved)!==expected)return no("The workout changed after that replacement review. Ask again.");
+      const result=await coachActiveWrite(P,{lease:available});
+      return {text:result.ok?`Swapped ${open} remaining set${open===1?"":"s"} from ${exercise.name} to ${replacement.n} for this workout only.`:result.message};
+    }};
+}
+function offerActiveSwap(q, exercise, to, why, checkedNamed=false) {
+  const workout=ACTIVE;
+  const deny=message=>checkedNamed?refusedNamedActiveReplacement(q,message):coachPost(q,message);
+  if(checkedNamed){
+    const issue=namedActiveSwapIssue(workout,exercise,to);
+    if(issue)return deny(issue);
+  }
+  const result=prepareActiveSwap(workout,exercise,to);
+  if(result.error)return deny(result.error);
+  const {P,open,expected}=result;
   return offerCoachChange(q, {title:P.title, rows:[{label:"Remaining sets", before:`${exercise.name} × ${open}`, after:`${to.n} × ${open} · pick a starting weight`}],
     reason:why || `${to.n} trains the same movement with the equipment you have.`, scopeLabel:"This workout only", major:false, activeReplacement:checkedNamed,
     confirm:`I’d use ${to.n} for your ${open} remaining ${open === 1 ? "set" : "sets"}. ${started(exercise) ? "Your completed sets stay logged as " + exercise.name + ". " : ""}Want me to swap it?`},
@@ -14107,7 +14147,7 @@ function showProposal(P) {
   <div class="row"><button class="btn pri" data-act="propAccept">${P.namedGymTrain?"Apply gym for this workout":"Accept"}</button>${P.equipmentToday||P.clearEquipmentToday?"":'<button class="btn" data-act="propEdit">Accept, then edit</button>'}<button class="btn ghost" data-act="close">Decline</button></div>`);
 }
 let equipmentTodayWrite=false;
-async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false){
+async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false,lease){
   const workout=ACTIVE,expected=P.expectedWorkout,changesEquipment=!!(P.equipmentToday||P.clearEquipmentToday);
   const unable=message=>{toast(message);return {ok:false,message};};
   if(!workout||typeof expected!=="string"||workout.interval||workout.outdoorRun||(P.namedGymTrain&&workout.phaseTimer)||equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||JSON.stringify(workout)!==expected)
@@ -14124,12 +14164,14 @@ async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false){
   equipmentTodayWrite=true;
   let committed=false;
   try{
-    const guard=P.expectedGymProfiles===undefined?undefined:{expectedGymProfiles:P.expectedGymProfiles};
+    const guard=P.expectedGymProfiles===undefined&&lease===undefined?undefined:
+      {...(P.expectedGymProfiles===undefined?{}:{expectedGymProfiles:P.expectedGymProfiles}),...(lease?{lease}:{})};
     const both=P.gymUpdate!==undefined;
     const applied=JSON.stringify(next), appliedGyms=both?JSON.stringify(P.gymUpdate.next):undefined;
     const saved=both?await RWDB.compareAndPutActiveAndGyms(expected,next,P.gymUpdate.expected,P.gymUpdate.next)
       :await RWDB.compareAndPutActive(expected,next,guard);
     if(!saved){
+      if(lease&&lease()!==true)return {ok:false,reason:"review-invalid",message:"That review closed before saving. Nothing changed."};
       if(!fromCoach)closeSheet();
       return unable(P.namedGymTrain?"The workout or saved gym preset changed. Open Adjust today to review it again.":guard||both?"The workout or saved gym preset changed. Ask Coach to review it again.":"Workout changed in another tab. Reopen it before applying changes.");
     }

@@ -491,6 +491,117 @@ async def atomic_set_rest_in_talk(browser,*,stale=False,effort=False,spoken=Fals
     await context.close()
 
 
+async def exact_named_swap_in_talk(browser,*,stale=False,closed_before_write=False,another_first=False):
+    context=await browser.new_context(service_workers="block")
+    calls=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            calls.append(r.request.url)
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await context.route("**/*",local)
+    await context.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.talkRestBridge=[];
+      window.ReactNativeWebView={postMessage:raw=>talkRestBridge.push(JSON.parse(raw))};""")
+    page=await context.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async anotherFirst=>{
+      const now=Date.now(),s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideEffort:false,guideSpoken:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('programs','named-swap-plan',{id:'named-swap-plan',name:'Keep this plan',blocks:[]});
+      const workout={id:'talk-swap',start:now-10000,name:'Exact swap fixture',swaps:[],
+        restEnd:now+90000,restFor:'Barbell bench press',restSource:{exercise:'bench',set:'first',at:now-4000},
+        equipmentToday:{available:['bb','bn','db'],version:1},
+        exercises:[
+          {uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',role:'main',kind:'strength',
+            target:{sets:2,reps:'8',rest:30},sets:[{id:'first',t:'n',done:true,at:now-4000,r:'8',w:'125',u:'lb'},
+              {id:'second',t:'n',done:false,r:'',w:'',u:'lb'}]},
+          {uid:'other',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'10'},
+            sets:[{id:'other-s',t:'n',done:false,r:'',w:'',u:'lb'}]}
+        ]};
+      if(anotherFirst)workout.exercises.reverse();
+      await RWDB.put('kv','active',workout);
+    }""",another_first)
+    await page.reload()
+    await page.get_by_text("Workout audio",exact=True).click()
+    await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+    panel=page.get_by_role("dialog",name="Talk to Coach")
+    field=panel.get_by_role("textbox",name="Command or question")
+    confirm=panel.get_by_role("button",name="Make this change",exact=True)
+    status=panel.locator("#liveCoachStatus")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    before=await read()
+    plan=lambda:page.evaluate("()=>RWDB.get('programs','named-swap-plan')")
+    program=await plan()
+    assert not await page.get_by_role("button",name="End guidance",exact=True).count()
+    async def say(text):
+        await field.fill(text)
+        await field.press("Enter")
+    await say("Replace incline bench press with dumbbell bench press in this workout only")
+    await expect(status).to_contain_text("one exact exercise")
+    await expect(confirm).to_be_hidden()
+    assert await read()==before
+    await say("Replace barbell bench press with dumbbell bench press in this workout only")
+    await expect(panel.get_by_role("region",name="Review workout replacement")).to_contain_text("This workout only")
+    await expect(panel.get_by_role("button",name="Cancel replacement review")).to_be_visible()
+    await expect(confirm).to_be_visible()
+    await confirm.evaluate("button=>button.click()")
+    await say("yes")
+    await expect(status).to_contain_text("Nothing changed")
+    assert await read()==before and await plan()==program
+    if closed_before_write:
+        await page.evaluate("""()=>{
+          const original=RWDB.compareAndPutActive;
+          window.fixtureSwapWriteEntered=false;window.fixtureSwapWriteFinished=false;
+          RWDB.compareAndPutActive=async(...args)=>{
+            await new Promise(resolve=>{window.releaseFixtureSwapWrite=resolve;fixtureSwapWriteEntered=true;});
+            try{return await original(...args);}
+            finally{fixtureSwapWriteFinished=true;}
+          };
+        }""")
+        await confirm.click()
+        await page.wait_for_function("()=>fixtureSwapWriteEntered")
+        await panel.get_by_role("button",name="Close",exact=True).click()
+        await expect(panel).to_have_count(0)
+        await page.evaluate("()=>releaseFixtureSwapWrite()")
+        await page.wait_for_function("()=>fixtureSwapWriteFinished")
+        assert await read()==before and await plan()==program and not calls,calls
+        await context.close()
+        return
+    if stale:
+        changed=await page.evaluate("""async()=>{
+          const w=await RWDB.get('kv','active');w.workoutNote='Other tab won';
+          await RWDB.put('kv','active',w);return w;
+        }""")
+        await confirm.click()
+        await expect(status).to_contain_text("changed")
+        assert await read()==changed and await plan()==program and not calls,calls
+        await context.close()
+        return
+    await confirm.click()
+    await expect(status).to_contain_text("for this workout only")
+    await expect(status).not_to_contain_text("Your next")
+    after=await read()
+    if another_first:
+        other,orig,swap=after["exercises"]
+        assert other==before["exercises"][0]
+    else:
+        orig,swap,other=after["exercises"]
+        assert other==before["exercises"][1]
+    source_before=before["exercises"][1 if another_first else 0]
+    assert orig["exId"]=="barbell-bench-press" and orig["sets"]==source_before["sets"][:1]
+    assert swap["exId"]=="dumbbell-bench-press" and len(swap["sets"])==1 and not swap["sets"][0].get("w")
+    assert all(after[key]==before[key] for key in ("restEnd","restFor","restSource"))
+    assert await plan()==program and not calls,calls
+    assert not await page.evaluate("()=>talkRestBridge.some(x=>x.type==='guidedListen')")
+    await context.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -505,6 +616,10 @@ async def main():
         await atomic_set_rest_in_talk(browser,spoken=True)
         await atomic_set_rest_in_talk(browser,effort=True,spoken=True)
         await atomic_set_rest_in_talk(browser,stale=True,spoken=True)
+        await exact_named_swap_in_talk(browser)
+        await exact_named_swap_in_talk(browser,stale=True)
+        await exact_named_swap_in_talk(browser,closed_before_write=True)
+        await exact_named_swap_in_talk(browser,another_first=True)
         await direct_coach_entry_focus(browser)
         await delayed_health_enables_explicit_start(browser)
         await selected_reply_voice_outage(browser)

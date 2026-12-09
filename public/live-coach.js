@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -157,9 +157,9 @@ window.RWLiveCoach = (() => {
       if(setReview){
         setReview.hidden=!setDraft;
         setSummary.textContent=setDraft?.summary||"";
-        setReview.setAttribute("aria-label",setDraft?.kind==="feedback"?"Review set feedback":"Review set to log");
-        setSave.textContent=setDraft?.kind==="feedback"?"Save feedback":setDraft?.retrying?"Retry saving set":"Confirm set";
-        setCancel.textContent=setDraft?.kind==="feedback"?"Cancel feedback review":"Cancel set review";
+        setReview.setAttribute("aria-label",setDraft?.kind==="feedback"?"Review set feedback":setDraft?.kind==="typed-active-swap"?"Review workout replacement":"Review set to log");
+        setSave.textContent=setDraft?.kind==="feedback"?"Save feedback":setDraft?.kind==="typed-active-swap"?"Make this change":setDraft?.retrying?"Retry saving set":"Confirm set";
+        setCancel.textContent=setDraft?.kind==="feedback"?"Cancel feedback review":setDraft?.kind==="typed-active-swap"?"Cancel replacement review":"Cancel set review";
         setSave.disabled=setCancel.disabled=setSaving;
       }
       if (lastFeedback) {
@@ -380,8 +380,9 @@ window.RWLiveCoach = (() => {
       setSave.onclick=async event=>{
         const draft=setDraft;
         if(!draft||setSaving||document.hidden||!dialog.isConnected)return;
-        if(["typed-assistance","typed-timed","typed-side","typed-set-rest"].includes(draft.kind)&&(!event.isTrusted||call||speech)){
-          status.textContent="Tap Confirm set while Live voice is closed. Nothing was logged.";
+        if(["typed-assistance","typed-timed","typed-side","typed-set-rest","typed-active-swap"].includes(draft.kind)&&(!event.isTrusted||call||speech)){
+          status.textContent=draft.kind==="typed-active-swap"?"Tap Make this change while Live voice is closed. Nothing changed.":
+            "Tap Confirm set while Live voice is closed. Nothing was logged.";
           return;
         }
         if(draft.retrying&&!canRetrySet(draft)){
@@ -405,7 +406,8 @@ window.RWLiveCoach = (() => {
         }
       };
       setCancel.onclick=()=>{if(!setSaving){
-        const response=setDraft?.kind==="feedback"?"Canceled. No feedback was saved.":"Canceled. No set was logged.";
+        const response=setDraft?.kind==="feedback"?"Canceled. No feedback was saved.":
+          setDraft?.kind==="typed-active-swap"?"Canceled. Nothing changed.":"Canceled. No set was logged.";
         clearSetDraft();controls();status.textContent=response;
       }};
     }
@@ -490,7 +492,7 @@ window.RWLiveCoach = (() => {
           }
           const timed=timedRequest(words);
           if(timed){await stageExactSet(timed,current,authorized);return;}
-          if(["typed-timed","typed-side","typed-set-rest"].includes(setDraft?.kind)&&["confirm","cancel"].includes(catalog?.parse?.(words)?.type)){
+          if(["typed-timed","typed-side","typed-set-rest","typed-active-swap"].includes(setDraft?.kind)&&["confirm","cancel"].includes(catalog?.parse?.(words)?.type)){
             status.textContent="Use the buttons on the written review. Nothing was logged.";
             return;
           }
@@ -591,12 +593,30 @@ window.RWLiveCoach = (() => {
       const words = textInput.value.trim();
       if (!words || speech || call || document.hidden) return;
       textInput.value = "";
-      const reply=["typed-timed","typed-side","typed-set-rest"].includes(setDraft?.kind)?catalog?.parse?.(words)?.type:null;
+      const reviewKind=setDraft?.kind;
+      const reply=["typed-timed","typed-side","typed-set-rest","typed-active-swap"].includes(reviewKind)?catalog?.parse?.(words)?.type:null;
       if(reply==="confirm"||reply==="cancel"){
         if(event.isTrusted&&reply==="cancel"){clearSetDraft();controls();}
-        status.textContent=reply==="cancel"?"Nothing was logged.":"Tap Confirm set on the written review. Nothing was logged.";
+        status.textContent=reviewKind==="typed-active-swap"
+          ?(reply==="cancel"?"Canceled. Nothing changed.":"Tap Make this change on the written review. Nothing changed.")
+          :(reply==="cancel"?"Nothing was logged.":"Tap Confirm set on the written review. Nothing was logged.");
         return;
       }
+      if(typedNamedSwap){
+        const visible=()=>event.isTrusted&&dialog.isConnected&&!call&&!speech&&!document.hidden&&
+          !feedback?.get?.()&&!pendingCommand?.()&&(!setDraft||setDraft.kind==="typed-active-swap");
+        const swap=typedNamedSwap(words,visible);
+        if(swap){
+          if(!event.isTrusted||setSaving)return;
+          if(swap.commit&&visible())ownSetDraft(swap);
+          else {
+            if(setDraft?.kind==="typed-active-swap"){clearSetDraft();controls();}
+            status.textContent=swap.text;
+          }
+          return;
+        }
+      }
+      if(setDraft?.kind==="typed-active-swap"){clearSetDraft();controls();}
       if(typedSetRest){
         const rest=catalog?.parse?.(words);
         if(["log_set_with_rest","invalid_set_with_rest"].includes(rest?.type)){
