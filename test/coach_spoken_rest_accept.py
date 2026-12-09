@@ -26,9 +26,15 @@ SEED = """async mode=>{
     exercises:[{uid:'bench',name:'Barbell bench press',exId:'barbell-bench-press',kind:'strength',
       target:{sets:2,reps:8,rest:120},sets:[{id:'one',t:'n',done:true,at:now-5000,r:'8',w:'135',u:'lb',
         feedback:{note:'Right on target',effort:'right'}},{id:'two',t:'n',done:false,r:'',w:'',u:'lb'}]}]};
-  if(mode==='rest'||mode==='stale'){
+  if(mode==='rest'||mode==='stale'||mode==='combined'){
     Object.assign(workout,{restEnd:now+120000,restFor:'Barbell bench press',
       restSource:{exercise:'bench',set:'one',at:now-5000}});
+    if(mode==='combined'){
+      workout.exercises.push({uid:'curl',name:'Dumbbell curl',exId:'dumbbell-curl',kind:'strength',
+        target:{sets:1,reps:8,rest:120},sets:[{id:'other',t:'n',done:false,r:'',w:'',u:'lb'}]});
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai'});
+      await RWDB.put('kv','state',s);
+    }
   }else if(mode==='warmup'){
     workout.exercises[0].sets[0]={id:'one',t:'n',done:false,r:'',w:'',u:'lb'};
     workout.phaseTimer={version:1,phase:'warmup',target:180,elapsed:0,status:'running',startedAt:now};
@@ -39,7 +45,7 @@ SEED = """async mode=>{
   await RWDB.put('kv','active',workout);
 }"""
 
-async def main():
+async def main(combined_only=False):
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         context = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True)
@@ -47,7 +53,7 @@ async def main():
         async def no_provider(route):
             request = route.request
             if request.url.startswith(BASE+"/") and request.url.endswith("/api/health"):
-                return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+                return await route.fulfill(json={"ok":True,"ai":combined_only,"passcode":False,**({"provider":"openai"} if combined_only else {})})
             if "/api/" in request.url:
                 if request.method == "POST":
                     blocked.append(request.url)
@@ -92,6 +98,48 @@ async def main():
             await page.wait_for_function("n=>fixtureNative.filter(x=>x.type==='guidedListen').length>n", arg=n)
             await page.evaluate("text=>fixtureSpeak(fixtureNative.findLast(x=>x.type==='guidedListen').id,text)", text)
 
+        await guide("combined")
+        initial_pair=await read()
+        before_pair_cancels=await cancellations()
+        async def type_pair(text):
+            await page.get_by_role("button",name="Type check-in",exact=True).click()
+            form=page.get_by_role("dialog",name="Coach check-in")
+            await form.locator("#guideInput").fill(text)
+            await form.get_by_role("button",name="Send",exact=True).click()
+            await expect(form).to_have_count(0)
+        await say("Pause rest")
+        await expect(confirm).to_be_visible()
+        await say("How much rest is left, and what exercise follows this exercise?")
+        await expect(status).to_contain_text(re.compile(r"Rest timer: [1-9]\d* seconds? remaining\."))
+        await expect(status).to_contain_text("Dumbbell curl")
+        await expect(confirm).to_have_count(0)
+        await say("yes")
+        await expect(status).to_contain_text("That was just a readback")
+        assert await read()==initial_pair and await cancellations()==before_pair_cancels
+        await type_pair("What exercise follows this exercise; rest timer status")
+        await expect(status).to_contain_text("Dumbbell curl")
+        await expect(status).to_contain_text("Rest timer:")
+        await type_pair("What exercise follows this exercise, and skip the rest timer")
+        await expect(status).to_contain_text("Ask separately to change the timer")
+        await expect(confirm).to_have_count(0)
+        assert await read()==initial_pair and await cancellations()==before_pair_cancels
+        await say("Pause rest")
+        await expect(confirm).to_be_visible()
+        await confirm.click()
+        await expect(status).to_contain_text("Rest timer paused.")
+        paused=await read()
+        assert paused["restEnd"]==0 and paused["restPausedMs"]>0
+        assert paused["restSource"]==initial_pair["restSource"]
+        assert paused["exercises"]==initial_pair["exercises"] and not paused.get("interval")
+        await type_pair("What exercise follows this exercise; rest timer status")
+        await expect(status).to_contain_text(re.compile(r"Rest timer paused: [1-9]\d* seconds? remaining\."))
+        await expect(status).to_contain_text("Dumbbell curl")
+        assert await read()==paused
+        assert not blocked and not errors,(blocked,errors)
+        if combined_only:
+            await browser.close()
+            print("PASS: combined lifting-rest and following movement reads stay local and cannot approve an old pause")
+            return
         await guide("rest")
         initial = await read()
         before_native = await cancellations()

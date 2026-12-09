@@ -1613,7 +1613,7 @@ window.RWGuidedSession = (() => {
         }
         if(RWGuided.machineDistanceQuestion(text)||repeatSameLoadIntent?.(metricKind)||
            session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(metricKind)||cardioMetricPairIntent?.(metricKind)||privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(metricKind)||
-           localRestCommand(metricKind)){
+           localRestCommand(metricKind)||RWGuided.restFollowingRead?.(text)){
           closeSheet();void submit(text);return;
         }
         if(target){closeSheet();void answerPrompt(text,target,true);return;}
@@ -1864,7 +1864,7 @@ window.RWGuidedSession = (() => {
         const kind=RWGuided.parse(text).type;
         const deliberateLocalCheckIn=explicitFeedback&&(workingSetSkipIntent?.(text)||namedSetCorrectionIntent?.(text)||timedSetIntent(kind)||setWithRestIntent(kind)||RWGuided.machineDistanceQuestion(text)||privateSetStatusRequested?.(text)||!!actualRirIntent?.(text)||repeatSameLoadIntent?.(kind)||
           session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(kind)||cardioMetricPairIntent?.(kind)||
-          privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(kind));
+          privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(kind)||RWGuided.restFollowingRead?.(text));
         if (prompt.type === "effort" || deliberateLocalCheckIn || localRestCommand(kind)||["pause_coach","resume_coach","mute_coach_mic"].includes(kind)) void submit(text, prompt, explicitFeedback);
         else void answerPrompt(text, prompt, false, false, true);
       }
@@ -2157,8 +2157,43 @@ window.RWGuidedSession = (() => {
       scope.separateSetRestAt=Date.now();
       return status(separateSetRestCopy);
     }
+    async function showRestAndFollowingMovement(request){
+      const scope=session,visit=routeEpoch,workout=state().ACTIVE,expected=workoutTarget(workout);
+      const lease=scope.restFollowingLease={};
+      const visible=()=>scope===session&&scope.restFollowingLease===lease&&available()&&visit===routeEpoch&&window.location?.hash==="#train"&&
+        !document.hidden&&!scope.localTurn?.signal.aborted;
+      if(!visible())return;
+      const hadPending=!!scope.pending;
+      scope.pending=null;
+      if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+      if(hadPending)render();
+      if(scope.localTurn)scope.localTurn.quiet=true;
+      scope.movementReadAt=Date.now();
+      if(!request.movement)return status("I can read your lifting rest and the following movement together. Ask separately to change the timer. Nothing changed.");
+      const unavailable="I couldn’t verify the current lifting rest and following movement together. Check Train. Nothing changed.";
+      const same=()=>visible()&&state().ACTIVE===workout&&workoutTarget(workout)===expected;
+      let saved;
+      try{saved=await window.RWDB?.get("kv","active");}catch{}
+      if(!visible())return;
+      if(!same()||!saved||workoutTarget(saved)!==expected||saved.interval||saved.outdoorRun||saved.phaseTimer||
+         !Array.isArray(saved.exercises))return status(unavailable);
+      const owner=saved.restSource,owners=owner&&saved.exercises.filter(e=>e?.uid===owner.exercise),lift=owners?.[0];
+      const rows=Array.isArray(lift?.sets)?lift.sets.filter(set=>set?.id===owner.set):null;
+      if(owners?.length!==1||lift.kind!=="strength"||lift.skipped||rows?.length!==1||rows[0].done!==true||
+         !Number.isFinite(owner.at)||rows[0].at!==owner.at)return status(unavailable);
+      const paused=state().restPaused&&saved.restEnd===0&&Number.isInteger(saved.restPausedMs)&&saved.restPausedMs>0&&saved.restPausedMs<=900000;
+      const running=()=>Number.isFinite(saved.restEnd)&&saved.restEnd===state().restEnd&&saved.restEnd>Date.now()&&!state().restPaused;
+      if(!paused&&!running())return status(unavailable);
+      let movement;
+      try{movement=await briefTurn?.(request.movement);}catch{}
+      if(!visible())return;
+      if(!same()||!movement||(!paused&&!running()))return status(unavailable);
+      const seconds=Math.ceil((paused?saved.restPausedMs:saved.restEnd-Date.now())/1000);
+      return status(`Rest timer${paused?" paused":""}: ${seconds} second${seconds===1?"":"s"} remaining. ${movement}`);
+    }
     async function submit(text, expectedPrompt, explicitFeedback = false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
+      delete session.restFollowingLease;
       if(api.coachSetNoteRequested?.(text)){
         if(session.localTurn)session.localTurn.quiet=true;
         const hadPending=!!session.pending;
@@ -2182,6 +2217,8 @@ window.RWGuidedSession = (() => {
       }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      const restFollowing=RWGuided.restFollowingRead?.(text);
+      if(restFollowing)return showRestAndFollowingMovement(restFollowing);
       if(session.pending?.kind==="assisted"&&(command.type==="confirm"||
          /^(?:yes|yeah|yep|sure|okay|ok|do it|go ahead|save it|sounds good)(?:[,.! ]+please)?[.!]*$/i.test(text.trim())))
         return status(assistanceTap+" "+session.pending.description);
