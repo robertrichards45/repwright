@@ -118,6 +118,20 @@ async def main():
           fixtureVoiceEvent('input_audio_buffer.speech_stopped');
         }""")
         assert await page.evaluate("fixtureMicStopped") == 0 and len(handshakes) == 1
+        # A simulated model tool may not read local machine data or stage
+        # a paired update. Both remain available from explicit local Coach.
+        before_metrics=await page.evaluate("()=>RWDB.get('kv','active')")
+        for call_id,name,field,words,message in [
+            ("private-machine-read","beyondrep_change","request","How far have I gone on this machine?","on-device Coach check-in"),
+            ("private-machine-confirm","beyondrep_confirm","heard","Machine distance so far","on-device Coach check-in"),
+            ("private-metrics","beyondrep_change","request","Record heart rate 148 BPM and round distance 0.3 miles","written review"),
+        ]:
+            await page.evaluate("""([call_id,name,field,words])=>fixtureVoiceEvent('response.function_call_arguments.done',{
+              name,call_id,arguments:JSON.stringify({[field]:words})})""",[call_id,name,field,words])
+            await page.wait_for_function("id=>fixtureCoachEvents.some(e=>e.item?.call_id===id)",arg=call_id)
+            tool_reply=await page.evaluate("id=>JSON.parse(fixtureCoachEvents.find(e=>e.item?.call_id===id).item.output)",call_id)
+            assert tool_reply["saved"] is False and message in tool_reply["say"] and "0.3" not in tool_reply["say"]
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before_metrics
         assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0].feedback || null")
         await expect(page.locator("#liveCoachFeedbackSpeak")).to_be_hidden()
         # The model can stage the explicitly addressed pending check-in,

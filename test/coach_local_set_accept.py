@@ -1,9 +1,170 @@
 """Typed and deliberately spoken strength logging review and save only an exact current set."""
 import asyncio
 import os
+import re
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+
+async def paired_cardio_metrics(browser):
+    """One explicit review edits both metrics of the same last completed cardio set."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    paid=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if r.request.method!="GET":
+            paid.append(r.request.url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.fixtureCardioMic=[];
+      window.ReactNativeWebView={postMessage:raw=>fixtureCardioMic.push(JSON.parse(raw))};
+    """)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#coach")
+    field=page.get_by_role("textbox",name="Message")
+    await expect(field).to_be_visible()
+    ask="Record heart rate 148 BPM and round distance 0.3 miles"
+    cumulative="Record heart rate 148 BPM and cumulative distance 0.6 miles"
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+    reply=page.locator("#chat .msg.a").last
+    status=page.locator("#guidedStatus")
+    guide_confirm=page.locator('[data-act="guideConfirm"]')
+    typed_confirm=page.locator("[data-act=coachChangeConfirm]")
+
+    async def seed(mode):
+        await page.goto(BASE+"/#coach")
+        await expect(field).to_be_visible()
+        await page.evaluate("""async mode=>{
+          const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+          Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,
+            guideHeartRate:false,guideEffort:false,coachMicMuted:false,guidedWarmupOffer:false});
+          await RWDB.put('kv','state',s);
+          const now=Date.now(), card={uid:'bike',exId:'spin-bike-intervals',kind:'cardio',name:'Spin bike',
+            distanceMode:mode==='cumulative'?'cumulative':'round',distanceUnit:'mi',
+            target:{sets:3,reps:'60 s hard',rest:30},sets:[
+              {id:'prior',t:'n',done:true,at:now-120000,min:'1.50',dist:'0.2 mi',hr:'132',interval:{work:60,recovery:30}},
+              {id:'last',t:'n',done:true,at:now-30000,min:'1.50',hr:'145',hrSource:'healthkit',...mode==='cumulative'?{dist:'0.5 mi'}:{},
+                interval:{work:60,recovery:30},feedback:{note:'Keep this feedback',effort:'right',stoppedEarly:false}},
+              {id:'untouched',t:'n',done:false}]};
+          const strength={uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',
+            target:{sets:1,reps:'8',rest:90},sets:[{id:'strength',t:'n',w:'125',r:'8',u:'lb',done:mode==='strength',at:now-1000}]};
+          if(mode==='tied')strength.sets[0].done=true,strength.sets[0].at=card.sets[1].at;
+          await RWDB.put('kv','active',{id:'paired-cardio-'+mode,name:'Paired metrics test',start:now-180000,swaps:[],exercises:[card,strength]});
+        }""",mode)
+        await page.reload()
+        await expect(field).to_be_visible()
+
+    async def type_request(text):
+        await field.fill(text)
+        await field.press("Enter")
+
+    async def dictate(text):
+        n=await page.evaluate("()=>fixtureCardioMic.filter(m=>m.type==='guidedListen').length")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await page.wait_for_function("n=>fixtureCardioMic.filter(m=>m.type==='guidedListen').length>n",arg=n)
+        await page.evaluate("""text=>{
+          const id=fixtureCardioMic.findLast(m=>m.type==='guidedListen').id;
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+        }""",text)
+
+    async def check_only_metrics(before,distance):
+        after=await read()
+        before[0]["exercises"][0]["sets"][1].update(hr="148",dist=distance)
+        before[0]["exercises"][0]["sets"][1].pop("hrSource",None)
+        assert after==before, "only the exact last cardio round's heart rate and distance may change"
+
+    await seed("round")
+    before=await read()
+    await type_request(ask)
+    await expect(reply).to_contain_text("Log heart rate and distance")
+    await expect(reply).to_contain_text("Spin bike")
+    await expect(reply).to_contain_text("148 BPM")
+    await expect(reply).to_contain_text("0.3 mi")
+    await expect(typed_confirm).to_have_count(1)
+    assert await read()==before and not paid
+    await typed_confirm.last.click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1].hr==='148'")
+    await check_only_metrics(before,"0.3 mi")
+
+    for mode,unusable in [
+        ("round","Record heart rate 148 BPM and round distance 0.3"),
+        ("round",cumulative),
+        ("cumulative","Record heart rate 148 BPM and cumulative distance 0.1 miles"),
+        ("cumulative","Record heart rate 148 BPM and cumulative distance 0.6 kilometers"),
+        ("strength",ask),
+        ("tied",ask),
+    ]:
+        await seed(mode)
+        before=await read()
+        await type_request(unusable)
+        await expect(reply).to_contain_text("On-device answer")
+        await expect(reply).to_contain_text(re.compile(r"Nothing (?:was )?(?:changed|saved|logged)",re.I))
+        await expect(typed_confirm).to_have_count(0)
+        assert await read()==before and not paid
+
+    for mode in ("rollback","stale"):
+        await seed("round")
+        await type_request(ask)
+        await expect(reply).to_contain_text("0.3 mi")
+        if mode=="rollback":
+            await page.evaluate("""()=>{
+              const real=RWDB.compareAndPutActive;
+              RWDB.compareAndPutActive=async()=>{RWDB.compareAndPutActive=real;throw Error('synthetic pre-commit failure');};
+            }""")
+        else:
+            await page.evaluate("""async()=>{
+              const active=await RWDB.get('kv','active');
+              Object.assign(active.exercises[0].sets[2],{done:true,at:Date.now(),hr:'141',dist:'0.4 mi',min:'1.5'});
+              await RWDB.put('kv','active',active);
+            }""")
+        before=await read()
+        results=page.locator("#chat .msg.a")
+        n=await results.count()
+        await typed_confirm.last.click()
+        await expect(results.nth(n)).to_contain_text(re.compile(r"(?:couldn’t (?:be saved|verify)|Nothing (?:was )?(?:changed|saved|logged)|workout changed|Check Train)",re.I))
+        assert await read()==before and not paid
+
+    for mode, phrase, distance, meaning in [
+        ("round",ask,"0.3 mi","for this round"),
+        ("cumulative",cumulative,"0.6 mi","as the machine total"),
+    ]:
+        await seed(mode)
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        before=await read()
+        await dictate(phrase)
+        await expect(status).to_contain_text("148 BPM and "+distance+" "+meaning)
+        await expect(status).to_contain_text("Confirm or cancel.")
+        await expect(guide_confirm).to_have_count(1)
+        assert await read()==before and not paid
+        if mode=="cumulative":
+            await dictate("confirm")
+        else:
+            await guide_confirm.click()
+        await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1].hr==='148'")
+        await check_only_metrics(before,distance)
+        if mode=="cumulative":
+            # The exact saved reading is not the distance covered without a
+            # starting mark. This deliberate voice question stays local.
+            finished=await read()
+            await dictate("How far have I gone on this machine?")
+            await expect(status).to_contain_text("last machine reading 0.6 mi")
+            await expect(status).to_contain_text("distance covered is unknown without a starting reading")
+            assert await read()==finished
+    assert not paid and not errors,(paid,errors)
+    await ctx.close()
 
 async def main():
     async with async_playwright() as p:
@@ -182,6 +343,7 @@ async def main():
         await expect(page.locator("#chat .msg.a").last).to_contain_text("On-device answer")
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==after_voice
         assert paid==[] and errors==[]
+        await paired_cardio_metrics(browser)
         await browser.close()
     print("PASS Chromium: typed and deliberate Guided ordinal strength entry require review and save only the exact next set; incomplete and wrong ordinals, stale edits, and written guides do not write or call AI.")
 

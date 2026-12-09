@@ -580,8 +580,10 @@ async def main():
           const a=await RWDB.get('kv','active');a.exercises[0].sets[1].dist='0.9 km';
           await RWDB.put('kv','active',a);
         }""")
-        await page.reload()
+        # A second tab's durable correction must win without a reload.
+        assert await page.evaluate("()=>window.__rw.state.ACTIVE.exercises[0].sets[1].dist")=="0.9"
         await ask("What’s my machine distance so far?", "readings don’t support a reliable distance covered")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("last machine reading 0.9 km")
         await page.evaluate("""async()=>{
           const a=await RWDB.get('kv','active');const e=a.exercises[0];
           e.sets[1].dist='0.9';

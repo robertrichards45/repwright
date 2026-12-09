@@ -3590,7 +3590,41 @@ function supportsGuidedIncrease(exercise, set, workout) {
     ![exercise.feedback?.effort,set.feedback?.effort].includes("pain") &&
     !exercise.feedback?.stoppedEarly && !set.feedback?.stoppedEarly;
 }
-const lastGuidedEdits = new Set(["undo_last_set","update_set","update_set_load","update_set_pair","record_heart_rate","record_distance","record_duration","record_effort"]);
+const cardioMetricPairHelp = "Give both actual readings, including BPM and the distance unit. Say “record heart rate 148 BPM and round distance 0.3 miles,” or say cumulative distance for the machine total. Nothing changed.";
+const cardioMetricPairIntent = type => ["record_cardio_metric_pair","invalid_cardio_metric_pair"].includes(type);
+function reviewedCardioMetricPair(workout,action) {
+  const fail = message => ({ok:false,message:message+" Nothing changed."});
+  if(!workout||workout.interval||workout.outdoorRun||workout.phaseTimer)
+    return fail("Open the completed cardio round in Train when no workout tracker is running.");
+  const last=lastLoggedSet(workout), e=last?.exercise, z=last?.set;
+  if(!z||e.kind!=="cardio"||e.skipped||z.excludeFromWorkout||z.run||
+     ["outdoor-run","brisk-walk-outdoors"].includes(e.exId)||!e.uid||!z.id||
+     workout.exercises.filter(row=>row.uid===e.uid).length!==1||
+     e.sets.filter(set=>set.id===z.id).length!==1||
+     workout.exercises.some(row=>row.sets.some(set=>set!==z&&set.done&&
+       (!Number.isFinite(set.at)||set.at===z.at))))
+    return fail("I couldn’t identify the last completed set as one indoor cardio round. Use its fields in Train.");
+  if(!guidedNumber(action.bpm,1,300)||!Number.isInteger(+action.bpm)||
+     !guidedNumber(action.distance,0,1000000)||!["mi","km","m","yd"].includes(action.unit)||
+     !["round","cumulative"].includes(action.mode))return {ok:false,message:cardioMetricPairHelp};
+  const mode=cardioDistanceMode(e);
+  if(mode!==action.mode)
+    return fail(mode==="unknown"?"This exercise's distance meaning isn’t set. Check its distance options in Train.":
+      mode==="cumulative"?"This exercise uses cumulative distance. Say cumulative distance to enter the machine total.":
+      "This exercise uses per-round distance. Say round distance or check its distance options in Train.");
+  const dist=action.distance+" "+action.unit;
+  if(mode==="cumulative") {
+    const compare={...e,sets:e.sets.map(set=>set===z?{...set,dist}:set)};
+    if(cardioDistanceLog(compare).discontinuity)
+      return fail("That machine total conflicts with the units or order of another total. Check the distance readings in Train.");
+  }
+  const meaning=mode==="round"?"for this round":"as the machine total", after=action.bpm+" BPM and "+dist+" "+meaning;
+  if(String(z.hr)===action.bpm&&z.dist===dist)
+    return fail("That round already shows "+after+".");
+  const before=[z.hr?z.hr+" BPM":"No heart rate",cardioDistance(e,z)?.value||"no distance"].join(" · ");
+  return {ok:true,exercise:e.name,exerciseId:e.uid,set:z.id,target:guidedWorkoutKey(workout),before,after,dist};
+}
+const lastGuidedEdits = new Set(["undo_last_set","update_set","update_set_load","update_set_pair","record_heart_rate","record_distance","record_duration","record_effort","record_cardio_metric_pair"]);
 function reviewedSetPair(workout,action){
   if(!workout)return {ok:false,message:"Start or reopen the workout in Train before correcting a set."};
   if(workout.interval||workout.outdoorRun)return {ok:false,message:"Stop the active cardio tracker before correcting a lifting set."};
@@ -3675,6 +3709,7 @@ async function dispatchGuidedAction(action) {
   }
   if(action?.type==="get_workout_equipment"&&["workout","profile"].includes(action.scope))
     return {ok:true,message:coachEquipmentReadback(action.scope,workout)};
+  if(action?.type==="preview_cardio_metric_pair")return reviewedCardioMetricPair(workout,action);
   if (!workout || !action || !Object.hasOwn(action,"type")) return {ok:false, reason:"changed"};
   if(action.type==="preview_update_set_pair")return reviewedSetPair(workout,action);
   if(action.type==="under_limit_targets"){
@@ -3838,6 +3873,12 @@ async function dispatchGuidedAction(action) {
         delete entry.at;
         if (last.exercise.kind === "cardio") entry.excludeFromWorkout = true;
         if (cancelRest) { draft.restEnd = 0; draft.restFor = ""; delete draft.restSource; }
+      } else if(action.type==="record_cardio_metric_pair"){
+        const reviewed=reviewedCardioMetricPair(workout,action);
+        if(!reviewed.ok||reviewed.exerciseId!==last.exercise.uid||reviewed.set!==last.set.id)return {ok:false,reason:"invalid",message:reviewed.message};
+        entry.hr=action.bpm;
+        entry.dist=reviewed.dist;
+        if(entry.hr!==last.set.hr)delete entry.hrSource;
       } else if(action.type==="update_set_pair"){
         const reviewed=reviewedSetPair(workout,action);
         if(!reviewed.ok||reviewed.exerciseId!==last.exercise.uid||reviewed.set!==last.set.id)return {ok:false,reason:"invalid",message:reviewed.message};
@@ -3897,6 +3938,17 @@ async function dispatchGuidedAction(action) {
     }
     if (last) {
       const entry = draft.exercises[last.ei].sets[last.si];
+      if(action.type==="record_cardio_metric_pair"){
+        const saved=await RWDB.get("kv","active").catch(()=>null);
+        if(!sameJson(saved,draft)||ACTIVE!==workout||guidedWorkoutKey(workout)!==expected)
+          return {ok:false,reason:"unverified",message:"I couldn’t verify both readings. Refresh Train to check what was saved before trying again."};
+        Object.assign(last.set,entry);
+        if(!Object.hasOwn(entry,"hrSource"))delete last.set.hrSource;
+        render();
+        return {ok:true,exercise:last.exercise.name,message:"Saved "+entry.hr+" BPM and "+entry.dist+
+          (action.mode==="round"?" for this round.":" as the machine total."),
+          undo:{type:"active",before:expected,after:JSON.stringify(draft)}};
+      }
       Object.assign(last.set,entry);
       if (action.type === "undo_last_set") delete last.set.at;
       if (action.type === "record_distance") last.exercise.distanceMode = draft.exercises[last.ei].distanceMode;
@@ -3919,6 +3971,7 @@ async function dispatchGuidedAction(action) {
     render();
     return {ok:true, exercise:next.e.name};
   } catch (error) {
+    if(action.type==="record_cardio_metric_pair")return {ok:false,reason:"unverified",message:"I couldn’t verify both readings. Refresh Train to check what was saved before trying again."};
     return {ok:false, reason:error.message === "guided_stale" ? "changed" : "storage"};
   } finally { guidedWrite = false; }
 }
@@ -8043,7 +8096,7 @@ function liveCoach(previewOnly = false) {
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
-      if(RWGuided.nextMovementQuestion?.(words)||recentMovementNoWriteReply(words)!==null){
+      if(RWGuided.nextMovementQuestion?.(words)||RWGuided.machineDistanceQuestion(words)||recentMovementNoWriteReply(words)!==null){
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
@@ -8063,7 +8116,7 @@ function liveCoach(previewOnly = false) {
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
+      if(cardio||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
          coachUnscopedPhaseRequest(words)||pairedPhaseQuestion()||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
@@ -8076,11 +8129,13 @@ function liveCoach(previewOnly = false) {
       // workout data. Typed/on-device controls go through commandTurn instead.
       if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
       if(coachSetNoteRequested(words))return {text:"Open Coach chat to see the private note on screen.",saved:false};
+      if(RWGuided.machineDistanceQuestion(words))
+        return {text:"Use the on-device Coach check-in to read your saved machine distance.",saved:false};
       if(["skip_rest_timer","get_rest_timer"].includes(RWGuided.parse(words).type)||pendingCoachChange()?.restTimer)
         return {text:"Use the written rest review in BeyondRep to control the timer. Nothing was changed here.",saved:false};
       if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
         return {text:"Choose the workout scope in BeyondRep. Nothing was changed here.",saved:false};
-      if(coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
+      if(coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
         return {text:"Open the written review in BeyondRep to correct that saved set. Nothing was changed here.",saved:false};
       return coachVoiceChange(words,options);
     },
@@ -8989,21 +9044,33 @@ function coachLocalSchedule(question,options) {
   return `Your next scheduled workout is ${next.day.name} on ${date}.`;
 }
 function coachLocalMachineDistance(question) {
-  if(question.length>100)return null;
-  const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
-  if (!/^(?:machine distance so far|how far (?:have i gone|did i go) on (?:the|this|my) machine(?: so far)?|what(?:'s| is) (?:my |the )?(?:cardio )?machine distance so far)$/.test(q)) return null;
-  if (!ACTIVE) return "There isn’t an active workout. Open History to see distance from completed workouts.";
-  const machines=ACTIVE.exercises.filter(e=>e.kind==="cardio"&&!e.skipped&&
-    !["outdoor-run","brisk-walk-outdoors"].includes(e.exId));
-  if (!machines.length) return "There’s no cardio machine in this workout.";
-  if (machines.length>1) return "There’s more than one cardio exercise in this workout. Open Train to check the reading for the machine you mean.";
-  const e=machines[0], done={...e,sets:e.sets.map(z=>z.done===true||Number(z.min)>0||Number(z.hr)>0?z:{...z,dist:""})};
-  if (cardioDistanceMode(e)!=="cumulative") return "That exercise isn’t set to use a running machine total. Open Train to see the recorded efforts.";
-  const m=cardioDistanceLog(done);
-  if (m.total) return `${e.name}: ${m.total} covered from the recorded starting reading.`;
-  if (!m.final) return "There isn’t a covered distance recorded yet. Log your machine reading in Train.";
-  if (!m.start) return `${e.name}: last machine reading ${m.final}. The distance covered is unknown without a starting reading.`;
-  return `${e.name}: last machine reading ${m.final}. The readings don’t support a reliable distance covered.`;
+  if(!RWGuided.machineDistanceQuestion(question))return null;
+  const active=ACTIVE, workoutId=active?.id;
+  if(!workoutId)return "There isn’t an active workout. Open History to see distance from completed workouts.";
+  return (async()=>{
+    let saved;
+    try { saved=await RWDB.get("kv","active"); }
+    catch { return "I couldn’t read the saved machine distance. Open Train to check the readings."; }
+    if(ACTIVE!==active||saved?.id!==workoutId)
+      return "The active workout changed. Open Train to check the current readings.";
+    if(!Array.isArray(saved.exercises))return "I couldn’t read the saved machine distance. Open Train to check the readings.";
+    const machines=saved.exercises.filter(e=>e?.kind==="cardio"&&!e.skipped&&
+      !["outdoor-run","brisk-walk-outdoors"].includes(e.exId));
+    if (!machines.length) return "There’s no cardio machine in this workout.";
+    if (machines.length>1) return "There’s more than one cardio exercise in this workout. Open Train to check the reading for the machine you mean.";
+    const e=machines[0];
+    if(!Array.isArray(e.sets)||e.sets.some(z=>!z||typeof z!=="object"))
+      return "I couldn’t read the saved machine distance. Open Train to check the readings.";
+    const done={...e,sets:e.sets.map(z=>z&&!z.excludeFromWorkout&&(z.done===true||Number(z.min)>0||Number(z.hr)>0)?
+      z:{...z,done:false,min:"",hr:"",dist:""})};
+    if (cardioDistanceMode(e)!=="cumulative") return "That exercise isn’t set to use a running machine total. Open Train to see the recorded efforts.";
+    const m=cardioDistanceLog(done);
+    if (m.total) return `${e.name}: ${m.total} covered from the recorded starting reading.`;
+    if (!m.final) return "There isn’t a covered distance recorded yet. Log your machine reading in Train.";
+    if (!parseMachineReading(m.final))return "The saved machine reading doesn’t have a verified amount and unit. Check it in Train.";
+    if (!m.start) return `${e.name}: last machine reading ${m.final}. The distance covered is unknown without a starting reading.`;
+    return `${e.name}: last machine reading ${m.final}. The readings don’t support a reliable distance covered.`;
+  })();
 }
 // Read the durable local diary through the same reader for typed and Guided Coach.
 function coachLocalFoodLog(question){
@@ -9794,6 +9861,22 @@ function coachCloudChange(text) {
   return {content:content + (skipped ? "\n\n" + skipped.trim() : ""),
     change:{id, status:"pending", title, rows:plan.rows, reason:plan.reason, scope:label, major:true}};
 }
+function coachCardioMetricPairRequested(words){
+  return cardioMetricPairIntent(RWGuided.parse(words).type);
+}
+async function coachActiveCardioMetricPair(q,parsed) {
+  const noChange=message=>coachPost(q,message,{movementNoWriteAt:Date.now()});
+  if(parsed.type==="invalid_cardio_metric_pair")return noChange(cardioMetricPairHelp);
+  const review=reviewedCardioMetricPair(ACTIVE,parsed);
+  if(!review.ok)return noChange(review.message);
+  const expires=Date.now()+90000;
+  return offerCoachChange(q,{title:"Log heart rate and distance",localSetCorrection:true,scopeLabel:"This completed cardio round only",
+    rows:[{label:review.exercise,before:review.before,after:review.after}]},async()=>{
+      if(Date.now()>=expires)return {ok:false,stale:true,message:"That review expired. Ask again from this workout."};
+      const result=await dispatchGuidedAction({...parsed,target:review.target,exercise:review.exerciseId,set:review.set});
+      return result.ok?result:{...result,stale:true,message:result.message||"The cardio round changed or couldn’t save. Check Train before making a new review."};
+    },`Record ${review.after} on the last completed cardio round of ${review.exercise}? Nothing changes until you confirm.`);
+}
 function coachSetPairRequested(words){
   return ["update_set_pair","invalid_update_set_pair"].includes(RWGuided.parse(words).type);
 }
@@ -9845,11 +9928,12 @@ async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
+  if(cardioMetricPairIntent(parsed.type)){await coachActiveCardioMetricPair(q,parsed);return true;}
   if(parsed.type==="skip_rest_timer"){await coachRestSkip(q);return true;}
   if(parsed.type==="get_rest_timer"){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
-  if(RWGuided.nextMovementQuestion?.(q)){
+  if(RWGuided.nextMovementQuestion?.(q)||RWGuided.machineDistanceQuestion(q)){
     movementReadPending++;
-    try{await coachPost(q,await coachNextMovement(q),{movementNoWriteAt:Date.now()});}
+    try{await coachPost(q,await (coachLocalMachineDistance(q)??coachNextMovement(q)),{movementNoWriteAt:Date.now()});}
     finally{movementReadPending--;}
     return true;
   }
@@ -10542,7 +10626,7 @@ async function ask(q) {
     if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
-    const onDevice=coachLocalWorkoutRecap(q)??equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??
+    const onDevice=coachLocalWorkoutRecap(q)??equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalFoodLog(q)??
       window.RWNutritionReview?.mealTimeAnswer?.(q,S)??coachLocalEquipment(q)??coachLocalSavedWarmup(q)??
       window.RWWorkoutTargets?.readback?.(q,workoutTargets,SESS,new Date())??
       window.RWWorkoutReminders?.presetReadback?.(q,workoutReminderPresets)??null;
@@ -12172,7 +12256,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, incompleteNumberedSetHelp, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, incompleteNumberedSetHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

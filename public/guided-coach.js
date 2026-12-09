@@ -109,6 +109,12 @@
       return true;
     return /^what(?:'s| is) (?:the )?next (?:exercise|movement|cardio block) after this(?: one)?$/.test(text);
   }
+  function machineDistanceQuestion(input) {
+    if(typeof input!=="string"||input.length>100||/[\r\n]/.test(input))return false;
+    const q=input.trim().toLowerCase().replaceAll("’","'").replace(/ +/g," ")
+      .replace(/^(?:(?:hey|ok|okay) )?coach[,.:]? +/,"").replace(/[?!.]$/,"");
+    return /^(?:machine distance so far|how far (?:have i gone|did i go) on (?:the|this|my) machine(?: so far)?|what(?:'s| is) (?:my |the )?(?:cardio )?machine distance so far)$/.test(q);
+  }
   const remainingTarget = new RegExp("^(?:set|change) (?:the )?remaining (?:working )?sets (?:to|at) ("+workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?) (?:for|and) ("+workoutNumber+") reps?(?: today)?$");
   function splitSetEffort(input){
     const source=String(input??"").trim();
@@ -141,6 +147,30 @@
   const numberedSetSlots=new RegExp("^(?:"+workoutNumber+")(?:"+
     " reps?|(?: reps?)? (?:at|with)(?: (?:"+workoutNumber+")\\s*(?:(?:pounds?|lbs?|kg|kilograms?)(?: (?:each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?)?)?|(?: reps?)? body ?weight)$","i");
   const startsWithSetNumber=new RegExp("^(?:[0-9]|(?:"+[...smallNumbers,...tensWords.filter(Boolean),"a hundred"].join("|")+")\\b)","i");
+  function parseCardioMetricPair(text,source) {
+    const lead=/^(?:please )?(?:record|log) (?:my |the )?(?:average )?heart rate (?:(?:at|as) )?/.exec(text);
+    if(!lead||!/[,; ](?:and )?(?:round|per[ -]round|cumulative|running total|total)? *distance\b/.test(text))return null;
+    const invalid={type:"invalid_cardio_metric_pair"};
+    if(source.length>160||/[?\r\n]/.test(source))return invalid;
+    const pair=/^(.+?)\s*(?:,\s*)? and (?:(?:my|the) )?(round|per[ -]round|cumulative|running total|total) distance (?:as )?(.+?) (miles?|mi|kilomet(?:er|re)s?|km|met(?:er|re)s?|m|yards?|yd)$/.exec(text.slice(lead[0].length));
+    if(!pair)return invalid;
+    const [,heart,scope,reading,unitWord]=pair;
+    // The requested pair labels both readings and does not infer a distance unit or meaning.
+    const bpm=/\s+(?:b\.?p\.?m|beats per minute)\.?$/.test(heart)?parseHeartRate(heart):null;
+    let dist;
+    if(/^(?:\d+(?:[.,]\d{1,6})?|[.,]\d{1,6})$/.test(reading))dist=Number(reading.replace(",","."));
+    else {
+      const words=/^(?:(.+?) )?point ([a-z]+(?: [a-z]+){0,5})$/.exec(reading);
+      if(words){
+        const whole=words[1]?readWorkoutNumber(words[1]):0;
+        const digits=words[2].trim().split(/ +/).map(word=>smallNumbers.indexOf(word));
+        if(Number.isInteger(whole)&&digits.every(digit=>digit>=0&&digit<=9))dist=Number(whole+"."+digits.join(""));
+      }else dist=readWorkoutNumber(reading);
+    }
+    if(!bpm||!(dist>=0&&dist<=1000000))return invalid;
+    const unit=/^(?:mi|mile)/.test(unitWord)?"mi":/^k/.test(unitWord)?"km":/^y/.test(unitWord)?"yd":"m";
+    return {type:"record_cardio_metric_pair",bpm:String(bpm),distance:String(dist),unit,mode:/round$/.test(scope)?"round":"cumulative"};
+  }
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
@@ -299,6 +329,8 @@
     if (/^(?:next|what(?:'s| is) next|next set)$/.test(text)) return {type:"next"};
     if (/^(?:that (?:was|felt) |it (?:was|felt) )?(?:too )?(?:easy|hard)$/.test(text)) return {type:"effort", easy:text.endsWith("easy")};
     if (/^(?:that (?:was|felt) )?(?:about right|just right)$/.test(text)) return {type:"effort", easy:null};
+    const metricPair=parseCardioMetricPair(text,source);
+    if(metricPair)return metricPair;
     const bpm = /^(?:record|log) (?:my )?(?:average )?heart rate (?:at |as )?(.+)$/.exec(text);
     if (bpm) return {type:"record_heart_rate", value:String(parseHeartRate(bpm[1]) || "")};
     const length = /^(?:record|log) (?:(total|running total|cumulative|round|per[ -]round) )?distance (?:as )?(\d+(?:[.,]\d+)?|[.,]\d+) (miles?|mi|kilomet(?:er|re)s?|km|met(?:er|re)s?|m|yards?|yd)$/.exec(text);
@@ -514,7 +546,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
