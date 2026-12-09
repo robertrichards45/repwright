@@ -119,10 +119,11 @@ window.RWPremium = (() => {
         <div class="row"><button id="rwTimedStart" class="btn" disabled>Start 10-second timer</button><button id="rwTimedSave" class="btn pri" disabled>Save photo</button><button class="btn" data-act="close">Cancel</button></div>`);
       const video = $("#rwTimedVideo", dialog), preview = $("#rwTimedPreview", dialog), status = $("#rwTimedStatus", dialog);
       const start = $("#rwTimedStart", dialog), save = $("#rwTimedSave", dialog);
-      let stream, image, previewURL, timer;
+      let stream, image, previewURL, timer, countdownAudio;
       const stopCamera = () => stream?.getTracks().forEach(track => track.stop());
       const cleanup = new MutationObserver(() => {
         if (dialog.isConnected) return;
+        countdownAudio?.abort();
         stopCamera(); clearInterval(timer); if (previewURL) URL.revokeObjectURL(previewURL);
         cleanup.disconnect();
       });
@@ -137,13 +138,18 @@ window.RWPremium = (() => {
       } catch { stopCamera(); status.textContent = "Camera unavailable. You can still choose a photo."; return; }
       start.onclick = () => {
         start.disabled = true;
+        countdownAudio?.abort();
+        const controller=countdownAudio=new AbortController(), path=location.hash;
+        const stillOwned=()=>dialog.isConnected&&countdownAudio===controller&&location.hash===path;
         let seconds = 10;
         status.textContent = `Photo in ${seconds} seconds`;
         timer = setInterval(() => {
           if (--seconds > 0) { status.textContent = `Photo in ${seconds} seconds`; return; }
           clearInterval(timer);
           if (!dialog.isConnected) return;
-          countdownChime?.(880);
+          // Unlocking browser audio can settle after the photo sheet closes.
+          // Keep this timer cue tied to its exact countdown and screen.
+          void countdownChime?.(880,controller.signal,false,stillOwned);
           const frame = document.createElement("canvas");
           frame.width = video.videoWidth; frame.height = video.videoHeight;
           if (!frame.width || !frame.height) { start.disabled = false; status.textContent = "No camera frame was available. Try again."; return; }
