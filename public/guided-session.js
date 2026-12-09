@@ -1,6 +1,7 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     let typedPortionLease=null;
     const manualPortionTap=Symbol("on-screen Guided Voice check-in");
@@ -161,7 +162,7 @@ window.RWGuidedSession = (() => {
       };
       release.pending = () => ownsPanel() && scope.pending?.expiry > Date.now()
         ? scope.pending.description : "";
-      const privateReview=()=>scope.pending?.repeatSameLoad===true||scope.pending?.command?.type==="record_cardio_metric_pair";
+      const privateReview=()=>scope.pending?.repeatSameLoad===true||privateMetric(scope.pending?.command?.type);
       release.privateApproval = after => ownsPanel()&&privateReview()&&scope.pending.expiry>Date.now()&&scope.pending.createdAt>after;
       release.revokePrivateReview = () => {if(ownsPanel()&&privateReview())scope.pending=null;};
       const isEffortReply = text => {
@@ -238,7 +239,7 @@ window.RWGuidedSession = (() => {
         if (parsed.type === "workout_phase_read" && parsed.mode === "saved" && capabilities?.installedVoicePrivateReadback !== true)
           return {text:"Open the warm-up card in Train to see the saved note.",quiet:true};
         // A bare "yes"/"no" with nothing pending is a reply to the coach: the conversation keeps it.
-        if (parsed.type === "question" || (parsed.casual && !scope.pending)) return null;
+        if ((parsed.type === "question"&&!actualRirIntent?.(text)) || (parsed.casual && !scope.pending)) return null;
         // RW-08.03: filler or a bare wake word: shown, never spoken (spoken replies can use paid voice).
         if (parsed.type === "ignore") return {text:"I didn’t catch a question. Go ahead when you’re ready.", quiet:true};
         if (session !== scope || scope.conversation !== token || signal.aborted) return {text:"The workout changed."};
@@ -246,7 +247,7 @@ window.RWGuidedSession = (() => {
         // A reviewed metric can survive moving from Train into the
         // conversation panel. A deliberate spoken confirmation there
         // must not send the private status to cloud speech.
-        const quiet=cardioMetricPairIntent?.(parsed.type)||scope.pending?.command?.type==="record_cardio_metric_pair";
+        const quiet=cardioMetricPairIntent?.(parsed.type)||!!actualRirIntent?.(text)||privateMetric(scope.pending?.command?.type);
         const turn = scope.localTurn = {signal,text:"",quiet};
         try {
           await submit(text);
@@ -573,6 +574,7 @@ window.RWGuidedSession = (() => {
     const skipFeedbackReply = text => /^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim());
     async function answerPrompt(text, target = prompted, explicit = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
+      if(actualRirIntent?.(text))return explicit?submit(text,target,true):status("Use Voice check-in or type the reps in reserve to review them. Nothing was saved.");
       if (target.type === "heartRate") return logHeartRate(text,target);
       if (skipFeedbackReply(text)) {
         discardSetFeedback(target.exercise,target.set);
@@ -992,8 +994,9 @@ window.RWGuidedSession = (() => {
           closeSheet();await stationDecision(occupied==="move");return;
         }
         const metricKind=RWGuided.parse(text).type;
+        if(actualRirIntent?.(text)){closeSheet();void submit(text,target||undefined,true);return;}
         if(RWGuided.machineDistanceQuestion(text)||repeatSameLoadIntent?.(metricKind)||
-           session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(metricKind)||cardioMetricPairIntent?.(metricKind)||session.pending?.command?.type==="record_cardio_metric_pair"&&["confirm","cancel"].includes(metricKind)||
+           session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(metricKind)||cardioMetricPairIntent?.(metricKind)||privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(metricKind)||
            ["get_rest_timer","skip_rest_timer"].includes(metricKind)){
           closeSheet();void submit(text);return;
         }
@@ -1210,9 +1213,9 @@ window.RWGuidedSession = (() => {
       }
       if (prompt && text) {
         const kind=RWGuided.parse(text).type;
-        const deliberateLocalCheckIn=explicitFeedback&&(RWGuided.machineDistanceQuestion(text)||repeatSameLoadIntent?.(kind)||
+        const deliberateLocalCheckIn=explicitFeedback&&(RWGuided.machineDistanceQuestion(text)||!!actualRirIntent?.(text)||repeatSameLoadIntent?.(kind)||
           session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(kind)||cardioMetricPairIntent?.(kind)||
-          session.pending?.command?.type==="record_cardio_metric_pair"&&["confirm","cancel"].includes(kind));
+          privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(kind));
         if (prompt.type === "effort" || deliberateLocalCheckIn || ["pause_coach","resume_coach","mute_coach_mic","get_rest_timer","skip_rest_timer"].includes(kind)) void submit(text, prompt, explicitFeedback);
         else void answerPrompt(text, prompt);
       }
@@ -1249,7 +1252,7 @@ window.RWGuidedSession = (() => {
       const pending = session.pending = {...change, description:text, createdAt, expiry:createdAt + 90000};
       status(text);
       render();
-      if(change.repeatSameLoad||change.command?.type==="record_cardio_metric_pair")return status(text);
+      if(change.repeatSameLoad||privateMetric(change.command?.type))return status(text);
       if(change.command?.type==="skip_rest_timer"&&!restPhoneReadbackEnabled())return sayPrivateRest(text);
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
@@ -1274,10 +1277,12 @@ window.RWGuidedSession = (() => {
         render();
         const failure = result.reason === "storage" ? "I couldn’t save that. Try the command again."
           : "The workout or timer changed, or that action is unavailable.";
-        if(old.command.type==="record_cardio_metric_pair"){
-          if(result.ok&&prompted?.type==="heartRate"&&prompted.exercise?.uid===old.command.exercise&&prompted.set?.id===old.command.set)
+        if(privateMetric(old.command.type)){
+          const cardio=old.command.type==="record_cardio_metric_pair";
+          if(result.ok&&prompted?.type===(cardio?"heartRate":"effort")&&prompted.exercise?.uid===old.command.exercise&&prompted.set?.id===old.command.set)
             endPrompt(prompted);
-          return status(result.message||"The cardio round changed or couldn’t save. Check Train before trying again.");
+          return status(result.message||(cardio?"The cardio round changed or couldn’t save. Check Train before trying again.":
+            "The set changed or couldn’t save. Check Train before trying again."));
         }
         if (old.command.type === "skip_rest_timer") return sayPrivateRest(result.ok ? result.message : result.message || failure);
         if (!result.ok) return say(result.message || failure,true,false,old.privateRead===true);
@@ -1433,6 +1438,27 @@ window.RWGuidedSession = (() => {
         if(hadPending)render();
         return status(incompleteNumberedSetHelp||"Give the actual reps and weight with a unit, or say bodyweight. Nothing was logged.");
       }
+      const rir=actualRirIntent?.(text);
+      if(rir){
+        if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired. Nothing was saved.");
+        if(expectedPrompt&&!explicitFeedback)return status("Use Voice check-in or type the reps in reserve to review them. Nothing was saved.");
+        const scope=session,hadPending=!!scope.pending;
+        if(scope.localTurn)scope.localTurn.quiet=true;
+        scope.pending=null;
+        if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+        if(hadPending)render();
+        scope.movementReadAt=Date.now();
+        if(rir.type==="invalid_set_rir")return status(rirReviewHelp);
+        const review=await dispatchAction({...rir,type:"preview_set_rir"});
+        if(scope!==session||!available()||scope.localTurn?.signal.aborted||document.hidden)return;
+        if(!review.ok)return status(review.message);
+        if(workoutTarget(state().ACTIVE)!==review.target)return status("The workout changed. Nothing was saved.");
+        if(currentPrompt()&&(prompted.type!=="effort"||!prompted.set||prompted.exercise?.uid!==review.exerciseId||prompted.set.id!==review.set))
+          return status("Finish or skip the current check-in first. Nothing was saved.");
+        delete scope.movementReadAt;
+        return propose({kind:"action",privateRead:true,command:{...rir,target:review.target,exercise:review.exerciseId,set:review.set}},
+          `Record ${review.after} for ${review.exercise}, set ${review.number}? Confirm or cancel.`);
+      }
       if(cardioMetricPairIntent?.(command.type)){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired. Your answer wasn’t saved.");
         const scope=session, hadPending=!!scope.pending;
@@ -1451,10 +1477,10 @@ window.RWGuidedSession = (() => {
         return propose({kind:"action",privateRead:true,command:{...command,target,exercise:review.exerciseId,set:review.set}},
           `Record ${review.after} on the last completed cardio round of ${review.exercise}? Confirm or cancel.`);
       }
-      if (command.type==="cancel"&&session.pending?.command?.type==="record_cardio_metric_pair"){
+      if (command.type==="cancel"&&privateMetric(session.pending?.command?.type)){
         session.pending=null;
         render();
-        return status("Canceled. No readings changed.");
+        return status("Canceled. Nothing changed.");
       }
       if(RWGuided.nextMovementQuestion?.(text)||RWGuided.machineDistanceQuestion(text)){
         const scope=session, hadPending=!!scope.pending;

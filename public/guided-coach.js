@@ -463,6 +463,14 @@
     const effort=text.slice(0,first).replace(/[.!?;,\s]+$/,"").trim();
     return {effort,previous:!!previous,audio:!!audio};
   }
+  const reserveNumber="(10|[0-9]|"+smallNumbers.slice(0,11).join("|")+")";
+  const reserveReports=new RegExp("^(?:rir(?:\\s*:\\s*| +)"+reserveNumber+"|(?:i had )?"+
+    reserveNumber+" (?:reps? in reserve|more in the tank))[.!]?$","i");
+  function parseRepsInReserve(input) {
+    if(typeof input!=="string"||input.length>64||/[?\r\n]/.test(input))return null;
+    const match=reserveReports.exec(input.trim());
+    return match?readNumber((match[1]||match[2]).toLowerCase()):null;
+  }
   function parseFeedback(input) {
     const note = String(input || "").trim().slice(0,400);
     const text = note.toLowerCase().replaceAll("’", "'");
@@ -566,7 +574,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
