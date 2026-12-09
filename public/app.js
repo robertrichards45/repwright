@@ -4587,8 +4587,9 @@ function reviewedSetWithRest(workout,next,action){
     message:`${detail}.${effortText} Start one ${restSeconds}-second rest timer? Tap Confirm or Cancel. The plan’s usual rest stays the same.`};
 }
 async function dispatchSetWithRest(workout,action){
+  const visible=()=>visibleTrainWorkout(workout)&&(!action.talkVisible||action.talkVisible());
   await waitForLocalActiveWrites();
-  if(!workout||!visibleTrainWorkout(workout))return {ok:false,reason:"changed",message:setWithRestChanged};
+  if(!workout||!visible())return {ok:false,reason:"changed",message:setWithRestChanged};
   if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)
     return {ok:false,reason:"busy",message:"Another workout change is saving. Check Train and try again."};
   const next=nextOpenSet(), review=reviewedSetWithRest(workout,next,action);
@@ -4596,13 +4597,20 @@ async function dispatchSetWithRest(workout,action){
   if(action.type==="preview_set_with_rest"){
     const saved=await RWDB.get("kv","active").catch(()=>null);
     const current=reviewedSetWithRest(workout,nextOpenSet(),action);
-    if(!visibleTrainWorkout(workout)||guidedWorkoutKey(saved)!==review.workoutTarget||
+    if(!visible()||guidedWorkoutKey(saved)!==review.workoutTarget||
        !current.ok||!sameJson(current,review))return {ok:false,reason:"changed",message:setWithRestChanged};
     return review;
   }
   if(action.target!==review.target||action.workoutTarget!==review.workoutTarget||
      !sameJson(action.reviewedValues,review.values))
     return {ok:false,reason:"changed",message:setWithRestChanged};
+  if(action.talkVisible){
+    const saved=await RWDB.get("kv","active").catch(()=>null);
+    const current=reviewedSetWithRest(workout,nextOpenSet(),action);
+    if(!visible()||guidedWorkoutKey(saved)!==review.workoutTarget||guidedWrite||workoutPhaseWrite||
+       equipmentTodayWrite||finishingWorkout||!current.ok||!sameJson(current,review))
+      return {ok:false,reason:"changed",message:setWithRestChanged};
+  }
   const {ei,si,e}=next,set=e.sets[si],{id,start}=workout,{restSeconds,values}=review;
   guidedWrite=true;
   try {
@@ -4616,7 +4624,7 @@ async function dispatchSetWithRest(workout,action){
       return {ok:false,reason:"unverified",message:setWithRestUnverified};
     // Leave the separate end-of-exercise check-in intact, but never repeat
     // the set question when this exact review already supplied its answer.
-    if(visibleTrainWorkout(workout))guide.afterSet(set,e,{skipAutomaticSetQuestion:!!values.feedback});
+    if(!action.talkVisible&&visibleTrainWorkout(workout))guide.afterSet(set,e,{skipAutomaticSetQuestion:!!values.feedback});
     const kept=values.feedback?` Saved effort and ${values.rir} reps in reserve.`:"";
     return {...review,message:`Saved ${review.detail}.${kept} Started one ${restSeconds}-second rest timer.`};
   }catch(error){
@@ -9783,6 +9791,25 @@ function liveCoach(previewOnly = false) {
       scopedReadOnlyAt=Date.now();
       if(retirePendingCoachRestReviews())await persistCoachChat();
       return coachRestAndFollowingRead(request,visible);
+    }:undefined,
+    typedSetRest:openedWorkout&&talkRoute==="#train"?async(request,panelVisible)=>{
+      const talkVisible=()=>panelVisible()&&location.hash===talkRoute&&timerAudioVisit===talkForeground&&
+        exactSidedHistoryVisit===talkVisit&&ACTIVE===openedWorkout&&!pendingCoachChange()&&!releaseGuidance.pending?.();
+      if(!talkVisible())return {text:"Finish or cancel the current check-in first. Nothing was logged or started."};
+      if(request.type!=="log_set_with_rest")
+        return {text:request.separateActions?separateSetRestHint:
+          "Give one exact numbered set with actual reps and load, then one rest duration in whole seconds. Nothing was logged or started."};
+      const action={...request,talkVisible};
+      const review=await dispatchSetWithRest(openedWorkout,{...action,type:"preview_set_with_rest"});
+      if(!review.ok)return {text:review.message};
+      const expires=Date.now()+45000;
+      return {kind:"typed-set-rest",summary:review.message,text:"Tap Confirm set to log it and start the reviewed timer. Nothing was logged or started.",
+        commit:async()=>{
+          if(!talkVisible()||Date.now()>=expires)return {text:setWithRestChanged};
+          const result=await dispatchSetWithRest(openedWorkout,{...action,type:"log_set_with_rest",
+            target:review.target,workoutTarget:review.workoutTarget,reviewedValues:review.values});
+          return {text:result.message};
+        }};
     }:undefined,
     typedTimedSet:openedWorkout&&talkRoute==="#train"?async(request,panelVisible)=>{
       const talkVisible=()=>panelVisible()&&location.hash===talkRoute&&timerAudioVisit===talkForeground&&

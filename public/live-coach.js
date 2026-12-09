@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -380,7 +380,7 @@ window.RWLiveCoach = (() => {
       setSave.onclick=async event=>{
         const draft=setDraft;
         if(!draft||setSaving||document.hidden||!dialog.isConnected)return;
-        if(["typed-assistance","typed-timed","typed-side"].includes(draft.kind)&&(!event.isTrusted||call||speech)){
+        if(["typed-assistance","typed-timed","typed-side","typed-set-rest"].includes(draft.kind)&&(!event.isTrusted||call||speech)){
           status.textContent="Tap Confirm set while Live voice is closed. Nothing was logged.";
           return;
         }
@@ -433,19 +433,22 @@ window.RWLiveCoach = (() => {
       const parsed=typedTimedSet&&catalog?.parse?.(words);
       return ["numbered_timed_set","invalid_numbered_timed_set"].includes(parsed?.type)?parsed:null;
     };
-    async function stageTimedSet(request,current,authorized){
+    async function stageExactSet(request,current,authorized,rest=false){
+      const kind=rest?"typed-set-rest":"typed-timed";
       if(!authorized||setDraft||setSaving||feedback?.get?.()||pendingCommand?.()){
-        status.textContent="Use a fresh Tap to speak or type the exact set after the current check-in closes. Nothing was logged.";
+        status.textContent=rest?"Finish or cancel the current check-in first. Nothing was logged or started.":
+          "Use a fresh Tap to speak or type the exact set after the current check-in closes. Nothing was logged.";
         return;
       }
       const visible=()=>!call&&!document.hidden&&dialog.isConnected&&!feedback?.get?.()&&!pendingCommand?.()&&
-        (speech===current||(!speech&&setDraft?.kind==="typed-timed"))&&!current.controller.signal.aborted;
+        (speech===current||(!speech&&setDraft?.kind===kind))&&!current.controller.signal.aborted;
       controls();
       try {
-        const draft=await typedTimedSet(request,visible);
+        const draft=await (rest?typedSetRest:typedTimedSet)(request,visible);
         if(draft&&visible())ownSetDraft(draft);
       }catch{
-        if(visible())status.textContent="I couldn’t verify the timed hold. Nothing was logged.";
+        if(visible())status.textContent=rest?"I couldn’t verify the set and rest preview. Nothing was logged or started.":
+          "I couldn’t verify the timed hold. Nothing was logged.";
       }
     }
     async function runTurn(current, words, spoken, assistanceLease) {
@@ -481,8 +484,8 @@ window.RWLiveCoach = (() => {
           // Even blocked assistance stays local; it must never become a
           // general AI question or a scoped exercise-feedback note.
           const timed=timedRequest(words);
-          if(timed){await stageTimedSet(timed,current,authorized);return;}
-          if(["typed-timed","typed-side"].includes(setDraft?.kind)&&["confirm","cancel"].includes(catalog?.parse?.(words)?.type)){
+          if(timed){await stageExactSet(timed,current,authorized);return;}
+          if(["typed-timed","typed-side","typed-set-rest"].includes(setDraft?.kind)&&["confirm","cancel"].includes(catalog?.parse?.(words)?.type)){
             status.textContent="Use the buttons on the written review. Nothing was logged.";
             return;
           }
@@ -583,12 +586,24 @@ window.RWLiveCoach = (() => {
       const words = textInput.value.trim();
       if (!words || speech || call || document.hidden) return;
       textInput.value = "";
-      const reply=["typed-timed","typed-side"].includes(setDraft?.kind)?catalog?.parse?.(words)?.type:null;
+      const reply=["typed-timed","typed-side","typed-set-rest"].includes(setDraft?.kind)?catalog?.parse?.(words)?.type:null;
       if(reply==="confirm"||reply==="cancel"){
         if(event.isTrusted&&reply==="cancel"){clearSetDraft();controls();}
         status.textContent=reply==="cancel"?"Nothing was logged.":"Tap Confirm set on the written review. Nothing was logged.";
         return;
       }
+      if(typedSetRest){
+        const rest=catalog?.parse?.(words);
+        if(["log_set_with_rest","invalid_set_with_rest"].includes(rest?.type)){
+          if(event.isTrusted!==true||!dialog.isConnected||setSaving)return;
+          if(setDraft?.kind==="typed-set-rest"){clearSetDraft();controls();}
+          const current=speech={controller:new AbortController(),listening:false};
+          try{await stageExactSet(rest,current,true,true);}
+          finally{if(speech===current){speech=null;controls();}}
+          return;
+        }
+      }
+      if(setDraft?.kind==="typed-set-rest"){clearSetDraft();controls();}
       if(typedNumberedSide){
         const visible=()=>event.isTrusted&&dialog.isConnected&&!call&&!speech&&!document.hidden&&
           !feedback?.get?.()&&!pendingCommand?.()&&(!setDraft||setDraft.kind==="typed-side");
@@ -610,7 +625,7 @@ window.RWLiveCoach = (() => {
       if(request){
         if(event.isTrusted!==true||!dialog.isConnected)return;
         const current=speech={controller:new AbortController(),listening:false};
-        try{await stageTimedSet(request,current,true);}
+        try{await stageExactSet(request,current,true);}
         finally{if(speech===current){speech=null;controls();}}
         return;
       }
