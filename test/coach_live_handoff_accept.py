@@ -113,10 +113,30 @@ async def main():
         await tool("beyondrep_confirm","model-confirm","yes","heard")
         await page.wait_for_function("()=>fixtureCoachEvents.some(e=>e.item?.call_id==='model-confirm')")
         assert not any(z["done"] for z in await sets())
+        async def readback(call_id):
+            await page.evaluate("""id=>fixtureCoachPeer.events.onmessage({data:JSON.stringify({
+              type:'response.function_call_arguments.done',name:'beyondrep_latest_set',call_id:id,arguments:'{}'
+            })})""",call_id)
+            await page.wait_for_function("id=>fixtureCoachEvents.some(e=>e.item?.call_id===id)",arg=call_id)
+            return await page.evaluate("id=>JSON.parse(fixtureCoachEvents.find(e=>e.item?.call_id===id).item.output)",call_id)
+        assert "No set is saved" in (await readback("latest-before-confirm"))["say"]
         await review.get_by_role("button",name="Confirm set",exact=True).click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Logged Barbell bench press, set 1")
         assert (await sets())[0]["r"]=="8" and (await sets())[0]["w"]=="135"
         assert len(handshakes)==2 and await page.evaluate("fixtureMicStopped")==0
+        assert "Barbell bench press, set 1: 8 reps at 135 lb" in (await readback("latest-after-confirm"))["say"]
+        # The answer comes from the current saved log, not the conversation's
+        # opening snapshot or a copy of the earlier staged set.
+        await page.evaluate("""async()=>{
+          const entry=await RWDB.get('kv','active');
+          entry.exercises[0].sets[0].r='10';
+          entry.exercises[0].sets[0].feedback={note:'Private written feedback'};
+          await RWDB.put('kv','active',entry);
+        }""")
+        live_result=await readback("latest-after-correction")
+        assert "10 reps at 135 lb" in live_result["say"] and "Private written feedback" not in str(live_result)
+        assert live_result["saved"] is False
+        assert len(handshakes)==2
 
         await tool("beyondrep_review_set","stale-review","Second set done: seven reps at 140 pounds")
         await expect(review).to_contain_text("set 2: 7 reps at 140 lb")
@@ -128,6 +148,18 @@ async def main():
         await review.get_by_role("button",name="Confirm set",exact=True).click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Nothing was logged")
         assert not (await sets())[1]["done"] and (await sets())[1]["r"]=="9"
+        await page.evaluate("""async()=>{
+          const entry=await RWDB.get('kv','active');
+          entry.exercises[0].sets[1].done=true;
+          delete entry.exercises[0].sets[1].at;
+          await RWDB.put('kv','active',entry);
+        }""")
+        assert "doesn’t show the order" in (await readback("latest-unknown-order"))["say"]
+        await page.evaluate("""async()=>{
+          const entry=await RWDB.get('kv','active');
+          await RWDB.put('kv','active',{...entry,id:'replacement-workout'});
+        }""")
+        assert "active workout changed" in (await readback("latest-replacement"))["say"]
         assert not other_calls, other_calls
         assert not errors, errors
         await browser.close()

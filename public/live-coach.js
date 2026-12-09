@@ -437,12 +437,13 @@ window.RWLiveCoach = (() => {
 
     async function runChangeTool(current, data) {
       if (call !== current || (!changeTurn&&!setCapture) || !current.events || typeof data.call_id !== "string") return;
-      let args = {};
-      try { args = JSON.parse(data.arguments || "{}"); } catch {}
+      let args = null;
+      try { args = JSON.parse(data.arguments); } catch {}
       let result;
       try {
-        const words = data.name === "beyondrep_confirm" ? String(args.heard || "").slice(0, 80) : String(args.request || "").slice(0, 300);
+        const words = data.name === "beyondrep_confirm" ? String(args?.heard || "").slice(0, 80) : String(args?.request || "").slice(0, 300);
         if(data.name==="beyondrep_review_set"&&setCapture&&words.trim())result=reviewSet(words);
+        else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim())
           result=await changeTurn(words,{confirm:data.name==="beyondrep_confirm"});
       } catch { result = null; }
