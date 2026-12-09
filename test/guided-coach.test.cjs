@@ -333,7 +333,7 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
   const window = {
     RWCoachActions:require("../public/coach-actions.js"), RW_NATIVE:{guidedCoach:true}, addEventListener:(type, fn) => listeners.set(type, fn),
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
-    speechSynthesis:{speak(cue) { prompts.push(cue.text); cue.onend(); }},
+    speechSynthesis:{getVoices:()=>[{lang:"en-US",localService:true}],speak(cue) { prompts.push(cue.text); cue.onend(); }},
   };
   const document = {hidden:false, addEventListener() {}, querySelector:() => null};
   runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {
@@ -963,7 +963,7 @@ test("only the exact screened final result from the on-screen Guided Voice check
   const RWCoachActions=require("../public/coach-actions");
   const window={RWCoachActions,RW_NATIVE:{guidedCoach:true},location:{hash:"#train"},addEventListener:(name,fn)=>events.set(name,fn),
     SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
-    speechSynthesis:{speak(utterance){utterance.onend?.();},cancel(){}}};
+    speechSynthesis:{getVoices:()=>[{lang:"en-US",localService:true}],speak(utterance){utterance.onend?.();},cancel(){}}};
   const document={hidden:false,addEventListener(){},querySelector:name=>name==="#sheet"&&current?.isConnected?current:null};
   const flush=()=>new Promise(resolve=>setImmediate(resolve));
   const phrase=(name="Turkey wrap")=>`I ate 1 saved portion of ${name} for lunch today`;

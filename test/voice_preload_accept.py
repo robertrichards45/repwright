@@ -66,6 +66,7 @@ async def main():
         assert not errors, errors
         await ctx.close()
         await quiet_live_handoff(browser)
+        await failed_checkin_voice(browser)
         await final_effort_never_generates_audio(browser)
         await browser.close()
     print("PASS Chromium 390px: generic Coach prefetch uses cache-only requests; cold clips add no generation and warm cues replay locally")
@@ -282,5 +283,100 @@ async def quiet_live_handoff(browser):
     assert len(requested)==lookups_before and len(handshakes)==1 and not unexpected and not errors,(requested,unexpected,errors)
     await ctx.close()
     print("PASS Chromium web: Live disconnect hands Guided back quietly; explicit offline set replays the selected cached voice only")
+
+async def failed_checkin_voice(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    attempts=[]; unexpected=[]
+    async def route(r):
+        url=r.request.url.split("?")[0]
+        if not url.startswith(BASE+"/"):
+            return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"passcode":True,"provider":"openai","guidedCueLookup":True})
+        if url.endswith("/api/guided-voice"):
+            attempts.append(r.request.post_data_json)
+            return await r.fulfill(status=503,json={"error":"Synthetic selected voice outage"})
+        if r.request.method!="GET":
+            unexpected.append(url)
+            return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""
+      window.effortBridge=[];window.phoneWords=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:m=>effortBridge.push(JSON.parse(m))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices(){return [{name:'Device fixture',lang:'en-US',localService:true}]},cancel(){},
+        speak(u){phoneWords.push({text:u.text,voice:u.voice?.name});setTimeout(()=>u.onend?.(),0);}
+      }});
+    """)
+    page=await ctx.new_page()
+    errors=[];page.on("pageerror",lambda err:errors.append(str(err)))
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S,now=Date.now();
+      s.voiceStyle='calm';s.voiceEngine='coral';
+      Object.assign(s.settings,{aiPass:'fixture',aiConsent:true,aiConsentProvider:'openai',
+        liveVoiceConsent:false,guideAutoStart:false,guideSpoken:true,guideEffort:true,coachMicMuted:false,
+        guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:false,restDefault:120});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'failed-selected-checkin',name:'Failed selected Coach cue',start:now-60000,swaps:[],
+        workoutNote:'Do not edit',exercises:[{uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',
+          target:{sets:2,reps:'8',rest:120},sets:[{id:'first',t:'n',done:false,r:'8',w:'135',u:'lb'},
+            {id:'next',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").check()
+    await page.locator("#guideStart").click()
+    await page.evaluate("()=>{phoneWords.length=0;effortBridge.length=0;}")
+    await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+    status=page.locator("#guidedStatus")
+    await expect(status).to_contain_text("Tap Voice check-in or type how this set or exercise felt.")
+    assert any(call.get("text")==SET_Q and call.get("voice")=="coral" and not call.get("cacheOnly") for call in attempts),attempts
+    spoken, listened=await page.evaluate("()=>[phoneWords.filter(x=>/how did that set feel/i.test(x.text)),effortBridge.filter(x=>x.type==='guidedListen')]")
+    assert spoken==[] and listened==[]
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    before=await read()
+    first=before[0]["exercises"][0]["sets"][0]
+    assert first["done"] and not first.get("feedback") and before[0]["restEnd"]>first["at"]
+    await page.get_by_role("button",name="Type check-in",exact=True).click()
+    dialog=page.get_by_role("dialog",name="Coach check-in")
+    await expect(dialog).to_contain_text("Barbell bench press · Set 1")
+    await dialog.get_by_role("textbox",name="Workout feedback").fill("This set felt good")
+    await dialog.get_by_role("button",name="Save check-in",exact=True).click()
+    await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+    first["feedback"]={"note":"This set felt good","effort":"right","stoppedEarly":False}
+    assert await read()==before
+    assert await page.evaluate("()=>!effortBridge.some(x=>x.type==='guidedListen')")
+
+    # A person explicitly choosing device readback can still hear the
+    # question from the installed local voice under the same mock outage.
+    await page.evaluate("""async()=>{
+      const w=await RWDB.get('kv','active'), state=await RWDB.get('kv','state');
+      state.settings.deviceRoutineReadback=true;
+      await RWDB.put('kv','state',state);
+      const old=w.exercises[0].sets[0],{at,feedback,...unlogged}=old;
+      w.id='approved-device-effort';w.start+=1;w.exercises[0].sets[0]={...unlogged,done:false};
+      delete w.restEnd;delete w.restFor;delete w.restSource;
+      await RWDB.put('kv','active',w);
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").check()
+    await page.locator("#guideStart").click()
+    await page.evaluate("()=>{phoneWords.length=0;effortBridge.length=0;}")
+    await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+    await expect(status).to_contain_text("Listening for your feedback")
+    spoken=await page.evaluate("()=>phoneWords.filter(x=>/how did that set feel/i.test(x.text))")
+    assert spoken==[{"text":SET_Q,"voice":"Device fixture"}],spoken
+    assert await page.evaluate("()=>effortBridge.filter(x=>x.type==='guidedListen').length")==1
+    assert not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+
 
 asyncio.run(main())

@@ -437,8 +437,29 @@ async def same_weight_review(browser):
         await expect(status).to_contain_text(marker)
     await expect(guide_confirm).to_have_count(1)
     assert await read()==before and not before[0].get("restEnd") and not paid
+    start_count=await page.evaluate("()=>sameWeightMic.filter(m=>m.type==='restStart').length")
+    await page.evaluate("""()=>{
+      const real=RWDB.compareAndPutActive;
+      window.guidedRetryAttempts=0;
+      RWDB.compareAndPutActive=async()=>{
+        RWDB.compareAndPutActive=(...args)=>{guidedRetryAttempts++;return real(...args);};
+        guidedRetryAttempts++;
+        throw Error('fixture Guided pre-commit rollback');
+      };
+    }""")
     await dictate("confirm")
+    retry=page.get_by_role("button",name="Retry saving set",exact=True)
+    await expect(retry).to_be_visible()
+    await expect(status).to_contain_text("2 reps in reserve")
+    assert await read()==before and await page.evaluate("()=>guidedRetryAttempts")==1
+    assert await page.evaluate("()=>sameWeightMic.filter(m=>m.type==='restStart').length")==start_count
+    await dictate("yes")
+    await expect(status).to_contain_text("Nothing was saved.")
+    assert await read()==before and await page.evaluate("()=>guidedRetryAttempts")==1
+    await retry.click()
     await exact_four(before,1)
+    assert await page.evaluate("()=>guidedRetryAttempts")==2
+    assert await page.evaluate("()=>sameWeightMic.filter(m=>m.type==='restStart').length")==start_count+1
     assert not paid and not errors,(paid,errors)
     await ctx.close()
 
