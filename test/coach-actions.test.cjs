@@ -507,3 +507,48 @@ test("automatic effort accepts one specific feedback contrast but never appended
     "Let's get lunch but the weight was too light", "My boss said good, but my knee hurts"
   ]) assert.equal(C.automaticEffortReply(input), false, input);
 });
+
+test("offline intake parses one explicit already-eaten named saved portion, meal and day", () => {
+  for (const [text, foodName, quantity, meal, day] of [
+    ["I ate 1 saved portion of Turkey wrap for lunch today.", "Turkey wrap", 1, "lunch", "today"],
+    ["I had 2.25 saved portions of Greek yogurt for a snack yesterday", "Greek yogurt", 2.25, "snack", "yesterday"],
+    ["I ate two saved portions of Grandma’s Chili for dinner yesterday", "Grandma’s Chili", 2, "dinner", "yesterday"],
+    ["I drank half saved portion of Cold brew for breakfast today", "Cold brew", 0.5, "breakfast", "today"],
+    ["I consumed 1 saved portion of Café protein bar for a snack today", "Café protein bar", 1, "snack", "today"]
+  ]) assert.deepEqual(C.parseSavedPortionIntake(text), {foodName,quantity,meal,day}, text);
+});
+
+test("reserved saved-portion plans, questions and negations stay local without starting a draft", () => {
+  for (const text of [
+    "If I ate 1 saved portion of Turkey wrap for lunch today", "I will eat 1 saved portion of Turkey wrap for lunch today",
+    "I might have 1 saved portion of Turkey wrap for lunch today", "I did not eat 1 saved portion of Turkey wrap for lunch today",
+    "I ate no saved portion of Turkey wrap for lunch today", "I ate 1 saved portion of Turkey wrap for lunch today?",
+    "Should I eat 1 saved portion of Turkey wrap for lunch today?", "Did I eat a saved portion today?",
+    "I’ll eat a saved portion of Turkey wrap later", "Could you log a saved portion for tomorrow?"
+  ]) assert.deepEqual(C.parseSavedPortionIntake(text), {unsupported:true}, text);
+});
+
+test("general meal planning and unrelated meals do not enter the reserved intake lane", () => {
+  for (const text of [
+    "I ate nothing for lunch today", "I had a tough workout today",
+    "She ate 1 saved portion of Turkey wrap for lunch today", "Show me my nutrition targets",
+    "What should I eat?", "Should I eat turkey for lunch?", "I will eat lunch", "What is a saved portion?", null
+  ]) assert.equal(C.parseSavedPortionIntake(text), null, String(text));
+});
+
+test("unsupported intake offers guidance without selecting a quantity, food, meal or date", () => {
+  for (const text of [
+    "I ate a burrito for lunch today", "I had 300 grams of chicken for lunch today", "I had lunch today",
+    "I ate 1 saved portion of Turkey wrap today", "I ate 1 saved portion of Turkey wrap for lunch",
+    "I ate 1 saved portion of Turkey wrap for lunch last Monday",
+    "I ate 0 saved portions of Turkey wrap for lunch today", "I ate 21 saved portions of Turkey wrap for lunch today",
+    "I ate 1/2 saved portion of Turkey wrap for lunch today", "I ate 0.123 saved portions of Turkey wrap for lunch today",
+    "I ate 1 saved portion of Turkey wrap and Apple for lunch today",
+    "I ate 1 saved portion of Turkey wrap plus 2 saved portions of Apple for lunch today",
+    "I ate 1 saved portion of Turkey wrap, Apple for lunch today",
+    "I ate 1 saved portion of Turkey wrap. Please add Milk for lunch today",
+    "I ate 1 saved portion of something for lunch today",
+    "I ate one saved portion of Turkey wrap yesterday for lunch today"
+  ]) assert.deepEqual(C.parseSavedPortionIntake(text), {unsupported:true}, text);
+  assert.deepEqual(C.parseSavedPortionIntake("I ate 1 saved portion of Turkey wrap\nfor lunch today"), {unsupported:true});
+});

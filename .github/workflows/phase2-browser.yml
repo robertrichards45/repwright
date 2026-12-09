@@ -46,6 +46,7 @@ jobs:
             test/quick_body_entry_accept.py \
             test/guided_measurements_accept.py \
             test/nutrition_review_accept.py \
+            test/reviewed_food_entry_db_accept.py \
             test/muscle_meal_planner_accept.py \
             test/workout_phases_accept.py \
             test/cardio_distance_default_accept.py \
