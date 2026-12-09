@@ -95,7 +95,6 @@ async def run():
             await music.get_by_role("button", name="Done", exact=True).click()
             await expect(music).to_have_count(0)
             await expect(page.locator("#timer")).to_be_visible()
-            await page.get_by_text("Workout audio",exact=True).click()
             await page.get_by_role("button", name="Talk to Coach", exact=True).click()
             coach = page.get_by_role("dialog",name="Talk to Coach")
             await expect(coach).to_be_visible()

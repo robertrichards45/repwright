@@ -172,9 +172,17 @@
     const hr = /\b(?:heart rate|hr|bpm)\D{0,20}(\d{2,3})\b|\b(\d{2,3}) ?bpm\b/.exec(t);
     if (hr) out.heartRate = Number(hr[1] || hr[2]);
     const feel = /\b(?:add (?:a )?(?:note|feedback)|note|feedback)(?: to| for| on)? (?:yesterday's |my |the )?(?:([a-z][a-z -]+?)(?: set (\d+))?)?(?: :| that | - )(.+)$/.exec(t);
-    if (feel) { out.feedback = feel[3].trim(); if (feel[1] && !out.exercise) out.exercise = feel[1]; if (feel[2]) out.set = Number(feel[2]); }
-    const valid = (Number.isFinite(out.weight) || Number.isInteger(out.reps) || Number.isFinite(out.distance) || Number.isFinite(out.heartRate) || out.feedback);
-    return valid ? out : null;
+    const measurements=Number.isFinite(out.weight)||Number.isInteger(out.reps)||Number.isFinite(out.distance)||Number.isFinite(out.heartRate);
+    if (feel) {
+      out.feedback=feel[3].trim();
+      // A named note in the request wins over words such as "on the
+      // right side" inside that note, never over explicit numbered data.
+      if(feel[1]&&(!out.exercise||!measurements&&!setWord))out.exercise=feel[1];
+      if(feel[2])out.set=Number(feel[2]);
+    }
+    const sided=/\b(?:left|right)[ -](?:side|arm|leg)\b|\bon (?:the |my )?(?:left|right)\b|\bset \d+\s*(?:l|r)\b|\bset \d+ (?:left|right)\b|\b(?:left|right) (?:set|side of set) \d+\b/.test(t);
+    if(sided&&(measurements||out.set))out.sidedTarget=true;
+    return measurements||out.feedback?out:null;
   }
 
   const localDay = ms => { const d = new Date(ms); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
@@ -188,14 +196,20 @@
   }
   const workingSets = exercise => (exercise.sets || []).map((set, index) => ({set, index})).filter(({set}) => set.done && set.t !== "w");
 
+  const sidedHistoryRefusal=()=>({
+    invalid:"Open the workout in History and choose the exact left or right row. No set was changed.",
+    historyCorrectionNoWrite:true
+  });
   // Find the record and build a correction proposal. Returns {proposal} or {question} (never guesses between matches).
   function planHistoryCorrection(sessions, request, library, now = Date.now()) {
     if (!request) return {question:"Which workout, exercise and set should I correct?"};
+    if (request.sidedTarget) return sidedHistoryRefusal();
     const candidates = sessionForDay(sessions, request, now);
     if (!candidates.length) return {question: request.last ? "I couldn’t find a completed workout to correct." : "I couldn’t find a completed workout on that day. Which date was it?"};
     const pool = request.last ? candidates.slice(0, 1) : candidates;
     const context = pool.flatMap(s => s.exercises.map(e => e.exId));
     const want = request.exercise ? matchExercise(request.exercise, library, context) : null;
+    if(request.exercise&&!want)return {invalid:"I couldn’t match the exercise you named. Open History and choose the exact exercise and set. No set was changed.",historyCorrectionNoWrite:true};
     const matches = [];
     for (const session of pool) for (const [ei, exercise] of session.exercises.entries()) {
       if (exercise.skipped) continue;
@@ -207,6 +221,11 @@
     if (relevant.length > 1 && !(cardioAsk && relevant.length === relevant.filter(m => m.exercise.exId === relevant[0].exercise.exId).length && pool.length === 1))
       return {question:`That workout has ${relevant.length} matching exercises. Which one: ${[...new Set(relevant.map(m => m.exercise.name))].slice(0, 4).join(", ")}?`};
     const {session, exercise, ei} = relevant[0];
+    const wholeExerciseFeedback=request.feedback&&!request.set&&!Number.isFinite(request.weight)&&!Number.isInteger(request.reps)&&!cardioAsk;
+    // A member sees paired labels (1L/1R) and completed rows can be sparse.
+    // The ordinal of the next array entry is not the set number or side.
+    if(!wholeExerciseFeedback && (exercise.sides===true||exercise.sets?.some(row=>row?.side!=null)))
+      return sidedHistoryRefusal();
     const sets = workingSets(exercise);
     const date = new Date(session.start);
     const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;

@@ -89,6 +89,81 @@ async def finished_sparse_set_preserves_label(browser):
     await ctx.close()
     print("PASS sparse History and Share preserve the exact original set number and its private note boundary.")
 
+async def sided_history_keeps_exact_row(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                  service_workers="block",timezone_id="UTC")
+    forbidden=[]
+    async def local_only(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            forbidden.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#today")
+    await page.evaluate("""async()=>{
+      const state=window.__rw.state.S, now=Date.now(), day=86400000;
+      Object.assign(state.settings,{aiConsent:true,aiConsentProvider:'openai',automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',state);
+      const start=now-day, prior=now-2*day;
+      const row=(id,w,at,side)=>({id,t:'n',done:true,w:String(w),r:'8',u:'lb',at,...(side?{side}:{})});
+      const lift=sets=>({uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',sets});
+      await RWDB.put('sessions','side-history',{id:'side-history',source:'repwright',name:'Sided workout',start,end:start+60000,
+        setCount:2,prs:[],exercises:[{...lift([row('l1',20,start+10000,'L'),row('r1',25,start+20000,'R'),
+          row('l2',30,start+30000,'L'),row('r2',35,start+40000,'R')]),sides:true}]});
+      await RWDB.put('sessions','ordinary-history',{id:'ordinary-history',source:'repwright',name:'Another workout',start:prior,end:prior+60000,
+        setCount:1,prs:[],exercises:[lift([row('unrelated',50,prior+10000)])]});
+    }""")
+    await page.goto(BASE+"/#coach")
+    await page.reload()
+    await expect(page.locator("#coachIn")).to_be_visible()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('sessions','side-history'),RWDB.get('sessions','ordinary-history')])")
+    before=await read()
+    assert before[0]["exercises"][0]["sets"][0]["side"]=="L"
+    async def ask(text,answer):
+        await page.locator("#coachIn").fill(text)
+        await page.locator("#coachForm button.pri").click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text(answer)
+    await ask("Two days ago on my first bench press set, I did 55 pounds for 8 reps.", "55 lb")
+    reviews=page.locator('[data-act="coachChangeConfirm"]')
+    await expect(reviews).to_have_count(1)
+    for text in (
+        "Yesterday on my first bench press set, on the right side I did 45 pounds for 8 reps.",
+        "Yesterday on my first bench press set, I did 45 pounds for 8 reps.",
+    ):
+        await ask(text,"choose the exact left or right row. No set was changed.")
+        await expect(reviews).to_have_count(1)
+        await ask("yes","use the button on its review")
+        assert await read()==before
+    await ask("Two days ago on my first sparklestone set, I did 99 pounds for 8 reps.",
+              "I couldn’t match the exercise you named.")
+    await expect(reviews).to_have_count(1)
+    await ask("yes","use the button on its review")
+    assert await read()==before
+    await page.goto(BASE+"/#session/side-history")
+    await page.get_by_text("Correct logged weight or reps",exact=True).click()
+    await page.get_by_role("button",name="Correct Barbell bench press, set 1R",exact=True).click()
+    dialog=page.get_by_role("dialog")
+    await expect(dialog).to_contain_text("Set 1R")
+    await dialog.get_by_label("Recorded weight (lb)",exact=True).fill("45")
+    await dialog.get_by_label("Recorded reps",exact=True).fill("9")
+    await dialog.get_by_role("button",name="Save corrected set",exact=True).click()
+    await expect(page.locator(".toast")).to_contain_text("Corrected set saved")
+    await page.reload()
+    after=await read()
+    old=before[0]["exercises"][0]["sets"]
+    rows=after[0]["exercises"][0]["sets"]
+    assert rows==[old[0],{**old[1],"w":"45","r":"9"},*old[2:]]
+    assert after[1]==before[1] and forbidden==[] and errors==[],(forbidden,errors)
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -314,6 +389,7 @@ async def main():
         assert not posts, posts
         assert not errors, errors
         await finished_sparse_set_preserves_label(browser)
+        await sided_history_keeps_exact_row(browser)
         await browser.close()
     print("PASS History: repair only the exact recorded set, keep metrics, reject stale edits; no AI requests.")
 
