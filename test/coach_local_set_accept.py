@@ -692,6 +692,65 @@ async def main():
         await expect(page.locator("#chat .msg.a").last).to_contain_text("On-device answer")
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==after_voice
         assert paid==[] and errors==[]
+        # A plain reps report must never complete a time-based strength row
+        # with blank seconds, advance to the next lift, or start a rest.
+        await ctx.add_init_script("""
+          window.RW_NATIVE={guidedCoach:true};
+          window.fixtureOrdinalMessages=[];
+          window.ReactNativeWebView={postMessage:raw=>fixtureOrdinalMessages.push(JSON.parse(raw))};
+        """)
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          Object.assign(s.settings,{guideAutoStart:false,guideSpoken:false,guideEffort:false,guidedWarmupOffer:false});
+          await RWDB.put('kv','state',s);
+          const now=Date.now();
+          await RWDB.put('kv','active',{id:'timed-set-guard',name:'Timed plank fixture',start:now-1000,swaps:[],
+            exercises:[{uid:'plank',exId:'plank',name:'Plank',kind:'strength',timed:true,
+              target:{sets:1,reps:'30',rest:30},sets:[{id:'timed',t:'n',done:false,sec:'',r:'',w:'',u:'lb'}]},
+              {uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                target:{sets:1,reps:'8',rest:30},sets:[{id:'later',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
+        }""")
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        timed_snapshot=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+        before_timed=await timed_snapshot()
+        refusal="This set is timed. Enter the actual seconds in Train. Nothing was logged."
+        await dictate("I did 8 reps bodyweight")
+        await expect(status).to_have_text(refusal)
+        await expect(guide_confirm).to_have_count(0)
+        assert await timed_snapshot()==before_timed
+        assert not await page.evaluate("()=>window.__rw.restEnd()")
+        assert not any(op["type"]=="restStart" for op in await page.evaluate("()=>fixtureOrdinalMessages"))
+        await dictate("confirm")
+        await expect(status).to_contain_text(re.compile("nothing current to confirm|use the button on its review", re.I))
+        assert await timed_snapshot()==before_timed and paid==[]
+
+        # The same exact-target check must run at the authoritative write
+        # boundary even when an old review path reaches it directly.
+        rejection=await page.evaluate("""()=>{
+          const {workout,set}=window.__rw.guidedKeys();
+          return window.__rw.dispatch({type:'log_set',target:set,
+            workoutTarget:workout,values:{r:'8',w:'',u:'lb'}});
+        }""")
+        assert rejection=={"ok":False,"reason":"invalid","message":refusal},rejection
+        assert await timed_snapshot()==before_timed
+        assert not await page.evaluate("()=>window.__rw.restEnd()")
+
+        seconds=page.locator('input[data-in="sec"][data-ei="0"][data-si="0"]')
+        await seconds.fill("28")
+        await seconds.press("Tab")
+        await page.locator('[data-act="doneSet"][data-ei="0"][data-si="0"]').click()
+        await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
+        after_timed=await timed_snapshot()
+        timed_row=after_timed[0]["exercises"][0]["sets"][0]
+        assert str(timed_row["sec"])=="28" and not timed_row.get("r"),timed_row
+        assert after_timed[0]["exercises"][1]==before_timed[0]["exercises"][1]
+        assert after_timed[1]==before_timed[1] and paid==[] and errors==[]
+
         await paired_cardio_metrics(browser)
         await same_weight_review(browser)
         await browser.close()

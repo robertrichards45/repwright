@@ -235,6 +235,34 @@ test("recognizes one cardio block without turning the request into a whole-worko
   assert.equal(C.parseCardioSection("Change the treadmill workout I logged yesterday to 20 minutes"),null);
 });
 
+test("keeps future one-block cardio timing distinct from the active workout",()=>{
+  const named=C.parseCardioSection("Set Monday’s elliptical block to 12 minutes going forward");
+  assert.deepEqual(named,{scope:"program",workoutWeekday:1,machine:"elliptical",index:null,timing:{work:720,rest:0}});
+  assert.deepEqual(C.parseCardioSection("Change my bike intervals on Fridays to 40 seconds hard, 80 seconds recovery going forward"),
+    {scope:"program",workoutWeekday:5,machine:"bike",index:null,timing:{work:40,rest:80}});
+  assert.deepEqual(C.parseCardioSection("Set my third cardio section to five minutes and 30 seconds for all future Thursday workouts"),
+    {scope:"program",workoutWeekday:4,machine:null,index:3,timing:{work:330,rest:0}});
+  assert.equal(C.parseCardioSection("Would you please change Sunday’s elliptical block to 12 minutes from now on?").workoutWeekday,0);
+  const unnamed=C.parseCardioSection("Set the elliptical block to 12 minutes for future workouts only");
+  assert.equal(unnamed.scope,"program");
+  assert.equal(unnamed.workoutWeekday,null);
+  for(const words of [
+    "Set Monday’s elliptical block to 12 minutes", "Set the elliptical block to 12 minutes next workout",
+    "Set Monday’s elliptical block to 12 minutes today", "Set Monday’s elliptical block to 12 minutes tomorrow",
+    "Set Monday’s elliptical block to 12 minutes today and going forward",
+    "Set Monday and Tuesday’s elliptical block to 12 minutes going forward",
+    "Set Monday's elliptical and bike to 12 minutes going forward",
+    "Set Monday’s elliptical block to 12 minutes; skip rest going forward",
+    "Set Monday's elliptical block to 12 minutes and skip rest going forward",
+    "Set Monday’s future elliptical round to 12 minutes",
+    "Set Monday’s cardio block 99 to 12 minutes going forward"
+  ]){
+    const got=C.parseCardioSection(words);
+    assert.ok(got&&got.scope!=="current",words);
+    assert.ok(!got.timing||got.invalidScope,words);
+  }
+});
+
 test("splits one cardio block without dropping movements or guessing partial durations",()=>{
   const parsed=C.parseCardioSplit("Break up the 20-minute elliptical block into elliptical, bike, and row machine");
   assert.equal(parsed.machine,"elliptical");
@@ -251,6 +279,7 @@ test("splits one cardio block without dropping movements or guessing partial dur
   assert.deepEqual(spoken.split.segments.map(x=>x.seconds),[330,600,270]);
   assert.match(C.parseCardioSplit("Split my elliptical into 5 minutes and 95 seconds of elliptical and bike for ten minutes").split.error,/supported/);
   assert.equal(C.parseCardioSplit("Split my elliptical into elliptical, bike and rowing moving forward").splitScope,"future");
+  assert.match(C.parseCardioSplit("Split the elliptical into bike and rowing today and going forward").split.error,/Choose either/);
   assert.deepEqual(C.parseCardioSplit("Break my elliptical up into different exercises like elliptical bike and row machine").split.segments,parsed.split.segments);
   assert.deepEqual(C.parseCardioSplit("Replace elliptical with elliptical, bike and rowing").split.segments,parsed.split.segments);
   assert.equal(C.parseCardioSplit("Replace elliptical with bike today"),null);

@@ -775,6 +775,81 @@ async def main():
         scope_calls=len(ai)
         original=await db("return await RWDB.get('kv','active')")
         plan_original=await prog()
+        print("Future timing changes only the named, unstarted cardio section")
+        history=await db("return await RWDB.all('sessions')")
+        weekday=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][plan_original["blocks"][0]["days"][0]["dow"]]
+        approval=page.locator("[data-act=coachChangeConfirm]")
+        request=f"Set {weekday}'s elliptical block to 12 minutes going forward"
+        unnamed=await say("Set the elliptical block to 12 minutes for future workouts only")
+        check("Name one weekday" in unnamed and "Today’s workout stays unchanged" in unnamed and await approval.count()==0,
+              f"unnamed future edit does not accidentally target today: {unnamed}")
+        check(await prog()==plan_original and await db("return await RWDB.get('kv','active')")==original,"unnamed future request changes nothing")
+        for mode in ("stale","apply"):
+            review=await say(request)
+            check("Change only Elliptical" in review and f"Future {weekday} workouts only" in review and "12:00" in review,
+                  f"future review shows the exact timing and leaves today's workout alone: {review}")
+            check("this workout only" not in review.lower() and await approval.count()==1,
+                  "explicit named future timing shows one plan approval, not a today's workout approval")
+            check(await prog()==plan_original and await db("return await RWDB.get('kv','active')")==original,
+                  "review is nonmutating")
+            if mode=="stale":
+                old_state=await page.evaluate("()=>RWDB.get('kv','state')")
+                await page.evaluate("""async()=>{
+                  const s=await RWDB.get('kv','state');s.pause={from:Date.now(),why:'Concurrent schedule edit'};
+                  await RWDB.put('kv','state',s);
+                }""")
+                try:
+                    stale=await tap("coachChangeConfirm")
+                    check("plan or schedule changed" in stale.lower() or "not saved" in stale.lower(),f"stale schedule is refused: {stale}")
+                    check(await prog()==plan_original,"stale review writes no plan")
+                finally:
+                    await page.evaluate("s=>RWDB.put('kv','state',s)",old_state)
+                await page.reload()
+                await page.locator("#coachIn").wait_for()
+            else:
+                await tap("coachChangeConfirm")
+                edited=await prog()
+                old_day=plan_original["blocks"][0]["days"][0]
+                old_items=old_day["items"]
+                changed=[d for b in edited["blocks"] for d in b["days"] if d["items"][1]["reps"]=="12 min"]
+                check(bool(changed) and all(d["dow"]==old_day["dow"] and
+                    d["items"]==[old_items[0],{**old_items[1],"reps":"12 min"},old_items[2]] for d in changed),
+                    "only named future elliptical duration changes; other blocks and same-block notes are preserved")
+                check(all(d["items"]==old_items or d in changed for b in edited["blocks"] for d in b["days"]),
+                    "unrelated exercises remain unchanged")
+                await tap("coachChangeUndo")
+                check((await prog())["blocks"]==plan_original["blocks"],"Undo restores exact prior plan blocks")
+            check(await db("return await RWDB.get('kv','active')")==original and await db("return await RWDB.all('sessions')")==history and len(ai)==scope_calls,
+                  "future scope preview, save, rejection, and Undo preserve active session, History, and no AI calls")
+        plan_original=await prog()
+        await page.evaluate("""async()=>{
+          const p=await RWDB.get('programs','cp');
+          for(const b of p.blocks) for(const day of b.days){
+            day.items[1]={...day.items[1],exId:'spin-bike-intervals',ex:'Spin bike — intervals',sets:3,reps:'30 sec brisk',rest:60};
+          }
+          await RWDB.put('programs','cp',p);
+        }""")
+        await page.reload()
+        await page.locator("#coachIn").wait_for()
+        intervals_before=await prog()
+        check("won’t convert" in await say(f"Set {weekday}'s bike intervals to 12 minutes going forward"),
+              "an interval request with a steady duration cannot turn rounds into one long block")
+        check(await approval.count()==0 and await prog()==intervals_before,"conversion request makes no edit")
+        preview=await say(f"Set {weekday}'s bike intervals to 40 seconds hard and 80 seconds recovery going forward")
+        check(f"Future {weekday} workouts only" in preview and "40 sec work / 80 sec recovery" in preview,"exact future work and recovery are previewed")
+        await tap("coachChangeConfirm")
+        intervals_after=await prog()
+        old_day=intervals_before["blocks"][0]["days"][0]
+        changed_intervals=[d for b in intervals_after["blocks"] for d in b["days"] if d["items"][1]["rest"]==80]
+        check(bool(changed_intervals) and all(d["items"]==[old_day["items"][0],
+            {**old_day["items"][1],"reps":"40 sec brisk","rest":80},old_day["items"][2]] for d in changed_intervals),
+            "future interval timing preserves round count, configured effort and adjacent targets")
+        await tap("coachChangeUndo")
+        check((await prog())["blocks"]==intervals_before["blocks"] and await db("return await RWDB.get('kv','active')")==original and len(ai)==scope_calls,
+              "interval timing Undo also preserves exact workout and does not call AI")
+        await page.evaluate("p=>RWDB.put('programs','cp',p)",plan_original)
+        await page.reload()
+        await page.locator("#coachIn").wait_for()
         phrase="Break up the 20-minute elliptical block into elliptical, bike, and row machine"
         r=await say(phrase)
         check("This workout only" in r and "Future workouts" in r, "explicit scope choice for a split")
