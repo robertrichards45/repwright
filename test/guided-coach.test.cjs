@@ -1390,3 +1390,45 @@ test("same-set effort and reps in reserve parse as an exact structured pair",()=
  assert.equal(RWGuided.parseRepsInReserve("This set felt hard, RIR 2"),null);
  assert.equal(RWGuided.parseFeedback("This set felt hard").effort,"hard");
 });
+
+test("a complete new set can combine exact measured fields, category and reserve without raw text",()=>{
+ const cases=[
+   ["First set done: eight reps at 135 pounds, this set felt hard, and I had two reps left",
+    {type:"set",reps:8,load:135,unit:"lb",bodyweight:false,ordinal:1,setEffort:"This set felt hard",setRir:2}],
+   ["I did 10 reps bodyweight; about right, 2 reps in reserve",
+    {type:"set",reps:10,load:null,unit:null,bodyweight:true,setEffort:"This set felt about right",setRir:2}],
+   ["Hey Coach, Set 4 finished: six reps at 24 kilograms each, I had zero reps left and that set felt too hard",
+    {type:"set",reps:6,load:24,unit:"kg",bodyweight:false,basis:"each",ordinal:4,setEffort:"This set felt hard",setRir:0}],
+   ["I did eight at one hundred and thirty-five pounds total, this set felt easy and RIR: ten",
+    {type:"set",reps:8,load:135,unit:"lb",bodyweight:false,basis:"total",setEffort:"This set felt easy",setRir:10}],
+ ];
+ for(const [text,expected] of cases)assert.deepEqual(RWGuided.parse(text),expected,text);
+});
+
+test("an attempted new set effort and reserve report cannot silently save half the facts",()=>{
+ for(const text of [
+   "First set done: eight reps at 135, this set felt hard, and I had two reps left",
+   "First set done: eight reps, this set felt hard, and I had two reps left",
+   "First set done: eight reps at 135 pounds, this set felt hard, and I had eleven reps left",
+   "First set done: eight reps at 135 pounds, this set felt hard, and I had 2.5 reps left",
+   "First set done: eight reps at 135 pounds, this set felt hard, and I had two reps left?",
+   "First set done: eight reps at 135 pounds, this set felt hard,\nand I had two reps left",
+   "First set done: eight reps at 135 pounds, this set felt hard, and I had two reps left and skip this exercise",
+   "I did eight reps at 135 pounds, this set felt hard and I might have two reps left",
+   "I did eight reps at 135 pounds, my last set felt hard and I had two reps left",
+   "I did eight reps at 135 pounds and seven reps at 145 pounds, this set felt hard and I had two reps left",
+   "I did eight reps at 135 pounds, this set felt hard and I had two reps left; the next station is busy",
+ ]) assert.deepEqual(RWGuided.parse(text),{type:"invalid_set_effort_rir"},text);
+ for(const text of [
+   "8 reps at 135 pounds, this set felt hard, and I had two reps left",
+   "I will do eight reps at 135 pounds; it should feel hard and I will have two reps left",
+   "I did 8 reps at 135 pounds, this set felt pain, and I had two reps left",
+   "This set felt hard and I had 2 reps left",
+ ]) assert.notEqual(RWGuided.parse(text).type,"set",text);
+ const pain=RWGuided.parse("I did 8 reps at 135 pounds and it felt sharp pain");
+ const previouslySupported=RWGuided.parse("I did 8 reps at 135 pounds and it felt hard");
+ assert.equal(previouslySupported.setEffort,"it felt hard");
+ assert.equal(pain.setRir,undefined);
+ assert.equal(pain.setEffort,"it felt sharp pain");
+ assert.equal(RWGuided.parseRepsInReserve("RIR: 2"),2);
+});

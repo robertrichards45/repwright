@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -1479,7 +1479,8 @@ window.RWGuidedSession = (() => {
       scope.applying = true;
       let result;
       try { result = await dispatchAction({type:"log_set", target:old.target, workoutTarget:old.workoutTarget, values:old.values,
-        ...(old.repeatSameLoad?{repeatSameLoad:true}:{}),...(old.setEffort?{setEffort:old.setEffort}:{})}); }
+        ...(old.repeatSameLoad?{repeatSameLoad:true}:{}),...(old.setEffort?{setEffort:old.setEffort}:{}),
+        ...(Object.hasOwn(old,"setRir")?{setRir:old.setRir}:{})}); }
       finally { scope.applying = false; }
       if (session !== scope || !enabled()) return;
       if (!result.ok) {
@@ -1506,7 +1507,7 @@ window.RWGuidedSession = (() => {
       }
       if(currentPrompt())return;
       const rest = state().restEnd;
-      const receipt=result.feedbackSaved?"Set and feedback saved. ":"";
+      const receipt=Object.hasOwn(result,"rirSaved")?`Set, effort and ${result.rirSaved} reps in reserve saved. `:result.feedbackSaved?"Set and feedback saved. ":"";
       const text = rest ? `${receipt||"Got it. "}Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : (receipt||"Logged. ") + describeStep(currentSet());
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
       return announceSetReceipt(text,{feedbackSaved:result.feedbackSaved});
@@ -1723,6 +1724,7 @@ window.RWGuidedSession = (() => {
         return;
       }
       if(command.type==="get_workout_load_limit")return say(RWGuided.describeEquipmentLoadLimit(n?.e),true,false,true);
+      if(command.type==="invalid_set_effort_rir")return say(completeSetRirHelp,true,false,true);
       if(command.type==="invalid_set_effort")return say("Give exact reps and weight with units and one short rating, or take each step separately. Nothing was logged.",true,false,true);
       if(command.type==="invalid_under_limit_targets")return say("Give a positive weight with its unit and tell me the number of reps.",true,false,true);
       if(command.type==="under_limit_targets"){
@@ -1911,6 +1913,9 @@ window.RWGuidedSession = (() => {
         if (command.type !== "set" || n.e.kind !== "strength") return reply("That check-in doesn’t match the next exercise. Use the workout fields for this set.");
         const z = n.e.sets[n.si];
         const feedback=command.setEffort?RWGuided.setEffortFeedback(command.setEffort):null;
+        const withRir=Object.hasOwn(command,"setRir");
+        if(withRir&&(!feedback||!Number.isInteger(command.setRir)||command.setRir<0||command.setRir>10))
+          return say(completeSetRirHelp,true,false,true);
         if(feedback&&(n.e.assisted||n.e.timed||n.e.sides||n.e.group||z.t!=="n"||z.feedback||window.RWWorkoutPhases?.timer(ACTIVE)))
           return say("Use Train for this set’s numbers and feedback. Nothing was logged.",true,false,true);
         if(command.ordinal&&String(command.ordinal)!==String(setNumber(n.e,n.si)))
@@ -1933,8 +1938,9 @@ window.RWGuidedSession = (() => {
         const usingHistory = command.load === null && !command.bodyweight && z.w === "";
         return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE),
           values:{w:String(load), r:String(command.reps), u:unit},...(feedback?{privateRead:true,setEffort:feedback.note}:{}),
+          ...(withRir?{setRir:command.setRir}:{}),
           ...(command.nextStationBusy===true?{nextStationBusy:true}:{})},
-          `${n.e.name}, ${command.reps} reps${amount}${converted}${usingHistory ? ", using the last logged load" : ""}.${feedback?" Feedback for this set: "+feedback.note+".":""}${feedback?.effort==="pain"?" Stop that movement if it hurts.":command.nextStationBusy?" Confirm only the set here; the station is a separate choice.":""} Confirm or cancel.`);
+          `${n.e.name}, ${command.reps} reps${amount}${converted}${usingHistory ? ", using the last logged load" : ""}.${feedback?" Feedback for this set: "+feedback.note+".":""}${withRir?" "+command.setRir+" reps in reserve.":""}${feedback?.effort==="pain"?" Stop that movement if it hurts.":command.nextStationBusy?" Confirm only the set here; the station is a separate choice.":""} Confirm or cancel.`);
       }
       if (command.type === "effort") {
         const filmed = cameraSet();

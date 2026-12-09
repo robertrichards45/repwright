@@ -189,10 +189,39 @@
     }
     return missingSameLoadReps.test(text)?{type:"invalid_repeat_same_load"}:null;
   }
+  function parseNewSetWithEffortRir(input){
+    const source=withoutWakeLead(input.trim());
+    if(!pairedSetLead.test(source)||
+       !/\b(?:rir|reps? (?:left|in reserve)|more in the tank)\b/i.test(source)||
+       !/\b(?:felt|was|too (?:easy|hard)|(?:about|just) right|easy|hard)\b/i.test(source))return null;
+    // Safety reports retain the preceding set/effort behavior. This lane
+    // records only a semantic effort category, never a new free-form note.
+    if(/\b(?:pain(?:ful)?|hurt(?:s|ing)?|sharp|dizz\w*|injur\w*|numb\w*|tingl\w*)\b/i.test(source))return null;
+    const invalid={type:"invalid_set_effort_rir"};
+    if(source.length>240||/[\u0000-\u001f\u007f-\u009f?]/.test(source))return invalid;
+    for(const boundary of source.matchAll(/\s*[,;]\s*(?:and\s+)?|\s+and\s+/gi)){
+      const head=source.slice(0,boundary.index).trim(), tail=source.slice(boundary.index+boundary[0].length).trim();
+      // A new-set report may not attach comments explicitly about a past set.
+      if(/\b(?:the|my) last set\b/i.test(tail))continue;
+      const feedback=parseSetEffortRir(tail);
+      if(!feedback||feedback.invalid)continue;
+      const label=ordinalSetHeading.exec(head);
+      const setWords=label?"I did "+label[3]:head.replace(/^log\s+(?:(?:my|the|this)\s+)?set\s*[:.,-]?\s*/i,"log ");
+      const logged=parse(setWords),ordinal=label?ordinalSetNumber(label):null;
+      if(logged.type!=="set"||logged.setEffort||logged.setRir!==undefined||
+         (!logged.bodyweight&&(logged.load==null||!logged.unit))||
+         (label&&(!Number.isInteger(ordinal)||ordinal<1)))continue;
+      const band={easy:"easy",right:"about right",hard:"hard"}[feedback.effort];
+      return {...logged,...(ordinal?{ordinal}:{}),setEffort:"This set felt "+band,setRir:feedback.rir};
+    }
+    return invalid;
+  }
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
     if (/^(?:(?:hey|ok|okay) coach|coach|u+m+|u+h+|h+m+|e+rm|a+h+|huh)?$/.test(text)) return {type:"ignore"};
+    const withRir=parseNewSetWithEffortRir(input);
+    if(withRir)return withRir;
     const source=input.trim(), station=source.length<=260&&!/[\r\n]/.test(source)?terminalNextStation.exec(source):null;
     const pair=station?source.slice(0,station.index).trim():input;
     const compound=splitSetEffort(pair);
