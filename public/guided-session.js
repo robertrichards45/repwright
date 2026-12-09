@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, incompleteNumberedSetHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     let typedPortionLease=null;
     const manualPortionTap=Symbol("on-screen Guided Voice check-in");
@@ -161,6 +161,9 @@ window.RWGuidedSession = (() => {
       };
       release.pending = () => ownsPanel() && scope.pending?.expiry > Date.now()
         ? scope.pending.description : "";
+      const privateReview=()=>scope.pending?.repeatSameLoad===true||scope.pending?.command?.type==="record_cardio_metric_pair";
+      release.privateApproval = after => ownsPanel()&&privateReview()&&scope.pending.expiry>Date.now()&&scope.pending.createdAt>after;
+      release.revokePrivateReview = () => {if(ownsPanel()&&privateReview())scope.pending=null;};
       const isEffortReply = text => {
         const value = text.trim();
         if (!value || value.includes("?")) return false;
@@ -989,7 +992,8 @@ window.RWGuidedSession = (() => {
           closeSheet();await stationDecision(occupied==="move");return;
         }
         const metricKind=RWGuided.parse(text).type;
-        if(RWGuided.machineDistanceQuestion(text)||cardioMetricPairIntent?.(metricKind)||session.pending?.command?.type==="record_cardio_metric_pair"&&["confirm","cancel"].includes(metricKind)||
+        if(RWGuided.machineDistanceQuestion(text)||repeatSameLoadIntent?.(metricKind)||
+           session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(metricKind)||cardioMetricPairIntent?.(metricKind)||session.pending?.command?.type==="record_cardio_metric_pair"&&["confirm","cancel"].includes(metricKind)||
            ["get_rest_timer","skip_rest_timer"].includes(metricKind)){
           closeSheet();void submit(text);return;
         }
@@ -1206,7 +1210,8 @@ window.RWGuidedSession = (() => {
       }
       if (prompt && text) {
         const kind=RWGuided.parse(text).type;
-        const deliberateLocalCheckIn=explicitFeedback&&(RWGuided.machineDistanceQuestion(text)||cardioMetricPairIntent?.(kind)||
+        const deliberateLocalCheckIn=explicitFeedback&&(RWGuided.machineDistanceQuestion(text)||repeatSameLoadIntent?.(kind)||
+          session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(kind)||cardioMetricPairIntent?.(kind)||
           session.pending?.command?.type==="record_cardio_metric_pair"&&["confirm","cancel"].includes(kind));
         if (prompt.type === "effort" || deliberateLocalCheckIn || ["pause_coach","resume_coach","mute_coach_mic","get_rest_timer","skip_rest_timer"].includes(kind)) void submit(text, prompt, explicitFeedback);
         else void answerPrompt(text, prompt);
@@ -1240,10 +1245,11 @@ window.RWGuidedSession = (() => {
     });
     function propose(change, text) {
       revokeTypedPortionLease();
-      const pending = session.pending = {...change, description:text, expiry:Date.now() + 90000};
+      const createdAt=Date.now();
+      const pending = session.pending = {...change, description:text, createdAt, expiry:createdAt + 90000};
       status(text);
       render();
-      if(change.command?.type==="record_cardio_metric_pair")return status(text);
+      if(change.repeatSameLoad||change.command?.type==="record_cardio_metric_pair")return status(text);
       if(change.command?.type==="skip_rest_timer"&&!restPhoneReadbackEnabled())return sayPrivateRest(text);
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
@@ -1338,7 +1344,7 @@ window.RWGuidedSession = (() => {
       scope.applying = true;
       let result;
       try { result = await dispatchAction({type:"log_set", target:old.target, workoutTarget:old.workoutTarget, values:old.values,
-        ...(old.setEffort?{setEffort:old.setEffort}:{})}); }
+        ...(old.repeatSameLoad?{repeatSameLoad:true}:{}),...(old.setEffort?{setEffort:old.setEffort}:{})}); }
       finally { scope.applying = false; }
       if (session !== scope || !enabled()) return;
       if (!result.ok) {
@@ -1347,6 +1353,14 @@ window.RWGuidedSession = (() => {
           : "That set changed or its values are invalid. Check in again."),true,false,old.privateRead===true);
       }
       if (!enabled()) return;
+      if(old.repeatSameLoad){
+        if(scope.localTurn)scope.localTurn.quiet=true;
+        const rest=state().restEnd;
+        const cue=rest?(" Rest for "+Math.max(1,Math.ceil((rest-Date.now())/1000))+" seconds."):"";
+        const receipt=`Logged ${n.e.name}, set ${old.number}: ${old.values.r} reps at ${old.amount}.${cue}`;
+        if(currentPrompt())return toast(receipt);
+        return status(receipt);
+      }
       if(result.pain)return announceSetReceipt("Set and feedback saved. Stop that movement if it hurts.",{feedbackSaved:true,pain:true});
       if(result.feedbackSaved&&old.nextStationBusy){
         if(reviewStationAfterSet(ACTIVE,n.e.uid)){
@@ -1385,6 +1399,32 @@ window.RWGuidedSession = (() => {
       }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      if(repeatSameLoadIntent?.(command.type)){
+        if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired. Nothing was logged.");
+        const scope=session, hadPending=!!scope.pending;
+        if(scope.localTurn)scope.localTurn.quiet=true;
+        scope.pending=null;
+        if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+        if(hadPending)render();
+        scope.movementReadAt=Date.now();
+        if(command.type==="invalid_repeat_same_load")return status(repeatSameLoadHelp);
+        if(currentPrompt())return status("Finish or skip the current check-in first. Nothing was logged.");
+        const reviewed=await dispatchAction({type:"preview_repeat_same_load",reps:command.reps});
+        const n=currentSet();
+        if(scope!==session||!available()||scope.localTurn?.signal.aborted||document.hidden)return;
+        if(!reviewed.ok)return status(reviewed.message);
+        if(!n||actionTarget(ACTIVE,n)!==reviewed.target||workoutTarget(state().ACTIVE)!==reviewed.workoutTarget)
+          return status("The workout changed. Nothing was logged.");
+        delete scope.movementReadAt;
+        return propose({kind:"set",set:targetKey(n),target:reviewed.target,workoutTarget:reviewed.workoutTarget,
+          values:reviewed.values,amount:reviewed.amount,number:reviewed.setNumber,repeatSameLoad:true,privateRead:true},
+          `${reviewed.exercise}, set ${reviewed.setNumber}: ${reviewed.values.r} reps at ${reviewed.amount}, using the previous completed set of this exercise. Confirm or cancel.`);
+      }
+      if(command.type==="cancel"&&session.pending?.repeatSameLoad===true){
+        session.pending=null;
+        render();
+        return status("Canceled. Nothing was logged.");
+      }
       if(command.type==="incomplete_numbered_set"){
         const hadPending=!!session.pending;
         session.pending=null;

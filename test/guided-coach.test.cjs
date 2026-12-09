@@ -1267,3 +1267,34 @@ test("explicit paired cardio metrics keep BPM, distance units and measurement me
   assert.deepEqual(RWGuided.parse("Record total distance 0.3 miles"),
     {type:"record_distance",value:"0.3",unit:"mi",mode:"cumulative"});
 });
+
+test("explicit same-weight reports preserve only a bounded actual repetition count",()=>{
+  for(const [text,reps] of [
+    ["Same weight, ten reps",10],
+    ["I did ten reps at the same weight",10],
+    ["Log the same weight for ten reps",10],
+    ["Hey Coach, same weight: twenty-five reps.",25],
+    ["Log same weight for 1 rep",1],
+    ["I did one hundred reps at the same weight",100],
+  ])assert.deepEqual(RWGuided.parse(text),{type:"repeat_same_load",reps},text);
+  for(const text of [
+    "Log the same weight", "Log same weight for", "Log same weight for reps",
+    "I did reps at the same weight", "Same weight, reps", "Same weight, ten",
+    "Log the same weight for ten", "Same weight, zero reps",
+    "I did 10.5 reps at the same weight", "Same weight, -3 reps",
+    "Log the same weight for 101 reps", "Same weight, eight eight reps",
+  ])assert.deepEqual(RWGuided.parse(text),{type:"invalid_repeat_same_load"},text);
+});
+
+test("same-weight logging does not hijack advice, other set families or bare replies",()=>{
+  for(const text of [
+    "Same weight", "Yes", "Confirm", "Same weight, ten reps?",
+    "Could I do ten reps at the same weight?", "Should I use the same weight for ten reps?",
+    "I will do ten reps at the same weight", "I might do ten reps at the same weight",
+    "If I did ten reps at the same weight", "Next set: same weight, ten reps",
+    "Log the same weight for my next set", "Change my last set to ten reps at the same weight",
+    "Same weight, ten reps and lower the next set", "Same weight, ten reps\nconfirm",
+    "I did ten reps at 135 pounds", "Second set done: ten reps at 135 pounds",
+    "I did ten reps at 135 pounds and it felt good", "Log warm-up for ten minutes", "Get my rest timer",
+  ])assert.ok(!["repeat_same_load","invalid_repeat_same_load"].includes(RWGuided.parse(text).type),text);
+});

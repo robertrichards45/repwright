@@ -171,6 +171,24 @@
     const unit=/^(?:mi|mile)/.test(unitWord)?"mi":/^k/.test(unitWord)?"km":/^y/.test(unitWord)?"yd":"m";
     return {type:"record_cardio_metric_pair",bpm:String(bpm),distance:String(dist),unit,mode:/round$/.test(scope)?"round":"cumulative"};
   }
+  const sameLoadRepNumber="((?:-?\\d+(?:\\.\\d+)?|"+workoutNumber+"))";
+  const sameLoadReports=[
+    new RegExp("^same weight(?:[,:]\\s*| )"+sameLoadRepNumber+" reps?$"),
+    new RegExp("^i did "+sameLoadRepNumber+" reps? at the same weight$"),
+    new RegExp("^log (?:the )?same weight for "+sameLoadRepNumber+" reps?$"),
+  ];
+  const missingSameLoadReps=new RegExp("^(?:log (?:the )?same weight(?: for(?: reps?)?)?|"+
+    "i did (?:reps? )?at the same weight|same weight[,:]\\s*(?:reps?|"+sameLoadRepNumber+")|"+
+    "log (?:the )?same weight for "+sameLoadRepNumber+")$");
+  function parseSameLoadReport(text,source){
+    if(source.length>120||/[?\r\n]/.test(source))return null;
+    const reported=sameLoadReports.map(pattern=>pattern.exec(text)).find(Boolean);
+    if(reported){
+      const reps=readWorkoutNumber(reported[1]);
+      return Number.isInteger(reps)&&reps>0&&reps<=100?{type:"repeat_same_load",reps}:{type:"invalid_repeat_same_load"};
+    }
+    return missingSameLoadReps.test(text)?{type:"invalid_repeat_same_load"}:null;
+  }
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
@@ -202,6 +220,8 @@
       if(ordinal&&startsWithSetNumber.test(slots)&&numberedSetSlots.test(slots))
         return {type:"incomplete_numbered_set",ordinal};
     }
+    const sameLoad=parseSameLoadReport(text,source);
+    if(sameLoad)return sameLoad;
     // RW-06.01: everyday ways of saying the same commands.
     if (/^(?:ow|ouch)?[, ]*(?:(?:my|the) [a-z ]{1,24} (?:hurts|is hurting|aches|is in pain)|(?:that|it) (?:hurt|hurts)|i (?:felt|feel|have) (?:a )?(?:sharp |some )?pain(?: in my [a-z ]{1,24})?|pain in my [a-z ]{1,24})$/.test(text))
       return {type:"record_effort", value:"pain"};

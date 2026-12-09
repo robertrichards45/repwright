@@ -181,6 +181,190 @@ async def paired_cardio_metrics(browser):
     assert not paid and not errors,(paid,errors)
     await ctx.close()
 
+async def same_weight_review(browser):
+    """Only an immediately preceding recorded normal lift can supply omitted load."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    paid=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if r.request.method!="GET":
+            paid.append(r.request.url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.sameWeightMic=[];
+      window.ReactNativeWebView={postMessage:raw=>sameWeightMic.push(JSON.parse(raw))};
+    """)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#coach")
+    field=page.get_by_role("textbox",name="Message")
+    await expect(field).to_be_visible()
+    short="Same weight, ten reps"
+    explicit="I did ten reps at the same weight"
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+    reply=page.locator("#chat .msg.a").last
+    review=page.get_by_role("dialog")
+    status=page.locator("#guidedStatus")
+    guide_confirm=page.locator('[data-act="guideConfirm"]')
+
+    async def seed(mode):
+        await page.goto(BASE+"/#coach")
+        await expect(field).to_be_visible()
+        await page.evaluate("""async mode=>{
+          const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+          Object.assign(s.settings,{units:'lb',aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,
+            guideHeartRate:false,guideEffort:false,coachMicMuted:false,guidedWarmupOffer:false});
+          await RWDB.put('kv','state',s);
+          const now=Date.now(), row=(id,done,w,u='lb')=>({id,t:'n',done,w,u,r:done?'8':'',...(done?{at:now-10000}:{})});
+          const older={uid:'other',exId:'dumbbell-curl',kind:'strength',name:'Dumbbell curl',
+            target:{sets:1,reps:'8',rest:0},sets:[{...row('prior-other',true,'70'),at:now-50000}]};
+          const prior=row('same-prior',true,'125');
+          if(mode==='newer-other')older.sets[0].at=now-1000;
+          if(mode==='warmup')prior.t='w';
+          if(mode==='unconfirmed'){prior.done=false;delete prior.at;}
+          if(mode==='unknown-unit')delete prior.u;
+          if(mode==='wrong-unit')prior.u='kg';
+          const bench={uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',
+            target:{sets:3,reps:'8',load:'145 lb',rest:0},
+            sets:[...(mode==='other-exercise'?[]:[prior]),row('next',false,''),row('untouched',false,'')]};
+          if(mode==='assisted')bench.assisted=true;
+          if(mode==='timed')bench.timed=true;
+          if(mode==='one-sided'){bench.sides=true;bench.sets[0].side='L';}
+          if(mode==='per-hand'||mode==='unknown-basis'){
+            Object.assign(bench,{exId:'dumbbell-curl',name:'Dumbbell curl'});
+            prior.w='35';
+            if(mode==='per-hand')bench.loadBasis='each';
+          }
+          if(mode==='pain')prior.feedback={note:'Shoulder hurt',effort:'pain'};
+          const active={id:'same-weight-'+mode,name:'Same-weight check',start:now-120000,swaps:[],exercises:[older,bench]};
+          if(mode==='rest')Object.assign(active,{restEnd:now+120000,restFor:bench.name,
+            restSource:{exercise:'bench',set:'same-prior',at:prior.at}});
+          await RWDB.put('kv','active',active);
+        }""",mode)
+        await page.reload()
+        await expect(field).to_be_visible()
+
+    async def type_request(text):
+        await field.fill(text)
+        await field.press("Enter")
+
+    async def dictate(text):
+        n=await page.evaluate("()=>sameWeightMic.filter(m=>m.type==='guidedListen').length")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await page.wait_for_function("n=>sameWeightMic.filter(m=>m.type==='guidedListen').length>n",arg=n)
+        await page.evaluate("""text=>{
+          const id=sameWeightMic.findLast(m=>m.type==='guidedListen').id;
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+        }""",text)
+
+    async def check_one_saved(before):
+        await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[1].sets[1].done")
+        after=await read()
+        old=before[0]["exercises"][1]["sets"]
+        new=after[0]["exercises"][1]["sets"]
+        assert new[0]==old[0] and new[2:]==old[2:]
+        assert (new[1]["id"],new[1]["w"],new[1]["u"],new[1]["r"],new[1]["done"])==("next","125","lb","10",True)
+        assert after[0]["exercises"][0]==before[0]["exercises"][0] and after[1:]==before[1:]
+
+    await seed("typed")
+    before=await read()
+    await type_request(short)
+    await expect(review).to_contain_text("Review set to log")
+    await expect(review).to_contain_text("Barbell bench press")
+    await expect(review).to_contain_text("10 reps at 125 lb")
+    await expect(review).to_contain_text("previous completed set of this exercise")
+    await expect(review.get_by_role("button",name="Confirm set",exact=True)).to_have_count(1)
+    assert await read()==before and not paid
+    await review.get_by_role("button",name="Confirm set",exact=True).click()
+    await check_one_saved(before)
+
+    await seed("per-hand")
+    before=await read()
+    await type_request(short)
+    await expect(review).to_contain_text("10 reps at 35 lb each")
+    assert await read()==before and not paid
+    await review.get_by_role("button",name="Confirm set",exact=True).click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[1].sets[1].done")
+    per_hand=await read()
+    assert per_hand[0]["exercises"][1]["loadBasis"]=="each"
+    assert per_hand[0]["exercises"][1]["sets"][1]["w"]=="35"
+
+    for mode in ("other-exercise","newer-other","unconfirmed","warmup","unknown-unit","wrong-unit","assisted","timed","one-sided","rest","unknown-basis","pain"):
+        await seed(mode)
+        before=await read()
+        await type_request(short)
+        await expect(reply).to_contain_text("On-device answer")
+        await expect(reply).to_contain_text(re.compile(r"Nothing (?:was )?(?:changed|saved|logged)",re.I))
+        await expect(review.get_by_role("button",name="Confirm set",exact=True)).to_have_count(0)
+        assert await read()==before and not paid,mode
+
+    await seed("stale")
+    await type_request(short)
+    await expect(review).to_contain_text("125 lb")
+    await page.evaluate("""async()=>{
+      const active=await RWDB.get('kv','active');
+      active.exercises[1].sets[0].w='130';
+      await RWDB.put('kv','active',active);
+    }""")
+    newer=await read()
+    await review.get_by_role("button",name="Confirm set",exact=True).click()
+    await expect(page.get_by_text("No set was logged.",exact=False)).to_be_visible()
+    assert await read()==newer and not paid
+
+    for mode in ("guided","guided-handoff","guided-readback"):
+        await seed(mode)
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        before=await read()
+        await dictate(explicit)
+        await expect(status).to_contain_text("Barbell bench press")
+        await expect(status).to_contain_text("10 reps at 125 lb")
+        await expect(status).to_contain_text("Confirm or cancel.")
+        await expect(guide_confirm).to_have_count(1)
+        assert await read()==before and not paid
+        if mode=="guided":
+            await dictate("confirm")
+        else:
+            await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+            panel=page.get_by_role("dialog")
+            await expect(panel.locator("#liveCoachPending")).to_contain_text("10 reps at 125 lb")
+            if mode=="guided-readback":
+                field=panel.get_by_role("textbox",name="Command or question",exact=True)
+                await field.fill("Machine distance so far")
+                await panel.get_by_role("button",name="Send",exact=True).click()
+                await expect(panel.locator("#liveCoachStatus")).to_contain_text("There’s no cardio machine")
+                await expect(panel.locator("#liveCoachPending")).to_be_hidden()
+            tap=panel.get_by_role("button",name="Tap to speak",exact=True)
+            await tap.click()
+            await page.evaluate("""()=>{
+              const id=sameWeightMic.findLast(m=>m.type==='guidedListen').id;
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'confirm'}}));
+            }""")
+            if mode=="guided-readback":
+                await expect(panel.locator("#liveCoachStatus")).to_contain_text("That was just a readback")
+            else:
+                await expect(panel.locator("#liveCoachStatus")).to_contain_text("10 reps at 125 lb")
+            await expect(tap).to_be_enabled()
+            assert not paid
+            await panel.get_by_role("button",name="Close",exact=True).click()
+        if mode=="guided-readback":
+            assert await read()==before
+        else:
+            await check_one_saved(before)
+    assert not paid and not errors,(paid,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -359,6 +543,7 @@ async def main():
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==after_voice
         assert paid==[] and errors==[]
         await paired_cardio_metrics(browser)
+        await same_weight_review(browser)
         await browser.close()
     print("PASS Chromium: typed and deliberate Guided ordinal strength entry require review and save only the exact next set; incomplete and wrong ordinals, stale edits, and written guides do not write or call AI.")
 
