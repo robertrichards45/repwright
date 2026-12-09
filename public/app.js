@@ -2665,7 +2665,7 @@ function exCard(e, ei) {
     </tbody></table>
     ${e.sets.map((set,i) => set.done ? setFeedbackSummary(set,labs[i]) : "").join("")}
     ${overallExerciseFeedback(e.feedback)}
-    ${e.kind === "cardio" && !ACTIVE.interval ? missedIntervalHeartRateFields(e,labs) : ""}
+    ${e.kind === "cardio" ? missedIntervalHeartRateFields(e,labs) : ""}
     ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
     <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Pair" : "Set"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
@@ -2874,17 +2874,48 @@ function trackRun(exercise, foreground = false) {
   };
 }
 function canFillIntervalHeartRate(workout,exercise,set) {
-  return ACTIVE===workout && !workout?.interval && S.settings.guideHeartRate===true && !S.settings.guideQuiet &&
-    exercise?.kind==="cardio" && !exercise.skipped && workout.exercises.includes(exercise) &&
-    !!set?.id && set.done===true && !set.hr && Number.isFinite(set.at) && set.interval?.work>0 &&
-    exercise.sets.includes(set);
+  if(!workout||ACTIVE!==workout||exercise?.kind!=="cardio"||exercise.skipped||
+     !workout.exercises.includes(exercise)||workout.exercises.filter(row=>row.uid===exercise.uid).length!==1||
+     !set?.id||set.done!==true||set.excludeFromWorkout||set.hr||!Number.isFinite(set.at)||!(set.interval?.work>0)||
+     !exercise.sets.includes(set)||exercise.sets.filter(row=>row.id===set.id).length!==1)return false;
+  if(!workout.interval)return !!guide.unsavedIntervalHeartRate?.(workout,exercise,set)||
+    S.settings.guideHeartRate===true&&!S.settings.guideQuiet;
+  // Only a recovered value for an earlier, naturally completed row can
+  // surface while the next round is running. Leave ordinary prompts alone.
+  const timer=workout.interval, index=Array.isArray(timer.sets)?timer.sets.indexOf(set.id):-1;
+  return !!guide.unsavedIntervalHeartRate?.(workout,exercise,set)&&!timer.steady&&timer.exercise===exercise.uid&&
+    index>=0&&Number.isInteger(timer.index)&&timer.index>index;
 }
 function missedIntervalHeartRateFields(exercise,labels) {
   const workout=ACTIVE;
-  const choices=exercise.sets.flatMap((set,index)=>canFillIntervalHeartRate(workout,exercise,set) ?
-    [`<button type="button" class="btn sm" data-act="addMissedIntervalHeartRate" data-workout="${esc(workout.id)}"
-      data-exercise="${esc(exercise.uid)}" data-set="${esc(set.id)}" data-at="${esc(set.at)}">Add heart rate for interval set ${esc(labels[index])}</button>`] : []);
-  return choices.length ? `<div class="stack"><p class="small mute">Missed a heart-rate check-in? Enter a recorded reading if you have one. You can leave it blank.</p><div class="row">${choices.join("")}</div></div>` : "";
+  const choices=exercise.sets.flatMap((set,index)=>{
+    if(!canFillIntervalHeartRate(workout,exercise,set))return [];
+    const label=guide.unsavedIntervalHeartRate?.(workout,exercise,set)?"Review unsaved heart rate":"Add heart rate";
+    return [`<button type="button" class="btn sm" data-act="addMissedIntervalHeartRate" data-workout="${esc(workout.id)}"
+      data-exercise="${esc(exercise.uid)}" data-set="${esc(set.id)}" data-at="${esc(set.at)}">${label} for interval set ${esc(labels[index])}</button>`];
+  });
+  return choices.length ? `<div class="stack"><p class="small mute">Missed a heart-rate check-in? Review an unsaved reading or enter one you recorded. You can leave it blank.</p><div class="row">${choices.join("")}</div></div>` : "";
+}
+function pendingExactIntervalHeartRate(workout) {
+  if(!workout||ACTIVE!==workout)return null;
+  for(const exercise of workout.exercises){
+    if(exercise.kind!=="cardio")continue;
+    const set=exercise.sets.find(row=>guide.unsavedIntervalHeartRate?.(workout,exercise,row)&&canFillIntervalHeartRate(workout,exercise,row));
+    if(set)return {exercise,set};
+  }
+  return null;
+}
+async function openExactMissedHeartRate(workout,exercise,set,button=null){
+  if(!canFillIntervalHeartRate(workout,exercise,set))return toast("This interval set changed. Check the workout log.");
+  const completedAt=set.at, interval=JSON.stringify(set.interval);
+  const valid=()=>canFillIntervalHeartRate(workout,exercise,set)&&set.at===completedAt&&JSON.stringify(set.interval)===interval;
+  const expected=guidedWorkoutKey(workout);
+  const saved=await RWDB.get("kv","active").catch(()=>null);
+  if(!valid()||(button&&!button.isConnected)||document.hidden||route()!=="train"||
+     guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(saved)!==expected)
+    return toast("I couldn’t verify this exact interval set. Check the workout log.");
+  const label=setLabelSeq(exercise)[exercise.sets.indexOf(set)];
+  return guide.openMissedIntervalHeartRate({type:"heartRate",workout,exercise,set,valid},label);
 }
 const intervalEditIntent=type=>type==="pause_cardio_interval"||type==="resume_cardio_interval";
 let intervalClockWrite=null;
@@ -4424,6 +4455,7 @@ async function dispatchGuidedAction(action) {
       if (pendingSetFeedbackDrafts().length) return {ok:false,message:"There’s unsaved set feedback in Train. Review or discard it before finishing."};
       if (guide.pendingExerciseFeedbackDrafts?.().length)
         return {ok:false,message:"There’s unsaved exercise feedback in Train. Review or discard it before finishing."};
+      if(pendingExactIntervalHeartRate(workout))return {ok:false,message:"There’s an unsaved interval heart rate in Train. Save or discard it before finishing."};
       if (window.RWWorkoutPhases?.timer(workout)) return {ok:false,message:"Review or discard the warm-up or cool-down timer before finishing."};
       if (finishingWorkout || !workout.exercises.some(exercise => exercise.sets.some(set => recordedSet(exercise,set)))) {
         return {ok:false, reason:"no_history"};
@@ -5751,7 +5783,7 @@ function recordedSet(exercise, set) {
 let finishingWorkout = false;
 async function finishWorkout(expected) {
   const A = ACTIVE, end = Date.now();
-  if (!A || guidedWorkoutKey(A)!==expected || guide.pendingExerciseFeedbackDrafts?.().length) return false;
+  if (!A || guidedWorkoutKey(A)!==expected || guide.pendingExerciseFeedbackDrafts?.().length||pendingExactIntervalHeartRate(A)) return false;
   const kept = A.exercises.map(e => ({...e, sets:e.sets.filter(z => recordedSet(e, z))
     .map(z => z.done ? z : {...z, done:true})})).filter(e => e.sets.length || e.skipped || e.feedback);
   const prs = []; let vol = 0, sets = 0;
@@ -13379,6 +13411,11 @@ document.addEventListener("click", async e => {
           feedbackEditor(A,pending.exercise,pending.set||null);
           break;
         }
+        const unsavedBpm=pendingExactIntervalHeartRate(A);
+        if(unsavedBpm){
+          await openExactMissedHeartRate(A,unsavedBpm.exercise,unsavedBpm.set);
+          break;
+        }
         if (ACTIVE!==A || !await finishWorkout(guidedWorkoutKey(A))) {
           queueOtherWindowRefresh();
           toast("The workout changed. Review the saved log before finishing.");
@@ -13572,11 +13609,7 @@ document.addEventListener("click", async e => {
       if(A?.id!==b.dataset.workout)break;
       const exercise=A.exercises.find(row=>row.uid===b.dataset.exercise);
       const set=exercise?.sets.find(row=>row.id===b.dataset.set && String(row.at)===b.dataset.at);
-      if(!canFillIntervalHeartRate(A,exercise,set))return toast("This interval set changed. Check the workout log.");
-      const completedAt=set.at, interval=JSON.stringify(set.interval);
-      const valid=()=>canFillIntervalHeartRate(A,exercise,set)&&set.at===completedAt&&JSON.stringify(set.interval)===interval;
-      const label=setLabelSeq(exercise)[exercise.sets.indexOf(set)];
-      guide.openMissedIntervalHeartRate({type:"heartRate",workout:A,exercise,set,valid},label);
+      await openExactMissedHeartRate(A,exercise,set,b);
       break;
     }
     case "guideHeartListen": {
