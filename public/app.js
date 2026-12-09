@@ -713,7 +713,10 @@ const routeArg = () => decodeURIComponent((location.hash || "").split("/").slice
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); }
 let lastRoute = null, appLoaded = false;
 function render() {
-  if(appLoaded)cancelOutdatedPhaseAlarm();
+  if(appLoaded) {
+    cancelOutdatedPhaseAlarm();
+    if(cardioChime&&!cardioChime.owns())invalidateCardioChime();
+  }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
   const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
@@ -2783,6 +2786,21 @@ function intervalHtml(timer) {
     ${showHeart&&!heartSet.hr&&!saving&&!retry ? '<button data-act="guideHeartListen">Heart rate</button>' : ""}
     <button data-act="stopIntervals" ${saving ? "disabled" : ""}>${saving ? "Saving cardio…" : retry ? "Retry saving cardio" : timer.steady ? "Finish cardio" : "Stop"}</button></div>`;
 }
+let cardioChime = null;
+function invalidateCardioChime() {
+  cardioChime?.controller.abort();
+  cardioChime=null;
+}
+function cardioTimerSignal(workout,timer,frequency,completing=false) {
+  invalidateCardioChime();
+  const controller=new AbortController();
+  // A natural finish may remove its own timer while this short sound is
+  // starting. An explicit stop cancels it; a replaced workout never owns it.
+  const owns=()=>cardioChime===receipt&&ACTIVE===workout&&!workout.phaseTimer&&!workout.outdoorRun&&
+    !(workout.restEnd>Date.now())&&(workout.interval===timer||completing&&!workout.interval);
+  const receipt=cardioChime={controller,owns};
+  return timerSignal(frequency,controller.signal,false,owns);
+}
 function startIntervals(exercise) {
   const workout = ACTIVE;
   if (workout.interval || exercise?.kind !== "cardio" || exercise.skipped) return;
@@ -2798,7 +2816,7 @@ function startIntervals(exercise) {
   native({type:"restCancel"});
   workout.interval = {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work", end:Date.now() + duration.work * 1000};
   void actx?.resume().catch(() => {});
-  timerSignal(880);
+  void cardioTimerSignal(workout,workout.interval,880);
   void saveActive();
   render();
   void guide.cardioStarted?.(exercise,duration);
@@ -2817,7 +2835,7 @@ function commitSteadyFinish(workout,timer,exercise,now,stop) {
   const seconds=Math.min(timer.work,Math.max(0,Math.floor(timer.work+(now-timer.end)/1000)));
   const eligible=set&&!set.done&&!exercise.skipped&&exercise.exId===timer.exId&&seconds>0;
   const retry=steadySaveIssue?.timer===timer;
-  if(!retry&&eligible&&!stop&&now>=timer.end&&foregroundTimerDeadline(timer.end)){haptic("success");timerSignal(880);}
+  if(!retry&&eligible&&!stop&&now>=timer.end&&foregroundTimerDeadline(timer.end)){haptic("success");void cardioTimerSignal(workout,timer,880,true);}
   // A chime is a timer event, not a claim that the measured data was saved.
   guidedWrite=true;
   const promise=(async()=>{
@@ -2864,6 +2882,9 @@ function commitSteadyFinish(workout,timer,exercise,now,stop) {
   return promise;
 }
 function tickIntervals(now, stop = false) {
+  // Stop the pending cue as soon as the athlete acts, even if a round
+  // transition or its durable save is still in flight.
+  if(stop)invalidateCardioChime();
   const workout = ACTIVE;
   const timer = workout?.interval;
   if (!timer) return;
@@ -2934,7 +2955,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
     // The boundary cue marks elapsed time, not a successful database write.
     if(boundary!==null&&!stop&&!retry&&foregroundTimerDeadline(boundary)){
       haptic("success");
-      timerSignal(draft.interval?.phase==="recovery"?520:880);
+      void cardioTimerSignal(workout,timer,draft.interval?.phase==="recovery"?520:880,!draft.interval);
     }
     let saved;
     try{saved=await RWDB.compareAndPutActive(expected,draft);}
@@ -3221,8 +3242,8 @@ function localTimerWave(frequency) {
   return new Blob([bytes],{type:"audio/wav"});
 }
 let timerMedia=null;
-function playTimerMedia(frequency,signal,diagnostic=false) {
-  if(signal?.aborted||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
+function playTimerMedia(frequency,signal,diagnostic=false,stillOwned) {
+  if(signal?.aborted||stillOwned?.()===false||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
     return Promise.resolve(false);
   // The abortable Help check must never steal the fallback player from
   // an actual workout timer. A real alarm can replace a diagnostic instead.
@@ -3254,7 +3275,7 @@ function playTimerMedia(frequency,signal,diagnostic=false) {
       deadline=setTimeout(dispose,650);
       void Promise.resolve(player.play()).then(()=>{
         if(disposed)return;
-        if(document.hidden||!S.settings.sound){dispose();return;}
+        if(document.hidden||!S.settings.sound||stillOwned?.()===false){dispose();return;}
         clearTimeout(deadline);
         deadline=setTimeout(dispose,1100);
         resolve(true);
@@ -3263,12 +3284,12 @@ function playTimerMedia(frequency,signal,diagnostic=false) {
   });
 }
 let timerAudioVisit=0;
-async function playCountdownChime(frequency=880,signal,diagnostic=false) {
+async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwned) {
   if(!S.settings.sound)return "disabled";
-  if(signal?.aborted||document.hidden)return "hidden";
+  if(signal?.aborted||stillOwned?.()===false||document.hidden)return "hidden";
   if(playLocalTimerTone(actx,frequency,undefined,undefined,signal))return "started";
   const issued=performance.now(), visit=timerAudioVisit;
-  const away=()=>signal?.aborted||document.hidden||visit!==timerAudioVisit;
+  const away=()=>signal?.aborted||stillOwned?.()===false||document.hidden||visit!==timerAudioVisit;
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
   if(actx && actx.state!=="running"){
@@ -3280,13 +3301,13 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false) {
     if(performance.now()-issued>1250)return "unavailable";
     if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal))return "started";
   }
-  const result=await playTimerMedia(frequency,signal,diagnostic);
+  const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned);
   if(result==="busy")return "busy";
   if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
 }
-function timerSignal(frequency,signal,diagnostic=false) {
-  const chime=playCountdownChime(frequency,signal,diagnostic);
+function timerSignal(frequency,signal,diagnostic=false,stillOwned) {
+  const chime=playCountdownChime(frequency,signal,diagnostic,stillOwned);
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
   return chime;
 }
@@ -11690,7 +11711,7 @@ function resumeWorkoutTimers() {
 }
 document.addEventListener("visibilitychange", () => {
   timerAudioVisit++;
-  if(document.hidden)phaseGuideController?.stopAlarm();
+  if(document.hidden){phaseGuideController?.stopAlarm();invalidateCardioChime();}
   else resumeWorkoutTimers();
 });
 window.addEventListener("hashchange",()=>phaseGuideController?.tickTimer());

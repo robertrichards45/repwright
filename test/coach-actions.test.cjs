@@ -485,10 +485,29 @@ test("automatic Coach effort listening accepts narrowly scoped replies, not back
     "I left my keys in the locker", "I left my keys in the car", "are those your keys?",
     "my boss said it would be too hard to find parking", "It felt cold outside",
     "It was too hard to find parking", "That was hard to watch",
+    "Felt good", "This set felt good walking to the car", "This exercise was too hard to explain",
+    "This set felt good and log five reps", "yes", "confirm",
     "My friend said my knee hurts", "My knee hurts when I drive", "His knee hurts", "Can I stop this?",
     "I stopped because the light was red", "I stopped because my grip slipped off the door handle",
     'She said "too hard"', "Too hard. What time is pickup?", null, {}
   ]) assert.equal(C.automaticEffortReply(input), false, String(input));
+});
+
+test("explicit new set and exercise anchors must name the exact automatic feedback scope",()=>{
+ for(const [input,scope,other] of [
+   ["This set felt good.","set","exercise"],["This set was too hard","set","exercise"],
+   ["This exercise felt good","exercise","set"],["This exercise felt about right","exercise","set"],
+   ["This set felt good but my knee hurts","set","exercise"],
+ ]){
+   assert.equal(C.automaticEffortReply(input,scope),true,input);
+   assert.equal(C.automaticEffortReply(input,other),false,input);
+   assert.equal(C.automaticEffortReply(input),false,input);
+ }
+ for(const scope of ["exercise","set"]){
+   assert.equal(C.automaticEffortReply("It felt good",scope),true);
+   for(const text of ["Felt good","This set felt good walking to the car","This exercise was too hard to explain","This set felt good and log five reps","yes","confirm"])
+     assert.equal(C.automaticEffortReply(text,scope),false,text);
+ }
 });
 
 test("automatic effort accepts one specific feedback contrast but never appended requests or background", () => {

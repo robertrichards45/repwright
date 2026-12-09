@@ -348,7 +348,7 @@ window.RWLiveCoach = (() => {
           const command = text && catalog?.parse?.(text)?.type;
           const micOptOut = command === "mute_coach_mic" || command === "pause_coach";
           const reply = !text.includes("?") && (checkIn.kind === "effort"
-            ? /^skip[.!]?$/i.test(text) || window.RWCoachActions?.automaticEffortReply?.(text) === true
+            ? /^skip[.!]?$/i.test(text) || window.RWCoachActions?.automaticEffortReply?.(text,checkIn.effortScope) === true
             : /^(?:skip|no reading|don['’]t know)[.!]?$/i.test(text) || !!catalog?.parseHeartRate?.(text));
           if (!micOptOut && !reply) {
             status.textContent = "Nothing was saved. Tap to answer or type your feedback.";

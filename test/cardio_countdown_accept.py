@@ -1,5 +1,6 @@
 """Chromium acceptance for spoken interval countdowns and cumulative distance (RW-18.02, RW-18.03). Synthetic data."""
 import asyncio, os
+from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
@@ -86,6 +87,109 @@ async def return_from_sleep(browser):
     stored=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
     assert stored[0]["interval"]=={"work":30,"recovery":60} and not stored[1].get("done")
     assert not errors,errors
+    await ctx.close()
+
+async def pending_cardio_chime_ownership(browser):
+    """A valid cardio boundary sounds once; stopping or replacing it retires delayed audio."""
+    ctx = await browser.new_context(viewport={"width":390,"height":844}, service_workers="block")
+    posts=[]
+    async def route(r):
+        if r.request.method != "GET":
+            posts.append(r.request.url)
+            return await r.abort()
+        return await r.continue_() if r.request.url.startswith(BASE+"/") else await r.abort()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    await page.add_init_script(SPEECH + """
+      window.cardioResumes=[];
+      const OriginalAudio=window.AudioContext;
+      window.AudioContext=class extends OriginalAudio {
+        constructor(){super();window.cardioContext=this;}
+        resume(){
+          if(!window.deferCardioResume)return super.resume();
+          return new Promise(resolve=>cardioResumes.push(()=>{this.state="running";resolve();}));
+        }
+      };
+    """)
+    errors=[]
+    page.on("pageerror",lambda err:errors.append(str(err)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    # Freeze async fallback time for deterministic cancellation assertions.
+    clock_target=await page.evaluate("()=>Date.now()+1000")
+    await page.clock.pause_at(datetime.fromtimestamp(clock_target/1000,timezone.utc))
+
+    async def seed(mode):
+        await page.evaluate("""async mode=>{
+          const now=Date.now(), state=(await RWDB.get('kv','state'))??structuredClone(window.__rw.state.S);
+          Object.assign(state.settings,{sound:true,vibrate:false,guideAutoStart:false,guideHeartRate:false,intervalCountdown:false});
+          await RWDB.put('kv','state',state);
+          const exercise={uid:'bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',
+            target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'one',t:'n'},{id:'two',t:'n'}]};
+          const final=mode==='natural-completion';
+          if(final)exercise.sets[0].done=true;
+          await RWDB.put('kv','active',{id:'tone-'+mode,name:'Cardio tone',start:now-1000,swaps:[],exercises:[exercise],
+            interval:{work:30,recovery:60,exercise:exercise.uid,exId:exercise.exId,sets:['one','two'],
+              index:final?1:0,phase:final?'recovery':'work',end:now+30000}});
+        }""",mode)
+        await page.reload()
+        await expect(page.locator("#intervalTimer")).to_be_visible()
+        await page.evaluate("""async()=>{await armWorkoutAudio(true);
+          window.cardioTones=[];window.cardioContext.state='suspended';window.deferCardioResume=true;
+        }""")
+        # Move only wall time to the boundary, keeping the 400 ms async-audio
+        # deadline independent of the simulated interval duration.
+        await page.evaluate("""()=>{
+          const prev=Date.now, offset=window.__rw.state.ACTIVE.interval.end-prev()+1;
+          Date.now=()=>prev()+offset;
+          return tickIntervals(Date.now());
+        }""")
+        if mode=="natural-completion":
+            await expect(page.locator("#intervalTimer")).to_have_count(0)
+            assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("interval")
+        else:
+            await expect(page.get_by_text("Recover · Round 1 of 2",exact=True)).to_be_visible()
+        assert await page.evaluate("()=>cardioResumes.length>0")
+        assert await page.evaluate("()=>cardioTones")==[]
+
+    async def unlock():
+        await page.evaluate("""()=>{window.deferCardioResume=false;
+          for(const resume of window.cardioResumes.splice(0))resume();
+        }""")
+
+    await seed("owned")
+    await unlock()
+    assert await page.evaluate("()=>cardioTones")==[520], "a current work-to-recovery boundary sounds once"
+
+    await seed("natural-completion")
+    await unlock()
+    assert await page.evaluate("()=>cardioTones")==[880], "a naturally finished interval can chime after its own removal"
+
+    await seed("stopped")
+    await page.locator('[data-act=stopIntervals]').evaluate("button=>button.click()")
+    await expect(page.locator("#intervalTimer")).to_have_count(0)
+    assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("interval")
+    await unlock()
+    assert await page.evaluate("()=>cardioTones")==[], "a stopped interval cannot play its delayed recovery chime"
+
+    # Boot a passive writer before the chime starts. Its DB transaction never
+    # takes the foreground from the active timer under test.
+    writer=await ctx.new_page()
+    await writer.route("**/passive-cardio-replacement",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+    await writer.goto(BASE+"/passive-cardio-replacement")
+    await page.bring_to_front()
+    await seed("replaced")
+    await writer.evaluate("""async()=>{
+      const workout=await RWDB.get('kv','active');
+      await RWDB.put('kv','active',{...workout,id:'actual-replacement',
+        interval:{...workout.interval,phase:'work',index:1,end:Date.now()+120000}});
+    }""")
+    await page.clock.run_for(180) # deliver the ordinary cross-window refresh before the 400 ms fallback
+    await expect(page.get_by_text("Go hard · Round 2 of 2",exact=True)).to_be_visible()
+    await unlock()
+    assert await page.evaluate("()=>cardioTones")==[], "a replacement workout cannot play the previous recovery chime"
+    assert not posts and not errors,(posts,errors)
     await ctx.close()
 
 async def main():
@@ -350,7 +454,8 @@ async def main():
         assert not any("heart rate" in cue.lower() for cue in await page.evaluate("()=>window.__said"))
         assert not errors, errors
         await return_from_sleep(browser)
+        await pending_cardio_chime_ownership(browser)
         await browser.close()
-    print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart comparable readings; returning after expired hidden timers reconciles progress without late chimes")
+    print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart comparable readings; returning after expired hidden timers reconciles progress without late chimes; deferred cardio chimes survive natural completion but not stop or replacement")
 
 asyncio.run(main())
