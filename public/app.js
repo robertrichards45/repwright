@@ -5874,17 +5874,48 @@ function workoutReviewEvidence(exercise) {
   return {...evidence, loggedSeconds, plannedSeconds};
 }
 const workoutRecapName=(value,fallback)=>typeof value==="string"&&value.trim()?value.replace(/\s+/g," ").trim().slice(0,100):fallback;
-function workoutRecapLoggedWork(session) {
-  let strength=0,cardio=0,other=0;
+// The legacy setCount is an aggregate: it includes cardio and other
+// entries. Derive a breakdown only when the saved detail can support it.
+function workoutEntryCounts(session) {
+  const total=Number.isSafeInteger(session?.setCount)&&session.setCount>=0?session.setCount:null;
+  const fallback={total,breakdown:false};
+  if(!Array.isArray(session?.exercises))return fallback;
+  let strength=0,cardio=0,other=0,represented=0;
+  const positive=value=>(typeof value==="number"||typeof value==="string")&&Number.isFinite(parseFloat(value))&&parseFloat(value)>0;
   for(const exercise of session.exercises){
-    const count=exercise.sets.filter(set=>set.done===true&&set.t!=="w").length;
-    if(exercise.kind==="strength")strength+=count;
-    else if(exercise.kind==="cardio")cardio+=count;
-    else other+=count;
+    if(!Array.isArray(exercise?.sets)||!["strength","cardio","time","carry"].includes(exercise.kind))return fallback;
+    for(const set of exercise.sets){
+      if(!set||typeof set!=="object")return fallback;
+      if(set.done!==true||!countsAsSet(set))continue;
+      represented++;
+      if(exercise.kind==="strength")strength++;
+      else if(exercise.kind==="cardio"){
+        if(!set.excludeFromWorkout&&(positive(set.min)||positive(set.hr)||positive(set.dist)||
+           positive(set.interval?.work)||positive(set.run?.meters)))cardio++;
+      }else other++;
+    }
   }
+  if(total!==null&&represented!==total)return fallback;
+  return {breakdown:true,strength,cardio,other};
+}
+function workoutRecapLoggedWork(session) {
+  const work=workoutEntryCounts(session);
+  if(!work.breakdown)return work.total>0?`${work.total} entr${work.total===1?"y":"ies"} (no detailed breakdown)`:"";
+  const {strength,cardio,other}=work;
   return [strength&&`${strength} working set${strength===1?"":"s"}`,
     cardio&&`${cardio} cardio entr${cardio===1?"y":"ies"}`,
     other&&`${other} other workout entr${other===1?"y":"ies"}`].filter(Boolean).join(" and ");
+}
+function workoutEntryTiles(session,history=false){
+  const work=workoutEntryCounts(session);
+  const rows=work.breakdown?
+    [...(work.strength||!work.cardio&&!work.other?[[work.strength,"Working strength sets"]]:[]),
+     ...(work.cardio?[[work.cardio,"Measured cardio entries"]]:[]),
+     ...(work.other?[[work.other,"Other workout entries"]]:[])]:
+    [[work.total??"—","Logged entries"]];
+  return rows.map(([count,label])=>history?
+    `<div class="fp-tile">${ic("sets",20)}<b>${count}</b><span>${label}</span></div>`:
+    `<div class="kpi"><span class="v">${count}</span><span class="l">${label}</span></div>`).join("");
 }
 function workoutLogRecapFacts(session,history=SESS) {
   if(session.completionOnly)return {summary:"This workout was marked done. No working sets or cardio details were logged.",unfinished:false,bullets:[]};
@@ -5973,10 +6004,13 @@ function workoutReviewData(session) {
     const week = Math.floor((session.start - logged.start) / (7 * 864e5));
     if (week >= 0 && week < workoutCounts.length) workoutCounts[week]++;
   }
+  const work=workoutEntryCounts(session);
   return {
     name:String(session.name).slice(0,120), durationSeconds:session.end > session.start ? Math.round((session.end - session.start) / 1000) : undefined,
     completionOnly:!!session.completionOnly,
-    workingSets:session.setCount, volumeLb:session.volumeLb, goals:S.profile.goals, programGoal:profile.goals?.[0], avoidanceRules:profile.limits,
+    ...(work.breakdown?{workingSets:work.strength,cardioEntries:work.cardio,otherWorkoutEntries:work.other}:
+       (work.total!==null?{loggedEntries:work.total}:{})),
+    volumeLb:session.volumeLb, goals:S.profile.goals, programGoal:profile.goals?.[0], avoidanceRules:profile.limits,
     limitations:profile.limitNotes, workoutNote:session.workoutNote, workoutCountsNewestWeekFirst:workoutCounts,
     unloggedExercises:session.unloggedExercises,
     ...(window.RWWorkoutPhases?.summary(session).length?{prePostActivities:RWWorkoutPhases.summary(session)}:{}),
@@ -6210,7 +6244,7 @@ async function finishWorkout(expected) {
   const swapPlan=A.programId&&PROGS[A.programId];
   const expectedSwapPlan=swapPlan?JSON.stringify(swapPlan):null;
   const recap=sheet(`<h2>Workout complete</h2><p class="mute">${esc(sess.name)} · ${workoutDuration(sess.end - sess.start)} total</p>
-  <div class="grid2" style="margin:12px 0"><div class="kpi"><span class="v">${sets}</span><span class="l">Working sets (warm-ups not counted)</span></div><div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div></div>
+  <div class="grid2" style="margin:12px 0">${workoutEntryTiles(sess)}<div class="kpi"><span class="v">${Math.round(S.settings.units === "kg" ? vol * KG : vol).toLocaleString()}</span><span class="l">Volume, ${S.settings.units}</span></div></div>
   ${prs.length ? `<h3>New records</h3><div class="list">${prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : `<p class="mute">No new records this time.</p>`}
   ${overallWorkoutFeedbackHtml(sess)}
   <details class="card"><summary>How each exercise felt</summary>${kept.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(sess,e,i)}</div>`).join("")}</details>
@@ -6434,12 +6468,12 @@ VIEWS.progress.after = () => {
   if (progEx) { const pts = []; SESS.slice().reverse().forEach(s => { let b = 0; s.exercises.filter(e => e.exId === progEx).forEach(e => e.sets.forEach(z => { if (z.t !== "w") b = Math.max(b, e1rm(toLb(+z.w, z.u), +z.r)); })); if (b) pts.push([s.start, Math.round(S.settings.units === "kg" ? b * KG : b)]); }); lineChart($("#exFig"), pts, {yLabel:"Estimated 1RM"}); }
 };
 VIEWS.history = () => `<div class="stack"><div class="row between"><h1>History</h1><div class="row"><button class="btn sm" data-act="shareDay">Share a day</button><button class="btn sm pri" data-act="pastWorkout">Add past workout</button></div></div>
-  ${SESS.length ? `<div class="card list fp-hist">${SESS.slice(0, 300).map(s => `<a class="li" href="#session/${s.id}" style="color:inherit;text-decoration:none">${fpThumb(sessionCategory(s))}<span class="grow"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(s.start))}${s.end > s.start ? " · " + workoutDuration(s.end - s.start) : ""} · ${s.completionOnly ? "Completion only" : (s.setCount || 0) + " sets"}${s.source === "strong" ? " · from Strong" : ""}</span></span>${(s.prs || []).length ? `<span class="tag gold">${s.prs.length} PR</span>` : ""}›</a>`).join("")}</div>` : `<div class="card empty">No workouts yet. Finish a session or add a past workout.</div>`}</div>`;
+  ${SESS.length ? `<div class="card list fp-hist">${SESS.slice(0, 300).map(s => `<a class="li" href="#session/${s.id}" style="color:inherit;text-decoration:none">${fpThumb(sessionCategory(s))}<span class="grow"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(s.start))}${s.end > s.start ? " · " + workoutDuration(s.end - s.start) : ""} · ${s.completionOnly ? "Completion only" : esc(workoutRecapLoggedWork(s)||"No detailed entries")}${s.source === "strong" ? " · from Strong" : ""}</span></span>${(s.prs || []).length ? `<span class="tag gold">${s.prs.length} PR</span>` : ""}›</a>`).join("")}</div>` : `<div class="card empty">No workouts yet. Finish a session or add a past workout.</div>`}</div>`;
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
   const sc = sessionCategory(s);
   return `<div class="stack"><div class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></div>
-  ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div><div class="fp-tile">${ic("sets",20)}<b>${s.setCount || 0}</b><span>Working sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
+  ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div>${workoutEntryTiles(s,true)}<div class="fp-tile">${ic("trend",20)}<b>${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${(window.RWWorkoutPhases?.historySummary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.historySummary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}
