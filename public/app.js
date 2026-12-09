@@ -616,7 +616,7 @@ async function refreshFromOtherWindow() {
     return;
   }
   otherWindowChanged = false; activeSyncBase = null;
-  const before = JSON.stringify(ACTIVE);
+  const previousActive = ACTIVE, before = JSON.stringify(previousActive);
   // Only workout data is reloaded here; settings have their own merge-on-save paths and are left alone.
   const [active, sessions, programs] = await Promise.all([RWDB.get("kv", "active"), RWDB.all("sessions"), RWDB.all("programs")]);
   if (localActiveWrites || guidedWrite || finishingWorkout) { otherWindowChanged = true; return queueOtherWindowRefresh(); }
@@ -625,7 +625,7 @@ async function refreshFromOtherWindow() {
   ACTIVE = active || null;
   SESS = nextSess;
   PROGS = nextProgs;
-  restoreSavedRestClock(ACTIVE);
+  restoreSavedRestClock(ACTIVE,previousActive);
   render();
   if (JSON.stringify(ACTIVE) !== before) toast(ACTIVE ? "Workout updated from another window." : "This workout was finished or discarded in another window.");
 }
@@ -2784,7 +2784,18 @@ function invalidateRestCompletion() {
   restCompletion?.controller?.abort();
   restCompletion=null;
 }
-function restoreSavedRestClock(workout) {
+function restoreSavedRestClock(workout,previous=null) {
+  // A note/history refresh can replace the in-memory workout while the very
+  // same alarm is still starting. A new timer, set change, or workout still
+  // cancels the old alert; boot never has an alarm to carry forward.
+  if (workout?.id && workout.id === previous?.id && workout.start === previous.start &&
+      !workout.interval && !previous.interval && workout.restEnd === previous.restEnd &&
+      workout.restFor === previous.restFor && sameJson(workout.restSource,previous.restSource) &&
+      sameJson(workout.exercises,previous.exercises)) {
+    const sameReceipt = restCompletion?.workout === previous;
+    if (sameReceipt) restCompletion.workout = workout;
+    if (sameReceipt || (restEnd > 0 && restEnd === workout.restEnd)) return;
+  }
   invalidateRestCompletion();
   const deadline=workout?.restEnd;
   const restored=Number.isFinite(deadline)&&deadline>0;
