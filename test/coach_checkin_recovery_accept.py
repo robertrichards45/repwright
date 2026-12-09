@@ -304,9 +304,66 @@ async def main():
         assert sets[0]["feedback"]["note"] == "Grip shifted on the last rep."
         assert sets[1]["feedback"]["note"] == "Newer exact set answer"
         assert not await page.evaluate("() => sessionStorage.getItem('beyondrep.set-feedback-retry.v1')")
+        # A save in another window can refresh the workout while Coach is
+        # already listening. With the exact set untouched, keep that check-in.
+        await page.evaluate("""async () => {
+          const cfg=await RWDB.get('kv','state');
+          Object.assign(cfg.settings,{guideAutoStart:false,guideQuiet:false,coachMicMuted:false,restDefault:60});
+          await RWDB.put('kv','state',cfg);
+          await RWDB.put('kv','active',{id:'note-handoff',name:'Note handoff',start:Date.now(),swaps:[],
+            exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+              target:{sets:3,reps:8,rest:60},sets:[{id:'one',t:'n'},{id:'two',t:'n'},{id:'three',t:'n'}]}]});
+        }""")
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideEffort").check()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideStart").click()
+        for col,value in [("w","115"),("r","8")]:
+            await page.locator(f'input[data-in="{col}"][data-ei="0"][data-si="0"]').fill(value)
+        await done(0).click()
+        passive=await ctx.new_page()
+        await passive.route("**/passive-coach-writer", lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+        await passive.goto(BASE+"/passive-coach-writer")
+        await page.bring_to_front()
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await expect(guided).to_contain_text("Listening for your feedback")
+        await passive.evaluate("""async()=>{
+          const workout=await RWDB.get('kv','active');
+          workout.workoutNote='Warm-up note from the other tab';
+          await RWDB.put('kv','active',workout);
+        }""")
+        await page.wait_for_function("()=>window.__rw.state.ACTIVE?.workoutNote==='Warm-up note from the other tab'")
+        await page.evaluate("""() => {const {id}=__mic.findLast(m=>m.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'About right'}}));
+        }""")
+        await expect(guided).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+        saved_both=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert saved_both["workoutNote"]=="Warm-up note from the other tab"
+        assert saved_both["exercises"][0]["sets"][0]["feedback"]["note"]=="About right"
+        assert not saved_both["exercises"][0]["sets"][1].get("feedback")
+        # A different stored set does invalidate the old microphone target.
+        for col,value in [("w","115"),("r","7")]:
+            await page.locator(f'input[data-in="{col}"][data-ei="0"][data-si="1"]').fill(value)
+        await done(1).click()
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await expect(guided).to_contain_text("Listening for your feedback")
+        await passive.evaluate("""async()=>{
+          const workout=await RWDB.get('kv','active');
+          workout.exercises[0].sets[1].r='9';
+          await RWDB.put('kv','active',workout);
+        }""")
+        await page.wait_for_function("()=>window.__rw.state.ACTIVE?.exercises[0].sets[1].r==='9'")
+        await page.evaluate("""() => {const {id}=__mic.findLast(m=>m.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Too hard'}}));
+        }""")
+        await expect(guided).to_contain_text("Your answer wasn’t saved")
+        changed_set=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets[1]")
+        assert changed_set["r"]=="9" and not changed_set.get("feedback")
+        await passive.close()
         assert not errors, errors
         assert not requests, requests
         await browser.close()
-    print("PASS Coach: interrupted local voice, late feedback after rest, failed save and retry, reload and workout History, and a muted mic preserves an exact typed set check-in; no AI requests.")
+    print("PASS Coach: interrupted local voice, late feedback after rest, failed save and retry, reload and workout History, and a muted mic preserves an exact typed set check-in; unrelated notes also leave an active check-in intact; no AI requests.")
 
 asyncio.run(main())

@@ -622,10 +622,25 @@ async function refreshFromOtherWindow() {
   if (localActiveWrites || guidedWrite || finishingWorkout) { otherWindowChanged = true; return queueOtherWindowRefresh(); }
   const nextSess = sessions.map(x => x[1]).sort((a, b) => b.start - a.start), nextProgs = Object.fromEntries(programs);
   if (sameJson(active || null, ACTIVE) && sameJson(nextSess, SESS) && sameJson(nextProgs, PROGS)) return;
-  ACTIVE = active || null;
+  // A Coach check-in refers to the exact in-memory set and workout. A
+  // note-only refresh (or a History/Plan update) must not invalidate it.
+  // Replace the workout as usual if a set, timer, or any other field changed.
+  let keptWorkout = false;
+  if (active && previousActive && ACTIVE === previousActive && JSON.stringify(ACTIVE) === before) {
+    const {workoutNote:_previousNote,...previousWorkout} = previousActive;
+    const {workoutNote:nextNote,...nextWorkout} = active;
+    if (sameJson(previousWorkout,nextWorkout)) {
+      if (Object.hasOwn(active,"workoutNote")) previousActive.workoutNote = nextNote;
+      else delete previousActive.workoutNote;
+      keptWorkout = true;
+    }
+  }
+  if (!keptWorkout) {
+    ACTIVE = active || null;
+    restoreSavedRestClock(ACTIVE,previousActive);
+  }
   SESS = nextSess;
   PROGS = nextProgs;
-  restoreSavedRestClock(ACTIVE,previousActive);
   render();
   if (JSON.stringify(ACTIVE) !== before) toast(ACTIVE ? "Workout updated from another window." : "This workout was finished or discarded in another window.");
 }
