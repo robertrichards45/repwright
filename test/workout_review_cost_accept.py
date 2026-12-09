@@ -92,6 +92,68 @@ async def automatic_backlog_foreground_only(browser):
     assert len(calls)==len(set(calls))==5 and not unexpected and not errors,(calls,unexpected,errors)
     await ctx.close()
 
+async def exact_dated_recap_is_private_and_never_substitutes(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},timezone_id="UTC",service_workers="block")
+    blocked=[]
+    async def offline(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            blocked.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        return await route.continue_()
+    await ctx.route("**/*",offline)
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.set_fixed_time("2026-12-09T12:00:00Z")
+    await page.goto(BASE+"/#coach")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    marker="Private named dated review note fixture"
+    await page.evaluate("""async note=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',automaticWorkoutReviews:false,guideAutoStart:false});
+      await RWDB.put('kv','state',s);
+      const instant=s=>Date.parse(s+'Z'),strength=(id,name)=>({uid:id,exId:'barbell-bench-press',name,kind:'strength',
+        target:{sets:1,reps:'8'},sets:[{id:id+'-row',t:'n',done:true,r:'6',w:'135',u:'lb',feedback:{note}}]});
+      const write=(id,name,start,end,exercises)=>RWDB.put('sessions',id,{id,name,start:instant(start),end:instant(end),
+        source:'repwright',setCount:1,volumeLb:810,prs:[],workoutNote:note,overallFeedback:{version:1,effort:7,note},exercises});
+      await write('dated-upper','Night Shift Upper','2026-12-08T23:30:00','2026-12-09T00:15:00',
+        [strength('upper','Barbell bench press')]);
+      await write('dated-rower','Morning Rower','2026-12-08T08:00:00','2026-12-08T08:30:00',
+        [{uid:'rower',exId:'rowing-machine',name:'Rowing machine',kind:'cardio',target:{sets:1,reps:'10 min'},
+          sets:[{id:'rower-row',t:'n',done:true,min:'10'}]}]);
+      await write('newest','Newer workout decoy','2026-12-09T08:00:00','2026-12-09T08:30:00',
+        [strength('newest','Newer workout decoy lift')]);
+      await RWDB.put('kv','active',{id:'active',name:'Current workout decoy',start:instant('2026-12-09T10:00:00'),
+        exercises:[strength('active','Current workout decoy lift')],swaps:[]});
+    }""",marker)
+    await page.reload()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.all('sessions'),RWDB.get('kv','active')])")
+    before=await read()
+    async def ask(words):
+        await page.locator("#coachIn").fill(words)
+        await page.locator("#coachForm").get_by_role("button",name="Send",exact=True).click()
+        return page.locator("#chat .msg.a").last
+    named=await ask('How did my workout "Night Shift Upper" on 2026-12-08 go?')
+    await expect(named).to_contain_text("Saved workout: Night Shift Upper")
+    await expect(named).to_contain_text("1 set below the 8-rep target")
+    await expect(named).to_contain_text("On-device answer")
+    for hidden in (marker,"Morning Rower","Newer workout decoy","Current workout decoy"):
+        await expect(named).not_to_contain_text(hidden)
+    await expect(await ask("How did my workout on 2026-12-08 go?")).to_contain_text("More than one saved workout")
+    await expect(await ask("How did my workout on 2026-12-09 go?")).to_contain_text("Saved workout: Newer workout decoy")
+    await expect(await ask("How did my workout on 2026-02-30 go?")).to_contain_text("valid date in YYYY-MM-DD")
+    await expect(await ask("How did my workout yesterday go?")).to_contain_text("valid date in YYYY-MM-DD")
+    await expect(await ask('How did my workout "Night Shift Upper" go?')).to_contain_text("valid date in YYYY-MM-DD")
+    await expect(await ask("How did my workout on 2026-12-07 go?")).to_contain_text("No saved workout matches")
+    await expect(await ask('How did my workout "Night Shift" on 2026-12-08 go?')).to_contain_text("No saved workout matches")
+    await expect(await ask("How did my last workout go?")).to_contain_text("Newer workout decoy")
+    await expect(await ask("How am I doing so far?")).to_contain_text("still in progress")
+    assert await read()==before and not blocked and not errors,(blocked,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as pw:
         browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -318,6 +380,7 @@ async def main():
         assert "Saved day only fixture" not in await unordered.inner_text()
         check_private(await unordered.inner_text())
         await local_ctx.close()
+        await exact_dated_recap_is_private_and_never_substitutes(browser)
         await automatic_backlog_foreground_only(browser)
         await browser.close()
     print("PASS Chromium: manual-only review avoids duplicate tab requests; private feedback preserves one held automatic review, and local Coach reports only exact workout evidence.")

@@ -629,11 +629,120 @@ async def main():
         assert not other_calls and not errors,(other_calls,errors)
         await ctx.close()
         await automatic_feedback(browser)
+        await disconnected_typed_assisted_set(browser)
         await retry_local_set_with_effort(browser)
         for mode in ("prewrite", "held", "false-success"):
             await recover_explicit_live_set_feedback(browser,mode)
         await browser.close()
     print("PASS Live Voice handoff, local set retry and automatic effort guard (mock mic, no paid calls).")
+
+async def disconnected_typed_assisted_set(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    requests=[]
+    async def local(r):
+        url=r.request.url
+        if not url.startswith(BASE+"/") or r.request.method!="GET":
+            requests.append((r.request.method,url))
+            return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""
+      window.assistedRealCalls=0;window.assistedPosts=[];
+      window.RW_NATIVE={guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>assistedPosts.push(JSON.parse(raw))};
+      navigator.mediaDevices.getUserMedia=()=>{assistedRealCalls++;return new Promise(()=>{});};
+    """)
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,guideAutoStart:false,
+        guideEffort:false,guideSpoken:false,units:'lb',restDefault:120,automaticWorkoutReviews:false,announceRecords:false});
+      await RWDB.put('kv','state',s);
+      const row=id=>({id,t:'n',done:false,w:'',r:'',u:'lb'});
+      await RWDB.put('kv','active',{id:'typed-assistance',start:Date.now()-60000,name:'Local assisted workout',swaps:[],
+        exercises:[{uid:'pull',exId:'pull-up',name:'Assisted pull-up',kind:'strength',assisted:true,
+          target:{sets:2,reps:'8',rest:120},sets:[row('chosen'),row('sibling')]}]});
+    }""")
+    await page.reload()
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    original=await read()
+    await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+    panel=page.get_by_role("dialog",name="Talk to Coach")
+    status=panel.locator("#liveCoachStatus")
+    review=panel.locator("#liveCoachSetReview")
+    confirm=review.get_by_role("button",name="Confirm set",exact=True)
+    words="first set done, eight reps with forty pounds of assistance"
+    async def submit(text):
+        await panel.locator("#liveCoachText").fill(text)
+        await panel.locator("#liveCoachSend").click()
+    await submit(words)
+    await expect(review).to_contain_text("Assisted pull-up, set 1: 8 reps with 40 lb of assistance.")
+    assert await read()==original and await page.evaluate("()=>assistedRealCalls===0&&!assistedPosts.some(m=>m.type==='guidedListen')")
+    await confirm.evaluate("button=>button.click()")
+    await expect(status).to_contain_text("Tap Confirm set")
+    await submit("yes")
+    await expect(status).to_contain_text("Tap Confirm set")
+    assert await read()==original
+    for wrong in ("second set done, eight reps with forty pounds of assistance",
+                  "first set done, eight reps with forty kilograms of assistance",
+                  "first set done, eight reps with forty pounds assistance"):
+        await submit(wrong)
+        await expect(review).to_be_hidden()
+        await expect(status).to_contain_text("Nothing was logged")
+        assert await read()==original
+    # The same ordinary tool-facing resolver cannot stage the assisted draft.
+    tool=await page.evaluate("text=>liveCoachSetDraft(window.__rw.state.ACTIVE,text)",words)
+    assert not tool or not tool.get("summary")
+    await submit(words)
+    await expect(review).to_be_visible()
+    old_confirm=await confirm.element_handle()
+    await page.evaluate("""()=>{
+      let hidden=false;
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
+      window.assistedVisibility=value=>{hidden=value;document.dispatchEvent(new Event('visibilitychange'));};
+      assistedVisibility(true);
+    }""")
+    await expect(review).to_be_hidden()
+    await old_confirm.evaluate("button=>button.click()")
+    await page.evaluate("()=>assistedVisibility(false)")
+    assert await read()==original
+    await submit(words)
+    await expect(review).to_be_visible()
+    # A real attempt to enter Live invalidates the disconnected review.
+    # Media access here is a held fixture promise; no actual mic or API request.
+    await panel.get_by_role("button",name="Start live voice",exact=True).click()
+    await expect(review).to_be_hidden()
+    await expect(status).to_contain_text("Waiting for microphone access")
+    await panel.get_by_role("button",name="End conversation",exact=True).click()
+    assert await read()==original
+    await submit(words)
+    await expect(review).to_be_visible()
+    await confirm.click()
+    await expect(status).to_contain_text("Logged Assisted pull-up, set 1: 8 reps with 40 lb of assistance.")
+    logged=await read()
+    row=logged["exercises"][0]["sets"][0]
+    assert (row["id"],row["done"],row["r"],row["w"],row["u"])==("chosen",True,"8","40","lb")
+    assert logged["exercises"][0]["sets"][1]==original["exercises"][0]["sets"][1]
+    assert logged["restEnd"]-row["at"]==120000
+    assert await page.evaluate("()=>assistedRealCalls===1&&!assistedPosts.some(m=>m.type==='guidedListen')")
+    await panel.get_by_role("button",name="Close",exact=True).click()
+    await page.reload()
+    assert await read()==logged
+    await page.locator('[data-act="finishW"]').first.click()
+    await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+    saved=await page.evaluate("()=>RWDB.get('sessions','typed-assistance')")
+    assert saved["volumeLb"]==0 and saved["prs"]==[] and saved["exercises"][0]["sets"]==[row]
+    # Only the intentionally clicked Live start requested the mocked
+    # permission. Typed review and save never opened the real/local mic.
+    assert await page.evaluate("()=>assistedRealCalls===0")  # reload resets the fixture
+    assert not requests and not errors,(requests,errors)
+    await ctx.close()
 
 async def retry_local_set_with_effort(browser):
     """A transient local rollback retains one exact review; stale scope never logs."""
