@@ -13063,21 +13063,45 @@ async function coachSwitchGym(q, where, gyms, expectedGymProfiles) {
     : "You don’t have any saved gyms yet. Add one in Train → Adjust today → Different gym today, and I can switch to it.");
   const gym = where.gym;
   if (!ACTIVE) return coachPost(q, `Start your workout, then tell me you’re at ${gym.label} and I’ll use its equipment and limits.`);
-  if (ACTIVE.equipmentToday?.gym?.id === gym.id) return coachPost(q, `You’re already set up for ${gym.label} in this workout.`);
-  if (ACTIVE.interval || ACTIVE.outdoorRun || ACTIVE.phaseTimer) return coachPost(q, "Finish or discard the current workout timer first, then switch gyms.");
   if(typeof expectedGymProfiles!=="string")return coachPost(q,"I couldn’t verify the saved gym preset. Nothing was changed.");
   const workout=ACTIVE, expectedWorkout=guidedWorkoutKey(workout);
-  const {P,limits,warnings}=namedGymWorkoutProposal(gym);
+  const {P,limits,warnings}=namedGymWorkoutProposal(gym), refreshedLimits=[];
+  const sameGym=workout.equipmentToday?.gym?.id===gym.id;
+  if(sameGym){
+    const confirmed=workout.equipmentToday.available;
+    const gearChanged=!Array.isArray(confirmed)||!sameJson(confirmedEquipment(confirmed),P.equipmentToday.available);
+    for(const [i,exercise] of workout.exercises.entries()){
+      const next=P.after[i];
+      if(!next||exercise.exId!==next.exId)continue;
+      const pending=canSetWorkoutLoadLimit(exercise)&&exercise.sets.some(row=>row.t==="n"&&!row.done);
+      const before=RWGuided.equipmentLoadLimit(exercise), after=RWGuided.equipmentLoadLimit(next);
+      if(pending&&!sameJson(before,after)){
+        const label=cap=>cap?`${cap.weight} ${cap.unit}`:"No equipment limit";
+        refreshedLimits.push({label:`${exercise.name} · equipment limit`,before:label(before),after:label(after)});
+        continue;
+      }
+      // Same named gym: unchanged limits keep their correct original provenance,
+      // and completed or excluded movements do not earn a new cap just by reapplying.
+      if(Object.hasOwn(exercise,"workoutLoadLimit"))next.workoutLoadLimit=exercise.workoutLoadLimit;
+      else delete next.workoutLoadLimit;
+    }
+    if(!gearChanged&&!refreshedLimits.length)return coachPost(q,`You’re already set up for ${gym.label} in this workout.`);
+  }
+  if (workout.interval || workout.outdoorRun || workout.phaseTimer) return coachPost(q, "Finish or discard the current workout timer first, then switch gyms.");
+  if(refreshedLimits.length>7)return coachPost(q,"There are too many changed equipment limits to review together here. Open Adjust today in Train to review this workout. Nothing changed.");
+  // The standard card displays eight rows. Show every changed same-gym
+  // ceiling before the optional swap and warning summaries.
   const rows = [{label:"Equipment", before:"", after:`${gym.label}: ${confirmedEquipment(gym.equipment).map(k => RW.EQUIP[k]).join(", ") || "bodyweight only"}`},
+    ...refreshedLimits,
     ...P.diff.filter(d => d.includes("→") || d.startsWith("Skip")).slice(0, 5).map(d => ({label:"Swap", before:"", after:d})),
-    ...limits.slice(0, 3).map(l => ({label:`${gym.label} limit`, before:"", after:l})),
+    ...(sameGym?[]:limits.slice(0, 3).map(l => ({label:`${gym.label} limit`, before:"", after:l}))),
     ...warnings.slice(0, 2).map(after=>({label:"Review before continuing",before:"",after}))];
   const swaps = P.diff.filter(d => d.includes("→")).length;
   const fit=swaps ? `I’d swap ${swaps} ${swaps===1?"exercise":"exercises"} for what’s there`
     : P.rejected.length ? "I won’t swap the exercises that need review" : "Everything left in today’s workout fits that gym’s equipment";
   const review=[...P.rejected,...warnings];
   const warning=review.length?` Review before continuing: ${review.slice(0,3).join(" ")}`:"";
-  const say = `Got it, you’re at ${gym.label}. ${fit}${limits.length ? `, and use your saved ${gym.label} limits (${limits.join("; ")})` : ""}.${warning} Your program and other gyms don’t change. Should I set this workout up for ${gym.label}?`;
+  const say = `${sameGym?`Review the saved ${gym.label} updates for this workout.`:`Got it, you’re at ${gym.label}.`} ${fit}${limits.length ? `, and use your saved ${gym.label} limits (${limits.join("; ")})` : ""}.${warning} Your program and other gyms don’t change. Should I set this workout up for ${gym.label}?`;
   return offerCoachChange(q, {title:`Use ${gym.label} for this workout`, rows, reason:P.explain || "", scopeLabel:"This workout only", major:false}, async () => {
     if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expectedWorkout)
       return {ok:false,stale:true,message:"Your workout changed after the gym review. Open a new review; nothing was changed."};

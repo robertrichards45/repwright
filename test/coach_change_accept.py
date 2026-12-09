@@ -510,6 +510,139 @@ async def explicit_cap_scope(page,read):
     assert await read()==snapshot
 
 
+async def exact_same_gym_refresh(browser):
+    """A saved gym edit is not applied until the same active gym is explicitly reviewed."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    blocked=[]
+    async def static_only(r):
+        q=r.request
+        if not q.url.startswith(BASE+"/") or q.method!="GET":
+            blocked.append((q.method,q.url));return await r.abort()
+        if q.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",static_only)
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async()=>{
+      const now=Date.now(), s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      s.activeProgramId='gym-refresh-plan';s.startDate=new Date(now).toISOString().slice(0,10);
+      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      const plan={id:'gym-refresh-plan',name:'Gym refresh plan',weeksTotal:1,blocks:[{name:'Build',weeks:[1],days:[{
+        dow:new Date(now).getDay(),name:'Lower',items:[{kind:'main',exId:'leg-press-standard-stance',ex:'Leg press',sets:2,reps:'6',load:'350 lb',rest:120}]}]}]};
+      await RWDB.put('programs',plan.id,plan);
+      await RWDB.put('kv','gymProfiles',[{id:'home',label:'Home',equipment:['lp','db'],
+        loadLimits:[{exerciseId:'leg-press-standard-stance',basis:'',weight:250,unit:'lb'}]}]);
+      await RWDB.put('kv','active',{id:'same-gym-current',name:'Same saved gym fixture',programId:plan.id,start:now-180000,
+        swaps:[],workoutNote:'Private workout note',equipmentToday:{version:1,gym:{id:'home',label:'Home'},available:['db','lp']},
+        exercises:[{uid:'press',exId:'leg-press-standard-stance',name:'Leg press — standard stance',kind:'strength',
+          target:{sets:2,reps:'6',load:'350 lb',rest:120},workoutLoadLimit:{weight:250,unit:'lb',fromGym:'Home',previousManual:{weight:300,unit:'lb'}},
+          sets:[{id:'completed',t:'n',done:true,r:'6',w:'270',u:'lb',at:now-30000,feedback:{effort:'hard',note:'Private set note'}},
+            {id:'open',t:'n',done:false,r:'6',w:'250',u:'lb'}]},
+          {uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'10',rest:30},
+            workoutLoadLimit:{weight:30,unit:'lb'},sets:[{id:'curl-open',t:'n',done:false,r:'10',w:'25',u:'lb'}]}]});
+    }""")
+    await page.reload()
+    reader=lambda:page.evaluate("""()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','gymProfiles'),
+      RWDB.all('programs'),RWDB.all('sessions')])""")
+    async def ask():
+        answers=page.locator("#chat .msg.a")
+        idx=await answers.count()
+        await field.fill("I'm at Home today")
+        await field.press("Enter")
+        return answers.nth(idx)
+    async def edit(weight=None,gear=None):
+        await page.evaluate("""async args=>{
+          const gyms=await RWDB.get('kv','gymProfiles');
+          if(args[0]!==null)gyms[0].loadLimits[0].weight=args[0];
+          if(args[1]!==null)gyms[0].equipment=args[1];
+          await RWDB.put('kv','gymProfiles',gyms);
+        }""",[weight,gear])
+    before=await reader()
+    no_change=await ask()
+    await expect(no_change).to_contain_text("already set up for Home")
+    assert await reader()==before
+
+    await edit(weight=240)
+    saved_gym=await reader()
+    card=await ask()
+    await expect(card).to_contain_text("Use Home for this workout")
+    await expect(card).to_contain_text("up to 240 lb")
+    await expect(card).to_contain_text("its weight was not changed")
+    assert await reader()==saved_gym
+    confirm=card.get_by_role("button",name="Make this change",exact=True)
+    await confirm.click()
+    undo=card.get_by_role("button",name="Undo",exact=True)
+    await expect(undo).to_be_visible()
+    applied=await reader()
+    assert applied[1:]==saved_gym[1:]
+    prior,other=before[0]["exercises"]
+    changed=applied[0]["exercises"][0]
+    assert changed=={**prior,"workoutLoadLimit":{"weight":240,"unit":"lb","fromGym":"Home","previousManual":{"weight":300,"unit":"lb"}}}
+    assert applied[0]["exercises"][1]==other and applied[0]["workoutNote"]==before[0]["workoutNote"]
+    await undo.click()
+    await expect(undo).to_have_count(0)
+    assert await reader()==saved_gym, "Undo restores only the active workout; narrower saved gym cap remains"
+
+    # If a saved preset changes again after preview, the old card cannot apply.
+    review=await ask()
+    await expect(review).to_contain_text("up to 240 lb")
+    await edit(weight=230)
+    stale=await reader()
+    await review.get_by_role("button",name="Make this change",exact=True).click()
+    await expect(review).to_contain_text("Not saved")
+    assert await reader()==stale
+
+    # Equipment changes are detected independently of changed projected caps.
+    await edit(weight=250,gear=["lp","db","rw"])
+    await page.reload()
+    gear_before=await reader()
+    gear_card=await ask()
+    await expect(gear_card).to_contain_text("Use Home for this workout")
+    await expect(gear_card).to_contain_text("Rowing")
+    assert await reader()==gear_before
+    await gear_card.get_by_role("button",name="Make this change",exact=True).click()
+    await expect(gear_card.get_by_role("button",name="Undo",exact=True)).to_be_visible()
+    gear_after=await reader()
+    assert gear_after[0]["equipmentToday"]["available"]==["db","lp","rw"]
+    assert gear_after[0]["exercises"]==gear_before[0]["exercises"] and gear_after[1:]==gear_before[1:]
+    no_change=await ask()
+    await expect(no_change).to_contain_text("already set up for Home")
+    assert await reader()==gear_after
+
+    # Removing a named gym cap must review the actual resulting ceiling
+    # (including a stricter independent workout cap), not just show gym gear.
+    await page.evaluate("""async()=>{
+      const gyms=await RWDB.get('kv','gymProfiles');
+      delete gyms[0].loadLimits;
+      await RWDB.put('kv','gymProfiles',gyms);
+    }""")
+    removed_before=await reader()
+    removed_card=await ask()
+    diff=removed_card.locator(".cc-rows li").filter(has_text="equipment limit")
+    await expect(diff.locator(".cc-before")).to_have_text("250 lb")
+    await expect(diff.locator(".cc-after")).to_have_text("300 lb")
+    assert await reader()==removed_before
+    await removed_card.get_by_role("button",name="Make this change",exact=True).click()
+    removed_undo=removed_card.get_by_role("button",name="Undo",exact=True)
+    await expect(removed_undo).to_be_visible()
+    removed_after=await reader()
+    restored={**removed_before[0]["exercises"][0],"workoutLoadLimit":{"weight":300,"unit":"lb"}}
+    assert removed_after[0]["exercises"]==[restored,removed_before[0]["exercises"][1]]
+    assert removed_after[1:]==removed_before[1:]
+    await removed_undo.click()
+    await expect(removed_undo).to_have_count(0)
+    assert await reader()==removed_before
+    assert not blocked and not errors,(blocked,errors)
+    await ctx.close()
+    print("  ok same named gym re-reviews exact saved cap or gear change, retaining every set and guarding stale approval/Undo")
+
+
 async def exact_cardio_split_source_duration(browser):
     """An explicit source duration is selection criteria, never an estimate or retarget."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block",timezone_id="UTC")
@@ -1684,6 +1817,7 @@ async def main():
             check(await read_correction()==initial and len(ai)==correction_calls,"Undo restores exact active workout without a provider call")
         check(not errors, f"no page errors {errors}")
         await stale_gym_switch(browser)
+        await exact_same_gym_refresh(browser)
         await exact_cardio_split_source_duration(browser)
         await browser.close()
     print("coach_change_accept: PASS")
