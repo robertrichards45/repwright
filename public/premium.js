@@ -1573,7 +1573,15 @@ window.RWPremium = (() => {
     const MAX_WORKOUT_TRACKS = 12, MAX_WORKOUT_MUSIC_BYTES = 250 * 1024 * 1024;
     let musicPlayer, musicSource, musicName, musicPanel, musicNotice = "", musicEpoch = 0;
     let musicWantsPlayback = false, pendingMusicStart = null, musicQueue = [], musicIndex = -1;
-    let interruptedMusic = null;
+    let interruptedMusic = null, musicPlaybackWorkout = null;
+    function offerPausedMusic(workout){
+      if(!workout?.id||!musicPlayer||!musicSource||!musicPlayer.paused||musicPlayer.ended)return false;
+      const offer={epoch:musicEpoch,player:musicPlayer,source:musicSource,workoutId:workout.id,workoutStart:workout.start};
+      if(!interruptedWorkoutMatches(offer))return false;
+      interruptedMusic=offer;
+      updateMusicRecovery();
+      return true;
+    }
     function interruptedWorkoutMatches(offer){
       const workout=state().ACTIVE;
       return !!workout&&workout.id===offer.workoutId&&workout.start===offer.workoutStart;
@@ -1597,6 +1605,7 @@ window.RWPremium = (() => {
       ++musicEpoch;
       interruptedMusic=null;
       musicWantsPlayback=false;
+      musicPlaybackWorkout=null;
       musicPlayer?.pause();
       updateMusicControls();
     }
@@ -1606,6 +1615,7 @@ window.RWPremium = (() => {
       const request={player:musicPlayer,source:musicSource,epoch:++musicEpoch,stillValid};
       pendingMusicStart=request;
       musicWantsPlayback=true;
+      musicPlaybackWorkout=state().ACTIVE;
       updateMusicControls();
       let cancelled=false;
       const abort=()=>{
@@ -1730,23 +1740,35 @@ window.RWPremium = (() => {
       player.addEventListener("pause",()=>{if(player===musicPlayer)updateMusicControls();});
       player.addEventListener("ended",()=>{
         if(player!==musicPlayer||!player.ended)return;
-        if(musicWantsPlayback&&!document.hidden&&musicIndex+1<musicQueue.length)void nextWorkoutTrack(undefined,true);
-        else{musicWantsPlayback=false;updateMusicControls();}
+        if(musicWantsPlayback&&musicIndex+1<musicQueue.length){
+          if(!document.hidden){void nextWorkoutTrack(undefined,true);return;}
+          const workout=musicPlaybackWorkout;
+          if(selectWorkoutTrack(musicIndex+1)){
+            if(offerPausedMusic(workout))musicNotice="Next track ready. Tap Play here or Resume workout music in Train.";
+            updateMusicControls();
+            return;
+          }
+        }
+        musicWantsPlayback=false;
+        musicPlaybackWorkout=null;
+        updateMusicControls();
       });
       player.src=musicSource;
       updateMusicControls();
       return true;
     }
-    async function nextWorkoutTrack(signal,natural=false){
+    async function nextWorkoutTrack(signal,natural=false,offerInTrain=false){
       if(signal?.aborted||document.hidden)return "cancelled";
       if(!musicSource||musicIndex+1>=musicQueue.length)return "last";
       const continuePlayback=natural||musicWantsPlayback;
+      const workout=offerInTrain&&route()==="train"?state().ACTIVE:null;
       if(!selectWorkoutTrack(musicIndex+1))return "last";
       if(!continuePlayback)return "ready";
       const start=playWorkoutFile(signal), epoch=musicEpoch;
       const outcome=await start;
       if(outcome==="blocked"&&musicEpoch===epoch){
         musicNotice="Tap Play to continue your workout playlist.";updateMusicControls();
+        if(!signal?.aborted&&!document.hidden&&route()==="train"&&offerPausedMusic(workout))return "blocked-train";
       }
       return outcome;
     }
@@ -1764,11 +1786,12 @@ window.RWPremium = (() => {
       if(action==="external")return {text:"BeyondRep can open Spotify or Apple Music, but can’t control their playback here.",quiet:true};
       if(!musicPlayer||!musicSource)return {text:"Choose an audio file in Workout music first.",quiet:true};
       if(action==="next"){
-        const outcome=await nextWorkoutTrack(signal);
+        const outcome=await nextWorkoutTrack(signal,false,true);
         if(outcome==="cancelled")return null;
         const text={last:"No more tracks in your workout playlist. Choose more files in Workout music.",
           ready:"Next track selected. Workout music is still paused.",playing:"Playing the next track in your workout playlist.",
-          changed:"The music selection changed. Check Workout music.",blocked:"Next track selected. Tap Play in Workout music."};
+          changed:"The music selection changed. Check Workout music.",blocked:"Next track selected. Tap Play in Workout music.",
+          "blocked-train":"Next track selected. Tap Resume workout music in Train."};
         return {text:text[outcome],quiet:true};
       }
       if(action==="stop"){stopWorkoutMusic();return {text:"Workout music stopped.",quiet:true};}
