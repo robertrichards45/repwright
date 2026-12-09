@@ -474,3 +474,41 @@ test("explicit newer routines and readiness gates take precedence over written s
  for(const w of [lower,warning])assert.doesNotMatch(P.render(w,"upper"),/95 lb|PRIVATE AUTHORED NOTE/);
  assert.doesNotMatch(P.nextGuidedCue(lower,next).message,/written warm-up steps|PRIVATE AUTHORED NOTE/);
 });
+
+test('remaining phase budget uses only authored target minutes and no already logged work',()=>{
+ const phaseTargets={version:1,warmup:5,cooldown:5};
+ const w={...workout(),phaseTargets};
+ const snapshot=JSON.stringify(w);
+ assert.equal(P.phaseBudgetSeconds(w,1000),600);
+ assert.equal(P.phaseBudgetSeconds({...workout(true),phaseTargets},1000),300);
+ assert.equal(P.phaseBudgetSeconds({...w,interval:{}},1000),300,'an active cardio clock has started the main workout');
+ assert.equal(P.phaseBudgetSeconds({...w,outdoorRun:{}},1000),300);
+ assert.equal(P.phaseBudgetSeconds({...w,prePost:{version:1,warmup:{status:'performed',category:'general',at:1,minutes:4},
+  cooldown:{status:'skipped',category:'general',at:2}}},1000),0);
+ assert.equal(P.phaseBudgetSeconds({...w,phaseTargets:undefined,phaseRoutines:{version:1,
+  warmup:[{id:'rowing-machine-steady',minutes:5}]}},1000),0);
+ assert.equal(JSON.stringify(w),snapshot);
+});
+test('an exact active phase timer replaces, rather than adds to, that phase budget',()=>{
+ const phaseTargets={version:1,warmup:5,cooldown:5};
+ const t={version:1,phase:'warmup',status:'running',startedAt:1000,target:180,elapsed:30};
+ const w={...workout(),phaseTargets,phaseTimer:t};
+ assert.equal(P.phaseBudgetSeconds(w,61000),390,'90 seconds left on running warm-up plus five minutes cool-down');
+ assert.equal(P.phaseBudgetSeconds({...w,phaseTimer:{...t,status:'paused',elapsed:90}},61000),390);
+ assert.equal(P.phaseBudgetSeconds({...w,phaseTimer:{...t,status:'review',elapsed:90}},61000),300);
+ assert.equal(P.phaseBudgetSeconds(w,151000),300,'a reached timer adds nothing');
+ const cool={...workout(true),phaseTargets,phaseTimer:{...t,phase:'cooldown',status:'paused',elapsed:90}};
+ assert.equal(P.phaseBudgetSeconds(cool,61000),90);
+ assert.equal(P.phaseBudgetSeconds({...w,phaseTargets:undefined},61000),90,'a deliberately started timer needs no saved template');
+});
+test('unsafe, malformed, or overlapping phases cannot inflate the time estimate',()=>{
+ const phaseTargets={version:1,warmup:5,cooldown:5};
+ const w={...workout(),phaseTargets};
+ assert.equal(P.phaseBudgetSeconds({...w,readiness:{level:'urgent'}},1000),0);
+ assert.equal(P.phaseBudgetSeconds({...w,exercises:[{skipped:'pain'}]},1000),0);
+ assert.equal(P.phaseBudgetSeconds({...w,exercises:{}},1000),0);
+ assert.equal(P.phaseBudgetSeconds({...w,phaseTargets:{version:1,warmup:'5',cooldown:16}},1000),0);
+ assert.equal(P.phaseBudgetSeconds({...w,phaseTimer:{version:1,phase:'warmup',target:Infinity}},1000),300);
+ assert.equal(P.phaseBudgetSeconds(w,NaN),0);
+ assert.equal(P.phaseBudgetSeconds(null,1000),0);
+});

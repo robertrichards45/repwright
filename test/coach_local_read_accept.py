@@ -185,6 +185,11 @@ async def main():
         round_question='What did I log for round 2 of Spin bike — intervals?'
         answer=await ask_numbered(round_question,'Spin bike — intervals, round 2','120 sec recorded (43 sec work, 77 sec recovery)','154 BPM')
         assert not any(s in answer for s in ('Private interval reflection withheld','0.67 mi','0.91 mi','183 BPM','200 BPM'))
+        distance_question='What distance did I log for round 2 of Spin bike?'
+        distance=await ask_numbered(distance_question,'Spin bike — intervals, round 2','0.67 mi','running total, not distance for this round')
+        assert not any(s in distance for s in ('Private interval reflection withheld','154 BPM','120 sec','0.91 mi'))
+        incomplete_dist=await ask_numbered('What distance did I log for round 4 of Spin bike?','hasn’t been logged as a complete round yet')
+        assert '0.99 mi' not in incomplete_dist and '200 BPM' not in incomplete_dist
         heart=await ask_numbered('What was my heart rate for interval 2 on Spin bike?','Spin bike — intervals, round 2','154 BPM')
         assert 'sec recorded' not in heart and '0.67 mi' not in heart
         await ask_numbered('What was my average heart rate for round 1 of Spin bike?','Average heart rate wasn’t recorded')
@@ -196,6 +201,32 @@ async def main():
         await ask_numbered('What did I log for round 2 of Spin bike plus?','couldn’t find that exact interval exercise')
         assert await recorded_work()==exact and not paid
         assert 'Private interval reflection withheld' not in await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
+        for mode,unit,stored,expected in (
+            ("round","km","0.4","Distance for this round: 0.4 km."),
+            ("unknown","km","0.9 km","Recorded distance reading: 0.9 km; measurement mode wasn’t saved."),
+            ("round","km","1.3 mi","No distance with a verified unit was recorded"),
+            ("round",None,"0.8","No distance with a verified unit was recorded"),
+        ):
+            await ctx.set_offline(False)
+            await page.evaluate("""async([mode,unit,value])=>{
+              const w=await RWDB.get('kv','active'),e=w.exercises.find(z=>z.uid==='unique-spin-interval');
+              e.distanceMode=mode;
+              if(unit)e.distanceUnit=unit;else delete e.distanceUnit;
+              e.sets.find(z=>z.id==='chosen-second').dist=value;
+              await RWDB.put('kv','active',w);
+            }""",[mode,unit,stored])
+            await page.reload()
+            await expect(field).to_be_visible()
+            await ctx.set_offline(True)
+            exact_mode=await recorded_work()
+            text=await ask_numbered('What was my recorded distance for interval 2 on Spin bike?',expected)
+            assert not any(x in text for x in ('154 BPM','Private interval reflection withheld','1.3 mi','0.8 mi'))
+            assert await recorded_work()==exact_mode and not paid
+        await ctx.set_offline(False)
+        await page.evaluate("workout=>RWDB.put('kv','active',workout)",exact[0])
+        await page.reload()
+        await expect(field).to_be_visible()
+        await ctx.set_offline(True)
         await page.goto(BASE+'/#train')
         await page.get_by_role('button',name='Guided Coach',exact=True).click()
         await page.get_by_label('Speak workout cues',exact=True).uncheck()
@@ -208,6 +239,13 @@ async def main():
         await expect(round_read).to_contain_text('120 sec recorded (43 sec work, 77 sec recovery). Recorded average heart rate: 154 BPM.')
         await expect(round_read).not_to_contain_text('Private interval reflection withheld')
         await expect(round_read).not_to_contain_text('0.67 mi')
+        await page.get_by_role('button',name='Type check-in',exact=True).click()
+        await page.locator('#guideInput').fill(distance_question)
+        await page.locator('#guideForm').get_by_role('button',name='Send',exact=True).click()
+        for marker in ('Spin bike — intervals, round 2','0.67 mi','running total, not distance for this round'):
+            await expect(round_read).to_contain_text(marker)
+        for withheld in ('Private interval reflection withheld','154 BPM','120 sec','0.91 mi'):
+            await expect(round_read).not_to_contain_text(withheld)
         assert await recorded_work()==exact_guided and not paid
         await ctx.set_offline(False)
         await page.goto(BASE+"/#settings")

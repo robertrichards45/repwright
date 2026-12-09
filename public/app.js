@@ -1719,12 +1719,13 @@ function lastSessionWasHard() {
 }
 function readinessCheckIn(draft,{commit=null,persistAnswers=true,onView=null}={}) {
   const today = S.readinessToday?.date === ymd() ? S.readinessToday.answers : {};
+  const budget=timeBudgetEstimate(draft,{live:false});
   const pick = (name, label, opts) => `<div class="stack" style="gap:4px"><b class="small">${label}</b><div class="chips">${opts.map(([v,l]) =>
     `<label class="chip"><input type="radio" name="rc_${name}" value="${v}" ${today[name] === v ? "checked" : ""}>${l}</label>`).join("")}</div></div>`;
   const dialog = sheet(`<h3>Quick check-in</h3><p class="small mute" style="margin:0">Optional. Tap what fits or skip. ${S.readinessToday?.date === ymd() ? "Today’s answers are filled in." : ""}</p>
     ${pick("sleep","Sleep",[["poor","Poor"],["ok","OK"],["good","Good"]])}${pick("energy","Energy",[["low","Low"],["ok","OK"],["high","High"]])}
     ${pick("soreness","Soreness",[["none","None"],["some","Some"],["high","Very sore"]])}${pick("motivation","Motivation",[["low","Low"],["ok","OK"],["high","High"]])}
-    <label class="f">Time available<select id="rcMinutes"><option value="">Full session (about ${Math.ceil(sessionMinutes(draft.exercises))} min)</option>${[15,20,25,30,40,45,60].map(m => `<option value="${m}" ${today.minutes === m ? "selected" : ""}>${m} min</option>`).join("")}</select></label>
+    <label class="f">Time available<select id="rcMinutes"><option value="">Full session (about ${Math.ceil(budget.total)} min${budget.phaseSeconds?", including optional warm-up/cool-down":""})</option>${[15,20,25,30,40,45,60].map(m => `<option value="${m}" ${today.minutes === m ? "selected" : ""}>${m} min</option>`).join("")}</select></label>
     <label class="f">Anything hurting, or tell Coach how you feel<input type="text" id="rcText" placeholder="e.g. lower back is sore, slept 5 hours" value="${esc(today.text || "")}"></label>
     <div class="row"><button class="btn pri" id="rcGo">Continue</button><button class="btn" id="rcSkip">Skip</button></div>`);
   const start = async (view=dialog) => view.isConnected&&await commit(view)===true;
@@ -1766,7 +1767,7 @@ function showReadiness(draft, proposal, start) {
     <div class="row">${urgent ? `<button class="btn pri" id="rdStop">Don’t train today</button><button class="btn ghost" id="rdAnyway">Start anyway</button>`
       : list.length ? `<button class="btn pri" id="rdUse">Use these changes</button><button class="btn" id="rdKeep">Keep my plan</button>`
       : `<button class="btn pri" id="rdKeep">Start workout</button>`}</div>`);
-  const shorten = () => { if (ACTIVE?.id===draft.id&&proposal.minutes&&sessionMinutes(ACTIVE.exercises)>proposal.minutes) showProposal(proposeShort(proposal.minutes)); };
+  const shorten = () => { if (ACTIVE?.id===draft.id&&proposal.minutes&&timeBudgetEstimate(ACTIVE).total>proposal.minutes) showProposal(proposeShort(proposal.minutes)); };
   dialog.querySelector("#rdStop")?.addEventListener("click", () => { if(ACTIVE===draft)ACTIVE=null; closeSheet(); toast("No workout started. Take care of yourself today."); render(); });
   dialog.querySelector("#rdAnyway")?.addEventListener("click", () => start(dialog));
   dialog.querySelector("#rdKeep")?.addEventListener("click", async () => { if(await start(dialog))shorten(); });
@@ -9910,7 +9911,25 @@ async function readCommittedNamedSetStatus({number,exercise}) {
   if(rows[0].set.done!==true)return `${e.name}, set ${number}, hasn’t been logged. Unfinished entries aren’t counted.`;
   return formatCommittedSetStatus(rows[0],saved,"Train","named",false);
 }
-async function readCommittedNamedRoundStatus({number,exercise,heartOnly}){
+function exactNamedRoundDistance(exercise,row){
+  const unknown="No distance with a verified unit was recorded for this round.";
+  if(row.run||["outdoor-run","brisk-walk-outdoors"].includes(exercise.exId)||
+     !["string","number"].includes(typeof row.dist))return unknown;
+  const raw=String(row.dist).trim(),storedUnit=exercise.distanceUnit;
+  const units=["mi","km","m","yd"];
+  if(storedUnit!=null&&storedUnit!==""&&!units.includes(storedUnit))return unknown;
+  const bare=/^(?:\d{1,7}(?:[.,]\d{1,6})?|[.,]\d{1,6})$/.test(raw);
+  // Parse only the stored reading and explicit unit. Do not borrow the
+  // default cumulative/round mode, infer a unit, or subtract another round.
+  const measured=normalizedOdometerStart(bare&&units.includes(storedUnit)?`${raw} ${storedUnit}`:raw);
+  const parsed=measured&&parseMachineReading(measured);
+  if(!parsed||storedUnit&&parsed.unit!==storedUnit)return unknown;
+  if(exercise.distanceMode==="round")return `Distance for this round: ${measured}.`;
+  if(exercise.distanceMode==="cumulative")
+    return `Machine reading saved for this round: ${measured} (running total, not distance for this round).`;
+  return `Recorded distance reading: ${measured}; measurement mode wasn’t saved.`;
+}
+async function readCommittedNamedRoundStatus({number,exercise,heartOnly,distanceOnly}){
   const active=ACTIVE,expected=guidedWorkoutKey(active);
   if(!active)return "There isn’t an active workout. Open Train or choose a saved workout in History.";
   const saved=await RWDB.get("kv","active").catch(()=>null);
@@ -9936,6 +9955,7 @@ async function readCommittedNamedRoundStatus({number,exercise,heartOnly}){
   const clock=row.interval, validSeconds=(n,min)=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=min&&n<=86400;
   if(!clock||!validSeconds(clock.work,1)||!validSeconds(clock.recovery,0))
     return `${location}, doesn’t have a saved interval clock. Check Train for the recorded activity.`;
+  if(distanceOnly)return `${location}. ${exactNamedRoundDistance(e,row)}`;
   const bpm=typeof row.hr==="number"||typeof row.hr==="string"&&/^\d{1,3}$/.test(row.hr)?Number(row.hr):NaN;
   const heart=Number.isInteger(bpm)&&bpm>=1&&bpm<=300?`Recorded average heart rate: ${bpm} BPM.`:"Average heart rate wasn’t recorded.";
   if(heartOnly)return `${location}. ${heart}`;
@@ -11837,7 +11857,8 @@ async function coachTime(q, request) {
     if (!request.minutes) return coachAsk(q, "How many minutes do you have left?", {kind:"time"});
     const P = proposeShort(request.minutes);
     const left = ACTIVE.exercises.filter(e => !e.skipped && e.sets.some(z => !recordedSet(e, z))).length;
-    const say = `You have ${left} ${left === 1 ? "exercise" : "exercises"} remaining. I recommend keeping your primary movement and cutting back the accessory work: ${P.diff.join("; ")}. ${P.overLimit ? "It’s still a little over, so keep rests short. " : ""}Would you like me to adjust today’s session?`;
+    if(!P.diff.length)return coachPost(q,P.explain,{movementNoWriteAt:Date.now()});
+    const say = `You have ${left} ${left === 1 ? "exercise" : "exercises"} remaining. I recommend keeping your primary movement and cutting back the accessory work: ${P.diff.join("; ")}. ${P.explain} Would you like me to adjust today’s session?`;
     return offerActiveP(q, {...P, expectedWorkout:JSON.stringify(ACTIVE)}, say);
   }
   const p = prog();
@@ -12324,7 +12345,7 @@ function equipFor(profile) { const ps = S.equipProfiles || {}; if (profile === "
 // working rows with one rest), rest between sets (none after the final set), setup/transition for exercises
 // not yet started, cardio duration, and rest already running on the clock.
 const SETUP_MINUTES = 1.5, WORK_MINUTES = .75, SIDE_WORK_MINUTES = .6;
-function sessionMinutes(exercises, {live = true} = {}) {
+function sessionMinutes(exercises, {live = true, now = Date.now()} = {}) {
   let total = 0, rests = 0, lastRest = 0;
   for (const exercise of exercises) {
     if (exercise.skipped) continue;
@@ -12343,8 +12364,13 @@ function sessionMinutes(exercises, {live = true} = {}) {
     }
   }
   if (rests) total -= lastRest; // no rest after the final set
-  if (live && ACTIVE && restEnd > Date.now()) total += (restEnd - Date.now()) / 60000;
+  if (live && ACTIVE && restEnd > now) total += (restEnd - now) / 60000;
   return Math.round(total * 10) / 10;
+}
+function timeBudgetEstimate(workout,{exercises=workout.exercises,live=workout===ACTIVE,now=Date.now()}={}){
+  const phaseSeconds=window.RWWorkoutPhases?.phaseBudgetSeconds?.(workout,now)??0;
+  const work=sessionMinutes(exercises,{live,now});
+  return {total:work+phaseSeconds/60,phaseSeconds};
 }
 const started = e => e.sets.some(z => recordedSet(e,z));
 function cloneEx(exs) { return JSON.parse(JSON.stringify(exs)); }
@@ -12419,17 +12445,18 @@ function withOpenSets(exercise,count) {
   if (exercise.target) exercise.target.sets = exercise.sets.length;
 }
 function proposeShort(mins) {
-  const exs = cloneEx(ACTIVE.exercises), profile = trainingProfile(), diff = [];
+  const workout=ACTIVE,exs=cloneEx(workout.exercises),profile=trainingProfile(),diff=[],now=Date.now();
+  const estimate=()=>timeBudgetEstimate(workout,{exercises:exs,now});
   const order = exs.filter(e=>!e.skipped && e.role !== "main" && e.sets.some(z=>!recordedSet(e,z))).sort((a,b)=>(
     activityPriority(exOf(a.exId),profile) - activityPriority(exOf(b.exId),profile) ||
     Number(roleOf(a) === "acc") - Number(roleOf(b) === "acc")));
-  const fits = () => sessionMinutes(exs) <= mins;
+  const fits=()=>estimate().total<=mins;
   for (const e of order) {
     if (fits()) break;
     const open = e.sets.filter(z=>!recordedSet(e,z)).length;
     if (!started(e) && e.kind === "cardio" && !cardioInterval(e.target)) {
       const seconds = cardioSeconds(e.target?.reps);
-      const target = Math.max(3, Math.floor(seconds/60 - (sessionMinutes(exs)-mins)/open));
+      const target = Math.max(3, Math.floor(seconds/60 - (estimate().total-mins)/open));
       if (target * 60 < seconds) {
         e.target.reps = `${target} min`;
         diff.push(`${e.name}: ${target} min`);
@@ -12437,7 +12464,7 @@ function proposeShort(mins) {
       }
     }
     if (open > 1) {
-      const remove = Math.ceil((sessionMinutes(exs)-mins)/(sessionMinutes([e])/open));
+      const remove = Math.ceil((estimate().total-mins)/(sessionMinutes([e],{live:false,now})/open));
       const keep = Math.max(1,open-remove);
       withOpenSets(e,keep);
       diff.push(`${e.name}: ${keep} remaining ${keep === 1 ? "set" : "sets"}`);
@@ -12449,8 +12476,10 @@ function proposeShort(mins) {
     e.skipped = "time";
     diff.push(`Skip ${e.name} today`);
   }
-  const time = Math.ceil(sessionMinutes(exs));
-  return {title:`Fit today into ${mins} minutes`,after:exs,diff,overLimit:time>mins,explain:`About ${time} min left, including cardio and recovery. ${time > mins ? "The remaining work exceeds your time limit." : "Favorite activities and main lifts take priority."}`};
+  const {total,phaseSeconds}=estimate(),time=Math.ceil(total),overLimit=time>mins;
+  const phaseNote=phaseSeconds?", plus optional warm-up/cool-down":"";
+  const explain=`About ${time} min left, including cardio and recovery${phaseNote}. ${overLimit?"The remaining work exceeds your time limit.":diff.length?"Favorite activities and main lifts take priority.":"No workout changes are needed."}`;
+  return {title:overLimit?`Review the ${mins}-minute limit`:`Fit today into ${mins} minutes`,after:exs,diff,overLimit,explain,phaseBudget:phaseSeconds};
 }
 // Equipment available today: the profile plus anything today's planned exercises need. A planned
 // exercise implies the athlete has its equipment, even if the profile list is incomplete (RW-P49).
@@ -12606,7 +12635,7 @@ function swapForToday(workout,exercise) {
   });
 }
 function showProposal(P) {
-  if (!P.diff.length) { sheet(`<h3>${esc(P.title)}</h3><p>${P.overLimit ? esc(P.explain) : "No changes needed — today’s session already fits."}</p><button class="btn pri" data-act="close">OK</button>`); return; }
+  if (!P.diff.length) { sheet(`<h3>${esc(P.title)}</h3><p>${P.overLimit||P.phaseBudget ? esc(P.explain) : "No changes needed — today’s session already fits."}</p><button class="btn pri" data-act="close">OK</button>`); return; }
   window.__rwProposal = {...P,workout:ACTIVE.id,expectedWorkout:JSON.stringify(ACTIVE)};
   sheet(`<span class="tag">Proposed change</span><h3 style="margin-top:8px">${esc(P.title)}</h3><ul>${P.diff.map(d => `<li>${esc(d)}</li>`).join("")}</ul><p class="small mute">${esc(P.explain)}</p>${P.rejected && P.rejected.length ? `<p class="small" style="color:var(--warn)">Not offered (failed checks): ${P.rejected.map(esc).join("; ")}</p>` : ""}
   ${P.namedGymWarnings?.length?`<ul aria-label="Equipment limit warnings" class="small">${P.namedGymWarnings.map(line=>`<li>${esc(line)}</li>`).join("")}</ul>`:""}
@@ -13009,8 +13038,8 @@ function openCardioVariety(){
   };
 }
 function adjustSheet() {
-  const m = Math.ceil(sessionMinutes(ACTIVE.exercises));
-  sheet(`<h3>Adjust today</h3><p class="small mute">Changes apply to today only and you'll see exactly what changes before anything happens. Currently about ${m} min left including rest.</p>
+  const budget=timeBudgetEstimate(ACTIVE),m=Math.ceil(budget.total);
+  sheet(`<h3>Adjust today</h3><p class="small mute">Changes apply to today only and you'll see exactly what changes before anything happens. Currently about ${m} min left including rest${budget.phaseSeconds?" and optional warm-up/cool-down":""}.</p>
   <div class="card stack" style="gap:8px"><b>Short on time</b><div class="row" style="flex-wrap:nowrap"><select id="adjMin">${[15,20,25,30,40,45,60].map(x => `<option ${x === 25 ? "selected" : ""}>${x}</option>`).join("")}</select><span>minutes</span><button class="btn pri" data-act="adjShort">Fit it</button></div></div>
   <div class="card stack" style="gap:8px"><b>Equipment taken or missing</b><div class="checks">${workoutEquipment().filter(k => k !== "bw" && RW.EQUIP[k]).map(k => `<label><input type="checkbox" data-miss="${k}"> ${esc(RW.EQUIP[k])}</label>`).join("")}</div><button class="btn" data-act="adjEquip">Swap around it</button></div>
   <div class="card stack" style="gap:8px"><b>Different gym today</b><p class="small mute">Use only equipment you confirm for this workout, without changing your home profile or program.</p><button class="btn" data-act="equipmentToday">Choose today's equipment</button></div>
