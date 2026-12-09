@@ -3529,8 +3529,8 @@ async function playWorkoutPrompt(blob, signal) {
     }catch{finish(false);}
   });
 }
-// RW-18.03: say "3, 2, 1" before each interval phase changes, once per second, using the phone voice
-// (works offline, no cost). If the phone voice is busy or unavailable, a short tick instead.
+// RW-18.03: one local cue per second before a cardio interval boundary.
+// Quiet coaching and On demand keep the countdown as timer ticks, not speech.
 let lastCountdown = "";
 function intervalCountdown(timer, now, stop) {
   if (stop || document.hidden || S.settings.intervalCountdown === false || hasIntervalPauseMarker(timer)||
@@ -3538,7 +3538,7 @@ function intervalCountdown(timer, now, stop) {
   const left = Math.ceil((timer.end - now) / 1000), key = `${timer.exercise}:${timer.index}:${timer.phase}:${left}`;
   if (left < 1 || left > 3 || key === lastCountdown) return;
   lastCountdown = key;
-  const synth = window.speechSynthesis;
+  const synth = S.settings.guideQuiet ? null : window.speechSynthesis;
   const cue = synth && !synth.speaking && window.RWPersonalities?.deviceCue(String(left), S.voiceStyle || "motivational", S.settings.coachIntensity, window);
   if (cue) { try { synth.speak(cue); return; } catch {} }
   if (S.settings.sound) playLocalTimerTone(actx,660,.2,.13);
@@ -4098,8 +4098,11 @@ async function dispatchGuidedAction(action) {
       return {ok:false,message:"The rest timer changed. Try the current timer instead."};
     return changeRestTimer(workout,action.deadline,"skip",action.target);
   }
-  if(action?.type==="get_workout_equipment"&&["workout","profile"].includes(action.scope))
-    return {ok:true,message:coachEquipmentReadback(action.scope,workout)};
+  if(action?.type==="get_workout_equipment"){
+    if(action.scope==="gym")return {ok:true,message:await coachGymSelectionReadback(workout)};
+    if(["workout","profile"].includes(action.scope))
+      return {ok:true,message:coachEquipmentReadback(action.scope,workout)};
+  }
   if(action?.type==="preview_repeat_same_load")return previewRepeatSameLoad(workout,next,{...action,type:"repeat_same_load"});
   if(action?.type==="preview_cardio_metric_pair")return reviewedCardioMetricPair(workout,action);
   if(action?.type==="preview_set_rir"){
@@ -5541,7 +5544,7 @@ async function finishWorkout(expected) {
   if (!await RWDB.commitFinishedWorkout(expected,sess)) return false;
   if (ACTIVE !== A) return false;
   // RW-P52.03: optional spoken recognition, only after the session is saved and only when the person asked for it.
-  if (S.settings.announceRecords && prs.length && !document.hidden) try {
+  if (S.settings.announceRecords && !S.settings.guideQuiet && prs.length && !document.hidden) try {
     const line = `New record on ${prs[0].name}${prs.length > 1 ? ` and ${prs.length - 1} more` : ""}.`;
     const cue = window.speechSynthesis && RWPersonalities.deviceCue(line, S.voiceStyle || "motivational", S.settings.coachIntensity, window);
     if (cue) speechSynthesis.speak(cue);
@@ -6851,7 +6854,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet and On demand use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -8833,7 +8836,8 @@ function liveCoach(previewOnly = false) {
       if(intakeReply)return {text:intakeReply,quiet:true};
       if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,quiet:true};
       if(coachSetNoteRequested(words))return {text:"Type that request in Coach chat to open the private note on screen.",quiet:true};
-      const localReadback=coachLocalWorkoutRecap(words)??coachLocalFoodLog(words);
+      const gymRead=localIntent.type==="get_workout_equipment"&&localIntent.scope==="gym"?coachGymSelectionReadback(ACTIVE):null;
+      const localReadback=coachLocalWorkoutRecap(words)??coachLocalFoodLog(words)??gymRead;
       if(localReadback){const text=await localReadback;return signal.aborted?null:{text,quiet:true};}
       if(coachWorkoutBriefRequested(words)||coachWorkoutRemainingRequested(words)){
         const text=await coachLocalSchedule(words,{includePlanNote:false});
@@ -11282,6 +11286,32 @@ async function coachEquipmentCap(q, cap) {
     ...(gym?[{label:`${gym.label} limit`,before:priorLimit?`${priorLimit.weight} ${priorLimit.unit}`:"not saved",after:`${cap.cap} ${unit}`}]:[])],
     reason:best.why,scopeLabel:gym?"This workout and this gym":"This workout only",major:false},save,say);
 }
+function releaseNamedWorkoutLimit(exercise){
+  if(!exercise.workoutLoadLimit?.fromGym)return;
+  const manual=RWGuided.equipmentLoadLimit({workoutLoadLimit:exercise.workoutLoadLimit.previousManual});
+  if(manual)exercise.workoutLoadLimit=manual;
+  else delete exercise.workoutLoadLimit;
+}
+// Project the same saved gym in Coach and Train. Limit annotations are for
+// unfinished work only: never rewrite completed rows or silently clamp weights.
+function namedGymWorkoutProposal(gym){
+  const P=proposeEquip([],"custom",gym.equipment);
+  P.equipmentToday={...P.equipmentToday,gym:{id:gym.id,label:gym.label}};
+  const limits=[],warnings=[];
+  for(const e of P.after){
+    if(!canSetWorkoutLoadLimit(e)||!e.sets.some(z=>z.t==="n"&&!z.done))continue;
+    const basis=["each","total"].includes(e.loadBasis)?e.loadBasis:"";
+    const cap=RWNamedGyms.loadLimit(gym,e.exId,basis)||
+      (e.planned&&exOf(e.planned).e&&exOf(e.planned).e===exOf(e.exId).e?RWNamedGyms.loadLimit(gym,e.planned,""):null);
+    if(!cap)continue;
+    const current=RWGuided.equipmentLoadLimit(e), keep=!!current&&RWGuided.exceedsEquipmentLoadLimit(e,cap.weight,cap.unit);
+    if(!keep)e.workoutLoadLimit={weight:cap.weight,unit:cap.unit,fromGym:gym.label,...(current?{previousManual:current}:{})};
+    const effective=RWGuided.equipmentLoadLimit(e);
+    limits.push(`${e.name} up to ${cap.weight} ${cap.unit}`+(keep?` (your stricter ${current.weight} ${current.unit} workout limit stays)`:""));
+    if(workoutHasOverLimitSet(e))warnings.push(`${e.name}: An unfinished target exceeds ${effective.weight} ${effective.unit}. Review it before continuing; its weight was not changed.`);
+  }
+  return {P,limits,warnings};
+}
 // "I'm at Big Gym today": use that saved gym's equipment and its saved limits for this workout only. Exercises that
 // need missing equipment get the app's ranked substitutes; limits from the previous gym are dropped.
 async function coachSwitchGym(q, where, gyms, expectedGymProfiles) {
@@ -11293,24 +11323,16 @@ async function coachSwitchGym(q, where, gyms, expectedGymProfiles) {
   if (ACTIVE.interval || ACTIVE.outdoorRun || ACTIVE.phaseTimer) return coachPost(q, "Finish or discard the current workout timer first, then switch gyms.");
   if(typeof expectedGymProfiles!=="string")return coachPost(q,"I couldn’t verify the saved gym preset. Nothing was changed.");
   const workout=ACTIVE, expectedWorkout=guidedWorkoutKey(workout);
-  const P = proposeEquip([], "custom", gym.equipment);
-  P.equipmentToday = {...P.equipmentToday, gym:{id:gym.id, label:gym.label}};
-  const limits = [];
-  for (const e of P.after) {
-    if (e.workoutLoadLimit?.fromGym && e.workoutLoadLimit.fromGym !== gym.label) delete e.workoutLoadLimit;
-    // A machine's limit also covers a substitute on the same machine (single-leg on the same leg press).
-    const basis = ["each","total"].includes(e.loadBasis) ? e.loadBasis : "";
-    const cap = !e.skipped && canSetWorkoutLoadLimit(e) && (RWNamedGyms.loadLimit(gym, e.exId, basis) ||
-      (e.planned && exOf(e.planned).e && exOf(e.planned).e === exOf(e.exId).e ? RWNamedGyms.loadLimit(gym, e.planned, "") : null));
-    if (cap) { e.workoutLoadLimit = {weight:cap.weight, unit:cap.unit, fromGym:gym.label}; limits.push(`${e.name} up to ${cap.weight} ${cap.unit}`); }
-  }
+  const {P,limits,warnings}=namedGymWorkoutProposal(gym);
   const rows = [{label:"Equipment", before:"", after:`${gym.label}: ${confirmedEquipment(gym.equipment).map(k => RW.EQUIP[k]).join(", ") || "bodyweight only"}`},
     ...P.diff.filter(d => d.includes("→") || d.startsWith("Skip")).slice(0, 5).map(d => ({label:"Swap", before:"", after:d})),
-    ...limits.slice(0, 3).map(l => ({label:`${gym.label} limit`, before:"", after:l}))];
+    ...limits.slice(0, 3).map(l => ({label:`${gym.label} limit`, before:"", after:l})),
+    ...warnings.slice(0, 2).map(after=>({label:"Review before continuing",before:"",after}))];
   const swaps = P.diff.filter(d => d.includes("→")).length;
   const fit=swaps ? `I’d swap ${swaps} ${swaps===1?"exercise":"exercises"} for what’s there`
     : P.rejected.length ? "I won’t swap the exercises that need review" : "Everything left in today’s workout fits that gym’s equipment";
-  const warning=P.rejected.length?` Review before continuing: ${P.rejected.slice(0,3).join(" ")}`:"";
+  const review=[...P.rejected,...warnings];
+  const warning=review.length?` Review before continuing: ${review.slice(0,3).join(" ")}`:"";
   const say = `Got it, you’re at ${gym.label}. ${fit}${limits.length ? `, and use your saved ${gym.label} limits (${limits.join("; ")})` : ""}.${warning} Your program and other gyms don’t change. Should I set this workout up for ${gym.label}?`;
   return offerCoachChange(q, {title:`Use ${gym.label} for this workout`, rows, reason:P.explain || "", scopeLabel:"This workout only", major:false}, async () => {
     if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expectedWorkout)
@@ -11747,6 +11769,20 @@ function coachEquipmentReadback(scope,workout){
     (saved.length?`${source} lists ${saved.join(", ")}, but that isn’t a confirmation for this gym. `:"")+
     "To confirm the equipment here, open Train → Adjust today.";
 }
+async function coachGymSelectionReadback(workout){
+  if(!workout)return "There isn’t an active workout. Choose a saved gym in Train when you’re ready.";
+  const expected=guidedWorkoutKey(workout);
+  const saved=await RWDB.get("kv","active").catch(()=>null);
+  if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(saved)!==expected)
+    return "I couldn’t verify the gym for this workout. Check Train.";
+  const settings=saved.equipmentToday, gym=settings?.gym;
+  if(settings?.version!==1||!gym)
+    return "No named gym preset has been applied to this workout. Open Train → Adjust today to choose one.";
+  const name=typeof gym.label==="string"?gym.label.trim():"";
+  if(typeof gym.id!=="string"||!gym.id||!name||name.length>40||/[\p{Cc}\p{Cf}]/u.test(name))
+    return "I couldn’t verify the gym for this workout. Check Train.";
+  return `This workout is set up for ${name}. That’s the saved preset for this workout, not a location check.`;
+}
 function coachLocalSavedWarmup(question){
   if(!window.RWWorkoutPhases) return null;
   const action=RWGuided.parse(question);
@@ -11761,7 +11797,7 @@ function coachWorkoutSavedNote(workout){
 function coachLocalEquipment(question){
   if(typeof question!=="string"||question.length>120)return null;
   const action=RWGuided.parse(question);
-  return action?.type==="get_workout_equipment"?coachEquipmentReadback(action.scope,ACTIVE):null;
+  return action?.type==="get_workout_equipment"?(action.scope==="gym"?coachGymSelectionReadback(ACTIVE):coachEquipmentReadback(action.scope,ACTIVE)):null;
 }
 function workoutEquipment(exercises = ACTIVE?.exercises || []) {
   if(ACTIVE?.equipmentToday?.version===1&&Array.isArray(ACTIVE.equipmentToday.available))return confirmedEquipment(ACTIVE.equipmentToday.available);
@@ -11783,6 +11819,7 @@ function proposeEquip(missing,label,explicit=null) {
   const exs=cloneEx(ACTIVE.exercises),eq=custom?confirmedEquipment(explicit):label==="travel"?equipFor("travel"):workoutEquipment(ACTIVE.exercises).filter(k=>!missing.includes(k));
   const diff=custom?[`Equipment for this workout: ${eq.map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only"}`]:[],rejected=[];
   for (const e of exs) {
+    if(custom)releaseNamedWorkoutLimit(e);
     if(e.skipped)continue;
     const x=exOf(e.exId),fits=hasEquip(x.e,eq)&&allowed(x,{...trainingProfile(),equipment:eq});
     if(started(e)){
@@ -11865,13 +11902,14 @@ function showProposal(P) {
   if (!P.diff.length) { sheet(`<h3>${esc(P.title)}</h3><p>${P.overLimit ? esc(P.explain) : "No changes needed — today’s session already fits."}</p><button class="btn pri" data-act="close">OK</button>`); return; }
   window.__rwProposal = {...P,workout:ACTIVE.id,expectedWorkout:JSON.stringify(ACTIVE)};
   sheet(`<span class="tag">Proposed change</span><h3 style="margin-top:8px">${esc(P.title)}</h3><ul>${P.diff.map(d => `<li>${esc(d)}</li>`).join("")}</ul><p class="small mute">${esc(P.explain)}</p>${P.rejected && P.rejected.length ? `<p class="small" style="color:var(--warn)">Not offered (failed checks): ${P.rejected.map(esc).join("; ")}</p>` : ""}
-  <div class="row"><button class="btn pri" data-act="propAccept">Accept</button>${P.equipmentToday||P.clearEquipmentToday?"":'<button class="btn" data-act="propEdit">Accept, then edit</button>'}<button class="btn ghost" data-act="close">Decline</button></div>`);
+  ${P.namedGymWarnings?.length?`<ul aria-label="Equipment limit warnings" class="small">${P.namedGymWarnings.map(line=>`<li>${esc(line)}</li>`).join("")}</ul>`:""}
+  <div class="row"><button class="btn pri" data-act="propAccept">${P.namedGymTrain?"Apply gym for this workout":"Accept"}</button>${P.equipmentToday||P.clearEquipmentToday?"":'<button class="btn" data-act="propEdit">Accept, then edit</button>'}<button class="btn ghost" data-act="close">Decline</button></div>`);
 }
 let equipmentTodayWrite=false;
 async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false){
   const workout=ACTIVE,expected=P.expectedWorkout,changesEquipment=!!(P.equipmentToday||P.clearEquipmentToday);
   const unable=message=>{toast(message);return {ok:false,message};};
-  if(!workout||typeof expected!=="string"||workout.interval||workout.outdoorRun||equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||JSON.stringify(workout)!==expected)
+  if(!workout||typeof expected!=="string"||workout.interval||workout.outdoorRun||(P.namedGymTrain&&workout.phaseTimer)||equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout||JSON.stringify(workout)!==expected)
     return unable("Workout changed. Open Adjust today again.");
   const before=JSON.parse(expected), next=JSON.parse(expected);
   if(P.clearEquipmentToday)delete next.equipmentToday;
@@ -11892,9 +11930,14 @@ async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false){
       :await RWDB.compareAndPutActive(expected,next,guard);
     if(!saved){
       if(!fromCoach)closeSheet();
-      return unable(guard||both?"The workout or saved gym preset changed. Ask Coach to review it again.":"Workout changed in another tab. Reopen it before applying changes.");
+      return unable(P.namedGymTrain?"The workout or saved gym preset changed. Open Adjust today to review it again.":guard||both?"The workout or saved gym preset changed. Ask Coach to review it again.":"Workout changed in another tab. Reopen it before applying changes.");
     }
     committed=true;
+    if(P.namedGymTrain&&guidedWorkoutKey(await RWDB.get("kv","active"))!==applied){
+      queueOtherWindowRefresh();
+      if(!fromCoach)closeSheet();
+      return unable("I couldn’t verify the gym adjustment. Check Train before trying again; Undo wasn’t offered.");
+    }
     if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected){
       queueOtherWindowRefresh();
       return {ok:false,reason:"unverified",message:both
@@ -11913,6 +11956,10 @@ async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false){
       try{
         if(!await RWDB.compareAndPutActive(applied,before)||ACTIVE!==next||JSON.stringify(next)!==applied)
           return toast("Workout changed in another tab. Adjustment was not undone.");
+        if(P.namedGymTrain&&(guidedWorkoutKey(await RWDB.get("kv","active"))!==expected||ACTIVE!==next||guidedWorkoutKey(next)!==applied)){
+          queueOtherWindowRefresh();
+          return toast("I couldn’t verify Undo. Reopen Train to review the workout.");
+        }
         ACTIVE=before;render();toast(changesEquipment?"Equipment adjustment undone.":"Workout adjustment undone.");
       }catch(error){warnSave(error);}finally{equipmentTodayWrite=false;}
     });
@@ -11993,7 +12040,7 @@ function mountNamedGyms(dialog,workout){
   const panel=$("#namedGymPanel",dialog);
   if(!panel)return;
   const available=Object.keys(RW.EQUIP), list=$("#namedGymChoice",panel), name=$("#namedGymName",panel), status=$("#namedGymStatus",panel);
-  const use=$("#namedGymUse",panel), save=$("#namedGymSave",panel), remove=$("#namedGymRemove",panel), confirm=$("#namedGymConfirm",panel);
+  const use=$("#namedGymUse",panel), preview=$("#namedGymPreview",panel), save=$("#namedGymSave",panel), remove=$("#namedGymRemove",panel), confirm=$("#namedGymConfirm",panel);
   let raw=null, gyms=[], busy=false, ready=false;
   const active=()=>dialog.isConnected&&ACTIVE===workout&&route()==="train"&&!workout.interval&&!workout.outdoorRun;
   const inputs=()=>$$("[data-confirmed-equip]",dialog);
@@ -12001,6 +12048,8 @@ function mountNamedGyms(dialog,workout){
   const controls=()=>{
     list.disabled=name.disabled=save.disabled=!ready||busy;
     use.disabled=remove.disabled=!ready||busy||!chosen();
+    preview.disabled=use.disabled||!!workout.phaseTimer;
+    preview.textContent=chosen()?`Preview ${chosen().label} with its saved limits`:"Preview gym with saved limits";
     confirm.disabled=!ready||busy||!chosen();
     save.textContent=chosen()?"Update selected gym":"Save new gym preset";
   };
@@ -12041,6 +12090,14 @@ function mountNamedGyms(dialog,workout){
     for(const box of inputs())box.checked=gear.has(box.dataset.confirmedEquip);
     status.textContent="Saved gear loaded into the unsaved workout checklist. Verify what’s available before previewing.";
   };
+  preview.onclick=()=>{
+    const gym=chosen();
+    if(!active()||!ready||busy||!gym||workout.phaseTimer)return;
+    const {P,limits,warnings}=namedGymWorkoutProposal(gym);
+    showProposal({...P,title:`Use ${gym.label} for this workout`,namedGymTrain:true,
+      expectedGymProfiles:JSON.stringify(raw),namedGymWarnings:warnings,diff:[...P.diff,...limits],
+      explain:P.explain+" Scheduled targets, logged sets and saved gym presets stay unchanged."});
+  };
   save.onclick=()=>void commit("save");
   remove.onclick=()=>{if(active()&&chosen()&&!busy){confirm.hidden=false;status.textContent="Confirm removal of the selected preset. Logged workouts won’t change.";}};
   confirm.onclick=()=>void commit("remove");
@@ -12065,6 +12122,7 @@ function equipmentTodaySheet(){
       <label class="f">Gym preset<select id="namedGymChoice" disabled><option value="">New gym preset</option></select></label>
       <label class="f">Gym name<input id="namedGymName" maxlength="40" disabled placeholder="e.g. Work gym"></label>
       <div class="row wrap"><button type="button" class="btn sm" id="namedGymUse" disabled>Load saved gear</button>
+        <button type="button" class="btn sm" id="namedGymPreview" disabled>Preview gym with saved limits</button>
         <button type="button" class="btn sm" id="namedGymSave" disabled>Save new gym preset</button>
         <button type="button" class="btn sm" id="namedGymRemove" disabled>Remove selected preset</button>
         <button type="button" class="btn sm" id="namedGymConfirm" hidden>Confirm remove preset</button></div>
@@ -12377,8 +12435,10 @@ document.addEventListener("click", async e => {
     case "previewEquipmentToday": if(A&&!A.interval&&!A.outdoorRun)showProposal(proposeEquip([],"today",$$("[data-confirmed-equip]:checked").map(el=>el.dataset.confirmedEquip)));break;
     case "previewClearEquipmentToday":
       if(A?.equipmentToday&&!A.interval&&!A.outdoorRun){
-        showProposal({title:"Return to usual equipment",after:cloneEx(A.exercises),clearEquipmentToday:true,
-          diff:["Stop using the temporary equipment list for this workout."],
+        const after=cloneEx(A.exercises), named=after.some(e=>e.workoutLoadLimit?.fromGym);
+        if(named)after.forEach(releaseNamedWorkoutLimit);
+        showProposal({title:"Return to usual equipment",after,clearEquipmentToday:true,
+          diff:["Stop using the temporary equipment list for this workout.",...(named?["Stop using the named gym’s limits; any separate workout limits remain."]:[])],
           explain:"Current exercises and logged sets stay unchanged. Your saved program and home equipment are not edited."});
       }
       break;

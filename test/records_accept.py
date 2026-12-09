@@ -1,6 +1,6 @@
 """Chromium acceptance: finishing a workout shows specific, comparable records (RW-P52.02). Synthetic data."""
 import asyncio, os
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 async def main():
@@ -55,6 +55,26 @@ async def main():
         assert "New record — " in val and "Logged with BeyondRep." in val and "lb" in val, val
         assert all(w not in val.lower() for w in ["weight 2", "body", "note", "photo"]), val
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
+        # Quiet overrides this otherwise-enabled automatic spoken celebration,
+        # but must still save the result and show the same evidence.
+        await page.goto(BASE+"/#settings")
+        await page.get_by_role("radiogroup",name="Coach mode").get_by_role("radio",name="Quiet",exact=True).click()
+        await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.guideQuiet===true")
+        assert await page.get_by_label("Say new records out loud when I finish").is_checked()
+        await page.evaluate("""async()=>{
+          const now=Date.now();
+          await RWDB.put('kv','active',{id:'quiet-record',name:'Quiet record fixture',start:now-120000,swaps:[],
+            exercises:[{uid:'press',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+              target:{sets:1,reps:'5'},sets:[{id:'quiet-set',t:'n',w:'145',u:'lb',r:'5',done:true,at:now-1000}]}]});
+        }""")
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await expect(page.locator("[data-act=finishW]").first).to_be_visible()
+        already_said=await page.evaluate("()=>[...__said]")
+        await page.locator("[data-act=finishW]").first.click()
+        await page.wait_for_function("async()=> (await RWDB.get('sessions','quiet-record'))?.prs?.length>0")
+        await expect(page.locator("#sheet")).to_contain_text("Heaviest yet")
+        assert await page.evaluate("()=>[...__said]")==already_said
         assert not errors, errors
         await browser.close()
     print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best; Progress shows recovery-friendly milestones; sharing a record includes only exercise and numbers; opt-in spoken recognition after saving")

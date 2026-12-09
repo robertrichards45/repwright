@@ -399,7 +399,9 @@ window.RWGuidedSession = (() => {
     async function say(text, explicit = false, localPhaseFallback = false, privateRead = false, spokenText = text, cachedOnly = false) {
       if (!available()) return;
       status(text);
-      if (session.conversation || (!explicit && session.quiet) || !session.spoken || session.listening || document.hidden) return;
+      // On demand permits a deliberate reply; Quiet also has its mic muted
+      // and keeps even a typed check-in readable without acquiring speech.
+      if(session.conversation||session.quiet&&(!explicit||micMuted())||!session.spoken||session.listening||document.hidden)return;
       const cloudReady = !privateRead && audioReady();
       const {S,SERVER} = state();
       const cachedAllowed=!privateRead&&S.settings.aiConsent===true&&S.settings.aiConsentProvider==="openai"&&
@@ -1869,7 +1871,13 @@ window.RWGuidedSession = (() => {
       if (command.type === "next") return reply(state().restPaused?"The rest timer is paused. "+describeStep(n):
         state().restEnd?"You’re still resting. "+describeStep(n):describeStep(n),true);
       if(command.type==="get_workout_equipment"){
+        const owner=session, workout=state().ACTIVE, path=window.location?.hash;
         const result=await dispatchAction(command);
+        if(command.scope==="gym"){
+          if(available()&&session===owner&&state().ACTIVE===workout&&path===window.location?.hash&&!document.hidden)
+            status(result.message||"No gym preset is available for this workout.");
+          return;
+        }
         return reply(result.message||"No equipment list is available for this workout.");
       }
       if(command.type==="workout_equipment_location")return reply("I won’t assume what this gym has. Say, for this workout I have dumbbells and a bench, or choose the equipment in Adjust today.");

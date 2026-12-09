@@ -164,9 +164,111 @@ async def main():
           }finally{channel.close();}
           check(JSON.stringify(await RWDB.all("sessions"))===JSON.stringify(history),"guard never modifies History");
         }""")
+        await page.evaluate("""async()=>{
+          const now=Date.now();
+          const plan={...RW.makeStarterProgram(),id:'train-preset-plan',name:'Preserved planned strength'};
+          await RWDB.put('programs',plan.id,plan);
+          const limit={exerciseId:'leg-press-standard-stance',basis:'',weight:250,unit:'lb'};
+          await RWDB.put('kv','gymProfiles',[
+            {id:'home',label:'Home',equipment:['lp'],loadLimits:[limit]},
+            {id:'big',label:'Big Gym',equipment:['lp','bb']}]);
+          await RWDB.put('kv','active',{id:'named-gym-train',name:'Exact Train gym switch',programId:plan.id,
+            start:now-180000,workoutNote:'Completed work is immutable',swaps:[],
+            equipmentToday:{version:1,gym:{id:'big',label:'Big Gym'},available:['lp','bb']},
+            exercises:[{uid:'press',exId:'leg-press-standard-stance',name:'Leg press — standard stance',kind:'strength',
+              target:{sets:2,reps:'6',load:'350 lb',rest:120},sets:[
+                {id:'completed',t:'n',done:true,w:'275',r:'6',u:'lb',at:now-15000,rpe:'8',
+                 feedback:{note:'Preserve private set effort',effort:'hard',stoppedEarly:false}},
+                {id:'pending',t:'n',done:false,w:'350',r:'6',u:'lb'}]}]});
+        }""")
+        await page.reload()
+        async def read_train_gym():
+            return await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','gymProfiles'),RWDB.all('programs'),RWDB.all('sessions'),RWDB.get('kv','state')])")
+        baseline=await read_train_gym()
+        preview_train=page.get_by_role("dialog",name="Use Home for this workout",exact=True)
+        apply_train=preview_train.get_by_role("button",name="Apply gym for this workout",exact=True)
+        async def review_home(weight=250):
+            await open_presets()
+            await d.get_by_label("Gym preset").select_option(label="Home")
+            await d.get_by_role("button",name="Preview Home with its saved limits",exact=True).click()
+            await expect(preview_train).to_be_visible()
+            await expect(preview_train).to_contain_text("Leg press")
+            await expect(preview_train).to_contain_text(f"up to {weight} lb")
+            await expect(preview_train).to_contain_text(f"An unfinished target exceeds {weight} lb.")
+            await expect(preview_train).to_contain_text("its weight was not changed")
+        await review_home()
+        assert await read_train_gym()==baseline
+        await preview_train.get_by_role("button",name="Decline",exact=True).click()
+        await expect(preview_train).not_to_be_visible()
+        assert await read_train_gym()==baseline
+        if await d.is_visible():
+            await d.get_by_role("button",name="Cancel",exact=True).click()
+        await review_home()
+        await apply_train.click()
+        await expect(page.get_by_text("Equipment limit today: 250 lb.",exact=True)).to_be_visible()
+        applied=await read_train_gym()
+        assert applied[1:]==baseline[1:]
+        assert applied[0]["equipmentToday"]["gym"]=={"id":"home","label":"Home"}
+        assert applied[0]["equipmentToday"]["available"]==["lp"]
+        assert applied[0]["exercises"][0]["sets"]==baseline[0]["exercises"][0]["sets"]
+        assert applied[0]["exercises"][0]["target"]==baseline[0]["exercises"][0]["target"]
+        assert applied[0]["exercises"][0]["workoutLoadLimit"]=={"weight":250,"unit":"lb","fromGym":"Home"}
+        await page.get_by_role("button",name="Undo",exact=True).click()
+        await expect(page.get_by_text("Equipment limit today: 250 lb.",exact=True)).to_have_count(0)
+        assert await read_train_gym()==baseline
+        await review_home()
+        await page.evaluate("""async()=>{
+          const g=await RWDB.get('kv','gymProfiles');g[0].loadLimits[0].weight=240;
+          await RWDB.put('kv','gymProfiles',g);
+        }""")
+        newer=await read_train_gym()
+        await apply_train.click()
+        await expect(page.get_by_text("saved gym preset changed",exact=False).last).to_be_visible()
+        assert await read_train_gym()==newer and newer[0]==baseline[0] and newer[2:]==baseline[2:]
+        await page.reload()
+        await review_home(240)
+        await apply_train.click()
+        await expect(page.get_by_text("Equipment limit today: 240 lb.",exact=True)).to_be_visible()
+        before_recap=await read_train_gym()
+        await page.goto(BASE+"/#coach")
+        await page.get_by_role("textbox",name="Message",exact=True).fill("Which saved gym is selected for this workout?")
+        await page.locator("#coachForm").get_by_role("button",name="Send",exact=True).click()
+        recap=page.locator("#chat .msg.a").last
+        await expect(recap).to_contain_text("This workout is set up for Home.")
+        await expect(recap).to_contain_text("On-device answer")
+        assert await read_train_gym()==before_recap
+
+        # Existing manual limits should survive a stricter named limit and
+        # come back when the named gym is cleared. Logged sets never change.
+        await page.evaluate("""async()=>{
+          const active=await RWDB.get('kv','active');
+          delete active.equipmentToday;
+          active.exercises[0].workoutLoadLimit={weight:300,unit:'lb'};
+          await RWDB.put('kv','active',active);
+        }""")
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        original_manual=await read_train_gym()
+        await review_home(240)
+        await apply_train.click()
+        await expect(page.get_by_text("Equipment limit today: 240 lb.",exact=True)).to_be_visible()
+        with_gym=(await read_train_gym())[0]["exercises"][0]["workoutLoadLimit"]
+        assert with_gym["previousManual"]=={"weight":300,"unit":"lb"}
+        await open_presets()
+        await d.get_by_role("button",name="Return to usual equipment",exact=True).click()
+        await expect(d).to_contain_text("any separate workout limits remain")
+        await d.get_by_role("button",name="Accept",exact=True).click()
+        await expect(page.get_by_text("Equipment limit today: 300 lb.",exact=True)).to_be_visible()
+        restored=await read_train_gym()
+        previous_log=original_manual[0].get("adjustLog",[])
+        trail=restored[0].pop("adjustLog")
+        assert trail[:len(previous_log)]==previous_log
+        assert [row["title"] for row in trail[len(previous_log):]]==["Use Home for this workout","Return to usual equipment"]
+        original_manual[0].pop("adjustLog",None)
+        assert restored==original_manual
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: offline named gym save, reload, unsaved gear load in Train and Builder, stale preset protection, explicit removal, atomic gym-guarded workout saves, and dual-transaction rollback and readback")
+    print("PASS Chromium: offline named gym save, reload, unsaved gear load in Train and Builder, stale preset protection, explicit removal, atomic gym-guarded workout saves, dual-transaction rollback, and exact Train gym review/apply/stale rejection/undo")
 
 if __name__=="__main__":
     asyncio.run(main())
