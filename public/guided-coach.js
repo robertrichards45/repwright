@@ -136,6 +136,11 @@
   const ordinalSetHeading=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)(?:\s*[:.,-]\s*|\s+)(.+)$/i;
   const ordinalSetNumber=label=>label[2]?Number(label[2]):["first","second","third","fourth","fifth","sixth"].indexOf(label[1].toLowerCase())+1;
   const withoutWakeLead=text=>text.replace(/^(?:okay|ok|hey) coach[,.:]?\s+/i,"");
+  // Recognize slots, not arbitrary prose after a numbered heading. The
+  // ordinary set parser is still the only authority for a complete result.
+  const numberedSetSlots=new RegExp("^(?:"+workoutNumber+")(?:"+
+    " reps?|(?: reps?)? (?:at|with)(?: (?:"+workoutNumber+")\\s*(?:(?:pounds?|lbs?|kg|kilograms?)(?: (?:each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?)?)?|(?: reps?)? body ?weight)$","i");
+  const startsWithSetNumber=new RegExp("^(?:[0-9]|(?:"+[...smallNumbers,...tensWords.filter(Boolean),"a hundred"].join("|")+")\\b)","i");
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
@@ -163,6 +168,9 @@
       const ordinal=ordinalSetNumber(numbered),logged=parse("I did "+numbered[3]);
       if(ordinal&&logged.type==="set"&&(logged.bodyweight||logged.load!=null&&logged.unit))
         return {...logged,ordinal};
+      const slots=numbered[3].replace(/[.!]+$/,"").trim();
+      if(ordinal&&startsWithSetNumber.test(slots)&&numberedSetSlots.test(slots))
+        return {type:"incomplete_numbered_set",ordinal};
     }
     // RW-06.01: everyday ways of saying the same commands.
     if (/^(?:ow|ouch)?[, ]*(?:(?:my|the) [a-z ]{1,24} (?:hurts|is hurting|aches|is in pain)|(?:that|it) (?:hurt|hurts)|i (?:felt|feel|have) (?:a )?(?:sharp |some )?pain(?: in my [a-z ]{1,24})?|pain in my [a-z ]{1,24})$/.test(text))
