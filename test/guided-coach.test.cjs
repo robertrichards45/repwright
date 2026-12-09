@@ -296,7 +296,7 @@ test("exercise feedback interprets an early cardio stop and motivation names the
 test("guided coach asks for lifting set feedback in rest and for feedback after the full exercise", async () => {
   const settings = new Map(), listeners = new Map(), prompts = [], messages = [], answers = [];
   const window = {
-    RW_NATIVE:{guidedCoach:true}, addEventListener:(type, fn) => listeners.set(type, fn),
+    RWCoachActions:require("../public/coach-actions.js"), RW_NATIVE:{guidedCoach:true}, addEventListener:(type, fn) => listeners.set(type, fn),
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
     speechSynthesis:{speak(cue) { prompts.push(cue.text); cue.onend(); }},
   };
@@ -327,14 +327,14 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
   const id = messages.at(-1).id;
   restEnd = 0;
   guide.nextCue(true);
-  receive({detail:{id,text:'Too hard but I got all my reps.'}});
+  receive({detail:{id,text:'Too hard.'}});
   assert.equal(answers[0].set, first);
   second.done = true;
   second.at = first.at + 1;
   guide.afterSet(second,exercise);
   await new Promise(resolve => setImmediate(resolve));
   assert.match(prompts.at(-1), /exercise feel overall/);
-  receive({detail:{id:messages.at(-1).id,text:'It felt about right overall.'}});
+  receive({detail:{id:messages.at(-1).id,text:'It felt about right.'}});
   assert.equal(answers[1].set, undefined);
   assert.equal(answers[1].e, exercise);
   await new Promise(resolve => setImmediate(resolve));
@@ -643,6 +643,11 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
     let result;
     if(livePanel) result=await livePanel.answerFeedback(livePanel.feedback().key,note,new AbortController().signal,"spoken");
     else {
+      // The athlete explicitly requests free-form dictation; incidental speech
+      // is intentionally constrained in a prompt-opened window.
+      const automatic=nativeMessages.findLast(m=>m.type==="guidedListen");
+      listeners.get("rw-guided-result")({detail:{id:automatic.id,text:""}});
+      guide.listen();
       const listening=nativeMessages.findLast(m=>m.type==="guidedListen");
       listeners.get("rw-guided-result")({detail:{id:listening.id,text:note}});
       await flush();

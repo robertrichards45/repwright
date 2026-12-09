@@ -196,6 +196,40 @@
     if(!row)throw Error('Enter the actual minutes completed, between 0 and 60.');
     return {version:1,...old,[phase]:row};
   }
+  // Ephemeral guide timers deliberately do not share the whole-phase timer
+  // record. A target must be re-read from the current workout before every view
+  // or notification; an ended or replaced guide cannot award credit or chime.
+  const stepWorkout = Symbol('step timer workout');
+  const guideLease = value => typeof value==='symbol'||(value!==null&&typeof value==='object');
+  const stepClock = value => Number.isSafeInteger(value)&&value>=0;
+  function phaseStepTimerTarget(workout,{phase,lease,index,category,limits=[],canUseActivity}={}){
+    if(!guideLease(lease)||!Number.isInteger(index)||index<0||!canChange(workout,phase)||
+       records(workout)[phase]||workout.phaseTimer!=null||typeof canUseActivity!=='function')return null;
+    const info=plan(phase,category,workout,limits,canUseActivity);
+    const step=info.routine?.[index];
+    if(!step)return null;
+    return Object.freeze({lease,phase,index,id:step.id,seconds:step.minutes*60,
+      routineKey:JSON.stringify(info.routine),[stepWorkout]:workout});
+  }
+  function startPhaseStepTimer(target,now=Date.now()){
+    if(!target?.[stepWorkout]||!guideLease(target.lease)||!stepClock(now)||
+       !Number.isInteger(target.seconds)||target.seconds<60||target.seconds>900)return null;
+    const deadline=now+target.seconds*1000;
+    if(!stepClock(deadline))return null;
+    return Object.freeze({target,startedAt:now,deadline});
+  }
+  function phaseStepTimerView(timer,target,now=Date.now()){
+    const started=timer?.target;
+    if(!started?.[stepWorkout]||!target||!stepClock(now)||!stepClock(timer.deadline)||now<timer.startedAt||
+       started[stepWorkout]!==target[stepWorkout]||started.lease!==target.lease||started.phase!==target.phase||
+       started.index!==target.index||started.id!==target.id||started.seconds!==target.seconds||
+       started.routineKey!==target.routineKey)return null;
+    return {left:Math.max(0,Math.ceil((timer.deadline-now)/1000)),reached:now>=timer.deadline};
+  }
+  function phaseStepTimerReached(timer,target,now=Date.now(),maxLateMs=5000){
+    const view=phaseStepTimerView(timer,target,now);
+    return view?.reached===true&&Number.isSafeInteger(maxLateMs)&&maxLateMs>=0&&now-timer.deadline<=Math.min(maxLateMs,5000);
+  }
   function timer(workout){
     const t=workout?.phaseTimer;
     if(!t||t.version!==1||!validPhase(t.phase)||!Number.isInteger(t.target)||t.target<60||t.target>900||!Number.isInteger(t.elapsed)||t.elapsed<0||t.elapsed>t.target||!['running','paused','review'].includes(t.status))return null;
@@ -450,6 +484,6 @@
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>${!suggestion.routine&&phaseRoutine(workout,p)?'<p class="small mute">The saved activity sequence doesn’t fit your current equipment or readiness. Coach’s suggestions are shown instead.</p>':''}<div class="row wrap"><button class="btn sm" data-act="phaseWalkthrough" data-phase="${p}">Go through ${labels[p].toLowerCase()} steps</button>${!t?`<button class="btn sm" data-act="editPhaseOpening" data-phase="${p}">Edit ${labels[p].toLowerCase()} opening</button>${!suggestion.restricted?`<button class="btn sm" data-act="editPhaseRoutine" data-phase="${p}">Edit ${labels[p].toLowerCase()} activity sequence</button>`:''}`:''}</div><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,phaseRoutine,scheduledRoutines,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
+  const api={plan,phaseRoutine,scheduledRoutines,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,phaseStepTimerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

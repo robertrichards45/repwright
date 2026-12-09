@@ -473,3 +473,20 @@ test("feedback preserves explicit per-hand and total pounds/kilos with no conver
   const unclear = progressionPlan([planDay(5,benchMain("70 kg"))]);
   assert.ok(progression(unclear,{anchor:{weight:70,unit:"kg",basis:"each",repFloor:6,repCeiling:8,requiredSets:3},increase:2.5}).invalid);
 });
+
+test("automatic Coach effort listening accepts narrowly scoped replies, not background speech", () => {
+  for (const input of [
+    "Too hard after the sixth rep.", "Too hard after the seventh rep", "Too heavy on my 9th rep",
+    "It felt too light", "That interval felt pretty hard", "very easy", "too easy", "just right", "no pain",
+    "My knee hurts.", "My right shoulder started hurting after that set", "I stopped because my grip slipped",
+    "I stopped the set early because it was too heavy"
+  ]) assert.equal(C.automaticEffortReply(input), true, input);
+  for (const input of [
+    "I left my keys in the locker", "I left my keys in the car", "are those your keys?",
+    "my boss said it would be too hard to find parking", "It felt cold outside",
+    "It was too hard to find parking", "That was hard to watch",
+    "My friend said my knee hurts", "My knee hurts when I drive", "His knee hurts", "Can I stop this?",
+    "I stopped because the light was red", "I stopped because my grip slipped off the door handle",
+    'She said "too hard"', "Too hard. What time is pickup?", null, {}
+  ]) assert.equal(C.automaticEffortReply(input), false, String(input));
+});

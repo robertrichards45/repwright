@@ -230,7 +230,7 @@ window.RWGuidedSession = (() => {
         try {
           await submit(text);
           return {text:turn.text || "Check the workout screen for the result.", muted:micMuted(), privateRead:turn.privateRead,
-            quiet:!!turn.privateRead&&capabilities?.installedVoicePrivateReadback!==true};
+            quiet:!!turn.quiet||!!turn.privateRead&&capabilities?.installedVoicePrivateReadback!==true};
         } finally { scope.localTurn = null; }
       };
       return release;
@@ -322,13 +322,18 @@ window.RWGuidedSession = (() => {
       status(text);
       if (session.conversation || (!explicit && session.quiet) || !session.spoken || session.listening || document.hidden) return;
       const cloudReady = !privateRead && audioReady();
-      const cached=cachedOnly&&cloudReady?clipCache.get(clipKey(spokenText,session)):null;
+      const {S,SERVER} = state();
+      const cachedAllowed=!privateRead&&S.settings.aiConsent===true&&S.settings.aiConsentProvider==="openai"&&
+        !(SERVER.disabled||[]).includes("cloud-voice");
+      // This already downloaded, generic clip is safe to replay with the
+      // selected settings even if the workout has lost internet access.
+      const cached=cachedOnly&&cachedAllowed?clipCache.get(clipKey(spokenText,session)):null;
       if(cachedOnly&&!cached)return;
-      if (!cloudReady && (!(localPhaseFallback || privateRead) || state().S.settings.deviceVoiceFallback === false)) return;
+      if (!cloudReady && !cached && (!(localPhaseFallback || privateRead) || S.settings.deviceVoiceFallback === false)) return;
       silence();
       const scope = session;
       const controller = request = new AbortController();
-      if (!cloudReady) {
+      if (!cloudReady && !cached) {
         // These cues are already built locally. Do not select a network-backed OS voice.
         return speakOnDevice(spokenText, controller.signal, scope.style, true);
       }
@@ -346,10 +351,13 @@ window.RWGuidedSession = (() => {
         if (session === scope && request === controller && !controller.signal.aborted) status(text + " (Audio unavailable.)");
       }
     }
-    function announceSetAndEffort(text,pain=false){
-      // Keep the athlete's exact feedback on-screen. Use the already
-      // preloaded selected voice, never a paid request or surprise phone voice.
-      const line="Feedback saved.";
+    function announceSetReceipt(text,{feedbackSaved=false,pain=false}={}){
+      // Keep the full result on-screen. Use only the already preloaded
+      // selected voice, never a paid request or surprise phone voice.
+      const line=feedbackSaved?"Feedback saved.":"Set logged.";
+      // A conversation sheet that cannot play this cached clip must not
+      // synthesize the detailed display status or switch to the phone.
+      if(session.localTurn)session.localTurn.quiet=true;
       if(state().S.settings.deviceRoutineReadback===true)
         return say(text,false,false,true,pain?"Feedback saved. Stop that movement if it hurts.":line);
       return say(text,false,false,false,line,true);
@@ -451,7 +459,7 @@ window.RWGuidedSession = (() => {
         ? await speakOnDevice(target.question,signal,scope.style,true)
         : await speakPrompt(target.question, scope, signal, () => currentPrompt(target));
       if (currentPrompt(target) && !signal.aborted) {
-        if (spoken) listen();
+        if (spoken) listen(target.explicitFeedback === true, target.type === "effort" && !target.explicitFeedback);
         else if (target.followUp) endPrompt(target);
         else status(target.type === "heartRate" ? "Tap Heart rate or Voice check-in and say your BPM."
           : target.type === "confirmation" ? target.question : "Tap Voice check-in or log how it felt on the exercise card.");
@@ -470,7 +478,7 @@ window.RWGuidedSession = (() => {
       const snapshot = () => JSON.stringify([exercise.exId,exercise.feedback??null,
         exercise.sets.map(set=>[set.id,!!set.done,set.at??null])]);
       const expected=snapshot();
-      return askPrompt({type:"effort", exercise, valid:() => snapshot()===expected,
+      return askPrompt({type:"effort", exercise, explicitFeedback:manual, valid:() => snapshot()===expected,
         question:"How did that exercise feel overall? Tell me what went well or why you stopped, or say skip."});
     }
     function setEffortPrompt(exercise, set, textOnly = false) {
@@ -501,10 +509,11 @@ window.RWGuidedSession = (() => {
       listen(true);
       return true;
     }
+    const skipFeedbackReply = text => /^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim());
     async function answerPrompt(text, target = prompted, explicit = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
       if (target.type === "heartRate") return logHeartRate(text,target);
-      if (/^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim())) {
+      if (skipFeedbackReply(text)) {
         discardSetFeedback(target.exercise,target.set);
         status("Feedback skipped.");
         endPrompt(target);
@@ -829,13 +838,13 @@ window.RWGuidedSession = (() => {
     }
     const canListenForPhaseGuide=()=>enabled()&&available()&&!session.conversation&&!session.listening&&!session.applying&&!currentPrompt()&&!document.hidden&&canListen()&&!micMuted();
     function listenForPhaseGuide(){if(canListenForPhaseGuide())listen();}
-    function listen(explicitFeedback = false) {
+    function listen(explicitFeedback = false, automaticEffort = false) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       const prompt = currentPrompt() ? prompted : null;
       prompt?.controller.abort();
       silence();
       const id = ++listenId;
-      session.listening = {id, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true};
+      session.listening = {id, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort};
       status(prompt?.type === "heartRate" ? "Listening for your BPM…" : prompt?.type === "confirmation" ? "Listening for confirm or cancel…"
         : prompt ? "Listening for your feedback…" : "Listening for one command…");
       native({type:"guidedListen", id});
@@ -918,31 +927,49 @@ window.RWGuidedSession = (() => {
     window.addEventListener("rw-guided-result", event => {
       if (!enabled() || !session.listening || session.listening.id !== event.detail?.id) return;
       clearTimeout(listenTimer);
-      const {target, prompt, explicitFeedback} = session.listening;
+      const {target, prompt, explicitFeedback, automaticEffort} = session.listening;
       session.listening = null;
+      const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
+      const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
+      // A prompt-opened microphone is for a direct effort answer, not a general
+      // command channel. Reject other speech before parsers, storage, or AI.
+      if(automaticEffort && prompt?.type === "effort"){
+        // A fully matched mic opt-out is handled directly, never sent to the
+        // general command parser. The original feedback question stays open.
+        if(/^(?:mute (?:coach|(?:(?:my|the) )?mic(?:rophone)?)|stop listening)[.!?]*$/i.test(text)){
+          setMicMuted(true);
+          return;
+        }
+        if(!text || !skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text)){
+          native({type:"guidedStop"});
+          if(currentPrompt(prompt)) status(!text&&notice ? "Mic off. " + notice + " Nothing was saved."
+            : "Mic off. I didn’t hear set or exercise feedback. Tap Voice check-in or type it. Nothing was saved.");
+          return;
+        }
+      }
       // A new listening window can intentionally repeat a previously unsaved
       // reply to this same prompt. Matching the one-use id still rejects replays.
       const retryingUnsavedEffort = prompt?.type === "effort" && prompt.retryText && currentPrompt(prompt);
-      if (event.detail.text && (heardOwnVoice(event.detail.text) || (!retryingUnsavedEffort && repeatedResult(event.detail.text)))) {
+      if (text && (heardOwnVoice(text) || (!retryingUnsavedEffort && repeatedResult(text)))) {
         status("That sounded like my own voice. Say it again or type it.");
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
         return;
       }
-      if (prompt && event.detail.text) {
-        if (prompt.type === "effort" || ["pause_coach","resume_coach","mute_coach_mic"].includes(RWGuided.parse(event.detail.text).type)) void submit(event.detail.text, prompt, explicitFeedback);
-        else void answerPrompt(event.detail.text, prompt);
+      if (prompt && text) {
+        if (prompt.type === "effort" || ["pause_coach","resume_coach","mute_coach_mic"].includes(RWGuided.parse(text).type)) void submit(text, prompt, explicitFeedback);
+        else void answerPrompt(text, prompt);
       }
-      else if (!prompt && event.detail.text && target === targetKey(currentSet())) void submit(event.detail.text);
+      else if (!prompt && text && target === targetKey(currentSet())) void submit(text);
       else {
         // RW-09.03: silence (no words) is not a set change; say so plainly and send nothing anywhere.
-        status(event.detail.notice || (!event.detail.text ? "I didn’t hear anything. Mic off — check in again or type it."
+        status(notice || (!text ? "I didn’t hear anything. Mic off — check in again or type it."
           : "The next set changed. Check in again."));
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
       }
     });
     window.addEventListener("rw-guided-wake", () => {
       if (!enabled()) { toast("Turn on Guided Coach inside a workout first."); return; }
-      listen();
+      listen(true);
     });
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden || !session) return;
@@ -1053,14 +1080,13 @@ window.RWGuidedSession = (() => {
           : "That set changed or its values are invalid. Check in again."),true,false,old.privateRead===true);
       }
       if (!enabled()) return;
-      if(result.pain)return announceSetAndEffort("Set and feedback saved. Stop that movement if it hurts.",true);
+      if(result.pain)return announceSetReceipt("Set and feedback saved. Stop that movement if it hurts.",{feedbackSaved:true,pain:true});
       if(currentPrompt())return;
       const rest = state().restEnd;
       const receipt=result.feedbackSaved?"Set and feedback saved. ":"";
       const text = rest ? `${receipt||"Got it. "}Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : (receipt||"Logged. ") + describeStep(currentSet());
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
-      if(result.feedbackSaved)return announceSetAndEffort(text);
-      return say(text);
+      return announceSetReceipt(text,{feedbackSaved:result.feedbackSaved});
     }
     async function submit(text, expectedPrompt, explicitFeedback = false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
@@ -1411,7 +1437,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, canListenForPhaseGuide, listenForPhaseGuide, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, canListenForPhaseGuide, listenForPhaseGuide, setMicMuted, setQuiet, holdConversation, controls, type, listen:()=>listen(true), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
   }
   return {install};
 })();

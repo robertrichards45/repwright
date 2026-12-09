@@ -333,3 +333,62 @@ test('a completion view cannot outlive a discarded, paused or replaced phase tim
  assert.ok(P.timerReached(restarted,P.timerView(restarted,now+60001)));
  assert.deepEqual(P.records(w),{});
 });
+
+const timedRoutine = () => ({...workout(),phaseRoutines:{version:1,warmup:[
+  {id:"spin-bike-steady",minutes:2},{id:"elliptical-steady",minutes:3}],
+  cooldown:[{id:"rowing-machine-steady",minutes:4},{id:"elliptical-steady",minutes:2}]}});
+const localStep = (w,lease,index=0,options={}) => P.phaseStepTimerTarget(w,{phase:"warmup",lease,index,canUseActivity:()=>true,...options});
+
+test("an opt-in guide countdown uses an absolute deadline on a usable saved step, without recording or advancing",()=>{
+  const w=timedRoutine(), before=structuredClone(w), lease=Symbol("open guide");
+  const target=localStep(w,lease,1);
+  assert.equal(target.seconds,180);
+  assert.equal(target.id,"elliptical-steady");
+  assert.ok(Object.isFrozen(target));
+  const epoch=5_000;
+  const t=P.startPhaseStepTimer(target,epoch);
+  assert.ok(Object.isFrozen(t));
+  assert.deepEqual(P.phaseStepTimerView(t,target,epoch),{left:180,reached:false});
+  assert.deepEqual(P.phaseStepTimerView(t,localStep(w,lease,1),epoch+179999),{left:1,reached:false});
+  assert.deepEqual(P.phaseStepTimerView(t,localStep(w,lease,1),epoch+180001),{left:0,reached:true});
+  assert.ok(P.phaseStepTimerReached(t,target,epoch+180001));
+  assert.equal(P.phaseStepTimerReached(t,target,epoch+185001),false,"a background-delayed callback cannot chime");
+  assert.equal(P.phaseStepTimerReached(t,target,epoch+185001,60000),false,"callers cannot opt into stale alarms");
+  assert.deepEqual(P.phaseStepTimerView(t,target,epoch+600000),{left:0,reached:true});
+  assert.equal(P.phaseStepTimerView(t,target,epoch-1),null,"a clock rollback cannot prolong a guide");
+  assert.deepEqual(w,before);
+  assert.equal(P.timer(w),null);
+  assert.deepEqual(P.records(w),{});
+});
+
+test("navigation, a changed routine, or a replaced guide/workout invalidates the old step countdown",()=>{
+  const w=timedRoutine(),lease={},target=localStep(w,lease);
+  const t=P.startPhaseStepTimer(target,0);
+  for(const other of [null,localStep(w,{},0),localStep(w,lease,1),localStep(structuredClone(w),lease,0)]){
+    assert.equal(P.phaseStepTimerView(t,other,120000),null);
+    assert.equal(P.phaseStepTimerReached(t,other,120000),false);
+  }
+  w.phaseRoutines.warmup[1].minutes=4;
+  assert.equal(P.phaseStepTimerView(t,localStep(w,lease),120000),null,"the entire saved routine remains leased");
+  w.phaseRoutines.warmup[1].minutes=3;
+  const nextTarget=localStep(w,lease,1),next=P.startPhaseStepTimer(nextTarget,120000);
+  assert.equal(P.phaseStepTimerReached(t,nextTarget,120000),false);
+  assert.deepEqual(P.phaseStepTimerView(next,nextTarget,120000),{left:180,reached:false});
+});
+
+test("default guide steps, unavailable gear, recorded phases, readiness and the whole-phase timer do not offer a guide countdown",()=>{
+  const lease=Symbol(), w=timedRoutine();
+  assert.equal(localStep(workout(),lease),null,"generic suggestions do not infer a duration");
+  assert.equal(localStep(w,lease,2),null,"only saved routine entries, not supplementary advice");
+  assert.equal(localStep(w,lease,0,{canUseActivity:undefined}),null,"equipment eligibility must be explicit");
+  assert.equal(localStep(w,lease,0,{canUseActivity:id=>id!=="elliptical-steady"}),null);
+  assert.equal(localStep(w,lease,0,{limits:["knee"]}),null);
+  assert.equal(localStep({...w,readiness:{level:"reduce"}},lease),null);
+  assert.equal(localStep({...w,readiness:{level:"urgent"}},lease),null);
+  assert.equal(localStep({...w,interval:{}},lease),null);
+  assert.equal(localStep({...w,exercises:[{sets:[{t:"n",done:true}]}]},lease),null);
+  assert.equal(localStep({...w,prePost:{version:1,warmup:{status:"skipped",category:"general",at:123}}},lease),null);
+  assert.equal(localStep({...w,phaseTimer:P.timerChange(w,{phase:"warmup",action:"start",minutes:1},0)},lease),null);
+  assert.equal(P.startPhaseStepTimer(localStep(w,lease),NaN),null);
+  assert.equal(P.startPhaseStepTimer(null,0),null);
+});
