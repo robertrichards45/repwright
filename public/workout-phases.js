@@ -289,6 +289,18 @@
       <p class="small mute">Set an optional timer target ${scope}. Whole minutes, 1–15. Leave blank for no planned target. This doesn’t add working sets or guarantee the total session will fit your time limit.</p>
       ${phases.map(p=>`<label class="f">${labels[p]} target minutes<input inputmode="numeric" autocomplete="off" maxlength="6" data-rw-phase-target="${p}" data-rw-phase-context="${context}" value="${esc(values[p]??'')}"></label>`).join('')}</fieldset>`;
   }
+  function activityFields(values={},canUseActivity,phaseOnly=null){
+    const choices=Object.entries(activityOptions).filter(([id])=>!canUseActivity||canUseActivity(id));
+    return `<fieldset class="card stack"><legend>Optional opening activities</legend>
+      <p class="small mute">Choose just the first easy activity in each phase, or keep Coach’s suggestion. This won’t start a timer or log anything.</p>
+      ${phases.filter(phase=>!phaseOnly||phase===phaseOnly).map(phase=>{
+        const selected=activityLabel(values[phase])?values[phase]:"";
+        const options=choices.map(([id,label])=>`<option value="${id}" ${id===selected?"selected":""}>${esc(label)}</option>`).join("");
+        const unavailable=selected&&!choices.some(([id])=>id===selected)?`<option value="${selected}" selected>${esc(activityLabel(selected))} (not available)</option>`:"";
+        return `<label class="f">${labels[phase]} opening activity<select aria-label="${labels[phase]} opening activity" data-rw-phase-activity="${phase}"><option value="" ${selected?"":"selected"}>Coach suggestion</option>${options}${unavailable}</select></label>`;
+      }).join("")}
+      ${choices.length?"":'<p class="small mute">No supported machines match this plan’s equipment and activity rules.</p>'}</fieldset>`;
+  }
   function targetSummary(workout){
     const planned=scheduledTargets(workout), activities=scheduledActivities(workout);
     return phases.flatMap(p=>[
@@ -351,9 +363,9 @@
       const timerButton=(mode,label)=>`<button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="${mode}">${label}</button>`;
       const timing=t?.phase===p?`<div class="card stack"><b>Optional timer</b><span id="phaseClock" class="num" aria-label="Phase timer">${esc(timerText(t))}</span><p id="phaseReached" class="small mute" role="status">${esc(timerReached(workout,t)?.message||'')}</p><p class="small mute">Time is an estimate, not proof of activity. No automatic workout credit.</p><div class="row wrap">${t.status==='running'?timerButton('pause','Pause timer'):t.status==='paused'&&t.left>0?timerButton('resume','Resume timer'):''}${t.status!=='review'?timerButton('review','Review elapsed time'):''}${timerButton('discard','Discard timer')}</div></div>`:!t?`<div class="row"><label class="f grow">${labels[p]} timer minutes<input id="phaseTarget_${p}" type="number" min="1" max="15" step="1" value="${planned?.[p]??5}"></label>${timerButton('start','Start '+labels[p].toLowerCase()+' timer')}</div>`:'';
       const suggested=t?.phase===p&&t.status==='review'&&t.elapsed>0?String(Math.round(t.elapsed/60*100)/100):'';
-      return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
+      return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>${!t?`<button class="btn sm" data-act="editPhaseOpening" data-phase="${p}">Edit ${labels[p].toLowerCase()} opening</button>`:''}<p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,phaseActivity,scheduledActivities,readActivities,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
+  const api={plan,phaseActivity,scheduledActivities,readActivities,activityFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

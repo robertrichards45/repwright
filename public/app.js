@@ -1199,6 +1199,7 @@ VIEWS.edit = () => {
   ${b.weeks.length>1 ? `<label class="f">Apply changes to<select id="edScope"><option value="phase" ${editBuf.scope!=="week" ? "selected" : ""}>All weeks in this phase</option><option value="week" ${editBuf.scope==="week" ? "selected" : ""}>Week ${wk} only</option></select></label>` : ""}
   <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   ${window.RWWorkoutPhases?.targetFields("edit",editBuf.phaseTargetValues||RWWorkoutPhases.scheduledTargets(D)||{})||""}
+  ${window.RWWorkoutPhases?.activityFields(editBuf.phaseActivityValues||RWWorkoutPhases.scheduledActivities(D)||{},id=>plannedPhaseActivityFits(id,p))||""}
   ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
     <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(it.sets)}"></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
     <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label></div>`).join("")}
@@ -1231,6 +1232,13 @@ async function persistDayEdit(copy=false) {
     try {
       const targets=edit.phaseTargetValues?RWWorkoutPhases.readTargets(edit.phaseTargetValues):RWWorkoutPhases.scheduledTargets(draft);
       if(targets)draft.phaseTargets=targets;else delete draft.phaseTargets;
+      if(edit.phaseActivityValues){
+        const before=RWWorkoutPhases.scheduledActivities(draft)||{};
+        const selected=RWWorkoutPhases.readActivities(edit.phaseActivityValues);
+        if(["warmup","cooldown"].some(k=>selected?.[k]&&selected[k]!==before[k]&&!plannedPhaseActivityFits(selected[k],p)))
+          return toast("That activity doesn’t fit this plan’s equipment or activity rules.");
+        if(selected)draft.phaseActivities=selected;else delete draft.phaseActivities;
+      }
     }catch(error){return toast(error.message);}
   }
   if(copy){
@@ -1564,6 +1572,73 @@ function phaseActivityFits(workout,id){
   const profile={...trainingProfile(),equipment:workoutEquipment(workout.exercises)};
   const item=EXI.get(id);
   return !!item&&!profile.limits?.length&&allowed(item,profile);
+}
+function mayAdjustPhaseSetting(workout,phase) {
+  const engine=window.RWWorkoutPhases;
+  return !!engine&&!!workout&&ACTIVE===workout&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
+    !engine.records(workout)[phase]&&(phase==="cooldown"||!engine.hasWork(workout));
+}
+async function commitActivePhaseSetting(workout,expected,draft,phaseField,eligible){
+  await waitForLocalActiveWrites();
+  if(guidedWrite||workoutPhaseWrite||finishingWorkout||equipmentTodayWrite)
+    return {ok:false,message:"Another workout update is saving. Try again."};
+  const changed={ok:false,stale:true,message:"The workout changed. Reopen the phase before changing it."};
+  if(!eligible()||guidedWorkoutKey(workout)!==expected)return changed;
+  workoutPhaseWrite=true;
+  try {
+    if(!await RWDB.compareAndPutActive(expected,draft)){queueOtherWindowRefresh();return changed;}
+    if(guidedWorkoutKey(workout)===expected&&ACTIVE===workout){
+      if(draft[phaseField])workout[phaseField]=draft[phaseField];
+      else delete workout[phaseField];
+    }else queueOtherWindowRefresh();
+    const saved=JSON.stringify(await RWDB.get("kv","active"));
+    if(saved!==JSON.stringify(draft))return {ok:false,message:"I couldn’t verify the change. Check Train before trying again."};
+    return {ok:true,undo:{type:"active",before:expected,after:saved}};
+  }catch(error){warnSave(error);return {ok:false,message:"The change couldn’t be saved. Try again."};}
+  finally{workoutPhaseWrite=false;}
+}
+function editPhaseOpening(workout,phase){
+  const engine=window.RWWorkoutPhases;
+  if(!workout||!["warmup","cooldown"].includes(phase)||!mayAdjustPhaseSetting(workout,phase))return toast("That phase cannot be edited right now.");
+  const label=phase==="warmup"?"Warm-up":"Cool-down", expected=guidedWorkoutKey(workout);
+  const before=engine.scheduledActivities(workout)||{}, original=before[phase]||null;
+  const fits=id=>{
+    if(!id)return true;
+    const guidance=engine.plan(phase,"general",workout,trainingProfile().limits);
+    return !guidance.warning&&!guidance.restricted&&phaseActivityFits(workout,id);
+  };
+  const dialog=sheet(`<h3>Edit ${label.toLowerCase()} opening</h3><p class="small mute">This workout only. Your plan, timer target and recorded sets stay unchanged.</p>
+    ${engine.activityFields(before,fits,phase)}<div class="row"><button class="btn pri" id="phaseOpeningSave">Save activity</button><button class="btn" data-act="close">Cancel</button></div>`);
+  const save=$("#phaseOpeningSave",dialog);
+  save.onclick=async()=>{
+    if(save.disabled||!dialog.isConnected)return;
+    const selected=$("[data-rw-phase-activity]",dialog)?.value||null;
+    if(selected&&(!engine.activityLabel(selected)||!fits(selected)))return toast("That activity doesn’t fit this workout’s available equipment or rules.");
+    if(selected===original){closeSheet();return;}
+    const draft=JSON.parse(expected), values={...before,version:1,[phase]:selected};
+    const clean=engine.scheduledActivities({phaseActivities:values});
+    if(clean)draft.phaseActivities=clean;else delete draft.phaseActivities;
+    save.disabled=true;
+    const result=await commitActivePhaseSetting(workout,expected,draft,"phaseActivities",()=>mayAdjustPhaseSetting(workout,phase)&&fits(selected));
+    if(!result.ok){if(dialog.isConnected)save.disabled=false;return toast(result.message);}
+    if(dialog.isConnected)closeSheet();
+    if(route()==="train"){render();guide.nextCue(false,true);}
+    toast("Opening activity saved for this workout only.",async()=>{
+      await waitForLocalActiveWrites();
+      const {before:previous,after}=result.undo, active=ACTIVE;
+      if(!active||guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout||guidedWorkoutKey(active)!==after)
+        return toast("The workout changed, so this can’t be undone.");
+      workoutPhaseWrite=true;
+      try{
+        const restored=JSON.parse(previous);
+        if(!await RWDB.compareAndPutActive(after,restored)||ACTIVE!==active||guidedWorkoutKey(active)!==after){
+          queueOtherWindowRefresh();return toast("The workout changed, so this can’t be undone.");
+        }
+        if(restored.phaseActivities)active.phaseActivities=restored.phaseActivities;else delete active.phaseActivities;
+        if(route()==="train"){render();guide.nextCue(false,true);}
+      }catch(error){warnSave(error);}finally{workoutPhaseWrite=false;}
+    });
+  };
 }
 function prepareWorkoutPhase(workout,phase,action,mode,minutes){
   if(!workout||!window.RWWorkoutPhases||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)throw Error("Finish the current save first.");
@@ -7111,8 +7186,7 @@ async function coachActivePhaseTarget(q,{phase,minutes,activity}){
   if(!movement&&(!Number.isInteger(minutes)||minutes<1||minutes>15))
     return coachPost(q,"Use 1 to 15 whole minutes. Nothing changed.");
   if(!workout||!engine)return coachPost(q,"Start a workout in Train to change a target for this workout only.");
-  const phaseCanChange=()=>ACTIVE===workout&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
-    !engine.records(workout)[phase]&&(phase==="cooldown"||!engine.hasWork(workout));
+  const phaseCanChange=()=>mayAdjustPhaseSetting(workout,phase);
   if(!phaseCanChange())return coachPost(q,"That phase has started, is recorded, or has an active timer. Nothing changed.");
   const fits=()=>{
     if(!movement)return true;
@@ -7131,22 +7205,11 @@ async function coachActivePhaseTarget(q,{phase,minutes,activity}){
   const previous=movement?engine.activityLabel(before[phase])||"Coach suggestion":before[phase]?`${before[phase]} min`:"No saved target";
   return offerCoachChange(q,{title:`${label} ${detail}`,scopeLabel:"This workout only",phaseTarget:true,
     rows:[{label,before:previous,after}]},async()=>{
-      await waitForLocalActiveWrites();
-      if(guidedWrite||workoutPhaseWrite||finishingWorkout||equipmentTodayWrite)
-        return {ok:false,message:"Another workout update is saving. Try again."};
-      const changed={ok:false,stale:true,message:"The workout changed. Ask again to update the current phase."};
-      if(!phaseCanChange()||!fits()||guidedWorkoutKey(workout)!==expected)return changed;
-      workoutPhaseWrite=true;
-      try{
-        if(!await RWDB.compareAndPutActive(expected,draft)){queueOtherWindowRefresh();return changed;}
-        if(guidedWorkoutKey(workout)===expected&&ACTIVE===workout)workout[phaseField]=draft[phaseField];
-        else queueOtherWindowRefresh();
-        const saved=JSON.stringify(await RWDB.get("kv","active"));
-        if(saved!==JSON.stringify(draft))return {ok:false,message:"I couldn’t verify the target. Check Train before trying again."};
-        return {ok:true,message:movement?`${label} opening activity saved: ${chosen}, for this workout only. No timer was started and no activity was logged.`:
-          `${label} target saved at ${minutes} minutes for this workout only. No timer was started and no activity was logged.`,
-          undo:{type:"active",before:expected,after:saved},after:()=>{if(route()==="train")render();}};
-      }finally{workoutPhaseWrite=false;}
+      const result=await commitActivePhaseSetting(workout,expected,draft,phaseField,()=>phaseCanChange()&&fits());
+      if(!result.ok)return result;
+      return {...result,message:movement?`${label} opening activity saved: ${chosen}, for this workout only. No timer was started and no activity was logged.`:
+        `${label} target saved at ${minutes} minutes for this workout only. No timer was started and no activity was logged.`,
+        after:()=>{if(route()==="train")render();}};
     },`Change only this workout’s ${label.toLowerCase()} ${detail} to ${movement?chosen:`${minutes} minutes`}? This won’t start the timer, log activity, or change the saved plan.`);
 }
 async function coachFuturePhaseTarget(q,request){
@@ -9454,6 +9517,7 @@ document.addEventListener("click", async e => {
   const a = b.dataset.act, A = ACTIVE, ei = +b.dataset.ei, si = +b.dataset.si;
   if(workoutPhaseWrite||finishingWorkout)return;
   switch (a) {
+    case "editPhaseOpening": editPhaseOpening(A,b.dataset.phase); break;
     case "phaseTimer": await changeWorkoutPhase(b.dataset.phase,"timer",b.dataset.mode); break;
     case "phaseLog": await changeWorkoutPhase(b.dataset.phase,"performed"); break;
     case "phaseSkip": await changeWorkoutPhase(b.dataset.phase,"skipped"); break;
@@ -9999,6 +10063,11 @@ document.addEventListener("input", e => {
   if(t.dataset.rwPhaseContext==="edit"&&editBuf&&["warmup","cooldown"].includes(t.dataset.rwPhaseTarget)){
     editBuf.phaseTargetValues||={...window.RWWorkoutPhases?.scheduledTargets(editBuf.day)};
     editBuf.phaseTargetValues[t.dataset.rwPhaseTarget]=t.value;
+    return;
+  }
+  if(editBuf&&route()==="edit"&&["warmup","cooldown"].includes(t.dataset.rwPhaseActivity)){
+    editBuf.phaseActivityValues||={...window.RWWorkoutPhases?.scheduledActivities(editBuf.day)};
+    editBuf.phaseActivityValues[t.dataset.rwPhaseActivity]=t.value;
     return;
   }
   if((workoutPhaseWrite||finishingWorkout)&&t.dataset.in)return;
