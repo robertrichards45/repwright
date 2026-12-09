@@ -73,15 +73,20 @@ async def main():
         await page.evaluate("() => { fixtureCoachPeer.connectionState='connected'; fixtureCoachPeer.onconnectionstatechange(); }")
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Voice connection restored")
         assert await page.evaluate("fixtureMicStopped") == 0 and len(handshakes) == 1
-        await page.get_by_role("button", name="End voice and log last set feedback").click()
-        assert await page.evaluate("fixtureMicStopped") == 1
-        assert await page.evaluate("fixtureMicOpened") == 1 and len(handshakes) == 1
         assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0].feedback || null")
-        await page.locator("#exerciseFeedbackForm textarea").fill("Too hard after the sixth rep")
-        await page.get_by_role("button", name="Save feedback", exact=True).click()
-        await expect(page.locator("[data-set-feedback]")).to_contain_text("sixth rep")
+        await expect(page.locator("#liveCoachFeedbackSpeak")).to_be_hidden()
+        await page.get_by_label("Workout feedback",exact=True).fill("Too hard after the sixth rep")
+        await page.locator("#liveCoachFeedbackSave").click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Saved feedback for Barbell bench press, set 1.")
         row = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[0]")
         assert row["feedback"]["note"] == "Too hard after the sixth rep"
+        assert await page.evaluate("fixtureMicStopped") == 0
+        assert await page.evaluate("fixtureMicOpened") == 1 and len(handshakes) == 1
+        assert not await page.evaluate("()=>JSON.stringify(fixtureCoachEvents).includes('sixth rep')")
+        await page.get_by_role("button",name="End conversation",exact=True).click()
+        assert await page.evaluate("fixtureMicStopped") == 1
+        await page.get_by_role("button",name="Close",exact=True).click()
+        await expect(page.locator("[data-set-feedback]")).to_contain_text("sixth rep")
 
         # A live conversation can stage a real set even when Guided Coach
         # is not running. Model tool calls cannot commit it.

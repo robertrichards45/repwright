@@ -142,6 +142,30 @@ async def main():
         assert saved["setCount"] == 1 and saved["volumeLb"] == 1080
         assert saved["prePost"]["warmup"]["minutes"] == 1 and saved["prePost"]["cooldown"]["status"] == "skipped"
         assert "phaseTimer" not in saved and not errors, errors
+        # A workout with no saved cool-down target still gets optional
+        # guidance; finishing immediately remains allowed and records no phase.
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          s.settings.guideAutoStart=false;
+          await RWDB.put('kv','state',s);
+          await RWDB.put('kv','active',{id:'undirected-cooldown',name:'Unplanned cool-down',
+            start:Date.now()-60000,swaps:[],exercises:[{uid:'bench',exId:'barbell-bench-press',
+              name:'Barbell bench press',kind:'strength',target:{sets:1,reps:8},
+              sets:[{id:'one',t:'n',done:true,r:'8',w:'135',u:'lb'}]}]});
+        }""")
+        await page.reload()
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideSpoken").uncheck()
+        await page.locator("#guideEffort").uncheck()
+        await page.locator("#guideStart").click()
+        await expect(status).to_contain_text("Optional cool-down")
+        current=await persisted()
+        assert not current.get("phaseTimer") and not current.get("prePost")
+        await page.locator('[data-act="finishW"]').first.click()
+        await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+        unplanned=await page.evaluate("()=>RWDB.get('sessions','undirected-cooldown')")
+        assert unplanned["setCount"]==1 and not unplanned.get("prePost")
         offline = await browser.new_context(viewport={"width":390,"height":844})
         cloud_requests=[]
         async def phase_route(r):

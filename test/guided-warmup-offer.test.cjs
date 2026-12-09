@@ -26,9 +26,15 @@ test("planned warm-up keeps its own cue and note", () => {
   const w = workout({warmupNote:"5 min bike"}), cue = P.nextGuidedCue(w, next(w));
   assert.match(cue.message, /planned warm-up/); assert.strictEqual(cue.showNote, true); assert.ok(!cue.general);
 });
-test("no general offer for cool-down; final set goes to a planned cool-down only", () => {
+test("after the final set, guided cool-down is optional and a saved target still takes precedence", () => {
   const w = workout(); w.exercises[0].sets.forEach(z => { z.done = true; z.w = "135"; z.r = "8"; });
-  assert.strictEqual(P.nextGuidedCue(w, null), null);
+  const cue = P.nextGuidedCue(w, null);
+  assert.strictEqual(cue.phase, "cooldown");
+  assert.strictEqual(cue.general, true);
+  assert.match(cue.message, /finish your workout/);
+  assert.strictEqual(P.records(w).cooldown, undefined);
+  w.phaseTargets={version:1,cooldown:4};
+  assert.match(P.nextGuidedCue(w,null).message,/planned cool-down.*4 minutes/);
 });
 test("'I already warmed up' asks for minutes; it never records a guess", () => {
   for (const t of ["I already warmed up", "already warmed up", "I warmed up at home"])

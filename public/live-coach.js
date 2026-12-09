@@ -24,7 +24,7 @@ window.RWLiveCoach = (() => {
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
       ${previewOnly ? "" : `<p class="small mute" id="liveCoachLimitNotice" role="status" hidden></p>`}
-      ${feedback ? `<p id="liveCoachFeedbackHold" class="small mute" hidden>Workout check-in waiting. End live voice to save an answer directly to the workout.</p>
+      ${feedback ? `<p id="liveCoachFeedbackHold" class="small mute" hidden>Type your check-in below to save it to the workout without ending live voice.</p>
       <div class="stack" id="liveCoachFeedback" hidden>
         <p id="liveCoachFeedbackQuestion" role="status"></p>
         <form id="liveCoachFeedbackForm" class="row coach-entry">
@@ -135,7 +135,7 @@ window.RWLiveCoach = (() => {
         setSave.disabled=setCancel.disabled=setSaving;
       }
       if (lastFeedback) {
-        lastFeedback.hidden = (!call && !!target) || !lastSetFeedback.available();
+        lastFeedback.hidden = !!target || !lastSetFeedback.available();
         lastFeedback.disabled = !!speech;
         lastFeedback.textContent = call ? "End voice and log last set feedback" : "Log last set feedback";
       }
@@ -158,7 +158,7 @@ window.RWLiveCoach = (() => {
         confirmButton.disabled = cancelButton.disabled = busy;
       }
       if (feedbackCard) {
-        feedbackCard.hidden = !target || !!call;
+        feedbackCard.hidden = !target;
         feedbackHold.hidden = !target || !call;
         if (target?.key !== shownFeedback?.key) feedbackText.value = target?.draft || "";
         shownFeedback = target;
@@ -166,8 +166,9 @@ window.RWLiveCoach = (() => {
         if (feedbackQuestion.textContent !== question) feedbackQuestion.textContent = question;
         feedbackText.placeholder = target?.kind === "heartRate" ? "Heart rate (bpm)" : "How it felt";
         feedbackText.inputMode = target?.kind === "heartRate" ? "numeric" : "text";
-        feedbackText.disabled = feedbackSave.disabled = feedbackSpeak.disabled = feedbackSkip.disabled = busy || !target;
-        feedbackSpeak.hidden = !onDeviceCheckIn || locallyMuted;
+        feedbackText.disabled = feedbackSave.disabled = feedbackSkip.disabled = !!speech || !target;
+        feedbackSpeak.disabled = busy || !target;
+        feedbackSpeak.hidden = !!call || !onDeviceCheckIn || locallyMuted;
         feedbackStop.hidden = !readingFeedback && !(speech?.automatic && speech.listening);
         feedbackStop.textContent = readingFeedback ? "Stop feedback prompt" : "Stop feedback mic";
         if (onDeviceCheckIn && target?.handsFree && !target.draft && feedback.speak && target.key !== attemptedFeedback && !busy &&
@@ -378,9 +379,12 @@ window.RWLiveCoach = (() => {
       await runTurn(current,event.detail.text,true);
     }
     async function sendTyped(words, feedbackKey) {
-      if (!words || speech || call || document.hidden) return;
+      if (!words || speech || document.hidden) return;
+      // In a live conversation, only the explicit form for the exact
+      // local check-in can write. Don't touch the call's audio stream.
+      if (call && (!feedbackKey || feedback?.get()?.key !== feedbackKey)) return;
       if (feedbackKey) attemptedFeedback = feedbackKey;
-      stopPlayback();
+      if (!call) stopPlayback();
       const current = speech = {controller:new AbortController(),listening:false,feedbackKey};
       controls();
       await runTurn(current,words,false);

@@ -201,3 +201,20 @@ test('Coach names only catalog movements in contextual phase steps without infer
    assert.doesNotMatch(P.coachStatus({...w,readiness:{level:'urgent'}},'cooldown','guide','full'),/Elliptical/);
  } finally {globalThis.RW=prior;}
 });
+
+test('Guided Coach offers an unplanned cool-down only after working sets end',()=>{
+ const w=workout(true), before=structuredClone(w);
+ const cue=P.nextGuidedCue(w,null);
+ assert.equal(cue.phase,'cooldown');
+ assert.equal(cue.general,true);
+ assert.match(cue.message,/Optional cool-down.*finish your workout/);
+ assert.deepEqual(w,before);
+ assert.equal(P.nextGuidedCue(workout(),null),null);
+ assert.equal(P.nextGuidedCue({...w,interval:{}},null),null);
+ assert.equal(P.nextGuidedCue(w,{e:w.exercises[0]}),null);
+ const recorded={...w,prePost:P.change(w,{phase:'cooldown',action:'skipped',category:'general'},10)};
+ assert.equal(P.nextGuidedCue(recorded,null),null);
+ const timer={...w,phaseTimer:P.timerChange(w,{phase:'cooldown',action:'start',minutes:5},10)};
+ assert.match(P.nextGuidedCue(timer,null,11).message,/timer is running/);
+ assert.match(P.nextGuidedCue({...w,readiness:{level:'urgent'}},null).message,/Stop exercising/);
+});

@@ -177,6 +177,13 @@
       return {phase,showNote:false,general:true,message:'Before your first set, an optional warm-up: about 5 minutes of easy activity, building gradually.'+easy+
         ' Say “start warm-up” for a timer or “skip warm-up” to go straight to your first set.'};
     }
+    if(phase==='cooldown'&&!targets?.cooldown&&activeTimer?.phase!=='cooldown'){
+      // Optional close-out after working sets, even without a plan target.
+      // The suggestion cannot start a timer, log activity, or block Finish.
+      const step=plan('cooldown','general',workout).steps[0];
+      return {phase,showNote:false,general:true,message:'Working sets are done. Optional cool-down: '+step+
+        ' Say “start cool-down” for a timer, or finish your workout when ready.'};
+    }
     if(!targets?.[phase]&&!(phase==='warmup'&&hasNote)&&activeTimer?.phase!==phase)return null;
     const label=labels[phase];
     if(activeTimer?.phase===phase){
