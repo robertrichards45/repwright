@@ -144,6 +144,12 @@ async def main():
 
         status=page.locator("#guidedStatus")
         guide_confirm=page.locator('[data-act="guideConfirm"]')
+        for incomplete in ("Second set done: seven reps", "Set 2 complete: seven reps at 135"):
+            await dictate(incomplete)
+            await expect(status).to_contain_text("Give the actual reps and weight with a unit (lb or kg), or say bodyweight. Nothing was logged.")
+            await expect(guide_confirm).to_have_count(0)
+            assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==before_voice
+            assert paid==[], "An incomplete numbered lift must stay local."
         await dictate("Third set done: seven reps at 135 pounds")
         await expect(status).to_contain_text("That set number doesn’t match the next unfinished set.")
         await expect(guide_confirm).to_have_count(0)
@@ -168,8 +174,16 @@ async def main():
         assert not saved_sets[1].get("feedback")
         assert after_voice[1]==before_voice[1]
         assert paid==[] and errors==[]
+        await page.goto(BASE+"/#coach")
+        coach_input=page.get_by_role("textbox",name="Message")
+        await coach_input.fill("Set 2 complete: seven reps at 135")
+        await coach_input.press("Enter")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Give the actual reps and weight with a unit (lb or kg)")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("On-device answer")
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==after_voice
+        assert paid==[] and errors==[]
         await browser.close()
-    print("PASS Chromium: typed and deliberate Guided ordinal strength entry require review and save only the exact next set; wrong ordinals, stale edits, and written guides do not write or call AI.")
+    print("PASS Chromium: typed and deliberate Guided ordinal strength entry require review and save only the exact next set; incomplete and wrong ordinals, stale edits, and written guides do not write or call AI.")
 
 if __name__=="__main__":
     asyncio.run(main())

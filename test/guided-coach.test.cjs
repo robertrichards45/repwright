@@ -1225,3 +1225,23 @@ test("numbered set shorthand cannot infer an unresolved load, question or second
     "Second set done: seven reps at 135 lb; the next station is busy"
   ])assert.notEqual(RWGuided.parse(text).type,"set",text);
 });
+
+test("incomplete numbered working sets request local clarification only for explicit numeric slots",()=>{
+  for(const text of [
+    "Second set done: seven reps", "Set 2 complete: seven reps at 135", "Set 2 complete: seven reps at",
+    "Hey Coach, second set done: eight eight reps at 135 pounds.", "Second set done: 0 reps bodyweight",
+    "Second set done: seven reps at eight eight pounds", "Second set done: 101 reps at 135 pounds"
+  ])assert.deepEqual(RWGuided.parse(text),{type:"incomplete_numbered_set",ordinal:2},text);
+  for(const text of [
+    "Second set done", "Set 2 complete: a nice effort", "Second set done: seven",
+    "Second set done: and reps", "If second set is done: seven reps at 135",
+    "Second set done: seven reps at 135?", "Second set done: seven reps at 135\nconfirm",
+    "Second set done: seven reps and go home", "Second set done: seven reps at 135 pounds and change my workout",
+    "Second set done: seven minutes", "Second set done: skip rest", "Second set done: correct my last set",
+    "Set 0 done: seven reps", "set 100 done: seven reps",
+    "Second set done: seven reps at 135, and it felt about right",
+    "Second set done: seven reps at 135; the next station is busy",
+  ])assert.notEqual(RWGuided.parse(text).type,"incomplete_numbered_set",text);
+  assert.equal(RWGuided.parse("Second set done: seven reps at 135 pounds").type,"set");
+  assert.equal(RWGuided.parse("Second set done: seven reps at 135, and it felt about right").type,"invalid_set_effort");
+});

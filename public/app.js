@@ -7887,7 +7887,9 @@ function coachMusicTurn(words,signal) {
 function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
 }
+const incompleteNumberedSetHelp="Give the actual reps and weight with a unit (lb or kg), or say bodyweight. Nothing was logged.";
 function liveCoachSetDraft(workout,words) {
+  if(RWGuided.parse(words).type==="incomplete_numbered_set")return {text:incompleteNumberedSetHelp};
   const label=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)\s*[:.,-]?\s*(.+)$/i.exec(words.trim());
   const ordinals={first:1,second:2,third:3,fourth:4,fifth:5,sixth:6};
   const plain=words.replace(/^log\s+(?:(?:my|the|this)\s+)?set\s*[:.,-]?\s*/i,"log ");
@@ -7900,7 +7902,7 @@ function liveCoachSetDraft(workout,words) {
   const next=nextOpenSet(),e=next?.e,z=e?.sets[next.si];
   if(!z||e.kind!=="strength"||e.assisted||e.timed||e.sides||e.group||z.t!=="n")
     return {text:"Use Train to log this set. Live Coach can review regular strength working sets."};
-  const number=setLabelSeq(e)[next.si], requested=label?(label[2]?Number(label[2]):ordinals[label[1].toLowerCase()]):null;
+  const number=setLabelSeq(e)[next.si], requested=command.ordinal??(label?(label[2]?Number(label[2]):ordinals[label[1].toLowerCase()]):null);
   if(requested!=null&&String(requested)!==String(number))return {text:"That set number doesn’t match the next unfinished set. Nothing was logged."};
   const basis=e.loadBasis??loadBasisFor(exOf(e.exId));
   if(!command.bodyweight&&(command.load==null||!command.unit))return {text:"Say the reps and actual weight with units, or say bodyweight. Nothing was logged."};
@@ -10523,6 +10525,10 @@ async function ask(q) {
     if(phaseGuide){await coachPost(q,phaseGuide);return;}
     const music=coachMusicTurn(q);
     if(music){const result=await music;if(result?.text)await coachPost(q,result.text);return;}
+    if(RWGuided.parse(q).type==="incomplete_numbered_set"){
+      await coachPost(q,incompleteNumberedSetHelp,{movementNoWriteAt:Date.now()});
+      return;
+    }
     if(coachOverallFeedbackRequested(q)){await openCoachOverallFeedback();return;}
     if(coachSetNoteRequested(q)){await showCoachSavedSetNote(q);return;}
     const intake=readCoachIntake(q);
@@ -12166,7 +12172,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, incompleteNumberedSetHelp, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
