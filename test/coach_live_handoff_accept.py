@@ -87,7 +87,7 @@ async def main():
         # is not running. Model tool calls cannot commit it.
         await page.evaluate("""async()=>{
           const s=await RWDB.get('kv','state');
-          s.voiceEngine='cedar';s.settings.guideAutoStart=false;s.settings.restDefault=0;
+          s.voiceEngine='cedar';s.settings.guideAutoStart=false;s.settings.restDefault=0;s.settings.automaticWorkoutReviews=false;
           await RWDB.put('kv','state',s);
           await RWDB.put('kv','active',{id:'live-set-test',name:'Live logging',start:Date.now(),swaps:[],
             exercises:[{uid:'bench',name:'Barbell bench press',exId:'barbell-bench-press',kind:'strength',
@@ -125,6 +125,23 @@ async def main():
         assert (await sets())[0]["r"]=="8" and (await sets())[0]["w"]=="135"
         assert len(handshakes)==2 and await page.evaluate("fixtureMicStopped")==0
         assert "Barbell bench press, set 1: 8 reps at 135 lb" in (await readback("latest-after-confirm"))["say"]
+        await tool("beyondrep_review_feedback","unsolicited-feedback","That last set was hard.")
+        await page.wait_for_function("()=>fixtureCoachEvents.some(e=>e.item?.call_id==='unsolicited-feedback')")
+        await expect(review).to_be_hidden()
+        await tool("beyondrep_review_feedback","review-feedback","Save my last set feedback: Hard after the seventh rep")
+        feedback_review=page.get_by_role("region",name="Review set feedback")
+        await expect(feedback_review).to_contain_text("Hard after the seventh rep")
+        assert not (await sets())[0].get("feedback")
+        result=await page.evaluate("()=>JSON.parse(fixtureCoachEvents.find(e=>e.item?.call_id==='review-feedback').item.output)")
+        assert result["saved"] is False and "seventh" not in result["say"]
+        await feedback_review.get_by_role("button",name="Save feedback",exact=True).click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Feedback saved for")
+        assert (await sets())[0]["feedback"]["note"]=="Hard after the seventh rep"
+        assert len(handshakes)==2 and await page.evaluate("fixtureMicStopped")==0
+        await tool("beyondrep_review_feedback","existing-feedback","Save my last set feedback: Change that to easy")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("already has feedback")
+        assert (await sets())[0]["feedback"]["note"]=="Hard after the seventh rep"
+        saved_workout = await page.evaluate("()=>RWDB.get('kv','active')")
         # The answer comes from the current saved log, not the conversation's
         # opening snapshot or a copy of the earlier staged set.
         await page.evaluate("""async()=>{
@@ -160,6 +177,24 @@ async def main():
           await RWDB.put('kv','active',{...entry,id:'replacement-workout'});
         }""")
         assert "active workout changed" in (await readback("latest-replacement"))["say"]
+        # Exercise the user-visible finish/history flow on the original,
+        # confirmed workout, not the later synthetic conflict snapshots.
+        await page.evaluate("entry=>RWDB.put('kv','active',entry)", saved_workout)
+        await page.reload()
+        await page.goto(BASE+"/#train")
+        await page.locator('[data-act="finishW"]').first.click()
+        await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+        await expect(page.get_by_text("You logged 1 working set",exact=False)).to_be_visible()
+        await expect(page.get_by_text("1 of 2 planned sets logged",exact=False)).to_be_visible()
+        persisted = await page.evaluate("()=>RWDB.get('sessions','live-set-test')")
+        assert persisted["exercises"][0]["sets"][0]["feedback"]["note"]=="Hard after the seventh rep"
+        assert len(persisted["exercises"][0]["sets"])==1
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        await page.get_by_role("link",name="View session",exact=True).click()
+        await expect(page.get_by_text("Hard after the seventh rep",exact=False)).to_be_visible()
+        await page.reload()
+        await expect(page.get_by_text("Hard after the seventh rep",exact=False)).to_be_visible()
+        assert len(handshakes)==2
         assert not other_calls, other_calls
         assert not errors, errors
         await browser.close()

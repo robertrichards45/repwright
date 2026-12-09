@@ -6882,6 +6882,29 @@ function liveCoachSetDraft(workout,words) {
       :{text:result.reason==="storage"?"The set couldn’t be saved. Check Train and try again.":"The workout or next set changed. Nothing was logged."};
   }};
 }
+function liveCoachFeedbackDraft(workout,words) {
+  const request=/^(?:please )?(?:save|log|record) (?:my |the )?(?:last set feedback|feedback (?:for|on) (?:my |the )?last set)(?:\s*[:.,-]\s*|\s+)(.+)$/i.exec(words.trim());
+  if(!request)return null;
+  const note=request[1].trim(), parsed=RWGuided.parseFeedback(note);
+  if(!parsed.note||note.length>300)return {text:"Give a short note to review. No feedback was saved."};
+  if(ACTIVE!==workout||!workout)return {text:"Reopen the workout in Train. No feedback was saved."};
+  const latest=lastLoggedSet(workout);
+  if(!latest||latest.exercise.kind!=="strength"||latest.exercise.skipped)
+    return {text:"I couldn’t identify a completed lifting set here. No feedback was saved."};
+  const {exercise,set,si}=latest;
+  if(set.feedback)return {text:"That set already has feedback. Use the set’s feedback button in Train to edit it."};
+  const at=set.at, expires=Date.now()+45000;
+  const valid=()=>ACTIVE===workout&&!document.hidden&&Date.now()<=expires&&!exercise.skipped&&
+    set.done&&set.at===at&&!set.feedback&&lastLoggedSet(workout)?.set===set;
+  return {kind:"feedback",text:"Feedback is ready to review. Tap Save feedback in BeyondRep. Nothing is saved yet.",
+    summary:`${exercise.name}, set ${setLabelSeq(exercise)[si]}: ${parsed.note}`,
+    commit:async()=>{
+      if(!valid())return {text:"The lifting set or review changed. No feedback was saved."};
+      const result=await saveGuidedPromptAnswer({type:"effort",workout,exercise,set,valid},parsed.note);
+      return result.ok?{text:`Feedback saved for ${exercise.name}, set ${setLabelSeq(exercise)[si]}.`,saved:true}:
+        {text:"The feedback couldn’t be saved. Check Train and try again."};
+    }};
+}
 async function readLiveCoachSet(workout) {
   const active=()=>ACTIVE?.id===workout.id&&ACTIVE?.start===workout.start&&!document.hidden;
   if(!active())return {text:"The active workout changed. Reopen Live Coach to check the new workout."};
@@ -6945,7 +6968,8 @@ function liveCoach(previewOnly = false) {
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
     autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
-    setCapture:openedWorkout?{review:words=>liveCoachSetDraft(openedWorkout,words),latest:()=>readLiveCoachSet(openedWorkout),local:!commandEnabled}:undefined,
+    setCapture:openedWorkout?{review:words=>liveCoachSetDraft(openedWorkout,words),feedback:words=>liveCoachFeedbackDraft(openedWorkout,words),
+      latest:()=>readLiveCoachSet(openedWorkout),local:!commandEnabled}:undefined,
     lastSetFeedback:openedWorkout ? {available:() => !!localLastSet(), open:() => {
       const last = localLastSet();
       if (last) feedbackEditor(openedWorkout,last.exercise,last.set);
