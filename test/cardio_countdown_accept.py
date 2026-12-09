@@ -350,7 +350,7 @@ async def quiet_countdown_modes(browser):
     assert not posts,posts
     await ctx.close()
 
-async def failed_spoken_interval_reading(browser, *, interrupted_write=False):
+async def failed_spoken_interval_reading(browser, *, interrupted_write=False, paused_recovery=False):
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     unexpected=[]
@@ -430,7 +430,29 @@ async def failed_spoken_interval_reading(browser, *, interrupted_write=False):
     assert local["scoped"], "the exact numeric draft must survive before the original write returns"
     (retained,)=local["scoped"]
     assert (retained["bpm"],retained["workoutId"],retained["setId"])==(148,"failed-spoken-hr","review-first")
-    await page.clock.fast_forward(60500)
+    if paused_recovery:
+        pause=page.locator('#intervalTimer [data-act=intervalPause]')
+        resume=page.locator('#intervalTimer [data-act=intervalResume]')
+        await pause.click()
+        await expect(resume).to_be_visible()
+        paused=await read()
+        assert paused["interval"]["end"]==0 and paused["interval"]["pausedMs"]>0
+        assert paused["exercises"]==before["exercises"]
+        await page.clock.fast_forward(120000)
+        await expect(resume).to_be_visible()
+        assert await read()==paused and await calls()==listens
+        await resume.click()
+        await expect(pause).to_be_visible()
+        running=await read()
+        clock=running["interval"]
+        assert clock["end"]>before["interval"]["end"]+60000 and not clock.get("pausedMs")
+        assert {k:v for k,v in clock.items() if k not in ("end","pausedMs")}=={
+            k:v for k,v in paused["interval"].items() if k not in ("end","pausedMs")}
+        assert running["exercises"]==before["exercises"] and await calls()==listens
+        now=await page.evaluate("()=>Date.now()")
+        await page.clock.fast_forward(clock["end"]-now+500)
+    else:
+        await page.clock.fast_forward(60500)
     await expect(page.get_by_text("Go hard · Round 2 of 2",exact=True)).to_be_visible()
     after_round=await read()
     rows=after_round["exercises"][0]["sets"]
@@ -730,6 +752,7 @@ async def main():
         await quiet_countdown_modes(browser)
         await failed_spoken_interval_reading(browser)
         await failed_spoken_interval_reading(browser,interrupted_write=True)
+        await failed_spoken_interval_reading(browser,paused_recovery=True)
         await browser.close()
     print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart comparable readings; returning after expired hidden timers reconciles progress without late chimes; paused intervals survive reload without false chimes or extra records; delayed chimes only play for the current boundary")
 

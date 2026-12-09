@@ -923,6 +923,8 @@ window.RWGuidedSession = (() => {
     const heartRateDrafts=new Map(), pendingHeartRateDrafts=new Map(), heartRateDraftMaxAge=2*60*60*1000, heartRateDraftLimit=16;
     const heartRateDraftStorage="beyondrep.interval-heart-rate-retry.v1";
     let loadedHeartDrafts=false;
+    const validIntervalClockId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{8,80}$/.test(value);
+    const heartDraftEffort=exercise=>/\bbrisk\b/i.test(exercise?.target?.reps)?"brisk":"";
     function saveHeartDrafts(){
       try{
         const entries=[...new Map([...heartRateDrafts,...pendingHeartRateDrafts]).values()]
@@ -944,10 +946,12 @@ window.RWGuidedSession = (() => {
           if(!entry||!["workoutId","exerciseId","exId","setId"].every(k=>identifier(entry[k]))||
              !["bpm","captured","started","row","round","deadline","work","recovery"].every(k=>Number.isSafeInteger(entry[k]))||
              entry.bpm<1||entry.bpm>300||entry.started<=0||entry.captured<entry.started||entry.deadline<=entry.captured||
-             entry.row<0||entry.round<0||entry.work<=0||entry.recovery<=0||!["","brisk"].includes(entry.effort))continue;
-          const {bpm,captured,started,row,round,deadline,work,recovery,effort,workoutId,exerciseId,exId,setId}=entry;
+             entry.row<0||entry.round<0||entry.work<=0||entry.recovery<=0||!["","brisk"].includes(entry.effort)||
+             (Object.hasOwn(entry,"clockId")&&!validIntervalClockId(entry.clockId)))continue;
+          const {bpm,captured,started,row,round,deadline,work,recovery,effort,workoutId,exerciseId,exId,setId,clockId}=entry;
           const key=JSON.stringify([workoutId,started,exerciseId,exId,setId]);
-          heartRateDrafts.set(key,{key,bpm,captured,started,row,round,deadline,work,recovery,effort,workoutId,exerciseId,exId,setId});
+          heartRateDrafts.set(key,{key,bpm,captured,started,row,round,deadline,work,recovery,effort,workoutId,exerciseId,exId,setId,
+            ...(clockId?{clockId}:{})});
         }
       }catch{}
     }
@@ -966,15 +970,26 @@ window.RWGuidedSession = (() => {
       if(set?.id!==draft.setId||set.hr||exercise.sets.filter(z=>z.id===draft.setId).length!==1)return null;
       return {exercise,set};
     }
-    function sameHeartDraftRecovery(draft,workout,interval){
-      return !!interval&&workout.interval===interval&&(!draft.clock||interval===draft.clock)&&interval.phase==="recovery"&&
-        interval.exercise===draft.exerciseId&&interval.exId===draft.exId&&interval.index===draft.round&&
-        interval.sets?.[draft.round]===draft.setId&&interval.end===draft.deadline&&
-        interval.work===draft.work&&interval.recovery===draft.recovery&&!(interval.pausedMs>0);
+    function sameHeartDraftRecovery(draft,workout,interval,exercise){
+      if(!interval||workout.interval!==interval||interval.phase!=="recovery"||
+         interval.exercise!==draft.exerciseId||interval.exId!==draft.exId||interval.index!==draft.round||
+         interval.sets?.[draft.round]!==draft.setId||interval.work!==draft.work||interval.recovery!==draft.recovery||
+         heartDraftEffort(exercise)!==draft.effort)return false;
+      if(!draft.clockId)return !Object.hasOwn(interval,"clockId")&&(!draft.clock||interval===draft.clock)&&
+        interval.end===draft.deadline&&!Object.hasOwn(interval,"pausedMs");
+      if(interval.clockId!==draft.clockId)return false;
+      // A lawful pause freezes the current recovery; resume can only move its
+      // deadline forward. Neither permits a replacement timer or changed round.
+      return interval.end===0
+        ? Number.isInteger(interval.pausedMs)&&interval.pausedMs>0&&interval.pausedMs<=draft.recovery*1000
+        : Number.isSafeInteger(interval.end)&&interval.end>=draft.deadline&&!Object.hasOwn(interval,"pausedMs");
     }
-    const completedHeartDraft=(draft,set)=>set.done===true&&set.at===draft.deadline&&
-      set.interval?.work===draft.work&&set.interval.recovery===draft.recovery&&
-      (set.interval.effort??"")===draft.effort;
+    const completedHeartDraft=(draft,set)=>set.done===true&&set.interval?.work===draft.work&&
+      set.interval.recovery===draft.recovery&&(set.interval.effort??"")===draft.effort&&
+      (draft.clockId
+        ? set.intervalClockId===draft.clockId&&set.intervalClockRound===draft.round&&
+          Number.isSafeInteger(set.at)&&set.at>=draft.captured
+        : !Object.hasOwn(set,"intervalClockId")&&!Object.hasOwn(set,"intervalClockRound")&&set.at===draft.deadline);
     function pruneHeartRateDrafts(){
       loadHeartDrafts();
       if(!heartRateDrafts.size&&!pendingHeartRateDrafts.size)return;
@@ -984,7 +999,7 @@ window.RWGuidedSession = (() => {
         for(const [key,draft] of entries){
           const row=exactHeartDraftRow(draft,workout);
           if(!row||now<draft.captured||now-draft.captured>=heartRateDraftMaxAge||
-             !(completedHeartDraft(draft,row.set)||!row.set.done&&sameHeartDraftRecovery(draft,workout,workout.interval)))
+             !(completedHeartDraft(draft,row.set)||!row.set.done&&sameHeartDraftRecovery(draft,workout,workout.interval,row.exercise)))
             changed=entries.delete(key)||changed;
         }
       }
@@ -1002,18 +1017,19 @@ window.RWGuidedSession = (() => {
       const {workout,exercise,set}=target, clock=workout?.interval;
       const key=heartRowKey(workout,exercise,set), captured=Date.now();
       if(!key||!clock||set.done||!Number.isInteger(clock.index)||!Number.isSafeInteger(clock.end)||clock.end<=captured||
-         !Number.isInteger(clock.work)||clock.work<=0||!Number.isInteger(clock.recovery)||clock.recovery<=0)return null;
+         !Number.isInteger(clock.work)||clock.work<=0||!Number.isInteger(clock.recovery)||clock.recovery<=0||
+         (Object.hasOwn(clock,"clockId")&&!validIntervalClockId(clock.clockId)))return null;
       const draft={key,bpm,captured,clock,workoutId:workout.id,started:workout.start,exerciseId:exercise.uid,
         exId:exercise.exId,setId:set.id,row:exercise.sets.indexOf(set),round:clock.index,deadline:clock.end,
-        work:clock.work,recovery:clock.recovery,effort:/\bbrisk\b/i.test(exercise.target?.reps)?"brisk":""};
-      return exactHeartDraftRow(draft,workout)?.set===set&&sameHeartDraftRecovery(draft,workout,clock)?draft:null;
+        work:clock.work,recovery:clock.recovery,effort:heartDraftEffort(exercise),...(clock.clockId?{clockId:clock.clockId}:{})};
+      return exactHeartDraftRow(draft,workout)?.set===set&&sameHeartDraftRecovery(draft,workout,clock,exercise)?draft:null;
     }
     function retainHeartDraft(draft,reason,target){
       if(!["storage","busy","unverified"].includes(reason))return false;
       pruneHeartRateDrafts();
       const workout=state().ACTIVE, row=exactHeartDraftRow(draft,workout);
       if(!row||Date.now()<draft.captured||Date.now()-draft.captured>=heartRateDraftMaxAge||
-         !(completedHeartDraft(draft,row.set)||!row.set.done&&sameHeartDraftRecovery(draft,workout,workout.interval)))return false;
+         !(completedHeartDraft(draft,row.set)||!row.set.done&&sameHeartDraftRecovery(draft,workout,workout.interval,row.exercise)))return false;
       heartRateDrafts.delete(draft.key);
       heartRateDrafts.set(draft.key,draft);
       while(heartRateDrafts.size>heartRateDraftLimit)heartRateDrafts.delete(heartRateDrafts.keys().next().value);
