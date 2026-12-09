@@ -3725,15 +3725,25 @@ function workoutNotesEditor(workout) {
     if(guidedWrite||workoutPhaseWrite||finishingWorkout||localActiveWrites)
       return toast("Another workout update is saving. Try again in a moment.");
     const note=String(new FormData(event.currentTarget).get("note")||"").trim().slice(0,1000);
-    const expected=guidedWorkoutKey(workout),next=JSON.parse(expected);
-    next.workoutNote=note;
+    const expected=guidedWorkoutKey(workout);
+    const changed=()=>toast("The workout changed. Your notes weren’t saved.");
     button.disabled=true;
     guidedWrite=true;
     try {
-      if(!await RWDB.compareAndPutActive(expected,next))
-        return toast("The workout changed. Your notes weren’t saved.");
-      if(ACTIVE===workout&&guidedWorkoutKey(workout)===expected)workout.workoutNote=note;
-      else queueOtherWindowRefresh();
+      // Only this note is being edited. Start from the saved workout so
+      // another window's sets and feedback survive this edit.
+      const latest=await RWDB.get("kv","active");
+      if(!dialog.isConnected)return;
+      if(!workout.id||latest?.id!==workout.id||latest.start!==workout.start||
+         latest.workoutNote!==original||ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||
+         localActiveWrites)return changed();
+      const savedKey=guidedWorkoutKey(latest);
+      latest.workoutNote=note;
+      if(!await RWDB.compareAndPutActive(savedKey,latest))return changed();
+      const unchanged=ACTIVE===workout&&guidedWorkoutKey(workout)===expected;
+      if(ACTIVE===workout&&(!unchanged||savedKey!==expected))activeSyncBase??=expected;
+      if(unchanged)workout.workoutNote=note;
+      if(!unchanged||savedKey!==expected)queueOtherWindowRefresh();
       if(!dialog.isConnected)return;
       closeSheet();
       render();
