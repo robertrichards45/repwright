@@ -8873,6 +8873,72 @@ function coachIntakeVoiceReply(text){
     return coachIntakeTypedHint;
   return null;
 }
+async function prepareReviewedFoodPortion(request) {
+  const fail=message=>({message});
+  if(request.unsupported) return fail("Nothing was logged. For one exact food already in Nutrition, type ‘I ate 1 saved portion of Turkey wrap for lunch today.’ For anything else, use Nutrition → Manual entry.");
+  if(!S.settings.nutritionOn)return fail("Nutrition is hidden. Turn it on in Settings before logging a saved portion. Nothing was logged.");
+  if(!RWDB.appendReviewedFoodEntry)return fail("Reload BeyondRep before reviewing a saved meal entry. Nothing was logged.");
+  const reviewTime=new Date(), localDay=ymd(reviewTime);
+  const day=ymd(addDays(reviewTime,request.day==="yesterday"?-1:0));
+  const validUntil=Math.min(+reviewTime+15*60000,+addDays(reviewTime,1));
+  const key=name=>typeof name==="string"?name.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase():"";
+  let days;
+  try { days=await RWDB.all("meals"); }
+  catch { return fail("I couldn’t read the Nutrition diary on this device. Nothing was logged."); }
+  const matches=days.flatMap(([sourceDay,rows])=>localFoodIntakeDay(sourceDay)&&sourceDay<=localDay&&Array.isArray(rows)?
+    rows.filter(row=>row&&!row.coachIntake&&key(row.name)===key(request.foodName)).map(row=>({sourceDay,row})):[]);
+  if(matches.length!==1) return fail(matches.length?
+    "More than one diary portion has that exact name. I can’t tell which to reuse. Nothing was logged. Open Nutrition to enter the correct portion.":
+    "I couldn’t find an exact previously saved diary portion with that name. Nothing was logged. Open Nutrition to enter it manually.");
+  const {sourceDay,row}=matches[0];
+  if(typeof row.id!=="string"||!row.id||days.find(([d])=>d===sourceDay)[1].filter(f=>f?.id===row.id).length!==1)
+    return fail("That portion doesn’t have a unique saved record. Nothing was logged. Use Manual entry in Nutrition.");
+  const meal=coachIntakeMeals[request.meal], quantity=request.quantity;
+  const item={id:uid(),name:row.name,coachIntake:{version:1,meal:request.meal,quantity}};
+  if(typeof row.src==="string"&&row.src.trim())item.src=row.src.slice(0,120);
+  let nutrients=0;
+  for(const [field] of foodLogFields){
+    if(row[field]==null||(typeof row[field]==="string"&&!row[field].trim()))continue;
+    const amount=foodValueRecorded(row,field)?Number(row[field])*quantity:NaN;
+    if(!Number.isFinite(amount)||amount<0||amount>(field==="cal"?20000:2500))
+      return fail("That saved portion’s nutrition values can’t be reused safely for this amount. Nothing was logged. Use Manual entry in Nutrition.");
+    item[field]=Math.round(amount*1000)/1000;
+    nutrients++;
+  }
+  if(!nutrients)
+    return fail("No nutrition values are recorded for that saved portion. Nothing was logged. Use Manual entry in Nutrition.");
+  if(row.calFromMacros===true&&Object.hasOwn(item,"cal"))item.calFromMacros=true;
+  if(ymd()!==localDay||Date.now()>=validUntil)
+    return fail("The date changed while I reviewed the portion. Ask again for the right day. Nothing was logged.");
+  const sourceExpected=JSON.stringify(row), itemExpected=JSON.stringify(item);
+  const dateLabel=parseYmd(day).toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric",year:"numeric"});
+  const portion=savedPortionText(quantity);
+  const facts=foodLogFields.map(([field,label])=>Object.hasOwn(item,field)?
+    `${label}: ${item[field]}${field==="cal"?" kcal":" g"}`:`${label}: not recorded`);
+  const sourceLabel=[item.src,item.calFromMacros?"calories calculated from saved macros":""].filter(Boolean).join(" · ");
+  const reason=sourceLabel?"Saved source: "+sourceLabel.slice(0,180)+". Unknown values stay unknown.":
+    "Uses this exact previously saved diary portion. Unknown values stay unknown.";
+  return {review:{sourceDay,sourceId:row.id,sourceExpected,day,item,itemExpected,localDay,validUntil,
+    meal,portion,dateLabel,facts,reason}};
+}
+async function saveReviewedFoodPortion(review,{claim=()=>true,focusDiary=false}={}) {
+  const {sourceDay,sourceId,sourceExpected,day,item,itemExpected,localDay,validUntil,meal,portion,dateLabel}=review;
+  if(!S.settings.nutritionOn||ymd()!==localDay||Date.now()>=validUntil)
+    return {ok:false,reason:"review-invalid",message:"This food review expired or the diary isn’t available. Ask again for the correct day."};
+  if(!claim())return {ok:false,reason:"review-invalid",message:"The workout or check-in changed. Nothing was logged."};
+  const result=await RWDB.appendReviewedFoodEntry({sourceDay,sourceId,sourceExpected,day,item,itemExpected,localDay,validUntil});
+  if(!result?.saved)return {ok:false,reason:"review-invalid",message:result?.reason==="source-changed"?
+    "The baseline portion changed. Ask again to review it.":"That exact food portion or date no longer matches the review. Ask again before saving."};
+  const stored=await RWDB.get("meals",day).catch(()=>null);
+  const exact=Array.isArray(stored)?stored.filter(r=>r?.id===item.id):[];
+  if(exact.length!==1||JSON.stringify(exact[0])!==itemExpected)
+    return {ok:false,reason:"unverified",message:"I couldn’t verify the saved portion. Check Nutrition before trying again."};
+  FOOD[day]=stored;
+  if(focusDiary&&route()==="coach"){fuelDate=day;fuelFollowsToday=day===ymd();}
+  else if(route()==="fuel"&&fuelDate===day)render();
+  return {ok:true,message:`Logged ${portion} of ${item.name} for ${meal.toLowerCase()} on ${dateLabel}.`,
+    undo:{type:"foodIntake",day,entry:exact[0]}};
+}
 async function coachSavedPortionIntake(question, request) {
   const noWrite=content=>coachPost(question,content,{foodIntakeNoWriteAt:Date.now()});
   // A new intake statement supersedes any earlier portion waiting for
@@ -8884,65 +8950,78 @@ async function coachSavedPortionIntake(question, request) {
       coachChangeHandlers.delete(change.id);
     }
   }
-  if(request.unsupported) return noWrite("Nothing was logged. For one exact food already in Nutrition, type ‘I ate 1 saved portion of Turkey wrap for lunch today.’ For anything else, use Nutrition → Manual entry.");
-  if(!S.settings.nutritionOn)return noWrite("Nutrition is hidden. Turn it on in Settings before logging a saved portion. Nothing was logged.");
-  if(!RWDB.appendReviewedFoodEntry)return noWrite("Reload BeyondRep before reviewing a saved meal entry. Nothing was logged.");
-  const reviewTime=new Date(), localDay=ymd(reviewTime);
-  const day=ymd(addDays(reviewTime,request.day==="yesterday"?-1:0));
-  const validUntil=Math.min(+reviewTime+15*60000,+addDays(reviewTime,1));
-  const key=name=>typeof name==="string"?name.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase():"";
-  let days;
-  try { days=await RWDB.all("meals"); }
-  catch { return noWrite("I couldn’t read the Nutrition diary on this device. Nothing was logged."); }
-  const matches=days.flatMap(([sourceDay,rows])=>localFoodIntakeDay(sourceDay)&&sourceDay<=localDay&&Array.isArray(rows)?
-    rows.filter(row=>row&&!row.coachIntake&&key(row.name)===key(request.foodName)).map(row=>({sourceDay,row})):[]);
-  if(matches.length!==1) return noWrite(matches.length?
-    "More than one diary portion has that exact name. I can’t tell which to reuse. Nothing was logged. Open Nutrition to enter the correct portion.":
-    "I couldn’t find an exact previously saved diary portion with that name. Nothing was logged. Open Nutrition to enter it manually.");
-  const {sourceDay,row}=matches[0];
-  if(typeof row.id!=="string"||!row.id||days.find(([d])=>d===sourceDay)[1].filter(f=>f?.id===row.id).length!==1)
-    return noWrite("That portion doesn’t have a unique saved record. Nothing was logged. Use Manual entry in Nutrition.");
-  const meal=coachIntakeMeals[request.meal], quantity=request.quantity;
-  const item={id:uid(),name:row.name,coachIntake:{version:1,meal:request.meal,quantity}};
-  if(typeof row.src==="string"&&row.src.trim())item.src=row.src.slice(0,120);
-  let nutrients=0;
-  for(const [field] of foodLogFields){
-    if(row[field]==null||(typeof row[field]==="string"&&!row[field].trim()))continue;
-    const amount=foodValueRecorded(row,field)?Number(row[field])*quantity:NaN;
-    if(!Number.isFinite(amount)||amount<0||amount>(field==="cal"?20000:2500))
-      return noWrite("That saved portion’s nutrition values can’t be reused safely for this amount. Nothing was logged. Use Manual entry in Nutrition.");
-    item[field]=Math.round(amount*1000)/1000;
-    nutrients++;
-  }
-  if(!nutrients)
-    return noWrite("No nutrition values are recorded for that saved portion. Nothing was logged. Use Manual entry in Nutrition.");
-  if(row.calFromMacros===true&&Object.hasOwn(item,"cal"))item.calFromMacros=true;
-  if(ymd()!==localDay||Date.now()>=validUntil)
-    return noWrite("The date changed while I reviewed the portion. Ask again for the right day. Nothing was logged.");
-  const sourceExpected=JSON.stringify(row), itemExpected=JSON.stringify(item);
-  const dateLabel=parseYmd(day).toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric",year:"numeric"});
-  const portion=savedPortionText(quantity);
-  const facts=foodLogFields.map(([field,label])=>Object.hasOwn(item,field)?
-    `${label}: ${item[field]}${field==="cal"?" kcal":" g"}`:`${label}: not recorded`);
-  const sourceLabel=[item.src,item.calFromMacros?"calories calculated from saved macros":""].filter(Boolean).join(" · ");
+  const {review,message}=await prepareReviewedFoodPortion(request);
+  if(!review)return noWrite(message);
+  const {item,meal,portion,dateLabel,facts,reason}=review;
   return offerCoachChange(question,{title:"Log a saved food portion",foodIntake:true,scopeLabel:`${meal} · ${dateLabel}`,
-    rows:[{label:item.name,after:portion},...facts.map((after,i)=>({label:i===0?"Nutrition copied from the saved portion":"",after}))],
-    reason:sourceLabel?"Saved source: "+sourceLabel.slice(0,180)+". Unknown values stay unknown.":"Uses this exact previously saved diary portion. Unknown values stay unknown."},async()=>{
-    if(!S.settings.nutritionOn||ymd()!==localDay||Date.now()>=validUntil)
-      return {ok:false,reason:"review-invalid",message:"This food review expired or the diary isn’t available. Ask again for the correct day."};
-    const result=await RWDB.appendReviewedFoodEntry({sourceDay,sourceId:row.id,sourceExpected,day,item,itemExpected,localDay,validUntil});
-    if(!result?.saved) return {ok:false,reason:"review-invalid",message:result?.reason==="source-changed"?
-      "The baseline portion changed. Ask again to review it.":"That exact food portion or date no longer matches the review. Ask again before saving."};
-    const stored=await RWDB.get("meals",day).catch(()=>null);
-    const exact=Array.isArray(stored)?stored.filter(r=>r?.id===item.id):[];
-    if(exact.length!==1||JSON.stringify(exact[0])!==itemExpected)
-      return {ok:false,reason:"unverified",message:"I couldn’t verify the saved portion. Check Nutrition before trying again."};
-    FOOD[day]=stored;
-    if(route()==="coach"){fuelDate=day;fuelFollowsToday=day===ymd();}
-    else if(route()==="fuel"&&fuelDate===day)render();
-    return {ok:true,message:`Logged ${portion} of ${item.name} for ${meal.toLowerCase()} on ${dateLabel}. You can undo this entry here.`,
-      undo:{type:"foodIntake",day,entry:exact[0]}};
+    rows:[{label:item.name,after:portion},...facts.map((after,i)=>({label:i===0?"Nutrition copied from the saved portion":"",after}))],reason},async()=>{
+    const result=await saveReviewedFoodPortion(review,{focusDiary:true});
+    return result.ok?{...result,message:result.message+" You can undo this entry here."}:result;
   },`Log ${portion} of ${item.name} for ${meal.toLowerCase()} on ${dateLabel}? Nothing is logged until you confirm.`);
+}
+async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,release}) {
+  const detached="The workout or check-in changed. Nothing was logged.";
+  const id=workout?.id,start=workout?.start;
+  const sameWorkout=record=>typeof id==="string"&&!!id&&Number.isFinite(start)&&record?.id===id&&record?.start===start;
+  const visible=()=>route()==="train"&&!document.hidden&&view?.isConnected&&$("#sheet")===view;
+  const current=()=>visible()&&sameWorkout(ACTIVE)&&valid();
+  const status=view?.querySelector("[data-guide-portion-status]");
+  const note=message=>{if(visible()&&status){status.hidden=false;status.textContent=message;}};
+  if(!current()||!status){release();note(detached);return true;}
+  note("Checking the saved portion on this device…");
+  let prepared;
+  try {prepared=await prepareReviewedFoodPortion(request);}
+  catch {prepared={message:"I couldn’t review this food on this device. Nothing was logged."};}
+  if(!current()||!prepared.review){note(current()?prepared.message:detached);release();return true;}
+  const {review}=prepared;
+  const {item,portion,meal,dateLabel,facts,reason}=review;
+  const panel=document.createElement("section");
+  panel.className="card stack";
+  panel.setAttribute("aria-label","Review saved food portion");
+  panel.innerHTML=`<h4>Review saved food portion</h4><p><b>${esc(item.name)}</b> · ${esc(portion)}</p>
+    <p>${esc(meal)} · ${esc(dateLabel)}</p><ul>${facts.map(text=>`<li>${esc(text)}</li>`).join("")}</ul>
+    <p class="small mute">${esc(reason)} Nothing is logged until you confirm.</p>
+    <div class="row"><button type="button" class="btn pri" data-guided-portion-log>Log this portion</button>
+    <button type="button" class="btn" data-guided-portion-cancel>Cancel food review</button></div>`;
+  status.textContent="";
+  status.after(panel);
+  const log=panel.querySelector("[data-guided-portion-log]"), cancel=panel.querySelector("[data-guided-portion-cancel]");
+  let writing=false;
+  cancel.onclick=()=>{if(!writing){release();panel.remove();note("Food review canceled. Nothing was logged.");}};
+  log.onclick=async()=>{
+    if(writing)return;
+    if(!current()){release();panel.remove();note(detached);return;}
+    writing=true;log.disabled=cancel.disabled=true;
+    let result;
+    try {
+      // Another tab can replace the workout before our in-memory Train view
+      // refreshes. Check that durable identity before taking the guide lease.
+      const stored=await RWDB.get("kv","active");
+      result=sameWorkout(stored)?
+        await saveReviewedFoodPortion(review,{claim:()=>current()&&take()}):{ok:false,message:detached};
+    } catch {result={ok:false,message:"I couldn’t verify this food save. Check Nutrition before trying again."};}
+    if(!current()){panel.remove();release();return;}
+    panel.remove();
+    note(result.message);
+    if(!result.ok){release();return;}
+    const receipt=document.createElement("div");
+    receipt.className="row";
+    receipt.innerHTML='<button type="button" class="btn sm" data-guided-portion-undo>Undo food entry</button><button type="button" class="btn sm ghost" data-guided-portion-done>Done</button>';
+    status.after(receipt);
+    const undo=receipt.querySelector("[data-guided-portion-undo]"), done=receipt.querySelector("[data-guided-portion-done]");
+    const dismissReceipt=()=>{receipt.remove();release();};
+    done.onclick=dismissReceipt;
+    undo.onclick=async()=>{
+      if(undo.disabled||!current())return;
+      undo.disabled=done.disabled=true;
+      let reversed;
+      try {reversed=await COACH_UNDO.foodIntake(result.undo);}
+      catch {reversed={ok:false,message:"I couldn’t remove this entry. Check Nutrition."};}
+      if(current())note(reversed.message);
+      if(reversed.ok||!current())dismissReceipt();else undo.disabled=done.disabled=false;
+    };
+  };
+  return true;
 }
 async function coachVoiceTurn(words, {confirm = false} = {}) {
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
@@ -10938,7 +11017,12 @@ document.addEventListener("click", async e => {
     case "strongCancel": if(!strongSaving){strongRead++;strongReading=false;strongPreview=null;render();} break;
     case "calPreview": calPreview = calEvents(); if (!calPreview.length) toast("No planned sessions in that range"); $("#calPrev").innerHTML = calPreview.length ? calPrevHtml() : ""; break;
     case "calDownload": download("beyondrep-workouts.ics", icsText(calPreview), "text/calendar"); break;
-    case "exportFood": { const rows = [["Date","Food","Calories","Protein (g)","Carbs (g)","Fat (g)","Source"]]; Object.keys(FOOD).sort().forEach(d => FOOD[d].forEach(f => rows.push([d, f.name, Math.round(foodNum(f.cal)), Math.round(foodNum(f.protein)), Math.round(foodNum(f.carbs)), Math.round(foodNum(f.fat)), f.src || ""]))); download(`beyondrep-food-${ymd()}.csv`, rows.map(r => r.map(csvEsc).join(",")).join("\n"), "text/csv"); break; }
+    case "exportFood": {
+      const rows=window.RWNutritionReview?.foodCsvRows?.(FOOD);
+      if(!rows){toast("Reload BeyondRep before exporting Nutrition.");break;}
+      download(`beyondrep-food-${ymd()}.csv`,rows.map(row=>row.map(value=>csvEsc(feedbackExportCell(value))).join(",")).join("\n"),"text/csv");
+      break;
+    }
     case "fuelDay": { if(foodDraft?.saving)break;clearFoodDraft();const d = parseYmd(fuelDate); d.setDate(d.getDate() + +b.dataset.d); if (ymd(d) <= ymd()) { fuelDate = ymd(d); fuelFollowsToday = fuelDate === ymd(); } render(); break; }
     case "mealText": {
       const text=$("#mealText").value.trim().slice(0,1200);
@@ -11249,7 +11333,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

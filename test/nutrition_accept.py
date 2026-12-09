@@ -1,5 +1,5 @@
 """Chromium acceptance for the nutrition audit (RW-P57.01, RW-P57.05). Synthetic data, external hosts blocked."""
-import asyncio, os, re
+import asyncio, csv, os, re
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
@@ -60,7 +60,12 @@ async def main():
         d = await dl.value
         assert d.suggested_filename.startswith("beyondrep-food-"), d.suggested_filename
         text = open(await d.path()).read()
-        assert "NaN" not in text and "Old entry,100,0,0,0" in text, text
+        assert "NaN" not in text, text
+        header,*food_export=list(csv.reader(text.splitlines()))
+        assert header[:7]==["Date","Food","Calories","Protein (g)","Carbs (g)","Fat (g)","Source"],header
+        assert header[7:]==["Meal","Saved portions"],header
+        old=next(row for row in food_export if row[1]=="Old entry")
+        assert old==["2026-12-08","Old entry","100","","","","manual","",""],old
 
         # CSV calendar days are not instants at UTC midnight. A West/East
         # Coast journal must use the literal date, not the prior local day.
@@ -134,7 +139,7 @@ async def main():
         assert not errors, errors
         # Coach can propose exactly one previously saved portion without an
         # AI request, guessing missing macros, or touching the current workout.
-        coach_ctx=await browser.new_context(viewport={"width":390,"height":844},timezone_id="America/New_York")
+        coach_ctx=await browser.new_context(viewport={"width":390,"height":844},timezone_id="America/New_York",accept_downloads=True)
         requests=[]
         async def coach_route(r):
             url=r.request.url.split("?")[0]
@@ -306,6 +311,93 @@ async def main():
         await expect(review).to_contain_text("Cool-down target saved at 7 minutes")
         actual=await coach.evaluate("()=>RWDB.get('kv','active')")
         assert actual["phaseTargets"]["cooldown"]==7 and actual["restEnd"]==model["restEnd"]
+
+        # In Train, a person can type the same exact saved portion during
+        # their real rest countdown, without leaving Guided Coach.
+        original_chat=await coach.evaluate("()=>RWDB.get('kv','chat')")
+        await coach.goto(BASE+"/#train")
+        await coach.get_by_role("button",name="Guided Coach",exact=True).click()
+        await coach.locator("#guideSpoken").uncheck()
+        await coach.locator("#guideEffort").uncheck()
+        await coach.locator("#guideStart").click()
+        await expect(coach.get_by_role("button",name="Type check-in",exact=True)).to_be_visible()
+        await coach.get_by_role("button",name="Type check-in",exact=True).click()
+        dialog=coach.get_by_role("dialog")
+        await expect(dialog.get_by_role("heading",name="Coach check-in",exact=True)).to_be_visible()
+        typed=dialog.locator("#guideInput")
+        send=dialog.locator("#guideForm").get_by_role("button",name="Send",exact=True)
+        food_review=dialog.get_by_role("region",name="Review saved food portion",exact=True)
+        log_food=food_review.get_by_role("button",name="Log this portion",exact=True)
+        cancel_food=food_review.get_by_role("button",name="Cancel food review",exact=True)
+
+        async def guided_type(text):
+            await typed.fill(text)
+            await send.click()
+
+        await guided_type(question)
+        await expect(food_review).to_be_visible()
+        await expect(food_review).to_contain_text("Turkey wrap")
+        await expect(food_review).to_contain_text("Dec 10, 2026")
+        await expect(food_review).to_contain_text(re.compile("lunch",re.I))
+        await expect(food_review).to_contain_text("not recorded")
+        assert await food_rows("2026-12-10")==[],"Guided preview logged food before review"
+        await guided_type("yes")
+        await expect(dialog.get_by_text("No food was logged by that reply. Use the food review buttons to confirm or cancel, or enter a new saved portion.",exact=True)).to_be_visible()
+        await expect(log_food).to_be_visible()
+        assert await food_rows("2026-12-10")==[],"generic yes logged food"
+        await cancel_food.click()
+        await expect(dialog.get_by_text("Food review canceled. Nothing was logged.",exact=True)).to_be_visible()
+        await expect(log_food).to_have_count(0)
+        assert await food_rows("2026-12-10")==[]
+
+        await guided_type(question)
+        await expect(log_food).to_be_visible()
+        await log_food.click()
+        await expect(dialog.get_by_text(re.compile(r"Logged 1 saved portion of Turkey wrap",re.I))).to_be_visible()
+        (guided_row,)=await food_rows("2026-12-10")
+        assert guided_row["name"]=="Turkey wrap" and guided_row["cal"]==410 and guided_row["protein"]==24 and guided_row["fat"]==0,guided_row
+        assert "carbs" not in guided_row and guided_row["coachIntake"]=={"version":1,"meal":"lunch","quantity":1},guided_row
+        assert await coach.evaluate("()=>RWDB.get('kv','active')")==actual
+        assert await coach.evaluate("()=>window.__rw.restEnd()")==model["restEnd"]
+        assert coach.url.endswith("/#train")
+        await expect(dialog.get_by_role("button",name="Undo food entry",exact=True)).to_be_visible()
+        await dialog.get_by_role("button",name="Done",exact=True).click()
+        await expect(typed).to_be_visible()
+
+        # Reopening a Type check-in must not resurrect a review belonging to
+        # an older dialog.
+        await guided_type(question)
+        await expect(log_food).to_be_visible()
+        await coach.keyboard.press("Escape")
+        await expect(dialog).to_have_count(0)
+        await coach.get_by_role("button",name="Type check-in",exact=True).click()
+        await expect(typed).to_be_visible()
+        await expect(log_food).to_have_count(0)
+        assert await food_rows("2026-12-10")==[guided_row]
+        assert await coach.evaluate("()=>RWDB.get('kv','active')")==actual
+
+        await guided_type(question)
+        await expect(log_food).to_be_visible()
+        replacement=await coach.evaluate("""async()=>{
+          const saved=await RWDB.get('kv','active');
+          const next={...saved,id:'newer-workout-id',start:saved.start+1};
+          await RWDB.put('kv','active',next);
+          return next;
+        }""")
+        await log_food.click()
+        await expect(dialog.get_by_text(re.compile(r"workout or check-in changed",re.I))).to_be_visible()
+        assert await food_rows("2026-12-10")==[guided_row]
+        assert await coach.evaluate("()=>RWDB.get('kv','active')")==replacement
+        assert await coach.evaluate("()=>RWDB.get('kv','chat')")==original_chat
+        await coach.keyboard.press("Escape")
+        await expect(dialog).to_have_count(0)
+        await coach.goto(BASE+"/#connect")
+        async with coach.expect_download() as guided_csv:
+            await coach.locator("[data-act=exportFood]").first.click()
+        with open(await (await guided_csv.value).path()) as f:
+            header,*rows=list(csv.reader(f))
+        assert header[:7]==["Date","Food","Calories","Protein (g)","Carbs (g)","Fat (g)","Source"]
+        assert ["2026-12-10","Turkey wrap","410","24","","0","AI estimate (reviewed)","Lunch","1"] in rows,rows
         assert not requests,requests
         await coach_ctx.close()
         await browser.close()
