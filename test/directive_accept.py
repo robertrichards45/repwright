@@ -145,7 +145,7 @@ async def main():
         await submit(page,"finish my workout")
         await page.locator('[data-act="guideConfirm"]').click()
         await expect(page.get_by_role("heading",name="Workout complete")).to_be_visible()
-        await expect(page.locator("[data-workout-review]")).to_contain_text(f"You logged {remaining + 1} working sets")
+        await expect(page.locator("[data-workout-review]")).to_contain_text(f"You logged {remaining + 1} cardio entries")
         assert not panel_requests, panel_requests
         await page.goto(BASE + "/#history")
         await expect(page.get_by_text("Workout",exact=True)).to_be_visible()
