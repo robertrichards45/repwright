@@ -3024,7 +3024,7 @@ async function changeRestTimer(workout,deadline,change,coachTarget=null) {
     verified=saved&&(!coach||guidedWorkoutKey(await RWDB.get("kv","active"))===guidedWorkoutKey(draft));
   } catch {
     if(saved)queueOtherWindowRefresh();
-    return fail("Couldn’t verify the rest timer change. Check Train.", "storage");
+    return fail(coach?"Couldn’t verify the rest timer change. Check Train.":"Couldn’t save the rest timer change. Try again.", "storage");
   } finally {guidedWrite=restControlWrite=false;}
   if (!verified || ACTIVE!==workout || guidedWorkoutKey(workout)!==expected) {
     if (saved && ACTIVE===workout)activeSyncBase??=expected;
