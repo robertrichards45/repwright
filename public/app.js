@@ -8153,7 +8153,7 @@ async function shrink(file, max = 1024) { const url = URL.createObjectURL(file);
 const foodEstimateFields=["cal","protein","carbs","fat"];
 const maxMealPhotoViews=3, emptyMealPhotoViews=Object.freeze([]);
 let mealPhotoRevision=0,mealPickerVisit=0,newestPrimaryFoodPicker=null;
-let mealPickerHash=location.hash;
+let mealPickerHash=window.location?.hash??"";
 const foodPhotoViews=draft=>draft?.photoViews??emptyMealPhotoViews;
 function primaryMealPickerSignature(){
   const draft=foodDraft;
@@ -9612,7 +9612,7 @@ function coachWorkoutBriefRequested(words){
   const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
   return /^(?:what(?:'s| is) (?:my )?(?:full )?training (?:for )?today|(?:read|show|tell) (?:me )?(?:my |the )?(?:full )?(?:workout|training plan) (?:for )?today|walk me through (?:my |the )?(?:full )?workout (?:for )?today)$/.test(q);
 }
-const coachWorkoutRemainingRequested=RWCoachActions.coachWorkoutRemainingRequested;
+function coachWorkoutRemainingRequested(words){return RWCoachActions.coachWorkoutRemainingRequested(words);}
 async function coachNextMovement(question){
   const active=ACTIVE, expected=guidedWorkoutKey(active);
   if(!active)return "There isn’t a workout in progress. Open Train to continue a workout.";
