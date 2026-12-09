@@ -142,6 +142,26 @@
   const ordinalSetHeading=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)(?:\s*[:.,-]\s*|\s+)(.+)$/i;
   const ordinalSetNumber=label=>label[2]?Number(label[2]):["first","second","third","fourth","fifth","sixth"].indexOf(label[1].toLowerCase())+1;
   const withoutWakeLead=text=>text.replace(/^(?:okay|ok|hey) coach[,.:]?\s+/i,"");
+  // Separate opt-in result grammar for Guided's checked assistance field.
+  // A recognized malformed report stays local rather than becoming a question.
+  const assistedNumberLead=String.raw`(?:\d+|${smallNumbers.join("|")}|${tensWords.filter(Boolean).join("|")}|a +hundred)`;
+  const assistedReportLead=new RegExp(String.raw`^(?:(?:(?:first|second|third|fourth|fifth|sixth|last|final|[0-9]+(?:st|nd|rd|th)) +set|set +${assistedNumberLead})\b|i did +${assistedNumberLead}\b|log +(?:(?:(?:a|my|the|this) +)?(?:assisted +)?set|${assistedNumberLead})\b)`,"i");
+  const assistedReportBody=new RegExp(String.raw`^(${workoutNumber}) +reps? +with +(${workoutNumber}) +(lbs?|pounds?|kgs?|kilograms?) +of +assistance[.!]?$`,"i");
+  function parseAssistedSetResult(input){
+    if(typeof input!=="string")return null;
+    const source=withoutWakeLead(input.trim());
+    if(!assistedReportLead.test(source)||!/\bassist(?:ance|ed)?\b/i.test(source))return null;
+    const invalid={};
+    if(source.length>125||/[?;\r\n]/.test(input))return invalid;
+    const heading=ordinalSetHeading.exec(source),body=heading&&assistedReportBody.exec(heading[3]);
+    if(!body)return invalid;
+    const ordinal=ordinalSetNumber(heading);
+    const reps=readWorkoutNumber(body[1].toLowerCase()),weight=readWorkoutNumber(body[2].toLowerCase());
+    if(!Number.isInteger(ordinal)||ordinal<1||ordinal>48||!Number.isInteger(reps)||reps<1||reps>200||
+       /^\d+\./.test(body[1])||!(weight>0&&weight<=2000)||
+       (/^\d/.test(body[2])&&!/^\d{1,4}(?:\.\d{1,2})?$/.test(body[2])))return invalid;
+    return {ordinal,values:{r:String(reps),w:String(weight),u:/^k/i.test(body[3])?"kg":"lb"}};
+  }
   const timedSetOrdinals=["first","second","third","fourth","fifth","sixth"];
   const timedSetHeading=new RegExp(String.raw`^(?:(${timedSetOrdinals.join("|")}) set|set (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)) (?:done|complete|finished)(?:\s*[:.,-]\s*|\s+)(.+)$`,"i");
   const timedSetValue=new RegExp(String.raw`^(${workoutNumber})\s*(?:seconds?|secs?|s)$`,"i");
@@ -766,7 +786,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, parseAssistedSetResult, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

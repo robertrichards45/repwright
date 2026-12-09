@@ -1695,3 +1695,28 @@ test("compound feedback and rest never produce a partial numbered set",()=>{
     "Second set done: 7 reps at 135 pounds, this set felt hard, and I had two reps left, then rest for 90 seconds and finish workout",
   ])assert.equal(RWGuided.parse(text).type,"invalid_set_with_rest",text);
 });
+
+test("assisted set results accept exact digit and dictated word forms without unscoped meanings", () => {
+  const p=RWGuided.parseAssistedSetResult;
+  const expected={ordinal:1,values:{r:"8",w:"40",u:"lb"}};
+  assert.deepEqual(p("Set 1 done: 8 reps with 40 pounds of assistance"),expected);
+  assert.deepEqual(p("first set done, eight reps with forty pounds of assistance"),expected);
+  assert.deepEqual(p("Hey Coach, second set complete: twelve reps with twenty-five kilograms of assistance."),
+    {ordinal:2,values:{r:"12",w:"25",u:"kg"}});
+  assert.deepEqual(p("Set 48 finished: one hundred and one reps with 40.25 pounds of assistance"),
+    {ordinal:48,values:{r:"101",w:"40.25",u:"lb"}});
+  for (const invalid of [
+    "Set 1 done: 8 reps with 40 pounds assistance", "Set 1 done: 8 reps with 40 pounds of assist",
+    "Set 1 done: 8 reps with 40 pounds of assistance and rest for 30 seconds",
+    "Set 1 done: 8 reps with 40 pounds of assistance?",
+    "Set 1 done: 8 reps with forty and ten pounds of assistance",
+    "Set 1 done: eight reps with zero pounds of assistance",
+    "Set 1 done: 201 reps with 40 pounds of assistance", "Set 1 done: 8.0 reps with 40 pounds of assistance",
+    "Set 1 done: eight reps with 2000.01 pounds of assistance",
+    "Set 49 done: 8 reps with 40 pounds of assistance",
+    "I did eight reps with forty pounds of assistance", "last set done, eight reps with forty pounds of assistance",
+    "first set done, eight reps with forty pounds of assistance\n",
+  ]) assert.deepEqual(p(invalid),{},invalid);
+  for(const unrelated of ["What is machine assistance?", "I did eight reps at forty pounds", "Start warm-up", "Set a reminder to ask about assistance"])
+    assert.equal(p(unrelated),null,unrelated);
+});
