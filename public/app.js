@@ -5101,15 +5101,21 @@ function noteIncident(code, info = {}) {
       network:String(navigator.connection?.effectiveType || ""), ...info};
     incidentWrite = incidentWrite.then(async () => {
       let raw = null;
-      try { raw = await RWDB.get("kv", "incidents"); } catch { return; }
+      try { raw = await RWDB.get("kv", "incidents"); } catch { return false; }
       let journal;
       try { journal = RWIncidents.normalize(raw); }
       catch { journal = RWIncidents.add(RWIncidents.empty(), {...event, code:"journal.reset", detail:"stored journal unreadable"}).journal; }
       journal = RWIncidents.add(journal, event).journal;
-      try { await RWDB.put("kv", "incidents", journal); } catch { return; }       // never recurse into warnSave
+      try { await RWDB.put("kv", "incidents", journal); } catch { return false; }       // never recurse into warnSave
       incidentListeners.forEach(fn => { try { fn(journal); } catch {} });
-    }).catch(() => {});
-  } catch {}
+      return true;
+    }).catch(() => false);
+    return incidentWrite;
+  } catch { return false; }
+}
+function noteReportedCoachCutoff(){
+  // Store only a structured local symptom, never the athlete’s utterance.
+  return noteIncident("voice.playback",{op:"coach-effort-checkin",outcome:"user-reported-cutoff",cause:"unknown",confidence:"low"});
 }
 // Deterministic integrity check, once per launch: a stored volume that disagrees with the logged sets. Tolerant of the
 // small rounding differences between the finish and correction paths; records a count, never which workouts.
@@ -7135,6 +7141,7 @@ function liveCoach(previewOnly = false) {
       if(signal.aborted)return null;
       const music=coachMusicTurn(words,signal);
       if(music)return music;
+      if(coachWorkoutBriefRequested(words))return {text:coachLocalSchedule(words),quiet:true};
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
@@ -7541,6 +7548,52 @@ async function readCommittedSetStatus(record, requestedHistory) {
   // Report whether a note exists, but don't make a second copy of its contents in chat.
   return `Feedback saved for ${location}: ${details.join("; ")}. Open ${where} to see the set.`;
 }
+function coachWorkoutBriefRequested(words){
+  if(typeof words!=="string"||words.length>125)return false;
+  const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
+  return /^(?:what(?:'s| is) (?:my )?(?:full )?training (?:for )?today|(?:read|show|tell) (?:me )?(?:my |the )?(?:full )?(?:workout|training plan) (?:for )?today|walk me through (?:my |the )?(?:full )?workout (?:for )?today)$/.test(q);
+}
+function coachWorkoutBrief(workout,active){
+  const engine=window.RWWorkoutPhases;
+  const name=text=>String(text??"").replace(/\s+/g," ").trim();
+  const safe=(text,n=95)=>name(text).slice(0,n);
+  const disabled=active&&(workout?.readiness?.level==="urgent"||workout.exercises.some(exerciseReportedPain));
+  const lines=[`${active?"In progress":"Scheduled today"}: ${safe(workout.name)||"Workout"}.`];
+  if(disabled)lines.push("Stop the painful activity or seek appropriate help for concerning symptoms. Don’t use this plan as clearance to keep training.");
+  const timings=engine?.scheduledTargets(workout), activities=engine?.scheduledActivities(workout), actual=active?engine?.records(workout):null;
+  const prep=active?workout.warmupNote:engine?.listedWarmup(workout);
+  function phase(which){
+    const label=which==="warmup"?"Warm-up":"Cool-down", words=[];
+    if(timings?.[which])words.push(`${timings[which]} min optional target`);
+    const opener=activities?.[which];
+    if(!disabled&&opener&&(active?phaseActivityFits(workout,opener):plannedPhaseActivityFits(opener)))
+      words.push("opening activity: "+engine.activityLabel(opener));
+    if(!disabled&&which==="warmup"&&prep)words.push(safe(prep,180));
+    if(actual?.[which]?.status==="skipped")words.push("skipped in the log");
+    if(actual?.[which]?.status==="performed")words.push(`${actual[which].minutes} min reported performed`);
+    return label+": "+(words.length?words.join("; "):"no phase details saved")+".";
+  }
+  lines.push(phase("warmup"));
+  const work=active?workout.exercises:workout.items.filter(row=>row.kind!=="warmup"&&row.kind!=="rest");
+  for(const e of work.slice(0,8)){
+    const t=active?e.target||{}:e, heading=safe(active?e.name:e.ex)||"Unnamed movement";
+    const rounds=Number.isInteger(t.sets)&&t.sets>0?t.sets:null;
+    const isCardio=e.kind==="cardio", interval=isCardio&&cardioInterval(t), label=isCardio?(interval?"round":"block"):"set";
+    const repText=safe(t.reps,60);
+    const cues=[rounds?`${rounds} ${label}${rounds===1?"":"s"}`:"",
+      repText?(!isCardio&&/^\d+(?:\s*[-–]\s*\d+)?$/.test(repText)?repText+" reps":repText):"",
+      safe(t.load,45)?`target ${safe(t.load,45)}`:"",
+      Number(t.rest)>0?`${Number(t.rest)} sec ${isCardio?"recovery":"rest"}`:""].filter(Boolean);
+    const progress=active?(e.skipped?"marked skipped":`${e.sets.filter(set=>set.done===true&&set.t!=="w").length} working sets or rounds logged`):"";
+    if(progress)cues.push(progress);
+    lines.push(heading+(cues.length?": "+cues.join(", "):"")+".");
+  }
+  if(work.length>8)lines.push("Open "+(active?"Train":"Plan")+" for the remaining exercises.");
+  if(active&&restEnd>Date.now())lines.push(`Rest timer: ${Math.ceil((restEnd-Date.now())/1000)} sec left.`);
+  if(active&&workout.interval)lines.push("The cardio timer is running. Open Train to see its current round.");
+  lines.push(phase("cooldown"));
+  return lines.join(" ");
+}
 // Use the same calendar and one-time overrides as Today. Interpret only exact read-only questions.
 function coachLocalSchedule(question) {
   if (question.length > 100) return null;
@@ -7584,16 +7637,18 @@ function coachLocalSchedule(question) {
     const period = q.endsWith("today") ? "today" : "this week";
     return `You have ${count} workout${count === 1 ? "" : "s"} logged ${period} on this device.`;
   }
-  const forToday = /^(?:what(?:'s| is) (?:today's (?:scheduled )?workout|my (?:scheduled )?workout today)|what workout (?:is scheduled|do i have) today|do i have a workout scheduled today)$/.test(q);
+  const detailed=coachWorkoutBriefRequested(question);
+  const forToday = detailed||/^(?:what(?:'s| is) (?:today's (?:scheduled )?workout|my (?:scheduled )?workout today)|what workout (?:is scheduled|do i have) today|do i have a workout scheduled today)$/.test(q);
   const forNext = /^(?:what(?:'s| is) my next scheduled workout|when is my next scheduled workout|next scheduled workout)$/.test(q);
   if (!forToday && !forNext) return null;
+  if (ACTIVE&&detailed)return coachWorkoutBrief(ACTIVE,true);
   if (ACTIVE) return forToday ? `You already have a workout in progress: ${ACTIVE.name}. Open Train to continue.`
     : "You have a workout in progress. Open Today after you finish to see what’s next on your schedule.";
   const p = prog();
   if (!p) return "There isn’t an active program on this device. You can still start a blank workout in Train.";
   if (S.pause) return "Your program is paused. Open Today when you’re ready to resume.";
   const next = nextPlanned(p);
-  if (next?.inDays === 0) return `Your next scheduled workout is today: ${next.day.name}.`;
+  if (next?.inDays === 0) return detailed?coachWorkoutBrief(next.day,false):`Your next scheduled workout is today: ${next.day.name}.`;
   if (forToday) return "There isn’t an uncompleted workout scheduled for today in your active program.";
   if (!next) return "No uncompleted workout is scheduled in the next two weeks of your active program.";
   const date = next.date.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"});
@@ -10304,7 +10359,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachWorkoutBriefRequested(text)?coachLocalSchedule(text):null,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, musicTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     // Do not lose recognized words if this tab reloads before its exact set
     // save finishes. Keep temporary retry text out of the workout and AI history.
@@ -191,7 +191,7 @@ window.RWGuidedSession = (() => {
           const explicit = entry === "typed" || (entry === "spoken" && command === "question" && !text.includes("?"));
           await answerPrompt(text,target,explicit);
           return {text:turn.text || "No feedback was saved. Try again on the exercise card.",
-            spokenReceipt:turn.spokenReceipt,
+            spokenReceipt:turn.spokenReceipt,quiet:turn.quiet===true,
             retryFeedback:prompted === target && validPromptTarget(deferred)};
         } finally {
           if (prompted === target) {
@@ -507,7 +507,9 @@ window.RWGuidedSession = (() => {
         if (decision === "cancel") { session.pending = null; render(); return say("Canceled.",true); }
         return status("I didn’t hear confirm or cancel. Use the buttons or check in again.");
       }
-      const parsed = RWGuided.parseFeedback(text);
+      const bundle=RWGuided.parseEffortBundle(text), hasSides=bundle.previous||bundle.audio;
+      const parsed=RWGuided.parseFeedback(hasSides?bundle.effort:text);
+      if(hasSides)return answerEffortBundle(bundle,parsed,target,explicit);
       if (!parsed.note || (!explicit && !parsed.effort && !parsed.stoppedEarly && !parsed.actualMinutes && !/^(?:i |(?:it|that|the set|the exercise|this set) felt |my )/i.test(parsed.note))) {
         return status("Say how it felt, tell me why you stopped, or say skip.");
       }
@@ -526,6 +528,44 @@ window.RWGuidedSession = (() => {
           return say(receipt,false,false,true,spokenReceipt);
         return say(receipt,false,false,false,spokenReceipt);
       }
+    }
+    async function answerEffortBundle(bundle,parsed,target,explicit){
+      const scope=session,workout=state().ACTIVE;
+      const hasEffort=!!parsed.note&&(explicit||!!parsed.effort||parsed.stoppedEarly||parsed.actualMinutes);
+      const saved=hasEffort?await persistPromptAnswer(target,parsed.note):false;
+      if(session!==scope||state().ACTIVE!==workout)return;
+      if(saved&&prompted===target){endPrompt(target);render();}
+      const lines=[saved?(target.set?`Saved feedback for set ${setNumber(target.exercise,target.exercise.sets.indexOf(target.set))}.`:"Saved exercise feedback."):
+        hasEffort?"Your set feedback wasn’t saved. You can retry it.":"The set check-in is still waiting for how it felt."];
+      if(parsed.effort==="pain")lines.push("Stop that movement if it hurts.");
+      else if(saved&&parsed.effort==="easy"){
+        const next=currentSet(), prior=target.set, exercise=target.exercise;
+        const reps=Number(String(exercise.target?.reps||"").match(/^\d+/)?.[0]);
+        const supported=next?.e===exercise&&prior&&reps>0&&Number(prior.r)>=reps&&
+          supportsIncrease?.(exercise,prior,workout)&&!parsed.stoppedEarly;
+        const proposal=supported&&RWGuided.loadProposal(prior,true,null,api.stepFor?.(exercise.exId,prior.u));
+        if(proposal&&!RWGuided.exceedsEquipmentLoadLimit(exercise,proposal.weight,proposal.unit))
+          lines.push(`A small increase to ${proposal.weight} ${proposal.unit} could fit the remaining sets. I haven’t changed the weight.`);
+        else lines.push("I’d keep the remaining weight for now. There isn’t enough comparable evidence to raise it safely.");
+      }
+      if(bundle.previous){
+        const prior=target.set,si=target.exercise.sets.indexOf(prior),unit=prior?.u||state().S.settings.units;
+        const value=previousLoad?.(target.exercise,Math.max(si,0),unit);
+        lines.push(Number(value)>0?`The Previous column in Train shows your comparable load: ${value} ${unit}.`:
+          "Train already has a Previous column. I don’t see a comparable weight for this set yet.");
+      }
+      if(bundle.audio){
+        const key=JSON.stringify([workout?.id,target.exercise?.uid,target.set?.id||null]);
+        const reported=scope.reportedAudioCheckIns||=new Set();
+        const recorded=reported.has(key)||await noteReportedCoachCutoff?.();
+        if(recorded)reported.add(key);
+        if(session!==scope||state().ACTIVE!==workout)return;
+        lines.push(recorded?"I noted the voice cutoff on this device.":"I couldn’t save a local audio note. Your workout is still open.");
+      }
+      // Avoid sending an athlete's private measurement, diagnosis, or note to
+      // speech synthesis. The written receipt reports each outcome separately.
+      status(lines.join(" "));
+      if(scope.localTurn){scope.localTurn.quiet=true;scope.localTurn.spokenReceipt=null;}
     }
     async function persistPromptAnswer(target,value) {
       const set = target.type === "effort" ? target.set : null, loggedAt=set?.at;
@@ -1010,6 +1050,8 @@ window.RWGuidedSession = (() => {
       const reply = message => say(message,true);
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      const brief=briefTurn?.(text);
+      if(brief)return status(brief);
       const music=musicTurn?.(text,session.localTurn?.signal);
       if(music){
         const result=await music;

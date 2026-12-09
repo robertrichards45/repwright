@@ -111,8 +111,12 @@ async def main():
         await offline(False)
         await page.evaluate("""async()=>{
           const base=RW.makeStarterProgram(),d=base.blocks[0].days.find(day=>day.items.length);
+          const monday={...d,dow:1,name:'Monday plan',phaseTargets:{version:1,warmup:7,cooldown:4},items:[
+            {exId:'prep',ex:'Warm-up',kind:'warmup',note:'Easy practice before lifting'},
+            {exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',sets:3,reps:'8',load:'125 lb',rest:90},
+            {exId:'spin-bike-intervals',ex:'Spin bike',kind:'cardio',sets:2,reps:'30 s hard',rest:60}]};
           const p={...base,id:'schedule-fixture',name:'Fixture plan',weeksTotal:2,revisions:[],
-            blocks:[{...base.blocks[0],weeks:[1,2],days:[{...d,dow:1,name:'Monday plan'},{...d,dow:3,name:'Wednesday plan'}]}]};
+            blocks:[{...base.blocks[0],weeks:[1,2],days:[monday,{...d,dow:3,name:'Wednesday plan'}]}]};
           await RWDB.put('programs',p.id,p);
           const s=(await RWDB.get('kv','state'))||window.__rw.state.S;
           await RWDB.put('kv','state',{...s,activeProgramId:p.id,startDate:'2026-12-07'});
@@ -127,6 +131,20 @@ async def main():
         original=await snapshot()
         await offline(True)
         await ask("What workout is scheduled today?", "today: Monday plan")
+        await ask("What’s my training for today?", "Scheduled today: Monday plan.")
+        brief=page.locator("#chat .msg.a").last
+        for fact in ["Warm-up: 7 min optional target; Easy practice before lifting",
+                     "Barbell bench press: 3 sets, 8 reps, target 125 lb, 90 sec rest",
+                     "Spin bike: 2 rounds, 30 s hard, 60 sec recovery",
+                     "Cool-down: 4 min optional target"]:
+            await expect(brief).to_contain_text(fact)
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        panel=page.get_by_role("dialog",name="Talk to Coach")
+        await panel.get_by_role("textbox",name="Command or question",exact=True).fill("Show me my full workout for today")
+        await panel.get_by_role("button",name="Send",exact=True).click()
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("Cool-down: 4 min optional target")
+        await panel.get_by_role("button",name="Close",exact=True).click()
+        assert await snapshot()==original and sent==[]
         await ask("How many workouts have I logged this week?", "1 workout logged this week")
         await ask("Which workouts have I logged today?", "Logged today on this device: Logged today (marked done).")
         await expect(page.locator("#chat .msg.a").last).not_to_contain_text("previous-week")
@@ -213,14 +231,22 @@ async def main():
         assert all("Holiday consistency" not in json.dumps(req) and "Night preset" not in json.dumps(req) for req in sent)
         assert sent[1]["messages"]==[{"role":"user","content":cloud_question},{"role":"assistant","content":"Fixture personalized schedule advice."},{"role":"user","content":followup}]
         await page.evaluate("""async()=>{
-          await RWDB.put('kv','active',{id:'counter',name:'Bike workout',start:Date.now(),swaps:[],exercises:[
+          await RWDB.put('kv','active',{id:'counter',name:'Bike workout',start:Date.now(),swaps:[],
+            phaseTargets:{version:1,warmup:5,cooldown:3},prePost:{version:1,warmup:{status:'performed',at:Date.now(),category:'cardio',minutes:2}},
+            exercises:[
             {exId:'spin-bike-intervals',uid:'m1',name:'Spin bike',kind:'cardio',distanceMode:'cumulative',distanceUnit:'mi',odometerStart:'0.1 mi',
+             target:{sets:3,reps:'30 s hard',rest:60},
              sets:[{id:'a',done:true,min:'1.5',dist:'0.2'},{id:'b',done:true,min:'1.5',dist:'0.9'},{id:'c',dist:'99'}]}
           ]});
         }""")
         await page.reload()
         await offline(True)
         active=await page.evaluate("()=>RWDB.get('kv','active')")
+        await ask("Show me my full workout for today", "In progress: Bike workout.")
+        brief=page.locator("#chat .msg.a").last
+        await expect(brief).to_contain_text("Warm-up: 5 min optional target; 2 min reported performed")
+        await expect(brief).to_contain_text("3 rounds, 30 s hard, 60 sec recovery, 2 working sets or rounds logged")
+        await expect(brief).to_contain_text("Cool-down: 3 min optional target")
         await ask("How far have I gone on this machine?", "Spin bike: 0.8 mi covered")
         assert await page.evaluate("()=>RWDB.get('kv','active')")==active
         await offline(False)

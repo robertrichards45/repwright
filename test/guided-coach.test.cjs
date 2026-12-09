@@ -640,3 +640,15 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
   const silent=await run({panel:true,pain:true});
   assert.equal(silent.result.spokenReceipt,undefined);
 });
+
+
+test("an effort reply keeps the requested Previous display and reported audio symptom separate",()=>{
+ const p=RWGuided.parseEffortBundle;
+ const bundle=p("Good, but the weight was too light. I think the app should show my previous weight while I exercise, and your voice just cut off.");
+ assert.deepEqual(bundle,{effort:"Good, but the weight was too light",previous:true,audio:true});
+ assert.equal(RWGuided.parseFeedback(bundle.effort).effort,"easy");
+ assert.deepEqual(p("Too easy; can you show me my last load? Coach’s audio went silent."),{effort:"Too easy",previous:true,audio:true});
+ assert.equal(p("It felt good. If your voice cuts off we can stop.").audio,false);
+ assert.equal(p("The last weight was too light").previous,false);
+ assert.notEqual(RWGuided.parseFeedback("The weight wasn’t too light").effort,"easy");
+});
