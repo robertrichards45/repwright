@@ -1113,6 +1113,110 @@ async def current_pain_is_not_retroactive_feedback(browser):
     await ctx.close()
 
 
+async def guided_superset_set_order(browser):
+    """Typed Guided reviews alternate two supported adjacent lifts, one rested pair at a time."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    unexpected=[]
+    async def local(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            unexpected.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.supersetBridge=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:json=>supersetBridge.push(JSON.parse(json))};""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    async def setup(out_of_order=False):
+        await page.evaluate("""async invalid=>{
+          const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
+          Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
+            guidedWarmupOffer:false,guideConfirmationMic:false});
+          await RWDB.put('kv','state',s);
+          const now=Date.now(),set=id=>({id,t:'n',done:false,r:'',w:'',u:'lb'});
+          const a=[set('a1'),set('a2')];
+          if(invalid) a.forEach((row,i)=>Object.assign(row,{done:true,r:'8',w:'85',at:now-70000+1000*i}));
+          await RWDB.put('kv','active',{id:invalid?'superset-invalid':'superset-exact',
+            name:'Paired strength fixture',start:now-180000,swaps:[],exercises:[
+              {uid:'A',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',role:'main',group:'paired',
+                target:{sets:2,reps:'8',rest:20},sets:a},
+              {uid:'B',exId:'barbell-bent-over-row',name:'Barbell bent-over row',kind:'strength',role:'main',group:'paired',
+                target:{sets:2,reps:'8',rest:40},sets:[set('b1'),set('b2')]}
+            ]});
+        }""",out_of_order)
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    bridge=lambda:page.evaluate("()=>supersetBridge.filter(m=>['restStart','guidedListen'].includes(m.type))")
+    status=page.locator("#guidedStatus")
+    confirm=page.locator('[data-act="guideConfirm"]')
+    async def input_set():
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        checkin=page.get_by_role("dialog",name="Coach check-in")
+        await checkin.locator("#guideInput").fill("I did 8 reps at 95 pounds")
+        await checkin.get_by_role("button",name="Send",exact=True).click()
+        await expect(checkin).to_have_count(0)
+
+    async def log(which,index,name):
+        before=await read()
+        events=await bridge()
+        await input_set()
+        await expect(status).to_contain_text(f"{name}, set {index+1}: 8 reps at 95 pounds")
+        await expect(confirm).to_be_visible()
+        assert await read()==before and await bridge()==events
+        await confirm.click()
+        await page.wait_for_function("async ([ei,si])=>(await RWDB.get('kv','active')).exercises[ei].sets[si].done",arg=[which,index])
+        after=await read()
+        for ei,(old,made) in enumerate(zip(before[0]["exercises"],after[0]["exercises"])):
+            for si,(original,saved) in enumerate(zip(old["sets"],made["sets"])):
+                if (ei,si)==(which,index):
+                    assert (saved["id"],saved["r"],saved["w"],saved["u"],saved["done"])==(original["id"],"8","95","lb",True)
+                else:
+                    assert saved==original
+            assert made["target"]==old["target"]
+        assert after[1]==before[1]
+        return after[0]
+
+    await setup()
+    first=await log(0,0,"Barbell bench press")
+    assert not first.get("restEnd") and await bridge()==[]
+    paired=await log(1,0,"Barbell bent-over row")
+    b1=paired["exercises"][1]["sets"][0]
+    assert paired["restEnd"]==b1["at"]+40000
+    assert paired["restSource"]=={"exercise":"B","set":"b1","at":b1["at"]}
+    events=await bridge()
+    assert len(events)==1 and (events[0]["type"],events[0]["seconds"])==("restStart",40),events
+    now=await page.evaluate("()=>Date.now()")
+    await page.clock.fast_forward(paired["restEnd"]-now+250)
+    await page.wait_for_function("()=>!window.__rw.restEnd()")
+    await log(0,1,"Barbell bench press")
+    assert await bridge()==events
+    await log(1,1,"Barbell bent-over row")
+    assert not any(event["type"]=="guidedListen" for event in await bridge())
+
+    await setup(out_of_order=True)
+    before=await read()
+    await input_set()
+    await expect(status).to_contain_text("Nothing was logged")
+    await expect(status).not_to_contain_text("All planned sets are logged")
+    await expect(confirm).to_have_count(0)
+    assert await read()==before and await bridge()==[]
+    assert not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -1120,6 +1224,7 @@ async def main():
         await scheduled_hollow_hold(browser)
         await timed_guided_review(browser)
         await current_pain_is_not_retroactive_feedback(browser)
+        await guided_superset_set_order(browser)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         paid=[]
         async def route(r):

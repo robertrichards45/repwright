@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -1080,7 +1080,7 @@ window.RWGuidedSession = (() => {
       return true;
     }
     function describe(n) {
-      if (!n) return "All planned sets are logged.";
+      if (!n) return guidedSetIssue?.()||"All planned sets are logged.";
       const {e, si} = n, z = e.sets[si];
       if (e.kind === "cardio") return `Next up, ${e.name}.${e.target?.reps ? " Target: " + e.target.reps + "." : ""}`;
       const cap=RWGuided.equipmentLoadLimit(e), overCap=cap&&RWGuided.exceedsEquipmentLoadLimit(e,z.w,z.u);
@@ -1893,7 +1893,7 @@ window.RWGuidedSession = (() => {
       const scope = session;
       scope.applying = true;
       let result;
-      try { result = await dispatchAction({type:"log_set", target:old.target, workoutTarget:old.workoutTarget, values:old.values,
+      try { result = await dispatchAction({type:"log_set",fromGuided:true,target:old.target,workoutTarget:old.workoutTarget,values:old.values,
         ...(old.repeatSameLoad?{repeatSameLoad:true}:{}),...(old.setEffort?{setEffort:old.setEffort}:{}),
         ...(Object.hasOwn(old,"setRir")?{setRir:old.setRir}:{})}); }
       finally { scope.applying = false; }
@@ -2451,6 +2451,7 @@ window.RWGuidedSession = (() => {
           prompt + " Confirm or cancel.");
       }
       if (command.type === "set" || command.type === "cardio") {
+        if(!n&&guidedSetIssue?.())return status(guidedSetIssue());
         if (!n || resting())return sayPrivateRest(state().restPaused?"Resume or skip the paused rest timer before logging another set.":"Wait for the rest timer or check your remaining sets.");
         if (command.type === "cardio" && n.e.kind === "cardio") {
           return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE), values:{min:String(command.minutes)}}, `${n.e.name}, ${command.minutes} minutes. Confirm or cancel.`);
@@ -2466,6 +2467,8 @@ window.RWGuidedSession = (() => {
           return say("Use Train for this set’s numbers and feedback. Nothing was logged.",true,false,true);
         if(command.ordinal&&String(command.ordinal)!==String(setNumber(n.e,n.si)))
           return say("That set number doesn’t match the next unfinished set. Nothing was logged.",true,false,true);
+        if(n.e.group&&!command.bodyweight&&(command.load==null||!command.unit))
+          return status("For this superset, say the actual reps and weight with units, or say bodyweight. Nothing was logged.");
         const unit = command.unit || S.settings.units;
         if (unit !== S.settings.units) return reply(`Use the workout’s current unit, ${S.settings.units === "kg" ? "kilograms" : "pounds"}.`);
         const previous = previousLoad(n.e, n.si, unit);
@@ -2486,7 +2489,7 @@ window.RWGuidedSession = (() => {
           values:{w:String(load), r:String(command.reps), u:unit},...(feedback?{privateRead:true,setEffort:feedback.note}:{}),
           ...(withRir?{setRir:command.setRir}:{}),
           ...(command.nextStationBusy===true?{nextStationBusy:true}:{})},
-          `${n.e.name}, ${command.reps} reps${amount}${converted}${usingHistory ? ", using the last logged load" : ""}.${feedback?" Feedback for this set: "+feedback.note+".":""}${withRir?" "+command.setRir+" reps in reserve.":""}${feedback?.effort==="pain"?" Stop that movement if it hurts.":command.nextStationBusy?" Confirm only the set here; the station is a separate choice.":""} Confirm or cancel.`);
+          `${n.e.name}, ${n.e.group?`set ${setNumber(n.e,n.si)}: `:""}${command.reps} reps${amount}${converted}${usingHistory ? ", using the last logged load" : ""}.${feedback?" Feedback for this set: "+feedback.note+".":""}${withRir?" "+command.setRir+" reps in reserve.":""}${feedback?.effort==="pain"?" Stop that movement if it hurts.":command.nextStationBusy?" Confirm only the set here; the station is a separate choice.":""} Confirm or cancel.`);
       }
       if (command.type === "effort") {
         const filmed = cameraSet();

@@ -2195,7 +2195,7 @@ VIEWS.train = () => {
     <div class="row"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button>${SESS.length ? `<a class="btn" href="#history">Repeat a past session</a>` : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
   }
   const busy = A.exercises.filter(e => !e.skipped);
-  const next = nextOpenSet();
+  const next = guide.enabled()?guidedNextOpenSet():nextOpenSet();
   const draftNotice = setFeedbackDraftNotice(A);
   const progression = busy.filter(e => e.kind === "strength").map(e => ({
     exercise:e, evidence:RWProgression.suggest(SESS, e.exId, e.target, A.programId)
@@ -2231,6 +2231,15 @@ VIEWS.train = () => {
   </div>`;
 };
 function nextOpenSet() { if (!ACTIVE) return null; for (let ei = 0; ei < ACTIVE.exercises.length; ei++) { const e = ACTIVE.exercises[ei]; if (e.skipped) continue; const si = e.sets.findIndex(z => !z.done); if (si >= 0) return {e, ei, si}; } return null; }
+const pairedSetUnverified="I couldn’t verify the next set in this superset. Check and log the exact row in Train. Nothing was logged.";
+function guidedNextOpenSet(){
+  const open=nextOpenSet();
+  if(!open?.e.group)return open;
+  const pair=RWGuided.resolvePairedGuidedSet?.(ACTIVE.exercises,open.ei);
+  return pair?{...pair,e:ACTIVE.exercises[pair.ei]}:null;
+}
+const guidedSetIssue=()=>nextOpenSet()?.e.group&&!guidedNextOpenSet()?pairedSetUnverified:"";
+
 function weeklyProposals(program, sessions = SESS, state = S) {
   const choices = new Map();
   const conflicting = new Set();
@@ -4329,7 +4338,11 @@ async function dispatchSetWithRest(workout,action){
 }
 const visibleTrainWorkout=workout=>ACTIVE===workout&&route()==="train"&&!document.hidden;
 async function dispatchGuidedAction(action) {
-  const workout = ACTIVE, next = nextOpenSet(), set = next?.e.sets[next.si];
+  const workout=ACTIVE, ordinaryNext=nextOpenSet();
+  const scopedGuidance=action?.fromGuided===true||["get_current_workout","get_exercise_history"].includes(action?.type);
+  const next=scopedGuidance?guidedNextOpenSet():ordinaryNext, set=next?.e.sets[next.si];
+  if(action?.type==="log_set"&&ordinaryNext?.e.group&&(!next||action.fromGuided!==true))
+    return {ok:false,reason:"changed",message:pairedSetUnverified};
   if(intervalEditIntent(action?.type)){
     if(typeof action.target!=="string")return {ok:false,message:"The cardio interval changed. Review it in Train."};
     return changeIntervalClock(workout,action.type,action.target,true);
@@ -4428,6 +4441,9 @@ async function dispatchGuidedAction(action) {
   guidedWrite = true;
   try {
     if (action.type === "log_set") {
+      if(next?.e.group&&(action.fromGuided!==true||action.workoutTarget!==expected||
+         guidedSetKey(workout,guidedNextOpenSet())!==action.target))
+        return {ok:false,reason:"changed",message:pairedSetUnverified};
       if (!set || set.done || restEnd > Date.now() || pausedLiftingRestMs(workout)||action.target !== guidedSetKey(workout,next) ||
           (action.workoutTarget != null && action.workoutTarget !== expected)) return {ok:false, reason:"changed"};
       const values = action.values;
@@ -13905,7 +13921,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {
