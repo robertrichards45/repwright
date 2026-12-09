@@ -131,6 +131,8 @@ test("ending live voice leaves a waiting workout check-in accessible but does no
   current = {key:"set-1", name:"Row", question:"How did that set feel?", handsFree:true};
   update();
   assert.equal(h.nodes.get("#liveCoachFeedbackHold").hidden,false);
+  assert.equal(h.nodes.get("#liveCoachFeedback").hidden,false);
+  assert.equal(h.nodes.get("#liveCoachFeedbackSpeak").hidden,true,"don't start a second microphone");
   h.nodes.get("#liveCoachEnd").onclick();
   await Promise.resolve();
   await Promise.resolve();
@@ -162,4 +164,34 @@ test("a later workout check-in can still read hands-free after a conversation en
   update();
   await Promise.resolve();
   assert.deepEqual(reads,["set-2"]);
+});
+
+test("explicit local check-in keeps the live mic and remote audio stream intact", async () => {
+  let current, update;
+  const received=[];
+  const h=harness({feedback:{
+    get:()=>current, observe:listener=>{update=listener;},
+    answer:async(key,text,signal,entry)=>{
+      received.push({key,text,entry,aborted:signal.aborted});
+      current=null;
+      return {text:"Feedback saved."};
+    }
+  }});
+  await h.start();
+  const audio=h.nodes.get("#liveCoachAudio"), remote={};
+  h.peer.connection.ontrack({track:{},streams:[remote]});
+  current={key:"set-1",name:"Bench",question:"How did it feel?",handsFree:true};
+  update();
+  assert.equal(h.nodes.get("#liveCoachFeedbackSave").disabled,false);
+  h.nodes.get("#liveCoachFeedbackText").value="Hard after six reps";
+  h.nodes.get("#liveCoachFeedbackForm").onsubmit({preventDefault(){}});
+  await new Promise(setImmediate);
+  assert.deepEqual(received,[{key:"set-1",text:"Hard after six reps",entry:"typed",aborted:false}]);
+  assert.equal(audio.srcObject,remote);
+  assert.equal(h.track.stopped,undefined);
+  assert.equal(h.audioReleased,0);
+  assert.equal(h.nodes.get("#liveCoachStatus").textContent,"Feedback saved.");
+  assert.equal(h.nodes.get("#liveCoachFeedback").hidden,true);
+  h.nodes.get("#liveCoachEnd").onclick();
+  assert.ok(h.hungUp());
 });
