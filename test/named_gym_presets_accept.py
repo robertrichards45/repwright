@@ -3,6 +3,133 @@ import asyncio, os
 from playwright.async_api import async_playwright, expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
+async def substituted_plan_load(browser):
+    """An approved change of movement must not carry over the source's planned weight."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block",timezone_id="UTC")
+    blocked=[]
+    async def local_only(r):
+        q=r.request
+        if not q.url.startswith(BASE+"/") or q.method!="GET":
+            blocked.append((q.method,q.url));return await r.abort()
+        if q.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",local_only)
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async()=>{
+      const now=Date.now(),s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s,{activeProgramId:'travel-target-plan',startDate:'2026-12-07'});
+      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      s.profile.equipment=['bb','bn','db','rk'];
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','gymProfiles',[
+        {id:'home',label:'Home',equipment:['bb','bn','db','rk']},
+        {id:'travel',label:'Travel Gym',equipment:['db','bn']}]);
+      const items=[{exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',sets:2,reps:'8',load:'185 lb',note:'Controlled lowering',rest:120},
+        {exId:'dumbbell-curl',ex:'Dumbbell curl',kind:'acc',sets:2,reps:'10',load:'25 lb',rest:60}];
+      await RWDB.put('programs','travel-target-plan',{id:'travel-target-plan',name:'Travel load fixture',weeksTotal:1,
+        blocks:[{name:'Current',weeks:[1],days:[{dow:1,name:'Strength',items}]}]});
+      const ex=(item,uid,rows)=>({uid,exId:item.exId,planned:item.exId,name:item.ex,kind:'strength',
+        target:{sets:item.sets,reps:item.reps,load:item.load,rest:item.rest,note:item.note||''},sets:rows});
+      const open=id=>({id,t:'n',done:false,r:'',w:'',u:'lb'});
+      const nowRow={id:'curl-logged',t:'n',done:true,r:'10',w:'25',u:'lb',at:now-30000,feedback:{effort:'right',note:'Completed sibling'}};
+      await RWDB.put('kv','active',{id:'travel-target-open',programId:'travel-target-plan',wk:1,dow:1,
+        name:'Travel load fixture',start:now-180000,swaps:[],
+        equipmentToday:{version:1,gym:{id:'home',label:'Home'},available:['bb','bn','db','rk']},
+        exercises:[ex(items[0],'bench',[open('bench-1'),open('bench-2')]),ex(items[1],'curl',[nowRow,open('curl-open')])]});
+    }""")
+    await page.reload()
+    read=lambda:page.evaluate("""()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','gymProfiles'),
+      RWDB.all('programs'),RWDB.all('sessions')])""")
+    async def say(text):
+        answers=page.locator("#chat .msg.a")
+        idx=await answers.count()
+        await field.fill(text)
+        await field.press("Enter")
+        answer=answers.nth(idx)
+        await expect(answer).to_be_visible()
+        return answer
+    async def confirm(answer):
+        await answer.get_by_role("button",name="Make this change",exact=True).click()
+        undo=answer.get_by_role("button",name="Undo",exact=True)
+        await expect(undo).to_be_visible()
+        return undo
+    before=await read()
+    await page.goto(BASE+"/#train")
+    await expect(page.locator("#ex-bench .tgt")).to_contain_text("185 lb")
+    await page.goto(BASE+"/#coach")
+    travel=await say("I'm at Travel Gym today")
+    await expect(travel).to_contain_text("Barbell bench press → Dumbbell bench press")
+    assert await read()==before
+    await confirm(travel)
+    await page.goto(BASE+"/#train")
+    replacement=page.locator("#ex-bench")
+    await expect(replacement.get_by_role("button",name="Dumbbell bench press",exact=True)).to_be_visible()
+    await expect(replacement.locator(".tgt")).not_to_contain_text("185 lb")
+    after_travel=await read()
+    assert not after_travel[0]["exercises"][0]["target"].get("load")
+    assert after_travel[0]["exercises"][0]["target"]["reps"]=="8" and after_travel[0]["exercises"][0]["target"]["rest"]==120
+    assert after_travel[0]["exercises"][1]==before[0]["exercises"][1],(after_travel[0]["exercises"][1],before[0]["exercises"][1])
+    assert after_travel[1:]==before[1:],(after_travel[1:],before[1:])
+
+    # A completed sibling added after the Travel switch belongs to the current
+    # workout, not to a prior gear snapshot. Switching back cannot discard it.
+    await page.evaluate("""async()=>{
+      const w=await RWDB.get('kv','active');
+      Object.assign(w.exercises[1].sets[1],{done:true,r:'10',w:'27',at:Date.now()-10000,feedback:{note:'New sibling record'}});
+      await RWDB.put('kv','active',w);
+    }""")
+    await page.goto(BASE+"/#coach")
+    await page.reload()
+    await expect(page.locator("#chat")).to_contain_text("Use Travel Gym for this workout")
+    before_home=await read()
+    home=await say("I'm back at my home gym")
+    await expect(home).to_contain_text("Use Home for this workout")
+    assert await read()==before_home
+    undo_home=await confirm(home)
+    after_home=await read()
+    assert after_home[0]["equipmentToday"]["gym"]["id"]=="home"
+    assert after_home[0]["exercises"]==before_home[0]["exercises"] and after_home[1:]==before_home[1:]
+    await page.goto(BASE+"/#train")
+    await expect(replacement.locator(".tgt")).not_to_contain_text("185 lb")
+    await page.goto(BASE+"/#coach")
+    await undo_home.click()
+    await expect(undo_home).to_have_count(0)
+    assert await read()==before_home
+
+    # Split of a started named exercise must leave the original target object
+    # and the completed set (including its private note) exact.
+    await page.evaluate("""async original=>{
+      const now=Date.now();
+      Object.assign(original.exercises[0].sets[0],{done:true,r:'8',w:'185',at:now-30000,feedback:{note:'Original planned lift completed'}});
+      await RWDB.put('kv','active',original);
+    }""",before[0])
+    await page.reload()
+    await expect(page.locator("#chat")).to_contain_text("Use Home for this workout")
+    before_split=await read()
+    split=await say("Replace Barbell bench press with Dumbbell bench press in this workout only")
+    undo_split=await confirm(split)
+    after_split=await read()
+    source,next_row,sibling=after_split[0]["exercises"]
+    old=before_split[0]["exercises"][0]
+    assert source=={**old,"sets":old["sets"][:1]}
+    assert next_row["exId"]=="dumbbell-bench-press" and not next_row["target"].get("load")
+    assert next_row["target"]["sets"]==1 and next_row["target"]["reps"]==old["target"]["reps"]
+    assert sibling==before_split[0]["exercises"][1] and after_split[1:]==before_split[1:]
+    await undo_split.click()
+    await expect(undo_split).to_have_count(0)
+    assert await read()==before_split
+    assert not blocked and not errors,(blocked,errors)
+    await ctx.close()
+    print("PASS Chromium: planned source load never appears under a replacement after a gear switch, return, or completed-set split")
+
+
 async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -267,6 +394,7 @@ async def main():
         original_manual[0].pop("adjustLog",None)
         assert restored==original_manual
         assert not errors,errors
+        await substituted_plan_load(b)
         await b.close()
     print("PASS Chromium: offline named gym save, reload, unsaved gear load in Train and Builder, stale preset protection, explicit removal, atomic gym-guarded workout saves, dual-transaction rollback, and exact Train gym review/apply/stale rejection/undo")
 
