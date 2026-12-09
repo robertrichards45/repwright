@@ -13646,7 +13646,12 @@ function bestSwap(e, eq, exs) {
   return top ? {...top.x, why:top.reasons} : null;
 }
 function applySwap(e, x) {
-  if(e.exId!==x.id)delete e.exercisePhaseRoutines;
+  if(e.exId!==x.id){
+    delete e.exercisePhaseRoutines;
+    // The source load is not a prescription for a different movement.
+    // Copy the target so a split cannot alter the original completed exercise.
+    if(e.target&&Object.hasOwn(e.target,"load"))e.target={...e.target,load:""};
+  }
   e.exId = x.id;
   e.name = x.n;
   e.kind = kindOf(x);
