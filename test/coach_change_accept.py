@@ -398,6 +398,21 @@ async def explicit_cap_scope(page,read):
     assert all(0<float(row["w"])<=250 for row in pending),pending
     await undo(today)
 
+    slower=await say("use slower reps for this workout only")
+    for text in ("This workout only","You chose","250 lb","3-second lowering"):
+        await expect(slower).to_contain_text(text)
+    changed=await approve_and_read(slower)
+    lift,other=changed[0]["exercises"]
+    original=before[0]["exercises"][0]
+    assert (lift["uid"],lift["exId"])==(original["uid"],"leg-press-standard-stance")
+    assert lift["target"]["load"]=="250 lb"
+    assert other==before[0]["exercises"][1] and changed[1:]==before[1:]
+    assert lift["sets"][0]==original["sets"][0], "slower reps do not rewrite the completed 275 lb set"
+    assert [row["id"] for row in lift["sets"]]==[row["id"] for row in original["sets"]]
+    assert all(row["w"]=="250" and not row.get("done") for row in lift["sets"][1:])
+    assert "3-second lowering" in lift["target"]["note"],lift
+    await undo(slower)
+
     future=await say("remember the limit at Home for future workouts only")
     await expect(future).to_contain_text("250 lb")
     await expect(future).to_contain_text("Future workouts at Home only")
