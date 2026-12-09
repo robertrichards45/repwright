@@ -10,6 +10,12 @@ window.RWGuidedSession = (() => {
     const timedSetWrite=type=>type==="log_timed_set";
     const setWithRestIntent=type=>type==="log_set_with_rest"||type==="invalid_set_with_rest";
     const setWithRestWrite=type=>type==="log_set_with_rest";
+    function exactSetRestFeedback(command,review){
+      if(!Object.hasOwn(command,"setRir")&&!Object.hasOwn(command,"setEffort"))
+        return review.rir===undefined&&review.effort===undefined;
+      const feedback=RWGuided.setEffortFeedback(command.setEffort);
+      return !!feedback&&feedback.effort!=="pain"&&review.rir===command.setRir&&review.effort===feedback.effort;
+    }
     const separateSetRestCopy="Review the rest timer and the set separately. Nothing was saved or changed.";
     const separateSetRestReply=words=>/^(?:yes|yeah|yep|sure|ok|okay|confirm|do it|go ahead|apply it|save it|sounds good|no|nope|cancel)[.! ]*$/i.test(words.trim());
     const scopedWrite=type=>timedSetWrite(type)||setWithRestWrite(type);
@@ -1203,7 +1209,7 @@ window.RWGuidedSession = (() => {
       const opening = rest && n && RWGuided.personalities.encourageAtRest(coachPrefs().frequency, session.rests++) ? RWGuided.exerciseEncouragement(session.style,session.line++,n.e,coachPrefs().adult) + " " : "";
       return say(opening + describe(n));
     }
-    function afterSet(set, exercise) {
+    function afterSet(set,exercise,{skipAutomaticSetQuestion=false}={}) {
       if (!enabled()) return;
       delete session.deferredPrompt;
       delete session.stationChoice;
@@ -1219,6 +1225,7 @@ window.RWGuidedSession = (() => {
         if(!askFinalSetBeforeOverall(exercise,set))void exerciseDone(exercise);
         return;
       }
+      if(skipAutomaticSetQuestion)return;
       if (exercise?.kind === "strength" && askSetEffort(exercise,set)) return;
       const filmed = cameraSet();
       if (filmed?.z === set) {
@@ -1869,7 +1876,8 @@ window.RWGuidedSession = (() => {
           : "The workout or timer changed, or that action is unavailable.";
         if(setWithRestWrite(old.command.type)){
           if(!result?.ok)return status(result?.message||"I couldn’t verify the set and rest timer. Check Train before trying again.");
-          if(result.ordinal!==old.command.ordinal||result.restSeconds!==old.command.restSeconds||typeof result.message!=="string")
+          if(result.ordinal!==old.command.ordinal||result.restSeconds!==old.command.restSeconds||
+             !exactSetRestFeedback(old.command,result)||typeof result.message!=="string")
             return status("I couldn’t verify the set and rest timer. Check Train before trying again.");
           return currentPrompt()?toast(result.message):status(result.message);
         }
@@ -2079,7 +2087,8 @@ window.RWGuidedSession = (() => {
         if(!reviewed?.ok)return status(reviewed?.message||"I couldn’t review that set and rest. Nothing was logged or started.");
         const n=currentSet();
         if(!n||actionTarget(ACTIVE,n)!==reviewed.target||workoutTarget(state().ACTIVE)!==reviewed.workoutTarget||
-           reviewed.ordinal!==command.ordinal||reviewed.restSeconds!==command.restSeconds||typeof reviewed.message!=="string")
+           reviewed.ordinal!==command.ordinal||reviewed.restSeconds!==command.restSeconds||
+           !exactSetRestFeedback(command,reviewed)||typeof reviewed.message!=="string")
           return status("The workout changed. Nothing was logged or started.");
         delete scope.movementReadAt;
         return propose({kind:"action",privateRead:true,command:{...command,target:reviewed.target,

@@ -1071,6 +1071,61 @@ async def numbered_set_once_rest(browser):
     assert str(final[0]["exercises"][0]["sets"][2]["r"])=="8",final
     assert final[1]==baseline[1]
     assert not posted and not await page.evaluate("()=>atomicRestBridge.some(x=>x.type==='guidedListen')")
+
+    # Reuse the exact same fixture geometry without carrying its completed
+    # rows, muted mic or rest into the four-part approved action.
+    await page.evaluate("""async workout=>{
+      const s=await RWDB.get('kv','state');
+      Object.assign(s.settings,{guideEffort:true,guideConfirmationMic:false,guideSpoken:false,coachMicMuted:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{...workout,id:'numbered-set-with-effort-reserve-and-rest'});
+    }""",baseline[0])
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    baseline_all=await read()
+    await page.evaluate("""()=>{
+      const save=RWDB.compareAndPutActive;
+      window.approvedSetRestWrites=0;
+      RWDB.compareAndPutActive=async(expected,draft)=>{
+        const wrote=await save(expected,draft);
+        if(wrote&&draft?.id==='numbered-set-with-effort-reserve-and-rest'&&draft.exercises[0].sets[1].done)
+          approvedSetRestWrites++;
+        return wrote;
+      };
+    }""")
+    full="Second set done: 7 reps at 135 pounds, this set felt hard, and I had zero reps left, then rest for 90 seconds"
+    await tell(full)
+    for phrase in ("Barbell bench press","set 2","7 reps","135","felt hard","0 reps in reserve","90-second rest timer"):
+        await expect(status).to_contain_text(phrase)
+    await expect(confirm).to_be_visible()
+    assert await read()==baseline_all and await rest_events()==[] and posted==[]
+    assert not await page.evaluate("()=>window.__rw.restEnd()||approvedSetRestWrites")
+    await tell("Yes")
+    await expect(status).to_contain_text("Tap Confirm on the set and rest review")
+    await expect(confirm).to_be_visible()
+    assert await read()==baseline_all and await rest_events()==[] and posted==[]
+    assert not await page.evaluate("()=>window.__rw.restEnd()||approvedSetRestWrites")
+    await confirm.click()
+    await page.wait_for_function("()=>approvedSetRestWrites===1")
+    await expect(confirm).to_have_count(0)
+    await expect(status).to_contain_text("Started one 90-second rest timer.")
+    await expect(status).not_to_contain_text("How did that set feel?")
+    saved_all=await read()
+    recorded=saved_all[0]["exercises"][0]["sets"][1]
+    assert (recorded["id"],recorded["done"],recorded["r"],recorded["w"],recorded["u"])==("second",True,"7","135","lb")
+    assert recorded["feedback"]["effort"]=="hard" and type(recorded["rir"]) is int and recorded["rir"]==0
+    assert saved_all[0]["exercises"][0]["sets"][0]==baseline_all[0]["exercises"][0]["sets"][0]
+    assert saved_all[0]["exercises"][0]["sets"][2]==baseline_all[0]["exercises"][0]["sets"][2]
+    assert saved_all[0]["exercises"][0]["target"]==baseline_all[0]["exercises"][0]["target"]
+    assert saved_all[0]["restEnd"]-recorded["at"]==90_000
+    assert saved_all[0]["restSource"]=={"exercise":"bench","set":"second","at":recorded["at"]}
+    await page.wait_for_function("()=>atomicRestBridge.filter(m=>m.type==='restStart').length===1")
+    assert [event["seconds"] for event in await rest_events()]==[90]
+    assert await page.evaluate("()=>approvedSetRestWrites")==1 and saved_all[1]==baseline_all[1]
+    assert not posted and not await page.evaluate("()=>atomicRestBridge.some(x=>x.type==='guidedListen')")
     await ctx.close()
 
 async def current_pain_is_not_retroactive_feedback(browser):

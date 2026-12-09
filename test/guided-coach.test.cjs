@@ -1667,3 +1667,31 @@ test("unsupported explicit set plus rest action is not a general question", () =
   assert.equal(RWGuided.parse("Skip the rest timer").type,"skip_rest_timer");
   assert.equal(RWGuided.parse("I did 8 reps at 135 pounds").type,"set");
 });
+
+test("numbered set, supported effort and explicit RIR combine with one measured rest",()=>{
+  assert.deepEqual(
+    RWGuided.parse("Second set done: 7 reps at 135 pounds, this set felt hard, and I had zero reps left, then rest for 90 seconds"),
+    {type:"log_set_with_rest",reps:7,load:135,unit:"lb",bodyweight:false,ordinal:2,setEffort:"This set felt hard",setRir:0,restSeconds:90}
+  );
+  for(const [head,effort,rir] of [
+    ["Third set complete: 12 reps bodyweight, this set felt easy, and I had five reps left","This set felt easy",5],
+    ["Set 4 finished: eight at 25 kilograms each, I had two reps left and this set felt about right","This set felt about right",2],
+  ]){
+    const existing=RWGuided.parse(head);
+    assert.deepEqual(RWGuided.parse(head+"; then rest for forty-five seconds"),
+      {...existing,type:"log_set_with_rest",setEffort:effort,setRir:rir,restSeconds:45});
+  }
+});
+test("compound feedback and rest never produce a partial numbered set",()=>{
+  for(const text of [
+    "Second set done: 7 reps at 135 pounds, this set felt hard, then rest for 90 seconds",
+    "Second set done: 7 reps at 135 pounds, I had two reps left, then rest for 90 seconds",
+    "Second set done: 7 reps at 135 pounds, this set felt painful, and I had two reps left, then rest for 90 seconds",
+    "Second set done: 7 reps at 135 pounds, this set felt hard, and I had eleven reps left, then rest for 90 seconds",
+    "Second set done: 7 reps at 135 pounds, the last set felt hard, and I had two reps left, then rest for 90 seconds",
+    "Second set done: 7 reps at 135, this set felt hard, and I had two reps left, then rest for 90 seconds",
+    "I did 7 reps at 135 pounds, this set felt hard, and I had two reps left, then rest for 90 seconds",
+    "Second set done: 7 reps at 135 pounds, this set felt hard, and I had two reps left, then rest for 301 seconds",
+    "Second set done: 7 reps at 135 pounds, this set felt hard, and I had two reps left, then rest for 90 seconds and finish workout",
+  ])assert.equal(RWGuided.parse(text).type,"invalid_set_with_rest",text);
+});

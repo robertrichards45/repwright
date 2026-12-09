@@ -239,12 +239,16 @@
     const clauses=/^(.+?)(?:[,.;]\s*|\s+)(?:(?:and\s+)?then|and)\s+((?:(?:start|set|take|begin|do)\s+(?:(?:a|the|my)\s+)?)?rest\b.+)$/i.exec(source);
     const label=clauses&&ordinalSetHeading.exec(clauses[1].trim());
     const duration=clauses&&explicitSetRestDuration.exec(clauses[2]);
-    if(!label||!duration||!numberedSetSlots.test(label[3]))return invalid;
+    if(!label||!duration)return invalid;
     const ordinal=ordinalSetNumber(label),restSeconds=readWorkoutNumber(duration[1].toLowerCase());
     if(!Number.isInteger(ordinal)||ordinal<1||ordinal>48||!Number.isInteger(restSeconds)||restSeconds<5||restSeconds>300)return invalid;
-    const set=parse("I did "+label[3]);
-    return set.type==="set"&&(set.bodyweight||set.load!=null&&set.unit)
-      ? {...set,type:"log_set_with_rest",ordinal,restSeconds}:invalid;
+    const bare=numberedSetSlots.test(label[3]);
+    // Accept a strict existing effort/RIR report in this same numbered set.
+    // A missing half, a pain note, or a second action never becomes a partial save.
+    const set=bare?parse("I did "+label[3]):parseNewSetWithEffortRir(clauses[1]);
+    if(set?.type!=="set"||!(set.bodyweight||set.load!=null&&set.unit))return invalid;
+    if(!bare&&(set.ordinal!==ordinal||!set.setEffort||!Number.isInteger(set.setRir)||set.setRir<0||set.setRir>10))return invalid;
+    return {...set,type:"log_set_with_rest",ordinal,restSeconds};
   }
   // A plain report of present pain is not automatically feedback for a set.
   // Keep this separate from the anchored workout-feedback parser.
