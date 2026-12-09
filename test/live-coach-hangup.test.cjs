@@ -52,6 +52,7 @@ function harness({feedback = null, native = () => {}, setCapture = null} = {}) {
   const start = () => nodes.get("#liveCoachStart").onclick();
   const hungUp = () => track.stopped === true && peer.closed === true && channel.closed === true && timers.size === 0;
   return {nodes, winListeners, docListeners, advance, track, start, hungUp, channel,peer,
+    setHidden:value=>{document.hidden=value;docListeners.get("visibilitychange")?.();},
     get audioReleased() {return audioReleased;},
     get disposal() { return disposal; }, get sheetClosed() { return sheetClosed; }, get disposed() { return disposed; }};
 }
@@ -218,4 +219,33 @@ test("an explicitly spoken check-in draft rejects a changed pending target", asy
   assert.equal(h.hungUp(),false);
   h.nodes.get("#liveCoachEnd").onclick();
   assert.ok(h.hungUp());
+});
+
+test("an interrupted connection preserves a review, but the background does not", async () => {
+ let saves=0;
+ const make=()=>harness({setCapture:{review:()=>{
+   return {text:"Tap Confirm set",summary:"Bench press, 8 reps",commit:async()=>{saves++;return {text:"Logged"};}};
+ }}});
+ async function stage(h){
+   await h.start();
+   h.channel.onmessage({data:JSON.stringify({type:"response.function_call_arguments.done",
+     name:"beyondrep_review_set",call_id:"note",arguments:JSON.stringify({request:"First set done: 8 at 135 pounds"})})});
+   await new Promise(setImmediate);
+   assert.equal(h.nodes.get("#liveCoachSetReview").hidden,false);
+ }
+ const interrupted=make();
+ await stage(interrupted);
+ interrupted.peer.connection.connectionState="failed";
+ interrupted.peer.connection.onconnectionstatechange();
+ assert.equal(interrupted.hungUp(),true);
+ assert.equal(interrupted.nodes.get("#liveCoachSetReview").hidden,false);
+ assert.equal(saves,0);
+ interrupted.setHidden(true);
+ assert.equal(interrupted.nodes.get("#liveCoachSetReview").hidden,true);
+ const deliberate=make();
+ await stage(deliberate);
+ deliberate.nodes.get("#liveCoachEnd").onclick();
+ assert.equal(deliberate.hungUp(),true);
+ assert.equal(deliberate.nodes.get("#liveCoachSetReview").hidden,true);
+ assert.equal(saves,0);
 });

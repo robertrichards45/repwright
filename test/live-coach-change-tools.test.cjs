@@ -70,8 +70,14 @@ test("the phone answers tool calls through the app and asks the model to speak t
   assert.equal(sent[0].item.call_id, "c1");
   assert.deepEqual(JSON.parse(sent[0].item.output), {say:"I’d swap bench press for dumbbell bench press for your 3 remaining sets. Want me to swap it?", saved:false, awaitingAnswer:true});
   assert.equal(sent[1].type, "response.create");
-  channel.onmessage({data:JSON.stringify({type:"response.function_call_arguments.done", name:"beyondrep_confirm", call_id:"c2", arguments:JSON.stringify({heard:"yeah do it"})})});
+  const confirmation={data:JSON.stringify({type:"response.function_call_arguments.done", name:"beyondrep_confirm", call_id:"c2", arguments:JSON.stringify({heard:"yeah do it"})})};
+  channel.onmessage(confirmation);
+  channel.onmessage(confirmation);
   await new Promise(r => setImmediate(r));
+  channel.onmessage(confirmation);
+  await new Promise(r => setImmediate(r));
+  assert.equal(turns.length,2,"a tool replay cannot repeat the confirm action");
+  assert.equal(sent.filter(m=>m.type==="response.create").length,2,"a tool replay cannot request another model response");
   assert.deepEqual(turns[1], ["yeah do it", true]);
   assert.equal(JSON.parse(sent[2].item.output).saved, true);
   // Unknown tools and malformed arguments never reach the app.

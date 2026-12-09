@@ -5,7 +5,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -85,6 +85,7 @@ window.RWLiveCoach = (() => {
     const setSave=setReview&&dialog.querySelector("#liveCoachSetSave");
     const setCancel=setReview&&dialog.querySelector("#liveCoachSetCancel");
     let setDraft=null,setSaving=false;
+    const retainReviewOn=new Set(["peer-failed","channel-closed","provider-error","microphone-ended"]);
     const lastFeedback = lastSetFeedback && dialog.querySelector("#liveCoachLastSetFeedback");
     const feedbackCard = feedback && dialog.querySelector("#liveCoachFeedback");
     const feedbackHold = feedback && dialog.querySelector("#liveCoachFeedbackHold");
@@ -306,7 +307,7 @@ window.RWLiveCoach = (() => {
       const result=kind==="feedback"?(reviewWorkoutCheckIn(words)||setCapture.feedback?.(words)):setCapture.review(words);
       if(!result)return null;
       // Only this local screen owns the commit; tool output never includes it.
-      setDraft=result.commit?result:null;
+      setDraft=result.commit?{...result,reviewedAt:Date.now()}:null;
       status.textContent=result.text;
       controls();
       return result;
@@ -445,7 +446,11 @@ window.RWLiveCoach = (() => {
       if (checkIn) attemptedFeedback = checkIn.key;
       const usedAudio=!!(call||speech?.listening||playback||readingFeedback);
       call = null;
-      if(previous&&!setSaving)setDraft=null;
+      // A provider disconnect stops audio, not an already reviewed local
+      // set. Keep only a still-fresh preview; its commit rechecks the exact
+      // workout and still requires a tap. Deliberate exits clear the draft.
+      const retained=!!(previous&&setDraft&&!setSaving&&!document.hidden&&retainReviewOn.has(reason)&&Date.now()-setDraft.reviewedAt<=45000);
+      if(!setSaving&&!retained)setDraft=null;
       if (previous && onEnd) {
         try { onEnd({reason, ...evidence, duration:Date.now() - (previous.startedAt || Date.now()), connected:!!previous.connected,
           online:navigator.onLine !== false, wentOffline:!!previous.wentOffline, audioRouteChanged:Date.now() - (previous.routeChangedAt || 0) < 8000}); } catch {}
@@ -462,16 +467,24 @@ window.RWLiveCoach = (() => {
         previous.stream?.getTracks().forEach(track => {try{track.stop();}catch{}});
         try{previous.events?.close();}catch{}
         try{previous.peer?.close();}catch{}
+        try{previous.releaseLocalMusic?.(reason);}catch{}
       }
       if(usedAudio)onAudioReleased?.();
       if (limitNotice) { limitNotice.hidden = true; limitNotice.textContent = ""; }
       mute.hidden = end.hidden = true;
       controls();
-      status.textContent = checkIn ? message + " Your workout check-in still needs an answer below." : message;
+      const reviewNotice=retained?" Your unsaved review is still here. You can confirm it without reconnecting.":"";
+      status.textContent = message + reviewNotice + (checkIn&&!retained?" Your workout check-in still needs an answer below.":"");
     }
 
     async function runChangeTool(current, data) {
-      if (call !== current || (!changeTurn&&!setCapture) || !current.events || typeof data.call_id !== "string") return;
+      if (call !== current || (!changeTurn&&!setCapture) || !current.events || typeof data.call_id !== "string" ||
+          !data.call_id || data.call_id.length>128) return;
+      // Repeated delivery must not re-run a local action or ask the provider
+      // to generate the same spoken reply again.
+      if(current.toolCalls.has(data.call_id))return;
+      if(current.toolCalls.size>=512)current.toolCalls.delete(current.toolCalls.values().next().value);
+      current.toolCalls.add(data.call_id);
       let args = null;
       try { args = JSON.parse(data.arguments); } catch {}
       let result;
@@ -513,7 +526,7 @@ window.RWLiveCoach = (() => {
       if (call || speech || blocked || locallyMuted || previewOnly || !mayStart() || document.hidden || !dialog.isConnected) return;
       stopPlayback();
       const selected = selection();
-      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now()};
+      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set()};
       const offline = () => { current.wentOffline = true; }, route = () => { current.routeChangedAt = Date.now(); };
       window.addEventListener?.("offline", offline);
       navigator.mediaDevices?.addEventListener?.("devicechange", route);
@@ -525,6 +538,7 @@ window.RWLiveCoach = (() => {
       controls();
       end.hidden = false;
       status.textContent = "Waiting for microphone access…";
+      try{current.releaseLocalMusic=onVoiceStarting?.();}catch{}
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true},
@@ -679,10 +693,10 @@ window.RWLiveCoach = (() => {
       leave();
       lastSetFeedback.open();
     };
-    dialog.querySelector("#liveCoachClose").onclick = closeSheet;
+    dialog.querySelector("#liveCoachClose").onclick = () => { if(call)stop("Conversation ended."); closeSheet(); };
     if(useText && !previewOnly)dialog.querySelector("#liveCoachUseText").onclick = useText;
     const background = () => {
-      if (document.hidden && (call || speech || playback || readingFeedback)) stop("Voice stopped when BeyondRep left the foreground.", "background", {hidden:true});
+      if (document.hidden && (call || speech || playback || readingFeedback || setDraft)) stop("Voice stopped when BeyondRep left the foreground.", "background", {hidden:true});
       else if (feedbackCard) controls();
     };
     const observer = new MutationObserver(() => { if (!dialog.isConnected) dispose(); });

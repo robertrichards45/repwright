@@ -214,6 +214,28 @@ async def main():
         await page.reload()
         await expect(page.get_by_text("Hard after the seventh rep",exact=False)).to_be_visible()
         assert len(handshakes)==2
+
+        # Dropping the live connection after a set is staged used to erase
+        # the local preview. Simulate the loss before tapping Confirm.
+        await page.evaluate("""async entry=>{
+          const next={...entry,id:'dropped-with-review',start:Date.now(),exercises:[{...entry.exercises[0],
+            sets:[{id:'drop-one',t:'n',done:false,w:''}]}]};
+          await RWDB.put('kv','active',next);
+        }""",saved_workout)
+        await page.reload()
+        await page.goto(BASE+"/#coach")
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
+        await tool("beyondrep_review_set","dropped-review","First set done: eight reps at 135 pounds")
+        await expect(review).to_contain_text("set 1: 8 reps at 135 lb")
+        await page.evaluate("""()=>{fixtureCoachPeer.connectionState='failed';fixtureCoachPeer.onconnectionstatechange()}""")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("unsaved review is still here")
+        assert len(handshakes)==3 and await page.evaluate("fixtureMicStopped")==1
+        assert not (await sets())[0]["done"]
+        await review.get_by_role("button",name="Confirm set",exact=True).click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Logged Barbell bench press")
+        assert (await sets())[0]["r"]=="8" and (await sets())[0]["w"]=="135"
+        assert len(handshakes)==3 and await page.evaluate("fixtureMicOpened")==1
         assert not other_calls, other_calls
         assert not errors, errors
         await browser.close()
