@@ -1965,6 +1965,11 @@ window.RWGuidedSession = (() => {
       status(text);
       render();
       if(change.kind==="assisted"||change.repeatSameLoad||privateMetric(change.command?.type)||scopedWrite(change.command?.type))return status(text);
+      // Private set details cannot use cloud speech. If the athlete has
+      // neither phone-voice permission, keep the exact review on screen.
+      const {S}=state();
+      if(change.kind==="set"&&change.privateRead===true&&S.voiceEngine!=="device"&&
+         S.settings.deviceRoutineReadback!==true&&S.settings.deviceVoiceFallback===false)return status(text);
       if(timerEdit(change.command?.type)&&!restPhoneReadbackEnabled())return sayPrivateRest(text);
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;

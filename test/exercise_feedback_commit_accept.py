@@ -295,9 +295,83 @@ async def anchored_automatic_effort(browser, assisted_only=False):
     assert not posts and not errors,(posts,errors)
     await ctx.close()
 
+async def manual_early_cardio_preserves_measured_time(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    posts=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            posts.append((r.request.method,r.request.url))
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    page=await ctx.new_page()
+    await page.clock.set_fixed_time("2026-12-09T17:00:00Z")
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+    await page.evaluate("""async()=>{
+      const now=Date.now(),s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false,guidedWarmupOffer:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'exact-cardio-note-time',name:'Measured steady ride',start:now-181000,swaps:[],
+        exercises:[{uid:'bike',name:'Spin bike',exId:'spin-bike-steady',kind:'cardio',
+          target:{sets:1,reps:'10 min',rest:0},sets:[{id:'measured',t:'n',done:false,dist:'0.70 mi',hr:'148'}]}],
+        interval:{steady:true,work:600,recovery:0,exercise:'bike',exId:'spin-bike-steady',sets:['measured'],
+          index:0,phase:'work',end:now+420000}});
+    }""")
+    await page.goto(BASE+"/#train")
+    await page.reload()
+    await page.get_by_role("button",name="Finish cardio",exact=True).click()
+    read_active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    await page.wait_for_function("async()=>{const w=await RWDB.get('kv','active');return w?.exercises[0].sets[0].done&&!w.interval}")
+    actual=(await read_active())["exercises"][0]["sets"][0]
+    assert 3<=float(actual["min"])<3.2 and actual["dist"]=="0.70 mi" and actual["hr"]=="148",actual
+    form=page.locator("#exerciseFeedbackForm")
+    await page.locator('[data-act="exerciseFeedback"][data-ei="0"]').first.click()
+    await expect(form.locator('[name="minutes"]')).to_have_value(actual["min"])
+    await form.locator('[name="note"]').fill("I stopped four minutes early")
+    await form.get_by_role("button",name="Save feedback",exact=True).click()
+    await expect(form).to_have_count(0)
+    active=await read_active()
+    assert active["exercises"][0]["sets"][0]==actual,active["exercises"][0]["sets"][0]
+    assert active["exercises"][0]["feedback"]["note"]=="I stopped four minutes early"
+    await page.locator('[data-act="finishW"]').first.click()
+    await page.get_by_role("link",name="View session",exact=True).click()
+    session_id=page.url.split("/")[-1]
+    read_saved=lambda:page.evaluate("id=>RWDB.get('sessions',id)",session_id)
+    original=(await read_saved())["exercises"][0]["sets"][0]
+    assert original==actual and session_id=="exact-cardio-note-time"
+    async def share_check(text):
+        await page.get_by_role("button",name="Share workout",exact=True).click()
+        await expect(page.locator("#sheet")).to_contain_text(text)
+        await expect(page.locator("#sheet")).to_contain_text("0.70 mi")
+        await expect(page.locator("#sheet")).to_contain_text("148 bpm")
+        await page.keyboard.press("Escape")
+        await expect(page.locator("#sheet")).to_have_count(0)
+    await share_check("3:00")
+    edit=page.locator('[data-act="exerciseFeedback"]').first
+    await edit.click()
+    await form.locator('[name="minutes"]').fill("")
+    await form.locator('[name="note"]').fill("I stopped four minutes early because I was done")
+    await form.get_by_role("button",name="Save feedback",exact=True).click()
+    await expect(form).to_have_count(0)
+    assert (await read_saved())["exercises"][0]["sets"][0]==original
+    await edit.click()
+    await form.locator('[name="minutes"]').fill("2.5")
+    await form.get_by_role("button",name="Save feedback",exact=True).click()
+    await expect(form).to_have_count(0)
+    edited=(await read_saved())["exercises"][0]["sets"][0]
+    # The application can label a deliberately edited time; other values stay exact.
+    assert float(edited["min"])==2.5 and all(edited[k]==original[k] for k in ["id","done","at","hr","dist"])
+    await share_check("2:30")
+    assert not posts,posts
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
+        await manual_early_cardio_preserves_measured_time(browser)
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True)
         posts = []
         async def route(r):

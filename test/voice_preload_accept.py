@@ -78,12 +78,14 @@ async def main():
         await final_effort_never_generates_audio(browser,panel_handoff="close-during-playback")
         await final_effort_never_generates_audio(browser,after_offline="final",undo_feedback="listening")
         await final_effort_never_generates_audio(browser,after_offline="final",undo_feedback="loading")
+        await final_effort_never_generates_audio(browser,private_review="blocked")
+        await final_effort_never_generates_audio(browser,private_review="allowed")
         await browser.close()
     print("PASS Chromium 390px: generic Coach prefetch uses cache-only requests; cold clips add no generation and warm cues replay locally")
 
-async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_handoff=None,undo_feedback=None):
+async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_handoff=None,undo_feedback=None,private_review=None):
     """A cache miss still offers exact written feedback without paid synthesis."""
-    for warmed in ((True,) if after_offline=="switched" or panel_handoff=="close-during-playback" or undo_feedback else (True, False)):
+    for warmed in ((True,) if after_offline=="switched" or panel_handoff=="close-during-playback" or undo_feedback or private_review else (True, False)):
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
         await ctx.add_init_script("""
           window.RW_NATIVE={guidedCoach:true};
@@ -141,13 +143,47 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideSpoken").check()
-        await page.locator("#guideEffort").check()
+        if private_review:
+            await page.locator("#guideEffort").uncheck()
+            await page.locator("#guideConfirmationMic").check()
+            await page.evaluate("""mode=>{
+              const settings=window.__rw.state.S.settings;
+              settings.deviceRoutineReadback=settings.deviceVoiceFallback=mode==='allowed';
+            }""",private_review)
+        else:
+            await page.locator("#guideEffort").check()
         await page.locator("#guideStart").click()
         await page.clock.run_for(7000)
         try: await asyncio.wait_for(preloaded.wait(),timeout=6)
         except TimeoutError: raise AssertionError(voices) from None
         await page.clock.run_for(200)
         await page.evaluate("async()=>{await armWorkoutAudio(true);window.effortPhone=[];window.effortAudio=[];effortPlayed.length=0}")
+        if private_review:
+            before=await page.evaluate("()=>RWDB.get('kv','active')")
+            voice_count=len(voices)
+            await page.get_by_role("button",name="Type check-in",exact=True).click()
+            checkin=page.get_by_role("dialog",name="Coach check-in")
+            await checkin.locator("#guideInput").fill("I did 8 reps at 95 pounds, and it felt hard")
+            await checkin.get_by_role("button",name="Send",exact=True).click()
+            confirm=page.locator('[data-act="guideConfirm"]')
+            await expect(confirm).to_be_visible()
+            if private_review=="allowed":
+                await expect(page.locator("#guidedStatus")).to_contain_text("Listening for confirm or cancel")
+                assert await page.evaluate("()=>effortPhone.some(x=>x.includes('Feedback for this set'))")
+                assert await page.evaluate("()=>effortBridge.filter(x=>x.type==='guidedListen').length")==1
+            else:
+                await page.clock.run_for(150)
+                await expect(page.locator("#guidedStatus")).to_contain_text("Feedback for this set")
+                assert await page.evaluate("()=>[effortPhone,effortBridge.filter(x=>x.type==='guidedListen')]")==[[],[]]
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            assert len(voices)==voice_count
+            await confirm.click()
+            await page.wait_for_function("async()=>(await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
+            row=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets[0]")
+            assert (row["r"],row["w"],row["feedback"]["effort"])==("8","95","hard"),row
+            assert not errors,errors
+            await ctx.close()
+            continue
         if after_offline:
             calls_before=list(voices)
             await page.evaluate("""()=>{
