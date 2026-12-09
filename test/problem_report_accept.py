@@ -35,6 +35,9 @@ async def run(p, base, collecting):
         await context.set_offline(True)
         await page.locator("#rpSend").click()
         await expect(page.locator("#reportLayer")).to_have_count(0)
+        # The layer closes after queuing the draft, before the failed
+        # network attempt and its durable status update finish.
+        await page.wait_for_function("async () => (await window.RWDB.get('kv','state')).reportOutbox?.at(-1)?.status === 'failed'")
         outbox = await page.evaluate("async () => (await window.RWDB.get('kv','state')).reportOutbox")
         assert outbox[-1]["status"] == "failed", outbox
         await context.set_offline(False)
