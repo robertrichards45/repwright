@@ -67,8 +67,32 @@ window.RWGuidedSession = (() => {
       }
       if(changed)syncSetFeedbackDrafts();
     }
+    const guidedResumeStorage="beyondrep.guided-resume.v1";
+    function manualGuidanceKey(workout){
+      return typeof workout?.id==="string"&&workout.id&&Number.isFinite(workout.start)&&workout.start>0
+        ? JSON.stringify([workout.id,workout.start]):null;
+    }
+    function clearManualGuidance(){
+      try{window.sessionStorage.removeItem(guidedResumeStorage);}catch{}
+    }
+    function rememberManualGuidance(workout){
+      const key=manualGuidanceKey(workout);
+      if(!key)return;
+      try{window.sessionStorage.setItem(guidedResumeStorage,key);}catch{}
+    }
+    function matchesManualGuidance(workout){
+      try{
+        const saved=window.sessionStorage.getItem(guidedResumeStorage);
+        if(!saved)return false;
+        if(workout?.guidanceOff||saved!==manualGuidanceKey(workout)){clearManualGuidance();return false;}
+        return true;
+      }catch{return false;}
+    }
+    function offersManualResume(workout){
+      return window.location?.hash==="#train"&&!enabled()&&matchesManualGuidance(workout)&&!autoStartEnabled();
+    }
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
-    const enabled = () => session && state().ACTIVE?.id === session.workout;
+    const enabled = () => session && state().ACTIVE?.id === session.workout && state().ACTIVE?.start === session.workoutStart;
     const available = () => enabled() && (!session.conversation || !!session.localTurn);
     const canListen = () => !!window.RW_NATIVE?.guidedCoach;
     const micMuted = () => !!state().S.settings.coachMicMuted;
@@ -89,6 +113,7 @@ window.RWGuidedSession = (() => {
       native({type:"guidedStopCue"});
     }
     function stop() {
+      clearManualGuidance();
       revokeTypedPortionLease();
       if (!session) return;
       clearPrompt();
@@ -872,12 +897,20 @@ window.RWGuidedSession = (() => {
       const target = duration.steady ? `You have ${Number((duration.work / 60).toFixed(2))} minutes.` : `Go ${/\bbrisk\b/i.test(exercise.target?.reps) ? "at a brisk pace" : "hard"} for ${duration.work} seconds, then recover for ${duration.recovery}.`;
       return say(`${exercise.name}. ${target}`);
     }
-    function beginGuidance(workout, options) {
+    function beginGuidance(workout, options, silentResume = false) {
       revokeTypedPortionLease();
       const {S} = state();
       session = {workout:workout.id, workoutStart:workout.start, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S),
         ...options, quiet:!!S.settings.guideQuiet, line:Math.floor(Math.random() * 6), rests:0,
         status:micMuted() ? "Coach’s microphone is muted." : "Guided Coach is ready.", history:[]};
+      if(silentResume){
+        if(session.quiet)status("Guided Coach resumed in quiet mode.");
+        else if(workout.interval||workout.outdoorRun)status("Guided Coach resumed. Check Train for your cardio timer.");
+        else if(state().restPaused)status("Guided Coach resumed. Your rest timer is paused.");
+        else if(state().restEnd>Date.now())status("Guided Coach resumed. Your rest timer is running.");
+        else status(describeStep(currentSet()));
+        return;
+      }
       if (!state().restEnd && !workout.interval) void nextCue();
       const scope = session;
       if (scope.spoken && preloadAllowed() && typeof setTimeout === "function")
@@ -895,6 +928,7 @@ window.RWGuidedSession = (() => {
     }
     function autoStart() {
       const {ACTIVE,S} = state();
+      matchesManualGuidance(ACTIVE);
       if (!ACTIVE || ACTIVE.guidanceOff || enabled() || !autoStartEnabled()) return;
       beginGuidance(ACTIVE, savedGuidanceOptions(S.settings));
     }
@@ -904,7 +938,15 @@ window.RWGuidedSession = (() => {
       // automatic-start preference for this request, not the user's settings.
       if (!workout || ACTIVE!==workout || typeof workout.id!=="string" || !workout.id ||
           !Number.isFinite(workout.start) || workout.start<=0 || workout.guidanceOff || document.hidden || enabled()) return false;
+      rememberManualGuidance(workout);
       beginGuidance(workout, savedGuidanceOptions(S.settings));
+      return true;
+    }
+    function resume(workout){
+      const {ACTIVE,S}=state();
+      if(ACTIVE!==workout||document.hidden||!offersManualResume(workout))return false;
+      beginGuidance(workout,savedGuidanceOptions(S.settings),true);
+      render();
       return true;
     }
     function open() {
@@ -945,6 +987,7 @@ window.RWGuidedSession = (() => {
         S.settings.guideCardio = options.cardio;
         void saveState();
         closeSheet();
+        rememberManualGuidance(A);
         beginGuidance(A, options);
         render();
       };
@@ -1014,7 +1057,9 @@ window.RWGuidedSession = (() => {
       return null;
     }
     function controls() {
-      if (!enabled()) return `<button class="btn sm pri" data-act="guideStart">Guided Coach</button>`;
+      if (!enabled()) return offersManualResume(state().ACTIVE)
+        ? '<button class="btn sm pri" data-act="guideResume">Resume Guided Coach</button>'
+        : '<button class="btn sm pri" data-act="guideStart">Guided Coach</button>';
       return `<div class="card stack"><b>Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>
         <div class="row">${canListen() && !micMuted() ? '<button class="btn sm pri" data-act="guideListen">Voice check-in</button>' : ''}
         <button class="btn sm" data-act="liveCoach">Talk to Coach</button>
@@ -1545,7 +1590,7 @@ window.RWGuidedSession = (() => {
         if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
         if(hadPending)render();
         scope.movementReadAt=Date.now();
-        if(rir.type==="invalid_set_rir")return status(rirReviewHelp);
+        if(rir.type==="invalid_set_rir")return status(rir.message||rirReviewHelp);
         const review=await dispatchAction({...rir,type:"preview_set_rir"});
         if(scope!==session||!available()||scope.localTurn?.signal.aborted||document.hidden)return;
         if(!review.ok)return status(review.message);
@@ -1971,7 +2016,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

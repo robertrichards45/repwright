@@ -318,6 +318,103 @@ async def resume_saved_workout_readback(browser):
     assert await page.evaluate("()=>resumeWrites")==[]
     assert not await page.evaluate("()=>resumeNative.some(m=>m.type==='guidedListen')")
 
+    await ctx.add_init_script("""window.resumeSpeech=[];
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){resumeSpeech.push(u.text);setTimeout(()=>u.onend?.(),0);}
+      }});
+    """)
+    async def reopen_train():
+        await ctx.set_offline(False)  # the existing route filter still permits only loopback
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await expect(page.locator("#timer")).to_be_visible()
+    prefs=lambda:page.evaluate("async()=>(await RWDB.get('kv','state')).settings")
+    start_guided=page.get_by_role("button",name="Guided Coach",exact=True)
+    resume_guided=page.get_by_role("button",name="Resume Guided Coach",exact=True)
+    end_guided=page.get_by_role("button",name="End guidance",exact=True)
+    async def deliberately_start():
+        await start_guided.click()
+        await page.locator("#guideSpoken").check()
+        await page.locator("#guideEffort").uncheck()
+        await page.locator("#guideStart").click()
+        await expect(end_guided).to_be_visible()
+    expect_silent=lambda:page.evaluate("()=>resumeSpeech.length===0&&!resumeNative.some(m=>m.type==='guidedListen')")
+
+    await seed("manual-guidance")
+    await reopen_train()
+    exercise=await read()
+    assert not (await prefs())["guideAutoStart"]
+    await expect(resume_guided).not_to_be_visible()
+    await deliberately_start()
+    assert await page.evaluate("()=>JSON.parse(sessionStorage.getItem('beyondrep.guided-resume.v1'))")==[exercise[0]["id"],exercise[0]["start"]]
+    baseline_prefs=await prefs()
+    assert not baseline_prefs["guideAutoStart"] and await read()==exercise
+    await reopen_train()
+    await expect(end_guided).not_to_be_visible()
+    await expect(resume_guided).to_be_visible()
+    assert await expect_silent() and await read()==exercise and await prefs()==baseline_prefs
+    await page.evaluate("""()=>{
+      const get=RWDB.get;
+      RWDB.get=async(store,key)=>{
+        if(store!=='kv'||key!=='active')return get(store,key);
+        RWDB.get=get;
+        const exact=await get(store,key);
+        return {...exact,start:exact.start+1};
+      };
+    }""")
+    await resume_guided.click()
+    await expect(page.locator(".toast")).to_contain_text("Couldn’t verify the active workout for Guided Coach.")
+    await expect(end_guided).not_to_be_visible()
+    assert await expect_silent() and await read()==exercise and await prefs()==baseline_prefs
+    await resume_guided.click()
+    await expect(end_guided).to_be_visible()
+    await expect(page.locator("#guidedStatus")).to_contain_text(re.compile("rest",re.I))
+    await expect(page.locator("#timer")).to_have_attribute("data-until",str(exercise[0]["restEnd"]))
+    assert await expect_silent() and await read()==exercise and await prefs()==baseline_prefs
+    # The resumed guide accepts a deliberate local check-in without
+    # discarding the existing rest deadline or replaying an older intent.
+    async def resumed_dictate(words):
+        count=await page.evaluate("()=>resumeNative.filter(m=>m.type==='guidedListen').length")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await page.wait_for_function("n=>resumeNative.filter(m=>m.type==='guidedListen').length>n",arg=count)
+        await page.evaluate("""words=>dispatchEvent(new CustomEvent('rw-guided-result',{
+          detail:{id:resumeNative.findLast(m=>m.type==='guidedListen').id,text:words}}))""",words)
+    await resumed_dictate("This set felt hard, and I had two reps left")
+    await expect(page.locator("#guidedStatus")).to_contain_text("2 reps in reserve")
+    assert await read()==exercise
+    await resumed_dictate("confirm")
+    await expect(page.locator("#guidedStatus")).to_contain_text("Saved the effort rating and 2 reps in reserve")
+    exercise[0]["exercises"][0]["sets"][0]["feedback"]["effort"]="hard"
+    exercise[0]["exercises"][0]["sets"][0]["rir"]=2
+    assert await read()==exercise and await prefs()==baseline_prefs
+    await end_guided.click()
+    await expect(end_guided).not_to_be_visible()
+    await reopen_train()
+    await expect(resume_guided).not_to_be_visible()
+    await expect(start_guided).to_be_visible()
+    assert await page.evaluate("()=>sessionStorage.getItem('beyondrep.guided-resume.v1')") is None
+    # Ending guidance records the pre-existing user opt-out only. It must
+    # not rewrite the active clock, settings, saved sets or session history.
+    assert await expect_silent() and await read()==[{**exercise[0],"guidanceOff":True},*exercise[1:]]
+    assert await prefs()==baseline_prefs
+    await deliberately_start()
+    await reopen_train()
+    await expect(resume_guided).to_be_visible()
+    # A replacement can intentionally reuse an ID; its start still differs.
+    await writer.evaluate("""async()=>{
+      const active=await RWDB.get('kv','active');
+      await RWDB.put('kv','active',{...active,start:active.start+1,name:'New workout with reused fixture ID'});
+    }""")
+    await reopen_train()
+    await expect(page.get_by_role("heading",name="New workout with reused fixture ID")).to_be_visible()
+    await expect(start_guided).to_be_visible()
+    await expect(resume_guided).not_to_be_visible()
+    assert await expect_silent() and await prefs()==baseline_prefs
+    after_replace=await read()
+    assert after_replace==[{**exercise[0],"start":exercise[0]["start"]+1,"name":"New workout with reused fixture ID"},*exercise[1:]]
+
     assert not requests and not errors,(requests,errors)
     await ctx.close()
 

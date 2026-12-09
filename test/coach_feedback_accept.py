@@ -1,5 +1,5 @@
 """Chromium acceptance for one-tap Coach feedback (RW-P50.05). Synthetic data."""
-import asyncio, os
+import asyncio, os, re
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
@@ -45,7 +45,9 @@ async def actual_rir(browser):
             sets:[{id:'ride',t:'n',done:mode==='cardio-newer'||mode==='tie',at:mode==='tie'?at:now-1000,min:'6'}]};
           const workout={id:'rir-'+mode,name:'Exact reps in reserve',start:now-180000,swaps:[],
             workoutNote:'Preserve the workout note',exercises:[bench,cardio]};
-          if(mode==='typed')Object.assign(workout,{restEnd:now+120000,restFor:bench.name,restSource:{exercise:'bench',set:'completed',at}});
+          if(mode==='typed'||mode==='pair-typed')Object.assign(workout,{restEnd:now+120000,restFor:bench.name,restSource:{exercise:'bench',set:'completed',at}});
+          if(mode==='existing-pain')bench.sets[0].feedback.effort='pain';
+          if(mode==='early-stop')bench.sets[0].feedback.stoppedEarly=true;
           await RWDB.put('kv','active',workout);
         }""",mode)
         await page.reload()
@@ -109,6 +111,89 @@ async def actual_rir(browser):
     await dictate("confirm")
     await expect(status).to_contain_text("Saved 3 reps in reserve for Barbell bench press, set 1.")
     await exact_save(before,3)
+    pair="This set felt hard, and I had two reps left"
+    def pair_expected(before,value=2,effort="hard"):
+        row=before[0]["exercises"][0]["sets"][0]
+        row["rir"]=value
+        row["feedback"]["effort"]=effort
+        return before
+    await seed("pair-typed")
+    before_pair=await snapshot()
+    await send(pair)
+    for marker in ("Barbell bench press",re.compile("set 1",re.I),re.compile("hard",re.I),"2 reps in reserve"):
+        await expect(reply).to_contain_text(marker)
+    await expect(reply).not_to_contain_text("Private fixture note must remain")
+    await expect(confirm).to_have_count(1)
+    assert await snapshot()==before_pair
+    await confirm.last.click()
+    await expect(reply).to_contain_text("Saved the effort rating and 2 reps in reserve")
+    await page.wait_for_function("async()=>{const z=(await RWDB.get('kv','active')).exercises[0].sets[0];return z.rir===2&&z.feedback.effort==='hard'}")
+    assert await snapshot()==pair_expected(before_pair)
+    local_chat=await page.evaluate("""async()=>{
+      const rows=(await RWDB.get('kv','chat'))||[];
+      return [rows,RWMemory.outboundChat(rows)];
+    }""")
+    assert any(m.get("content")==pair and m.get("local") for m in local_chat[0])
+    assert all(pair not in str(m) for m in local_chat[1])
+
+    for mode,words in [("tie",pair),("cardio-newer",pair),("warmup",pair),
+                       ("existing-pain",pair),("early-stop",pair),
+                       ("pair-malformed","This set felt hard and I had 11 reps left")]:
+        await seed(mode)
+        prior=await snapshot()
+        await send(words)
+        await expect(reply).to_contain_text("On-device answer")
+        await expect(reply).to_contain_text("Nothing was saved")
+        await expect(confirm).to_have_count(0)
+        assert await snapshot()==prior
+
+    await seed("pair-stale")
+    await send(pair)
+    await expect(confirm).to_have_count(1)
+    await page.evaluate("""async()=>{
+      const w=await RWDB.get('kv','active');
+      Object.assign(w.exercises[0].sets[1],{done:true,at:Date.now(),r:'6',w:'145',u:'lb'});
+      await RWDB.put('kv','active',w);
+    }""")
+    newer=await snapshot()
+    await confirm.last.click()
+    await expect(reply).to_contain_text(re.compile("changed|expired",re.I))
+    assert await snapshot()==newer
+
+    await seed("pair-failed-storage")
+    prior=await snapshot()
+    await send(pair)
+    await expect(confirm).to_have_count(1)
+    await page.evaluate("""()=>{
+      const real=RWDB.compareAndPutActive;
+      window.atomicPairAttempts=0;
+      RWDB.compareAndPutActive=async(...a)=>{
+        RWDB.compareAndPutActive=real; atomicPairAttempts++;
+        throw Error('fixture IndexedDB pre-commit failure');
+      };
+    }""")
+    await confirm.last.click()
+    await expect(reply).to_contain_text(re.compile("couldn’t verify|couldn’t save|nothing was saved",re.I))
+    assert await page.evaluate("()=>atomicPairAttempts")==1
+    assert await snapshot()==prior
+
+    await seed("pair-guided")
+    await page.goto(BASE+"/#train")
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    before_pair=await snapshot()
+    await dictate("I had zero reps left and that set felt too hard")
+    for marker in ("Barbell bench press",re.compile("set 1",re.I),re.compile("hard",re.I),"0 reps in reserve","Confirm or cancel."):
+        await expect(status).to_contain_text(marker)
+    await expect(status).not_to_contain_text("Private fixture note must remain")
+    await expect(page.locator("[data-act=guideConfirm]")).to_have_count(1)
+    assert await snapshot()==before_pair and not posts
+    await dictate("confirm")
+    await expect(status).to_contain_text("Saved the effort rating and 0 reps in reserve")
+    await page.wait_for_function("async()=>{const z=(await RWDB.get('kv','active')).exercises[0].sets[0];return z.rir===0&&z.feedback.effort==='hard'}")
+    assert await snapshot()==pair_expected(before_pair,0)
     assert not posts and not errors
     await ctx.close()
 

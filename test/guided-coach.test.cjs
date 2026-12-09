@@ -1362,3 +1362,31 @@ test("pausing and resuming cardio requires an explicit interval tracker command"
   assert.equal(RWGuided.parse("Skip the rest timer").type,"skip_rest_timer");
   assert.equal(RWGuided.parse("Pause coaching").type,"pause_coach");
 });
+
+test("same-set effort and reps in reserve parse as an exact structured pair",()=>{
+ for(const [words,effort,rir] of [
+   ["This set felt hard, and I had two reps left","hard",2],
+   ["About right, 2 reps in reserve","right",2],
+   ["I had zero reps left and that set felt too hard","hard",0],
+   ["My last set was too easy; RIR: ten!","easy",10],
+   ["I had one more in the tank, this set felt just right.","right",1],
+ ]) assert.deepEqual(RWGuided.parseSetEffortRir(words),{effort,rir},words);
+ for(const words of [
+   "This set felt hard and I had 11 reps left","About right, I had 2.5 reps in reserve",
+   "This set felt hard and I had reps left","This set felt easy and I had about 2 reps in reserve",
+   "This set felt hard and I had two reps left and log my workout",
+   "This set felt hard, RIR 2, RIR 3","This set felt hard, RIR -1",
+ ]) assert.deepEqual(RWGuided.parseSetEffortRir(words),{invalid:true},words);
+ for(const words of [
+   "This set felt painful, I had two reps left","My knee hurts and I had three reps in reserve",
+   "This set felt hard","RIR: 2","I had two reps left",
+   "Did this set feel hard, with two reps in reserve?","This set felt hard, I had two reps left?",
+   "The first set felt hard and I had two reps left on the second set","These sets felt hard, RIR 2",
+   "That set felt hard yesterday and I had two reps left","This set felt hard and I might have two reps left",
+   "This set felt hard and I will have two reps left next set","This set felt hard\nand I had two reps left",
+   "I worked in the yard and had two hours left",null,{},
+ ]) assert.equal(RWGuided.parseSetEffortRir(words),null,String(words));
+ assert.equal(RWGuided.parseRepsInReserve("RIR: 2"),2);
+ assert.equal(RWGuided.parseRepsInReserve("This set felt hard, RIR 2"),null);
+ assert.equal(RWGuided.parseFeedback("This set felt hard").effort,"hard");
+});
