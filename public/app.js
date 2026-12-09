@@ -960,10 +960,10 @@ VIEWS.today = () => {
     <div class="fp-work-main"><span class="fp-kicker">${ic("train",18)} ${esc(lbl.toUpperCase())}</span>
     ${ACTIVE ? `<h1 class="fp-work-title">${esc(ACTIVE.name)}</h1><p class="fp-work-meta">${ACTIVE.exercises.reduce((a, e) => a + e.sets.filter(s => s.done).length, 0)} sets logged</p></div>
       <a class="fp-play" href="#train" aria-label="Resume workout">${ic("play",26)}</a>
-      <div class="fp-work-acts"><a class="fp-act" href="#train">Resume workout</a></div>`
+      <div class="fp-work-acts"><a class="fp-act" href="#train">Resume workout</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button></div>`
     : ns ? `<h1 class="fp-work-title">${esc(ns.name)}</h1><p class="fp-work-meta">${estMinutes(ns)} min <span aria-hidden="true">•</span> ${(n => `${n} exercise${n === 1 ? "" : "s"}`)(ns.items.filter(i => i.kind !== "warmup").length)}</p><p class="fp-work-phase">${esc(blockFor(p, nx.wk).name)}</p></div>
       <button class="fp-play" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}" aria-label="Start workout: ${esc(ns.name)}">${ic("play",26)}</button>
-      <div class="fp-work-acts"><a class="fp-act" href="#plan">Preview</a>${nx.inDays === 0 ? '<button class="fp-act" data-act="notToday">Not today?</button>' : ""}${nx.moved ? `<span class="fp-note">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</span>` : ""}${S.dayOverrides?.[ymd()]?.type === "rest" && nx.inDays > 0 ? `<span class="fp-note">${S.dayOverrides[ymd()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."}</span><button class="fp-act" data-act="undoToday">Undo</button>` : ""}</div>`
+      <div class="fp-work-acts"><a class="fp-act" href="#plan">Preview</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button>${nx.inDays === 0 ? '<button class="fp-act" data-act="notToday">Not today?</button>' : ""}${nx.moved ? `<span class="fp-note">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</span>` : ""}${S.dayOverrides?.[ymd()]?.type === "rest" && nx.inDays > 0 ? `<span class="fp-note">${S.dayOverrides[ymd()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."}</span><button class="fp-act" data-act="undoToday">Undo</button>` : ""}</div>`
     : `<h1 class="fp-work-title">${p ? "Rest day" : "Ready when you are"}</h1><p class="fp-work-meta">${p ? "Walk 8,000–10,000 steps, or start a blank workout." : "Import your program or log a blank workout."}</p></div>
       <button class="fp-play" data-act="startEmpty" tabindex="-1" aria-hidden="true">${ic("plus",26)}</button>
       <div class="fp-work-acts"><button class="fp-act" data-act="startEmpty">Start blank workout</button></div>`}
@@ -989,7 +989,7 @@ VIEWS.today = () => {
   ${releaseNoticeCard()}
   ${missedHtml}
 
-  <div class="fp-section-hd"><h3>Tools</h3><button class="fp-link" data-premium="music">${ic("music",14)} Workout music</button></div>
+  <div class="fp-section-hd"><h3>Tools</h3>${ACTIVE||ns?"":`<button class="fp-link" data-premium="music">${ic("music",14)} Workout music</button>`}</div>
   <div class="quick">
     <a href="#checkin" class="qa">${ic("progress",24)}<b>Weekly check-in</b><span>${done} of ${planned} sessions this week</span></a>
     <a href="#tools" class="qa">${ic("calc",24)}<b>Plates & warm-ups</b><span>What to load</span></a>
@@ -6992,6 +6992,16 @@ async function coachFeedbackPick(kind) {
   S.settings.coachFrequency = next; await saveState(); render();
   toast(`Encouragement: ${RWPersonalities.frequencyLabels[next]}`, async () => { S.settings.coachFrequency = before; await saveState(); render(); });
 }
+function coachMusicTurn(words,signal) {
+  const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[.!]+$/,"");
+  const command=/^(play|start|resume|pause|stop) (?:my |the )?(?:workout )?music$/.exec(text);
+  if(command)return premiumBridge.musicCommand(command[1]==="start"?"play":command[1],signal);
+  if(/^(?:play (?:the )?next (?:song|track)|next (?:song|track))$/.test(text))
+    return premiumBridge.musicCommand("next",signal);
+  if(/^(?:play|start|resume|pause|stop) (?:my )?(?:spotify|apple music)(?: playlist)?$/.test(text))
+    return premiumBridge.musicCommand("external",signal);
+  return null;
+}
 function legacyCoachVoice() {
   return S.voiceEngine || (RWGuided.voices.includes(S.liveCoachVoice) ? S.liveCoachVoice : "");
 }
@@ -7123,6 +7133,8 @@ function liveCoach(previewOnly = false) {
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
     commandTurn:!previewOnly ? async (words,signal,options) => {
       if(signal.aborted)return null;
+      const music=coachMusicTurn(words,signal);
+      if(music)return music;
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
@@ -8701,6 +8713,8 @@ async function coachFromFeedback(q, want) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
+    const music=coachMusicTurn(q);
+    if(music){const result=await music;if(result?.text)await coachPost(q,result.text);return;}
     if(await coachChangeTurn(q,"answers"))return;
     if((coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseFuturePhaseActivity(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
@@ -10290,7 +10304,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
