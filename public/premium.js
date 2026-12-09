@@ -1570,8 +1570,9 @@ window.RWPremium = (() => {
       $("#rwVoiceAdapt", dialog).onchange = e => { S.voiceAdapt = e.target.checked; saveState(); };
       $("#rwVoicePreview", dialog).onclick = playEncouragement;
     }
+    const MAX_WORKOUT_TRACKS = 12, MAX_WORKOUT_MUSIC_BYTES = 250 * 1024 * 1024;
     let musicPlayer, musicSource, musicName, musicPanel, musicNotice = "", musicEpoch = 0;
-    let musicWantsPlayback = false, pendingMusicStart = null;
+    let musicWantsPlayback = false, pendingMusicStart = null, musicQueue = [], musicIndex = -1;
     const ownsMusicStart = request=>pendingMusicStart===request&&musicPlayer===request.player&&
       musicSource===request.source&&musicEpoch===request.epoch;
     function pauseWorkoutFile(){
@@ -1643,7 +1644,8 @@ window.RWPremium = (() => {
     }
     function updateMusicControls() {
       if (!musicPanel?.isConnected) return;
-      const play = $("#rwMusicPlay", musicPanel), stop = $("#rwMusicStop", musicPanel);
+      const play = $("#rwMusicPlay", musicPanel), stop = $("#rwMusicStop", musicPanel), next = $("#rwMusicNext", musicPanel);
+      const playlist = $("#rwMusicPlaylist", musicPanel);
       const status = $("#rwMusicStatus", musicPanel);
       if (musicSource) {
         const action = musicPlayer.ended || musicPlayer.currentTime === 0 ? "Play" : "Resume";
@@ -1655,15 +1657,62 @@ window.RWPremium = (() => {
         status.textContent = musicNotice || "No audio file selected.";
       }
       play.disabled = stop.disabled = !musicSource;
+      next.disabled = !musicSource || musicIndex+1>=musicQueue.length;
+      playlist.hidden = musicQueue.length<2;
+      const position=musicQueue.length>1?`Track ${musicIndex+1} of ${musicQueue.length}`:"";
+      if(playlist.textContent!==position)playlist.textContent=position;
+    }
+    function clearWorkoutTrack(){
+      const previous=musicPlayer, source=musicSource;
+      pauseWorkoutFile();
+      musicPlayer=musicSource=musicName=null;
+      pendingMusicStart=null;
+      if(previous&&source){
+        previous.removeAttribute("src");
+        previous.load();
+        URL.revokeObjectURL(source);
+      }
+    }
+    function selectWorkoutTrack(index){
+      const file=musicQueue[index];
+      if(!file)return false;
+      clearWorkoutTrack();
+      const player=musicPlayer=new Audio();
+      musicIndex=index;
+      musicName=file.name;
+      musicSource=URL.createObjectURL(file);
+      musicNotice="";
+      player.addEventListener("playing",()=>{
+        if(player!==musicPlayer||!musicWantsPlayback)player.pause();
+        if(player===musicPlayer)updateMusicControls();
+      });
+      player.addEventListener("pause",()=>{if(player===musicPlayer)updateMusicControls();});
+      player.addEventListener("ended",()=>{
+        if(player!==musicPlayer||!player.ended)return;
+        if(musicWantsPlayback&&!document.hidden&&musicIndex+1<musicQueue.length)void nextWorkoutTrack(undefined,true);
+        else{musicWantsPlayback=false;updateMusicControls();}
+      });
+      player.src=musicSource;
+      updateMusicControls();
+      return true;
+    }
+    async function nextWorkoutTrack(signal,natural=false){
+      if(signal?.aborted||document.hidden)return "cancelled";
+      if(!musicSource||musicIndex+1>=musicQueue.length)return "last";
+      const continuePlayback=natural||musicWantsPlayback;
+      if(!selectWorkoutTrack(musicIndex+1))return "last";
+      if(!continuePlayback)return "ready";
+      const start=playWorkoutFile(signal), epoch=musicEpoch;
+      const outcome=await start;
+      if(outcome==="blocked"&&musicEpoch===epoch){
+        musicNotice="Tap Play to continue your workout playlist.";updateMusicControls();
+      }
+      return outcome;
     }
     function stopWorkoutMusic(){
-      pauseWorkoutFile();
-      if(musicPlayer&&musicSource){
-        URL.revokeObjectURL(musicSource);
-        musicSource=musicName=null;
-        musicPlayer.removeAttribute("src");
-        musicPlayer.load();
-      }
+      clearWorkoutTrack();
+      musicQueue=[];
+      musicIndex=-1;
       const input=musicPanel?.querySelector("#rwAudioFile");
       if(input)input.value="";
       musicNotice="Stopped.";
@@ -1672,8 +1721,15 @@ window.RWPremium = (() => {
     async function musicCommand(action,signal){
       if(signal?.aborted||document.hidden)return null;
       if(action==="external")return {text:"BeyondRep can open Spotify or Apple Music, but can’t control their playback here.",quiet:true};
-      if(action==="next")return {text:"BeyondRep plays one local file at a time. Choose another file in Workout music.",quiet:true};
       if(!musicPlayer||!musicSource)return {text:"Choose an audio file in Workout music first.",quiet:true};
+      if(action==="next"){
+        const outcome=await nextWorkoutTrack(signal);
+        if(outcome==="cancelled")return null;
+        const text={last:"No more tracks in your workout playlist. Choose more files in Workout music.",
+          ready:"Next track selected. Workout music is still paused.",playing:"Playing the next track in your workout playlist.",
+          changed:"The music selection changed. Check Workout music.",blocked:"Next track selected. Tap Play in Workout music."};
+        return {text:text[outcome],quiet:true};
+      }
       if(action==="stop"){stopWorkoutMusic();return {text:"Workout music stopped.",quiet:true};}
       if(action==="pause"){
         musicNotice="";
@@ -1698,30 +1754,31 @@ window.RWPremium = (() => {
       // them outside the WebView. In a browser, don't replace the workout tab.
       const external = window.ReactNativeWebView ? "" : ' target="_blank" rel="noopener noreferrer"';
       const dialog = musicPanel = sheet(`<h3>Workout music</h3>
-        <p class="small mute">Play an audio file here, or open your music service without leaving your workout page. Live Coach pauses audio files playing here and resumes the same file when you end the call.</p>
-        <div class="row"><label class="btn">Choose audio file<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden></label>
+        <p class="small mute">Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.</p>
+        <div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label>
         <a class="btn" href="https://open.spotify.com/"${external}>Open Spotify</a><a class="btn" href="https://music.apple.com/"${external}>Open Apple Music</a></div>
         <p class="small mute">If another music app was paused, resume it in that app or in iPhone Control Center. BeyondRep can only control the audio file you play here.</p>
-        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicStop">Stop</button><button class="btn" data-act="close">Done</button></div>`);
-      if (!musicPlayer) {
-        musicPlayer = new Audio();
-        musicPlayer.addEventListener("playing",()=>{
-          if(!musicWantsPlayback)musicPlayer.pause();
-          updateMusicControls();
-        });
-        musicPlayer.addEventListener("ended",()=>{if(musicPlayer.ended)musicWantsPlayback=false;updateMusicControls();});
-        musicPlayer.addEventListener("pause",updateMusicControls);
-      }
+        <p class="small mute" id="rwMusicPlaylist" hidden></p>
+        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button><button class="btn" data-act="close">Done</button></div>`);
       $("#rwAudioFile", dialog).onchange = e => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        pauseWorkoutFile();
-        if (musicSource) URL.revokeObjectURL(musicSource);
-        musicSource = URL.createObjectURL(file);
-        musicName = file.name;
-        musicNotice = "";
-        musicPlayer.src = musicSource;
-        updateMusicControls();
+        const files=Array.from(e.target.files||[]);
+        if(!files.length)return;
+        // The selected queue exists only in this page. Hold files without
+        // reading them and only create an object URL for the current track.
+        if(files.length>MAX_WORKOUT_TRACKS||files.reduce((bytes,file)=>bytes+file.size,0)>MAX_WORKOUT_MUSIC_BYTES){
+          musicNotice="Choose up to 12 audio files totaling no more than 250 MB.";
+          e.target.value="";
+          updateMusicControls();
+          return;
+        }
+        if(files.some(file=>!file.size||!(/^audio\//i.test(file.type)||/\.(?:mp3|m4a|wav|aac|ogg|opus|flac)$/i.test(file.name)))){
+          musicNotice="Choose audio files, such as MP3, M4A or WAV.";
+          e.target.value="";
+          updateMusicControls();
+          return;
+        }
+        musicQueue=files;
+        selectWorkoutTrack(0);
       };
       $("#rwMusicPlay", dialog).onclick = async () => {
         if (!musicSource) return;
@@ -1733,6 +1790,7 @@ window.RWPremium = (() => {
           musicNotice="Couldn’t play this file. Try MP3 or M4A.";
         updateMusicControls();
       };
+      $("#rwMusicNext", dialog).onclick = () => nextWorkoutTrack();
       $("#rwMusicStop", dialog).onclick = stopWorkoutMusic;
       updateMusicControls();
     }
