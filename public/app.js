@@ -8676,58 +8676,28 @@ VIEWS.fuel.after = () => {
   // to another day. Never attach that image to the new journal day.
   const photoDay=fuelDate, photoFromToday=fuelFollowsToday;
   for(const [button,input] of [["#takeMealPhoto","#mealPhotoCamera"],["#chooseMealPhoto","#mealPhoto"]]){
-    let file=$(input);
-    const bindPrimary=picker=>{
-      picker.onchange=()=>{
-        const photo=picker.files?.[0], lease=picker.foodPickerLease;
-        picker.value="";picker.foodPickerLease=null;
-        const exact=lease&&newestPrimaryFoodPicker===lease;
-        if(exact)newestPrimaryFoodPicker=null; // One chooser result or cancellation consumes it.
-        if(!photo||route()!=="fuel"||!S.settings.nutritionOn||(!lease&&!picker.isConnected))return;
+    bindFoodPhotoPicker($(input),"primary",(picker,photo,lease,owned)=>{
+        if(!photo||route()!=="fuel"||!S.settings.nutritionOn||(!lease&&(!picker.isConnected||picker.foodPickerStarted)))return;
         if(photoDay!==fuelDate||(photoFromToday&&photoDay!==ymd())){
           if(fuelFollowsToday&&fuelDate!==ymd())render();
           toast("The journal day changed. Choose the photo again.");
           return;
         }
-        if(lease&&(!exact||!ownsFoodPicker(lease,"primary")||lease.visit!==mealPickerVisit||
-          lease.hash!==location.hash||lease.signature!==primaryMealPickerSignature()))return;
-        if(!lease)newestPrimaryFoodPicker=null;
+        if(lease&&!owned)return;
+        if(!lease)latestFoodPicker=null;
         void prepareFoodPhoto(photo);
-      };
-      picker.oncancel=()=>{
-        if(newestPrimaryFoodPicker===picker.foodPickerLease)newestPrimaryFoodPicker=null;
-        picker.foodPickerLease=null;
-      };
-    };
-    bindPrimary(file);
-    $(button).onclick=()=>{
-      if(!file.isConnected||route()!=="fuel"||!S.settings.nutritionOn)return;
-      // A previous chooser from this very input must not consume the new
-      // tap’s authority, even if the platform omitted its cancel event.
-      if(file.foodPickerLease){
-        const replacement=file.cloneNode(false);
-        file.replaceWith(replacement);
-        file=replacement;bindPrimary(file);
-      }
-      file.foodPickerLease=foodPickerLease("primary");
-      file.click();
-    };
+    });
+    $(button).onclick=()=>launchFoodPhotoPicker(input,"primary");
   }
-  const retakeInput=$("#mealPhotoRetake");
-  retakeInput.onchange=()=>{
-    const photo=retakeInput.files?.[0], lease=retakeInput.foodPickerLease;
-    retakeInput.value="";retakeInput.foodPickerLease=null;
-    if(photo&&retakeInput.isConnected&&ownsFoodPicker(lease,"retake"))void prepareFoodPhoto(photo,lease.draft);
-  };
+  bindFoodPhotoPicker($("#mealPhotoRetake"),"retake",(picker,photo,lease,owned)=>{
+    if(photo&&picker.isConnected&&owned)void prepareFoodPhoto(photo,lease.draft);
+  });
   for(const selector of ["#mealPhotoMoreCamera","#mealPhotoMorePicker"]){
-    const input=$(selector);
-    input.onchange=()=>{
-      const photo=input.files?.[0], lease=input.foodPickerLease;
-      input.value="";input.foodPickerLease=null;
-      if(!photo||!input.isConnected)return;
-      if(ownsFoodPicker(lease,"append")&&canChangeFoodPhotoViews(lease.draft))void prepareFoodPhoto(photo,null,lease.draft);
+    bindFoodPhotoPicker($(selector),"append",(picker,photo,lease,owned)=>{
+      if(!photo||!picker.isConnected)return;
+      if(owned&&canChangeFoodPhotoViews(lease.draft))void prepareFoodPhoto(photo,null,lease.draft);
       else if(currentFoodDraft(foodDraft))toast("The meal views changed. Choose the photo again.");
-    };
+    });
   }
   renderFoodDraft();
   const view = $("#view .stack"); if (!view) return;
@@ -8737,7 +8707,7 @@ VIEWS.fuel.after = () => {
 async function shrink(file, max = 1024) { const url = URL.createObjectURL(file); try { const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return await new Promise(r => c.toBlob(r, "image/jpeg", .82)); } finally { URL.revokeObjectURL(url); } }
 const foodEstimateFields=["cal","protein","carbs","fat"];
 const maxMealPhotoViews=3, emptyMealPhotoViews=Object.freeze([]);
-let mealPhotoRevision=0,mealPickerVisit=0,newestPrimaryFoodPicker=null;
+let mealPhotoRevision=0,mealPickerVisit=0,latestFoodPicker=null;
 let mealPickerHash=window.location?.hash??"";
 const foodPhotoViews=draft=>draft?.photoViews??emptyMealPhotoViews;
 function primaryMealPickerSignature(){
@@ -8745,16 +8715,47 @@ function primaryMealPickerSignature(){
   return draft?JSON.stringify([draft.stage,draft.details,draft.rows,draft.removedRow,draft.text,draft.saving]):null;
 }
 function foodPickerLease(action){
-  const lease={action,draft:foodDraft,views:foodPhotoViews(foodDraft),revision:mealPhotoRevision,day:fuelDate,today:fuelFollowsToday};
-  newestPrimaryFoodPicker=action==="primary"?Object.assign(lease,{
-    visit:mealPickerVisit,hash:location.hash,signature:primaryMealPickerSignature()
-  }):null;
-  return lease;
+  return latestFoodPicker={action,draft:foodDraft,views:foodPhotoViews(foodDraft),revision:mealPhotoRevision,day:fuelDate,today:fuelFollowsToday,
+    visit:mealPickerVisit,hash:location.hash,...(action==="primary"?{signature:primaryMealPickerSignature()}:{})};
 }
 function ownsFoodPicker(lease,action){
-  return !!lease&&lease.action===action&&lease.day===fuelDate&&(!lease.today||lease.day===ymd())&&lease.revision===mealPhotoRevision&&
+  return !!lease&&latestFoodPicker===lease&&lease.action===action&&lease.day===fuelDate&&(!lease.today||lease.day===ymd())&&lease.revision===mealPhotoRevision&&
+    lease.visit===mealPickerVisit&&lease.hash===location.hash&&(action!=="primary"||lease.signature===primaryMealPickerSignature())&&
     lease.draft===foodDraft&&lease.views===foodPhotoViews(foodDraft)&&route()==="fuel"&&S.settings.nutritionOn&&
     (!lease.draft||currentFoodDraft(lease.draft));
+}
+function bindFoodPhotoPicker(input,action,receive){
+  if(!input)return;
+  function bind(picker){
+    picker.rebindFoodPhotoPicker=bind;
+    const consume=()=>{
+      const lease=picker.foodPickerLease, owned=ownsFoodPicker(lease,action);
+      picker.foodPickerLease=null;
+      if(latestFoodPicker===lease)latestFoodPicker=null;
+      return {lease,owned};
+    };
+    picker.onchange=()=>{
+      const photo=picker.files?.[0];picker.value="";
+      const {lease,owned}=consume();
+      receive(picker,photo,lease,owned);
+    };
+    picker.oncancel=consume;
+  }
+  bind(input);
+}
+function launchFoodPhotoPicker(selector,action){
+  let picker=$(selector);
+  if(!picker?.isConnected||route()!=="fuel"||!S.settings.nutritionOn)return;
+  // Keep a separate input for a second tap, even when the native picker
+  // never delivered a cancellation for the older request.
+  if(picker.foodPickerStarted){
+    const replacement=picker.cloneNode(false), bind=picker.rebindFoodPhotoPicker;
+    if(!bind)return;
+    picker.replaceWith(replacement);picker=replacement;bind(picker);
+  }
+  picker.foodPickerStarted=true;
+  picker.foodPickerLease=foodPickerLease(action);
+  picker.click();
 }
 function setFoodPhotoViews(draft,views,fingerprints=views.map(view=>view.fingerprint).filter(Boolean)){
   mealPhotoRevision++;
@@ -8782,7 +8783,7 @@ window.addEventListener("hashchange",event=>{
     ?new URL(event.oldURL).hash!==new URL(event.newURL).hash
     :mealPickerHash!==location.hash;
   mealPickerHash=location.hash;
-  if(transitioned){mealPickerVisit++;newestPrimaryFoodPicker=null;}
+  if(transitioned){mealPickerVisit++;latestFoodPicker=null;}
   if(route()!=="fuel")clearFoodDraft();
 });
 function canChangeFoodPhotoViews(draft){
@@ -8837,8 +8838,7 @@ function renderFoodDraft(){
   if(details)details.oninput=()=>{if(currentFoodDraft(draft)&&!draft.saving)draft.details=details.value.slice(0,180);};
   for(const button of $$("[data-add-meal-photo]",out))button.onclick=()=>{
     if(!out.contains(button)||!canChangeFoodPhotoViews(draft)||foodPhotoViews(draft).length>=maxMealPhotoViews)return;
-    const input=$(button.dataset.addMealPhoto==="camera"?"#mealPhotoMoreCamera":"#mealPhotoMorePicker");
-    if(input){input.foodPickerLease=foodPickerLease("append");input.click();}
+    launchFoodPhotoPicker(button.dataset.addMealPhoto==="camera"?"#mealPhotoMoreCamera":"#mealPhotoMorePicker","append");
   };
   for(const button of $$("[data-remove-meal-photo]",out))button.onclick=()=>{
     if(!out.contains(button)||!canChangeFoodPhotoViews(draft))return;
@@ -8921,7 +8921,9 @@ function openMealClipFrame(){
   }
   function dispose(){
     if(disposed)return;
-    disposed=true;release();observer.disconnect();window.removeEventListener("hashchange",leave);window.removeEventListener("pagehide",leave);
+    disposed=true;
+    if(latestFoodPicker===lease)latestFoodPicker=null;
+    release();observer.disconnect();window.removeEventListener("hashchange",leave);window.removeEventListener("pagehide",leave);
     document.removeEventListener("visibilitychange",visibility);
   }
   function leave(){
@@ -14194,8 +14196,7 @@ document.addEventListener("click", async e => {
     }
     case "mealClipFrame": openMealClipFrame(); break;
     case "retakeFoodPhoto": if(currentFoodDraft(foodDraft)&&!foodDraft.saving){
-      const retake=$("#mealPhotoRetake");
-      if(retake){retake.foodPickerLease=foodPickerLease("retake");retake.click();}
+      launchFoodPhotoPicker("#mealPhotoRetake","retake");
     } break;
     case "estimateFoodDraft": void estimateFoodDraft(foodDraft); break;
     case "addPending": void saveFoodDraft(); break;

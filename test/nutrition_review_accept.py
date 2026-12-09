@@ -131,7 +131,9 @@ async def photo_review_item_controls(browser):
     original=await preview.get_attribute("src")
     details=draft.get_by_label("Portion or ingredients (optional)")
     await details.fill("Only half of this sandwich")
-    await page.locator("#mealPhoto").set_input_files(selected)
+    async with page.expect_file_chooser() as reselected:
+        await page.get_by_role("button",name="Choose meal photo",exact=True).click()
+    await (await reselected.value).set_files(selected)
     await expect(draft.get_by_role("status")).to_contain_text("That photo is already selected. Your preview is unchanged.")
     await expect(preview).to_have_attribute("src",original)
     await expect(details).to_have_value("Only half of this sandwich")
@@ -318,6 +320,33 @@ async def photo_review_extra_views(browser):
     await expect(page.get_by_role("status").filter(has_text="The meal views changed. Choose the photo again.")).to_be_visible()
     await expect(previews).to_have_count(1)
     await expect(previews.first).to_have_attribute("src",new_preview)
+    assert len(asks)==1 and await meals()==before
+
+    # A newer Retake supersedes an older Add even before either file
+    # changes the draft. Only the newer chooser may supply the preview.
+    await details.fill("Keep this portion detail")
+    async with page.expect_file_chooser() as opened_old:
+        await add_view.click()
+    old_append=await opened_old.value
+    async with page.expect_file_chooser() as opened_new:
+        await draft.get_by_role("button",name="Retake meal photo",exact=True).click()
+    new_retake=await opened_new.value
+    assert await old_append.element.evaluate("el=>el.id")=="mealPhotoMorePicker"
+    assert await new_retake.element.evaluate("el=>el.id")=="mealPhotoRetake"
+    await old_append.set_files(blue)
+    await expect(previews).to_have_count(1)
+    await expect(previews.first).to_have_attribute("src",new_preview)
+    await expect(details).to_have_value("Keep this portion detail")
+    assert len(asks)==1 and await meals()==before
+    await new_retake.set_files(green)
+    await expect(previews).to_have_count(1)
+    await expect(previews.first).not_to_have_attribute("src",new_preview)
+    await expect(details).to_have_value("Keep this portion detail")
+    pixel=await previews.first.evaluate('''async img=>{
+      await img.decode();const c=document.createElement("canvas");c.width=c.height=1;
+      const x=c.getContext("2d");x.drawImage(img,0,0,1,1);return [...x.getImageData(0,0,1,1).data];
+    }''')
+    assert pixel[1]>130 and pixel[0]<85 and pixel[2]<100,pixel
     assert len(asks)==1 and await meals()==before
 
     async with page.expect_file_chooser() as chooser:
@@ -576,6 +605,16 @@ async def main():
             await expect(code).to_have_value("9876543210128")
             await expect(dialog.get_by_text("Barcode found. Tap Look up product.",exact=True)).to_be_visible()
         assert looked_up==[] and estimated==[]
+        diary_before_retry=await page.evaluate("()=>RWDB.all('meals')")
+        await photo.set_input_files([])
+        await expect(code).to_have_value("9876543210128") # Canceling the picker isn't a replacement.
+        await photo.set_input_files({"name":"other-package-unreadable.png","mimeType":"image/png","buffer":b"new unreadable package"})
+        await expect(dialog.get_by_text("Couldn’t read the barcode",exact=False)).to_be_visible()
+        await expect(code).to_have_value("")
+        await expect(dialog.get_by_role("button",name="Log reviewed serving")).to_have_count(0)
+        await lookup.click()
+        await expect(dialog.get_by_text("Enter an 8-, 12-, 13-, or 14-digit product barcode.",exact=False)).to_be_visible()
+        assert looked_up==[] and estimated==[] and await page.evaluate("()=>RWDB.all('meals')")==diary_before_retry
         await code.fill("12345678")
         await lookup.click()
         await asyncio.wait_for(old_ready.wait(),timeout=5)
@@ -868,6 +907,14 @@ async def main():
         assert await cp.evaluate("()=>scanFixture.narrowHits===3"), "wait for two matching decodes, not one"
         assert await cp.evaluate("()=>scanFixture.stops===2")
         assert len(camera_calls)==1, "live frame decode must not look up a code automatically"
+        await cp.evaluate("()=>{scanFixture.mode='denied'}")
+        await scanner.get_by_role("button",name="Use live camera",exact=True).click()
+        await expect(scanner.get_by_text("Camera access was not granted.",exact=False)).to_be_visible()
+        await expect(scanner.locator("#rwBarcodeCode")).to_have_value("")
+        await expect(scanner.get_by_role("button",name="Log reviewed serving")).to_have_count(0)
+        await scanner.get_by_role("button",name="Look up product",exact=True).click()
+        await expect(scanner.get_by_text("Enter an 8-, 12-, 13-, or 14-digit product barcode.",exact=False)).to_be_visible()
+        assert len(camera_calls)==1
         await cp.evaluate("()=>{scanFixture.mode='wait'}")
         await scanner.get_by_role("button",name="Use live camera",exact=True).click()
         await expect(scanner.get_by_role("button",name="Stop camera",exact=True)).to_be_visible()
