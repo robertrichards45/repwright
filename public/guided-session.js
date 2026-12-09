@@ -286,6 +286,8 @@ window.RWGuidedSession = (() => {
         scope.restCueDue = false;
       };
       release.notice = () => {
+        if(ownsPanel()&&token.feedbackUndoNotice&&!validPromptTarget(scope.deferredPrompt))
+          return "Set was undone. Feedback check-in closed. Nothing was saved.";
         const notice = scope.restNotice;
         if (!ownsPanel() || scope.quiet || !notice || resting()) return "";
         const next = currentSet(), phase = phaseCue(next);
@@ -623,6 +625,28 @@ window.RWGuidedSession = (() => {
         session.listening = null;
         native({type:"guidedStop"});
       }
+    }
+    function reconcileAfterSetUndo(workout,exercise,set,loggedAt) {
+      if(!enabled()||state().ACTIVE!==workout||!workout.exercises.includes(exercise)||
+         !exercise.sets.includes(set)||set.done||!Number.isFinite(loggedAt))return false;
+      const stale=target=>target?.workout===workout&&target.exercise===exercise&&
+        (target.set===set && (target.type==="effort"||target.type==="heartRate") ||
+         !target.set && target.type==="effort")&&!validPromptTarget(target);
+      const removedPrompt=stale(prompted);
+      if(removedPrompt)clearPrompt(); // Aborts decoding/playback or closes the exact feedback mic.
+      const deferred=session.deferredPrompt;
+      const removedDeferred=stale(deferred);
+      if(removedDeferred){
+        deferred.controller?.abort();
+        delete session.deferredPrompt;
+        if(session.conversation){
+          session.conversation.feedbackUndoNotice=true;
+          session.conversation.refreshFeedback?.();
+        }
+      }
+      if(removedPrompt&&!session.conversation&&!session.listening&&!session.pending)
+        status("Set was undone. Feedback check-in closed.");
+      return !!(removedPrompt||removedDeferred);
     }
     function endPrompt(target, runFollowUp = true) {
       if (prompted !== target) return;
@@ -2652,7 +2676,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:()=>setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:()=>setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

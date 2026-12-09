@@ -383,10 +383,16 @@ async def main():
         # a workout update while an older prompt is still in flight.
         await done.evaluate("(button)=>button.click()")
         await page.wait_for_function("async()=>!(await RWDB.get('kv','active')).exercises[0].sets[0].done")
-        await page.locator("#liveCoachFeedbackSave").click()
-        await expect(page.locator("#liveCoachStatus")).to_contain_text("check-in expired")
+        await expect(page.locator("#liveCoachFeedbackSave")).not_to_be_visible()
+        await expect(page.locator("#liveCoachFeedbackText")).to_have_value("")
+        await expect(question).to_have_text("")
+        live_status=page.locator("#liveCoachStatus")
+        await expect(live_status).to_contain_text("Set was undone. Feedback check-in closed. Nothing was saved.")
+        await expect(live_status).not_to_contain_text("It felt too hard today.")
         assert await page.evaluate("""async()=>{
-          const e=(await RWDB.get('kv','active')).exercises[0];return !e.sets[0].done&&!e.feedback;
+          const e=(await RWDB.get('kv','active')).exercises[0];
+          return !e.sets[0].done&&!e.sets[0].feedback&&!e.feedback&&
+            !Object.values(sessionStorage).some(value=>value.includes('It felt too hard today.'));
         }""")
         await page.locator("#liveCoachClose").click()
         await done.click()

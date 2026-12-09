@@ -76,12 +76,14 @@ async def main():
         await final_effort_never_generates_audio(browser,panel_handoff="online")
         await final_effort_never_generates_audio(browser,panel_handoff="offline")
         await final_effort_never_generates_audio(browser,panel_handoff="close-during-playback")
+        await final_effort_never_generates_audio(browser,after_offline="final",undo_feedback="listening")
+        await final_effort_never_generates_audio(browser,after_offline="final",undo_feedback="loading")
         await browser.close()
     print("PASS Chromium 390px: generic Coach prefetch uses cache-only requests; cold clips add no generation and warm cues replay locally")
 
-async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_handoff=None):
+async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_handoff=None,undo_feedback=None):
     """A cache miss still offers exact written feedback without paid synthesis."""
-    for warmed in ((True,) if after_offline=="switched" or panel_handoff=="close-during-playback" else (True, False)):
+    for warmed in ((True,) if after_offline=="switched" or panel_handoff=="close-during-playback" or undo_feedback else (True, False)):
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
         await ctx.add_init_script("""
           window.RW_NATIVE={guidedCoach:true};
@@ -172,8 +174,42 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
                 await page.evaluate("()=>window.dispatchEvent(new Event('online'))")
                 await page.wait_for_function("()=>window.healthDropSettled===true")
                 await expect(page.locator("#netDot")).to_be_visible()
+        if undo_feedback=="loading":
+            await page.evaluate("()=>{window.holdEffortDecode=true}")
         await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
         status=page.locator("#guidedStatus")
+        if undo_feedback:
+            if undo_feedback=="listening":
+                await expect(status).to_contain_text("Listening for your feedback")
+                assert await page.evaluate("()=>effortPlayed")==["fixture-selected-coral"]
+            else:
+                await page.wait_for_function("()=>typeof window.releaseEffortDecode==='function'")
+                assert await page.evaluate("()=>effortPlayed")==[]
+            saved=await page.evaluate("()=>RWDB.get('kv','active')")
+            assert saved["restEnd"]>saved["exercises"][0]["sets"][0]["at"]
+            heard=await page.evaluate("()=>effortBridge.filter(x=>x.type==='guidedListen')")
+            assert len(heard)==int(undo_feedback=="listening")
+            offset=await page.evaluate("()=>effortBridge.length")
+            await page.get_by_role("button",name="Undo",exact=True).click()
+            await expect(page.get_by_text("Set change undone.",exact=True)).to_be_visible()
+            stored=await page.evaluate("()=>RWDB.get('kv','active')")
+            assert not stored["exercises"][0]["sets"][0].get("done") and not stored.get("restEnd")
+            changes=await page.evaluate("offset=>effortBridge.slice(offset).map(m=>m.type)",offset)
+            assert "restCancel" in changes
+            if heard:
+                assert "guidedStop" in changes,changes
+                await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',
+                    {detail:{id,text:'This set felt hard'}}))""",heard[0]["id"])
+            else:
+                await page.evaluate("()=>window.releaseEffortDecode()")
+            await page.clock.run_for(250)
+            await expect(status).to_contain_text("Feedback check-in closed")
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==stored
+            assert await page.evaluate("()=>effortPlayed.length")==int(undo_feedback=="listening")
+            assert await page.evaluate("()=>[effortPhone,afterDropVoice,effortBridge.filter(m=>m.type==='guidedListen')]")==[[],[],heard]
+            assert not errors,errors
+            await ctx.close()
+            continue
         if panel_handoff:
             if warmed:
                 await expect(status).to_contain_text("Listening for your feedback")

@@ -4002,6 +4002,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     return toast(message);
   }
   const e = ACTIVE.exercises[ei], z = e.sets[si]; const before = JSON.stringify(z);
+  const unmarkedAt=z.done===true?z.at:null;
   const previousRest = {restEnd, restFor};
   const originalRest = {restEnd:workout.restEnd, restFor:workout.restFor, restSource:workout.restSource,restPausedMs:workout.restPausedMs};
   const cancelCurrentRest=z.done&&(pausedLiftingRestMs(workout)||restEnd>Date.now()&&workout.restEnd===restEnd)&&restBelongsToSet(workout,e,z);
@@ -4084,6 +4085,8 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     native({type:"restCancel"});
   }
   if (restEnd && restEnd !== previousRest.restEnd) invalidateRestCompletion();
+  if(strict&&ACTIVE===workout&&!z.done&&Number.isFinite(unmarkedAt))
+    guide.reconcileAfterSetUndo?.(workout,e,z,unmarkedAt);
   render();
   if (z.done && notifyGuide) guide.afterSet(z, e);
   const committedSet=JSON.stringify(z);
@@ -4094,6 +4097,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     if(guidedWrite||workoutPhaseWrite||finishingWorkout)
       return toast("Another workout update is saving. Try undo again in a moment.",undo);
     const expectedUndo=guidedWorkoutKey(workout),draftUndo=JSON.parse(expectedUndo),previous=JSON.parse(before);
+    const removedAt=z.done===true&&!previous.done?z.at:null;
     if(!previous.done && e.kind==="cardio")previous.excludeFromWorkout=true;
     draftUndo.exercises[ei].sets[si]=previous;
     const cancelRest=z.done&&(pausedLiftingRestMs(workout)||workout.restEnd===restEnd&&restEnd>Date.now())&&restBelongsToSet(workout,e,z);
@@ -4108,6 +4112,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
         restoreSet();
         if(!z.done && e.kind==="cardio")z.excludeFromWorkout=true;
         if(cancelRest){workout.restEnd=0;workout.restFor="";delete workout.restSource;delete workout.restPausedMs;restEnd=0;restFor="";native({type:"restCancel"});}
+        if(Number.isFinite(removedAt))guide.reconcileAfterSetUndo?.(workout,e,z,removedAt);
         render();
       } else {
         if(ACTIVE===workout)activeSyncBase??=expectedUndo;
@@ -4846,6 +4851,7 @@ async function dispatchGuidedAction(action) {
           (action.mode==="round"?" for this round.":" as the machine total."),
           undo:{type:"active",before:expected,after:JSON.stringify(draft)}};
       }
+      const removedAt=action.type==="undo_last_set"?last.set.at:null;
       Object.assign(last.set,entry);
       if (action.type === "undo_last_set") {delete last.set.at;delete last.set.rir;}
       if (action.type === "record_distance") last.exercise.distanceMode = draft.exercises[last.ei].distanceMode;
@@ -4856,6 +4862,7 @@ async function dispatchGuidedAction(action) {
         delete workout.restPausedMs;
         native({type:"restCancel"});
       }
+      if(Number.isFinite(removedAt))guide.reconcileAfterSetUndo?.(workout,last.exercise,last.set,removedAt);
       render();
       if(action.type==="update_set_pair"){
         const saved=await RWDB.get("kv","active").catch(()=>null);
