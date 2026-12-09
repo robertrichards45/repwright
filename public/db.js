@@ -523,7 +523,7 @@ window.RWDB = (() => {
       if(JSON.stringify(current)!==expected)return false;
       await req(store.put(next,id));return true;
     }),
-    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
       if(intervalTransition!==undefined&&(restTransition!==undefined||restDeadline!==undefined))return resolve(false);
@@ -547,6 +547,8 @@ window.RWDB = (() => {
           }else if(restTransition!==undefined)return resolve(false);
           try {
             if(intervalTransition!==undefined&&!applyingIntervalClock(read.result,next,intervalTransition,now))return resolve(false);
+            // A foreground review may close while this transaction is queued.
+            if(lease!==undefined&&(typeof lease!=="function"||lease()!==true))return resolve(false);
             const write = store.put(next, "active");
             write.onerror = () => reject(write.error);
             write.onsuccess = () => resolve(true);
