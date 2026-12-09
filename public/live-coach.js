@@ -332,6 +332,27 @@ window.RWLiveCoach = (() => {
       try {
         if (!words) { status.textContent = "No check-in heard. Tap to try again."; return; }
         const isCurrent = () => current === speech && !document.hidden && dialog.isConnected;
+        if (current.automatic) {
+          if (!isCurrent() || current.controller.signal.aborted) return;
+          // A short, automatic check-in is permission to hear a bounded answer
+          // to this exact prompt, not to treat background speech as an action.
+          const checkIn = feedback?.get();
+          if (!current.feedbackKey || checkIn?.key !== current.feedbackKey ||
+              !["effort","heartRate"].includes(checkIn.kind)) {
+            status.textContent = "That check-in expired. Nothing was saved.";
+            return;
+          }
+          const text = typeof words === "string" ? words.trim() : "";
+          const command = text && catalog?.parse?.(text)?.type;
+          const micOptOut = command === "mute_coach_mic" || command === "pause_coach";
+          const reply = !text.includes("?") && (checkIn.kind === "effort"
+            ? /^skip[.!]?$/i.test(text) || window.RWCoachActions?.automaticEffortReply?.(text) === true
+            : /^(?:skip|no reading|don['’]t know)[.!]?$/i.test(text) || !!catalog?.parseHeartRate?.(text));
+          if (!micOptOut && !reply) {
+            status.textContent = "Nothing was saved. Tap to answer or type your feedback.";
+            return;
+          }
+        }
         const target = spoken ? current.feedbackCandidate : feedback?.get();
         const key = current.feedbackKey || (target?.matches?.(words) ? target.key : null);
         if(!key&&setCapture?.feedback){

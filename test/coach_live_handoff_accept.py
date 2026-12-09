@@ -284,7 +284,85 @@ async def main():
         assert len(handshakes)==3
         assert not other_calls, other_calls
         assert not errors, errors
+        await ctx.close()
+        await automatic_feedback(browser)
         await browser.close()
-    print("PASS Live Voice handoff: pending check-in prevents auto-connect, mock mic stops, and feedback saves only to the workout.")
+    print("PASS Live Voice handoff and local automatic effort guard (mock mic, no paid calls).")
+
+async def automatic_feedback(browser):
+    # Exercise the real Live sheet, Guided target and IndexedDB using a mocked
+    # speech bridge. The browser must not attempt any provider or app POST.
+    for automatic, fallback, expected in [
+        ("I left my keys in the car", "Grip slipped on the last rep", "Grip slipped on the last rep"),
+        ("It felt cold outside", None, "Last two reps slowed down"),
+        ("Too hard after the seventh rep", None, "Too hard after the seventh rep"),
+    ]:
+        ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True)
+        posts = []
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/"):
+                return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True,"ai":False})
+            if r.request.method == "POST":
+                posts.append(r.request.url)
+                return await r.abort()
+            await r.continue_()
+        await ctx.route("**/*",route)
+        await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true};
+          window.fixtureLocalTurns=[];
+          window.ReactNativeWebView={postMessage(msg){window.fixtureLocalTurns.push(JSON.parse(msg));}};
+          window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+          Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[];},cancel(){},
+            speak(u){setTimeout(()=>u.onend?.(),0);}
+          }});
+          window.fixtureReply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+        """)
+        page=await ctx.new_page()
+        page.set_default_timeout(8000)
+        errors=[]
+        page.on("pageerror",lambda error:errors.append(str(error)))
+        await page.goto(BASE+"/#today")
+        await page.get_by_role("button",name="Start blank workout",exact=True).click()
+        await page.get_by_role("button",name="Add exercise",exact=True).click()
+        await page.locator("#pickSafe").uncheck()
+        await page.locator("#pickQ").fill("Barbell bench press")
+        await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideEffort").check()
+        await page.locator("#guideSpoken").check()
+        await page.locator("#guideStart").click()
+        await page.locator('input[data-in="r"][data-ei="0"][data-si="0"]').fill("8")
+        await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+        await page.get_by_role("button",name="Talk to Coach").first.click()
+        status=page.locator("#liveCoachStatus")
+        await expect(status).to_contain_text("Listening for your feedback")
+        guided_id=await page.evaluate("()=>fixtureLocalTurns.filter(m=>m.type==='guidedListen').at(-2)?.id")
+        if guided_id:
+            await page.evaluate("id=>fixtureReply(id,'Too easy')",guided_id)
+            await expect(status).to_contain_text("Listening for your feedback")
+        auto_id=await page.evaluate("()=>fixtureLocalTurns.findLast(m=>m.type==='guidedListen').id")
+        await page.evaluate("([id,text])=>fixtureReply(id,text)",[auto_id,automatic])
+        async def recorded():
+            return await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets.map(s=>s.feedback?.note??null)")
+        if automatic != expected:
+            await expect(status).to_contain_text("Nothing was saved. Tap to answer or type")
+            await page.evaluate("id=>fixtureReply(id,'Too easy')",auto_id)
+            assert all(v is None for v in await recorded())
+            await expect(page.locator("#liveCoachFeedbackQuestion")).to_contain_text("Set 1 feedback")
+            await expect(page.get_by_label("Workout feedback",exact=True)).to_have_value("")
+            if fallback:
+                n=await page.evaluate("()=>fixtureLocalTurns.filter(m=>m.type==='guidedListen').length")
+                await page.get_by_role("button",name="Tap to answer",exact=True).click()
+                await page.wait_for_function("n=>fixtureLocalTurns.filter(m=>m.type==='guidedListen').length>n",arg=n)
+                await page.evaluate("text=>fixtureReply(fixtureLocalTurns.findLast(m=>m.type==='guidedListen').id,text)",fallback)
+            else:
+                await page.get_by_label("Workout feedback",exact=True).fill(expected)
+                await page.get_by_role("button",name="Save feedback",exact=True).click()
+        await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+        notes=await recorded()
+        assert notes[0]==expected and all(v is None for v in notes[1:]),notes
+        assert not posts and not errors,(posts,errors)
+        await ctx.close()
 
 asyncio.run(main())

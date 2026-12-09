@@ -594,8 +594,16 @@ function toast(t, undoFn) {
   if (undoFn) d.querySelector("button").onclick = () => { d.remove(); undoFn(); };
   document.body.appendChild(d); toastT = setTimeout(() => d.remove(), undoFn ? 5000 : 2600);
 }
+let phaseGuideController=null;
 function sheet(html) { closeSheet(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; bg.addEventListener("click", e => { if (e.target === bg) closeSheet(); }); document.body.appendChild(bg); const title = bg.querySelector(".sheet h1,.sheet h2,.sheet h3"); if (title) { title.id ||= "sheetTitle"; bg.firstElementChild.setAttribute("aria-labelledby", title.id); } const f = bg.querySelector("button,input,select,textarea"); if (f && f.tagName !== "BUTTON") f.focus(); return bg; }
-function closeSheet() { const s = $("#sheet"); if (s) s.remove(); if (otherWindowChanged) queueOtherWindowRefresh(); }
+function closeSheet() {
+  const s=$("#sheet");
+  if(s){
+    if(phaseGuideController?.dialog===s){phaseGuideController.cancelTimer();phaseGuideController=null;}
+    s.remove();
+  }
+  if(otherWindowChanged)queueOtherWindowRefresh();
+}
 // RW-16.03/RW-42.03: another window of this app saved data. Reload from storage so this window never writes
 // stale data over newer work. Wait while the person is typing, a sheet is open or a save is in flight here.
 let otherWindowChanged = false, otherWindowTimer = null;
@@ -1705,7 +1713,6 @@ function editPhaseRoutine(workout,phase){
   save.onclick=()=>apply(false);
   if(reset)reset.onclick=()=>apply(true);
 }
-let phaseGuideController=null;
 function coachPhaseGuideTurn(words){
   const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[.!]+$/,"");
   const phase=/^(?:show|review|go through|guide me through) (?:my |the )?(warm[ -]?up|cool[ -]?down) steps$/.exec(text);
@@ -1716,7 +1723,8 @@ function coachPhaseGuideTurn(words){
   }
   const action=text==="start the phase guide"||text==="start steps"?"begin":
     text==="next step"?"next":text==="skip this step"?"skip":text==="previous step"?"previous":
-    text==="repeat this step"?"repeat":null;
+    text==="repeat this step"?"repeat":text==="start the step timer"||text==="start step timer"?"startTimer":
+    text==="cancel the step timer"||text==="cancel step timer"?"cancelTimer":null;
   if(!action||!phaseGuideController?.dialog.isConnected)return null;
   return phaseGuideController.advance(action);
 }
@@ -1733,8 +1741,14 @@ function phaseWalkthrough(workout,phase){
   const label=phase==="warmup"?"Warm-up":"Cool-down", original=JSON.stringify(initial.steps);
   const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
   const canonical=keys.map((_,index)=>index), stored=workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
-  let order=canonical.slice(), cursor=-1, saving=false;
-  const dialog=sheet(`<h3>${label} steps</h3><p class="small mute">Go at an easy pace. This guide doesn’t start a timer or record activity.</p><div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">Close guide</button></div>`);
+  let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null, noticed=false;
+  const ownerPath=location.hash, lease={};
+  const clearStepTimer=()=>{stepAlarm?.abort();stepAlarm=null;stepTimer=null;noticed=false;};
+  const timerTarget=()=>location.hash===ownerPath&&dialog.isConnected&&
+    restEnd<=Date.now()&&!workoutPhaseWrite&&!finishingWorkout&&!workout.interval&&!workout.outdoorRun&&
+    engine.phaseStepTimerTarget(workout,{phase,lease,index:order[cursor],category:phaseCategory(workout),
+      limits:trainingProfile().limits,canUseActivity:id=>phaseActivityFits(workout,id)});
+  const dialog=sheet(`<h3>${label} steps</h3><p class="small mute">Go at an easy pace. ${initial.routine?"Timed steps have optional countdowns. Start each countdown yourself; nothing is recorded.":"This guide doesn’t start a timer or record activity."}</p><div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">Close guide</button></div>`);
   const host=$("#phaseStepGuide",dialog);
   const draw=()=>{
     if(!dialog.isConnected)return;
@@ -1758,26 +1772,78 @@ function phaseWalkthrough(workout,phase){
       host.innerHTML=`<p role="status">End of ${label.toLowerCase()} guide. Nothing was recorded. Log only what you actually did in Train, or move on.</p><button type="button" class="btn sm" data-step-guide="restart">Review steps again</button>`;
       return;
     }
-    host.innerHTML=`<div class="card stack" role="status"><b>Step ${cursor+1} of ${sequence.length}</b><p>${esc(sequence[cursor].text)}</p></div>
-      <div class="row wrap"><button type="button" class="btn pri" data-step-guide="next">${cursor===sequence.length-1?"Finish guide":"Next step"}</button>
+    const countdown=timerTarget(), clock=stepTimer&&engine.phaseStepTimerView(stepTimer,countdown);
+    host.innerHTML=`<div class="card stack" role="status"><b>Step ${cursor+1} of ${sequence.length}</b><p>${esc(sequence[cursor].text)}</p><span id="phaseStepTimerMessage"></span></div>
+      ${countdown?`<div class="row wrap"><output role="timer" aria-label="Step time left" id="phaseStepClock"></output>
+      <button type="button" class="btn sm" data-step-guide="startTimer" ${clock&&!clock.reached?"hidden":""}>${clock?.reached?"Restart step timer":"Start step timer"}</button>
+      <button type="button" class="btn sm" data-step-guide="cancelTimer" ${clock&&!clock.reached?"":"hidden"}>Cancel step timer</button></div>`:""}<div class="row wrap"><button type="button" class="btn pri" data-step-guide="next">${cursor===sequence.length-1?"Finish guide":"Next step"}</button>
       <button type="button" class="btn sm" data-step-guide="skip">Skip step</button>${cursor>0?'<button type="button" class="btn sm" data-step-guide="previous">Previous step</button>':""}</div>`;
+    tickStepTimer();
+  };
+  const tickStepTimer=()=>{
+    if(!stepTimer)return;
+    const current=timerTarget(), view=engine.phaseStepTimerView(stepTimer,current);
+    if(!view){
+      clearStepTimer();
+      const output=$("#phaseStepClock",host), cancel=host.querySelector('[data-step-guide="cancelTimer"]');
+      if(output)output.textContent="";
+      if(cancel)cancel.hidden=true;
+      const start=host.querySelector('[data-step-guide="startTimer"]');
+      if(start)start.hidden=true;
+      const status=$("#phaseStepTimerMessage",host);
+      if(dialog.isConnected&&status)status.textContent="Step timer canceled because the workout changed. Nothing was recorded.";
+      return;
+    }
+    const output=$("#phaseStepClock",host);
+    if(output){
+      const value=`${Math.floor(view.left/60)}:${pad(view.left%60)}`;
+      if(output.textContent!==value)output.textContent=value;
+    }
+    if(!view.reached)return;
+    const status=$("#phaseStepTimerMessage",host), start=host.querySelector('[data-step-guide="startTimer"]'), cancel=host.querySelector('[data-step-guide="cancelTimer"]');
+    const ended="Step time is up. Move on when ready. Nothing was recorded.";
+    if(status&&status.textContent!==ended)status.textContent=ended;
+    if(start){start.textContent="Restart step timer";start.hidden=false;}
+    if(cancel)cancel.hidden=true;
+    if(noticed)return;
+    noticed=true;
+    if(foregroundTimerDeadline(stepTimer.deadline)&&engine.phaseStepTimerReached(stepTimer,current)){
+      stepAlarm=new AbortController();
+      void timerSignal(660,stepAlarm.signal);
+    }
   };
   const advance=action=>{
     if(!dialog.isConnected||saving)return "The phase guide isn’t available.";
     const current=read();
-    if(!current||JSON.stringify(current.steps)!==original){draw();return "The workout changed. Reopen these steps.";}
+    if(!current||JSON.stringify(current.steps)!==original){clearStepTimer();draw();return "The workout changed. Reopen these steps.";}
+    if(action==="startTimer"){
+      const target=timerTarget();
+      if(document.hidden||!target)return "This step can’t be timed right now. Finish any other timer first.";
+      if(stepTimer&&!engine.phaseStepTimerView(stepTimer,target)?.reached)return "This step timer is already running.";
+      clearStepTimer();
+      stepTimer=engine.startPhaseStepTimer(target);
+      if(!stepTimer)return "The step timer didn’t start.";
+      draw();
+      return "Step timer started. Nothing will be recorded.";
+    }
+    if(action==="cancelTimer"){
+      if(!stepTimer)return "No step timer is running.";
+      clearStepTimer();draw();return "Step timer canceled. Nothing was recorded.";
+    }
+    const before=cursor;
     if(action==="begin"&&cursor<0)cursor=0;
     else if(action==="restart")cursor=-1;
     else if(cursor<0)return "Review the list, then say start steps or tap Start steps.";
     else if(action==="previous")cursor=Math.max(0,cursor-1);
     else if((action==="next"||action==="skip")&&cursor<order.length)cursor++;
     else if(action!=="repeat")return "You’re at the end of these steps.";
-    draw();host.querySelector("button:not([disabled])")?.focus();
+    if(cursor!==before)clearStepTimer();
+    draw();host.querySelector("button:not([disabled]):not([hidden])")?.focus();
     if(cursor<0)return "The phase steps are open for review.";
     if(cursor>=order.length)return "End of the guide. Nothing was recorded.";
     return `Step ${cursor+1} of ${order.length}: ${current.steps[order[cursor]]}`;
   };
-  phaseGuideController={dialog,advance};
+  phaseGuideController={dialog,advance,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,stopAlarm:()=>stepAlarm?.abort()};
   host.addEventListener("click",async event=>{
     const target=event.target.closest("button");
     if(!target||target.disabled||saving||!dialog.isConnected)return;
@@ -1803,6 +1869,13 @@ function phaseWalkthrough(workout,phase){
       if(dialog.isConnected)closeSheet();
       if(route()==="train"){render();guide.nextCue(false,true);}
       return offerUndoPhaseSetting(outcome,"phaseStepOrder",reset?"Default step order restored.":"Step order saved for this workout only.");
+    }
+    if(action==="startTimer")void armWorkoutAudio(true);
+    if(action==="startTimer"||action==="cancelTimer"){
+      const message=advance(action), status=$("#phaseStepTimerMessage",host);
+      if(status)status.textContent=message;
+      host.querySelector('[data-step-guide="'+(stepTimer?'cancelTimer':'startTimer')+'"]:not([hidden])')?.focus();
+      return;
     }
     if(action)advance(action);
   });
@@ -2845,6 +2918,7 @@ function cancelOutdatedPhaseAlarm() {
 }
 let reminderMinute=-1;
 function tickFn() {
+  phaseGuideController?.tickTimer();
   cancelOutdatedPhaseAlarm();
   if(workoutPhaseWrite||finishingWorkout)return;
   const minute=Math.floor(Date.now()/60000);
@@ -10732,8 +10806,10 @@ function resumeWorkoutTimers() {
 }
 document.addEventListener("visibilitychange", () => {
   timerAudioVisit++;
-  if(!document.hidden)resumeWorkoutTimers();
+  if(document.hidden)phaseGuideController?.stopAlarm();
+  else resumeWorkoutTimers();
 });
+window.addEventListener("hashchange",()=>phaseGuideController?.tickTimer());
 window.addEventListener("rw-health-resume",resumeWorkoutTimers);
 window.addEventListener("rw-native", () => { if (["settings","help","connect"].includes(route())) render(); });
 

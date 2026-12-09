@@ -457,6 +457,7 @@
     "How did that set feel? Too easy, about right, too hard, or say skip.",
     "How did that exercise feel overall? Tell me what went well or why you stopped, or say skip.",
     "Feedback saved.",
+    "Set logged.",
     "All planned sets are logged.",
     "Canceled.",
     "There’s nothing current to confirm. Check in again.",

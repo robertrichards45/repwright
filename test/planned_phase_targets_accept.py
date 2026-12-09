@@ -1,6 +1,6 @@
 """Optional timer targets follow a saved plan without being recorded as workout activity."""
 import asyncio, os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from playwright.async_api import async_playwright, expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
@@ -251,6 +251,7 @@ async def main():
         step=walk.get_by_role("status")
         await expect(step).to_contain_text("Step 1 of 3")
         await expect(step).not_to_contain_text("Barbell bench press")
+        await expect(walk.get_by_role("button",name="Start step timer",exact=True)).to_have_count(0)
         await walk.get_by_role("button",name="Next step",exact=True).click()
         await expect(step).to_contain_text("Step 2 of 3")
         await expect(step).to_contain_text("easy pace")
@@ -318,8 +319,47 @@ async def main():
         await phases.get_by_role("button",name="Go through warm-up steps",exact=True).click()
         await walk.get_by_role("button",name="Start steps",exact=True).click()
         await expect(walk.get_by_role("status")).to_contain_text("Planned: 4 min on the rowing machine")
+        baseline_time=datetime.fromtimestamp((await page.evaluate("Date.now()"))/1000,tz=timezone.utc)
+        await page.evaluate("""()=>{
+          window.phaseGuideTones=0;
+          window.RW_NATIVE={guidedCoach:true};window.guideStepBridge=[];
+          window.ReactNativeWebView={postMessage:raw=>guideStepBridge.push(JSON.parse(raw))};
+          window.__rw.state.S.settings.sound=true;
+          const proto=window.AudioContext.prototype, create=proto.createOscillator;
+          proto.createOscillator=function(...args){window.phaseGuideTones++;return create.apply(this,args);};
+        }""")
+        await walk.get_by_role("button",name="Close guide",exact=True).click()
+        await phases.get_by_role("button",name="Go through warm-up steps",exact=True).click()
+        await walk.get_by_role("button",name="Start steps",exact=True).click()
+        await guide_voice("Start step timer")
+        clock=walk.get_by_role("timer",name="Step time left")
+        await expect(clock).to_have_text("4:00")
+        await page.clock.set_fixed_time(baseline_time+timedelta(seconds=239))
+        await expect(clock).to_have_text("0:01")
+        assert await page.evaluate("phaseGuideTones")==0
+        await page.clock.set_fixed_time(baseline_time+timedelta(seconds=240))
+        await expect(walk.get_by_role("status")).to_contain_text("Step time is up")
+        await expect(walk.get_by_role("status")).to_contain_text("Planned: 4 min on the rowing machine")
+        await page.wait_for_function("phaseGuideTones===1")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==saved_routine
         await walk.get_by_role("button",name="Next step",exact=True).click()
         await expect(walk.get_by_role("status")).to_contain_text("Planned: 2 min on the stationary bike")
+        await walk.get_by_role("button",name="Start step timer",exact=True).click()
+        await expect(clock).to_have_text("2:00")
+        await guide_voice("Cancel step timer")
+        await expect(clock).to_be_empty()
+        await walk.get_by_role("button",name="Start step timer",exact=True).click()
+        await walk.get_by_role("button",name="Close guide",exact=True).click()
+        await page.clock.set_fixed_time(baseline_time+timedelta(seconds=361))
+        await phases.get_by_role("button",name="Go through warm-up steps",exact=True).click()
+        await walk.get_by_role("button",name="Start steps",exact=True).click()
+        await expect(walk.get_by_role("status")).not_to_contain_text("Step time is up")
+        assert await page.evaluate("phaseGuideTones")==1
+        await walk.get_by_role("button",name="Start step timer",exact=True).click()
+        await expect(clock).to_have_text("4:00")
+        await page.clock.set_fixed_time(baseline_time+timedelta(seconds=612))
+        await expect(walk.get_by_role("status")).to_contain_text("Step time is up")
+        assert await page.evaluate("phaseGuideTones")==1, "A suspended guide chirped long after its deadline"
         await walk.get_by_role("button",name="Close guide",exact=True).click()
         assert await page.evaluate("()=>RWDB.get('kv','active')")==saved_routine
         await phases.get_by_role("button",name="Edit warm-up activity sequence",exact=True).click()
