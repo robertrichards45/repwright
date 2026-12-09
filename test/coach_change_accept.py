@@ -551,6 +551,8 @@ async def exact_same_gym_refresh(browser):
     reader=lambda:page.evaluate("""()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','gymProfiles'),
       RWDB.all('programs'),RWDB.all('sessions')])""")
     async def ask():
+        # The Coach route must rehydrate its saved transcript before counting answers.
+        await expect(field).to_be_visible()
         answers=page.locator("#chat .msg.a")
         idx=await answers.count()
         await field.fill("I'm at Home today")

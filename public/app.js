@@ -11836,12 +11836,13 @@ async function prepareReviewedFoodPortion(request) {
   return {review:{sourceDay,sourceId:row.id,sourceExpected,day,item,itemExpected,localDay,validUntil,
     meal,portion,dateLabel,facts,reason}};
 }
-async function saveReviewedFoodPortion(review,{claim=()=>true,focusDiary=false}={}) {
+async function saveReviewedFoodPortion(review,{claim=()=>true,focusDiary=false,workoutOwner}={}) {
   const {sourceDay,sourceId,sourceExpected,day,item,itemExpected,localDay,validUntil,meal,portion,dateLabel}=review;
   if(!S.settings.nutritionOn||ymd()!==localDay||Date.now()>=validUntil)
     return {ok:false,reason:"review-invalid",message:"This food review expired or the diary isn’t available. Ask again for the correct day."};
   if(!claim())return {ok:false,reason:"review-invalid",message:"The workout or check-in changed. Nothing was logged."};
-  const result=await RWDB.appendReviewedFoodEntry({sourceDay,sourceId,sourceExpected,day,item,itemExpected,localDay,validUntil});
+  const result=await RWDB.appendReviewedFoodEntry({sourceDay,sourceId,sourceExpected,day,item,itemExpected,localDay,validUntil,workoutOwner});
+  if(result?.reason==="workout-changed")return {ok:false,reason:"review-invalid",message:"The workout or check-in changed. Nothing was logged."};
   if(!result?.saved)return {ok:false,reason:"review-invalid",message:result?.reason==="source-changed"?
     "The baseline portion changed. Ask again to review it.":"That exact food portion or date no longer matches the review. Ask again before saving."};
   const stored=await RWDB.get("meals",day).catch(()=>null);
@@ -11927,7 +11928,8 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
       // refreshes. Check that durable identity before taking the guide lease.
       const stored=await RWDB.get("kv","active");
       result=sameWorkout(stored)?
-        await saveReviewedFoodPortion(review,{claim:()=>current()&&take()}):{ok:false,message:detached};
+        await saveReviewedFoodPortion(review,{claim:()=>current()&&take(),
+          workoutOwner:{id,start,stillCurrent:current}}):{ok:false,message:detached};
     } catch {result={ok:false,message:"I couldn’t verify this food save. Check Nutrition before trying again."};}
     if(!current()){panel.remove();snapshot?.remove();release();return;}
     panel.remove();

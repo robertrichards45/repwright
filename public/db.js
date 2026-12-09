@@ -22,11 +22,11 @@ window.RWDB = (() => {
   let channel = null;
   try { channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("beyondrep-data") : null; } catch {}
   function announce(store) { try { channel?.postMessage({store, at:Date.now()}); } catch {} }
-  async function tx(store, mode, fn) {
+  async function tx(store, mode, fn, alongside) {
     const d = await open();
     return new Promise((res, rej) => {
-      const t = d.transaction(store, mode); const s = t.objectStore(store); let out;
-      try { Promise.resolve(fn(s)).then(v => { out = v; }, rej); } catch (e) { rej(e); }
+      const t = d.transaction(alongside ? [store, alongside] : store, mode); const s = t.objectStore(store); let out;
+      try { Promise.resolve(fn(s, alongside ? t.objectStore(alongside) : undefined)).then(v => { out = v; }, rej); } catch (e) { rej(e); }
       t.oncomplete = () => { res(out); if (mode === "readwrite") announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
   }
@@ -399,8 +399,14 @@ window.RWDB = (() => {
     // A reviewed local diary append must not depend on the entire day staying
     // unchanged. Compare the exact source and append to the live target list
     // together in one transaction, keeping all neighboring entries.
-    async appendReviewedFoodEntry({sourceDay,sourceId,sourceExpected,day,item,itemExpected,localDay,validUntil}={}){
+    async appendReviewedFoodEntry({sourceDay,sourceId,sourceExpected,day,item,itemExpected,localDay,validUntil,workoutOwner}={}){
       const fail=reason=>({saved:false,reason});
+      const owned=workoutOwner!==undefined, {id,start,stillCurrent}=workoutOwner||{};
+      if(owned&&(typeof id!=="string"||!id||!Number.isFinite(start)||start<=0||typeof stillCurrent!=="function"))return fail("workout-changed");
+      const leaseCurrent=()=>{
+        if(!owned)return true;
+        try{return stillCurrent()===true;}catch{return false;}
+      };
       const stamp=date=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
       const validDay=value=>{
         if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
@@ -430,11 +436,18 @@ window.RWDB = (() => {
       const yesterday=new Date(midnight);
       yesterday.setDate(yesterday.getDate()-1);
       if(day!==localDay&&day!==stamp(yesterday))return fail("invalid-day");
-      return tx("meals","readwrite",async store=>{
+      return tx("meals","readwrite",async (store,kv)=>{
+        // Train and Guided reviews share the active-workout lock with the
+        // diary append. The id/start pair survives ordinary rest/set edits.
+        if(owned){
+          const active=await req(kv.get("active"));
+          if(active?.id!==id||active?.start!==start||!leaseCurrent())return fail("workout-changed");
+        }
         const target=await req(store.get(day));
         if(target!==undefined&&!Array.isArray(target))return fail("invalid-day");
         const meals=target||[], duplicates=meals.filter(entry=>entry?.id===reviewed.id);
         if(!inWindow())return fail("expired");
+        if(!leaseCurrent())return fail("workout-changed");
         if(duplicates.length){
           // Only the exact already-stored entry is an idempotent success. It
           // remains verifiable even if the historical source later changed.
@@ -446,10 +459,11 @@ window.RWDB = (() => {
         const candidates=Array.isArray(origin)?origin.filter(entry=>entry?.id===sourceId):[];
         if(!inWindow())return fail("expired");
         if(candidates.length!==1||JSON.stringify(candidates[0])!==sourceExpected)return fail("source-changed");
+        if(!leaseCurrent())return fail("workout-changed");
         const next=[...meals,reviewed];
         await req(store.put(next,day));
         return {saved:true,duplicate:false,meals:next};
-      });
+      },owned?"kv":undefined);
     },
     canCorrectManualFoodEntry, previewManualFoodCorrection,
     async correctManualFoodEntry({day,id,expected,changes}={}){

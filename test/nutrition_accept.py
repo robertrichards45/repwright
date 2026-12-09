@@ -26,6 +26,9 @@ async def direct_train_typed_portion(browser):
             return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
         await route.continue_()
     await context.route("**/*",offline)
+    writer=await context.new_page()
+    await writer.route("**/passive-portion-writer",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+    await writer.goto(BASE+"/passive-portion-writer")
     await context.add_init_script("""window.portionPanelBridge=[]; window.portionPanelSpeech=[]; window.portionPanelMedia=[];
       window.RW_NATIVE={guidedCoach:true,platform:'ios'};
       window.ReactNativeWebView={postMessage:raw=>portionPanelBridge.push(JSON.parse(raw))};
@@ -103,6 +106,74 @@ async def direct_train_typed_portion(browser):
     await page.keyboard.press("Escape")
     await expect(dialog).to_have_count(0)
 
+    # A peer can update the workout after the review has checked durable
+    # active identity and taken its lease, but before the diary transaction.
+    # Same-workout set/rest changes are valid; same ID with a newer start is not.
+    async def write_from_peer(replacement=None, *, detach=False):
+        await type_in_panel(question)
+        await expect(log).to_be_visible()
+        await page.evaluate("""()=>{
+          const append=RWDB.appendReviewedFoodEntry;
+          RWDB.appendReviewedFoodEntry=async args=>{
+            RWDB.appendReviewedFoodEntry=append;
+            await new Promise(resolve=>window.__resumePortionAppend=resolve);
+            const result=await append(args);
+            window.__completedPortionAppend=result;
+            return result;
+          };
+          window.__completedPortionAppend=null;
+          window.__resumePortionAppend=null;
+        }""")
+        await log.click()
+        await page.wait_for_function("()=>typeof window.__resumePortionAppend==='function'")
+        if replacement is not None:
+            await writer.evaluate("w=>RWDB.put('kv','active',w)",replacement)
+        if detach:
+            await page.evaluate("""()=>{
+              Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+              document.dispatchEvent(new Event('visibilitychange'));
+            }""")
+        await page.evaluate("()=>window.__resumePortionAppend()")
+        await page.wait_for_function("()=>!!window.__completedPortionAppend")
+        return await page.evaluate("()=>window.__completedPortionAppend")
+
+    same_workout={**before[2],"restEnd":before[2]["restEnd"]+15000}
+    same_workout={**same_workout,"exercises":[{**same_workout["exercises"][0],"sets":[
+        same_workout["exercises"][0]["sets"][0],{**same_workout["exercises"][0]["sets"][1],"r":"9"}]}]}
+    saved=await write_from_peer(same_workout)
+    assert saved.get("saved") is True
+    await expect(undo).to_be_visible()
+    written=await read()
+    assert written[0][:-1]==before[0] and written[0][-1]["coachIntake"]=={"version":1,"meal":"lunch","quantity":1}
+    assert written[1:]==[before[1],same_workout,before[3]]
+    await undo.click()
+    await expect(undo).to_have_count(0)
+    assert await read()==[before[0],before[1],same_workout,before[3]]
+    await page.keyboard.press("Escape")
+    await expect(dialog).to_have_count(0)
+    await writer.evaluate("w=>RWDB.put('kv','active',w)",before[2])
+    await page.reload()
+    await page.wait_for_function("()=>window.__rw?.state.ACTIVE?.id==='direct-food-workout'")
+
+    new_start={**before[2],"start":before[2]["start"]+1}
+    for new_workout in (new_start,{**new_start,"id":"peer-replaced-food-workout"}):
+        stale=await write_from_peer(new_workout)
+        assert stale.get("saved") is False,"prior review must not append after the peer changes workout identity"
+        await expect(dialog.get_by_text("The workout or check-in changed. Nothing was logged.",exact=True)).to_be_visible()
+        assert await read()==[before[0],before[1],new_workout,before[3]],"the refused append leaves both diary days and the new workout exact"
+        await expect(undo).to_have_count(0)
+        await page.keyboard.press("Escape")
+        await expect(dialog).to_have_count(0)
+        await writer.evaluate("w=>RWDB.put('kv','active',w)",before[2])
+        await page.reload()
+        await page.wait_for_function("()=>window.__rw?.state.ACTIVE?.id==='direct-food-workout'")
+
+    revoked=await write_from_peer(detach=True)
+    assert revoked.get("saved") is False,"review hidden before the atomic append must not write"
+    await expect(dialog).to_have_count(0)
+    assert await read()==before
+    await page.evaluate("()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));}")
+
     await type_in_panel(question)
     await expect(log).to_be_visible()
     hidden_log=await log.element_handle()
@@ -140,6 +211,7 @@ async def direct_train_typed_portion(browser):
     assert await page.evaluate("()=>!portionPanelSpeech.length&&!portionPanelMedia.length&&!portionPanelBridge.some(m=>m.type==='guidedCue')")
     assert not posts and not errors,(posts,errors)
     await context.close()
+    print("PASS Chromium: typed Train food review requires the same workout at commit, preserves concurrent rest/sets, and never appends after lease loss")
 
 async def correct_exact_manual_diary_entry(browser):
     """Correct a stored manual row in-place with an exact local compare-and-put."""
