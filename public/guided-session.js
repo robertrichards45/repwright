@@ -447,10 +447,10 @@ window.RWGuidedSession = (() => {
         native({type:"guidedStop"});
       }
     }
-    function endPrompt(target) {
+    function endPrompt(target, runFollowUp = true) {
       if (prompted !== target) return;
       clearPrompt();
-      target.followUp?.();
+      if (runFollowUp) target.followUp?.();
     }
     // Intensity and frequency come from Coach settings (RW-13.02); defaults keep prior behavior.
     function coachPrefs() {
@@ -501,6 +501,21 @@ window.RWGuidedSession = (() => {
         try { synthesis.speak(cue); } catch { finish(false); }
       });
     }
+    async function speakChainedEffort(target,scope,signal){
+      const {S,SERVER}=state();
+      const cachedAllowed=S.settings.aiConsent===true&&S.settings.aiConsentProvider==="openai"&&
+        !(SERVER.disabled||[]).includes("cloud-voice");
+      const clip=cachedAllowed?clipCache.get(clipKey(target.question,scope)):null;
+      if(clip){
+        try{if(await playWorkoutPrompt(clip,signal))return true;}catch{}
+      }
+      // Chaining adds no new synthesis call and does not silently switch a
+      // connected athlete to the phone voice. Offline, honor their existing
+      // fallback setting and select an installed on-device voice only.
+      if(!currentPrompt(target)||signal.aborted||S.settings.deviceVoiceFallback===false||
+         (audioReady()&&S.settings.deviceRoutineReadback!==true))return false;
+      return speakOnDevice(target.question,signal,scope.style,true);
+    }
     async function askPrompt(options) {
       if (!enabled() || session.quiet || document.hidden || !options.valid() || options.exercise?.skipped) return false;
       if (session.conversation) {
@@ -522,12 +537,16 @@ window.RWGuidedSession = (() => {
       status(target.question);
       if (options.textOnly || !scope.spoken || !canListen() || scope.listening || micMuted()) return true;
       silence();
-      const spoken = target.privateRead
+      const chained=!!(target.finalSetFollowUp||target.finalSetOverall);
+      const spoken = chained ? await speakChainedEffort(target,scope,signal) : target.privateRead
         ? await speakOnDevice(target.question,signal,scope.style,true)
         : await speakPrompt(target.question, scope, signal, () => currentPrompt(target));
       if (currentPrompt(target) && !signal.aborted) {
         if (spoken) listen(target.explicitFeedback === true, target.type === "effort" && !target.explicitFeedback);
-        else if (target.followUp) endPrompt(target);
+        else if (chained) {
+          target.quietHandoff=true;
+          status("Tap Type check-in to answer or skip "+(target.set?"this final set.":"the overall exercise."));
+        } else if (target.followUp) endPrompt(target);
         else status(target.type === "heartRate" ? "Tap Heart rate or Voice check-in and say your BPM."
           : target.type === "confirmation" ? target.question : "Tap Voice check-in or log how it felt on the exercise card.");
       }
@@ -537,7 +556,7 @@ window.RWGuidedSession = (() => {
       if (!heartRateOn() || set.hr) return false;
       return askPrompt({type:"heartRate", question:heartQuestion, exercise, set, valid:() => !set.hr && valid(), followUp});
     }
-    function exerciseDone(exercise, manual = false) {
+    function exerciseDone(exercise, manual = false, chain = null) {
       if (!enabled() || (!session.askEffort && !manual) || exercise.skipped || ((exercise.feedback?.effort || exercise.feedback?.note) && !manual)) return;
       // An overall check-in belongs to a particular run of this exercise.
       // Reopened sets, a substitution or a newer note invalidate an old answer,
@@ -545,7 +564,8 @@ window.RWGuidedSession = (() => {
       const snapshot = () => JSON.stringify([exercise.exId,exercise.feedback??null,
         exercise.sets.map(set=>[set.id,!!set.done,set.at??null])]);
       const expected=snapshot();
-      return askPrompt({type:"effort", exercise, explicitFeedback:manual, valid:() => snapshot()===expected,
+      return askPrompt({type:"effort", exercise, explicitFeedback:manual, textOnly:chain?.textOnly, finalSetOverall:!!chain,
+        valid:() => snapshot()===expected&&(!chain||chain.valid()),
         question:"How did that exercise feel overall? Tell me what went well or why you stopped, or say skip."});
     }
     function setEffortPrompt(exercise, set, textOnly = false) {
@@ -558,6 +578,23 @@ window.RWGuidedSession = (() => {
       const rest = state().restEnd;
       if (!session.askEffort || !rest || rest - Date.now() < 10000 || set.feedback) return;
       return askPrompt(setEffortPrompt(exercise,set));
+    }
+    function askFinalSetBeforeOverall(exercise,set){
+      if(exercise?.kind!=="strength"||exercise.timed||exercise.assisted||exercise.sides||exercise.group||
+         set?.t!=="n"||!set.done||set.feedback||!set.id||!Number.isFinite(set.at)||session.quiet||document.hidden)return false;
+      const scope=session, workout=state().ACTIVE, at=set.at, source=workout?.restSource, rest=state().restEnd;
+      if(!source||source.exercise!==exercise.uid||source.set!==set.id||source.at!==at||
+         workout.restEnd!==rest||!(rest-Date.now()>=10000)||lastLoggedSet(workout)?.set!==set)return false;
+      const valid=()=>session===scope&&state().ACTIVE===workout&&exercise.sets.includes(set)&&set.done&&
+        set.at===at&&lastLoggedSet(workout)?.set===set&&exercise.sets.every(row=>row.done);
+      const advance=({textOnly=true}={})=>{
+        if(!valid()||prompted||scope.deferredPrompt||scope.pending||scope.applying||
+           (set.feedback?.effort==="pain"))return;
+        const stillResting=state().restEnd===rest&&rest-Date.now()>=10000;
+        return exerciseDone(exercise,false,{valid,textOnly:textOnly||!stillResting});
+      };
+      void askPrompt({...setEffortPrompt(exercise,set),finalSetFollowUp:advance,followUp:()=>advance()});
+      return true;
     }
     function canRetrySetFeedback(exercise,set) {
       const last = lastLoggedSet?.(state().ACTIVE);
@@ -577,15 +614,20 @@ window.RWGuidedSession = (() => {
       return true;
     }
     const skipFeedbackReply = text => /^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim());
-    async function answerPrompt(text, target = prompted, explicit = false) {
+    async function answerPrompt(text, target = prompted, explicit = false, spokenSkip = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
       if(setRirStatusRequested?.(text)||actualRirIntent?.(text))
         return explicit?submit(text,target,true):status("Use Voice check-in or type a request about reps in reserve. Nothing was saved.");
       if (target.type === "heartRate") return logHeartRate(text,target);
+      const explicitScope=/^this (set|exercise)\b/i.exec(text.trim())?.[1]?.toLowerCase();
+      if(explicitScope&&(target.finalSetFollowUp||target.finalSetOverall)&&explicitScope!==effortScope(target))
+        return status(target.set?"This check-in is for the last set. Give set feedback or say skip.":"This check-in is for the overall exercise. Give exercise feedback or say skip.");
       if (skipFeedbackReply(text)) {
         discardSetFeedback(target.exercise,target.set);
         status("Feedback skipped.");
-        endPrompt(target);
+        const advance=spokenSkip&&target.finalSetFollowUp;
+        endPrompt(target,!advance);
+        if(advance)void advance({textOnly:false});
         return;
       }
       if (target.type === "confirmation") {
@@ -605,7 +647,7 @@ window.RWGuidedSession = (() => {
       }
       if (await persistPromptAnswer(target,parsed.note,cardioEarlyNote ? {cardioEarlyNote:true} : undefined)) {
         if (prompted !== target) return;
-        endPrompt(target);
+        endPrompt(target,!target.finalSetFollowUp);
         render();
         const location = target.set ? target.exercise.name + ", set " + setNumber(target.exercise,target.exercise.sets.indexOf(target.set)) : target.exercise.name;
         const receipt = cardioEarlyNote ? `Saved your early-stop note for ${location}. Logged time stayed the same.`
@@ -617,7 +659,11 @@ window.RWGuidedSession = (() => {
         const pain = parsed.effort === "pain";
         const caution = "Stop the movement if it hurts.";
         if (session.localTurn && !pain) session.localTurn.spokenReceipt = line;
-        return announceRoutineReceipt(pain ? receipt + " " + caution : receipt, line, pain ? line + " " + caution : line);
+        const announce=announceRoutineReceipt(pain ? receipt + " " + caution : receipt, line, pain ? line + " " + caution : line);
+        if(!target.finalSetFollowUp||pain)return announce;
+        await announce;
+        void target.finalSetFollowUp({textOnly:!!session?.localTurn});
+        return;
       }
     }
     async function answerEffortBundle(bundle,parsed,target,explicit){
@@ -625,7 +671,8 @@ window.RWGuidedSession = (() => {
       const hasEffort=!!parsed.note&&(explicit||!!parsed.effort||parsed.stoppedEarly||parsed.actualMinutes);
       const saved=hasEffort?await persistPromptAnswer(target,parsed.note):false;
       if(session!==scope||state().ACTIVE!==workout)return;
-      if(saved&&prompted===target){endPrompt(target);render();}
+      const advance=saved&&prompted===target&&target.finalSetFollowUp;
+      if(saved&&prompted===target){endPrompt(target,!advance);render();}
       const lines=[saved?(target.set?`Saved feedback for set ${setNumber(target.exercise,target.exercise.sets.indexOf(target.set))}.`:"Saved exercise feedback."):
         hasEffort?"Your set feedback wasn’t saved. You can retry it.":"The set check-in is still waiting for how it felt."];
       if(parsed.effort==="pain")lines.push("Stop that movement if it hurts.");
@@ -657,6 +704,7 @@ window.RWGuidedSession = (() => {
       // speech synthesis. The written receipt reports each outcome separately.
       status(lines.join(" "));
       if(scope.localTurn){scope.localTurn.quiet=true;scope.localTurn.spokenReceipt=null;}
+      if(parsed.effort!=="pain"&&advance)void advance({textOnly:true});
     }
     async function persistPromptAnswer(target,value,options) {
       const set = target.type === "effort" ? target.set : null, loggedAt=set?.at;
@@ -799,7 +847,10 @@ window.RWGuidedSession = (() => {
         return;
       }
       clearPrompt();
-      if (finished && session.askEffort) { void exerciseDone(exercise); return; }
+      if (finished && session.askEffort) {
+        if(!askFinalSetBeforeOverall(exercise,set))void exerciseDone(exercise);
+        return;
+      }
       if (exercise?.kind === "strength" && askSetEffort(exercise,set)) return;
       const filmed = cameraSet();
       if (filmed?.z === set) {
@@ -1220,6 +1271,12 @@ window.RWGuidedSession = (() => {
             : "Mic off. I didn’t hear set or exercise feedback. Tap Voice check-in or type it. Nothing was saved.");
           return;
         }
+      }
+      // Explicit skip from this exact final-set listening window can ask
+      // the distinct overall question without reopening a timed-out mic.
+      if(automaticEffort&&prompt?.finalSetFollowUp&&skipFeedbackReply(text)){
+        void answerPrompt(text,prompt,false,true);
+        return;
       }
       // A new listening window can intentionally repeat a previously unsaved
       // reply to this same prompt. Matching the one-use id still rejects replays.
