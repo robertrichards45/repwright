@@ -222,7 +222,7 @@ window.RWLiveCoach = (() => {
       if(previous?.url)URL.revokeObjectURL(previous.url);
       sound.hidden=true;
     }
-    async function speak(message, settings, deviceOnly = false, installedOnly = false, selectedOnly = false) {
+    async function speak(message, settings, deviceOnly = false, installedOnly = false, selectedOnly = false, cacheOnly = false) {
       stopPlayback();
       const installed = installedOnly && allowDeviceFallback &&
         window.RWPersonalities?.pickDeviceVoice((window.speechSynthesis?.getVoices?.() || []).filter(v => v.localService === true),navigator.language);
@@ -234,7 +234,7 @@ window.RWLiveCoach = (() => {
           const response = await fetch(message ? "/api/guided-voice" : "/api/voice", {method:"POST",
             headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
             signal:AbortSignal.any([current.controller.signal,AbortSignal.timeout(15000)]),
-            body:JSON.stringify({...settings,text:message}),
+            body:JSON.stringify({...settings,text:message,...(cacheOnly?{cacheOnly:true}:{})}),
           });
           if (!response.ok) throw new Error(response.status === 401 ? "Enter your BeyondRep passcode in Settings → AI features." : "The AI voice could not play.");
           const blob = await response.blob();
@@ -382,10 +382,12 @@ window.RWLiveCoach = (() => {
             status.textContent += " Your answer is still here to edit or retry.";
           }
           locallyMuted ||= !!local?.muted;
-          // Spoken feedback can use the chosen voice without sending the
-          // athlete’s answer or detailed workout status to speech synthesis.
-          const line=key?local?.spokenReceipt:status.textContent;
-          if (spoken && line && !local?.muted && !local?.quiet) await speak(line,selection(),deviceRoutineReadback,local?.privateRead === true,!!key);
+          // Only the fixed generic success cue can leave the local check-in.
+          // A cold selected-voice cache stays text-only unless the athlete
+          // explicitly chose the phone voice for routine readbacks.
+          const line=key?(local?.spokenReceipt==="Feedback saved."?"Feedback saved.":""):status.textContent;
+          if (spoken && line && !local?.muted && !local?.quiet)
+            await speak(line,selection(),deviceRoutineReadback,local?.privateRead === true,!!key,!!key);
           return;
         }
         if (!speechTurn) {

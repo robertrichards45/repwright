@@ -343,6 +343,7 @@ async def main():
         print("A single cardio block, never the whole workout")
         await page.evaluate("""async()=>{
           const st=(await RWDB.get('kv','state'));st.dayOverrides={};st.pause=null;
+          st.profile.equipment=[...new Set([...st.profile.equipment,'tm','bk','el'])];
           Object.assign(st.settings,{guideAutoStart:false,guideQuiet:false});
           await RWDB.put('kv','state',st);
           const tomorrow=new Date();tomorrow.setDate(tomorrow.getDate()+1);
@@ -394,6 +395,48 @@ async def main():
               "local live-panel text changes only the selected interval target")
         await page.locator("#liveCoachClose").click()
         await page.goto(BASE+"/#coach")
+        print("One scheduled cardio edit cannot race a workout start or completion")
+        for request,race in [("Change the bike to 18 minutes tomorrow","history"),
+                             ("Split the treadmill into elliptical and bike tomorrow only","active")]:
+            preview=await say(request)
+            check(("Change only Spin bike" if race=="history" else "Replace only Treadmill") in preview,
+                  f"the intended one-off preview is selected ({race}): {preview}")
+            await page.locator("[data-act=coachChangeConfirm]").last.wait_for()
+            await page.evaluate("""async race=>{
+              const next=new Date();next.setDate(next.getDate()+1);
+              const settings=await RWDB.get("kv","state");
+              const monday=new Date(next);monday.setDate(monday.getDate()-((monday.getDay()+6)%7));
+              const stamp=Date.UTC(monday.getFullYear(),monday.getMonth(),monday.getDate());
+              const expected={id:"cardio-race-fixture",programId:"cp",dow:next.getDay(),
+                wk:1+Math.round((stamp-Date.parse(settings.startDate))/604800000),source:"repwright",
+                start:Date.now(),exercises:[],name:"Concurrent workout"};
+              const active=await RWDB.get("kv","active"), originals={};
+              for(const method of ["compareAndPutProgram","compareAndPutScheduledProgram"]){
+                originals[method]=RWDB[method];
+                RWDB[method]=async(...params)=>{
+                  await RWDB.put(race==="history"?"sessions":"kv",race==="history"?expected.id:"active",expected);
+                  return originals[method](...params);
+                };
+              }
+              window.cardioRaceExpected=expected;
+              window.cardioRaceRestore=async()=>{
+                Object.assign(RWDB, originals);
+                if(race==="history") await RWDB.del("sessions",expected.id);
+                else await RWDB.put("kv","active",active);
+              };
+            }""",race)
+            try:
+                count=await page.get_by_text("Nothing was saved",exact=False).count()
+                reply=await tap("coachChangeConfirm")
+                read="return race==='history'?await RWDB.get('sessions','cardio-race-fixture'):await RWDB.get('kv','active')"
+                raced=await page.evaluate(f"async race=>{{{read}}}",race)
+                await expect(page.get_by_text("Nothing was saved",exact=False)).to_have_count(count+1)
+                check(await prog()==plan_original,
+                      f"a concurrent workout {race} change prevents a stale one-off cardio save ({reply})")
+                check(raced==await page.evaluate("()=>window.cardioRaceExpected") and len(ai)==scope_calls,
+                      "the concurrent record remains intact and the refusal uses no AI")
+            finally:
+                await page.evaluate("async()=>{await window.cardioRaceRestore();delete window.cardioRaceRestore;}")
         r=await say("Change the bike to 18 minutes tomorrow")
         check("Change only Spin bike" in r and "Tomorrow mixed workout" in r, "tomorrow preview names the exact planned cardio block")
         await tap("coachChangeConfirm")
@@ -406,6 +449,21 @@ async def main():
               "other weeks retain the original planned cardio")
         check(await db("return await RWDB.get('kv','active')")==active_after, "tomorrow edit doesn't touch active workout")
         check(len(ai)==scope_calls, "section edits and follow-up questions used no provider")
+
+        r=await say("Split the treadmill into elliptical and bike tomorrow only")
+        check("Replace only Treadmill" in r,"fresh one-off split previews the affected treadmill block")
+        await page.locator("[data-act=coachChangeConfirm]").last.wait_for()
+        split_before=await prog()
+        reply=await tap("coachChangeConfirm")
+        saved_blocks=(await prog())["blocks"]
+        exact_days=[day for block in saved_blocks for day in block["days"] if len(day["items"])==4]
+        check(len(exact_days)==1 and [row["reps"] for row in exact_days[0]["items"][1:3]]==["10 min","10 min"] and
+              exact_days[0]["items"][0]==original_items[0] and exact_days[0]["items"][-1]["reps"]=="18 min",
+              f"a fresh one-off scheduled split saves only the selected block ({reply})")
+        check(await db("return await RWDB.get('kv','active')")==active_after and len(ai)==scope_calls,
+              "scheduled split leaves the current workout untouched and costs no AI calls")
+        await tap("coachChangeUndo")
+        check((await prog())["blocks"]==split_before["blocks"],"scheduled split undo restores the exact prior template")
 
         print("Split one block, just today or in the saved plan")
         await page.evaluate("""async()=>{
@@ -457,6 +515,47 @@ async def main():
               await db("return await RWDB.get('kv','active')")==original,"future edit leaves active workout and unrelated plan items untouched")
         await tap("coachChangeUndo")
         check((await prog())["blocks"]==plan_original["blocks"] and len(ai)==scope_calls,"future split undo is exact, with no AI calls")
+
+        print("Future cardio split rejects a stale schedule at confirmation")
+        stale_plan=await prog()
+        stale_history=await db("return await RWDB.all('sessions')")
+        for change in ("start date", "pause", "moved day", "local date rollover"):
+            r=await say(phrase)
+            check("Future workouts" in r, f"preview can choose future scope ({change})")
+            await page.get_by_role("button",name="Future workouts",exact=True).click()
+            await page.locator("[data-act=coachChangeConfirm]").last.wait_for()
+            await page.evaluate("""async change=>{
+              const save=RWDB.compareAndPutScheduledProgram;
+              const settings=await RWDB.get("kv","state"), before=structuredClone(settings);
+              window.testRestoreCardioSchedule=async()=>{
+                RWDB.compareAndPutScheduledProgram=save;
+                if(change!=="local date rollover")await RWDB.put("kv","state",before);
+              };
+              RWDB.compareAndPutScheduledProgram=async(...args)=>{
+                if(change==="local date rollover"){
+                  const now=Date.now, tomorrow=new Date();
+                  tomorrow.setHours(0,0,0,0);tomorrow.setDate(tomorrow.getDate()+1);
+                  Date.now=()=>+tomorrow;
+                  try{return await save(...args);}finally{Date.now=now;}
+                }
+                if(change==="start date")settings.startDate="2025-03-03";
+                if(change==="pause")settings.pause={from:Date.now(),why:"another window paused"};
+                if(change==="moved day")settings.dayOverrides={"2026-12-21":{type:"moved",wk:2,dow:1}};
+                await RWDB.put("kv","state",settings);
+                return save(...args);
+              };
+            }""",change)
+            try:
+                count=await page.get_by_text("Nothing was saved",exact=False).count()
+                reply=await tap("coachChangeConfirm")
+                await expect(page.get_by_text("Nothing was saved",exact=False)).to_have_count(count+1)
+                check(await prog()==stale_plan,
+                      f"{change} invalidates the preview and leaves the saved plan exact ({reply})")
+                check(await db("return await RWDB.get('kv','active')")==original and
+                      await db("return await RWDB.all('sessions')")==stale_history and len(ai)==scope_calls,
+                      "stale split leaves today's workout and completed history intact with no AI calls")
+            finally:
+                await page.evaluate("async()=>{await window.testRestoreCardioSchedule();delete window.testRestoreCardioSchedule;}")
 
         print("Coach changes one phase target without starting or logging it")
         phase_before=await db("return await RWDB.get('kv','active')")
@@ -536,6 +635,32 @@ async def main():
         }""")
         reply=await page.evaluate("()=>window.__rw.coachVoiceChange('yes',{confirm:true})")
         check(reply["saved"] is False and await prog()==final_plan,"a concurrent schedule change blocks the stale future write")
+        print("Future cardio changes cannot edit the template before the plan starts")
+        fixed_monday=await page.evaluate("""()=>{
+          const d=new Date();d.setDate(d.getDate()-((d.getDay()+6)%7));d.setHours(12,0,0,0);return d.toISOString();
+        }""")
+        await page.clock.set_fixed_time(fixed_monday)
+        await page.evaluate("""async()=>{
+          const state=await RWDB.get("kv","state"), friday=new Date();friday.setDate(friday.getDate()+4);
+          state.startDate=new Date(+friday-friday.getTimezoneOffset()*60000).toISOString().slice(0,10);
+          state.pause=null;state.dayOverrides={};await RWDB.put("kv","state",state);
+          const p=await RWDB.get("programs","cp");
+          p.weeksTotal=2;p.blocks=[{...p.blocks[0],weeks:[1,2],days:[{...p.blocks[0].days[0],dow:2}]}];
+          await RWDB.put("programs","cp",p);
+        }""")
+        await page.reload()
+        await page.locator("#coachIn").wait_for()
+        before=await prog()
+        preview=await say(phrase+" going forward")
+        check("Replace only Elliptical" in preview,f"planned-start edge previews the recurring split: {preview}")
+        await page.locator("[data-act=coachChangeConfirm]").last.wait_for()
+        await tap("coachChangeConfirm")
+        after=await prog()
+        def week_items(p,week): return next(b for b in p["blocks"] if week in b["weeks"])["days"][0]["items"]
+        check(week_items(after,1)==week_items(before,1) and
+              len(week_items(after,2))==len(week_items(before,2))+2,
+              "the Tuesday before Friday's start stays untouched; the next week's Tuesday receives the edit")
+        check(len(ai)==scope_calls,"start-date scheduling is local with no AI calls")
         check(not errors, f"no page errors {errors}")
         await browser.close()
     print("coach_change_accept: PASS")
