@@ -170,6 +170,27 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
     })),
+    compareAndPutScheduledProgram: async (id,expected,next,{startDate,validUntil})=>{
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        const transaction=db.transaction(["kv","programs"],"readwrite");
+        const state=transaction.objectStore("kv"),programs=transaction.objectStore("programs");
+        let saved=false;
+        transaction.oncomplete=()=>{if(saved)announce("programs");resolve(saved);};
+        transaction.onerror=()=>reject(transaction.error);
+        transaction.onabort=()=>reject(transaction.error||Error("Scheduled plan update cancelled."));
+        const settings=state.get("state");
+        settings.onsuccess=()=>{
+          const s=settings.result;
+          if(!s||s.activeProgramId!==id||s.startDate!==startDate||s.pause||Date.now()>=validUntil)return;
+          const program=programs.get(id);
+          program.onsuccess=()=>{
+            if(JSON.stringify(program.result)!==expected||next?.id!==id||Date.now()>=validUntil)return;
+            programs.put(next,id).onsuccess=()=>{saved=true;};
+          };
+        };
+      });
+    },
     compareAndPutCoachChat: (expected, next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("chat");
       read.onerror=()=>reject(read.error);

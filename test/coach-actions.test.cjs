@@ -257,3 +257,22 @@ test("splits one cardio block without dropping movements or guessing partial dur
   assert.match(C.parseCardioSplit("Split my elliptical into bike and mystery machine").split.error,/supported/);
   assert.equal(C.allocateCardioSplit(120,parsed.split.segments),null);
 });
+
+test("future phase edits require explicit scope and preserve other workouts and phases",()=>{
+ const q=C.parseFuturePhaseTarget("Set Monday’s warm-up target to seven minutes going forward");
+ assert.deepEqual(q,{phase:"warmup",weekday:1,minutes:7,invalid:false});
+ assert.equal(C.parseFuturePhaseTarget("Set Monday's warm-up target to 7 minutes"),null);
+ assert.equal(C.parseFuturePhaseTarget("Change my cool-down target to 6 minutes today only"),null);
+ assert.equal(C.parseFuturePhaseTarget("Set Monday's warm-up target to 20 minutes going forward").invalid,true);
+ const p=program(), first=p.blocks[0].days[0];first.phaseTargets={version:1,warmup:3,cooldown:5};
+ const before=JSON.stringify(p), changes=C.planFuturePhaseTarget(p,{...q,firstWeek:2});
+ assert.equal(JSON.stringify(p),before);
+ assert.equal(changes.count,7);
+ const days=w=>changes.next.blocks.find(x=>x.weeks.includes(w)).days;
+ assert.deepEqual(days(1),p.blocks[0].days);
+ assert.deepEqual(days(2)[0].phaseTargets,{version:1,warmup:7,cooldown:5});
+ assert.deepEqual(days(2).slice(1),p.blocks[0].days.slice(1));
+ assert.deepEqual(days(6)[0].phaseTargets,{version:1,warmup:7,cooldown:null});
+ assert.deepEqual(days(6)[0].items,p.blocks[1].days[0].items);
+ assert.match(C.planFuturePhaseTarget(p,{...q,firstWeek:9}).invalid,/no future/i);
+});

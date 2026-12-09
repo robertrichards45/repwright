@@ -6958,7 +6958,7 @@ function liveCoach(previewOnly = false) {
       const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||coachActivePhaseRequest(words)||pending?.cardioSection||pending?.phaseTarget||coachChangeQuestion?.kind?.startsWith("cardioSection")||
+      if(cardio||coachActivePhaseRequest(words)||RWCoachActions.parseFuturePhaseTarget(words)||pending?.cardioSection||pending?.phaseTarget||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
         if(r)return {text:r.text,quiet:true};
@@ -7096,6 +7096,24 @@ async function coachActivePhaseTarget(q,{phase,minutes}){
           undo:{type:"active",before:expected,after:saved},after:()=>{if(route()==="train")render();}};
       }finally{workoutPhaseWrite=false;}
     },`Change only this workout’s ${label.toLowerCase()} target to ${minutes} minutes? This won’t start the timer, log activity, or change the saved plan.`);
+}
+async function coachFuturePhaseTarget(q,request){
+  const program=prog(), start=S.startDate;
+  if(request.invalid)return coachPost(q,"Use 1 to 15 whole minutes. Nothing changed.");
+  if(!program||!start||S.pause)
+    return coachPost(q,"An active scheduled plan is needed to make that future change. Nothing changed.");
+  const mondayOrder=dow=>(dow+6)%7;
+  const firstFor=now=>Math.max(1,programWeekAt(now,start)+Number(mondayOrder(request.weekday)<=mondayOrder(now.getDay())));
+  const now=new Date(),firstWeek=firstFor(now);
+  const scheduleGuard={startDate:start,validUntil:+new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)};
+  const plan=RWCoachActions.planFuturePhaseTarget(program,{...request,firstWeek});
+  if(plan.invalid)return coachPost(q,plan.invalid);
+  const phase=request.phase==="warmup"?"Warm-up":"Cool-down", weekday=DOWL[request.weekday];
+  return offerProgramPlan(q,plan,{title:`${phase} target on future ${weekday}s`,
+    label:`Future ${weekday} workouts only`,phaseTarget:true,scheduleGuard,
+    revalidate:()=>prog()?.id===program.id&&!S.pause&&S.startDate===start&&firstFor(new Date())===firstWeek,
+    reason:"Today’s workout, completed logs, and other days stay unchanged. This doesn’t start a timer or log activity.",
+    confirm:`Set the ${phase.toLowerCase()} target to ${request.minutes} minutes in ${plan.count} future ${weekday} ${plan.count===1?"workout":"workouts"}? Nothing changes until you confirm.`});
 }
 function reviewCoachPhaseTarget(request){
   const engine=window.RWWorkoutPhases,p=prog();
@@ -7717,7 +7735,7 @@ async function undoCoachChange(id) {
 }
 
 // ---- validated writers (existing functions underneath) ----
-async function coachProgramWrite(programId, expected, blocks, label) {
+async function coachProgramWrite(programId, expected, blocks, label, scheduleGuard=null) {
   if (planEditSaving) return {ok:false, message:"Another plan change is saving. Try again in a moment."};
   if (editBuf?.programId === programId) return {ok:false, message:"Save or cancel the plan edit you have open first."};
   const current = PROGS[programId];
@@ -7728,8 +7746,12 @@ async function coachProgramWrite(programId, expected, blocks, label) {
   next.blocks = JSON.parse(JSON.stringify(blocks));
   planEditSaving = true;
   try {
-    if (!await RWDB.compareAndPutProgram(programId, expected, next))
-      return {ok:false, stale:true, message:"Your plan changed in another window. Ask me again."};
+    if(scheduleGuard&&!RWDB.compareAndPutScheduledProgram)
+      return {ok:false,message:"Reload BeyondRep before saving this scheduled change."};
+    const written=scheduleGuard?await RWDB.compareAndPutScheduledProgram(programId,expected,next,scheduleGuard):
+      await RWDB.compareAndPutProgram(programId,expected,next);
+    if(!written)
+      return {ok:false, stale:true, message:"Your plan or schedule changed. Ask me again."};
     const stored = await RWDB.get("programs", programId);
     if (JSON.stringify(stored) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t confirm the plan saved. Check Plan before trying again."};
     PROGS[programId] = stored;
@@ -7852,14 +7874,15 @@ function coachPlanTarget(scope, q) {
   if (scope === "phase") return {scope:"phase", week:curWeek(), dow:null, label:"Rest of this phase"};
   return {scope:"program", week:curWeek(), dow:null, label:"All future workouts in this program"};
 }
-function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true}) {
+function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, revalidate = null, scheduleGuard = null}) {
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
-  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,
+  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,
     confirm:confirm || `${title} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
-      const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${name}`);
+      if(revalidate&&!revalidate())return {ok:false,stale:true,message:"The schedule changed. Check the new scope before confirming."};
+      const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${name}`,scheduleGuard);
       if (!r.ok) return r;
       if (["plan","today","train"].includes(route())) render();
       return {ok:true, message:`Saved to your plan: ${name.charAt(0).toLowerCase() + name.slice(1)} (${label.toLowerCase()}). You can undo it here or in Edit history.`,
@@ -8007,6 +8030,8 @@ async function coachChangeTurn(q, stage = "all") {
   // 3. New requests, most specific first. All of these run on the device.
   const phaseTarget=coachActivePhaseRequest(q);
   if(phaseTarget){await coachActivePhaseTarget(q,phaseTarget);return true;}
+  const futurePhase=C.parseFuturePhaseTarget(q);
+  if(futurePhase){await coachFuturePhaseTarget(q,futurePhase);return true;}
   const history = C.scopeOf(q) === "history" && C.parseHistoryCorrection(q);
   if (history) { await coachHistory(q, history); return true; }
   const cap = C.parseEquipmentCap(q);
@@ -8501,7 +8526,7 @@ async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
     if(await coachChangeTurn(q,"answers"))return;
-    if((coachActivePhaseRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
+    if((coachActivePhaseRequest(q)||RWCoachActions.parseFuturePhaseTarget(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
     const onDevice=equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalMachineDistance(q)??coachLocalFoodLog(q)??

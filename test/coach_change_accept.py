@@ -405,6 +405,36 @@ async def main():
               "voice confirmation uses the same verified write")
         msg=await say("Change my warm-up target to five minutes for this workout only")
         check("Nothing changed" in msg and len(ai)==scope_calls,"started warm-up is not rewritten and phase changes use no provider")
+
+        print("A named future weekday can change through Coach without touching this workout")
+        active_saved=await db("return await RWDB.get('kv','active')")
+        future_before=await prog()
+        weekday=await page.evaluate("""()=>{
+          const tomorrow=new Date();tomorrow.setDate(tomorrow.getDate()+1);
+          return ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][tomorrow.getDay()];
+        }""")
+        request=f"Set {weekday}'s warm-up target to seven minutes going forward"
+        reply=await page.evaluate("s=>window.__rw.coachVoiceChange(s)",request)
+        check(reply["pending"] is True and reply["saved"] is False and await prog()==future_before,
+              "future voice proposal identifies scope and leaves plan unchanged until confirmed")
+        reply=await page.evaluate("()=>window.__rw.coachVoiceChange('yes',{confirm:true})")
+        changed=await prog()
+        edited_days=[d for b in changed["blocks"] for d in b["days"] if d.get("phaseTargets",{}).get("warmup")==7]
+        check(reply["saved"] is True and edited_days and all(d["name"]=="Mixed plan day" for d in edited_days),"only the named future day gets the seven minute target")
+        check(all(d["items"]==future_before["blocks"][0]["days"][0]["items"] for d in edited_days) and
+              await db("return await RWDB.get('kv','active')")==active_saved,"saved notes/exercises and active workout stay unchanged")
+        await tap("coachChangeUndo")
+        check((await prog())["blocks"]==future_before["blocks"] and len(ai)==scope_calls,"undo restores the saved template without an AI call")
+        final_plan=await prog()
+        reply=await page.evaluate("s=>window.__rw.coachVoiceChange(s)",request)
+        check(reply["pending"] is True,"Coach reviews another future edit")
+        await page.evaluate("""async()=>{
+          const state=await RWDB.get("kv","state");
+          state.pause={from:Date.now(),why:"paused in another window"};
+          await RWDB.put("kv","state",state);
+        }""")
+        reply=await page.evaluate("()=>window.__rw.coachVoiceChange('yes',{confirm:true})")
+        check(reply["saved"] is False and await prog()==final_plan,"a concurrent schedule change blocks the stale future write")
         check(not errors, f"no page errors {errors}")
         await browser.close()
     print("coach_change_accept: PASS")
