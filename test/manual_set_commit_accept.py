@@ -6,9 +6,76 @@ from playwright.async_api import async_playwright, expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 CHROMIUM=os.environ.get("REPWRIGHT_CHROMIUM")
 
+async def disconnected_coach_rest_chime(browser,*,sound):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    unexpected=[]
+    async def local_only(route):
+        request=route.request
+        if not request.url.startswith(BASE+"/") or request.method!="GET":
+            unexpected.append((request.method,request.url))
+            return await route.abort()
+        if request.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.workoutAudioEvents=[];
+      window.AudioContext=class {
+        constructor(){this.state='suspended';this.currentTime=0;this.destination={};
+          workoutAudioEvents.push('create');}
+        resume(){this.state='running';workoutAudioEvents.push('resume');return Promise.resolve();}
+        close(){this.state='closed';return Promise.resolve();}
+        createOscillator(){return {frequency:{value:0},connect(){},disconnect(){},
+          start(){workoutAudioEvents.push(this.frequency.value);},stop(){}};}
+        createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}
+      };
+      window.Audio=class {
+        addEventListener(){} pause(){}
+        play(){workoutAudioEvents.push('blocked media');return Promise.reject(new DOMException('Fixture autoplay blocked','NotAllowedError'));}
+      };""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async sound=>{
+      const s=window.__rw.state.S,now=Date.now();
+      Object.assign(s.settings,{sound,aiConsent:false,guideEffort:false,guideSpoken:false,guideAutoStart:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'talk-rest-chime',start:now-2000,name:'Rest chime',swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:1,reps:'8',rest:30},sets:[{id:'first',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
+    }""",sound)
+    await page.reload()
+    # No Train button, tap, or typing outside the disconnected Coach sheet
+    # primes audio first when someone resumes an already-open workout.
+    await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+    panel=page.get_by_role("dialog",name="Talk to Coach")
+    field=panel.get_by_role("textbox",name="Command or question")
+    confirm=panel.get_by_role("button",name="Confirm set",exact=True)
+    await field.fill("First set done: 7 reps at 135 pounds, then rest for 5 seconds")
+    await field.press("Enter")
+    await expect(confirm).to_be_visible()
+    await confirm.evaluate("button=>button.click()")
+    await field.fill("yes")
+    await field.press("Enter")
+    assert await page.evaluate("()=>workoutAudioEvents")==[]
+    assert not await page.evaluate("()=>window.__rw.restEnd()")
+    await confirm.click()
+    await expect(panel.locator("#liveCoachStatus")).to_contain_text("Started one 5-second rest timer")
+    await page.clock.run_for(5700)
+    await expect(page.locator("#restCompletion")).to_contain_text("Rest is over.")
+    observed=await page.evaluate("()=>workoutAudioEvents")
+    assert observed==(["create","resume",880] if sound else []),observed
+    assert not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=CHROMIUM)
+        await disconnected_coach_rest_chime(browser,sound=True)
+        await disconnected_coach_rest_chime(browser,sound=False)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True)
         calls=[]
         async def route(r):

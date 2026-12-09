@@ -377,7 +377,7 @@ async def numbered_pair_in_talk(browser,*,stale=False):
     await context.close()
 
 
-async def atomic_set_rest_in_talk(browser,*,stale=False,effort=False):
+async def atomic_set_rest_in_talk(browser,*,stale=False,effort=False,spoken=False):
     context=await browser.new_context(service_workers="block")
     calls=[]
     async def local(r):
@@ -429,7 +429,27 @@ async def atomic_set_rest_in_talk(browser,*,stale=False,effort=False):
         await say("Second set done: 7 reps at 135 pounds, this set felt hard, then rest for 90 seconds")
         await expect(confirm).to_be_hidden()
         assert await read()==before
-    await say(with_effort if effort else plain)
+    if spoken:
+        tap=panel.get_by_role("button",name="Tap to speak",exact=True)
+        await tap.evaluate("button=>button.click()")
+        assert not await page.evaluate("()=>talkRestBridge.some(m=>m.type==='guidedListen')")
+        await tap.click()
+        await page.evaluate("""()=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{
+          id:talkRestBridge.findLast(op=>op.type==='guidedListen').id,
+          text:'Second set done: 7 reps at 135 pounds, then rest for 90 seconds and start another rest timer'}}))""")
+        await expect(status).to_contain_text("Nothing was logged or started")
+        await expect(confirm).to_be_hidden()
+        assert await read()==before
+        await tap.click()
+        await page.evaluate("""words=>{
+          const id=talkRestBridge.findLast(op=>op.type==='guidedListen').id;
+          const reply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+          reply('expired-token','Second set done: 7 reps at 135 pounds, then rest for 45 seconds');
+          reply(id,words);
+          reply(id,'Second set done: 7 reps at 135 pounds, then rest for 120 seconds');
+        }""",with_effort if effort else plain)
+    else:
+        await say(with_effort if effort else plain)
     review=panel.locator("#liveCoachSetSummary")
     fragments=("set 2: 7 reps at 135 lb","90-second rest timer")
     if effort:
@@ -467,7 +487,7 @@ async def atomic_set_rest_in_talk(browser,*,stale=False,effort=False):
     assert await read()==after and not calls,calls
     await page.wait_for_function("()=>talkRestBridge.some(m=>m.type==='restStart')")
     expected_native=await page.evaluate("()=>talkRestBridge.filter(m=>['restStart','guidedListen'].includes(m.type))")
-    assert [(m["type"],m.get("seconds")) for m in expected_native]==[("restStart",90)],expected_native
+    assert [(m["type"],m.get("seconds")) for m in expected_native]==([("guidedListen",None)]*2 if spoken else [])+[("restStart",90)],expected_native
     await context.close()
 
 
@@ -482,6 +502,9 @@ async def main():
         await atomic_set_rest_in_talk(browser)
         await atomic_set_rest_in_talk(browser,stale=True)
         await atomic_set_rest_in_talk(browser,effort=True)
+        await atomic_set_rest_in_talk(browser,spoken=True)
+        await atomic_set_rest_in_talk(browser,effort=True,spoken=True)
+        await atomic_set_rest_in_talk(browser,stale=True,spoken=True)
         await direct_coach_entry_focus(browser)
         await delayed_health_enables_explicit_start(browser)
         await selected_reply_voice_outage(browser)

@@ -313,9 +313,9 @@ window.RWLiveCoach = (() => {
       stopPlayback();
       const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, id:`voice-${Date.now()}-${Math.random()}`};
       // Only the trusted general Tap to speak can authorize one private
-      // exact private set preview. Auto prompts and scoped feedback never carry it.
+      // exact set preview. Auto prompts and scoped feedback never carry it.
       if(deliberate&&!automatic&&!feedbackKey&&!current.feedbackCandidate&&!setDraft&&!setSaving&&
-         !pendingCommand?.()&&dialog.isConnected&&(typedAssistanceForm||typedTimedSet)){
+         !pendingCommand?.()&&dialog.isConnected&&(typedAssistanceForm||typedTimedSet||typedSetRest)){
         const started=Date.now();
         current.assistanceLease={id:current.id,path:location.hash,started,expires:started+18000};
       }
@@ -483,6 +483,11 @@ window.RWLiveCoach = (() => {
             assistanceLease.id===current.id&&assistanceLease.path===location.hash&&now>=assistanceLease.started&&now<assistanceLease.expires;
           // Even blocked assistance stays local; it must never become a
           // general AI question or a scoped exercise-feedback note.
+          const setRest=typedSetRest&&catalog?.parse?.(words);
+          if(["log_set_with_rest","invalid_set_with_rest"].includes(setRest?.type)){
+            await stageExactSet(setRest,current,authorized,true);
+            return;
+          }
           const timed=timedRequest(words);
           if(timed){await stageExactSet(timed,current,authorized);return;}
           if(["typed-timed","typed-side","typed-set-rest"].includes(setDraft?.kind)&&["confirm","cancel"].includes(catalog?.parse?.(words)?.type)){

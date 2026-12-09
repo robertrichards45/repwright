@@ -9806,6 +9806,11 @@ function liveCoach(previewOnly = false) {
       return {kind:"typed-set-rest",summary:review.message,text:"Tap Confirm set to log it and start the reviewed timer. Nothing was logged or started.",
         commit:async()=>{
           if(!talkVisible()||Date.now()>=expires)return {text:setWithRestChanged};
+          // This disconnected review reaches commit only from the trusted
+          // Confirm gesture. Prepare silent browser audio before storage
+          // work loses activation; leave native audio routing alone.
+          if(!NATIVE()&&S.settings.sound&&guidedWorkoutKey(openedWorkout)===review.workoutTarget)
+            void armWorkoutAudio(true);
           const result=await dispatchSetWithRest(openedWorkout,{...action,type:"log_set_with_rest",
             target:review.target,workoutTarget:review.workoutTarget,reviewedValues:review.values});
           return {text:result.message};
