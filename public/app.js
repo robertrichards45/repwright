@@ -206,6 +206,12 @@ async function load() {
   }
 }
 function redrawAfterConnectionChange(){
+  // Keep the same input and keyboard while a lifter is entering a set.
+  // Connection changes only need to update the header while this field is focused.
+  if(route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus")){
+    $("#netDot").hidden=SERVER.online;
+    return;
+  }
   // This view has its own editable drafts and explicit offline checks, so don't remount it mid-task.
   if(route()==="fitnesstests"&&$("#fitnessTestHost > section"))return;
   render();
