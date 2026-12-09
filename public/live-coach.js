@@ -15,6 +15,8 @@ window.RWLiveCoach = (() => {
     const savedStyle = Object.hasOwn(styles,style) ? style : "motivational";
     const savedVoice = voiceSetting === "auto" ? "auto" : voices.includes(voice) ? voice : "auto";
     const safeName = String(coachName || "Coach").replace(/[<>&"]/g, "");
+    const opener = previewOnly ? null : document.activeElement;
+    const openerRoute = window.location?.hash;
     const dialog = sheet(`${previewOnly ? "" : `<div class="fp-voice" data-state="idle" aria-hidden="true"><span class="fp-orb"><i></i><i></i><i></i><i></i><i></i></span><b class="fp-voice-state">Ready</b></div>`}<h3>${previewOnly ? "Coach voice" : `Talk to ${safeName}`}</h3>
       ${previewOnly ? `<div class="grid2"><label class="f">Delivery<select id="liveCoachStyle">${options(Object.keys(styles),key=>styles[key])}</select></label>
         <label class="f">Voice<select id="liveCoachVoice"><option value="auto">Match the delivery style</option>${options(voices,key=>key[0].toUpperCase()+key.slice(1))}</select></label></div>
@@ -901,12 +903,22 @@ window.RWLiveCoach = (() => {
       document.removeEventListener("visibilitychange", background);
       feedback?.observe(undefined);
       onDispose?.({quietHandoff});
+      // Closing on the same screen should return a keyboard user to the
+      // opener. Never steal focus from a replacement sheet or new view.
+      if(opener?.isConnected&&opener!==document.body&&openerRoute===window.location?.hash&&
+         !document.hidden&&(!document.activeElement||document.activeElement===document.body)&&!document.querySelector?.("#sheet"))
+        opener.focus?.({preventScroll:true});
     }
     observer.observe(document.body, {childList:true});
     window.addEventListener("hashchange", leave);
     window.addEventListener("pagehide", leave);
     window.addEventListener("rw-guided-result", receiveSpeech);
     document.addEventListener("visibilitychange", background);
+    if(!previewOnly&&!document.hidden){
+      // Start in the dialog without opening the phone keyboard or mic.
+      const heading=dialog.querySelector("h3");
+      if(heading){heading.setAttribute("tabindex","-1");heading.focus?.({preventScroll:true});}
+    }
     if(autoStart) void connect();
   }
   return {open};

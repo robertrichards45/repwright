@@ -1071,3 +1071,27 @@ test("explicit in-this-workout cardio split keeps words out of the last segment"
   assert.equal(plan.split.error,"");
   assert.equal(plan.split.segments.at(-1).exId,"rowing-machine-steady");
 });
+
+test("recorded reps, load, or reserve can be requested for one exact named active set",()=>{
+  for(const [text,metric,exercise] of [
+    ["How many reps in reserve did I record for set 2 of Barbell bench press?","rir","barbell bench press"],
+    ["Hey Coach, what was my saved RIR on set two of Barbell bench press in this workout?","rir","barbell bench press"],
+    ["What weight did I log for set 2 of Barbell bench press?","load","barbell bench press"],
+    ["What was the recorded load on set 2 of Clean and press?","load","clean and press"],
+    ["How many reps did I record for set 2 of Barbell bench press?","reps","barbell bench press"],
+    ["How many reps were saved for set 2 of Barbell bench press?","reps","barbell bench press"],
+  ])assert.deepEqual(C.parseCurrentNamedSetStatus(text),{number:2,exercise,metric},text);
+  assert.deepEqual(C.parseCurrentNamedSetStatus("What did I log for set 2 of Barbell bench press?"),
+    {number:2,exercise:"barbell bench press"});
+  for(const text of [
+    "How many reps should I do for set 2 of Barbell bench press?",
+    "How much weight should I use for set 2 of Barbell bench press?",
+    "Log 2 RIR for set 2 of Barbell bench press",
+    "How many reps did I log?",
+    "How many reps did I log for set 2?",
+    "How many reps did I log for set 49 of Barbell bench press?",
+    "What load did I record for set 2 of Barbell bench press yesterday?",
+    "What load did I record for set 2 of Barbell bench press and show the whole plan?",
+    "What load did I record for set 2 of Barbell bench press. Change it?",
+  ])assert.equal(C.parseCurrentNamedSetStatus(text),null,text);
+});

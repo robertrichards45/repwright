@@ -137,6 +137,17 @@ async def main():
         question="What did I log for set 1 of Barbell bench press?"
         answer=await ask_numbered(question,"Barbell bench press","set 1","8 reps","135 lb","0 reps in reserve")
         assert "hard" in answer.lower() and "165" not in answer
+        weight_q="What weight did I log for set 1 of Barbell bench press?"
+        reps_q="How many reps did I record for set 1 of Barbell bench press?"
+        rir_q="How many reps in reserve did I record for set 1 of Barbell bench press?"
+        for words, metric, excluded in ((weight_q,"135 lb",("8 reps","0 reps in reserve")),
+            (reps_q,"8 reps",("135 lb","0 reps in reserve")),(rir_q,"0 reps in reserve",("135 lb","8 reps"))):
+            reply=await ask_numbered(words,"Barbell bench press, set 1",metric)
+            assert not any(x in reply for x in (*excluded,"hard","165", "13 reps")), reply
+        await ask_numbered("How many reps in reserve did I record for set 1 of Incline barbell bench press?",
+            "No reps-in-reserve rating is saved","Incline barbell bench press, set 1")
+        pending_metric=await ask_numbered(reps_q.replace("set 1","set 2"),"hasn’t been logged")
+        assert "17 reps" not in pending_metric
         unfinished=await ask_numbered("What did I log for set 2 of Barbell bench press?","hasn’t been logged")
         assert not any(fragment in unfinished for fragment in ("199 lb","17 reps","135 lb"))
         assert await recorded_work()==exact and not paid
@@ -151,6 +162,11 @@ async def main():
         readback=page.locator("#guidedStatus")
         await expect(readback).to_contain_text("Barbell bench press, set 1: 8 reps, 135 lb, 0 reps in reserve")
         assert "Private named set note must never leave" not in await readback.inner_text()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill(rir_q)
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(readback).to_contain_text("Logged 0 reps in reserve for Barbell bench press, set 1.")
+        assert "135 lb" not in await readback.inner_text()
         assert await recorded_work()==exact_guided and not paid
         await page.get_by_role("button",name="End guidance",exact=True).click()
         await page.goto(BASE+"/#coach")
@@ -158,6 +174,8 @@ async def main():
         exact=await recorded_work()
         ambiguous=await ask_numbered(question,"more than once")
         assert "135 lb" not in ambiguous and "455 lb" not in ambiguous
+        ambiguous_metric=await ask_numbered(weight_q,"more than once")
+        assert "135 lb" not in ambiguous_metric and "455 lb" not in ambiguous_metric
         assert await recorded_work()==exact and not paid
         await number_seed("similar-only")
         exact=await recorded_work()

@@ -1251,10 +1251,22 @@
     const raw=words.normalize("NFKC").replace(/^\s*(?:(?:hey|ok|okay)\s+)?coach[,:]\s*/i,"");
     if(raw.includes(","))return null;
     const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:please )?/,"");
-    const m=/^(?:what did i (?:log|record) for|did (?:you|coach) (?:log|save|record)) (?:my |the )?set ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten) (?:of|for) ([\p{L}][\p{L}\p{M}\p{N} '’()&–—-]*?)(?: (?:in|during) (?:this|my current) workout)?$/u.exec(t);
+    const metricLeads=[
+      ["rir",/^(?:how many (?:reps in reserve|rir) (?:did i (?:log|record|save)|were (?:logged|recorded|saved))|what (?:was|is) (?:my |the )?(?:logged|recorded|saved) (?:rir|reps in reserve)) (?:for|on) /],
+      ["load",/^(?:(?:what|how much) (?:weight|load) did i (?:log|record|save)|what (?:was|is) (?:my |the )?(?:logged|recorded|saved) (?:weight|load)) (?:for|on) /],
+      ["reps",/^(?:how many reps (?:did i (?:log|record|save)|were (?:logged|recorded|saved))|what (?:was|is) (?:my |the )?(?:logged|recorded|saved) rep count) (?:for|on) /],
+    ];
+    const metricMatch=metricLeads.map(([metric,pattern])=>[metric,pattern.exec(t)]).find(([,match])=>match);
+    const generic=/^(?:what did i (?:log|record) for|did (?:you|coach) (?:log|save|record)) /.exec(t);
+    const lead=metricMatch?.[1]??generic;
+    if(!lead)return null;
+    const m=/^(?:my |the )?set ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten) (?:of|for) ([\p{L}][\p{L}\p{M}\p{N} '’()&–—-]*?)(?: (?:in|during) (?:this|my current) workout)?$/u.exec(t.slice(lead[0].length));
     if(!m||/\b(?:and then|also|or|last workout|previous workout|yesterday|tomorrow)\b/.test(m[2]))return null;
+    if(metricMatch&&(/[.!?]/.test(raw.trim().replace(/[.!?]$/,""))||
+       /\b(?:instead|next workout|last week|going forward|later today|(?:and|then) (?:change|show|log|start|stop|skip|set|clear|delete|explain))\b/.test(m[2])))return null;
     const number=num(m[1]);
-    return Number.isInteger(number)&&number>=1&&number<=48&&m[2].length<=90?{number,exercise:m[2]}:null;
+    return Number.isInteger(number)&&number>=1&&number<=48&&m[2].length<=90
+      ?{number,exercise:m[2],...(metricMatch?{metric:metricMatch[0]}:{})}:null;
   }
 
   // Explicitly read saved measurements for one named interval round, never
