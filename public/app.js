@@ -1200,6 +1200,7 @@ VIEWS.edit = () => {
   <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   ${window.RWWorkoutPhases?.targetFields("edit",editBuf.phaseTargetValues||RWWorkoutPhases.scheduledTargets(D)||{})||""}
   ${window.RWWorkoutPhases?.activityFields(editBuf.phaseActivityValues||RWWorkoutPhases.scheduledActivities(D)||{},id=>plannedPhaseActivityFits(id,p))||""}
+  ${window.RWWorkoutPhases?.phaseSequenceFields(D,editBuf.phaseSequenceValue)||""}
   ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
     <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(it.sets)}"></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
     <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label></div>`).join("")}
@@ -1239,6 +1240,13 @@ async function persistDayEdit(copy=false) {
           return toast("That activity doesn’t fit this plan’s equipment or activity rules.");
         if(selected)draft.phaseActivities=selected;else delete draft.phaseActivities;
       }
+      if(edit.phaseSequenceValue!==undefined){
+        if(edit.phaseSequenceValue==="cardio-first"){
+          draft.phaseStepOrder={version:1,warmup:["opening","cardio","lift"]};
+          if(!RWWorkoutPhases.scheduledSequence(draft))return toast("Add lifting and cardio before changing their warm-up order.");
+        }else if(edit.phaseSequenceValue==="")delete draft.phaseStepOrder;
+        else return toast("Choose a supported warm-up sequence.");
+      }else if(draft.phaseStepOrder&&!RWWorkoutPhases.scheduledSequence(draft))delete draft.phaseStepOrder;
     }catch(error){return toast(error.message);}
   }
   if(copy){
@@ -1477,6 +1485,7 @@ async function startDay(wk, dow) {
   if(planned)ACTIVE.phaseTargets=planned;
   const activities=window.RWWorkoutPhases?.scheduledActivities(d);
   if(activities)ACTIVE.phaseActivities=activities;
+  if(window.RWWorkoutPhases?.scheduledSequence(d))ACTIVE.phaseStepOrder={version:1,warmup:d.phaseStepOrder.warmup.slice()};
   guide.applySaved(ACTIVE, S.guidedLoads, S.settings.units);
   const recentTargets = S.voiceAdapt ? S.voiceRepPreferences?.[p.id] : null;
   for (const exercise of ACTIVE.exercises) {
@@ -1597,6 +1606,23 @@ async function commitActivePhaseSetting(workout,expected,draft,phaseField,eligib
   }catch(error){warnSave(error);return {ok:false,message:"The change couldn’t be saved. Try again."};}
   finally{workoutPhaseWrite=false;}
 }
+function offerUndoPhaseSetting(result,field,message){
+  toast(message,async()=>{
+    await waitForLocalActiveWrites();
+    const {before:previous,after}=result.undo, active=ACTIVE;
+    if(!active||guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout||guidedWorkoutKey(active)!==after)
+      return toast("The workout changed, so this can’t be undone.");
+    workoutPhaseWrite=true;
+    try{
+      const restored=JSON.parse(previous);
+      if(!await RWDB.compareAndPutActive(after,restored)||ACTIVE!==active||guidedWorkoutKey(active)!==after){
+        queueOtherWindowRefresh();return toast("The workout changed, so this can’t be undone.");
+      }
+      if(restored[field])active[field]=restored[field];else delete active[field];
+      if(route()==="train"){render();guide.nextCue(false,true);}
+    }catch(error){warnSave(error);}finally{workoutPhaseWrite=false;}
+  });
+}
 function editPhaseOpening(workout,phase){
   const engine=window.RWWorkoutPhases;
   if(!workout||!["warmup","cooldown"].includes(phase)||!mayAdjustPhaseSetting(workout,phase))return toast("That phase cannot be edited right now.");
@@ -1623,22 +1649,23 @@ function editPhaseOpening(workout,phase){
     if(!result.ok){if(dialog.isConnected)save.disabled=false;return toast(result.message);}
     if(dialog.isConnected)closeSheet();
     if(route()==="train"){render();guide.nextCue(false,true);}
-    toast("Opening activity saved for this workout only.",async()=>{
-      await waitForLocalActiveWrites();
-      const {before:previous,after}=result.undo, active=ACTIVE;
-      if(!active||guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout||guidedWorkoutKey(active)!==after)
-        return toast("The workout changed, so this can’t be undone.");
-      workoutPhaseWrite=true;
-      try{
-        const restored=JSON.parse(previous);
-        if(!await RWDB.compareAndPutActive(after,restored)||ACTIVE!==active||guidedWorkoutKey(active)!==after){
-          queueOtherWindowRefresh();return toast("The workout changed, so this can’t be undone.");
-        }
-        if(restored.phaseActivities)active.phaseActivities=restored.phaseActivities;else delete active.phaseActivities;
-        if(route()==="train"){render();guide.nextCue(false,true);}
-      }catch(error){warnSave(error);}finally{workoutPhaseWrite=false;}
-    });
+    offerUndoPhaseSetting(result,"phaseActivities","Opening activity saved for this workout only.");
   };
+}
+let phaseGuideController=null;
+function coachPhaseGuideTurn(words){
+  const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[.!]+$/,"");
+  const phase=/^(?:show|review|go through|guide me through) (?:my |the )?(warm[ -]?up|cool[ -]?down) steps$/.exec(text);
+  if(phase){
+    if(!ACTIVE)return "Start your workout in Train to open the steps.";
+    const shown=phaseWalkthrough(ACTIVE,phase[1].startsWith("warm")?"warmup":"cooldown");
+    return shown?"Phase steps are open. Nothing has been logged.":"This phase isn’t available right now. Check Train.";
+  }
+  const action=text==="start the phase guide"||text==="start steps"?"begin":
+    text==="next step"?"next":text==="skip this step"?"skip":text==="previous step"?"previous":
+    text==="repeat this step"?"repeat":null;
+  if(!action||!phaseGuideController?.dialog.isConnected)return null;
+  return phaseGuideController.advance(action);
 }
 function phaseWalkthrough(workout,phase){
   const engine=window.RWWorkoutPhases;
@@ -1649,10 +1676,12 @@ function phaseWalkthrough(workout,phase){
     return info.warning?null:info;
   };
   const initial=read();
-  if(!initial?.steps.length)return toast("This phase isn’t available right now. Check Train.");
+  if(!initial?.steps.length){toast("This phase isn’t available right now. Check Train.");return false;}
   const label=phase==="warmup"?"Warm-up":"Cool-down", original=JSON.stringify(initial.steps);
-  let order=engine.stepSequence(initial.steps).map(x=>x.index), cursor=-1;
-  const dialog=sheet(`<h3>${label} steps</h3><p class="small mute">Go at an easy pace. This guide doesn’t start a timer or record activity.</p><div class="stack" id="phaseStepGuide"></div><div class="row"><button class="btn" data-act="close">Close guide</button></div>`);
+  const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
+  const canonical=keys.map((_,index)=>index), stored=workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
+  let order=canonical.slice(), cursor=-1, saving=false;
+  const dialog=sheet(`<h3>${label} steps</h3><p class="small mute">Go at an easy pace. This guide doesn’t start a timer or record activity.</p><div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">Close guide</button></div>`);
   const host=$("#phaseStepGuide",dialog);
   const draw=()=>{
     if(!dialog.isConnected)return;
@@ -1663,11 +1692,13 @@ function phaseWalkthrough(workout,phase){
     }
     const sequence=engine.stepSequence(current.steps,order);
     if(cursor<0){
-      host.innerHTML=`<p class="small mute">${esc(current.note||"")} The easy opening stays first. You can reorder later suggestions for this guide.</p>
+      host.innerHTML=`<p class="small mute">${esc(current.note||"")} The easy opening stays first. You can reorder later suggestions for this guide or save them for this workout only.</p>
         <ol>${sequence.map((row,i)=>`<li><p>${esc(row.text)}</p>${i>0&&sequence.length>2?`<div class="row wrap">
         <button type="button" class="btn sm" data-step-move="-1" data-step-index="${i}" aria-label="Move step ${i+1} up" ${i<2?"disabled":""}>Move up</button>
         <button type="button" class="btn sm" data-step-move="1" data-step-index="${i}" aria-label="Move step ${i+1} down" ${i===sequence.length-1?"disabled":""}>Move down</button>
-        </div>`:''}</li>`).join("")}</ol><button type="button" class="btn pri" data-step-guide="begin">Start steps</button>`;
+        </div>`:''}</li>`).join("")}</ol><div class="row wrap"><button type="button" class="btn pri" data-step-guide="begin">Start steps</button>
+        ${canSave()&&order.some((v,i)=>v!==canonical[i])?'<button type="button" class="btn sm" data-step-guide="saveOrder">Save order for this workout</button>':""}
+        ${canSave()&&stored?'<button type="button" class="btn sm" data-step-guide="resetOrder">Restore default order</button>':""}</div>`;
       return;
     }
     if(cursor>=sequence.length){
@@ -1678,9 +1709,25 @@ function phaseWalkthrough(workout,phase){
       <div class="row wrap"><button type="button" class="btn pri" data-step-guide="next">${cursor===sequence.length-1?"Finish guide":"Next step"}</button>
       <button type="button" class="btn sm" data-step-guide="skip">Skip step</button>${cursor>0?'<button type="button" class="btn sm" data-step-guide="previous">Previous step</button>':""}</div>`;
   };
-  host.addEventListener("click",event=>{
+  const advance=action=>{
+    if(!dialog.isConnected||saving)return "The phase guide isn’t available.";
+    const current=read();
+    if(!current||JSON.stringify(current.steps)!==original){draw();return "The workout changed. Reopen these steps.";}
+    if(action==="begin"&&cursor<0)cursor=0;
+    else if(action==="restart")cursor=-1;
+    else if(cursor<0)return "Review the list, then say start steps or tap Start steps.";
+    else if(action==="previous")cursor=Math.max(0,cursor-1);
+    else if((action==="next"||action==="skip")&&cursor<order.length)cursor++;
+    else if(action!=="repeat")return "You’re at the end of these steps.";
+    draw();host.querySelector("button:not([disabled])")?.focus();
+    if(cursor<0)return "The phase steps are open for review.";
+    if(cursor>=order.length)return "End of the guide. Nothing was recorded.";
+    return `Step ${cursor+1} of ${order.length}: ${current.steps[order[cursor]]}`;
+  };
+  phaseGuideController={dialog,advance};
+  host.addEventListener("click",async event=>{
     const target=event.target.closest("button");
-    if(!target||target.disabled||!dialog.isConnected)return;
+    if(!target||target.disabled||saving||!dialog.isConnected)return;
     if(target.dataset.stepMove&&cursor<0){
       const i=Number(target.dataset.stepIndex), shifted=i+Number(target.dataset.stepMove);
       if(!Number.isInteger(i)||!Number.isInteger(shifted)||i<1||shifted<1||i>=order.length||shifted>=order.length)return;
@@ -1688,14 +1735,26 @@ function phaseWalkthrough(workout,phase){
       draw();host.querySelector(`[data-step-index="${shifted}"]:not([disabled])`)?.focus();return;
     }
     const action=target.dataset.stepGuide;
-    if(action==="begin")cursor=0;
-    else if(action==="previous")cursor=Math.max(0,cursor-1);
-    else if(action==="next"||action==="skip")cursor++;
-    else if(action==="restart")cursor=-1;
-    else return;
-    draw();host.querySelector("button:not([disabled])")?.focus();
+    if((action==="saveOrder"||action==="resetOrder")&&cursor<0){
+      if(!canSave())return;
+      const current=read(), reset=action==="resetOrder";
+      const nextOrder=engine.phaseStepOrder(keys,order.map(i=>keys[i]));
+      if(!current||JSON.stringify(current.steps)!==original||!nextOrder)return toast("The current steps changed. Reopen the phase to review them.");
+      const values={...(workout.phaseStepOrder?.version===1?workout.phaseStepOrder:{}),version:1};
+      if(reset)delete values[phase];else values[phase]=nextOrder;
+      const draft=JSON.parse(expected);
+      if(values.warmup||values.cooldown)draft.phaseStepOrder=values;else delete draft.phaseStepOrder;
+      saving=true;target.disabled=true;
+      const outcome=await commitActivePhaseSetting(workout,expected,draft,"phaseStepOrder",()=>canSave()&&JSON.stringify(read()?.steps)===original);
+      if(!outcome.ok){saving=false;target.disabled=false;return toast(outcome.message);}
+      if(dialog.isConnected)closeSheet();
+      if(route()==="train"){render();guide.nextCue(false,true);}
+      return offerUndoPhaseSetting(outcome,"phaseStepOrder",reset?"Default step order restored.":"Step order saved for this workout only.");
+    }
+    if(action)advance(action);
   });
   draw();
+  return true;
 }
 function prepareWorkoutPhase(workout,phase,action,mode,minutes){
   if(!workout||!window.RWWorkoutPhases||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)throw Error("Finish the current save first.");
@@ -8768,6 +8827,8 @@ async function coachFromFeedback(q, want) {
 async function ask(q) {
   if (coachBusy) return;
   if(route()==="coach"){
+    const phaseGuide=coachPhaseGuideTurn(q);
+    if(phaseGuide){await coachPost(q,phaseGuide);return;}
     const music=coachMusicTurn(q);
     if(music){const result=await music;if(result?.text)await coachPost(q,result.text);return;}
     if(await coachChangeTurn(q,"answers"))return;
@@ -9644,6 +9705,7 @@ document.addEventListener("click", async e => {
   if(workoutPhaseWrite||finishingWorkout)return;
   switch (a) {
     case "phaseWalkthrough": phaseWalkthrough(A,b.dataset.phase); break;
+    case "phaseGuideVoice": if(phaseGuideController?.dialog.isConnected)guide.listenForPhaseGuide(); break;
     case "editPhaseOpening": editPhaseOpening(A,b.dataset.phase); break;
     case "phaseTimer": await changeWorkoutPhase(b.dataset.phase,"timer",b.dataset.mode); break;
     case "phaseLog": await changeWorkoutPhase(b.dataset.phase,"performed"); break;
@@ -10192,6 +10254,10 @@ document.addEventListener("input", e => {
     editBuf.phaseTargetValues[t.dataset.rwPhaseTarget]=t.value;
     return;
   }
+  if(editBuf&&route()==="edit"&&Object.hasOwn(t.dataset,"rwPhaseSequence")){
+    editBuf.phaseSequenceValue=t.value;
+    return;
+  }
   if(editBuf&&route()==="edit"&&["warmup","cooldown"].includes(t.dataset.rwPhaseActivity)){
     editBuf.phaseActivityValues||={...window.RWWorkoutPhases?.scheduledActivities(editBuf.day)};
     editBuf.phaseActivityValues[t.dataset.rwPhaseActivity]=t.value;
@@ -10359,7 +10425,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachWorkoutBriefRequested(text)?coachLocalSchedule(text):null,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachWorkoutBriefRequested(text)?coachLocalSchedule(text):null,phaseGuideTurn:coachPhaseGuideTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

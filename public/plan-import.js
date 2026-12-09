@@ -4,6 +4,7 @@
   const header=['weeks','day','workout','exercise','sets','reps or time','rest seconds','load','notes'];
   const phaseHeader=['warm-up minutes','cool-down minutes'];
   const activityHeader=['warm-up activity','cool-down activity'];
+  const sequenceHeader=['warm-up sequence'];
   const phasesApi=typeof module==='object'&&module.exports?require('./workout-phases.js'):root.RWWorkoutPhases;
   const days=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
   const maxBytes=64000, maxRows=240;
@@ -113,9 +114,10 @@
     const sep=lines[first].includes('\t')?'\t':',';
     const keys=columns(lines[first],sep,first+1);
     const headings=keys.map(key=>key.toLowerCase());
-    const hasActivities=headings.length===header.length+phaseHeader.length+activityHeader.length;
+    const hasSequence=headings.length===header.length+phaseHeader.length+activityHeader.length+sequenceHeader.length;
+    const hasActivities=hasSequence||headings.length===header.length+phaseHeader.length+activityHeader.length;
     const hasTargets=hasActivities||headings.length===header.length+phaseHeader.length;
-    const expected=hasActivities?[...header,...phaseHeader,...activityHeader]:hasTargets?[...header,...phaseHeader]:header;
+    const expected=hasActivities?[...header,...phaseHeader,...activityHeader,...(hasSequence?sequenceHeader:[])]:hasTargets?[...header,...phaseHeader]:header;
     if(headings.length!==expected.length||headings.some((key,i)=>key!==expected[i])){
       fail(first+1,'use the plan template headings. History exports do not belong here.');
     }
@@ -125,7 +127,7 @@
       if(normalized.length>=maxRows)fail(i+1,'a plan can have at most '+maxRows+' rows.');
       const col=columns(lines[i],sep,i+1);
       if(col.length!==expected.length)fail(i+1,'include all '+expected.length+' columns. Leave optional cells blank if not specified.');
-      const [range,weekday,name,exercise,setsValue,reps,restValue,load,note,warmup,cooldown,warmupActivity,cooldownActivity]=col, day=days.indexOf(weekday.toLowerCase());
+      const [range,weekday,name,exercise,setsValue,reps,restValue,load,note,warmup,cooldown,warmupActivity,cooldownActivity,warmupSequence]=col, day=days.indexOf(weekday.toLowerCase());
       let targets, activities;
       if(hasTargets){
         if(!phasesApi?.readTargets)fail(i+1,'the phase target editor is unavailable.');
@@ -181,12 +183,18 @@
           fail(i+1,'each workout day can have only one opening activity per phase.');
         d.phaseActivities={version:1,warmup:prior?.warmup||activities.warmup,cooldown:prior?.cooldown||activities.cooldown};
       }
+      if(warmupSequence){
+        if(warmupSequence.toLowerCase()!=="cardio first")fail(i+1,'use cardio first or leave Warm-up sequence blank.');
+        d.phaseStepOrder={version:1,warmup:["opening","cardio","lift"]};
+      }
       if(d.name!==name)fail(i+1,'give every row on this workout day the same workout name.');
       if(d.items.length>=24)fail(i+1,'a workout can have at most 24 exercise rows.');
       const item={ex:x.name,exId:x.id,kind:x.kind,sets,reps:target,rest,load,note};
       d.items.push(item);normalized.push(item);
     }
     if(!normalized.length)fail(0,'Enter at least one exercise row under the headings.');
+    for(const p of phases.values())for(const d of p.days.values())
+      if(d.phaseStepOrder&&!phasesApi?.scheduledSequence?.(d))fail(0,'A cardio-first warm-up sequence needs both strength and cardio exercises on its day.');
     let next=1;
     const ordered=[...phases.values()].sort((a,b)=>a.from-b.from);
     const blocks=ordered.map(p=>{
@@ -224,28 +232,30 @@
       !/^[=+@-]/.test(value.normalize("NFKC").trim())&&!/[\u0000-\u001f]/.test(value);
     const keysOnly=(obj,keys)=>!!obj&&typeof obj==="object"&&!Array.isArray(obj)&&Object.keys(obj).every(k=>keys.includes(k));
     const q=value=>'"'+String(value??"").replaceAll('"','""')+'"';
-    const withActivities=program.blocks.some(b=>Array.isArray(b?.days)&&b.days.some(d=>d?.phaseActivities));
-    const rows=[[...header,...phaseHeader,...(withActivities?activityHeader:[])].join(",")];
+    const withSequence=program.blocks.some(b=>Array.isArray(b?.days)&&b.days.some(d=>d?.phaseStepOrder));
+    const withActivities=withSequence||program.blocks.some(b=>Array.isArray(b?.days)&&b.days.some(d=>d?.phaseActivities));
+    const rows=[[...header,...phaseHeader,...(withActivities?activityHeader:[]),...(withSequence?sequenceHeader:[])].join(",")];
     for(const b of program.blocks){
       if(!keysOnly(b,["name","weeks","days"])||!Array.isArray(b.weeks)||!b.weeks.length||!Array.isArray(b.days)||!b.days.length)return null;
       if(!b.weeks.every((w,i)=>Number.isInteger(w)&&w===b.weeks[0]+i))return null;
       const range=b.weeks[0]===b.weeks.at(-1)?b.weeks[0]:b.weeks[0]+"-"+b.weeks.at(-1);
       const seenDays=new Set();
       for(const d of b.days){
-        if(!keysOnly(d,["dow","name","items","phaseTargets","phaseActivities"])||!days[d.dow]||!Number.isInteger(d.dow)||!readable(d.name,80)||!Array.isArray(d.items)||!d.items.length)return null;
+        if(!keysOnly(d,["dow","name","items","phaseTargets","phaseActivities","phaseStepOrder"])||!days[d.dow]||!Number.isInteger(d.dow)||!readable(d.name,80)||!Array.isArray(d.items)||!d.items.length)return null;
         if(seenDays.has(d.dow))return null;seenDays.add(d.dow);
         const phase=d.phaseTargets;
         if(phase&&(!keysOnly(phase,["version","warmup","cooldown"])||phase.version!==1))return null;
         const activity=d.phaseActivities;
         if(activity&&(!keysOnly(activity,["version","warmup","cooldown"])||activity.version!==1||
            !['warmup','cooldown'].every(key=>activity[key]==null||phasesApi?.activityLabel?.(activity[key]))))return null;
+        if(d.phaseStepOrder&&(!keysOnly(d.phaseStepOrder,["version","warmup"])||!phasesApi?.scheduledSequence?.(d)))return null;
         for(const item of d.items){
           if(rows.length>maxRows||!keysOnly(item,["ex","exId","kind","sets","reps","rest","load","note","uid"])||
             !readable(item.ex,120)||!readable(item.reps,80)||!Number.isInteger(item.sets)||!Number.isInteger(item.rest))return null;
           const resolved=resolve(item.ex);
           if(!resolved||resolved.id!==item.exId||resolved.kind!==item.kind)return null;
           const weekday=days[d.dow].charAt(0).toUpperCase()+days[d.dow].slice(1);
-          rows.push([range,weekday,d.name,item.ex,item.sets,item.reps,item.rest,"","",phase?.warmup??"",phase?.cooldown??"",...(withActivities?[phasesApi?.activityLabel?.(activity?.warmup)||"",phasesApi?.activityLabel?.(activity?.cooldown)||""]:[])].map(q).join(","));
+          rows.push([range,weekday,d.name,item.ex,item.sets,item.reps,item.rest,"","",phase?.warmup??"",phase?.cooldown??"",...(withActivities?[phasesApi?.activityLabel?.(activity?.warmup)||"",phasesApi?.activityLabel?.(activity?.cooldown)||""]:[]),...(withSequence?[d.phaseStepOrder?"cardio first":""]:[])].map(q).join(","));
         }
       }
     }
