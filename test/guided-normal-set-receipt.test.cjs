@@ -180,3 +180,119 @@ test("automatic Guided effort ignores unrelated words and leaves the exact promp
 
   }finally{guide.stop();}
 });
+
+function recurringPreloadFixture() {
+  let now=1700000000000,held,cacheStatus=404;
+  class Clock extends Date { static now(){return now;} }
+  const timers=[],requests=[],controls=new Map();
+  const set={id:"1",t:"n",done:true,at:now},next={id:"2",t:"n",done:false}, exercise={uid:"a",name:"Bench",kind:"strength",sets:[set,next]};
+  const ACTIVE={id:"w",exercises:[exercise]},SERVER={online:true,ai:true,provider:"openai",guidedCueLookup:true};
+  const S={voiceStyle:"calm",voiceEngine:"coral",settings:{guideEffort:true,guideSpoken:true,aiConsent:true,aiConsentProvider:"openai"}};
+  const window={RWGuided,RW_NATIVE:{guidedCoach:true},addEventListener(){}};
+  const document={hidden:false,addEventListener(){},querySelector:()=>null}, navigator={language:"en-US",onLine:true,connection:{saveData:false}};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
+    window,document,navigator,RWGuided,AbortController,AbortSignal,Date:Clock,
+    setTimeout:(cb,ms)=>{if(ms===4000)timers.push(cb);return timers.length;},clearTimeout(){},
+    fetch:async(url,init)=>{
+      assert.equal(url,"/api/guided-voice");
+      const b=JSON.parse(init.body);requests.push(b);
+      if(held?.matches(b)&&!held.waiting)await new Promise(resolve=>{held.waiting=true;held.resolve=resolve;});
+      return b.cacheOnly ? {ok:false,status:cacheStatus} : {ok:true,blob:async()=>({size:10,type:"audio/mpeg"})};
+    },
+  });
+  const guide=window.RWGuidedSession.install({
+    state:()=>({S,ACTIVE,SERVER,restEnd:now+60000}),
+    currentSet:()=>({e:exercise,si:1}),lastLoggedSet:()=>({exercise,set}),setNumber:()=>1,
+    sheet:()=>({querySelector(sel){if(!controls.has(sel))controls.set(sel,{checked:["#guideSpoken","#guideEffort"].includes(sel)});return controls.get(sel);}}),
+    closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,native(){},playWorkoutPrompt:async()=>true,
+  });
+  return {guide,S,SERVER,navigator,document,requests,set,exercise,
+    async open(){guide.open();await controls.get("#guideStart").onclick();},
+    run(){while(timers.length)timers.shift()();return new Promise(r=>setImmediate(r));},
+    advance(ms){now+=ms;},setCacheStatus(code){cacheStatus=code;},hold(matches){held={matches};},release(){held.resolve();held=null;},
+  };
+}
+
+test("recurring preload dedupes same-selection misses across workout re-entry and retries after expiry",async()=>{
+  const h=recurringPreloadFixture();
+  try{
+    assert.deepEqual(h.requests,[]);
+    await h.open();assert.deepEqual(h.requests,[],"no request before the deferred preload");
+    await h.run();
+    assert.equal(h.requests.length,RWGuided.recurringCues.length);
+    assert.ok(h.requests.every(r=>r.cacheOnly&&r.voice==="coral"));
+    h.guide.stop();
+    await h.open();await h.run();
+    assert.equal(h.requests.length,RWGuided.recurringCues.length,"cold 404s should not all repeat on rapid re-entry");
+    h.guide.stop();
+    h.S.settings.coachIntensity="high";
+    await h.open();await h.run();
+    assert.equal(h.requests.length,2*RWGuided.recurringCues.length,"a new delivery has its own lookup slots");
+    h.guide.stop();
+    h.S.settings.coachIntensity="normal";
+    h.advance(121000);
+    await h.open();await h.run();
+    assert.equal(h.requests.length,3*RWGuided.recurringCues.length,"old misses become eligible again");
+  }finally{h.guide.stop();}
+});
+
+test("overlapping background preload and foreground cue never block playback or duplicate a background lookup",async()=>{
+  const h=recurringPreloadFixture();
+  const line=RWGuided.recurringCues[0];
+  try{
+    h.hold(r=>r.cacheOnly&&r.text===line);
+    await h.open();await h.run();
+    h.guide.stop();
+    await h.open();await h.run();
+    assert.equal(h.requests.filter(r=>r.cacheOnly&&r.text===line).length,1);
+    h.guide.afterSet(h.set,h.exercise);
+    await h.run();
+    assert.equal(h.requests.filter(r=>!r.cacheOnly&&r.text===line).length,1,"ordinary playback never waits on a cache-only lookup");
+    h.release();await h.run();
+    h.guide.stop();
+    h.advance(121000);
+    await h.open();await h.run();
+    assert.equal(h.requests.filter(r=>r.cacheOnly&&r.text===line).length,1,"late 404 does not undo a generated positive clip");
+  }finally{h.guide.stop();}
+});
+
+test("preload yields to an already generating cue and never keeps a transient error as a miss",async()=>{
+  const h=recurringPreloadFixture();
+  const line=RWGuided.recurringCues[0];
+  try{
+    h.hold(r=>!r.cacheOnly&&r.text===line);
+    h.setCacheStatus(503);
+    await h.open();
+    h.guide.afterSet(h.set,h.exercise);
+    await h.run();
+    assert.equal(h.requests.filter(r=>r.text===line).length,1);
+    const transient=h.requests.find(r=>r.cacheOnly);
+    assert.ok(transient && transient.text!==line);
+    h.release();await h.run();
+    h.guide.stop();
+    h.setCacheStatus(404);
+    await h.open();await h.run();
+    assert.equal(h.requests.filter(r=>r.cacheOnly&&r.text===transient.text).length,2);
+  }finally{h.guide.stop();}
+});
+
+test("deferred preload rechecks consent, offline state, and metered-data preference",async()=>{
+  const h=recurringPreloadFixture();
+  try{
+    await h.open();
+    h.S.settings.aiConsent=false;await h.run();
+    assert.deepEqual(h.requests,[]);
+    h.guide.stop();
+    h.S.settings.aiConsent=true;
+    await h.open();h.navigator.onLine=false;await h.run();
+    assert.deepEqual(h.requests,[]);
+    h.guide.stop();
+    h.navigator.onLine=true;
+    await h.open();h.navigator.connection.saveData=true;await h.run();
+    assert.deepEqual(h.requests,[]);
+    h.guide.stop();
+    h.navigator.connection.saveData=false;
+    await h.open();await h.run();
+    assert.equal(h.requests.length,RWGuided.recurringCues.length);
+  }finally{h.guide.stop();}
+});

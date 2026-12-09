@@ -1,5 +1,7 @@
 window.RWLiveCoach = (() => {
   const LIVE_IDLE_SECONDS = 60;
+  const LIVE_IDLE_GRACE_MS = 12000;
+  const RECENT_SPEECH_MS = 5000;
   const LIVE_LIMIT_MINUTES = 12;
   const FEEDBACK_LISTEN_MS = 10000;
   const LIVE_RECONNECT_GRACE_MS = 8000;
@@ -528,17 +530,31 @@ window.RWLiveCoach = (() => {
       if (call !== current || current.interruption!==interruption) return;
       const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
         : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
-      startIdleCountdown(current);
       try {
         current.events.send(JSON.stringify({type:"conversation.item.create", item:{type:"function_call_output", call_id:data.call_id, output:JSON.stringify(output)}}));
         current.events.send(JSON.stringify({type:"response.create"}));
+        if (result) startIdleCountdown(current);
       } catch {}
     }
 
+    function clearPendingInput(current) {
+      current.inputSpeech = false;
+      current.speechHandoffUntil = 0;
+    }
     function startIdleCountdown(current) {
       clearTimeout(current.idleTimer);
-      current.idleTimer = setTimeout(() => {
+      const endIdle = () => {
         if (call === current) stop("Live voice ended after a minute without conversation. Start it again when you’re ready.", "idle");
+      };
+      current.idleTimer = setTimeout(() => {
+        if (call !== current) return;
+        const awaitingReply = !current.muted &&
+          (current.inputSpeech || current.speechHandoffUntil > Date.now());
+        // VAD is only an acoustic hint, not proof of a conversation.
+        // It can get one short grace, but cannot refresh this deadline.
+        if (current.reconnectTimer == null && (awaitingReply || current.outputSpeech)) {
+          current.idleTimer = setTimeout(endIdle,LIVE_IDLE_GRACE_MS);
+        } else endIdle();
       }, LIVE_IDLE_SECONDS * 1000);
     }
 
@@ -552,6 +568,8 @@ window.RWLiveCoach = (() => {
     function interrupt(current) {
       if (call !== current || current.reconnectTimer != null) return;
       current.interruption++;
+      clearPendingInput(current);
+      current.outputSpeech = false;
       current.awaitingSpeech = "start";
       current.reconnectTimer=setTimeout(() => {
         if (call === current) stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "peer-failed");
@@ -683,6 +701,7 @@ window.RWLiveCoach = (() => {
           }
           if (data.type !== "error") {
             if(current.reconnectTimer != null) return;
+            if(current.muted && (data.type === "input_audio_buffer.speech_started" || data.type === "input_audio_buffer.speech_stopped")) return;
             if(current.awaitingSpeech === "start") {
               if(data.type !== "input_audio_buffer.speech_started") return;
               current.awaitingSpeech = "end";
@@ -694,10 +713,34 @@ window.RWLiveCoach = (() => {
             }
           }
           switch (data.type) {
-            case "input_audio_buffer.speech_started": startIdleCountdown(current); status.textContent = "Listening…"; break;
-            case "input_audio_buffer.speech_stopped": startIdleCountdown(current); status.textContent = "Coach is thinking…"; break;
-            case "output_audio_buffer.started": greeted = true; startIdleCountdown(current); status.textContent = "Coach is speaking…"; break;
-            case "output_audio_buffer.stopped": startIdleCountdown(current); status.textContent = "Connected. Ask a follow-up anytime."; break;
+            case "input_audio_buffer.speech_started":
+              current.inputSpeech = true;
+              current.speechHandoffUntil = 0;
+              status.textContent = "Listening…";
+              break;
+            case "input_audio_buffer.speech_stopped":
+              if (!current.inputSpeech) break;
+              current.inputSpeech = false;
+              current.speechHandoffUntil = Date.now() + RECENT_SPEECH_MS;
+              status.textContent = "Coach is thinking…";
+              break;
+            case "output_audio_buffer.started":
+              if (current.outputSpeech) break;
+              current.outputSpeech = true;
+              current.speechHandoffUntil = 0;
+              greeted = true;
+              startIdleCountdown(current);
+              status.textContent = "Coach is speaking…";
+              break;
+            case "output_audio_buffer.stopped":
+              if (!current.outputSpeech) break;
+              current.outputSpeech = false;
+              startIdleCountdown(current);
+              status.textContent = "Connected. Ask a follow-up anytime.";
+              break;
+            case "output_audio_buffer.cleared":
+              current.outputSpeech = false;
+              break;
             // RW-09.02: keep what the coach said (the transcript comes with the audio at no extra cost) so a
             // reconnect can pick up the conversation.
             case "response.output_audio_transcript.done": case "response.audio_transcript.done":
@@ -762,6 +805,10 @@ window.RWLiveCoach = (() => {
     mute.onclick = () => {
       if (!call?.stream?.getAudioTracks().length) return;
       call.muted = !call.muted;
+      if (call.muted) {
+        clearPendingInput(call);
+        if (call.awaitingSpeech === "end") call.awaitingSpeech = "start";
+      }
       updateCallMic(call);
     };
     end.onclick = () => stop("Conversation ended.");

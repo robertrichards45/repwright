@@ -278,30 +278,55 @@ window.RWGuidedSession = (() => {
     }
     // RW-VOICE.17: audio for lines already heard this session (and the preloaded recurring lines) replays from memory.
     const clipCache = new Map(), CLIP_LIMIT = 40;
+    const missedPreloads = new Map(), PRELOAD_MISS_MS = 120000;
+    const preloadInFlight = new Set(), foregroundVoice = new Map();
     const clipKey = (text, scope) => [scope.style, scope.voice, coachPrefs().intensity, coachPrefs().adult === true, text.slice(0,500)].join("|");
     function rememberClip(key, blob) {
+      missedPreloads.delete(key);
       clipCache.delete(key); clipCache.set(key, blob);
       while (clipCache.size > CLIP_LIMIT) clipCache.delete(clipCache.keys().next().value);
+    }
+    function preloadAllowed() {
+      const nav = typeof navigator !== "undefined" ? navigator : {};
+      return !document.hidden && audioReady() && state().SERVER.guidedCueLookup === true &&
+        nav.onLine !== false && !nav.connection?.saveData;
     }
     async function preloadRecurring(scope) {
       const lines = window.RWGuided?.recurringCues || [];
       for (const line of lines) {
-        if (session !== scope || !scope.spoken || scope.quiet || document.hidden || !audioReady()) return;
+        if (session !== scope || !scope.spoken || scope.quiet || !preloadAllowed()) return;
         const key = clipKey(line, scope);
-        if (clipCache.has(key)) continue;
+        if (clipCache.has(key) || preloadInFlight.has(key) || foregroundVoice.has(key) || missedPreloads.get(key) > Date.now()) continue;
+        missedPreloads.delete(key);
+        preloadInFlight.add(key);
         try {
-          const blob=await fetchVoice(line,scope,AbortSignal.timeout(15000),true);
-          if(blob)rememberClip(key,blob);
+          const blob = await fetchVoice(line,scope,AbortSignal.timeout(15000),true);
+          // A foreground cue remains independent of the cheap lookup and may
+          // have populated this exact clip while the lookup was pending.
+          if (!preloadAllowed() || clipKey(line,scope) !== key || clipCache.has(key)) continue;
+          if (blob) rememberClip(key,blob);
+          else {
+            missedPreloads.set(key, Date.now() + PRELOAD_MISS_MS);
+            while (missedPreloads.size > CLIP_LIMIT) missedPreloads.delete(missedPreloads.keys().next().value);
+          }
         } catch { return; }
+        finally { preloadInFlight.delete(key); }
       }
     }
     async function voiceBlob(text, scope, signal) {
       const key = clipKey(text, scope);
       const cached = clipCache.get(key);
       if (cached) { rememberClip(key, cached); return cached; }
-      const blob = await fetchVoice(text, scope, signal);
-      rememberClip(key, blob);
-      return blob;
+      foregroundVoice.set(key, (foregroundVoice.get(key) || 0) + 1);
+      try {
+        const blob = await fetchVoice(text, scope, signal);
+        rememberClip(key, blob);
+        return blob;
+      } finally {
+        const count = foregroundVoice.get(key);
+        if (count > 1) foregroundVoice.set(key, count - 1);
+        else foregroundVoice.delete(key);
+      }
     }
     async function fetchVoice(text, scope, signal, cacheOnly=false) {
       if(!audioReady() || signal.aborted || document.hidden)throw new Error("Cloud voice is off.");
@@ -736,8 +761,7 @@ window.RWGuidedSession = (() => {
         status:micMuted() ? "Coach’s microphone is muted." : "Guided Coach is ready.", history:[]};
       if (!state().restEnd && !workout.interval) void nextCue();
       const scope = session;
-      const nav = typeof navigator !== "undefined" ? navigator : {};
-      if (scope.spoken && audioReady() && state().SERVER.guidedCueLookup===true && nav.onLine !== false && !nav.connection?.saveData && typeof setTimeout === "function")
+      if (scope.spoken && preloadAllowed() && typeof setTimeout === "function")
         setTimeout(() => { if (session === scope) void preloadRecurring(scope); }, 4000);
     }
     function autoStartEnabled() {

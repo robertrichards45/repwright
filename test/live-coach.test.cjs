@@ -115,7 +115,9 @@ test("Live Coach closes capture on background, idle and session limits, and refr
   ]);
   assert.equal(sent.length, 0);
   advance(55000);
-  channel.onmessage({data:JSON.stringify({type:"input_audio_buffer.speech_stopped"})});
+  // A completed Coach answer refreshes idle time; an isolated VAD event does not.
+  channel.onmessage({data:JSON.stringify({type:"output_audio_buffer.started"})});
+  channel.onmessage({data:JSON.stringify({type:"output_audio_buffer.stopped"})});
   advance(55000);
   assert.equal(track.stopped, undefined);
   channel.onmessage({data:JSON.stringify({type:"session.updated"})});
@@ -126,7 +128,8 @@ test("Live Coach closes capture on background, idle and session limits, and refr
 
   delete track.stopped;
   await nodes.get("#liveCoachStart").onclick();
-  for (let minute = 0; minute < 24; minute++) {
+  for (let turn = 0; turn < 24; turn++) {
+    channel.onmessage({data:JSON.stringify({type:"output_audio_buffer.started"})});
     channel.onmessage({data:JSON.stringify({type:"output_audio_buffer.stopped"})});
     advance(30000);
   }
