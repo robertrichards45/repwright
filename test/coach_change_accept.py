@@ -1,7 +1,7 @@
 """Coach changes workouts, history and plans conversationally: understand → propose → confirm → save → verify → undo.
 Synthetic records, mocked AI, simulated voice (the same entry point live and guided voice use), paid providers blocked.
 Numbers in comments refer to the private directive's acceptance list."""
-import asyncio, json, os, sys
+import asyncio, copy, json, os, sys
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
@@ -441,6 +441,73 @@ async def explicit_cap_scope(page,read):
     await expect(unnamed).to_contain_text("one saved gym with that exact name")
     await expect(unnamed.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
     assert await read()==before, "an unknown gym can never fall back to today’s or the only saved gym"
+
+    await page.evaluate("""async()=>{
+      const profiles=await RWDB.get('kv','gymProfiles');
+      delete profiles.find(x=>x.id==='big').loadLimits;
+      await RWDB.put('kv','gymProfiles',profiles);
+    }""")
+    await page.reload()
+    await expect(field).to_be_visible()
+    before=await read()
+    async def switch_equipment(words,label):
+        start=await replies.count()
+        await field.fill(words)
+        await field.press("Enter")
+        card=replies.nth(start)
+        await expect(card).to_contain_text(f"Use {label} for this workout")
+        current=await read()
+        await card.get_by_role("button",name="Make this change",exact=True).click()
+        await expect(card.get_by_role("button",name="Undo",exact=True)).to_be_visible()
+        result=await read()
+        assert result[1:]==current[1:] and result[0]["equipmentToday"]["gym"]["label"]==label
+        return result
+    seed=before[0]
+    for manual in (None,300,225):
+        seeded=copy.deepcopy(seed)
+        if manual:
+            seeded["exercises"][0]["workoutLoadLimit"]={"weight":manual,"unit":"lb"}
+        await page.evaluate("workout=>RWDB.put('kv','active',workout)",seeded)
+        await page.reload()
+        await expect(field).to_be_visible()
+        before=await read()
+        combined=await say("adjust my workout")
+        await expect(combined).to_contain_text("This workout and this gym")
+        saved=await approve_and_read(combined)
+        effective=min(250,manual) if manual else 250
+        selected=[e for e in saved[0]["exercises"] if (e.get("workoutLoadLimit") or {}).get("weight")==effective and any(not z.get("done") for z in e["sets"])]
+        assert len(selected)==1,selected
+        chosen=selected[0]
+        assert all(float(z["w"])<=effective for z in chosen["sets"] if not z.get("done"))
+        assert saved[2:]==before[2:]
+        gym_cap=next(g for g in saved[1] if g["id"]=="home")["loadLimits"][0]
+        assert gym_cap["weight"]==250 and gym_cap["unit"]=="lb"
+        big=await switch_equipment("I'm at Big Gym today","Big Gym")
+        same_lift=next(e for e in big[0]["exercises"] if e["uid"]==chosen["uid"])
+        assert same_lift.get("workoutLoadLimit")==({"weight":manual,"unit":"lb"} if manual else None), "same-machine Big Gym must not inherit the combined Home 250 lb ceiling or clear an independent manual cap"
+        if not manual or manual>250:
+            assert chosen["workoutLoadLimit"].get("fromGymId")=="home"
+        assert {k:v for k,v in chosen.items() if k!="workoutLoadLimit"}=={k:v for k,v in same_lift.items() if k!="workoutLoadLimit"}
+        assert next(z for e in big[0]["exercises"] for z in e["sets"] if z["id"]=="done")==seeded["exercises"][0]["sets"][0]
+        assert big[0]["exercises"][-1]==seeded["exercises"][-1]
+        assert big[1:]==saved[1:]
+        home_again=await switch_equipment("I'm back at my home gym","Home")
+        restored=next(e for e in home_again[0]["exercises"] if e["uid"]==chosen["uid"])
+        assert restored["workoutLoadLimit"]["weight"]==effective and restored["workoutLoadLimit"]["unit"]=="lb"
+        assert restored["sets"]==chosen["sets"] and restored["target"]==chosen["target"] and home_again[1:]==saved[1:]
+    await page.evaluate("""async()=>{
+      const profiles=await RWDB.get('kv','gymProfiles');
+      profiles.find(g=>g.id==='home').label='Home Upstairs';
+      profiles.push({id:'home-garage',label:'Home Garage',equipment:['lp','db']});
+      await RWDB.put('kv','gymProfiles',profiles);
+    }""")
+    await page.reload()
+    await expect(field).to_be_visible()
+    snapshot=await read()
+    collision=await say("adjust my workout")
+    await expect(collision).to_contain_text("More than one saved gym uses Home in its name.")
+    await expect(collision.get_by_role("button",name="Make this change",exact=True)).to_have_count(0)
+    assert await read()==snapshot
 
 
 async def exact_cardio_split_source_duration(browser):

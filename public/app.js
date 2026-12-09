@@ -12378,7 +12378,7 @@ async function coachEquipmentCap(q, cap) {
   const expectedGyms = JSON.stringify(raw);
   let gyms = [];
   try { gyms = RWNamedGyms.normalize(raw, Object.keys(RW.EQUIP)); } catch {}
-  const today = workout?.equipmentToday?.gym?.id;
+  const today = workout?.equipmentToday?.version===1 ? workout.equipmentToday.gym?.id : null;
   if(onlyGym){
     const name=RWCoachActions.normalize(cap.gymName||"");
     const matches=name?gyms.filter(g=>RWCoachActions.normalize(g.label)===name):[];
@@ -12389,7 +12389,11 @@ async function coachEquipmentCap(q, cap) {
     return offerGymLimit(q,selected,raw,movement,cap.cap,unit,
       `Save ${cap.cap} ${unit} as ${selected.label}’s ${movement.n} limit for future workouts there only? Today’s workout and your plan stay unchanged.`,true);
   }
-  const home = cap.home && gyms.find(g => /home/i.test(g.label));
+  const homePresets=cap.home?gyms.filter(g=>/\bhome\b/i.test(g.label)):[];
+  const exactHome=homePresets.find(g=>RWCoachActions.normalize(g.label)==="home");
+  const home=exactHome||(homePresets.length===1?homePresets[0]:null);
+  if(cap.home&&homePresets.length>1&&!home)
+    return refuse("More than one saved gym uses Home in its name. Choose the exact gym in Train first. Nothing was changed.");
   const gym = cap.home ? home : gyms.find(g => g.id === today) || (!today && gyms.length === 1 ? gyms[0] : null);
   const differentGym = !!(today&&((cap.home&&onlyWorkout&&(!home||home.id!==today))||(gym&&gym.id!==today)));
   if(onlyWorkout&&!workout)return refuse("Open the active workout in Train before adjusting it. No gym limit was changed.");
@@ -12408,6 +12412,19 @@ async function coachEquipmentCap(q, cap) {
   const existingLimit=existing?convert(existing.weight,existing.unit):null;
   if(existingLimit!==null&&existingLimit<cap.cap)
     return refuse(`This workout already uses a stricter limit of ${existing.weight} ${existing.unit}. I left it in place and didn’t change the gym.`);
+  const rawLimit=live?.workoutLoadLimit;
+  const manual=rawLimit?.fromGym
+    ? RWGuided.equipmentLoadLimit({workoutLoadLimit:rawLimit.previousManual}) : RWGuided.equipmentLoadLimit(live);
+  const manualValue=manual?convert(manual.weight,manual.unit):null;
+  const stricter=manualValue!==null&&manualValue<cap.cap;
+  // Only link this ceiling to a verified preset already selected for the
+  // workout, or an explicitly named, exact Home. A lone preset guessed
+  // without that context cannot take ownership of a workout-only cap.
+  const sourceGym=rememberGym&&(today===rememberGym.id||(!today&&cap.home&&exactHome?.id===rememberGym.id))?rememberGym:null;
+  const prescriptionCap=stricter?(manual.unit===unit?manual.weight:Math.floor(manualValue*1000)/1000):cap.cap;
+  if(!(prescriptionCap>0))return refuse("I couldn’t safely convert your separate workout limit. Check its exact weight and unit in Train.");
+  const workoutLimit=stricter?manual:sourceGym?{weight:cap.cap,unit,fromGym:sourceGym.label,fromGymId:sourceGym.id,
+    ...(manual?{previousManual:manual}:{})}:{weight:cap.cap,unit};
   const planWeight = /^(\d+(?:\.\d+)?)\s*(lb|lbs|pounds?|kg|kilograms?)$/i.exec(String(planned?.load || "").trim());
   const plannedLoad = planWeight ? convert(planWeight[1], /^k/i.test(planWeight[2]) ? "kg" : "lb") : null;
   const open = live ? live.sets.filter(z => !recordedSet(live, z) && z.t !== "w") : [];
@@ -12436,13 +12453,13 @@ async function coachEquipmentCap(q, cap) {
   const originalGear = equipmentKeys(movement);
   const allowedOptions = lib.filter(candidate => candidate.id !== movement.id && allowed(candidate,equipmentProfile) &&
     equipmentKeys(candidate).some(key=>originalGear.includes(key) && hasEquip(key,gear)));
-  const result = weight && allowedMovement ? RWCoachActions.planEquipmentCap({exercise:movement, weight, reps, sets, unit, cap:cap.cap, goal}, allowedOptions, gear) : {fits:true};
+  const result = weight && allowedMovement ? RWCoachActions.planEquipmentCap({exercise:movement, weight, reps, sets, unit, cap:prescriptionCap, goal}, allowedOptions, gear) : {fits:true};
   coachChangeQuestion = null;
   const applyToWorkout = live && open.length && open.every(z=>z.t == null || z.t === "n") && allowedMovement && !live.assisted && !live.timed && !live.sides && !live.group
     && !exerciseReportedPain(live) && !workout.interval && !workout.outdoorRun && !workout.phaseTimer;
   if (result.fits || !applyToWorkout) {
     const detail = !allowedMovement ? `I can’t verify ${movement.n} is available and suitable in that equipment setup. I won’t prescribe it for this workout.`
-      : weight && weight <= cap.cap ? `${movement.n}: ${source} is ${weightLabel} ${unit}, which fits under ${cap.cap} ${unit}.`
+      : weight && weight <= prescriptionCap ? `${movement.n}: ${source} is ${weightLabel} ${unit}, which fits under ${prescriptionCap} ${unit}.`
       : !weight ? "I couldn’t verify a comparable weight with explicit units. I won’t change any sets based on a guess."
       : `I won’t change ${movement.n} in this workout without one matching, unstarted set and the right equipment.`;
     if (rememberGym) return offerGymLimit(q, rememberGym, raw, movement, cap.cap, unit, detail + ` Save ${cap.cap} ${unit} as ${rememberGym.label}’s ${movement.n} limit?`);
@@ -12458,10 +12475,11 @@ async function coachEquipmentCap(q, cap) {
   const other=result.options.find(option=>option.id!==best.id);
   const choiceHint=onlyWorkout&&!cap.capStrategy&&other?
     ` To preview the other option instead, add “${other.id==="reps"?"use slower reps":"use the one-sided option"} for this workout only” to the same request.`:"";
-  const say = `${cap.cap} ${unit} is your machine’s limit, not your strength limit. ${source[0].toUpperCase()+source.slice(1)} is ${weightLabel} ${unit}. ${cap.capStrategy?"You chose":"I recommend"} ${best.summary}: ${best.why}${other&&!cap.capStrategy ? ` Another option is ${other.summary}. ${other.why}` : ""} ${rememberGym ? `I’ll also remember the ${cap.cap} ${unit} limit for ${rememberGym.label}, so a better-equipped gym keeps your normal targets.` : onlyWorkout?"Your saved gym limit and plan stay unchanged.":""} Should I change today’s remaining sets?${choiceHint}`;
+  const manualNote=stricter?` Your separate ${manual.weight} ${manual.unit} workout limit stays in place.`:"";
+  const say = `${cap.cap} ${unit} is your machine’s limit, not your strength limit.${manualNote} ${source[0].toUpperCase()+source.slice(1)} is ${weightLabel} ${unit}. ${cap.capStrategy?"You chose":"I recommend"} ${best.summary}: ${best.why}${other&&!cap.capStrategy ? ` Another option is ${other.summary}. ${other.why}` : ""} ${rememberGym ? `I’ll also remember the ${cap.cap} ${unit} limit for ${rememberGym.label}. Your saved program stays unchanged.` : onlyWorkout?"Your saved gym limit and plan stay unchanged.":""} Should I change today’s remaining sets?${choiceHint}`;
   const after=cloneEx(workout.exercises), index=workout.exercises.indexOf(live), copy=after[index];
-  copy.workoutLoadLimit={weight:cap.cap,unit};
   if(best.exerciseId===movement.id){
+    copy.workoutLoadLimit=workoutLimit;
     for(const set of copy.sets.filter(z=>!recordedSet(copy,z)&&z.t!=="w")){
       set.w=String(best.weight);set.u=unit;set.r="";
     }
@@ -12472,7 +12490,7 @@ async function coachEquipmentCap(q, cap) {
     const replacement=makeExercise({exId:best.exerciseId,kind:"acc",sets:open.length,reps:best.reps,
       load:`${best.weight} ${unit}`,rest:copy.target?.rest});
     replacement.planned=movement.id;
-    replacement.workoutLoadLimit={weight:cap.cap,unit};
+    replacement.workoutLoadLimit=workoutLimit;
     for(const set of replacement.sets){set.w=String(best.weight);set.u=unit;}
     if(keep.length){copy.sets=keep;after.splice(index+1,0,replacement);}
     else after.splice(index,1,replacement);
@@ -12492,7 +12510,7 @@ async function coachEquipmentCap(q, cap) {
       !allowed(EXI.get(best.exerciseId),{...trainingProfile(),equipment:actualGear()}))return stale;
     const written=await coachActiveWrite(P);
     if(!written.ok)return written;
-    const gymReceipt=rememberGym?`Saved ${cap.cap} ${unit} as ${rememberGym.label}’s ${movement.n} limit; other gyms keep your normal targets.`
+    const gymReceipt=rememberGym?`Saved ${cap.cap} ${unit} as ${rememberGym.label}’s ${movement.n} limit. Other saved gyms and your program are unchanged.${manualNote}`
       :onlyWorkout?"Your saved gym limit and plan were not changed.":"Save this gym under Settings → Gyms to remember the limit next time.";
     return {...written,message:`Today’s ${movement.n} now uses ${best.summary}. ${gymReceipt}`,after:()=>coachResumeGuided()};
   };
