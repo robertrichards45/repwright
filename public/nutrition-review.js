@@ -209,5 +209,59 @@
       return have.length&&(!onlyOnHand||!missing.length)?[{name:row[1],have,missing}]:[];
     }).sort((a,b)=>a.missing.length-b.missing.length||b.have.length-a.have.length).slice(0,3);
   }
-  const api={foodCsvRows,daysBefore,dayFacts,parseFoodLogReadback,formatFoodLogReadback,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
+  const MEAL_COMPOSITE_EDGE=1024, MEAL_COMPOSITE_MARGIN=16;
+  function mealPhotoCells(count){
+    const edge=MEAL_COMPOSITE_EDGE, gap=MEAL_COMPOSITE_MARGIN;
+    const side=(edge-3*gap)/2, far=edge-side-gap;
+    if(count===2)return [{x:gap,y:gap,w:side,h:edge-2*gap},{x:far,y:gap,w:side,h:edge-2*gap}];
+    return [{x:gap,y:gap,w:side,h:side},{x:far,y:gap,w:side,h:side},{x:(edge-side)/2,y:far,w:side,h:side}];
+  }
+  async function drawMealView(ctx,blob,{x,y,w,h}){
+    let decoded, url;
+    try{
+      if(typeof root.createImageBitmap==="function"){
+        decoded=await root.createImageBitmap(blob);
+      }else{
+        url=root.URL.createObjectURL(blob);
+        decoded=await new Promise((resolve,reject)=>{
+          const image=new root.Image();
+          image.onload=()=>resolve(image);
+          image.onerror=()=>reject(Error("Couldn’t open a meal photo for the combined preview."));
+          image.src=url;
+        });
+      }
+      const width=decoded.naturalWidth??decoded.width,height=decoded.naturalHeight??decoded.height;
+      if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>1024||height>1024)
+        throw Error("The combined meal preview needs normalized meal photos.");
+      const scale=Math.min(w/width,h/height,1), dw=width*scale,dh=height*scale;
+      ctx.drawImage(decoded,x+(w-dw)/2,y+(h-dh)/2,dw,dh);
+    }finally{
+      decoded?.close?.();
+      if(url)root.URL.revokeObjectURL(url);
+    }
+  }
+  // Build a single image locally. Keeping the input order and the full
+  // rectangle of each view avoids both duplicated uploads and cropped dishes.
+  async function composeMealPhotoViews(views){
+    if(!Array.isArray(views)||(views.length!==2&&views.length!==3))
+      throw Error("Choose two or three photos of the same meal.");
+    const blobs=[...views];
+    if(blobs.some(blob=>!(blob instanceof root.Blob)||blob.type!=="image/jpeg"||!blob.size||blob.size>4*1024*1024))
+      throw Error("The combined meal preview needs normalized meal photos.");
+    const canvas=root.document.createElement("canvas");
+    canvas.width=MEAL_COMPOSITE_EDGE;
+    canvas.height=MEAL_COMPOSITE_EDGE;
+    const ctx=canvas.getContext("2d",{alpha:false});
+    if(!ctx)throw Error("Couldn’t create a combined meal preview.");
+    try{
+      ctx.fillStyle="#fff";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      const cells=mealPhotoCells(blobs.length);
+      for(const [index,blob] of blobs.entries())await drawMealView(ctx,blob,cells[index]);
+      const result=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",0.82));
+      if(!result?.size||result.type!=="image/jpeg")throw Error("Couldn’t create a combined meal preview.");
+      return result;
+    }finally{canvas.width=canvas.height=0;}
+  }
+  const api={foodCsvRows,daysBefore,dayFacts,parseFoodLogReadback,formatFoodLogReadback,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas,composeMealPhotoViews};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
 })(typeof window==='undefined'?globalThis:window);

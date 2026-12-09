@@ -144,3 +144,53 @@ test('only directly reviewed numeric zeros count as known, preserving unknown le
   assert.match(N.formatFoodLogReadback('protein',[{protein:0.001,src:'manual'}]),/0\.001 g/);
   assert.match(N.formatFoodLogReadback('fat',[{fat:0.00013,src:'manual'}]),/<0\.001 g/);
 });
+
+test('one bounded JPEG preserves all meal views in distinct white letterboxes',async()=>{
+ const {readFileSync}=require('node:fs'),{runInNewContext}=require('node:vm');
+ const source=readFileSync(require.resolve('../public/nutrition-review.js'),'utf8');
+ const calls=[],closed=[];
+ const cvs={getContext:()=>ctx,toBlob:(done,type,quality)=>{
+   calls.push(['encode',cvs.width,cvs.height,type,quality]);
+   done(new Blob(['composite'],{type}));
+ }};
+ const ctx={fillRect:(...args)=>calls.push(['fill',ctx.fillStyle,...args]),
+   drawImage:(bitmap,...args)=>calls.push(['draw',bitmap.id,...args])};
+ const sizes=new Map();
+ const image=(id,w,h)=>{const file=new Blob([id],{type:'image/jpeg'});sizes.set(file,{id,w,h});return file;};
+ const views=[image('portrait',360,960),image('wide',1000,430),image('square',480,480)];
+ const sample={Blob,document:{createElement:kind=>{assert.equal(kind,'canvas');return cvs;}},
+   createImageBitmap:async file=>{
+     const original=sizes.get(file);
+     if(!original)throw Error('fixture decode failure');
+     const {id,w,h}=original;
+     return {id,width:w,height:h,close:()=>closed.push(id)};
+   }};
+ runInNewContext(source,sample);
+ const compose=sample.RWNutritionReview.composeMealPhotoViews;
+ await assert.rejects(compose([views[0]]),/two or three/);
+ await assert.rejects(compose([views[0],new Blob(['wrong'],{type:'image/png'})]),/normalized/);
+ for(const count of [2,3]){
+   calls.length=closed.length=0;
+   const result=await compose(views.slice(0,count));
+   assert.equal(result.type,'image/jpeg');
+   assert.deepEqual(calls[0],['fill','#fff',0,0,1024,1024]);
+   assert.deepEqual(calls.at(-1),['encode',1024,1024,'image/jpeg',0.82]);
+   const draws=calls.slice(1,-1);
+   assert.equal(draws.length,count);
+   assert.deepEqual(closed,views.slice(0,count).map(file=>sizes.get(file).id));
+   for(const [i,[,id,x,y,w,h]] of draws.entries()){
+     const original=sizes.get(views[i]);
+     assert.equal(id,original.id);
+     assert.ok(x>0&&y>0&&x+w<1024&&y+h<1024);
+     assert.ok(Math.abs(w/h-original.w/original.h)<1e-9);
+   }
+   const [, ,x1,y1,w1,h1]=draws[0], [,,x2]=draws[1];
+   assert.ok(x1+w1<x2);
+   if(count===3)assert.ok(y1+h1<draws[2][3]);
+   assert.equal(cvs.width,0);assert.equal(cvs.height,0);
+ }
+ closed.length=0;
+ await assert.rejects(compose([views[0], new Blob(['invalid'],{type:'image/jpeg'})]),/fixture decode failure/);
+ assert.deepEqual(closed,['portrait']);
+ assert.equal(cvs.width,0);
+});

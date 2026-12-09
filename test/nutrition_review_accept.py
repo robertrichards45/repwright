@@ -115,6 +115,141 @@ async def photo_review_item_controls(browser):
     assert len(estimates)==1 and not unexpected and not errors,(unexpected,errors)
     await ctx.close()
 
+async def photo_review_extra_views(browser):
+    """Distinct views of one meal stay on-device until one explicit estimate."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    asks=[]
+    unexpected=[]
+    async def route(r):
+        url=r.request.url.split("?")[0]
+        if not url.startswith(BASE+"/"):
+            return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if url.endswith("/api/ai"):
+            asks.append(r.request.post_data_json)
+            return await r.fulfill(json={"json":{"items":[{"name":"Single reviewed meal","portion":"one","cal":350}]}})
+        if r.request.method!="GET":
+            unexpected.append(url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda err:errors.append(str(err)))
+    await page.goto(BASE+"/#fuel")
+    await page.get_by_role("button",name="Choose meal photo",exact=True).wait_for()
+    await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s.settings,{nutritionOn:true,aiConsent:false,aiConsentProvider:'openai'});
+      s.profile.age=30;
+      await RWDB.put('kv','state',s);
+    }""")
+    await page.reload()
+
+    async def view(name,color):
+        uri=await page.evaluate("""color=>{
+          const canvas=document.createElement('canvas');canvas.width=1800;canvas.height=1200;
+          const ctx=canvas.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,1800,1200);
+          ctx.fillStyle='white';ctx.fillRect(720,540,360,120);
+          return canvas.toDataURL('image/png');
+        }""",color)
+        return {"name":name,"mimeType":"image/png","buffer":base64.b64decode(uri.split(",",1)[1])}
+
+    red=await view("front.png","#c82828")
+    blue=await view("side.png","#283cbe")
+    green=await view("top.png","#26a345")
+    amber=await view("plate.png","#f2a51d")
+    draft=page.get_by_role("region",name="Food estimate")
+    add_view=draft.get_by_role("button",name="Choose another meal photo",exact=True)
+    previews=draft.get_by_role("img")
+    details=draft.get_by_label("Portion or ingredients (optional)")
+    meals=lambda:page.evaluate("()=>RWDB.all('meals')")
+    before=await meals()
+
+    async def add(photo):
+        async with page.expect_file_chooser() as chooser:
+            await add_view.click()
+        await (await chooser.value).set_files(photo)
+
+    await page.locator("#mealPhoto").set_input_files(red)
+    await expect(previews).to_have_count(1)
+    await details.fill("One meal, half the rice")
+    await add({**red,"name":"same-bytes-rename.png"})
+    await expect(draft.get_by_role("status")).to_contain_text("That photo is already selected. Your preview is unchanged.")
+    await expect(previews).to_have_count(1)
+    await add(blue)
+    await expect(previews).to_have_count(2)
+    await add(green)
+    await expect(previews).to_have_count(3)
+    await expect(draft).to_contain_text("Up to three views of one meal. Remove a view to replace it.")
+    await expect(draft.get_by_role("button",name="Replace all meal views",exact=True)).to_be_visible()
+    await expect(add_view).to_have_count(0)
+    await draft.get_by_role("button",name="Remove meal photo view 2",exact=True).click()
+    await expect(previews).to_have_count(2)
+    await add(amber)
+    await expect(previews).to_have_count(3)
+    await expect(details).to_have_value("One meal, half the rice")
+    assert not asks and await meals()==before
+
+    await draft.get_by_role("button",name="Estimate these meal views",exact=True).click()
+    consent=page.get_by_role("dialog",name="Use AI for meal photo estimates?")
+    await expect(consent).to_be_visible()
+    assert not asks
+    await consent.get_by_role("button",name=re.compile(r"^(?:Allow|Continue|Use AI)",re.I)).click()
+    await expect(draft.get_by_role("button",name="Save 1 item",exact=True)).to_be_visible()
+    assert len(asks)==1 and asks[0]["task"]=="json" and len(asks[0]["images"])==1
+    assert "One meal, half the rice" in asks[0]["prompt"]
+    assert "different views of the same meal" in asks[0]["prompt"]
+    assert "Count each food and portion once." in asks[0]["prompt"]
+    metrics=await page.evaluate("""async base64=>{
+      const image=new Image();image.src='data:image/jpeg;base64,'+base64;await image.decode();
+      const cv=document.createElement('canvas');cv.width=image.naturalWidth;cv.height=image.naturalHeight;
+      const ctx=cv.getContext('2d');ctx.drawImage(image,0,0);
+      const seen={red:false,green:false,amber:false,blue:false};
+      const pixels=ctx.getImageData(0,0,cv.width,cv.height).data;
+      for(let y=10;y<cv.height;y+=17)for(let x=10;x<cv.width;x+=17){
+        const i=(y*cv.width+x)*4,r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+        if(r>160&&g<85&&b<80)seen.red=true;
+        if(g>130&&r<85&&b<100)seen.green=true;
+        if(r>175&&g>120&&b<65)seen.amber=true;
+        if(b>140&&r<75&&g<110)seen.blue=true;
+      }
+      return {width:cv.width,height:cv.height,...seen};
+    }""",asks[0]["images"][0])
+    assert metrics["width"]==metrics["height"]==1024,metrics
+    assert all(metrics[key] for key in ("red","green","amber")) and not metrics["blue"],metrics
+    assert await meals()==before
+    await draft.get_by_role("button",name="Discard estimate",exact=True).click()
+    await expect(draft).to_have_count(0)
+
+    await page.locator("#mealPhoto").set_input_files(red)
+    await expect(previews).to_have_count(1)
+    first_preview=await previews.first.get_attribute("src")
+    async with page.expect_file_chooser() as old_extra_picker:
+        await add_view.click()
+    # Another explicit photo selection can replace the base on the same day.
+    # The still-open earlier extra-view picker belongs only to the old base.
+    await page.locator("#mealPhoto").set_input_files(amber)
+    await expect(previews).to_have_count(1)
+    await expect(previews.first).not_to_have_attribute("src",first_preview)
+    new_preview=await previews.first.get_attribute("src")
+    await (await old_extra_picker.value).set_files(blue)
+    await expect(page.get_by_role("status").filter(has_text="The meal views changed. Choose the photo again.")).to_be_visible()
+    await expect(previews).to_have_count(1)
+    await expect(previews.first).to_have_attribute("src",new_preview)
+    assert len(asks)==1 and await meals()==before
+
+    async with page.expect_file_chooser() as chooser:
+        await add_view.click()
+    await page.get_by_role("button",name="Previous day",exact=True).click()
+    await (await chooser.value).set_files(blue)
+    await expect(draft).to_have_count(0)
+    assert len(asks)==1 and await meals()==before
+    assert not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -562,6 +697,7 @@ async def main():
         await camera_ctx.close()
         assert not errors,errors
         await photo_review_item_controls(b)
+        await photo_review_extra_views(b)
         await b.close()
     print("PASS Chromium: read-only nutrition review and age gate; local barcode photo retry and rotated live-frame fallback, stale/offline lookup protection, explicit same-day save; meal photo preview, consent, editable uncertainty, local item removal and stale photo picker protection")
 asyncio.run(main())
