@@ -253,27 +253,32 @@
     return {weekday:DAYS.indexOf(hit[1]),phase:hit[2].startsWith("warm")?"warmup":"cooldown",
       minutes:Number.isFinite(value)?value:null,invalid:!Number.isInteger(value)||value<1||value>15};
   }
-  function planFuturePhaseTarget(program,{weekday,phase,minutes,firstWeek}){
+  function planFuturePhaseTarget(program,{weekday,phase,minutes,firstWeek,activity,activityLabel}){
+    const movement=activity!==undefined, field=movement?"phaseActivities":"phaseTargets";
+    const selected=movement?activity:minutes, validActivity=id=>CARDIO_SPLIT_NAMES.slice(0,3).some(x=>x[1]===id);
+    const numeric=n=>Number.isInteger(n)&&n>=1&&n<=15;
+    const valid=movement?validActivity:numeric;
     if(!Number.isInteger(weekday)||weekday<0||weekday>6||!["warmup","cooldown"].includes(phase)||
-       !Number.isInteger(minutes)||minutes<1||minutes>15||!Number.isInteger(firstWeek)||firstWeek<1)
-      return {invalid:"Choose one weekday and a whole number from 1 to 15 minutes."};
+       !valid(selected)||!Number.isInteger(firstWeek)||firstWeek<1)
+      return {invalid:movement?"Choose one weekday and one of the supported opening activities.":"Choose one weekday and a whole number from 1 to 15 minutes."};
     const total=program?.weeksTotal;
     if(!Number.isInteger(total)||firstWeek>total||!Array.isArray(program?.blocks))
       return {invalid:"This program has no future workouts to edit. Nothing changed."};
     const blocks=isolateWeeks(program,firstWeek,total), rows=[];
-    const bounded=n=>Number.isInteger(n)&&n>=1&&n<=15?n:null;
+    const bounded=n=>valid(n)?n:null;
+    const display=n=>movement?(activityLabel?.(n)||n||"Coach suggestion"):(n?`${n} min`:"No saved target");
     let count=0;
     for(const b of blocks.filter(x=>x._target)){
       const matches=b.days.filter(d=>d.dow===weekday);
       if(matches.length!==1||!Array.isArray(matches[0].items)||!matches[0].items.some(item=>item&&item.kind!=="rest"&&item.kind!=="warmup"))continue;
-      const day=matches[0], current=day.phaseTargets?.version===1?day.phaseTargets:{};
+      const day=matches[0], current=day[field]?.version===1?day[field]:{};
       const before=bounded(current[phase]);
-      if(before===minutes)continue;
-      day.phaseTargets={version:1,warmup:bounded(current.warmup),cooldown:bounded(current.cooldown),[phase]:minutes};
+      if(before===selected)continue;
+      day[field]={version:1,warmup:bounded(current.warmup),cooldown:bounded(current.cooldown),[phase]:selected};
       count+=b.weeks.length;
-      if(rows.length<6)rows.push({label:day.name||"Workout day",before:before?`${before} min`:"No saved target",after:`${minutes} min`});
+      if(rows.length<6)rows.push({label:day.name||"Workout day",before:display(before),after:display(selected)});
     }
-    if(!count)return {invalid:"There’s no future workout on that weekday with a different phase target. Nothing changed."};
+    if(!count)return {invalid:"There’s no future workout on that weekday with a different phase setting. Nothing changed."};
     return {count,rows,next:{...program,blocks:finish(blocks)}};
   }
   const itemName = (item, library) => item.ex || library.find(x => x.id === item.exId)?.n || item.exId;
@@ -658,12 +663,21 @@
     [/^(?:the )?(?:incline treadmill walk|treadmill walk)$/, "incline-treadmill-walk"],
     [/^(?:the )?treadmill run$/, "treadmill-run"],
   ];
+  const phaseMachine=text=>CARDIO_SPLIT_NAMES.slice(0,3).find(([p])=>p.test(text))?.[1]||null;
+  function parseFuturePhaseActivity(words) {
+    const t=normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:(?:can|could|would) you )?(?:please )?/,"");
+    const day="("+DAYS.join("|")+")";
+    const m=new RegExp("^(?:set|change) "+day+"'s (warm[ -]?up|cool[ -]?down) (?:first |opening )?activity (?:to |as )?(?:an? |the )?(?:easy )?(.+?) (?:going forward|moving forward|from now on)$").exec(t);
+    if(!m)return null;
+    const activity=phaseMachine(m[3]);
+    return {weekday:DAYS.indexOf(m[1]),phase:m[2].startsWith("warm")?"warmup":"cooldown",activity,invalid:!activity};
+  }
   function parseActivePhaseActivity(words) {
     const text=normalize(words);
     const m=/^(?:please )?(?:change|set|use) (?:my |the )?(today's )?(warm[ -]?up|cool[ -]?down) (?:first |opening )?activity (?:to |to be |as )?(?:an? |the )?(?:easy )?(.+?)(?: (?:for )?(this workout only|today only))?$/.exec(text);
     if(!m||!m[1]&&!m[4])return null;
     const name=m[3];
-    const id=CARDIO_SPLIT_NAMES.slice(0,3).find(([p])=>p.test(name))?.[1]||null;
+    const id=phaseMachine(name);
     return {phase:m[2].startsWith("warm")?"warmup":"cooldown", activity:id};
   }
   function parseCardioSplit(text) {
@@ -813,7 +827,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,planFuturePhaseTarget,
+  const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,planFuturePhaseTarget,
     planEquipmentCap, planShorten, planDays, planPrescription, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;

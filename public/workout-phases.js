@@ -17,6 +17,20 @@
     if(!validPhase(phase)||data?.version!==1)return null;
     return activityLabel(data[phase])?data[phase]:null;
   }
+  function scheduledActivities(workout){
+    const warmup=phaseActivity(workout,'warmup'), cooldown=phaseActivity(workout,'cooldown');
+    return warmup||cooldown?{version:1,warmup,cooldown}:null;
+  }
+  function readActivities({warmup,cooldown}){
+    const read=value=>{
+      const v=String(value??'').trim().toLowerCase();
+      if(!v)return null;
+      const id=Object.keys(activityOptions).find(id=>id===v||activityOptions[id]===v);
+      if(!id)throw Error('Use stationary bike, elliptical, or rowing machine for each phase activity.');
+      return id;
+    };
+    return scheduledActivities({phaseActivities:{version:1,warmup:read(warmup),cooldown:read(cooldown)}});
+  }
   function activityCue(phase,id){
     const label=activityLabel(id);
     return phase==='warmup'?`Begin with an easy pace on the ${label}; increase effort gradually while staying able to talk.`:
@@ -276,8 +290,11 @@
       ${phases.map(p=>`<label class="f">${labels[p]} target minutes<input inputmode="numeric" autocomplete="off" maxlength="6" data-rw-phase-target="${p}" data-rw-phase-context="${context}" value="${esc(values[p]??'')}"></label>`).join('')}</fieldset>`;
   }
   function targetSummary(workout){
-    const planned=scheduledTargets(workout);
-    return planned?phases.filter(p=>planned[p]).map(p=>labels[p]+' target: '+planned[p]+' min (optional)'):[];
+    const planned=scheduledTargets(workout), activities=scheduledActivities(workout);
+    return phases.flatMap(p=>[
+      ...(planned?.[p]?[labels[p]+' target: '+planned[p]+' min (optional)']:[]),
+      ...(activities?.[p]?[labels[p]+' opening activity: '+activityLabel(activities[p])+' (optional)']:[])
+    ]);
   }
   function historySummary(workout){
     const actual=records(workout), planned=scheduledTargets(workout);
@@ -310,14 +327,14 @@
     return collapsed?`<details class="stack" aria-label="Plan warm-up note"><summary>Plan warm-up note</summary>${body}</details>`
       :`<section class="stack" aria-label="Plan warm-up note"><b>Plan warm-up note</b>${body}</section>`;
   }
-  function renderPlannedDay(day,limits=[],category='general'){
+  function renderPlannedDay(day,limits=[],category='general',canUseActivity){
     if(!Array.isArray(day?.items))return '';
     const exercises=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest').map(({kind,exId})=>({kind,exId}));
     if(!exercises.length)return '';
-    const state={exercises};
+    const state={exercises,phaseActivities:scheduledActivities(day)};
     return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
       <p class="small mute">For ${esc(day.name||'your next workout')}. These are optional suggestions, not logged activity or part of the workout estimate.</p>
-      ${phases.map(phase=>{const info=plan(phase,category,state,limits);return `<h3>${labels[phase]}</h3>${phase==="warmup"&&!info.warning?warmupNote(listedWarmup(day),false):""}${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
+      ${phases.map(phase=>{const info=plan(phase,category,state,limits,canUseActivity);return `<h3>${labels[phase]}</h3>${phase==="warmup"&&!info.warning?warmupNote(listedWarmup(day),false):""}${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
       <p class="small mute">In Train you can use the timers, log what you actually did, or skip either phase.</p></details>`;
   }
   function render(workout,category,limits=[],showNote=false,canUseActivity){
@@ -337,6 +354,6 @@
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,phaseActivity,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
+  const api={plan,phaseActivity,scheduledActivities,readActivities,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

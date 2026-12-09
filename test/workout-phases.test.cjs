@@ -231,3 +231,21 @@ test('one-workout opening activity is bounded and skipped when it no longer fits
  assert.equal(parse("Change the warm-up opening activity to rowing next week"),null);
  assert.deepEqual(parse("Change today's warm-up opening activity to row and bike"),{phase:'warmup',activity:null});
 });
+
+test('upcoming day carries a bounded activity and ignores it if the equipment no longer fits',()=>{
+ const phaseActivities=P.readActivities({warmup:'rowing machine',cooldown:''});
+ const day={name:'Tuesday',items:[{kind:'strength',exId:'barbell-bench-press'}],phaseActivities};
+ assert.equal(P.scheduledActivities(day).warmup,'rowing-machine-steady');
+ assert.match(P.renderPlannedDay(day,[],'general',()=>true),/easy pace on the rowing machine/);
+ assert.doesNotMatch(P.renderPlannedDay(day,[],'general',()=>false),/rowing machine/);
+ assert.throws(()=>P.readActivities({warmup:'unknown',cooldown:''}),/Use stationary bike/);
+ const C=require('../public/coach-actions.js');
+ const request=C.parseFuturePhaseActivity("Set Tuesday's warm-up opening activity to easy rowing machine going forward");
+ const program={weeksTotal:3,blocks:[{weeks:[1,2,3],days:[{...day,dow:2,phaseActivities:null},{...day,dow:5,phaseActivities:null}]}]};
+ const planned=C.planFuturePhaseTarget(program,{...request,firstWeek:2,activityLabel:P.activityLabel});
+ assert.equal(planned.count,2);
+ assert.equal(planned.next.blocks[0].days[0].phaseActivities,null);
+ assert.equal(planned.next.blocks[1].days[0].phaseActivities.warmup,'rowing-machine-steady');
+ assert.equal(planned.next.blocks[1].days[1].phaseActivities,null);
+ assert.equal(program.blocks[0].days[0].phaseActivities,null);
+});

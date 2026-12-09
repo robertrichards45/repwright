@@ -156,3 +156,16 @@ test('a shareable imported plan preserves fixed scheduling but omits weights, no
     assert.equal(P.privateShareCsv(state,resolve),null);
   }
 });
+
+test('private plan CSV round-trips optional named phase activities without including notes or loads',()=>{
+ const headings=H+',warm-up minutes,cool-down minutes,warm-up activity,cool-down activity';
+ const original=parse([headings,row+',6,4,stationary bike,rowing machine'].join('\n'));
+ const csv=P.privateShareCsv({...original,source:'Imported from pasted plan'},resolve);
+ assert.doesNotMatch(csv,/75 lb|Easy, no grind/);
+ const back=parse(csv);
+ assert.deepEqual(back.blocks[0].days[0].phaseActivities,{version:1,warmup:'spin-bike-steady',cooldown:'rowing-machine-steady'});
+ assert.deepEqual(back.blocks[0].days[0].phaseTargets,{version:1,warmup:6,cooldown:4});
+ assert.throws(()=>parse([headings,row+',6,4,unknown,rowing machine'].join('\n')),/Use stationary bike/);
+ const two='1-2,Monday,Upper,Incline treadmill walk,1,20 min,0,,,,,elliptical,';
+ assert.throws(()=>parse([headings,row+',6,4,stationary bike,rowing machine',two].join('\n')),/one opening activity/);
+});

@@ -45,7 +45,13 @@ async def main():
         await page.evaluate("""async()=>{const s=window.__rw.state.S;
           s.settings.guideEffort=true;
           s.settings.guideSpoken=false;
+          s.profile.equipment=[...(s.profile.equipment||[]),'rw'];
           await RWDB.put('kv','state',s);
+          const [id,plan]=(await RWDB.all('programs'))[0];
+          if(plan.preferences)plan.preferences.gear=[...(plan.preferences.gear||[]),'rw'];
+          for(const block of plan.blocks)for(const day of block.days)
+            day.phaseActivities={version:1,warmup:'rowing-machine-steady',cooldown:null};
+          await RWDB.put('programs',id,plan);
         }""")
         await page.reload()
         await page.get_by_role("button",name="Start workout:",exact=False).click()
@@ -56,6 +62,8 @@ async def main():
         await expect(page.locator("#guidedStatus")).to_contain_text("Start with your planned warm-up")
         await expect(page.locator("#guidedStatus")).not_to_contain_text("Next up,")
         assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("prePost")
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseActivities"]["warmup"]=="rowing-machine-steady"
+        await expect(page.locator("#guidedStatus")).to_contain_text("rowing machine")
         await page.reload()
         await expect(phases.locator("#phaseTarget_warmup")).to_have_value("7")
         await expect(page.locator("#guidedStatus")).to_contain_text("Start with your planned warm-up")
@@ -124,6 +132,7 @@ async def main():
         await page.get_by_role("button",name="Share Fixture phase targets").click()
         sharing=await page.locator("#shareText").input_value()
         assert "Warm-up target: 7 min (optional)" in sharing and "reported performed" not in sharing
+        assert "Warm-up opening activity: rowing machine (optional)" in sharing
         await page.locator("#sheet").get_by_role("button",name="Close",exact=True).click()
         await page.goto(BASE+"/#edit/1:1")
         await warm.fill("6"); await cool.fill("")
