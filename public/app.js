@@ -9530,6 +9530,15 @@ function liveCoach(previewOnly = false) {
       const gymRead=localIntent.type==="get_workout_equipment"&&localIntent.scope==="gym"?coachGymSelectionReadback(ACTIVE):null;
       const localReadback=coachLocalWorkoutRecap(words)??coachLocalFoodLog(words)??gymRead;
       if(localReadback){const text=await localReadback;return signal.aborted?null:{text,quiet:true};}
+      // The same exact conversions, glossary and clocks as typed Coach.
+      // They are read-only local answers, not a reason to open AI or audio.
+      const localReference=coachLocalMath(words)??coachLocalReference(words);
+      if(localReference!==null){
+        releaseGuidance.revokeUnrelatedReview?.();
+        scopedReadOnlyAt=Date.now();
+        const text=await localReference;
+        return signal.aborted?null:{text,quiet:true};
+      }
       if(coachWorkoutBriefRequested(words)||coachWorkoutRemainingRequested(words)){
         const text=await coachLocalSchedule(words,{includePlanNote:false});
         return signal.aborted?null:{text,quiet:true};
