@@ -7898,6 +7898,9 @@ VIEWS.coach = () => {
     <p class="small mute" style="margin:0">${cname} is an AI coach. Replies can be wrong and aren’t medical advice; workout commands run on this phone.</p>
     <div><button class="btn sm ghost" data-act="coachFeedback">Give ${esc(cname)} feedback</button></div>
     <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
+    ${ACTIVE?`<div class="stack" role="group" aria-label="Workout in progress"><b class="small">Workout in progress</b>
+      <div class="row wrap"><button type="button" class="btn sm" data-act="ask" data-q="Resume my workout">Resume workout</button>
+      <button type="button" class="btn sm ghost" data-act="ask" data-q="What comes after this exercise?">Following exercise</button></div></div>`:""}
     <div class="fp-row"><button type="button" class="fp-btn sm" data-act="workoutEditPicker">Edit a workout</button><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
   </section>
   ${CHAT.length ? "" : `<div class="fp-section-hd"><h3>Quick coaching</h3></div><div class="fp-quick">${quick.map(([i, t, q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b><span>${esc(q)}</span></button>`).join("")}</div>`}

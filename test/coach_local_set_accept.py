@@ -122,6 +122,14 @@ async def main():
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
         await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        checkin=page.get_by_role("dialog",name="Coach check-in")
+        await expect(checkin).to_contain_text("the reps and weight you actually used")
+        await expect(checkin).to_contain_text("Set 2 done: eight reps at 135 pounds")
+        await expect(checkin).to_contain_text("choose Confirm to log it")
+        await expect(checkin).to_contain_text("guide me through cool-down")
+        await page.keyboard.press("Escape")
+        await expect(checkin).to_have_count(0)
         before_voice=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
         assert before_voice[0]["exercises"][0]["sets"][0]["done"]
         assert not before_voice[0]["exercises"][0]["sets"][1]["done"]
