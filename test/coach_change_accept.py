@@ -562,6 +562,47 @@ async def exact_cardio_split_source_duration(browser):
         return answers.last
 
     active_request="Split the 20-minute elliptical block into elliptical, bike, and row machine in this workout only"
+    # A refused split must not make a bare assent apply an older card.
+    await seed([20,15])
+    await page.evaluate("""async()=>{
+      const workout=await RWDB.get('kv','active'), [elliptical,bike]=workout.exercises;
+      Object.assign(elliptical.sets[0],{done:true,min:'20',at:Date.now()-60000});
+      Object.assign(bike,{exId:'spin-bike-steady',name:'Spin bike — steady'});
+      await RWDB.put('kv','active',workout);
+    }""")
+    await page.reload()
+    await expect(field).to_be_visible()
+    before_refusal=await read()
+    await say("Set the bike block to 12 minutes this workout only")
+    await expect(approval).to_have_count(1)
+    refused=await say(active_request)
+    await expect(refused).to_contain_text("already logged")
+    assert await read()==before_refusal, "refusing a completed block never writes"
+    await say("yes")
+    assert await read()==before_refusal, "bare yes after a refused split must not apply the older bike card"
+    await say("no")
+    assert await read()==before_refusal, "bare no after a refused split must not apply the older bike card"
+    await expect(approval).to_have_count(1)
+    await approval.click()
+    await page.locator('[data-act="coachChangeUndo"]').last.wait_for()
+    bike_edited=await read()
+    assert bike_edited[0]["exercises"][0]==before_refusal[0]["exercises"][0]
+    assert bike_edited[0]["exercises"][1]["target"]["reps"]=="12 min" and bike_edited[1:]==before_refusal[1:], "explicit original review still changes only the bike"
+    await page.locator('[data-act="coachChangeUndo"]').last.click()
+    await expect(page.locator("#chat .msg.a").last).to_contain_text("back the way it was")
+    assert await read()==before_refusal
+
+    await say("Set the bike block to 14 minutes this workout only")
+    await expect(approval).to_have_count(1)
+    refused_timing=await say("Set the elliptical block to 18 minutes this workout only")
+    await expect(refused_timing).to_contain_text("already has logged work")
+    reminder=await say("What time are my workout reminders?")
+    await expect(reminder).to_contain_text("Workout reminders")
+    await say("yes")
+    await say("no")
+    await expect(approval).to_have_count(1)
+    assert await read()==before_refusal, "a refused one-off timing edit also fences bare yes/no after an intervening answer"
+
     await seed([10,20])
     before=await read()
     answer=await say(active_request)

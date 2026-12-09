@@ -449,6 +449,39 @@ async def run():
                 await music.get_by_role("button",name="Play",exact=True).click()
                 await expect(music.get_by_role("status")).to_have_text("Playing: Replacement fixture.wav")
                 await music.get_by_role("button",name="Done",exact=True).click()
+                # Coach is already stopped, but the attempted automatic
+                # local resume can still be waiting when the page is hidden.
+                await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+                await expect(coach.locator("#liveCoachStatus")).to_contain_text("Connected")
+                after_connect=len(handshakes)
+                await page.evaluate(f"""()=>{{
+                  const a=window.pendingClosePlayer={player}, play=a.play.bind(a);
+                  window.pendingClosePosition=a.currentTime;
+                  window.pendingCloseSource=a.src;
+                  window.pendingCloseCalls=0;
+                  a.play=()=>{{
+                    if(++pendingCloseCalls!==1)return play();
+                    return new Promise((resolve,reject)=>{{
+                      window.settleOldClosePlay=()=>play().then(resolve,reject);
+                    }});
+                  }};
+                }}""")
+                await coach.get_by_role("button",name="Close",exact=True).click()
+                await page.wait_for_function("()=>typeof settleOldClosePlay==='function'")
+                await page.evaluate("()=>musicHidden(true)")
+                await expect(resume_in_train).to_be_hidden()
+                await page.evaluate("()=>musicHidden(false)")
+                await expect(resume_in_train).to_be_visible(timeout=2000)
+                assert await page.evaluate("()=>pendingClosePlayer.paused&&pendingCloseCalls===1")
+                await page.evaluate("async()=>{await settleOldClosePlay().catch(()=>{});}")
+                await page.wait_for_function("()=>pendingClosePlayer.paused")
+                await expect(resume_in_train).to_be_visible()
+                await resume_in_train.click()
+                await page.wait_for_function("()=>!pendingClosePlayer.paused&&pendingCloseCalls===2")
+                assert await page.evaluate(f"()=>{player}===pendingClosePlayer&&{player}.src===pendingCloseSource&&{player}.currentTime>=pendingClosePosition")
+                await expect(resume_in_train).to_be_hidden()
+                assert len(handshakes)==after_connect
+                assert await page.evaluate("()=>RWDB.get('kv','active')")==before
                 calls=await interrupt_with_live()
                 await expect(resume_in_train).to_be_visible()
                 writer=await context.new_page()

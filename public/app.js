@@ -9413,6 +9413,10 @@ function liveCoach(previewOnly = false) {
       const start=coachStartTodayWorkout(words,()=>!signal.aborted);
       if(start){const result=await start;return {text:result.text,quiet:true};}
       const localIntent=RWGuided.parse(words), restIntent=localIntent.type;
+      if(scopedCardioApprovalFence(words,localIntent)!==null){
+        const result=await coachVoiceChange(words);
+        return signal.aborted?null:{text:result?.text||scopedCardioNoWriteCopy,quiet:true};
+      }
       if(localIntent.separateActions){
         releaseGuidance.revokeUnrelatedReview?.();
         separateSetRestAt=Date.now();
@@ -9502,6 +9506,7 @@ function liveCoach(previewOnly = false) {
       if(coachWorkingSetSkipRequest(words)||pendingCoachChange()?.singleWorkingSetSkip||recentWorkingSetSkipNoWrite(words)!==null)
         return {text:"Use the exact on-screen set review in BeyondRep. Nothing was skipped here.",saved:false};
       const cardioScope=(RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words))?.scope;
+      if(scopedCardioApprovalFence(words,parsed)!==null)return {text:scopedCardioNoWriteCopy,saved:false};
       if(cardioScope==="program"||cardioScope==="date"||pendingCoachChange()?.recurringCardioTiming||recentFutureCardioNoWrite(words)!==null)
         return {text:"Use the on-device cardio timing review in BeyondRep. Nothing was changed here.",saved:false};
       if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
@@ -10923,9 +10928,9 @@ async function coachPost(q, content, extra = null) {
   if (route() === "coach") render();
   window.dispatchEvent(new CustomEvent("rw-coach-change", {detail:{content, change:extra?.change || null}}));
 }
-function coachAsk(q, question, state, choices = null) {
+function coachAsk(q, question, state, choices = null, extra = null) {
   coachChangeQuestion = {...state, choices, at:Date.now()};
-  return coachPost(q, question, choices ? {choices:choices.map(([value, label]) => ({value, label}))} : null);
+  return coachPost(q, question, choices ? {...extra,choices:choices.map(([value, label]) => ({value, label}))} : extra);
 }
 function offerCoachChange(q, proposal, apply, say = null) {
   const id = coachChangeId();
@@ -11819,6 +11824,12 @@ async function coachChangeTurn(q, stage = "all") {
   // 1. Answers to a pending suggestion, by voice or text.
   const pending = stage === "requests" ? null : pendingCoachChange();
   if(stage!=="requests"){
+    const scopedCardioAt=scopedCardioApprovalFence(q,parsed);
+    if(scopedCardioAt!==null){
+      if(coachApprovalDirection(text,parsed)==="cancel"&&coachChangeQuestion?.kind?.startsWith("cardioSection"))coachChangeQuestion=null;
+      await scopedCardioNoWrite(q,scopedCardioNoWriteCopy,scopedCardioAt);
+      return true;
+    }
     const correctionNoWriteAt=recentNamedSetCorrectionNoWrite(q,parsed);
     if(correctionNoWriteAt!==null){await namedSetCorrectionNoWrite(q,namedSetCorrectionNoReview,correctionNoWriteAt);return true;}
     const skipNoWriteAt=recentWorkingSetSkipNoWrite(q);
@@ -12066,19 +12077,19 @@ function cardioSplitLabel(items){return items.map(x=>`${x.ex} ${x.reps}`).join("
 async function coachCardioSplit(q,request,ctx){
   const {active,p,planned,date,key,e,i,name}=ctx, {segments,error}=request.split;
   const C=RWCoachActions, target=active?e.target:e, title=`Split only ${name}`;
-  if(error)return coachPost(q,error+" Nothing changed.",{movementNoWriteAt:Date.now()});
+  if(error)return scopedCardioNoWrite(q,error+" Nothing changed.");
   if(request.sourceSeconds!=null&&cardioSeconds(target?.reps)!==request.sourceSeconds)
-    return coachPost(q,`That isn’t the ${cardioSplitTime(request.sourceSeconds)} source block you named. Nothing changed.`,{movementNoWriteAt:Date.now()});
-  if(!request.splitScope)return coachAsk(q,`Split only ${name}. Choose “This workout only” or “Future workouts”. Nothing has changed.`,
+    return scopedCardioNoWrite(q,`That isn’t the ${cardioSplitTime(request.sourceSeconds)} source block you named. Nothing changed.`);
+  if(!request.splitScope)return scopedCardioAsk(q,`Split only ${name}. Choose “This workout only” or “Future workouts”. Nothing has changed.`,
     {kind:"cardioSectionScope",request,key,i},[["once","This workout only"],["future","Future workouts"]]);
   if(request.splitScope==="once"&&active&&(active.interval||active.outdoorRun||e.sets.some(z=>recordedSet(e,z))))
-    return coachPost(q,"I won’t split a running or already logged cardio block. Pick an unstarted block, or choose future workouts. Nothing changed.");
+    return scopedCardioNoWrite(q,"I won’t split a running or already logged cardio block. Pick an unstarted block, or choose future workouts. Nothing changed.");
   const program=p||(active?.programId?PROGS[active.programId]:prog());
   const profile=active&&request.splitScope==="once"?{...trainingProfile(program),equipment:workoutEquipment(active.exercises)}:trainingProfile(program);
   const checked=(item,sets,group)=>cardioSplitItems(item,segments,profile,sets,group);
   const parts=checked(target,active?e.sets.length:e.sets,e.group);
   const invalid=!parts||parts.some(x=>!x);
-  if(invalid&&request.splitScope==="once")return coachPost(q,"I can split an unstarted, single steady cardio block when all the machines fit this workout’s equipment. Check the listed machines and give at least one minute for each part. Nothing changed.");
+  if(invalid&&request.splitScope==="once")return scopedCardioNoWrite(q,"I can split an unstarted, single steady cardio block when all the machines fit this workout’s equipment. Check the listed machines and give at least one minute for each part. Nothing changed.");
   if(active&&request.splitScope==="once"){
     const after=cloneEx(active.exercises), original=after[i];
     const replacement=parts.map(item=>item.exId===original.exId
@@ -12090,7 +12101,7 @@ async function coachCardioSplit(q,request,ctx){
       confirm:`Replace only ${name} with ${note}? Your other exercises and saved plan stay unchanged.`},
       async()=>{const r=await coachActiveWrite(plan);return r.ok?{...r,message:`Saved for this workout only: ${note}. Other exercises are unchanged.`}:r;});
   }
-  if(!program||prog()?.id!==program.id)return coachPost(q,"Open the workout’s saved program first. Nothing changed.");
+  if(!program||prog()?.id!==program.id)return scopedCardioNoWrite(q,"Open the workout’s saved program first. Nothing changed.");
   if(request.splitScope!=="once"){
     const weekdays=[...new Set(program.blocks.flatMap(b=>b.days.filter(d=>{
       const occurrences=d.items.filter(item=>item.exId===e.exId&&item.kind==="cardio");
@@ -12102,7 +12113,7 @@ async function coachCardioSplit(q,request,ctx){
   }
   const blocks=C.isolateWeeks(program,planned.week,planned.week);
   const day=blocks.find(x=>x._target)?.days.find(x=>x.dow===planned.dow), old=day?.items[i];
-  if(!old||!sameJson(old,e))return coachPost(q,"That plan changed. Ask again before editing its cardio.");
+  if(!old||!sameJson(old,e))return scopedCardioNoWrite(q,"That plan changed. Ask again before editing its cardio.");
   const partsForDay=parts.map(item=>item.exId===old.exId?{...old,reps:item.reps,rest:0}:item);
   day.items.splice(i,1,...partsForDay);
   const before=coachCardioTimingText(old),after=cardioSplitLabel(partsForDay),scope=`${planned.day.name} · ${fmtDate(date)} only`;
@@ -12119,6 +12130,31 @@ async function coachCardioSplit(q,request,ctx){
 }
 
 const futureCardioNoWriteCopy="No future cardio change is waiting for confirmation. Use the button on any other review you mean.";
+const scopedCardioNoWriteCopy="No cardio change is waiting from that request. Nothing changed. Use the button if you meant an earlier review.";
+function scopedCardioNoWrite(q,message,at=Date.now()){
+  return coachPost(q,message,{scopedCardioNoWriteAt:at});
+}
+function scopedCardioAsk(q,message,question,choices=null){
+  return coachAsk(q,message,question,choices,{scopedCardioNoWriteAt:Date.now()});
+}
+function scopedCardioApprovalFence(words,parsed=RWGuided.parse(words)){
+  const normalized=RWCoachActions.normalize(words);
+  if(!["question","confirm","cancel"].includes(parsed.type)||!coachApprovalDirection(normalized,parsed)||
+     /^(?:stop|cancel) (?:the |my |this )?(?:cardio|interval|rest|timer|workout|guided coach|coach voice)\b/.test(normalized))return null;
+  const marker=row=>{
+    const at=row?.scopedCardioNoWriteAt??row?.futureCardioNoWriteAt;
+    return row?.role==="assistant"&&row.local===true&&Number.isFinite(at)?at:null;
+  };
+  const pending=pendingCoachChange(), now=Date.now();
+  const latest=marker(CHAT.findLast(row=>row.role==="assistant"));
+  if(latest!==null&&now>=latest&&now-latest<90000)return latest;
+  if(!pending)return null;
+  // An intervening reply does not reauthorize an older card. A new exact
+  // review after the refusal has its own ID and a bare answer can address it.
+  const index=CHAT.findLastIndex(row=>row.change?.id===pending.id);
+  for(let i=CHAT.length-1;i>index;i--){const at=marker(CHAT[i]);if(at!==null&&at<=now)return at;}
+  return null;
+}
 function futureCardioNoWrite(q,message,at=Date.now()){
   return coachPost(q,message,{futureCardioNoWriteAt:at});
 }
@@ -12260,44 +12296,44 @@ async function coachCardioSection(q,request,selection=null){
   const C=RWCoachActions;
   if(request.scope==="program")return coachRecurringCardioTiming(q,request);
   if(request.scope==="date")return futureCardioNoWrite(q,"Say whether you mean today only, or name a weekday and say going forward. Nothing changed.");
-  if(request.split?.error)return coachPost(q,request.split.error+" Nothing changed.",{movementNoWriteAt:Date.now()});
+  if(request.split?.error)return scopedCardioNoWrite(q,request.split.error+" Nothing changed.");
   if(!["current","tomorrow"].includes(request.scope))
-    return coachPost(q,"I won’t change the whole plan. Tell me which cardio block for today or tomorrow, or open the specific day in Plan.");
+    return scopedCardioNoWrite(q,"I won’t change the whole plan. Tell me which cardio block for today or tomorrow, or open the specific day in Plan.");
   const active=request.scope==="current"?ACTIVE:null;
   const date=request.scope==="tomorrow"?addDays(new Date(),1):new Date();
   const p=active?null:prog(), planned=active?null:coachCardioDay(p,date,S,SESS,ACTIVE);
-  if(!active&&!planned)return coachPost(q,`I couldn’t identify one scheduled workout for ${request.scope==="tomorrow"?"tomorrow":"today"}. Open the exact day in Plan. Nothing changed.`);
+  if(!active&&!planned)return scopedCardioNoWrite(q,`I couldn’t identify one scheduled workout for ${request.scope==="tomorrow"?"tomorrow":"today"}. Open the exact day in Plan. Nothing changed.`);
   const key=JSON.stringify(active?[active.id,active.exercises]:[p.id,ymd(date),planned.week,planned.dow,planned.day.items]);
-  if(selection&&selection.key!==key)return coachPost(q,"That workout changed while we were talking. Ask me again for the exact cardio block.");
+  if(selection&&selection.key!==key)return scopedCardioNoWrite(q,"That workout changed while we were talking. Ask me again for the exact cardio block.");
   const exercises=active?active.exercises:planned.day.items;
   const all=exercises.map((e,i)=>({e,i,name:e.name||e.ex||exOf(e.exId).n}))
     .filter(x=>x.e.kind==="cardio"&&!x.e.skipped);
-  if(!all.length)return coachPost(q,"There’s no cardio section in that workout. I didn’t change anything.");
+  if(!all.length)return scopedCardioNoWrite(q,"There’s no cardio section in that workout. I didn’t change anything.");
   const ordinal=request.index===-1?all.length:request.index;
   const named=all.filter((x,n)=>(selection?x.i===selection.i:ordinal==null||ordinal===n+1)&&
     (!request.machine||C.cardioMachine(x.name)===request.machine));
   const target=x=>active?x.e.target:x.e;
   const candidates=request.sourceSeconds==null?named:named.filter(x=>cardioSeconds(target(x)?.reps)===request.sourceSeconds);
   if(!candidates.length){
-    if(request.sourceSeconds!=null)return coachPost(q,`I couldn’t find the ${cardioSplitTime(request.sourceSeconds)} source cardio block you named in this workout. Nothing changed.`,{movementNoWriteAt:Date.now()});
-    return coachPost(q,`That cardio block doesn’t match this workout. It has ${all.map(x=>x.name).join(", ")}. Nothing changed.`);
+    if(request.sourceSeconds!=null)return scopedCardioNoWrite(q,`I couldn’t find the ${cardioSplitTime(request.sourceSeconds)} source cardio block you named in this workout. Nothing changed.`);
+    return scopedCardioNoWrite(q,`That cardio block doesn’t match this workout. It has ${all.map(x=>x.name).join(", ")}. Nothing changed.`);
   }
-  if(candidates.length!==1)return coachAsk(q,"Which cardio block should change? The other sections will stay as they are.",
+  if(candidates.length!==1)return scopedCardioAsk(q,"Which cardio block should change? The other sections will stay as they are.",
     {kind:"cardioSectionPick",request,key},candidates.map(x=>[
       `cardio-${x.i}`,`Cardio ${all.indexOf(x)+1}: ${x.name}${candidates.filter(y=>C.normalize(y.name)===C.normalize(x.name)).length>1?` · ${coachCardioTimingText(target(x))}`:""}`]));
   const {e,i,name}=candidates[0], old=active?e.target:e, timing=request.timing;
   if(request.split)return coachCardioSplit(q,request,{active,p,planned,date,key,e,i,name});
-  if(!timing||timing.invalid)return coachAsk(q,`For ${name} only, give a steady time like “15 minutes”, or both interval times like “30 seconds hard, 60 seconds easy”. Nothing has changed.`,
+  if(!timing||timing.invalid)return scopedCardioAsk(q,`For ${name} only, give a steady time like “15 minutes”, or both interval times like “30 seconds hard, 60 seconds easy”. Nothing has changed.`,
     {kind:"cardioSectionTiming",request,key,i});
-  if(active&&(active.interval||active.outdoorRun))return coachPost(q,"Finish the running cardio timer before changing that block. Nothing changed.");
-  if(active&&e.sets.some(z=>recordedSet(e,z)))return coachPost(q,`${name} already has logged work. I won’t rewrite its targets or sets. You can edit an unstarted cardio block instead.`);
+  if(active&&(active.interval||active.outdoorRun))return scopedCardioNoWrite(q,"Finish the running cardio timer before changing that block. Nothing changed.");
+  if(active&&e.sets.some(z=>recordedSet(e,z)))return scopedCardioNoWrite(q,`${name} already has logged work. I won’t rewrite its targets or sets. You can edit an unstarted cardio block instead.`);
   if(!timing.rest&&((active?e.sets.length:Number(e.sets))!==1||cardioInterval(old)))
-    return coachPost(q,`${name} uses rounds. Tell me both times, for example “set the ${name} to 30 seconds hard, 60 seconds easy”. I won’t turn your rounds into one long block.`);
+    return scopedCardioNoWrite(q,`${name} uses rounds. Tell me both times, for example “set the ${name} to 30 seconds hard, 60 seconds easy”. I won’t turn your rounds into one long block.`);
   const reps=timing.rest?`${timing.work} sec${/\bbrisk\b/i.test(old?.reps)?" brisk":" hard"}`:
     timing.work%60===0?`${timing.work/60} min`:`${runClock(timing.work)}`;
   const updated={...old,reps,rest:timing.rest};
   const priorText=coachCardioTimingText(old), afterText=coachCardioTimingText(updated);
-  if(old?.reps===reps&&Number(old?.rest||0)===timing.rest)return coachPost(q,`${name} already has that timing. Nothing changed.`);
+  if(old?.reps===reps&&Number(old?.rest||0)===timing.rest)return scopedCardioNoWrite(q,`${name} already has that timing. Nothing changed.`);
   const title=`Change only ${name}`, reason="Other exercises and completed records stay unchanged.";
   if(active){
     const after=cloneEx(active.exercises);after[i].target=updated;
@@ -12308,7 +12344,7 @@ async function coachCardioSection(q,request,selection=null){
   }
   const blocks=C.isolateWeeks(p,planned.week,planned.week);
   const day=blocks.find(x=>x._target)?.days.find(x=>x.dow===planned.dow);
-  if(!day||JSON.stringify(day.items[i])!==JSON.stringify(e))return coachPost(q,"That plan changed. Ask again before editing its cardio.");
+  if(!day||JSON.stringify(day.items[i])!==JSON.stringify(e))return scopedCardioNoWrite(q,"That plan changed. Ask again before editing its cardio.");
   day.items[i]=updated;
   const next=blocks.map(({_target,...x})=>x), expected=JSON.stringify(p), dateLabel=fmtDate(date);
   const scheduleGuard=coachCardioScheduleGuard(new Date(),date,planned);
