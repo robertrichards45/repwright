@@ -436,6 +436,112 @@ async def main():
         await page.wait_for_function("async()=>(await RWDB.get('kv','active')).phaseRoutines?.warmup?.[0]?.minutes===5")
         assert await phase_snapshot()==before_dual
 
+        # If both sequences are explicit but their scope is not, Coach must
+        # ask before preparing a change. A leftover yes cannot apply another card.
+        unscoped="Set the warm-up sequence to 4 minutes stationary bike then 2 minutes rowing machine; and set the cool-down sequence to 3 minutes rowing machine then 2 minutes stationary bike"
+        once=chat.get_by_role("button",name="This workout only",exact=True)
+        forward=chat.get_by_role("button",name="Future workouts",exact=True)
+        current_scope_card=chat.locator(".cc-card").filter(has_text="Warm-up and cool-down activity sequences").last
+        future_scope_card=chat.locator(".cc-card").filter(has_text="Warm-up and cool-down activity sequences on future Mondays").last
+        await ask_phase("Change my cool-down target to seven minutes for this workout only")
+        old_card=chat.locator(".cc-card").filter(has_text="Cool-down target").last
+        old_approve=old_card.get_by_role("button",name="Make this change",exact=True)
+        await expect(old_approve).to_be_visible()
+        await ask_phase(unscoped)
+        await expect(once).to_be_visible()
+        await expect(forward).to_be_visible()
+        assert await phase_snapshot()==before_dual
+        await ask_phase("yes, do it")
+        await expect(once).to_be_visible()
+        await expect(old_approve).to_be_visible()
+        assert await phase_snapshot()==before_dual
+        await ask_phase("cancel")
+        await expect(chat.locator(".msg.a").last).to_contain_text("No phase changes were made.")
+        await ask_phase("okay, go ahead")
+        await expect(chat.locator(".msg.a").last).to_contain_text("Neither phase change is waiting for confirmation.")
+        await expect(old_approve).to_be_visible()
+        assert await phase_snapshot()==before_dual
+
+        await ask_phase(unscoped)
+        await expect(once).to_be_visible()
+        # Keep an actual async storage read pending as a second reply arrives.
+        await page.evaluate("""()=>{
+          const read=RWDB.get;
+          RWDB.get=(store,key)=>{
+            if(store!=='kv'||key!=='active')return read(store,key);
+            RWDB.get=read;
+            return new Promise(resolve=>{window.releaseScopeRead=async()=>resolve(await read(store,key));});
+          };
+        }""")
+        await once.click()
+        await page.wait_for_function("()=>typeof window.releaseScopeRead==='function'")
+        await ask_phase("yes, go ahead")
+        await expect(chat.locator(".msg.a").last).to_contain_text("I’m checking that scope. Nothing changed.")
+        await expect(old_approve).to_be_visible()
+        assert await phase_snapshot()==before_dual
+        await page.evaluate("()=>releaseScopeRead()")
+        await expect(current_scope_card.locator(".cc-after")).to_have_text([
+            "4 min stationary bike; 2 min rowing machine",
+            "3 min rowing machine; 2 min stationary bike",
+        ])
+        await expect(current_scope_card).to_contain_text("This workout only")
+        assert await phase_snapshot()==before_dual
+        await current_scope_card.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(current_scope_card.get_by_role("status")).to_have_text("Cancelled — nothing changed")
+        await old_card.get_by_role("button",name="Cancel",exact=True).click()
+
+        await ask_phase(unscoped)
+        await forward.click()
+        await expect(chat.locator(".msg.a").last).to_contain_text("Which weekday should get both sequences going forward?")
+        assert await phase_snapshot()==before_dual
+        await chat.get_by_role("button",name="Monday",exact=True).click()
+        await expect(future_scope_card).to_contain_text("Future Monday workouts only")
+        await expect(future_scope_card).to_contain_text("4 min stationary bike; 2 min rowing machine")
+        await expect(future_scope_card).to_contain_text("3 min rowing machine; 2 min stationary bike")
+        assert await phase_snapshot()==before_dual
+        await future_scope_card.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(future_scope_card.get_by_role("status")).to_have_text("Cancelled — nothing changed")
+
+        await ask_phase(unscoped)
+        await expect(once).to_be_visible()
+        await page.evaluate("""async()=>{
+          const active=await RWDB.get('kv','active');
+          active.name='Changed in another window';
+          await RWDB.put('kv','active',active);
+        }""")
+        changed_scope=await phase_snapshot()
+        assert changed_scope!=before_dual
+        await once.click()
+        await expect(chat.locator(".msg.a").last).to_contain_text("The workout changed. Ask again before choosing a scope.")
+        await expect(chat.get_by_role("button",name="Make this change",exact=True)).to_have_count(0)
+        assert await phase_snapshot()==changed_scope
+        await page.evaluate("active=>RWDB.put('kv','active',active)",before_dual["active"])
+        await page.reload()
+        assert await phase_snapshot()==before_dual
+
+        await ask_phase(unscoped)
+        await forward.click()
+        monday_scope=chat.get_by_role("button",name="Monday",exact=True)
+        await expect(monday_scope).to_be_visible()
+        await page.evaluate("""async()=>{
+          const id='fixture-listed-warmup', plan=await RWDB.get('programs',id);
+          const future=plan.blocks.find(b=>b.weeks.includes(2)).days.find(d=>d.dow===1);
+          future.phaseRoutines.warmup[0].minutes=6;
+          await RWDB.put('programs',id,plan);
+        }""")
+        changed_schedule=await phase_snapshot()
+        assert changed_schedule!=before_dual
+        await monday_scope.click()
+        await expect(chat.locator(".msg.a").last).to_contain_text("The saved plan or schedule changed. Ask again before choosing a scope.")
+        await expect(chat.get_by_role("button",name="Save to my plan",exact=True)).to_have_count(0)
+        assert await phase_snapshot()==changed_schedule
+        await page.evaluate("""async programs=>{
+          const [id,plan]=programs.find(([id])=>id==='fixture-listed-warmup');
+          await RWDB.put('programs',id,plan);
+        }""",before_dual["programs"])
+        await page.reload()
+        assert await phase_snapshot()==before_dual
+
         # Deliberately open the local Voice check-in twice: the first turn
         # proposes both routines, and only the second turn confirms the pair.
         await page.add_init_script("""window.RW_NATIVE={guidedCoach:true}; window.dualPhaseBridge=[];
@@ -512,6 +618,86 @@ async def main():
         await expect(chat.locator(".msg.a").last).to_contain_text("The warm-up can’t be edited right now, so I didn’t change either phase.")
         await expect(chat.get_by_role("button",name="Make this change",exact=True)).to_have_count(0)
         assert await phase_snapshot()==completed_warmup
+        # A recurring pair updates only the eligible next Mondays, with
+        # one proposal/revision and one exact Undo for both phases.
+        recurring="Change Monday’s warm-up sequence to 5 minutes stationary bike then 2 minutes rowing machine; and change Monday’s cool-down sequence to 3 minutes rowing machine then 2 minutes stationary bike going forward"
+        recurring_title="Warm-up and cool-down activity sequences on future Mondays"
+        bundle_card=chat.locator(".cc-card").filter(has_text=recurring_title).last
+        bundle_save=bundle_card.get_by_role("button",name="Save to my plan",exact=True)
+        after_rows=[
+            "5 min stationary bike; 2 min rowing machine",
+            "3 min rowing machine; 2 min stationary bike",
+        ]
+        read_plan=lambda:page.evaluate("()=>RWDB.get('programs','fixture-listed-warmup')")
+        before_recurring=await phase_snapshot()
+        old_plan=await read_plan()
+        await ask_phase(recurring)
+        await expect(bundle_save).to_be_visible()
+        for row in after_rows:
+            await expect(bundle_card).to_contain_text(row)
+        assert await phase_snapshot()==before_recurring
+        await bundle_save.click()
+        await expect(bundle_card.get_by_role("status")).to_have_text("Saved")
+        await expect(chat.locator(".msg.a").last).to_contain_text("Saved to your plan:")
+        new_plan=await read_plan()
+        expected_pair={"version":1,"warmup":[{"id":"spin-bike-steady","minutes":5},{"id":"rowing-machine-steady","minutes":2}],
+                       "cooldown":[{"id":"rowing-machine-steady","minutes":3},{"id":"spin-bike-steady","minutes":2}]}
+        def weekly_days(plan):
+            return {week:{day["dow"]:day for day in block["days"]} for block in plan["blocks"] for week in block["weeks"]}
+        old_days,new_days=weekly_days(old_plan),weekly_days(new_plan)
+        assert old_days.keys()==new_days.keys()
+        for week in old_days:
+            assert new_days[week].keys()==old_days[week].keys()
+            for weekday,old_day in old_days[week].items():
+                expected_day={**old_day,"phaseRoutines":expected_pair} if week in (2,3) and weekday==1 else old_day
+                assert new_days[week][weekday]==expected_day,(week,weekday)
+        assert len(new_plan.get("revisions",[]))==len(old_plan.get("revisions",[]))+1
+        assert new_plan["original"]==old_plan["original"]
+        after_recurring=await phase_snapshot()
+        assert after_recurring["active"]==before_recurring["active"] and after_recurring["history"]==before_recurring["history"]
+        await bundle_card.get_by_role("button",name="Undo",exact=True).click()
+        await expect(bundle_card.get_by_role("status")).to_have_text("Undone")
+        undone_plan=await read_plan()
+        assert {k:v for k,v in undone_plan.items() if k!="revisions"}=={k:v for k,v in old_plan.items() if k!="revisions"}
+        assert undone_plan["revisions"][1:]==new_plan["revisions"]
+        undone=await phase_snapshot()
+        assert undone["active"]==before_recurring["active"] and undone["history"]==before_recurring["history"]
+
+        # A concurrent edit to one of the proposed future routines is
+        # authoritative. The original review cannot partially save the other.
+        await ask_phase(recurring)
+        await expect(bundle_save).to_be_visible()
+        original_card=chat.locator(f'[data-change="{await bundle_card.get_attribute("data-change")}"]')
+        await page.evaluate("""async()=>{
+          const id='fixture-listed-warmup', plan=await RWDB.get('programs',id);
+          const monday=plan.blocks.find(b=>b.weeks.includes(2)).days.find(d=>d.dow===1);
+          monday.phaseRoutines.warmup[0].minutes=6;
+          await RWDB.put('programs',id,plan);
+        }""")
+        concurrent=await phase_snapshot()
+        assert concurrent!=undone
+        await original_card.get_by_role("button",name="Save to my plan",exact=True).click()
+        await expect(original_card.get_by_role("status")).to_have_text("Not saved — the records changed")
+        await expect(chat).to_contain_text("Nothing was saved because the records changed.")
+        assert await phase_snapshot()==concurrent
+
+        # A future occurrence that was logged early in another tab also makes
+        # this one preview stale, even when the actual program didn't change.
+        await page.reload()
+        await ask_phase(recurring)
+        await expect(bundle_save).to_be_visible()
+        occurrence_card=chat.locator(f'[data-change="{await bundle_card.get_attribute("data-change")}"]')
+        await page.evaluate("""async()=>{
+          const id='future-monday-recorded-in-another-tab';
+          const start=Date.now()-60*1000;
+          await RWDB.put('sessions',id,{id,name:'Monday performed early',programId:'fixture-listed-warmup',
+            wk:2,dow:1,start,end:start+1000,completionOnly:true,exercises:[]});
+        }""")
+        snapshot=await phase_snapshot()
+        assert snapshot["programs"]==concurrent["programs"]
+        await occurrence_card.get_by_role("button",name="Save to my plan",exact=True).click()
+        await expect(occurrence_card.get_by_role("status")).to_have_text("Not saved — the records changed")
+        assert await phase_snapshot()==snapshot
         assert not any("/api/ai" in u for u in requests)
         assert not errors,errors
         await browser.close()
