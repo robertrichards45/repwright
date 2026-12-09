@@ -984,3 +984,27 @@ test("a much lower gym cap never promises unilateral equivalence or exceeding ha
   assert.match(one.why,/may not feel like your usual bilateral load/);
   assert.doesNotMatch(one.why,/above half|heavy enough|same effort/);
 });
+
+test("equipment limit adaptation picks one exact known option only for an active workout",()=>{
+  const lead="My home leg press only goes up to 250 pounds; ";
+  const active={exercise:"leg press",cap:250,unit:"lb",home:true,capScope:"active"};
+  for(const [tail,strategy] of [
+    ["use slower reps for this workout only","reps"],
+    ["use the slower-rep option for today only","reps"],
+    ["use the one-sided option for this workout only","unilateral"],
+    ["use the unilateral option only for today","unilateral"],
+  ])assert.deepEqual(C.parseEquipmentCap(lead+tail),{...active,capStrategy:strategy},tail);
+  assert.deepEqual(C.parseEquipmentCap(lead+"use the single-leg option for this workout only"),{...active,capStrategy:"unilateral",capSide:"leg"});
+  assert.deepEqual(C.parseEquipmentCap(lead+"adjust this workout only"),active);
+  for(const tail of [
+    "use slower reps","use the unilateral option",
+    "if it feels easy use slower reps for this workout only",
+    "don’t use slower reps for this workout only",
+    "use slower reps or the single-leg option for this workout only",
+    "use slower reps and the unilateral option for this workout only",
+    "use a faster option for this workout only",
+    "use the single-leg option for future workouts only",
+    "use slower reps for this workout only and remember this at Home for future workouts only",
+    "use slower reps for this workout only and double the weight",
+  ])assert.deepEqual(C.parseEquipmentCap(lead+tail),{...active,capScope:"invalid"},tail);
+});

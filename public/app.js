@@ -11905,18 +11905,28 @@ async function coachEquipmentCap(q, cap) {
     if(onlyWorkout)return refuse(detail+" No gym limit was changed.");
     return coachPost(q, detail + (cap.home ? " Save your Home gym under Settings → Gyms to remember the limit." : " Use Settings → Gyms to remember this limit for the right gym."));
   }
-  const [best, other] = result.options;
-  const say = `${cap.cap} ${unit} is your machine’s limit, not your strength limit. ${source[0].toUpperCase()+source.slice(1)} is ${weightLabel} ${unit}. I recommend ${best.summary}: ${best.why}${other ? ` Another option is ${other.summary}. ${other.why}` : ""} ${rememberGym ? `I’ll also remember the ${cap.cap} ${unit} limit for ${rememberGym.label}, so a better-equipped gym keeps your normal targets.` : onlyWorkout?"Your saved gym limit and plan stay unchanged.":""} Should I change today’s remaining sets?`;
+  // Choose only a strategy produced by the current on-device equipment,
+  // movement and profile checks. An unavailable named option can never fall
+  // back to, or advance, the recommendation.
+  const best=cap.capStrategy?result.options.find(option=>option.id===cap.capStrategy):result.options[0];
+  if(!best||cap.capSide==="leg"&&!/single[ -]leg|split squat/i.test(best.exerciseName))
+    return refuse("That option doesn’t fit this exercise and equipment. I didn’t choose a different option or change anything.");
+  const other=result.options.find(option=>option.id!==best.id);
+  const choiceHint=onlyWorkout&&!cap.capStrategy&&other?
+    ` To preview the other option instead, add “${other.id==="reps"?"use slower reps":"use the one-sided option"} for this workout only” to the same request.`:"";
+  const say = `${cap.cap} ${unit} is your machine’s limit, not your strength limit. ${source[0].toUpperCase()+source.slice(1)} is ${weightLabel} ${unit}. ${cap.capStrategy?"You chose":"I recommend"} ${best.summary}: ${best.why}${other&&!cap.capStrategy ? ` Another option is ${other.summary}. ${other.why}` : ""} ${rememberGym ? `I’ll also remember the ${cap.cap} ${unit} limit for ${rememberGym.label}, so a better-equipped gym keeps your normal targets.` : onlyWorkout?"Your saved gym limit and plan stay unchanged.":""} Should I change today’s remaining sets?${choiceHint}`;
   const after=cloneEx(workout.exercises), index=workout.exercises.indexOf(live), copy=after[index];
   copy.workoutLoadLimit={weight:cap.cap,unit};
   if(best.exerciseId===movement.id){
     for(const set of copy.sets.filter(z=>!recordedSet(copy,z)&&z.t!=="w")){
       set.w=String(best.weight);set.u=unit;set.r="";
     }
-    copy.target={...copy.target,reps:best.reps,rest:best.rest,note:[copy.target?.note,best.tempo].filter(Boolean).join(" · ")};
+    copy.target={...copy.target,reps:best.reps,load:`${best.weight} ${unit}`,rest:best.rest,
+      note:[copy.target?.note,best.tempo].filter(Boolean).join(" · ")};
   }else{
     const keep=copy.sets.filter(z=>recordedSet(copy,z)||z.t==="w");
-    const replacement=makeExercise({exId:best.exerciseId,kind:"acc",sets:open.length,reps:best.reps,rest:copy.target?.rest});
+    const replacement=makeExercise({exId:best.exerciseId,kind:"acc",sets:open.length,reps:best.reps,
+      load:`${best.weight} ${unit}`,rest:copy.target?.rest});
     replacement.planned=movement.id;
     replacement.workoutLoadLimit={weight:cap.cap,unit};
     for(const set of replacement.sets){set.w=String(best.weight);set.u=unit;}

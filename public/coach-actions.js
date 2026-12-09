@@ -863,7 +863,10 @@
     const result={exercise:m[1].replace(/^.*\b(?:my|the|this|our) /, "").replace(/^(?:home|gym's?|hotel) /, "").trim(), cap, unit:m[3] || null, home:/\bhome\b/.test(t)};
     const activeScope=String.raw`(?:only for (?:today|(?:today's|this) workout)|(?:for )?(?:today|(?:today's|this) workout) only|just (?:for )?(?:today|(?:today's|this) workout))`;
     const activeImperative=String.raw`(?:adjust (?:this|today's) workout|use it for today)`;
-    const scopeSignal=new RegExp(activeScope+String.raw`|\b${activeImperative}\b|\b(?:remember|going forward|from now on|next time|future|permanent(?:ly)?|always|tomorrow|yesterday|next workout|all workouts|every workout)\b`);
+    const cappedReps=String.raw`(?:slower reps|(?:the )?slower[ -]rep option)`;
+    const cappedUnilateral=String.raw`(?:(?:the )?(?:single[ -]leg|one[ -]sided|unilateral) option)`;
+    const capStrategy=new RegExp(String.raw`^(?:and )?use (?:(${cappedReps})|(${cappedUnilateral})) ${activeScope}(?: please)?$`);
+    const scopeSignal=new RegExp(activeScope+String.raw`|\b(?:${activeImperative}|${cappedReps}|${cappedUnilateral})\b|\b(?:remember|going forward|from now on|next time|future|permanent(?:ly)?|always|tomorrow|yesterday|next workout|all workouts|every workout)\b`);
     if(!scopeSignal.test(t))return result;
     // Scope must be attached to this exact measurement rather than inferred
     // from multiple settings or a future-looking aside elsewhere in the turn.
@@ -875,6 +878,9 @@
     const exclusion=/^adjust (?:this|today's) workout only (?:and )?(?:don't|do not) save (?:it|this|the limit) to the gym(?: please)?$/;
     if(exclusion.test(tail))return {...result,capScope:"active"};
     if(negative.test(tail))return invalid;
+    const strategy=capStrategy.exec(tail);
+    if(strategy)return {...result,capScope:"active",capStrategy:strategy[1]?"reps":"unilateral",
+      ...(strategy[2]&&/single[ -]leg/.test(strategy[2])?{capSide:"leg"}:{})};
     const active=new RegExp(String.raw`^(?:(?:and )?(?:adjust|use it for|apply it to) (?:my workout )?)?${activeScope}(?: please)?$`);
     if(active.test(tail)||new RegExp(String.raw`^(?:and )?${activeImperative}(?: please)?$`).test(tail))return {...result,capScope:"active"};
     const gym=/^(?:and )?remember (?:this|that|it|the limit) at ([a-z0-9][a-z0-9' -]{0,59}) for future workouts only(?: please)?$/.exec(tail);
