@@ -37,18 +37,90 @@
     }
     return rows;
   }
-  function dayFacts(items){
+  const directReviewedSources=new Set(['ai estimate (reviewed)','photo estimate (reviewed)','open food facts (reviewed)']);
+  function reviewedZero(item,key){
+    // These direct review forms deliberately leave missing values absent and
+    // store a numeric zero only after review. A copied Coach portion can have
+    // inherited a legacy placeholder or rounded a positive amount to zero.
+    return !has(item,'coachIntake')&&has(item,key)&&item[key]===0&&typeof item.src==='string'&&
+      directReviewedSources.has(item.src.trim().toLowerCase());
+  }
+  function dayFacts(items,{includeReviewedZero=false}={}){
     if(!Array.isArray(items))throw Error('Invalid food log');
     const totals={},unknown={};let estimated=0;
     for(const k of fields){totals[k]=0;unknown[k]=0;}
     for(const item of items){
-      if(!item||typeof item!=='object')throw Error('Invalid food entry');
-      if(/estimate|ai|photo/i.test(String(item.src||'')))estimated++;
+      if(!item||typeof item!=='object'||Array.isArray(item))throw Error('Invalid food entry');
+      if(/\b(?:estimate(?:d|s)?|ai|photo)\b/i.test(typeof item.src==='string'?item.src:''))estimated++;
       for(const k of fields){const v=number(item[k]); // Legacy saved zeros may represent omitted values.
-        if(v===null||v===0)unknown[k]++;else totals[k]+=v;
+        if(v===null||(v===0&&!(includeReviewedZero&&reviewedZero(item,k))))unknown[k]++;else totals[k]+=v;
       }
     }
     return {entries:items.length,estimated,totals,unknown};
+  }
+  const foodLogAliases=new Map([
+    ['calories','cal'],['calorie total','cal'],['calorie intake','cal'],['food calories','cal'],['kcal','cal'],['food energy','cal'],
+    ['protein','protein'],['protein total','protein'],['grams of protein','protein'],
+    ['carbs','carbs'],['carb total','carbs'],['carbohydrates','carbs'],['carbohydrate','carbs'],['grams of carbs','carbs'],['grams of carbohydrates','carbs'],
+    ['fat','fat'],['fat total','fat'],['dietary fat','fat'],['grams of fat','fat'],
+    ['macros','macros'],['macronutrients','macros'],['macro totals','macros'],['macro breakdown','macros'],
+    ['food entries','count'],['food log entries','count'],['foods','count'],['food log count','count'],
+  ]);
+  function parseFoodLogReadback(question){
+    if(typeof question!=='string'||question.length>140)return null;
+    let q=question.toLowerCase().normalize('NFKC').trim().replaceAll('’',"'").replace(/\s+/g,' ')
+      .replace(/^(?:(?:hey |ok |okay )?coach[,:]? )?(?:(?:can|could|would) you )?(?:please )?/,'')
+      .replace(/^today[:,] /,'today ').replace(/[?!.]+$/,'');
+    if((q.match(/\btoday\b/g)||[]).length!==1)return null;
+    q=q.replace(/\b(?:(?:for|as of|so far) )?today(?:'s)?(?: so far)?\b/,' ').replace(/\s+/g,' ').trim();
+    const context=/(?: in| from| on| according to) (?:my |the )?(?:food|nutrition) (?:log|diary)$/.exec(q);
+    if(context)q=q.slice(0,context.index);
+    const amount=/^(?:how (?:much|many)|what) (.+?) (?:did i (?:log|record)|have i (?:logged|recorded)|i've (?:logged|recorded)|do i have (?:logged|recorded)|(?:is|are) (?:logged|recorded)|(?:was|were) (?:logged|recorded))$/.exec(q);
+    const byNutrient=/^(?:what (?:did i (?:log|record)|have i (?:logged|recorded)) for) (.+)$/.exec(q);
+    const show=/^(?:(?:show|tell|give|list|read)(?: me)? )?(?:(?:what(?:'s| are| is) )?(?:my |the )?)?(?:total )?(?:logged|recorded|saved) (.+)$/.exec(q);
+    const shownLogged=/^(?:(?:show|tell|give|list|read)(?: me)? )?(?:(?:what(?:'s| are| is) )?(?:my |the )?)?(?:total )?(.+?) (?:logged|recorded|saved)$/.exec(q);
+    const count=/^(?:(?:show|tell|give|read)(?: me)? |what(?:'s| is) )?(?:my |the )?food log count$/.test(q);
+    const byContext=context&&/^(?:how (?:much|many) |what(?:'s| are| is) |(?:show|tell|give|list|read)(?: me)? )?(?:my |the )?(?:total )?(.+?)(?: (?:is|are|was|were))?$/.exec(q);
+    const label=(amount||byNutrient||show||shownLogged||byContext)?.[1];
+    return count?'count':foodLogAliases.get(label)||null;
+  }
+  const foodLogMetric={
+    cal:{label:'calories',single:'calorie',unit:'kcal'},
+    protein:{label:'protein',single:'protein',unit:'g'},
+    carbs:{label:'carbs',single:'carb',unit:'g'},
+    fat:{label:'fat',single:'fat',unit:'g'},
+  };
+  function formatFoodLogReadback(metric,items){
+    if(!has(foodLogMetric,metric)&&metric!=='count'&&metric!=='macros')return null;
+    let facts;
+    try{facts=dayFacts(items,{includeReviewedZero:true});}
+    catch{return 'I couldn’t read the saved food log. Open Nutrition to review its entries.';}
+    if(!facts.entries)return 'You haven’t logged any food today on this device.';
+    const entries=facts.entries+(facts.entries===1?' food entry':' food entries');
+    if(metric==='count')return `You have ${entries} logged today on this device.`;
+    const estimated=facts.estimated?` ${facts.estimated} ${facts.estimated===1?'food entry is an estimate':'food entries are estimates'}.`:'';
+    const numberFor=key=>{
+      const value=facts.totals[key];
+      if(facts.entries<=facts.unknown[key]||!Number.isFinite(value))return null;
+      if(value>0&&value<0.001)return '<0.001';
+      // Keep the established protein readback precision for ordinary amounts,
+      // without rounding a small positive entry into an apparent known zero.
+      return value.toLocaleString(undefined,{maximumFractionDigits:key==='protein'&&value>=0.05?1:3});
+    };
+    if(metric==='macros'){
+      const summary=['protein','carbs','fat'].map(key=>{
+        const {label,unit}=foodLogMetric[key], value=numberFor(key);
+        return value===null?`${label} not recorded`:`${label} ${value} ${unit} from ${facts.entries-facts.unknown[key]} of ${facts.entries} saved food entries`;
+      });
+      return `Recorded macros today: ${summary.join('; ')}.`+estimated;
+    }
+    const {label,single,unit}=foodLogMetric[metric], value=numberFor(metric),missing=facts.unknown[metric];
+    if(value===null)return `You have ${entries} logged today, but no reliable ${single} amount is recorded.`+
+      (metric==='protein'?'':estimated);
+    const calculated=metric==='cal'&&items.some(item=>item.calFromMacros===true&&number(item.cal)>0)?
+      ' Some logged calories were calculated from recorded macros.':'';
+    return `Recorded ${label} today: ${value} ${unit} from ${facts.entries-missing} of ${facts.entries} saved food entries.`+
+      (missing?` ${missing} ${missing===1?'entry has':'entries have'} no confirmed ${single} amount.`:'')+estimated+calculated;
   }
   function review(input){
     const {today,age,eligible,goal='general',windowDays=7,food={},completeDates=[],body=[],settings={},targets={},workoutDates=[]}=input;
@@ -137,5 +209,5 @@
       return have.length&&(!onlyOnHand||!missing.length)?[{name:row[1],have,missing}]:[];
     }).sort((a,b)=>a.missing.length-b.missing.length||b.have.length-a.have.length).slice(0,3);
   }
-  const api={foodCsvRows,daysBefore,dayFacts,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
+  const api={foodCsvRows,daysBefore,dayFacts,parseFoodLogReadback,formatFoodLogReadback,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
 })(typeof window==='undefined'?globalThis:window);

@@ -7593,8 +7593,8 @@ function liveCoach(previewOnly = false) {
       if(intakeReply)return {text:intakeReply,quiet:true};
       if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,quiet:true};
       if(coachSetNoteRequested(words))return {text:"Type that request in Coach chat to open the private note on screen.",quiet:true};
-      const recap=coachLocalWorkoutRecap(words);
-      if(recap){const text=await recap;return signal.aborted?null:{text,quiet:true};}
+      const localReadback=coachLocalWorkoutRecap(words)??coachLocalFoodLog(words);
+      if(localReadback){const text=await localReadback;return signal.aborted?null:{text,quiet:true};}
       if(coachWorkoutBriefRequested(words)||coachWorkoutRemainingRequested(words)){
         const text=await coachLocalSchedule(words,{includePlanNote:false});
         return signal.aborted?null:{text,quiet:true};
@@ -8316,26 +8316,21 @@ function coachLocalMachineDistance(question) {
   if (!m.start) return `${e.name}: last machine reading ${m.final}. The distance covered is unknown without a starting reading.`;
   return `${e.name}: last machine reading ${m.final}. The readings don’t support a reliable distance covered.`;
 }
-// Read back recorded entries, not nutrition targets, recommendations or complete-day totals.
+// Read the durable local diary through the same reader for typed and Guided Coach.
 function coachLocalFoodLog(question){
-  if(question.length>100)return null;
-  const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
-  const protein=/^(?:how much protein (?:did i log|have i logged) today|show my logged protein today)$/.test(q);
-  const count=/^(?:how many food entries (?:did i log|have i logged) today|show my food log count today)$/.test(q);
-  if(!protein&&!count)return null;
-  let facts;
-  try{facts=window.RWNutritionReview?.dayFacts(FOOD[ymd()]||[]);}catch{}
-  if(!facts)return "I couldn’t read the saved food log. Open Nutrition to review its entries.";
-  if(!facts.entries)return "You haven’t logged any food today on this device.";
-  const entries=facts.entries+(facts.entries===1?" food entry":" food entries");
-  if(count)return `You have ${entries} logged today on this device.`;
-  const recorded=facts.entries-facts.unknown.protein;
-  if(!recorded||!Number.isFinite(facts.totals.protein))return `You have ${entries} logged today, but no reliable protein amount is recorded.`;
-  const amount=facts.totals.protein.toLocaleString(undefined,{maximumFractionDigits:1});
-  const missing=facts.unknown.protein, estimated=facts.estimated;
-  return `Recorded protein today: ${amount} g from ${recorded} of ${facts.entries} saved food entries.`+
-    (missing?` ${missing} ${missing===1?"entry has":"entries have"} no confirmed protein amount.`:"")+
-    (estimated?` ${estimated} ${estimated===1?"food entry is an estimate":"food entries are estimates"}.`:"");
+  const review=window.RWNutritionReview, metric=review?.parseFoodLogReadback?.(question);
+  if(!metric)return null;
+  return (async()=>{
+    try{
+      // A manual edit or another tab can change the day after app launch.
+      // Never substitute a stale in-memory total or another day around midnight.
+      for(let attempt=0;attempt<2;attempt++){
+        const day=ymd(), items=await RWDB.get("meals",day);
+        if(day===ymd())return review.formatFoodLogReadback(metric,items??[]);
+      }
+    }catch{}
+    return "I couldn’t read the saved food log. Open Nutrition to review its entries.";
+  })();
 }
 async function askCloudCoach(q) {
   const initial = CHAT, expected = JSON.stringify(initial);
@@ -11333,7 +11328,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd}), currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
