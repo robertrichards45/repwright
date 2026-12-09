@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, savedPortionForm, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -416,6 +416,16 @@ window.RWLiveCoach = (() => {
             : /^(?:skip|no reading|don['’]t know)[.!]?$/i.test(text) || !!catalog?.parseHeartRate?.(text));
           if (!micOptOut && !reply) {
             status.textContent = "Nothing was saved. Tap to answer or type your feedback.";
+            return;
+          }
+        }
+        // A read-only mixed request stays separate from set reviews,
+        // command recognition and the spoken/general provider path.
+        if(!current.automatic&&!current.feedbackKey&&pairedReadback){
+          const response=pairedReadback(words,{spoken});
+          if(response){
+            const text=await response;
+            if(isCurrent())status.textContent=text;
             return;
           }
         }
