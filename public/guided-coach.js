@@ -477,6 +477,36 @@
     const match=reserveReports.exec(input.trim());
     return match?readNumber((match[1]||match[2]).toLowerCase()):null;
   }
+  const pairedReserve=new RegExp("^(?:rir(?: *: *| +)"+reserveNumber+"|(?:i had )?"+
+    reserveNumber+" (?:reps? in reserve|reps? left|more in the tank))$","i");
+  function parseSetEffortRir(input){
+    if(typeof input!=="string"||!input.length||input.length>175||/[\u0000-\u001f\u007f-\u009f?]/.test(input))return null;
+    const text=input.normalize("NFKC").trim().toLowerCase().replace(/[’‘]/g,"'").replace(/[.!]$/,"").replace(/ +/g," ");
+    // Safety language continues through the existing pain route. Forecasts,
+    // target changes and multiple/historical sets aren't reports about this set.
+    if(/\?|\b(?:pain(?:ful)?|hurt(?:s|ing)?|sharp|dizzy|dizziness|sore|ach(?:e|es|ing)|injur\w*|numb\w*|tingl\w*|tomorrow|yesterday|future|next (?:set|time)|sets|first set|second set|third set|previous set|last (?:week|month|year)|goal|target|forecast|if|unless|might|should|would|will|not|didn't|don't|different sets)\b/.test(text))return null;
+    const clauses=text.split(/ *[,;] *(?:and +)?| +and +/);
+    if(clauses.length<2)return null;
+    const effort=part=>{
+      const m=/^(?:(?:this set|that set|the last set|my last set|it) (?:felt|was) )?((?:too |very )?(?:easy|hard)|(?:about|just) right)$/.exec(part);
+      return m?(m[1].endsWith("easy")?"easy":m[1].endsWith("hard")?"hard":"right"):null;
+    };
+    const reserve=part=>{
+      const match=pairedReserve.exec(part);
+      return match?readNumber(match[1]??match[2]):null;
+    };
+    if(clauses.length===2){
+      for(const [rating,reported] of [clauses,[clauses[1],clauses[0]]]){
+        const band=effort(rating),rir=reserve(reported);
+        if(band&&rir!==null)return {effort:band,rir};
+      }
+    }
+    const effortCue=part=>!!effort(part)||/^(?:this set|that set|the last set|my last set) (?:felt|was)\b/.test(part);
+    const reserveCue=part=>reserve(part)!==null||/^rir(?:\b| *:)|^(?:i had (?:[a-z\d .+−-]+ )?|(?:(?:about|around) )?(?:[-+−]?\d[\d.\-]*|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) )(?:reps? (?:in reserve|left)|more in the tank)\b/.test(part);
+    // Reject the whole pair, not just the malformed half, with a local hint.
+    return clauses.some((part,index)=>effortCue(part)&&clauses.some((other,j)=>j!==index&&reserveCue(other)))
+      ?{invalid:true}:null;
+  }
   function parseFeedback(input) {
     const note = String(input || "").trim().slice(0,400);
     const text = note.toLowerCase().replaceAll("’", "'");
@@ -580,7 +610,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;
