@@ -1125,16 +1125,24 @@
     const programSplit=splitScope==="future"&&(weekdayTokens.length>0||explicitFuture);
     const exactDay=sourceDay?.[1]||suffixDay||null;
     const source=sourceDay?.[2]??sourceText;
+    // A duration before the source names the existing block, not the
+    // replacement recipe. Keep it distinct from all destination durations.
+    const sourceLabel=source.replace(/^(?:my|the) /,"").replace(/[\u2010-\u2015\u2212]/g,"-");
+    const qualifier=/^(\d{1,3})(?:-| )minutes? +(.+)$/.exec(sourceLabel);
+    const explicitSourceDuration=!!qualifier||/(?:\b(?:minutes?|mins?|seconds?|secs?|hours?|hrs?)\b|\b\d+(?:\.\d+)?[ -]?(?:m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?|h(?:ours?|rs?)?)\b)/.test(sourceLabel);
+    const sourceSeconds=qualifier?Number(qualifier[1])*60:null;
+    const badSourceDuration=explicitSourceDuration&&(!qualifier||sourceSeconds<60||sourceSeconds>10800||
+      /[.?!,;:\r\n]/.test(m[1])||!futureCardioTarget.test(qualifier[2]));
     const machine=cardioMachine(source);
     if(!machine&&!/\b(?:cardio|intervals?|block|it|that)\b/.test(source))return null;
     if(rawScope==="history"&&!programSplit)return null;
     const invalidScope=!!(programSplit&&(!anchoredFuture||weekdayTokens.length>1||!exactDay||
       /\b(?:today(?:'s)?|tomorrow(?:'s)?|this workout|this session|right now|next|last week|this week|except|yesterday)\b/.test(t)||
       (sourceDay&&suffixDay&&sourceDay[1]!==suffixDay)||
-      /[\r\n;]/.test(raw)||!futureCardioTarget.test(source.replace(/^(?:my|the) /,'').replace(/^\d{1,3}(?:-| )minute /,''))));
+      /[\r\n;]/.test(raw)||!futureCardioTarget.test(qualifier?.[2]??sourceLabel)));
     const details=(programSplit&&anchoredFuture?destination.slice(0,anchoredFuture.index):destination)
       .replace(/^(?:(?:a few |some )?different exercises|a mix of)\s*(?:(?:like|such as)\s+)?/i,"")
-      .replace(/\s+(?:(?:just |for )?today(?: only)?|tomorrow(?: only)?|for (?:this workout only|future workouts)|this workout only|going forward|moving forward|from now on|permanently)$/i,"");
+      .replace(/\s+(?:(?:just |for )?today(?: only)?|tomorrow(?: only)?|(?:for |in )?this workout only|for future workouts|going forward|moving forward|from now on|permanently)$/i,"");
     const pieces=foldCardioCompound(details).split(/\s*[,;]+\s*(?:and\s+)?|\s+(?:and|plus|then)\s+/i).map(x=>x.trim()).filter(Boolean);
     if(!split&&pieces.length<2)return null; // The existing single-movement swap still handles this.
     const machineList=(name)=>{
@@ -1164,11 +1172,13 @@
     const ordinal=/\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final) (?:cardio|elliptical|bike|treadmill|rower|rowing|stair)/.exec(source);
     const competingScope=splitScope==="future"&&/\b(?:today(?:'s)?|this workout|this session|right now)\b/.test(t);
     const error=competingScope?"Choose either this workout only or future workouts for each review.":
+      badSourceDuration?"Give one exact source block length in whole minutes, from 1 to 180.":
       segments.length<2||segments.length>4||segments.some(x=>!x)?"Name 2 to 4 supported cardio exercises, such as elliptical, spin bike and rowing machine.":
       new Set(segments.map(x=>x.exId)).size!==segments.length?"Give a different cardio exercise for each part.":
       segments.some(x=>x.seconds!=null)&&segments.some(x=>x.seconds==null)?"Give a time for each exercise, or leave all the times out to divide the original time.":"";
     return {scope:programSplit?"program":rawScope==="tomorrow"?"tomorrow":rawScope==="date"?"date":"current",machine,index:ordinal?ORD[ordinal[1]]:null,
       ...(programSplit?{workoutWeekday:invalidScope?null:DAYS.indexOf(exactDay),invalidScope}:{}),
+      ...(!badSourceDuration&&sourceSeconds!==null?{sourceSeconds}:{}),
       splitScope,split:{segments,error}};
   }
   function allocateCardioSplit(total, segments) {

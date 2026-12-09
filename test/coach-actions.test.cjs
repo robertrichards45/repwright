@@ -1028,3 +1028,46 @@ test("named round distance is an exact readback intent, not part of the generic 
     "What distance did I log for round 2 of Spin bike; pause the timer?",
   ])assert.equal(C.parseCurrentNamedRoundStatus(words),null,words);
 });
+
+test("cardio split keeps an exact source-minute qualifier separate from all destination times",()=>{
+  const parts="5-minute elliptical, 10-minute bike, and 5-minute row machine";
+  for(const [head,ending,scope] of [
+    ["the 20-minute elliptical block","this workout only","current"],
+    ["the 20‑minute elliptical block","this workout only","current"],
+    ["the 20 minute elliptical block","tomorrow only","tomorrow"],
+    ["Monday’s 20‑minute elliptical block","going forward","program"],
+    ["Monday’s 20 minute elliptical block","going forward","program"],
+  ]){
+    const parsed=C.parseCardioSplit(`Split ${head} into ${parts} ${ending}`);
+    assert.equal(parsed.scope,scope);
+    if(scope==="program"){
+      assert.equal(parsed.workoutWeekday,1);
+      assert.equal(parsed.invalidScope,false);
+    }
+    assert.equal(parsed.sourceSeconds,1200);
+    assert.equal(parsed.split.error,"");
+    assert.deepEqual(parsed.split.segments.map(x=>x.seconds),[300,600,300]);
+  }
+  const unqualified=C.parseCardioSplit(`Split the elliptical into ${parts} this workout only`);
+  assert.equal(Object.hasOwn(unqualified,"sourceSeconds"),false);
+  assert.deepEqual(unqualified.split.segments.map(x=>x.seconds),[300,600,300]);
+  for(const source of [
+    "0-minute elliptical","181-minute elliptical","1.5-minute elliptical","-20-minute elliptical",
+    "20 to 30 minute elliptical","20‑minute‑ish elliptical","20-second elliptical",
+    "20-minute elliptical for another 10 minutes","elliptical for 20 minutes","20. minute elliptical","20min elliptical","20m elliptical",
+  ]){
+    const parsed=C.parseCardioSplit(`Split the ${source} into elliptical, bike and row machine this workout only`);
+    assert.match(parsed.split.error,/exact source block length/,source);
+    assert.equal(Object.hasOwn(parsed,"sourceSeconds"),false,source);
+  }
+  assert.match(C.parseCardioSplit("Split the 20-minute elliptical block into elliptical and bike today and going forward").split.error,/Choose either/);
+});
+
+
+test("explicit in-this-workout cardio split keeps words out of the last segment",()=>{
+  const plan=C.parseCardioSplit("Split the 20-minute elliptical block into elliptical, bike, and row machine in this workout only");
+  assert.equal(plan.sourceSeconds,1200);
+  assert.equal(plan.splitScope,"once");
+  assert.equal(plan.split.error,"");
+  assert.equal(plan.split.segments.at(-1).exId,"rowing-machine-steady");
+});
