@@ -844,7 +844,11 @@ window.RWGuidedSession = (() => {
       return askPrompt(setEffortPrompt(exercise,set));
     }
     function askFinalSetBeforeOverall(exercise,set){
-      if(exercise?.kind!=="strength"||exercise.timed||exercise.assisted||exercise.sides||exercise.group||
+      // Assistance changes how the load is interpreted, not the meaning of
+      // feedback for one exact set. Keep malformed or sidelabeled rows out.
+      const unsupportedAssisted=exercise?.assisted&&
+        (exercise.assisted!==true||exercise.sets?.some(row=>row?.side!=null));
+      if(exercise?.kind!=="strength"||exercise.timed||unsupportedAssisted||exercise.sides||exercise.group||
          set?.t!=="n"||!set.done||set.feedback||!set.id||!Number.isFinite(set.at)||session.quiet||document.hidden)return false;
       const scope=session, workout=state().ACTIVE, at=set.at, source=workout?.restSource, rest=state().restEnd;
       if(!source||source.exercise!==exercise.uid||source.set!==set.id||source.at!==at||

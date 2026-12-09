@@ -7,7 +7,7 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
-async def anchored_automatic_effort(browser):
+async def anchored_automatic_effort(browser, assisted_only=False):
     """Recognized native replies are accepted only in the exact open effort prompt."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
     posts=[]
@@ -23,11 +23,11 @@ async def anchored_automatic_effort(browser):
     await ctx.route("**/*",no_provider)
     await ctx.add_init_script("""
       window.RW_NATIVE={guidedCoach:true};
-      window.effortMic=[];
+      window.effortMic=[];window.effortSpoken=[];
       window.ReactNativeWebView={postMessage(raw){effortMic.push(JSON.parse(raw));}};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
       Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Offline fixture',lang:'en-US',localService:true}]},
-        cancel(){},speak(utterance){setTimeout(()=>{if(window.fixtureFinalPlaybackFails&&/How did that set feel/.test(utterance.text))utterance.onerror?.();else utterance.onend?.();},0);}
+        cancel(){},speak(utterance){effortSpoken.push(utterance.text);setTimeout(()=>{if(window.fixtureFinalPlaybackFails&&/How did that set feel/.test(utterance.text))utterance.onerror?.();else utterance.onend?.();},0);}
       }});
       window.effortReply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
     """)
@@ -39,7 +39,8 @@ async def anchored_automatic_effort(browser):
     await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
     status=page.locator("#guidedStatus")
     read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
-    for mode, phrase, should_save in [
+    assisted_case=[("assisted-final","This exercise felt good",True)]
+    for mode, phrase, should_save in assisted_case if assisted_only else assisted_case+[
         ("set","I left my keys in the locker",False),
         ("exercise","This exercise felt good, but my boss called",False),
         ("set","This exercise felt good",False),
@@ -71,6 +72,10 @@ async def anchored_automatic_effort(browser):
           const now=Date.now(), workout={id:'anchored-'+mode,name:'Exact effort scope',start:now-181000,swaps:[],
             exercises:[lift('bench','barbell-bench-press','Barbell bench press',[row('recorded'),...(mode==='set'?[row('next')]:[])]),
               lift('curl','dumbbell-curl','Dumbbell curl',[row('other')])]};
+          if(mode==='assisted-final'){
+            Object.assign(workout.exercises[0],{name:'Assisted pull-up',exId:'pull-up',assisted:true});
+            workout.exercises[0].sets[0].w='40';
+          }
           if(mode.startsWith('cardio')){
             workout.exercises[0]={uid:'bike',exId:'spin-bike-steady',name:'Spin bike',kind:'cardio',
               target:{sets:1,reps:'10 min',rest:0},sets:[{id:'recorded',t:'n',dist:'0.70 mi'}]};
@@ -127,6 +132,36 @@ async def anchored_automatic_effort(browser):
             assert not target.get("feedback")
         token=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen')?.id")
         assert token
+        if mode=="assisted-final":
+            assert measured["w"]=="40" and measured["r"]=="8" and measured["u"]=="lb"
+            assert before["restSource"]=={"exercise":"bench","set":"recorded","at":measured["at"]}
+            assert before["restEnd"]==measured["at"]+120000
+            assert await page.evaluate("()=>effortSpoken.some(text=>text.includes('How did that set feel?'))")
+            # A native dropout consumes its own token without changing
+            # this exact final set or advancing to the overall question.
+            await page.evaluate("id=>effortReply(id,'')",token)
+            await expect(status).to_contain_text("Nothing was saved")
+            assert await read()==before
+            await page.get_by_role("button",name="Voice check-in",exact=True).click()
+            after_drop=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen')?.id")
+            assert after_drop and after_drop!=token
+            await page.evaluate("([id,text])=>effortReply(id,text)",[token,phrase])
+            assert await read()==before
+            set_note="This set felt too hard"
+            await page.evaluate("([id,text])=>effortReply(id,text)",[after_drop,set_note])
+            await page.wait_for_function("old=>{const last=effortMic.findLast(x=>x.type==='guidedListen');return last?.id&&last.id!==old}",arg=after_drop)
+            measured["feedback"]={"note":set_note,"effort":"hard","stoppedEarly":False}
+            assert await read()==before, "only the exact set feedback may change; keep its assistance and rest"
+            overall=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen').id")
+            await page.evaluate("([id,text])=>effortReply(id,text)",[after_drop,phrase])
+            assert await read()==before
+            await page.evaluate("([id,text])=>effortReply(id,text)",[overall,phrase])
+            await expect(status).to_contain_text("I saved how that felt for Assisted pull-up.")
+            target["feedback"]={"note":phrase,"effort":"right","stoppedEarly":False}
+            assert await read()==before
+            await page.reload()
+            assert await read()==before
+            continue
         if mode=="final-reopened":
             await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
             await page.wait_for_function("async()=>!(await RWDB.get('kv','active')).exercises[0].sets[0].done")
