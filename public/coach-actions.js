@@ -674,15 +674,28 @@
   const concernNote = text => CONCERN.test(text.replace(/\b(?:no|without) (?:pain|dizziness|numbness|swelling|injury)\b/g, ""));
   // Only classify replies inside an automatic post-effort listening window. This is a
   // transcript filter, not speaker recognition. An explicit tap/type may capture free-form notes.
+  function automaticCardioEarlyReply(text) {
+    if(typeof text!=="string"||!text.length||text.length>80)return false;
+    // Unlike the generic normalizer, don't remove punctuation that might
+    // hide a clause boundary or make a question look like a report.
+    const raw=text.normalize("NFKC").trim().toLowerCase();
+    const match=/^i stopped (\d{1,2}|[a-z]+(?:[ -][a-z]+)?) minutes? early[.!]?$/.exec(raw);
+    if(!match)return false;
+    const [first,second]=match[1].split(/[ -]/);
+    const tens=cardioTens[first],ones=NUM[second];
+    const minutes=second?(tens&&ones>=1&&ones<=9?tens+ones:NaN):tens??num(first);
+    return Number.isInteger(minutes)&&minutes>=1&&minutes<=60;
+  }
   function automaticEffortReply(text,scope) {
     if (typeof text !== "string" || !text.length || text.length > 180) return false;
     const raw = text.normalize("NFKC").trim();
     if (/[.;!?]\s*[^.;!?\s]|["“”]/.test(raw)) return false;
+    if(scope==="cardio-exercise"&&automaticCardioEarlyReply(text))return true;
     const t = normalize(raw);
     // An explicit subject is not interchangeable with the other feedback
     // prompt. Unanchored legacy replies retain the same allowlist.
     const anchor=/^this (set|exercise)\b/.exec(t)?.[1];
-    if(anchor&&anchor!==scope)return false;
+    if(anchor&&anchor!==(scope==="cardio-exercise"?"exercise":scope))return false;
     if (singleAutomaticEffort(t)) return true;
     // Permit exactly one contrast between two known pieces of feedback. The second
     // clause has its own allowlist: no requests, unrelated context, or side intents.
@@ -1181,7 +1194,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

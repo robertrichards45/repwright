@@ -116,6 +116,9 @@ window.RWGuidedSession = (() => {
       void saveState();
       render();
     }
+    const effortScope = target => target?.type === "effort"
+      ? target.set ? "set" : target.exercise?.kind === "cardio" ? "cardio-exercise" : "exercise"
+      : null;
     function holdConversation() {
       if (!enabled()) return () => {};
       revokeTypedPortionLease();
@@ -170,7 +173,7 @@ window.RWGuidedSession = (() => {
       release.feedback = () => {
         const target = feedback();
         return target ? {key:target, question:target.question, kind:target.type, name:target.exercise?.name,
-          effortScope:target.type==="effort" ? (target.set ? "set" : "exercise") : null,
+          effortScope:effortScope(target),
           scopeLabel:target.type==="effort" ? target.set
             ? `Set ${setNumber(target.exercise,target.exercise.sets.indexOf(target.set))} feedback`
             : "Overall exercise feedback" : "",
@@ -577,18 +580,21 @@ window.RWGuidedSession = (() => {
         if (decision === "cancel") { session.pending = null; render(); return say("Canceled.",true); }
         return status("I didn’t hear confirm or cancel. Use the buttons or check in again.");
       }
+      const cardioEarlyNote = effortScope(target) === "cardio-exercise" &&
+        window.RWCoachActions?.automaticCardioEarlyReply?.(text) === true;
       const bundle=RWGuided.parseEffortBundle(text), hasSides=bundle.previous||bundle.audio;
       const parsed=RWGuided.parseFeedback(hasSides?bundle.effort:text);
       if(hasSides)return answerEffortBundle(bundle,parsed,target,explicit);
       if (!parsed.note || (!explicit && !parsed.effort && !parsed.stoppedEarly && !parsed.actualMinutes && !/^(?:i |(?:it|that|the set|the exercise|this set) felt |my )/i.test(parsed.note))) {
         return status("Say how it felt, tell me why you stopped, or say skip.");
       }
-      if (await persistPromptAnswer(target,parsed.note)) {
+      if (await persistPromptAnswer(target,parsed.note,cardioEarlyNote ? {cardioEarlyNote:true} : undefined)) {
         if (prompted !== target) return;
         endPrompt(target);
         render();
         const location = target.set ? target.exercise.name + ", set " + setNumber(target.exercise,target.exercise.sets.indexOf(target.set)) : target.exercise.name;
-        const receipt = (target.set ? "Saved feedback for " : "I saved how that felt for ") + location + ".";
+        const receipt = cardioEarlyNote ? `Saved your early-stop note for ${location}. Logged time stayed the same.`
+          : (target.set ? "Saved feedback for " : "I saved how that felt for ") + location + ".";
         // Keep safety guidance visible without sending the athlete's health
         // or exercise details to speech synthesis. The only cloud-voice
         // receipt is an already downloaded, non-personal clip.
@@ -637,7 +643,7 @@ window.RWGuidedSession = (() => {
       status(lines.join(" "));
       if(scope.localTurn){scope.localTurn.quiet=true;scope.localTurn.spokenReceipt=null;}
     }
-    async function persistPromptAnswer(target,value) {
+    async function persistPromptAnswer(target,value,options) {
       const set = target.type === "effort" ? target.set : null, loggedAt=set?.at;
       const key = set && validPromptTarget(target) ? setFeedbackDraftKey(target.exercise,set) : null;
       const staged = key ? {note:value.slice(0,400)} : null;
@@ -646,7 +652,7 @@ window.RWGuidedSession = (() => {
         syncSetFeedbackDrafts();
       }
       let result;
-      try { result = await savePromptAnswer(target,value); }
+      try { result = await savePromptAnswer(target,value,options); }
       catch { result = {ok:false,reason:"storage"}; }
       if (staged && pendingFeedbackWrites.get(key)===staged) pendingFeedbackWrites.delete(key);
       if (result.ok) {
@@ -1161,7 +1167,7 @@ window.RWGuidedSession = (() => {
           setMicMuted(true);
           return;
         }
-        if(!text || !skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text,prompt.set?"set":"exercise")){
+        if(!text || !skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text,effortScope(prompt))){
           native({type:"guidedStop"});
           if(currentPrompt(prompt)) status(!text&&notice ? "Mic off. " + notice + " Nothing was saved."
             : "Mic off. I didn’t hear set or exercise feedback. Tap Voice check-in or type it. Nothing was saved.");
