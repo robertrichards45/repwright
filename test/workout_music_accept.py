@@ -145,11 +145,68 @@ async def run():
             await expect(popup.get_by_role("heading", name="Mock music service")).to_be_visible()
             assert page.url == BASE + "/#train"
             await popup.close()
+            if width==390:
+                await music.get_by_role("button",name="Done",exact=True).click()
+                await page.goto(BASE+"/#coach")
+                async def local_command(words,reply):
+                    await page.locator("#coachIn").fill(words)
+                    await page.get_by_role("button",name="Send",exact=True).click()
+                    await expect(page.locator("#chat .a").last).to_contain_text(reply)
+                await local_command("Pause my workout music","Workout music is paused.")
+                assert await page.evaluate(f"()=>{player}.paused")
+                await local_command("Play the next track","BeyondRep plays one local file at a time. Choose another file in Workout music.")
+                await local_command("Play Spotify","BeyondRep can open Spotify or Apple Music, but can’t control their playback here.")
+                assert await page.evaluate(f"()=>{player}.paused")
+                await local_command("Resume my workout music","Workout music is playing.")
+                assert await page.evaluate(f"()=>!{player}.paused")
+                await page.goto(BASE+"/#train")
+                await page.evaluate("""()=>{
+                  window.RW_NATIVE={guidedCoach:true};window.musicBridge=[];
+                  window.ReactNativeWebView={postMessage:raw=>musicBridge.push(JSON.parse(raw))};
+                }""")
+                await page.get_by_role("button",name="Guided Coach",exact=True).click()
+                await page.get_by_label("Speak workout cues",exact=True).uncheck()
+                await page.get_by_role("button",name="Start guided workout",exact=True).click()
+                async def dictate_music(words,receipt):
+                    await page.get_by_role("button",name="Voice check-in",exact=True).click()
+                    await page.evaluate("""text=>{
+                      const id=musicBridge.findLast(m=>m.type==='guidedListen')?.id;
+                      if(!id)throw Error("Missing local dictation");
+                      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+                    }""",words)
+                    await expect(page.locator("#guidedStatus")).to_contain_text(receipt)
+                await dictate_music("Hey Coach, pause my workout music","Workout music is paused.")
+                assert await page.evaluate(f"()=>{player}.paused")
+                await dictate_music("Hey Coach, play my workout music","Workout music is playing.")
+                assert await page.evaluate(f"()=>!{player}.paused")
+                # Keep the native fixture scoped to these local voice commands.
+                await page.evaluate("()=>{delete window.ReactNativeWebView;delete window.RW_NATIVE;}")
+                await launch.click()
             await music.get_by_role("button", name="Stop", exact=True).click()
             await expect(music.get_by_role("status")).to_have_text("Stopped.")
             await music.get_by_role("button", name="Done", exact=True).click()
             await expect(page.locator("#timer")).to_be_visible()
             assert await page.evaluate("() => RWDB.get('kv','active')") == before
+            if width==390:
+                await page.evaluate("""async()=>{
+                  const now=new Date(), iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+                  const monday=new Date(now);monday.setDate(now.getDate()-(now.getDay()+6)%7);
+                  const state=await RWDB.get("kv","state");
+                  state.activeProgramId="music-plan";state.startDate=iso(monday);state.pause=null;
+                  await RWDB.put("kv","state",state);
+                  await RWDB.del("kv","active");
+                  await RWDB.put("programs","music-plan",{id:"music-plan",name:"Music preview fixture",weeksTotal:1,
+                    blocks:[{name:"Current",weeks:[1],days:[{dow:now.getDay(),name:"Preview workout",
+                      items:[{exId:"barbell-bench-press",ex:"Barbell bench press",kind:"main",sets:1,reps:8,rest:60}]}]}]});
+                }""")
+                await page.goto(BASE+"/#today")
+                await page.reload()
+                selected=page.get_by_role("region",name="Next session",exact=True)
+                await expect(selected.get_by_role("button",name="Start workout: Preview workout",exact=True)).to_be_visible()
+                await selected.get_by_role("button",name="Workout music",exact=True).click()
+                await expect(music).to_be_visible()
+                assert not await page.evaluate("()=>RWDB.get('kv','active')")
+                await music.get_by_role("button",name="Done",exact=True).click()
             assert not errors, errors
             await context.close()
         await browser.close()

@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, musicTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     // Do not lose recognized words if this tab reloads before its exact set
     // save finishes. Keep temporary retry text out of the workout and AI history.
@@ -1010,6 +1010,12 @@ window.RWGuidedSession = (() => {
       const reply = message => say(message,true);
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      const music=musicTurn?.(text,session.localTurn?.signal);
+      if(music){
+        const result=await music;
+        if(result?.text&&enabled())return status(result.text);
+        return;
+      }
       // Coach-modification directive: change requests and answers to a proposed change use the shared Coach engine,
       // which proposes, waits for a spoken or typed yes, saves through validated functions and verifies the save.
       if (changeTurn && !session.pending && !currentPrompt() && ["question","workout_scope_review","confirm","cancel"].includes(command.type)) {

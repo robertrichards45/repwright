@@ -1603,6 +1603,47 @@ window.RWPremium = (() => {
       }
       play.disabled = stop.disabled = !musicSource;
     }
+    function stopWorkoutMusic(){
+      ++musicEpoch;
+      if(musicPlayer&&musicSource){
+        musicPlayer.pause();
+        URL.revokeObjectURL(musicSource);
+        musicSource=musicName=null;
+        musicPlayer.removeAttribute("src");
+        musicPlayer.load();
+      }
+      const input=musicPanel?.querySelector("#rwAudioFile");
+      if(input)input.value="";
+      musicNotice="Stopped.";
+      updateMusicControls();
+    }
+    async function musicCommand(action,signal){
+      if(signal?.aborted||document.hidden)return null;
+      if(action==="external")return {text:"BeyondRep can open Spotify or Apple Music, but can’t control their playback here.",quiet:true};
+      if(action==="next")return {text:"BeyondRep plays one local file at a time. Choose another file in Workout music.",quiet:true};
+      if(!musicPlayer||!musicSource)return {text:"Choose an audio file in Workout music first.",quiet:true};
+      if(action==="stop"){stopWorkoutMusic();return {text:"Workout music stopped.",quiet:true};}
+      if(action==="pause"){
+        ++musicEpoch;
+        musicNotice="";
+        musicPlayer.pause();
+        updateMusicControls();
+        return {text:musicPlayer.paused?"Workout music is paused.":"I couldn’t pause this audio file.",quiet:true};
+      }
+      if(action!=="play"&&action!=="resume")return null;
+      if(!musicPlayer.paused&&!musicPlayer.ended)return {text:"Workout music is already playing.",quiet:true};
+      const player=musicPlayer,source=musicSource,epoch=++musicEpoch;
+      musicNotice="";
+      try{
+        await player.play();
+        if(source!==musicSource||musicEpoch!==epoch)return {text:"The music selection changed. Check Workout music.",quiet:true};
+        updateMusicControls();
+        return {text:player.paused?"Tap Play in Workout music.":"Workout music is playing.",quiet:true};
+      }catch{
+        if(source===musicSource&&musicEpoch===epoch){musicNotice="Tap Play or Resume to continue your workout music.";updateMusicControls();}
+        return {text:"Tap Play or Resume in Workout music. The browser needs a tap.",quiet:true};
+      }
+    }
     function musicDialog() {
       // The installed iOS wrapper already intercepts these two links and opens
       // them outside the WebView. In a browser, don't replace the workout tab.
@@ -1640,17 +1681,7 @@ window.RWPremium = (() => {
         } else musicPlayer.pause();
         updateMusicControls();
       };
-      $("#rwMusicStop", dialog).onclick = () => {
-        ++musicEpoch;
-        musicPlayer.pause();
-        if (musicSource) URL.revokeObjectURL(musicSource);
-        musicSource = musicName = null;
-        musicPlayer.removeAttribute("src");
-        musicPlayer.load();
-        $("#rwAudioFile", dialog).value = "";
-        musicNotice = "Stopped.";
-        updateMusicControls();
-      };
+      $("#rwMusicStop", dialog).onclick = stopWorkoutMusic;
       updateMusicControls();
     }
     document.addEventListener("click", async event => {
@@ -1766,7 +1797,7 @@ window.RWPremium = (() => {
         if (["saveMeal","deleteSavedMeal","logSavedMeal"].includes(action)) await savedMealAction(action, button);
       } catch (error) { toast(error.message || "BeyondRep couldn’t finish that change."); }
     });
-    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach};
+    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand};
   }
   return {install};
 })();
