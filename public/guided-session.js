@@ -2376,13 +2376,18 @@ window.RWGuidedSession = (() => {
         return propose({kind:"action",command:{...command,minutes:m,target}},prompt+" Confirm or cancel.");
       }
       if (command.type === "get_current_workout" || command.type === "get_exercise_history") {
+        const scope=session, target=workoutTarget?.(ACTIVE);
         const result = await dispatchAction(command);
-        if (!available()) return;
+        if(!available()||session!==scope)return;
+        if(state().ACTIVE!==ACTIVE||workoutTarget?.(state().ACTIVE)!==target)
+          return reply("The workout changed. Ask again for the current saved workout.",true);
         if (command.type === "get_current_workout" && result.ok) {
-          const rest = result.restSeconds ? ` Rest has ${result.restSeconds} seconds left.` : "";
+          const rest=result.restSeconds?(result.restPaused?
+            ` Rest is paused with ${result.restSeconds} seconds left.`:` Rest has ${result.restSeconds} seconds left.`):"";
           return reply(`You’re doing ${result.name}. ${describeStep(currentSet())}${rest}`,true);
         }
-        if (!result.ok) return reply("I couldn’t find a previous logged set for this exercise.",true);
+        if (!result.ok) return reply(result.message||(command.type==="get_current_workout"?
+          "I couldn’t verify the active workout. Check Train before continuing.":"I couldn’t find a previous logged set for this exercise."),true);
         const details = [
           result.r && `${result.r} reps`, result.w !== "" && result.w != null && result.u && `${result.w} ${result.u === "kg" ? "kilograms" : "pounds"}`,
           result.min && `${result.min} minutes`, result.hr && `average heart rate ${result.hr} BPM`

@@ -4551,11 +4551,17 @@ async function dispatchGuidedAction(action) {
     if(typeof action.target!=="string")return {ok:false,reason:"changed"};
     return saveWorkoutPhase(action.phase,changes,mode,action.minutes,action.target);
   }
-  if (action.type === "get_current_workout") {
-    return {ok:true, name:workout.name, exercise:next?.e.name, set:next ? setLabelSeq(next.e)[next.si] : null,
-      restSeconds:Math.max(0, Math.ceil((restEnd - Date.now()) / 1000))};
+  if (["get_current_workout","get_exercise_history"].includes(action.type)) {
+    const expected=guidedWorkoutKey(workout), snapshot=await RWDB.get("kv","active").catch(()=>null);
+    if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(snapshot)!==expected)
+      return {ok:false,message:"I couldn’t verify the active workout. Check Train before continuing."};
+    if(ordinaryNext?.e.group&&!next)
+      return {ok:false,message:"I couldn’t verify the next set in this superset. Check the exact row in Train."};
+    if(action.type==="get_exercise_history")return guidedHistory(next);
+    const paused=pausedLiftingRestMs(snapshot);
+    return {ok:true,name:workout.name,exercise:next?.e.name,set:next?setLabelSeq(next.e)[next.si]:null,
+      restPaused:paused>0,restSeconds:Math.max(0,Math.ceil((paused||((snapshot.restEnd||0)-Date.now()))/1000))};
   }
-  if (action.type === "get_exercise_history") return guidedHistory(next);
   if (action.type === "get_last_logged_set") {
     const last = lastLoggedSet(workout);
     return last ? {ok:true, exercise:last.exercise.name, exerciseId:last.exercise.uid, set:last.set.id}
@@ -9764,14 +9770,15 @@ function reviewCoachSetReduction(request){
 }
 function coachLocalRead(command,result) {
   if (command.type === "get_current_workout") {
-    if (!result.ok) return "That workout is no longer active. Open Train to check your workout.";
-    const rest = result.restSeconds > 0 ? ` ${result.restSeconds} seconds remain on your rest timer.` : "";
+    if (!result.ok) return result.message||"That workout is no longer active. Open Train to check your workout.";
+    const rest=result.restSeconds>0?(result.restPaused?
+      ` Your rest timer is paused with ${result.restSeconds} seconds left.`:` ${result.restSeconds} seconds remain on your rest timer.`):"";
     if (ACTIVE?.interval || ACTIVE?.outdoorRun) return `You’re doing ${result.name}. Open Train for the live timer and interval status.${rest}`;
     if (!result.exercise) return `You’re doing ${result.name}. There’s no unfinished set in this workout.${rest}`;
     const set = result.set === "W" ? "warm-up set" : result.set === "D" ? "drop set" : `set ${result.set}`;
     return `You’re doing ${result.name}. Next: ${result.exercise}, ${set}.${rest}`;
   }
-  if (!result.ok) return "I couldn’t find a previous logged set for the next exercise.";
+  if (!result.ok) return result.message||"I couldn’t find a previous logged set for the next exercise.";
   const details = [
     result.r && `${result.r} reps`, result.w !== "" && result.w != null && result.u && `${result.w} ${result.u === "kg" ? "kg" : "lb"}`,
     result.min && `${result.min} minutes`, result.hr && `average heart rate ${result.hr} BPM`
@@ -10181,7 +10188,7 @@ async function coachNextMovement(question){
   if(saved.phaseTimer)return "A warm-up or cool-down timer needs your attention first. Check Train.";
   const rows=saved.exercises;
   const open=e=>!e.skipped&&Array.isArray(e.sets)&&e.sets.some(row=>row&&row.t!=="w"&&row.done!==true);
-  const activeRest=saved.restEnd>Date.now();
+  const activeRest=saved.restEnd>Date.now()||pausedLiftingRestMs(saved)>0;
   if(Number(!!saved.interval)+Number(!!saved.outdoorRun)+Number(activeRest)>1)return unclear;
   let current;
   if(saved.interval||saved.outdoorRun||activeRest){
@@ -10204,12 +10211,39 @@ async function coachNextMovement(question){
   if(!label(current)||typeof current.uid!=="string"||!current.uid)return unclear;
   // Distinct saved blocks can reuse the same catalog exercise (such as
   // a later elliptical segment). Order and the unique row ID are authoritative.
-  const next=rows.slice(rows.indexOf(current)+1).find(e=>open(e)&&(!cardioOnly||e.kind==="cardio"));
+  const needPair="I couldn’t verify the next movement in this superset. Check the exact row in Train.";
+  const readPair=e=>RWGuided.resolvePairedGuidedSets?.(rows,rows.indexOf(e));
+  let next, boundary=rows.indexOf(current);
+  if(current.group){
+    const sequence=readPair(current);
+    if(!sequence)return needPair;
+    boundary=rows.findLastIndex(e=>e.group===current.group);
+    if(activeRest){
+      const lastPairStamp=Math.max(0,...rows.filter(e=>e.group===current.group)
+        .flatMap(e=>e.sets.filter(row=>row.done===true).map(row=>row.at)));
+      if(saved.restSource?.at!==lastPairStamp)return needPair;
+    }
+    const hasTimer=!!(saved.interval||saved.outdoorRun||activeRest);
+    if(!hasTimer){
+      if(!sequence.length)return unclear;
+      current=rows[sequence[0].ei]; // The first unfinished lift can be B, not A.
+    }
+    const following=sequence[hasTimer?0:1];
+    if(!cardioOnly&&following)next=rows[following.ei];
+  }
+  if(!next){
+    next=rows.slice(boundary+1).find(e=>open(e)&&(!cardioOnly||e.kind==="cardio"));
+    if(next?.group&&!cardioOnly){
+      const sequence=readPair(next);
+      if(!sequence?.length)return needPair;
+      next=rows[sequence[0].ei];
+    }
+  }
   const timing=next?.kind==="cardio"?cardioTiming(next):null;
   const detail=timing?(timing.recovery
     ? ` (${cardioSplitTime(timing.work)} work, ${cardioSplitTime(timing.recovery)} recovery per round)`
     : ` (${cardioSplitTime(timing.work)})`):"";
-  if(next&&(!label(next)||typeof next.uid!=="string"||!next.uid))return unclear;
+  if(!label(current)||next&&(!label(next)||typeof next.uid!=="string"||!next.uid))return unclear;
   return next ? `After ${label(current)}, the next saved ${cardioOnly?"cardio block":"movement"} is ${label(next)}${detail}.`
     : `There’s no unfinished ${cardioOnly?"cardio block":"movement"} after ${label(current)} in this workout.`;
 }

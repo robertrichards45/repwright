@@ -247,6 +247,53 @@ async def main():
         for withheld in ('Private interval reflection withheld','154 BPM','120 sec','0.91 mi'):
             await expect(round_read).not_to_contain_text(withheld)
         assert await recorded_work()==exact_guided and not paid
+        async def seed_pair(stage):
+            await ctx.set_offline(False)
+            await page.evaluate("""async stage=>{
+              const now=Date.now(), original=await RWDB.get('kv','active');
+              const item=(uid,exId,name,group)=>({uid,exId,name,kind:'strength',group,
+                sets:[{id:uid+'1',t:'n',done:false},{id:uid+'2',t:'n',done:false}]});
+              const a=item('exact-a','barbell-bench-press','Barbell bench press','A'),
+                b=item('exact-b','barbell-row','Barbell row','A'),
+                next=item('after-pair','push-up','Push-up','');
+              const workout={id:'paired-read-workout',name:'Paired workout',start:now-10000,
+                exercises:[a,b,next],prePost:original.prePost,restEnd:0};
+              Object.assign(a.sets[0],{done:true,at:now-7000,r:'8',w:'135',u:'lb'});
+              if(stage==='pause'||stage==='stale-rest'){
+                const at=now-4000;
+                Object.assign(b.sets[0],{done:true,at,r:'8',w:'95',u:'lb'});
+                workout.restPausedMs=40000;workout.restSource={exercise:b.uid,set:b.sets[0].id,at};
+                if(stage==='stale-rest')Object.assign(a.sets[1],{done:true,at:now-2000,r:'8',w:'135',u:'lb'});
+              }
+              if(stage==='ambiguous')Object.assign(a.sets[1],{done:true,at:now-3000,r:'8',w:'135',u:'lb'});
+              await RWDB.put('kv','active',workout);
+            }""",stage)
+            await page.goto(BASE+"/#coach")
+            await page.reload()
+            await expect(field).to_be_visible()
+            await ctx.set_offline(True)
+            return await recorded_work()
+        snap=await seed_pair("open")
+        await ask_numbered("Where am I in my workout?","Next: Barbell row, set 1.")
+        await ask_numbered("What exercise comes after this exercise?",
+                           "After Barbell row, the next saved movement is Barbell bench press.")
+        assert await recorded_work()==snap and not paid
+        snap=await seed_pair("pause")
+        await ask_numbered("Where am I in my workout?","Next: Barbell bench press, set 2.",
+                           "Your rest timer is paused with 40 seconds left.")
+        await ask_numbered("What exercise comes after this exercise?",
+                           "After Barbell row, the next saved movement is Barbell bench press.")
+        assert await recorded_work()==snap and not paid
+        snap=await seed_pair("stale-rest")
+        await ask_numbered("What exercise comes after this exercise?",
+                           "couldn’t verify the next movement in this superset")
+        assert await recorded_work()==snap and not paid
+        snap=await seed_pair("ambiguous")
+        paused=await ask_numbered("Where am I in my workout?","couldn’t verify the next set in this superset")
+        assert "no unfinished set" not in paused.lower()
+        await ask_numbered("What exercise comes after this exercise?",
+                           "couldn’t verify the next movement in this superset")
+        assert await recorded_work()==snap and not paid
         await ctx.set_offline(False)
         await page.goto(BASE+"/#settings")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
