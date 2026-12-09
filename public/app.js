@@ -3827,6 +3827,24 @@ async function playWorkoutPrompt(blob, signal) {
     }catch{finish(false);}
   });
 }
+// Automatic timer/recap cues never spend money to synthesize speech.
+// Don't slip into the phone voice over a chosen Coach voice unless that
+// owner knowingly enabled routine phone speech and fallback.
+function passiveWorkoutPhoneCue(text) {
+  const synth=window.speechSynthesis, settings=S.settings;
+  if(settings.guideQuiet||!synth||synth.speaking||$("#liveCoachEnd:not([hidden])"))return null;
+  const selected=legacyCoachVoice();
+  const cloudSelected=selected!=="device" &&
+    (selected==="auto"||RWGuided.voices.includes(selected)||hasAiConsent("openai"));
+  if(cloudSelected&&(settings.deviceVoiceFallback===false||settings.deviceRoutineReadback!==true))return null;
+  const personalities=window.RWPersonalities;
+  const installed=cloudSelected?personalities?.pickDeviceVoice(
+    (synth.getVoices?.()||[]).filter(voice=>voice.localService===true),navigator.language):null;
+  if(cloudSelected&&!installed)return null;
+  const cue=personalities?.deviceCue(text,S.voiceStyle||"motivational",settings.coachIntensity,window);
+  if(cue&&installed){cue.voice=installed;cue.lang=installed.lang;}
+  return cue||null;
+}
 // RW-18.03: one local cue per second before a cardio interval boundary.
 // Quiet coaching and On demand keep the countdown as timer ticks, not speech.
 let lastCountdown = "";
@@ -3836,9 +3854,8 @@ function intervalCountdown(timer, now, stop) {
   const left = Math.ceil((timer.end - now) / 1000), key = `${timer.exercise}:${timer.index}:${timer.phase}:${left}`;
   if (left < 1 || left > 3 || key === lastCountdown) return;
   lastCountdown = key;
-  const synth = S.settings.guideQuiet ? null : window.speechSynthesis;
-  const cue = synth && !synth.speaking && window.RWPersonalities?.deviceCue(String(left), S.voiceStyle || "motivational", S.settings.coachIntensity, window);
-  if (cue) { try { synth.speak(cue); return; } catch {} }
+  const cue=passiveWorkoutPhoneCue(String(left));
+  if(cue){try{window.speechSynthesis.speak(cue);return;}catch{}}
   if (S.settings.sound) playLocalTimerTone(actx,660,.2,.13);
 }
 // Same-device playback only: a short local PCM tone for browsers that can't
@@ -6130,8 +6147,8 @@ async function finishWorkout(expected) {
   // RW-P52.03: optional spoken recognition, only after the session is saved and only when the person asked for it.
   if (S.settings.announceRecords && !S.settings.guideQuiet && prs.length && !document.hidden) try {
     const line = `New record on ${prs[0].name}${prs.length > 1 ? ` and ${prs.length - 1} more` : ""}.`;
-    const cue = window.speechSynthesis && RWPersonalities.deviceCue(line, S.voiceStyle || "motivational", S.settings.coachIntensity, window);
-    if (cue) speechSynthesis.speak(cue);
+    const cue=passiveWorkoutPhoneCue(line);
+    if(cue)window.speechSynthesis.speak(cue);
   } catch {}
   SESS.unshift(sess);
   void syncHeartRate();
@@ -7447,7 +7464,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet and On demand use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
