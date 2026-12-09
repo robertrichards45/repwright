@@ -61,6 +61,12 @@ async def next_saved_movement_readback(browser):
           if(mode==='same-catalog'){
             workout.exercises.splice(1,0,cardio('elliptical-second','elliptical-steady','Elliptical',4));
           }
+          if(mode.startsWith('later-after-split')){
+            const earlier=cardio('earlier-bike','spin-bike-steady','Spin bike (earlier block)',4);
+            Object.assign(earlier.sets[0],{done:true,at:now-20000,min:'4.00',hr:'128'});
+            workout.exercises.unshift(earlier);
+            if(mode.endsWith('interval'))Object.assign(b,{exId:'spin-bike-intervals',target:{sets:1,reps:'30 s hard',rest:60}});
+          }
           if(mode==='duplicate-id')b.uid=e.uid;
           if(mode==='running'){
             workout.interval={steady:true,work:420,recovery:0,exercise:b.uid,exId:b.exId,
@@ -136,6 +142,48 @@ async def next_saved_movement_readback(browser):
     await expect(status).to_contain_text("Elliptical")
     await expect(status).not_to_contain_text("Spin bike")
     assert await read()==before
+
+    # A person may deliberately start a later split block without
+    # logging an earlier one. The live timer, not the first open row,
+    # anchors both versions of the read-only next question.
+    await page.goto(BASE+"/#coach")
+    await seed("later-after-split")
+    await page.goto(BASE+"/#train")
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").uncheck()
+    await page.locator("#guideEffort").uncheck()
+    await page.locator("#guideStart").click()
+    before_start=await read()
+    await page.locator("#ex-bike").get_by_role("button",name="Start cardio",exact=True).click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.interval?.exercise==='bike'")
+    underway=await read()
+    assert [s["uid"] for s in underway[0]["exercises"]]==["earlier-bike","elliptical","bike","row"]
+    assert underway[0]["exercises"] == before_start[0]["exercises"]
+    assert underway[0]["exercises"][0]["sets"][0]["hr"]=="128"
+    assert not underway[0]["exercises"][1]["sets"][0].get("done")
+    assert underway[1:]==before_start[1:]
+    await speak(question)
+    await expect(status).to_contain_text("After Spin bike, the next saved movement is Rowing machine (6 min).")
+    await speak("What’s next?")
+    await expect(status).to_contain_text("Your cardio timer is on Spin bike.")
+    await expect(status).to_contain_text("Rowing machine")
+    await expect(status).to_contain_text("An earlier movement is still unfinished.")
+    assert await read()==underway
+    await page.goto(BASE+"/#coach")
+    await seed("later-after-split-interval")
+    await page.goto(BASE+"/#train")
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").uncheck()
+    await page.locator("#guideEffort").uncheck()
+    await page.locator("#guideStart").click()
+    await page.locator("#ex-bike").get_by_role("button",name="Start intervals",exact=True).click()
+    await page.get_by_role("button",name="Pause cardio intervals",exact=True).click()
+    await expect(page.get_by_role("button",name="Resume cardio intervals",exact=True)).to_be_visible()
+    paused=await read()
+    await speak("What’s next?")
+    await expect(status).to_contain_text("Your paused cardio timer is on Spin bike.")
+    await expect(status).to_contain_text("Rowing machine")
+    assert await read()==paused
     assert not posts and not errors,(posts,errors)
     await ctx.close()
 

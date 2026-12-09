@@ -27,6 +27,7 @@ async def run():
                                                 service_workers="block")
             errors = []
             handshakes=[]
+            blocked_api=[]
             await context.add_init_script("""(()=>{
               const OriginalAudio=window.Audio;
               window.fixturePlayers=[];
@@ -59,6 +60,7 @@ async def run():
                     handshakes.append(url)
                     return await request.fulfill(body="mock-answer")
                 if request.request.method != "GET" or url.startswith(BASE + "/api/"):
+                    blocked_api.append(url)
                     return await request.abort()
                 return await request.continue_()
 
@@ -193,6 +195,10 @@ async def run():
                     await page.locator("#coachIn").fill(words)
                     await page.get_by_role("button",name="Send",exact=True).click()
                     await expect(page.locator("#chat .a").last).to_contain_text(reply)
+                calls_before_status=(len(handshakes),len(blocked_api))
+                await local_command("Is my workout music playing?","Workout music is playing.")
+                assert "Tempo fixture.wav" not in await page.locator("#chat .a").last.inner_text()
+                assert (len(handshakes),len(blocked_api))==calls_before_status
                 await local_command("Pause my workout music","Workout music is paused.")
                 assert await page.evaluate(f"()=>{player}.paused")
                 await local_command("Play the next track","No more tracks in your workout playlist.")
@@ -218,6 +224,13 @@ async def run():
                     await expect(page.locator("#guidedStatus")).to_contain_text(receipt)
                 await dictate_music("Hey Coach, pause my workout music","Workout music is paused.")
                 assert await page.evaluate(f"()=>{player}.paused")
+                calls_before_status=(len(handshakes),len(blocked_api))
+                paused_at=await page.evaluate(f"()=>{player}.currentTime")
+                bridge_audio=await page.evaluate("()=>musicBridge.filter(x=>['guidedSpeak','tts','playAudio'].includes(x.type)).length")
+                await dictate_music("Hey Coach, workout music status","Workout music is paused in BeyondRep.")
+                assert await page.evaluate(f"ms=>{player}.paused&&{player}.currentTime===ms",paused_at)
+                assert await page.evaluate("()=>musicBridge.filter(x=>['guidedSpeak','tts','playAudio'].includes(x.type)).length")==bridge_audio
+                assert (len(handshakes),len(blocked_api))==calls_before_status
                 await dictate_music("Hey Coach, play my workout music","Workout music is playing.")
                 assert await page.evaluate(f"()=>!{player}.paused")
                 await dictate_music("Hey Coach, pause my workout music","Workout music is paused.")
@@ -418,6 +431,14 @@ async def run():
                 await expect(resume_in_train).to_have_accessible_name("Resume workout music")
                 assert await page.evaluate("()=>interruptedFixture.paused&&interruptedFixture.currentTime>=9&&interruptedPlayCalls===0")
                 held=await page.evaluate("()=>interruptedFixture.currentTime")
+                calls_before_status=(len(handshakes),len(blocked_api))
+                await page.goto(BASE+"/#coach")
+                await local_command("Workout music status","Tap Resume workout music in Train")
+                assert "Interrupted fixture.wav" not in await page.locator("#chat .a").last.inner_text()
+                await page.goto(BASE+"/#train")
+                await expect(resume_in_train).to_be_visible()
+                assert await page.evaluate("ms=>interruptedFixture.paused&&interruptedFixture.currentTime===ms&&interruptedPlayCalls===0",held)
+                assert (len(handshakes),len(blocked_api))==calls_before_status
                 await resume_in_train.click()
                 await page.wait_for_function("()=>!interruptedFixture.paused")
                 assert await page.evaluate(f"ms=>{player}===interruptedFixture&&interruptedFixture.src===interruptedSource&&interruptedFixture.currentTime>=ms&&interruptedPlayCalls===1",held)

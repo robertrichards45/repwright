@@ -206,6 +206,9 @@ async function load() {
   }
 }
 function redrawAfterConnectionChange(){
+  // An already open Coach sheet is separate from the page render. Tell
+  // it to re-read current availability even if we preserve a focused form.
+  window.dispatchEvent(new Event("rw-coach-readiness"));
   // Keep the same input and keyboard while a lifter is entering a set.
   // Connection changes only need to update the header while this field is focused.
   if(route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus")){
@@ -9335,6 +9338,8 @@ async function coachFeedbackPick(kind) {
 }
 function coachMusicTurn(words,signal) {
   const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[.!]+$/,"");
+  if(/^(?:workout music status|is (?:my |the )?workout music playing)$/.test(text))
+    return premiumBridge.musicCommand("status",signal);
   const command=/^(play|start|resume|pause|stop) (?:my |the )?(?:workout )?music$/.exec(text);
   if(command)return premiumBridge.musicCommand(command[1]==="start"?"play":command[1],signal);
   if(/^(?:play (?:the )?next (?:song|track)|next (?:song|track))$/.test(text))
@@ -9457,15 +9462,21 @@ async function readLiveCoachSet(workout) {
   const visible=measures.filter(Boolean);
   return {text:`Last saved: ${label}, set ${setLabelSeq(exercise)[si]}${visible.length?": "+visible.join(" at "):""} in this workout.`};
 }
+const liveCoachChecking="Checking the AI connection. You can use text now.";
+function liveCoachStartBlock(passcode=S.settings.aiPass) {
+  if(S.settings.coachMicMuted)return "Coach’s microphone is muted. Unmute it in Settings to start a conversation.";
+  if(!SERVER.online||navigator.onLine===false)return "Live Coach needs an internet connection. Use text or wait for it to return.";
+  if(featureOff("live-voice"))return "Live voice is turned off right now. Typed questions and workout commands still work.";
+  if(!SERVER.checked)return liveCoachChecking;
+  if(SERVER.paused)return "Live voice is paused right now. Typed workout commands still work.";
+  if(!SERVER.ai||SERVER.provider!=="openai")return "Live Coach requires an OpenAI connection.";
+  if(SERVER.passcode&&!S.settings.aiPass)return "Enter your app passcode in More → Settings → AI features, then come back.";
+  if(SERVER.passcode&&passcode!==S.settings.aiPass)return "Reopen Coach to use the updated app passcode.";
+  if(!hasAiConsent("openai"))return "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
+  return "";
+}
 function liveCoach(previewOnly = false) {
-  let unavailable = "";
-  if (S.settings.coachMicMuted) unavailable = "Coach’s microphone is muted. Unmute it in Settings to start a conversation.";
-  else if (!SERVER.online) unavailable = "Live Coach needs an internet connection. Reopen it when you’re online.";
-  else if (featureOff("live-voice")) unavailable = "Live voice is turned off right now. Typed questions and workout commands still work.";
-  else if (!SERVER.checked) unavailable = "BeyondRep is checking the AI connection. Close this and try again in a moment.";
-  else if (!SERVER.ai || SERVER.provider !== "openai") unavailable = "Live Coach requires an OpenAI connection.";
-  else if (SERVER.passcode && !S.settings.aiPass) unavailable = "Enter your app passcode in More → Settings → AI features, then come back.";
-  else if (!hasAiConsent("openai")) unavailable = "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
+  const passcode=S.settings.aiPass, unavailable=liveCoachStartBlock(passcode);
   const voiceSetting = legacyCoachVoice();
   const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
   const commandEnabled = !previewOnly && guide.enabled();
@@ -9490,8 +9501,10 @@ function liveCoach(previewOnly = false) {
     coachName: cnameOf(),
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
-    voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode:S.settings.aiPass,
-    unavailable, previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
+    voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
+    unavailable, getLiveStartBlock:!previewOnly?()=>liveCoachStartBlock(passcode):null,
+    explicitStartOnly:unavailable===liveCoachChecking,
+    previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
     autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
@@ -9501,7 +9514,7 @@ function liveCoach(previewOnly = false) {
       const last = localLastSet();
       if (last) feedbackEditor(openedWorkout,last.exercise,last.set);
     }} : undefined,
-    mayStart:()=>!featureOff("live-voice")&&hasAiConsent("openai")&&SERVER.online&&SERVER.ai&&SERVER.provider==="openai"&&!S.settings.coachMicMuted,
+    mayStart:()=>!liveCoachStartBlock(passcode),
     onVoiceConsent:()=>{ if(hasAiConsent("openai")&&S.settings.liveVoiceConsent!==true){S.settings.liveVoiceConsent=true;void saveState();} },
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
     commandTurn:!previewOnly ? async (words,signal,options) => {
@@ -10657,7 +10670,7 @@ function coachWorkoutBriefRequested(words){
   return /^(?:what(?:'s| is) (?:my )?(?:full )?training (?:for )?today|(?:read|show|tell) (?:me )?(?:my |the )?(?:full )?(?:workout|training plan) (?:for )?today|walk me through (?:my |the )?(?:full )?workout (?:for )?today)$/.test(q);
 }
 function coachWorkoutRemainingRequested(words){return RWCoachActions.coachWorkoutRemainingRequested(words);}
-async function coachNextMovement(question){
+async function coachNextMovement(question,{describeInterval=false}={}){
   const active=ACTIVE, expected=guidedWorkoutKey(active);
   if(!active)return "There isn’t a workout in progress. Open Train to continue a workout.";
   const saved=await RWDB.get("kv","active").catch(()=>null);
@@ -10665,7 +10678,7 @@ async function coachNextMovement(question){
   if(ACTIVE!==active||guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected||
       !Array.isArray(saved?.exercises)||saved.exercises.some(e=>!e||typeof e.uid!=="string"||!e.uid||
         !Array.isArray(e.sets)||e.sets.some(z=>!z||typeof z!=="object"))||
-      new Set(saved.exercises.map(e=>e.uid)).size!==saved.exercises.length)return unclear;
+      new Set(saved.exercises.map(e=>e.uid)).size!==saved.exercises.length||describeInterval&&!saved.interval)return unclear;
   if(saved.readiness?.level==="urgent"||saved.exercises.some(exerciseReportedPain))
     return "Stop the painful activity if it hurts. Check Train before continuing.";
   if(saved.phaseTimer)return "A warm-up or cool-down timer needs your attention first. Check Train.";
@@ -10727,8 +10740,13 @@ async function coachNextMovement(question){
     ? ` (${cardioSplitTime(timing.work)} work, ${cardioSplitTime(timing.recovery)} recovery per round)`
     : ` (${cardioSplitTime(timing.work)})`):"";
   if(!label(current)||next&&(!label(next)||typeof next.uid!=="string"||!next.uid))return unclear;
-  return next ? `After ${label(current)}, the next saved ${cardioOnly?"cardio block":"movement"} is ${label(next)}${detail}.`
+  const following=next ? `After ${label(current)}, the next saved ${cardioOnly?"cardio block":"movement"} is ${label(next)}${detail}.`
     : `There’s no unfinished ${cardioOnly?"cardio block":"movement"} after ${label(current)} in this workout.`;
+  if(!describeInterval)return following;
+  if(current.kind!=="cardio")return unclear;
+  const earlier=rows.slice(0,rows.indexOf(current)).filter(open).length;
+  return `Your ${hasIntervalPauseMarker(saved.interval)?"paused ":""}cardio timer is on ${label(current)}. ${following}`+
+    (earlier===1?" An earlier movement is still unfinished.":earlier>1?" Earlier movements are still unfinished.":"");
 }
 async function coachWorkoutRemaining(){
   const current=ACTIVE;
@@ -12334,7 +12352,8 @@ async function reviewExactSidedHistoryCommand(q,typedHere){
   finally{coachBusy=false;if(active())render();}
 }
 async function coachHistory(q, request) {
-  const plan = RWCoachActions.planHistoryCorrection(SESS, request, coachKnownExercises(), Date.now());
+  const plan=RWCoachActions.planHistoryCorrection(SESS,request,coachKnownExercises(),Date.now(),
+    exercise=>verifiedFinishedSetPositions(exercise)?setLabelSeq(exercise):null);
   if (plan.historyCorrectionNoWrite) {
     coachChangeQuestion=null;
     return coachPost(null,plan.invalid,{movementNoWriteAt:Date.now()});
@@ -14839,7 +14858,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {

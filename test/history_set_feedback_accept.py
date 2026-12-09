@@ -85,6 +85,54 @@ async def finished_sparse_set_preserves_label(browser):
     saved=await page.evaluate("()=>RWDB.get('sessions','sparse-finish')")
     only,=saved["exercises"][0]["sets"]
     assert (saved["setCount"],only["id"],only["r"],only["w"],only["feedback"]["note"])==(1,"recorded-set-2","9","135",private_note)
+
+    # Coach must use the displayed original number now that Set 1 was omitted.
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    reply=page.locator("#chat .msg.a").last
+    confirm=page.locator('[data-act="coachChangeConfirm"]')
+    async def ask(words):
+        await field.fill(words)
+        await field.press("Enter")
+    await ask("Earlier today on my first barbell bench press set, I did 145 pounds for 10 reps.")
+    await expect(reply).to_contain_text("No set was changed")
+    await expect(confirm).to_have_count(0)
+    assert await page.evaluate("()=>RWDB.get('sessions','sparse-finish')")==saved
+    await ask("Earlier today on my second barbell bench press set, I did 145 pounds for 10 reps.")
+    await expect(reply).to_contain_text("set 2",ignore_case=True)
+    await expect(confirm).to_have_count(1)
+    assert await page.evaluate("()=>RWDB.get('sessions','sparse-finish')")==saved
+    await confirm.click()
+    await page.wait_for_function("async()=> (await RWDB.get('sessions','sparse-finish'))?.exercises[0]?.sets[0]?.w==='145'")
+    corrected=await page.evaluate("()=>RWDB.get('sessions','sparse-finish')")
+    assert corrected["exercises"][0]["sets"]==[{**only,"w":"145","r":"10"}],corrected
+    assert "unrecorded-set-1" not in str(corrected)
+
+    # Two genuinely distinct compacted rounds with original labels 2 and 3.
+    await page.evaluate("""async()=>{
+      const start=Date.now()-86400000-120000;
+      const row=(n,hr)=>({id:'sparse-round-'+n,t:'n',done:true,hr:String(hr),min:'1.50',interval:{work:30,recovery:60},
+        recordedPosition:{position:n,working:n,shared:n,csv:n}});
+      await RWDB.put('sessions','sparse-bike',{id:'sparse-bike',source:'repwright',name:'Sparse rounds',
+        start,end:start+60000,setCount:2,prs:[],
+        exercises:[{uid:'bike',exId:'spin-bike-intervals',name:'Spin bike intervals',kind:'cardio',
+          sets:[row(2,140),row(3,145)]}]});
+    }""")
+    await page.reload()
+    before_bike=await page.evaluate("()=>RWDB.get('sessions','sparse-bike')")
+    await ask("Yesterday on my first spin bike intervals set, average heart rate was 152.")
+    await expect(reply).to_contain_text("No set was changed")
+    await expect(confirm).to_have_count(0)
+    assert await page.evaluate("()=>RWDB.get('sessions','sparse-bike')")==before_bike
+    await ask("Yesterday on my second spin bike intervals set, average heart rate was 152.")
+    await expect(reply).to_contain_text("round 2",ignore_case=True)
+    await expect(confirm).to_have_count(1)
+    await confirm.click()
+    await page.wait_for_function("async()=> (await RWDB.get('sessions','sparse-bike'))?.exercises[0]?.sets[0]?.hr==='152'")
+    await page.reload()
+    old_rounds=before_bike["exercises"][0]["sets"]
+    after_bike=await page.evaluate("()=>RWDB.get('sessions','sparse-bike')")
+    assert after_bike["exercises"][0]["sets"]==[{**old_rounds[0],"hr":"152"},old_rounds[1]]
     assert not forbidden and not errors,(forbidden,errors)
     await ctx.close()
     print("PASS sparse History and Share preserve the exact original set number and its private note boundary.")

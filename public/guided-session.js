@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -429,10 +429,10 @@ window.RWGuidedSession = (() => {
     let lastHeard = null;
     const words = text => String(text || "").toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
     function rememberLine(text) {
-      recentLines.push({words:words(text), at:Date.now()});
+      recentLines.push({words:words(text), at:Date.now(), mayHaveSpoken:session.spoken});
       if (recentLines.length > 6) recentLines.shift();
     }
-    function heardOwnVoice(text) {
+    function heardOwnVoice(text, omitWritten = false) {
       const said = words(text), now = Date.now();
       if (said.length < 3) return false;
       // An echo repeats the coach's words in order; a real reply only shares some of them.
@@ -445,7 +445,18 @@ window.RWGuidedSession = (() => {
         }
         return best;
       };
-      return recentLines.some(line => now - line.at < 15000 && run(line.words) >= Math.max(3, Math.ceil(said.length * 0.8)));
+      return recentLines.some(line => (!omitWritten || line.mayHaveSpoken) && now - line.at < 15000 && run(line.words) >= Math.max(3, Math.ceil(said.length * 0.8)));
+    }
+    // A silent written set preview is not an echo on a fresh, deliberate
+    // check-in. Only the simple measured working-set command can use this
+    // exception; potential spoken lines and normal replay checks still apply.
+    function isSilentMeasuredSet(text,target){
+      const match=/^([1-9]\d{0,2}) reps? at (\d{1,4}(?:\.\d{1,2})?)\s*(lb|lbs|pounds?|kg|kilograms?)[.!]?$/i.exec(text);
+      if(!match||Number(match[1])>200||Number(match[2])<=0||Number(match[2])>2000||
+         (/^k/i.test(match[3])?"kg":"lb")!==state().S.settings.units)return false;
+      const next=currentSet(), lift=next?.e, row=lift?.sets?.[next.si];
+      return !!target&&target===targetKey(next)&&lift?.kind==="strength"&&!lift.timed&&!lift.assisted&&
+        !lift.sides&&!lift.group&&row?.t==="n"&&row.done!==true;
     }
     function repeatedResult(text) {
       const key = words(text).join(" "), now = Date.now();
@@ -1684,7 +1695,7 @@ window.RWGuidedSession = (() => {
       silence();
       const id = ++listenId;
       const path=window.location?.hash;
-      session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort};
+      session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap};
       if(source===manualPortionTap&&typeof savedPortionTurn==="function"&&!prompt&&!session.pending&&!session.localTurn&&
          path==="#train"&&!document.querySelector("#sheet"))
         session.listening.foodTap={scope:session,workout:state().ACTIVE,path,started:Date.now()};
@@ -1797,7 +1808,7 @@ window.RWGuidedSession = (() => {
       if (!enabled() || !session.listening || session.listening.id !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
       clearTimeout(listenTimer);
-      const {target, prompt, explicitFeedback, automaticEffort, foodTap} = session.listening;
+      const {target, prompt, explicitFeedback, automaticEffort, foodTap, manualCheckIn} = session.listening;
       session.listening = null;
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
@@ -1826,7 +1837,8 @@ window.RWGuidedSession = (() => {
       // A new listening window can intentionally repeat a previously unsaved
       // reply to this same prompt. Matching the one-use id still rejects replays.
       const retryingUnsavedEffort = prompt?.type === "effort" && prompt.retryText && currentPrompt(prompt);
-      if (text && (heardOwnVoice(text) || (!retryingUnsavedEffort && repeatedResult(text)))) {
+      const silentMeasuredSet=manualCheckIn&&!session.spoken&&!prompt&&!notice&&!session.pending&&isSilentMeasuredSet(text,target);
+      if (text && (heardOwnVoice(text,silentMeasuredSet) || (!retryingUnsavedEffort && repeatedResult(text)))) {
         status("That sounded like my own voice. Say it again or type it.");
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
         return;
@@ -2305,13 +2317,15 @@ window.RWGuidedSession = (() => {
         render();
         return status("Canceled. Nothing changed.");
       }
-      if(RWGuided.nextMovementQuestion?.(text)||RWGuided.machineDistanceQuestion(text)){
+      const nextFromInterval=command.type==="next"&&!!ACTIVE.interval&&typeof intervalNextRead==="function";
+      if(nextFromInterval||RWGuided.nextMovementQuestion?.(text)||RWGuided.machineDistanceQuestion(text)){
         const scope=session, hadPending=!!scope.pending;
         scope.pending=null;
         if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
         scope.movementReadAt=Date.now();
+        if(nextFromInterval&&scope.localTurn)scope.localTurn.quiet=true;
         if(hadPending)render();
-        const result=await briefTurn?.(text);
+        const result=await (nextFromInterval?intervalNextRead(text):briefTurn?.(text));
         if(session===scope&&available()&&!scope.localTurn?.signal.aborted&&!document.hidden)
           return status(result||"Open Train to see what follows the current movement.");
         return;

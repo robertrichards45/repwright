@@ -1413,6 +1413,81 @@ async def guided_superset_set_order(browser):
     await ctx.close()
 
 
+async def written_preview_is_not_spoken_echo(browser):
+    """An exact new mic window can repeat its own canceled written set review."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    posts=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            posts.append(r.request.url)
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.echoBridge=[];window.RW_NATIVE={guidedCoach:true};
+      window.ReactNativeWebView={postMessage:m=>echoBridge.push(JSON.parse(m))};
+      window.echoResult=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));""")
+    page=await ctx.new_page()
+    errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S;
+      Object.assign(s.settings,{units:'lb',aiConsent:true,aiConsentProvider:'openai',
+        guideAutoStart:false,guideSpoken:false,guideEffort:false,guidedWarmupOffer:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'written-echo',name:'Silent Coach',start:Date.now()-60000,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:'8',rest:30},sets:[{id:'a',t:'n',u:'lb',done:false},{id:'b',t:'n',u:'lb',done:false}]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    now=await page.evaluate("()=>new Date().toISOString()")
+    await page.clock.install(time=now)
+    confirm=page.locator('[data-act="guideConfirm"]')
+    status=page.locator("#guidedStatus")
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    text="8 reps at 135 pounds"
+    async def open_voice():
+        count=await page.evaluate("()=>echoBridge.filter(m=>m.type==='guidedListen').length")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await page.wait_for_function("n=>echoBridge.filter(m=>m.type==='guidedListen').length>n",arg=count)
+        return await page.evaluate("()=>echoBridge.findLast(m=>m.type==='guidedListen').id")
+    async def emit(token):
+        await page.evaluate("([id,text])=>echoResult(id,text)",[token,text])
+
+    original=await read()
+    first=await open_voice()
+    await emit(first)
+    await expect(status).to_contain_text("Barbell bench press, 8 reps at 135 pounds")
+    await expect(confirm).to_be_visible()
+    await page.locator('[data-act="guideCancel"]').click()
+    assert await read()==original
+    await page.clock.fast_forward(3000)
+    second=await open_voice()
+    assert second!=first
+    await emit(first)
+    await expect(confirm).to_have_count(0)
+    assert await read()==original
+    await emit(second)
+    await expect(status).to_contain_text("Barbell bench press, 8 reps at 135 pounds")
+    await expect(confirm).to_be_visible()
+    assert await read()==original and not posts
+    await confirm.click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
+    saved=await read()
+    row=saved[0]["exercises"][0]["sets"][0]
+    assert (row["id"],row["r"],row["w"],row["u"])==("a","8","135","lb")
+    assert saved[0]["exercises"][0]["sets"][1]==original[0]["exercises"][0]["sets"][1] and saved[1]==original[1]
+    assert not posts and not errors,(posts,errors)
+    assert await page.evaluate("()=>!echoBridge.some(m=>m.type==='guidedCue')")
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -1681,6 +1756,7 @@ async def main():
         await numbered_set_once_rest(browser)
         await paired_cardio_metrics(browser)
         await same_weight_review(browser)
+        await written_preview_is_not_spoken_echo(browser)
         await browser.close()
     print("PASS Chromium: typed and deliberate Guided ordinal strength entry require review and save only the exact next set; incomplete and wrong ordinals, stale edits, and written guides do not write or call AI.")
 

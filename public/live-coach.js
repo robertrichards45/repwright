@@ -6,7 +6,7 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
-  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, previewOnly = false,
+  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
     previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
@@ -135,8 +135,9 @@ window.RWLiveCoach = (() => {
         (previewAvailable?"":" Voice samples still need an OpenAI connection and app passcode.");
       controls();
     };
-    const blocked = unavailable || (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia
-      ? "Live voice needs microphone and WebRTC support. Open BeyondRep on your iPhone or in Safari." : "");
+    const unsupported=!window.RTCPeerConnection||!navigator.mediaDevices?.getUserMedia
+      ? "Live voice needs microphone and WebRTC support. Open BeyondRep on your iPhone or in Safari." : "";
+    const liveStartBlocked=()=>(getLiveStartBlock?getLiveStartBlock():unavailable)||unsupported;
     let call = null, playback = null, speech = null;
     let greeted = false, quietHandoff = false;
     const history = [];
@@ -175,7 +176,7 @@ window.RWLiveCoach = (() => {
       start.hidden = previewOnly || !!call;
       turn.hidden = previewOnly || !onDeviceCheckIn || locallyMuted || !!call;
       turn.disabled = !!speech;
-      start.disabled = !!blocked || locallyMuted;
+      start.disabled = !!liveStartBlocked() || locallyMuted;
       if (textInput && sendButton) textInput.disabled = sendButton.disabled = busy;
       if (pending) {
         const description = pendingCommand();
@@ -704,7 +705,7 @@ window.RWLiveCoach = (() => {
     }
 
     async function connect() {
-      if (call || speech || blocked || locallyMuted || previewOnly || !mayStart() || document.hidden || !dialog.isConnected) return;
+      if (call || speech || liveStartBlocked() || locallyMuted || previewOnly || !mayStart() || document.hidden || !dialog.isConnected) return;
       if(navigator.onLine === false) {
         status.textContent = "You’re offline. Use the local workout controls, or tap Start when you’re back online.";
         return;
@@ -737,7 +738,7 @@ window.RWLiveCoach = (() => {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true},
         });
-        if (call !== current || !dialog.isConnected || document.hidden || !mayStart()) {
+        if (call !== current || !dialog.isConnected || document.hidden || !mayStart() || liveStartBlocked()) {
           stream.getTracks().forEach(track => track.stop());
           if (call === current) stop("Conversation ended.");
           return;
@@ -879,7 +880,7 @@ window.RWLiveCoach = (() => {
         const offer = await peer.createOffer();
         await peer.setLocalDescription(offer);
         if (call !== current) return;
-        if (!mayStart() || !dialog.isConnected || document.hidden) { stop("Live voice is no longer allowed.", "paused"); return; }
+        if (!mayStart() || liveStartBlocked() || !dialog.isConnected || document.hidden) { stop("Live voice is no longer allowed.", "paused"); return; }
         const response = await fetch("/api/live-coach", {
           method:"POST",
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
@@ -902,10 +903,23 @@ window.RWLiveCoach = (() => {
       }
     }
 
-    start.disabled = !!blocked;
-    status.textContent = (!previewOnly && blocked) || (!previewAvailable && previewOnly ? "An OpenAI connection and app passcode are needed for voice samples." : "");
+    let lastReadinessText=!previewOnly?liveStartBlocked():"";
+    status.textContent=lastReadinessText||(!previewAvailable&&previewOnly?"An OpenAI connection and app passcode are needed for voice samples.":"");
+    function refreshLiveAvailability(){
+      if(previewOnly||!getLiveStartBlock||call||speech||document.hidden||!dialog.isConnected)return;
+      const next=liveStartBlocked()||"Ready. Tap Start live voice to talk.";
+      // A late health response can enable Start, not replace a newer
+      // check-in/answer or put the user into a billable voice session.
+      if(!status.textContent||status.textContent===lastReadinessText)status.textContent=next;
+      lastReadinessText=next;
+      controls();
+    }
     controls();
-    start.onclick = () => { if(!blocked && mayStart() && !document.hidden && dialog.isConnected) onVoiceConsent?.(); return connect(); };
+    start.onclick=event=>{
+      if(explicitStartOnly&&!event?.isTrusted)return;
+      if(liveStartBlocked()||!mayStart()||document.hidden||!dialog.isConnected||locallyMuted||call||speech)return;
+      onVoiceConsent?.();return connect();
+    };
     turn.onclick = () => listenOnce();
     // RW-VOICE.22: context samples use the exact style, voice and intensity selected.
     const sampleText = (kind, style) => kind === "rally" ? window.RWPersonalities?.get(style).prompts[0]
@@ -956,6 +970,7 @@ window.RWLiveCoach = (() => {
     };
     const background = () => {
       if (document.hidden && (call || speech || playback || readingFeedback || setDraft)) stop("Voice stopped when BeyondRep left the foreground.", "background", {hidden:true});
+      else if (!document.hidden&&getLiveStartBlock) refreshLiveAvailability();
       else if (feedbackCard) controls();
     };
     const observer = new MutationObserver(() => { if (!dialog.isConnected) dispose(); });
@@ -972,6 +987,7 @@ window.RWLiveCoach = (() => {
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("rw-guided-result", receiveSpeech);
+      window.removeEventListener("rw-coach-readiness", refreshLiveAvailability);
       document.removeEventListener("visibilitychange", background);
       feedback?.observe(undefined);
       onDispose?.({quietHandoff});
@@ -985,13 +1001,14 @@ window.RWLiveCoach = (() => {
     window.addEventListener("hashchange", leave);
     window.addEventListener("pagehide", leave);
     window.addEventListener("rw-guided-result", receiveSpeech);
+    if(getLiveStartBlock)window.addEventListener("rw-coach-readiness",refreshLiveAvailability);
     document.addEventListener("visibilitychange", background);
     if(!previewOnly&&!document.hidden){
       // Start in the dialog without opening the phone keyboard or mic.
       const heading=dialog.querySelector("h3");
       if(heading){heading.setAttribute("tabindex","-1");heading.focus?.({preventScroll:true});}
     }
-    if(autoStart) void connect();
+    if(autoStart&&!explicitStartOnly)void connect();
   }
   return {open};
 })();
