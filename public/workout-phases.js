@@ -42,6 +42,76 @@
     const warmup=phaseRoutine(workout,'warmup'),cooldown=phaseRoutine(workout,'cooldown');
     return warmup||cooldown?{version:1,warmup,cooldown}:null;
   }
+  // Exercise routines are optional written preparation/recovery, distinct
+  // from session phases, actual warm-up rows and performed activity.
+  function exercisePhaseRoutine(exercise,phase){
+    return phaseRoutine({phaseRoutines:exercise?.exercisePhaseRoutines},phase);
+  }
+  function scheduledExercisePhaseRoutines(exercise){
+    return scheduledRoutines({phaseRoutines:exercise?.exercisePhaseRoutines});
+  }
+  const plainExercisePhaseItem=item=>!!item&&strengthExercise(item)&&!item.skipped&&!item.timed&&!item.assisted&&!item.sides&&!item.group;
+  function exercisePhaseRoutineFields(item,{phase,rows,canUseActivity}={}){
+    const invalid=message=>({invalid:message});
+    if(!plainExercisePhaseItem(item)||!validPhase(phase)||(rows!==null&&(!Array.isArray(rows)||rows.some(r=>!r||typeof r!=="object"))))
+      return invalid("Choose one regular strength exercise and one optional phase.");
+    const stored=item.exercisePhaseRoutines;
+    if(stored!=null&&(stored.version!==1||Array.isArray(stored)))return invalid("This saved exercise routine could not be verified.");
+    const before=exercisePhaseRoutine(item,phase);
+    let after;
+    try{
+      after=readRoutine(phase,rows??[],id=>typeof canUseActivity==="function"&&canUseActivity(id)===true);
+    }catch(error){return invalid(error.message);}
+    if(JSON.stringify(before)===JSON.stringify(after))return invalid("That exercise sequence hasn’t changed.");
+    const values={...stored,version:1};
+    if(after)values[phase]=after;
+    else delete values[phase];
+    const next={...item};
+    if(Object.keys(values).some(key=>key!=="version"))next.exercisePhaseRoutines=values;
+    else delete next.exercisePhaseRoutines;
+    return {before,after,next};
+  }
+  function exactExercisePhase(workout,exerciseUid,phase,{limits=[],now=Date.now()}={}){
+    const invalid=message=>({invalid:message});
+    if(typeof exerciseUid!=="string"||!exerciseUid.trim()||!validPhase(phase)||!Array.isArray(workout?.exercises)||
+       workout.exercises.some(e=>!e||(e.sets!=null&&(!Array.isArray(e.sets)||e.sets.some(row=>!row)))))
+      return invalid("I couldn’t verify that exact exercise in this workout.");
+    const rows=workout.exercises.flatMap((entry,index)=>entry.uid===exerciseUid?[{entry,index}]:[]);
+    if(rows.length!==1||rows[0].entry.kind!=="strength"||!plainExercisePhaseItem(rows[0].entry)||rows[0].entry.skipped)
+      return invalid("I couldn’t verify that exact exercise in this workout.");
+    if(safety(workout)||(workout.readiness?.level&&workout.readiness.level!=="keep")||!Array.isArray(limits)||limits.length)
+      return invalid("This exercise routine isn’t available with the current readiness or limitations.");
+    if(workout.interval||workout.outdoorRun||workout.phaseTimer||workout.restPausedMs>0||!Number.isFinite(now)||now<0||workout.restEnd>now)
+      return invalid("Finish the active timer before changing an exercise routine.");
+    const {entry,index}=rows[0], work=entry.sets?.filter(row=>row.t!=="w");
+    if(!work?.length||new Set(work.map(row=>row.id)).size!==work.length||work.some(row=>typeof row.id!=="string"||!row.id||row.t!=="n"||row.side||(row.sec!=null&&row.sec!=="")||row.excludeFromWorkout||
+      (row.done!==undefined&&row.done!==false&&row.done!==true)))
+      return invalid("This exercise doesn’t have a verifiable sequence of regular working sets.");
+    if(phase==="warmup"&&work.some(row=>row.done)||phase==="cooldown"&&work.some(row=>row.done!==true||!Number.isSafeInteger(row.at)||row.at<=0||row.at>now))
+      return invalid(phase==="warmup"?"This exercise has already started.":"Finish this exercise’s working sets first.");
+    return {entry,index};
+  }
+  function canEditExercisePhaseRoutine(workout,{exerciseUid,phase,limits,now}={}){
+    const found=exactExercisePhase(workout,exerciseUid,phase,{limits,now});
+    return !!found.entry;
+  }
+  function exercisePhaseRoutineEdit(workout,{exerciseUid,phase,rows,limits,canUseActivity,now}={}){
+    const found=exactExercisePhase(workout,exerciseUid,phase,{limits,now});
+    if(found.invalid)return found;
+    const changed=exercisePhaseRoutineFields(found.entry,{phase,rows,canUseActivity});
+    if(changed.invalid)return changed;
+    // Clone the active workout; exact persisted compare-and-put and Undo are
+    // the app's responsibility, and this helper never writes the result.
+    const draft=JSON.parse(JSON.stringify(workout));
+    if(changed.next.exercisePhaseRoutines)draft.exercises[found.index].exercisePhaseRoutines=JSON.parse(JSON.stringify(changed.next.exercisePhaseRoutines));
+    else delete draft.exercises[found.index].exercisePhaseRoutines;
+    return {before:changed.before,after:changed.after,draft};
+  }
+  function exercisePhaseRoutineView(workout,{exerciseUid,phase,limits,canUseActivity,now}={}){
+    const found=exactExercisePhase(workout,exerciseUid,phase,{limits,now});
+    const rows=found.entry&&exercisePhaseRoutine(found.entry,phase);
+    return rows&&typeof canUseActivity==="function"&&rows.every(({id})=>canUseActivity(id)===true)?rows:null;
+  }
   const routineText=rows=>rows?.map(({id,minutes})=>minutes+' min '+activityLabel(id)).join('; ')||'';
   function readRoutine(phase,rows,canUseActivity){
     const all=Array.from(rows||[]);
@@ -210,6 +280,7 @@
   // record. A target must be re-read from the current workout before every view
   // or notification; an ended or replaced guide cannot award credit or chime.
   const stepWorkout = Symbol('step timer workout');
+  const stepExercise = Symbol('step timer exercise');
   const guideLease = value => typeof value==='symbol'||(value!==null&&typeof value==='object');
   const stepClock = value => Number.isSafeInteger(value)&&value>=0;
   function phaseStepTimerTarget(workout,{phase,lease,index,category,limits=[],canUseActivity}={}){
@@ -221,6 +292,16 @@
     return Object.freeze({lease,phase,index,id:step.id,seconds:step.minutes*60,
       routineKey:JSON.stringify(info.routine),[stepWorkout]:workout});
   }
+  function exercisePhaseStepTimerTarget(workout,{exerciseUid,phase,lease,index,approvedRoutineKey,limits,canUseActivity,now=Date.now()}={}){
+    if(!guideLease(lease)||!Number.isInteger(index)||index<0||!stepClock(now)||
+       typeof approvedRoutineKey!=="string"||!approvedRoutineKey||approvedRoutineKey.length>512)return null;
+    const rows=exercisePhaseRoutineView(workout,{exerciseUid,phase,limits,canUseActivity,now});
+    const step=rows?.[index];
+    if(!step||JSON.stringify(rows)!==approvedRoutineKey)return null;
+    const exercise=workout.exercises.find(entry=>entry.uid===exerciseUid);
+    return Object.freeze({lease,phase,index,id:step.id,seconds:step.minutes*60,routineKey:approvedRoutineKey,exerciseUid,
+      [stepWorkout]:workout,[stepExercise]:exercise});
+  }
   function startPhaseStepTimer(target,now=Date.now()){
     if(!target?.[stepWorkout]||!guideLease(target.lease)||!stepClock(now)||
        !Number.isInteger(target.seconds)||target.seconds<60||target.seconds>900)return null;
@@ -231,7 +312,8 @@
   function phaseStepTimerView(timer,target,now=Date.now()){
     const started=timer?.target;
     if(!started?.[stepWorkout]||!target||!stepClock(now)||!stepClock(timer.deadline)||now<timer.startedAt||
-       started[stepWorkout]!==target[stepWorkout]||started.lease!==target.lease||started.phase!==target.phase||
+       started[stepWorkout]!==target[stepWorkout]||started[stepExercise]!==target[stepExercise]||
+       started.exerciseUid!==target.exerciseUid||started.lease!==target.lease||started.phase!==target.phase||
        started.index!==target.index||started.id!==target.id||started.seconds!==target.seconds||
        started.routineKey!==target.routineKey)return null;
     return {left:Math.max(0,Math.ceil((timer.deadline-now)/1000)),reached:now>=timer.deadline};
@@ -563,6 +645,6 @@
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}${shownSteps}${!suggestion.routine&&phaseRoutine(workout,p)?'<p class="small mute">The saved activity sequence doesn’t fit your current equipment or readiness. Coach’s suggestions are shown instead.</p>':''}<div class="row wrap"><button class="btn sm" data-act="phaseWalkthrough" data-phase="${p}">Go through ${labels[p].toLowerCase()} steps</button>${!t?`<button class="btn sm" data-act="editPhaseOpening" data-phase="${p}">Edit ${labels[p].toLowerCase()} opening</button>${!suggestion.restricted?`<button class="btn sm" data-act="editPhaseRoutine" data-phase="${p}">Edit ${labels[p].toLowerCase()} activity sequence</button>`:''}`:''}</div><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,phaseRoutine,scheduledRoutines,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,phaseStepTimerReached};
+  const api={plan,phaseRoutine,scheduledRoutines,exercisePhaseRoutine,scheduledExercisePhaseRoutines,exercisePhaseRoutineFields,canEditExercisePhaseRoutine,exercisePhaseRoutineEdit,exercisePhaseRoutineView,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,exercisePhaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,phaseStepTimerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

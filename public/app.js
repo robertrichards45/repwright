@@ -1231,6 +1231,49 @@ VIEWS.plan = () => {
   </div></div>`;
 };
 let editBuf = null, planEditSaving=false;
+function plannedLiftPhaseAllowed(item){
+  if(!item||item.group||item.kind==="warmup"||item.kind==="cardio")return false;
+  const movement=EXI.get(item.exId||item.ex);
+  if(!movement||kindOf(movement)!=="strength")return false;
+  const modes=setModesFor(movement);
+  return !modes.timed&&!modes.assisted&&!modes.sides;
+}
+function editPlannedLiftPhase(position,phase){
+  const edit=editBuf, program=prog(), engine=window.RWWorkoutPhases, item=edit?.day?.items?.[position];
+  if(!engine?.exercisePhaseRoutineFields||!edit||!program||!plannedLiftPhaseAllowed(item)||!["warmup","cooldown"].includes(phase))return;
+  const fits=id=>plannedPhaseActivityFits(id,program), before=engine.exercisePhaseRoutine(item,phase), label=liftPhaseLabel(phase);
+  const dialog=sheet(`<h3>Plan ${esc(item.ex)} ${label} steps</h3>
+    <p class="small mute">This edits one lift in the day you’re editing. Your active workout is unchanged. The Plan editor’s week or phase scope applies only after you save the day.</p>
+    ${engine.routineFields(before||[],fits)}<div class="row wrap">
+    <button class="btn pri" id="planLiftPhaseReview">Review steps</button>
+    ${before?'<button class="btn" id="planLiftPhaseClear">Review removing steps</button>':""}
+    <button class="btn" data-act="close">Cancel</button></div>`);
+  const current=()=>route()==="edit"&&edit===editBuf&&program===prog()&&edit.day.items.includes(item)&&plannedLiftPhaseAllowed(item);
+  function review(rows){
+    if(!dialog.isConnected||!current())return toast("The plan changed. Reopen the lift’s steps.");
+    let parsed;
+    try{parsed=rows===null?null:engine.readRoutine(phase,rows,fits);}catch(error){return toast(error.message);}
+    if(JSON.stringify(parsed)===JSON.stringify(before)){closeSheet();return;}
+    // The planned row may have no kind; use a verified catalog strength type
+    // for validation without writing any new catalog fields back to the plan.
+    const checked=engine.exercisePhaseRoutineFields({...item,kind:"strength"},{phase,rows:parsed,canUseActivity:fits});
+    if(checked.invalid)return toast(checked.invalid);
+    const confirm=sheet(`<h3>Review planned ${esc(item.ex)} ${label}</h3>
+      <p class="small mute">Stage in this day only. Nothing is applied until you save the Plan editor, using its displayed scope.</p>
+      ${parsed?`<ol>${parsed.map(({id,minutes})=>`<li>${minutes} min easy ${esc(engine.activityLabel(id))}</li>`).join("")}</ol>`:"<p>Remove this lift’s optional steps from the draft?</p>"}
+      <div class="row wrap"><button class="btn pri" id="planLiftPhaseStage">Keep in plan draft</button><button class="btn" data-act="close">Cancel</button></div>`);
+    $("#planLiftPhaseStage",confirm).onclick=()=>{
+      if(!confirm.isConnected||!current()||parsed?.some(({id})=>!fits(id)))
+        return toast("The plan or available equipment changed. Reopen the lift.");
+      if(checked.next.exercisePhaseRoutines)item.exercisePhaseRoutines=checked.next.exercisePhaseRoutines;
+      else delete item.exercisePhaseRoutines;
+      (edit.liftPhaseDrafts||=new Set()).add(item);
+      closeSheet();render();
+    };
+  }
+  $("#planLiftPhaseReview",dialog).onclick=()=>review(liftPhaseRows(dialog));
+  const clear=$("#planLiftPhaseClear",dialog);if(clear)clear.onclick=()=>review(null);
+}
 VIEWS.edit = () => {
   const p = prog(); if (!p) return VIEWS.plan();
   const [wkText,dowText,scope,...planParts] = routeArg().split(":");
@@ -1250,7 +1293,9 @@ VIEWS.edit = () => {
   ${window.RWWorkoutPhases?["warmup","cooldown"].map(phase=>`<details class="card stack" data-plan-phase-routine="${phase}" ${editBuf.phaseRoutineValues?.[phase]?"open":""}><summary>Optional ${phase==="warmup"?"warm-up":"cool-down"} activity sequence</summary><p class="small mute">Choose 2 or 3 different easy activities, up to 15 minutes total. This replaces the suggested opening on the selected day without changing the phase timer or logging activity.</p>${RWWorkoutPhases.routineFields(editBuf.phaseRoutineValues?.[phase]||RWWorkoutPhases.phaseRoutine(D,phase)||[],id=>plannedPhaseActivityFits(id,p))}</details>`).join(""):""}
   ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
     <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(it.sets)}"></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
-    <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label></div>`).join("")}
+    <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label>
+    ${window.RWWorkoutPhases?.exercisePhaseRoutineFields&&plannedLiftPhaseAllowed(it)?`<details><summary>Optional lift steps</summary><div class="row wrap">
+      ${["warmup","cooldown"].map(phase=>{const rows=RWWorkoutPhases.exercisePhaseRoutine(it,phase);return `<button class="btn sm" data-act="edLiftPhase" data-i="${i}" data-phase="${phase}">${rows?"Edit":"Add"} lift ${liftPhaseLabel(phase)} steps</button>`;}).join("")}</div></details>`:""}</div>`).join("")}
   <div class="row"><button class="btn" data-act="edAdd">${ic("plus",18)} Add exercise</button><button class="btn" data-premium="saveBlock">Save a workout block</button><button class="btn" data-premium="insertBlock">Insert a workout block</button><button class="btn" data-premium="editBalance">Preview balance</button></div>
   <div class="row sticky-actions"><button class="btn pri" data-act="edSave">Save changes</button><a class="btn ghost" href="#plan" data-act="edCancel">Cancel</a></div>
   <div class="row"><button class="btn" data-act="edDup">Duplicate this day</button></div></div>`;
@@ -1278,6 +1323,12 @@ async function persistDayEdit(copy=false) {
   const draft=JSON.parse(JSON.stringify(edit.day));
   if(window.RWWorkoutPhases){
     try {
+      for(const item of edit.day.items){
+        if(!edit.liftPhaseDrafts?.has(item)||!item.exercisePhaseRoutines)continue;
+        const steps=window.RWWorkoutPhases.scheduledExercisePhaseRoutines?.(item);
+        if(!plannedLiftPhaseAllowed(item)||!steps||[...(steps.warmup||[]),...(steps.cooldown||[])].some(({id})=>!plannedPhaseActivityFits(id,p)))
+          return toast("A lift or its available equipment changed. Reopen its optional steps before saving.");
+      }
       const targets=edit.phaseTargetValues?RWWorkoutPhases.readTargets(edit.phaseTargetValues):RWWorkoutPhases.scheduledTargets(draft);
       if(targets)draft.phaseTargets=targets;else delete draft.phaseTargets;
       if(edit.phaseActivityValues){
@@ -1480,6 +1531,10 @@ function makeExercise(item) {
   }
   for(const set of out.sets)if(builtInTimedHold(out,set))set.sec="";
   if (k === "strength") { const m = setModesFor(x); if (m.timed) out.timed = true; if (m.assisted) out.assisted = true; if (m.sides) { out.sides = true; applySides(out, true); } }
+  if(k==="strength"&&!out.group&&!out.timed&&!out.assisted&&!out.sides&&!out.sets.some(z=>builtInTimedHold(out,z))){
+    const liftPhases=window.RWWorkoutPhases?.scheduledExercisePhaseRoutines?.(item);
+    if(liftPhases)out.exercisePhaseRoutines=liftPhases;
+  }
   return out;
 }
 function feedbackProposal(workout, exercise, sessions = SESS) {
@@ -1921,8 +1976,68 @@ function editPhaseRoutine(workout,phase){
   save.onclick=()=>apply(false);
   if(reset)reset.onclick=()=>apply(true);
 }
+const liftPhaseLabel=phase=>phase==="warmup"?"warm-up":"cool-down";
+function liftPhaseReady(workout,exercise,phase){
+  const engine=window.RWWorkoutPhases;
+  return !!workout&&workout===ACTIVE&&!!exercise&&
+    !!engine?.canEditExercisePhaseRoutine?.(workout,{exerciseUid:exercise.uid,phase,limits:trainingProfile().limits});
+}
+function showLiftPhase(workout,exercise,phase){
+  if(!liftPhaseReady(workout,exercise,phase))return false;
+  return phaseWalkthrough(workout,phase,exercise);
+}
+function liftPhaseRows(container){
+  const minutes=[...container.querySelectorAll("[data-phase-routine-minutes]")];
+  return [...container.querySelectorAll("[data-phase-routine-activity]")].map((field,i)=>({id:field.value,minutes:minutes[i].value}));
+}
+function editLiftPhase(workout,exercise,phase){
+  if(!liftPhaseReady(workout,exercise,phase))return toast("This lift’s optional phase can’t be edited right now.");
+  const engine=window.RWWorkoutPhases,label=liftPhaseLabel(phase), expected=guidedWorkoutKey(workout);
+  const original=engine.exercisePhaseRoutine(exercise,phase), fits=id=>phaseActivityFits(workout,id);
+  const dialog=sheet(`<h3>Edit ${esc(exercise.name)} ${label} steps</h3>
+    <p class="small mute">This lift, this workout only. Use two or three easy activities. This won’t change your plan, sets or timers.</p>
+    ${engine.routineFields(original||[],fits)}
+    <div class="row wrap"><button class="btn pri" id="liftPhaseReview">Review steps</button>
+    ${original?'<button class="btn" id="liftPhaseClear">Review removing steps</button>':""}<button class="btn" data-act="close">Cancel</button></div>`);
+  function review(rows){
+    if(!dialog.isConnected||guidedWorkoutKey(workout)!==expected||!liftPhaseReady(workout,exercise,phase))
+      return toast("The workout changed. Reopen the lift’s options.");
+    let parsed;
+    try{parsed=rows===null?null:engine.readRoutine(phase,rows,fits);}catch(error){return toast(error.message);}
+    if(JSON.stringify(parsed)===JSON.stringify(original)){closeSheet();return;}
+    const request={exerciseUid:exercise.uid,phase,rows:parsed,limits:trainingProfile().limits,canUseActivity:fits};
+    const edit=engine.exercisePhaseRoutineEdit(workout,request);
+    if(!edit?.draft)return toast(typeof edit?.invalid==="string"?edit.invalid:"This lift’s steps can’t be changed right now.");
+    const confirm=sheet(`<h3>Review ${esc(exercise.name)} ${label}</h3><p class="small mute">This lift, this workout only. No sets or timers change.</p>
+      ${parsed?`<ol>${parsed.map(({id,minutes})=>`<li>${minutes} min easy ${esc(engine.activityLabel(id))}</li>`).join("")}</ol>`:"<p>Remove this lift’s optional steps?</p>"}
+      <div class="row wrap"><button class="btn pri" id="liftPhaseCommit">Save for this workout</button><button class="btn" data-act="close">Cancel</button></div>`);
+    const button=$("#liftPhaseCommit",confirm);
+    button.onclick=async()=>{
+      if(button.disabled||!confirm.isConnected)return;
+      button.disabled=true;
+      const result=await commitActivePhaseSetting(workout,expected,edit.draft,"exercises",
+        ()=>confirm.isConnected&&liftPhaseReady(workout,exercise,phase)&&(!parsed||parsed.every(({id})=>fits(id))));
+      if(!result.ok){button.disabled=false;return toast(result.message);}
+      if(confirm.isConnected)closeSheet();
+      if(route()==="train"){render();guide.nextCue(false,true);}
+      offerUndoPhaseSetting(result,"exercises",parsed?"Optional steps saved for this lift only.":"Optional steps removed for this lift only.");
+    };
+  }
+  $("#liftPhaseReview",dialog).onclick=()=>review(liftPhaseRows(dialog));
+  const clear=$("#liftPhaseClear",dialog);if(clear)clear.onclick=()=>review(null);
+}
 function coachPhaseGuideTurn(words){
   const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[.!]+$/,"");
+  const lift=/^(?:show|review) (?:my |the )?(warm[ -]?up|cool[ -]?down) steps for (.+)$/.exec(text);
+  if(lift){
+    if(!ACTIVE)return "Start your workout in Train to open the steps.";
+    const phase=lift[1].startsWith("warm")?"warmup":"cooldown";
+    const name=RWCoachActions.normalize(lift[2]);
+    const matches=ACTIVE.exercises.filter(exercise=>RWCoachActions.normalize(exercise.name)===name);
+    return matches.length===1&&showLiftPhase(ACTIVE,matches[0],phase)?
+      "The optional steps for that lift are open. No timer or log started.":
+      "I couldn’t find available steps for one exact lift. Check the exercise options in Train.";
+  }
   const phase=/^(?:show|review|go through|guide me through) (?:my |the )?(warm[ -]?up|cool[ -]?down) steps$/.exec(text);
   if(phase){
     if(!ACTIVE)return "Start your workout in Train to open the steps.";
@@ -1936,29 +2051,44 @@ function coachPhaseGuideTurn(words){
   if(!action||!phaseGuideController?.dialog.isConnected)return null;
   return phaseGuideController.advance(action);
 }
-function phaseWalkthrough(workout,phase){
+function phaseWalkthrough(workout,phase,lift=null){
   const engine=window.RWWorkoutPhases;
   if(!workout||!engine||!["warmup","cooldown"].includes(phase))return;
+  const ownerPath=location.hash, lease={};
+  const options=()=>({phase,limits:trainingProfile().limits,canUseActivity:id=>phaseActivityFits(workout,id)});
   const read=()=>{
-    if(ACTIVE!==workout||!engine.canChange(workout,phase)||engine.records(workout)[phase])return null;
+    if(ACTIVE!==workout||location.hash!==ownerPath)return null;
+    if(lift){
+      if(!workout.exercises.includes(lift))return null;
+      const rows=engine.exercisePhaseRoutineView?.(workout,{...options(),exerciseUid:lift.uid});
+      return rows&&{routine:rows,stepKeys:rows.map(({id})=>id),
+        steps:rows.map(({id,minutes})=>`${minutes} min easy ${engine.activityLabel(id)}`)};
+    }
+    if(!engine.canChange(workout,phase)||engine.records(workout)[phase])return null;
     const info=engine.plan(phase,phaseCategory(workout),workout,trainingProfile().limits,id=>phaseActivityFits(workout,id));
     return info.warning?null:info;
   };
   const initial=read();
   if(!initial?.steps.length){toast("This phase isn’t available right now. Check Train.");return false;}
   const label=phase==="warmup"?"Warm-up":"Cool-down", original=JSON.stringify(initial.steps);
-  const authored=!!initial.authoredWarmup;
-  const sameGuide=info=>info&&!!info.authoredWarmup===authored&&JSON.stringify(info.steps)===original;
-  const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!authored&&!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
-  const canonical=keys.map((_,index)=>index), stored=workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
+  const authored=!!initial.authoredWarmup, approvedRoutineKey=lift?JSON.stringify(initial.routine):null;
+  const sameGuide=info=>info&&!!info.authoredWarmup===authored&&JSON.stringify(info.steps)===original&&
+    (!lift||JSON.stringify(info.routine)===approvedRoutineKey);
+  const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!lift&&!authored&&!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
+  const canonical=keys.map((_,index)=>index), stored=!lift&&workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
   let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null;
-  const ownerPath=location.hash, lease={};
   const clearStepTimer=()=>{stepAlarm?.controller?.abort();stepAlarm=null;stepTimer=null;};
-  const timerTarget=()=>!authored&&ACTIVE===workout&&location.hash===ownerPath&&dialog.isConnected&&
-    restEnd<=Date.now()&&!pausedLiftingRestMs(workout)&&!workoutPhaseWrite&&!finishingWorkout&&!workout.interval&&!workout.outdoorRun&&
-    engine.phaseStepTimerTarget(workout,{phase,lease,index:order[cursor],category:phaseCategory(workout),
-      limits:trainingProfile().limits,canUseActivity:id=>phaseActivityFits(workout,id)});
-  const dialog=sheet(`<h3>${label} steps</h3><p class="small mute">Go at an easy pace. ${initial.routine?"Timed steps have optional countdowns. Start each countdown yourself; nothing is recorded.":"This guide doesn’t start a timer or record activity."}</p><div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">Close guide</button></div>`);
+  const timerTarget=()=>{
+    if(authored||ACTIVE!==workout||location.hash!==ownerPath||!dialog.isConnected||
+       restEnd>Date.now()||pausedLiftingRestMs(workout)||workoutPhaseWrite||finishingWorkout||workout.interval||workout.outdoorRun)return null;
+    const settings={...options(),lease,index:order[cursor]};
+    return lift?engine.exercisePhaseStepTimerTarget?.(workout,{...settings,exerciseUid:lift.uid,approvedRoutineKey}):
+      engine.phaseStepTimerTarget(workout,{...settings,category:phaseCategory(workout)});
+  };
+  const title=lift?`${esc(lift.name)} ${liftPhaseLabel(phase)} steps`:`${label} steps`;
+  const intro=lift?"These are optional steps for this lift. Start each countdown yourself. Nothing is logged.":
+    initial.routine?"Timed steps have optional countdowns. Start each countdown yourself; nothing is recorded.":"This guide doesn’t start a timer or record activity.";
+  const dialog=sheet(`<h3>${title}</h3><p class="small mute">Go at an easy pace. ${intro}</p><div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">${lift?"Close steps":"Close guide"}</button></div>`);
   const host=$("#phaseStepGuide",dialog);
   const draw=()=>{
     if(!dialog.isConnected)return;
@@ -1969,7 +2099,7 @@ function phaseWalkthrough(workout,phase){
     }
     const sequence=engine.stepSequence(current.steps,order);
     if(cursor<0){
-      host.innerHTML=`<p class="small mute">${esc(current.note||"")} ${authored?"These are the steps saved in your plan. They stay in their planned order.":current.routine?"Your saved activities are in order. Edit the activity sequence in Train to change them.":"The easy opening stays first. You can reorder later suggestions for this guide or save them for this workout only."}</p>
+      host.innerHTML=`<p class="small mute">${esc(current.note||"")} ${authored?"These are the steps saved in your plan. They stay in their planned order.":current.routine?(lift?"Your saved activities are in order. Open this lift’s options to change them.":"Your saved activities are in order. Edit the activity sequence in Train to change them."):"The easy opening stays first. You can reorder later suggestions for this guide or save them for this workout only."}</p>
         <ol>${sequence.map((row,i)=>`<li><p>${esc(row.text)}</p>${!authored&&!current.routine&&i>0&&sequence.length>2?`<div class="row wrap">
         <button type="button" class="btn sm" data-step-move="-1" data-step-index="${i}" aria-label="Move step ${i+1} up" ${i<2?"disabled":""}>Move up</button>
         <button type="button" class="btn sm" data-step-move="1" data-step-index="${i}" aria-label="Move step ${i+1} down" ${i===sequence.length-1?"disabled":""}>Move down</button>
@@ -1979,7 +2109,7 @@ function phaseWalkthrough(workout,phase){
       return;
     }
     if(cursor>=sequence.length){
-      host.innerHTML=`<p role="status">End of ${label.toLowerCase()} guide. Nothing was recorded. Log only what you actually did in Train, or move on.</p><button type="button" class="btn sm" data-step-guide="restart">Review steps again</button>`;
+      host.innerHTML=`<p role="status">End of ${label.toLowerCase()} guide. Nothing was recorded.${lift?" Move on when ready.":" Log only what you actually did in Train, or move on."}</p><button type="button" class="btn sm" data-step-guide="restart">Review steps again</button>`;
       return;
     }
     const countdown=timerTarget(), clock=stepTimer&&engine.phaseStepTimerView(stepTimer,countdown);
@@ -2645,6 +2775,7 @@ function exCard(e, ei) {
     <div class="hd"><div class="grow"><button class="nm" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${esc(e.name)}</button>
     <div class="tgt">${e.target ? `Target ${esc(e.target.sets)} × ${esc(e.target.reps)} · ${esc(e.target.load || "")} · rest ${Math.round((e.target.rest || 0) / 6) / 10} min` : "No target — log what you do"}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
+    ${["warmup","cooldown"].filter(phase=>window.RWWorkoutPhases?.exercisePhaseRoutine?.(e,phase)?.every(({id})=>phaseActivityFits(ACTIVE,id))&&liftPhaseReady(ACTIVE,e,phase)).map(phase=>`<button class="btn sm" data-act="showLiftPhase" data-phase="${phase}" data-ei="${ei}">View optional ${liftPhaseLabel(phase)} steps</button>`).join("")}
     ${canSetWorkoutLoadLimit(e)?`<div class="row">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
     ${limit?`<p class="small" data-workout-limit-warning role="status" ${overLimit?"":"hidden"}>A working weight is above the equipment limit. Review it before your next set.</p>`:""}
     ${e.feedbackAdjustment ? `<p class="small mute">${esc(e.feedbackAdjustment)}</p>` : ""}
@@ -4267,6 +4398,7 @@ async function dispatchNumberedTimedSet(workout,action) {
     return {ok:false,reason:error?.message==="guided_stale"?"changed":"unverified",message:timedSetUnverified};
   } finally { guidedWrite=false; }
 }
+const separateSetRestHint="Review the rest timer and the set separately. Nothing was saved or changed.";
 const setWithRestHint="In Train, open Guided Coach and give one exact set and rest duration, like “Second set done: 7 reps at 135 pounds, then rest for 90 seconds.” Nothing was logged or started.";
 const setWithRestIntent=type=>type==="log_set_with_rest"||type==="invalid_set_with_rest";
 const setWithRestChanged="The workout, exact set, or timer changed. Nothing was logged or started.";
@@ -8954,8 +9086,8 @@ function legacyCoachVoice() {
 }
 const incompleteNumberedSetHelp="Give the actual reps and weight with a unit (lb or kg), or say bodyweight. Nothing was logged.";
 function liveCoachSetDraft(workout,words) {
-  const explicitKind=RWGuided.parse(words).type;
-  if(setWithRestIntent(explicitKind))return {text:setWithRestHint};
+  const parsed=RWGuided.parse(words), explicitKind=parsed.type;
+  if(setWithRestIntent(explicitKind))return {text:parsed.separateActions?separateSetRestHint:setWithRestHint};
   if(repeatSameLoadIntent(explicitKind))
     return {text:"Use the Guided or typed Coach check-in to review the previous load locally. Nothing was logged."};
   if(explicitKind==="incomplete_numbered_set")return {text:incompleteNumberedSetHelp};
@@ -9083,6 +9215,7 @@ function liveCoach(previewOnly = false) {
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
   const releaseGuidance = guide.holdConversation();
+  let separateSetRestAt=null;
   releaseIdleWorkoutAudio();
   const openedWorkout = !previewOnly ? ACTIVE : null;
   const localLastSet = () => openedWorkout && ACTIVE === openedWorkout ? lastStrengthSet(openedWorkout) : null;
@@ -9107,7 +9240,7 @@ function liveCoach(previewOnly = false) {
     commandTurn:!previewOnly ? async (words,signal,options) => {
       if(signal.aborted)return null;
       if(RWGuided.isUnscopedPresentPain?.(words)){
-        releaseGuidance.revokeForUnscopedPain?.();
+        releaseGuidance.revokeUnrelatedReview?.();
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text||presentPainReadOnly,quiet:true};
       }
@@ -9116,6 +9249,14 @@ function liveCoach(previewOnly = false) {
       const start=coachStartTodayWorkout(words,()=>!signal.aborted);
       if(start){const result=await start;return {text:result.text,quiet:true};}
       const localIntent=RWGuided.parse(words), restIntent=localIntent.type;
+      if(localIntent.separateActions){
+        releaseGuidance.revokeUnrelatedReview?.();
+        separateSetRestAt=Date.now();
+        return {text:separateSetRestHint,quiet:true};
+      }
+      if(separateSetRestAt!==null&&Date.now()-separateSetRestAt<90000&&["confirm","cancel"].includes(restIntent))
+        return {text:"Open the exact workout review before making a change.",quiet:true};
+      if(!["ignore","confirm","cancel"].includes(restIntent))separateSetRestAt=null;
       if(commandEnabled&&!localIntent.casual&&["confirm","cancel"].includes(restIntent)&&releaseGuidance.privateApproval?.(
         Math.max(recentMovementNoWriteReply(words,localIntent)??0,recentRestNoWriteReply(words,localIntent)??0)))
         return releaseGuidance.command?.(words,signal,options);
@@ -9182,9 +9323,11 @@ function liveCoach(previewOnly = false) {
         return {text:"Use the on-device Coach check-in to read your saved reps-in-reserve rating.",saved:false};
       if(namedSetStatusRequest(words)||namedRoundStatusRequest(words))
         return {text:"Use the on-device Coach check-in to read your saved set or round details.",saved:false};
-      const timerIntent=RWGuided.parse(words).type;
+      const parsed=RWGuided.parse(words), timerIntent=parsed.type;
       if(timedSetCheckInKind(timerIntent))return {text:timedSetCheckInHint,saved:false};
-      if(setWithRestIntent(timerIntent))return {text:setWithRestHint,saved:false};
+      if(setWithRestIntent(timerIntent))return {text:parsed.separateActions?separateSetRestHint:setWithRestHint,saved:false};
+      if(separateSetRestAt!==null&&Date.now()-separateSetRestAt<90000&&["confirm","cancel"].includes(timerIntent))
+        return {text:"Open the exact workout review before making a change.",saved:false};
       if(intervalEditIntent(timerIntent)||pendingCoachChange()?.intervalTimer)
         return {text:"Use the local cardio timer review in BeyondRep. Nothing was changed here.",saved:false};
       if(timerIntent==="get_rest_timer"||restTimerEditIntent(timerIntent)||pendingCoachChange()?.restTimer)
@@ -12226,7 +12369,9 @@ async function ask(q) {
     const music=coachMusicTurn(q);
     if(music){const result=await music;if(result?.text)await coachPost(q,result.text);return;}
     const explicitCheckIn=RWGuided.parse(q);
-    if(setWithRestIntent(explicitCheckIn.type)){await coachPost(q,setWithRestHint,{movementNoWriteAt:Date.now()});return;}
+    if(setWithRestIntent(explicitCheckIn.type)){
+      await coachPost(q,explicitCheckIn.separateActions?separateSetRestHint:setWithRestHint,{movementNoWriteAt:Date.now()});return;
+    }
     if(explicitCheckIn.type==="invalid_set_effort_rir"){
       await coachPost(q,completeSetRirHelp,{movementNoWriteAt:Date.now()});return;
     }
@@ -12469,6 +12614,7 @@ function bestSwap(e, eq, exs) {
   return top ? {...top.x, why:top.reasons} : null;
 }
 function applySwap(e, x) {
+  if(e.exId!==x.id)delete e.exercisePhaseRoutines;
   e.exId = x.id;
   e.name = x.n;
   e.kind = kindOf(x);
@@ -13296,7 +13442,8 @@ document.addEventListener("click", async e => {
     case "dupProgram": { const p = prog(); const c = JSON.parse(JSON.stringify(p)); c.id = uid(); c.name = p.name + " (copy)"; c.revisions = []; c.original = JSON.parse(JSON.stringify(p.blocks)); PROGS[c.id] = c; await saveProgram(c); toast("Duplicated — activate it under Saved plans"); render(); break; }
     case "edMove": { const D = editBuf.day, i = +b.dataset.i, j = i + +b.dataset.d; if (j >= 0 && j < D.items.length) [D.items[i], D.items[j]] = [D.items[j], D.items[i]]; render(); break; }
     case "edDel": editBuf.day.items.splice(+b.dataset.i, 1); render(); break;
-    case "edSwap": { const i = +b.dataset.i; const it = editBuf.day.items[i]; pickExercise("Swap exercise", {pattern:exOf(it.exId || it.ex).p || null, profile:trainingProfile(prog())}, id => { it.ex = exOf(id).n; it.exId = id; render(); }); break; }
+    case "edLiftPhase": editPlannedLiftPhase(Number(b.dataset.i),b.dataset.phase);break;
+    case "edSwap": { const i = +b.dataset.i; const it = editBuf.day.items[i]; pickExercise("Swap exercise", {pattern:exOf(it.exId || it.ex).p || null, profile:trainingProfile(prog())}, id => { if((it.exId||it.ex)!==id)delete it.exercisePhaseRoutines;it.ex = exOf(id).n; it.exId = id; render(); }); break; }
     case "edAdd": pickExercise("Add exercise", {profile:trainingProfile(prog())}, id => { editBuf.day.items.push({ex:exOf(id).n, exId:id, sets:3, reps:"10", load:"Could do 2 more reps", rest:90, note:"", uid:uid()}); render(); }); break;
     case "edSave": await persistDayEdit(false); break;
     case "edDup": await persistDayEdit(true); break;
@@ -13451,7 +13598,9 @@ document.addEventListener("click", async e => {
     case "coachMode": void applyCoachMode(b.dataset.mode); break;
     case "coachFeedback": coachFeedbackSheet(); break;
     case "coachFeedbackPick": void coachFeedbackPick(b.dataset.kind); break;
-    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}" data-guide-from="${esc(e2.uid)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button><button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
+    case "editLiftPhase": editLiftPhase(A,A?.exercises[ei],b.dataset.phase); break;
+    case "showLiftPhase": if(!showLiftPhase(A,A?.exercises[ei],b.dataset.phase))toast("Those steps aren’t available right now.");break;
+    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}" data-guide-from="${esc(e2.uid)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button>${["warmup","cooldown"].filter(phase=>liftPhaseReady(A,e2,phase)).map(phase=>`<button class="li" data-act="editLiftPhase" data-phase="${phase}" data-ei="${ei}">Edit optional ${liftPhaseLabel(phase)} steps</button>`).join("")}<button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }

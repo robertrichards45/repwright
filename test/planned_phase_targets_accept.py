@@ -59,11 +59,46 @@ async def main():
           await RWDB.put('programs',id,plan);
         }""")
         await page.reload()
+        # Stage one exact lift for one named week before saving the day.
+        plans_before=await page.evaluate("()=>RWDB.all('programs')")
+        seeded=plans_before[0][1]
+        target_day=next(d for d in seeded["blocks"][0]["days"] if d["dow"]==1)
+        await page.goto(BASE+"/#edit/1:1:week")
+        first=page.get_by_role("button",name="Add lift warm-up steps",exact=True).first
+        # Open the first eligible lift's collapsed section before activating.
+        await page.locator('summary',has_text='Optional lift steps').first.click()
+        exercise_index=int(await first.get_attribute("data-i"))
+        phase_name=target_day["items"][exercise_index]["ex"]
+        await first.click()
+        drawer=page.get_by_role("dialog",name=f"Plan {phase_name} warm-up steps")
+        await drawer.get_by_label("Activity 1",exact=True).select_option("spin-bike-steady")
+        await drawer.get_by_label("Step 1 planned minutes",exact=True).fill("2")
+        await drawer.get_by_label("Activity 2",exact=True).select_option("rowing-machine-steady")
+        await drawer.get_by_label("Step 2 planned minutes",exact=True).fill("3")
+        await drawer.get_by_role("button",name="Review steps").click()
+        review=page.get_by_role("dialog",name=f"Review planned {phase_name} warm-up")
+        await expect(review).to_contain_text("2 min easy stationary bike")
+        await expect(review).to_contain_text("3 min easy rowing machine")
+        await review.get_by_role("button",name="Keep in plan draft").click()
+        assert await page.evaluate("()=>RWDB.all('programs')")==plans_before
+        assert await page.evaluate("()=>RWDB.get('kv','active')") is None
+        await page.get_by_role("button",name="Save changes",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Saved for week 1 only")
+        planned=(await page.evaluate("()=>RWDB.all('programs')"))[0][1]
+        week1=next(d for d in planned["blocks"][0]["days"] if d["dow"]==1)
+        recipe=week1["items"][exercise_index]["exercisePhaseRoutines"]
+        assert recipe["warmup"]==[{"id":"spin-bike-steady","minutes":2},{"id":"rowing-machine-steady","minutes":3}]
+        assert {**week1, "items":target_day["items"]}==target_day
+        assert target_day["items"][:exercise_index]+target_day["items"][exercise_index+1:]==week1["items"][:exercise_index]+week1["items"][exercise_index+1:]
+        assert all("exercisePhaseRoutines" not in it for b in planned["blocks"] if 1 not in b["weeks"] for d in b["days"] for it in d["items"])
+        await page.goto(BASE+"/#today")
         await page.get_by_role("button",name="Start workout:",exact=False).click()
         skip=page.locator("#rcSkip")
         if await skip.is_visible(): await skip.click()
         phases=page.get_by_role("region",name="Workout preparation and recovery")
         await expect(phases.locator("#phaseTarget_warmup")).to_have_value("7")
+        rows=(await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"]
+        assert sum(row.get("exercisePhaseRoutines",{}).get("warmup")==recipe["warmup"] for row in rows)==1,rows
         await expect(page.locator("#guidedStatus")).to_contain_text("Start with your planned warm-up")
         await expect(page.locator("#guidedStatus")).not_to_contain_text("Next up,")
         assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("prePost")

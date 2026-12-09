@@ -221,6 +221,29 @@ async def run():
                 assert await page.evaluate(f"()=>{player}.paused")
                 await dictate_music("Hey Coach, play my workout music","Workout music is playing.")
                 assert await page.evaluate(f"()=>!{player}.paused")
+                await dictate_music("Hey Coach, pause my workout music","Workout music is paused.")
+                voice_resume=page.get_by_role("button",name="Resume workout music",exact=True)
+                await expect(voice_resume).to_have_count(0)
+                voice_calls=len(handshakes)
+                await page.evaluate(f"""()=>{{
+                  window.voiceResumePlayer={player};
+                  window.voiceResumeSource=voiceResumePlayer.src;
+                  window.voiceResumeTime=voiceResumePlayer.currentTime;
+                  window.voicePlayCalls=0;
+                  const play=voiceResumePlayer.play.bind(voiceResumePlayer);
+                  voiceResumePlayer.play=()=>{{
+                    if(++voicePlayCalls===1)return Promise.reject(new DOMException("Needs a tap","NotAllowedError"));
+                    return play();
+                  }};
+                }}""")
+                await dictate_music("Hey Coach, resume my workout music","Tap Resume workout music in Train. The browser needs a tap.")
+                await expect(voice_resume).to_be_visible()
+                assert await page.evaluate("()=>voicePlayCalls===1&&voiceResumePlayer.paused")
+                await voice_resume.click()
+                await page.wait_for_function("()=>!voiceResumePlayer.paused")
+                assert await page.evaluate(f"()=>{player}===voiceResumePlayer&&voiceResumePlayer.src===voiceResumeSource&&voiceResumePlayer.currentTime>=voiceResumeTime&&voicePlayCalls===2")
+                await expect(voice_resume).to_have_count(0)
+                assert len(handshakes)==voice_calls and await page.evaluate("()=>RWDB.get('kv','active')")==before
                 # Keep the native fixture scoped to these local voice commands.
                 await page.evaluate("()=>{delete window.ReactNativeWebView;delete window.RW_NATIVE;}")
                 await launch.click()

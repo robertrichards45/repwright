@@ -10,6 +10,8 @@ window.RWGuidedSession = (() => {
     const timedSetWrite=type=>type==="log_timed_set";
     const setWithRestIntent=type=>type==="log_set_with_rest"||type==="invalid_set_with_rest";
     const setWithRestWrite=type=>type==="log_set_with_rest";
+    const separateSetRestCopy="Review the rest timer and the set separately. Nothing was saved or changed.";
+    const separateSetRestReply=words=>/^(?:yes|yeah|yep|sure|ok|okay|confirm|do it|go ahead|apply it|save it|sounds good|no|nope|cancel)[.! ]*$/i.test(words.trim());
     const scopedWrite=type=>timedSetWrite(type)||setWithRestWrite(type);
     const resting=()=>state().restPaused||state().restEnd>0;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
@@ -259,7 +261,7 @@ window.RWGuidedSession = (() => {
       const privateReview=()=>scope.pending?.repeatSameLoad===true||privateMetric(scope.pending?.command?.type)||scopedWrite(scope.pending?.command?.type)||timerEdit(scope.pending?.command?.type);
       release.privateApproval = after => ownsPanel()&&privateReview()&&scope.pending.expiry>Date.now()&&scope.pending.createdAt>after;
       release.revokePrivateReview = () => {if(ownsPanel()&&privateReview())scope.pending=null;};
-      release.revokeForUnscopedPain=()=>{if(ownsPanel())invalidateUnscopedPainReview(scope);};
+      release.revokeUnrelatedReview=()=>{if(ownsPanel())invalidateUnscopedPainReview(scope);};
       const isEffortReply = text => {
         const value = text.trim();
         if (!value || value.includes("?")) return false;
@@ -331,6 +333,12 @@ window.RWGuidedSession = (() => {
           return {text:presentPainReadOnly,quiet:true};
         }
         const parsed = RWGuided.parse(text);
+        if(parsed.separateActions){
+          rejectSeparateSetRest(scope);
+          return {text:separateSetRestCopy,quiet:true};
+        }
+        if(scope.separateSetRestAt!=null&&Date.now()-scope.separateSetRestAt<90000&&separateSetRestReply(text))
+          return {text:"Open the exact workout review before making a change.",quiet:true};
         if(setWithRestIntent(parsed.type)||setWithRestWrite(scope.pending?.command?.type)&&["confirm","cancel"].includes(parsed.type))
           return {text:"Close this conversation and use Guided Coach in Train to review the exact set and one-time rest. Nothing was logged or started.",quiet:true};
         if(parsed.type==="workout_editor"){
@@ -760,6 +768,7 @@ window.RWGuidedSession = (() => {
     const skipFeedbackReply = text => /^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim());
     async function answerPrompt(text, target = prompted, explicit = false, spokenSkip = false, nativeAnswer = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
+      if(RWGuided.parse(text).separateActions)return rejectSeparateSetRest(session);
       if(target.type!=="effort"&&RWGuided.isUnscopedPresentPain?.(text))return showUnscopedPain();
       if(privateSetStatusRequested?.(text)||actualRirIntent?.(text))
         return explicit?submit(text,target,true):status("Use Voice check-in or type the set question. Nothing was saved.");
@@ -1959,6 +1968,11 @@ window.RWGuidedSession = (() => {
       invalidateUnscopedPainReview(session);
       return status(presentPainReadOnly);
     }
+    function rejectSeparateSetRest(scope){
+      invalidateUnscopedPainReview(scope);
+      scope.separateSetRestAt=Date.now();
+      return status(separateSetRestCopy);
+    }
     async function submit(text, expectedPrompt, explicitFeedback = false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       if(RWGuided.isUnscopedPresentPain?.(text)&&!(expectedPrompt?.type==="effort"&&currentPrompt(expectedPrompt)))
@@ -1975,6 +1989,10 @@ window.RWGuidedSession = (() => {
       }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      if(command.separateActions)return rejectSeparateSetRest(session);
+      if(session.separateSetRestAt!=null&&Date.now()-session.separateSetRestAt<90000&&separateSetRestReply(text))
+        return status("Open the exact workout review before making a change.");
+      delete session.separateSetRestAt;
       const skipNamed=workingSetSkipIntent?.(text), correctNamed=namedSetCorrectionIntent?.(text);
       if(skipNamed||correctNamed){
         const noWrite=skipNamed?" Nothing was skipped.":" Nothing was changed.";

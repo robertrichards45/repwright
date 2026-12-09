@@ -1650,3 +1650,17 @@ test("Guided paired set fails closed for legacy ambiguity or unsupported pair st
     assert.equal(RWGuided.resolvePairedGuidedSet(exercises,1),null,String(mutate));
   }
 });
+
+test("unsupported explicit set plus rest action is not a general question", () => {
+  for(const text of [
+    "I did 8 reps at 135 pounds; skip the rest timer",
+    "I did 8 reps at 135 pounds, and skip the rest timer",
+    "Second set done: 8 reps at 135 pounds; skip the rest timer",
+    "Skip the rest timer and log 8 reps at 135 pounds",
+    "Set 2 done: 8 reps at 135 pounds, then pause the rest timer",
+    "Resume rest and then set 2 done: 8 reps at 135 pounds"
+  ]) assert.deepEqual(RWGuided.parse(text),{type:"invalid_set_with_rest",separateActions:true},text);
+  assert.equal(RWGuided.parse("Second set done: 7 reps at 135 pounds, then rest for 90 seconds").type,"log_set_with_rest");
+  assert.equal(RWGuided.parse("Skip the rest timer").type,"skip_rest_timer");
+  assert.equal(RWGuided.parse("I did 8 reps at 135 pounds").type,"set");
+});

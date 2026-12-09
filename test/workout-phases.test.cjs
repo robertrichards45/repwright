@@ -512,3 +512,91 @@ test('unsafe, malformed, or overlapping phases cannot inflate the time estimate'
  assert.equal(P.phaseBudgetSeconds(w,NaN),0);
  assert.equal(P.phaseBudgetSeconds(null,1000),0);
 });
+
+const localExerciseSteps=()=>[{id:'spin-bike-steady',minutes:3},{id:'rowing-machine-steady',minutes:2}];
+test('optional exercise phases save an exact active exercise change without editing any workout/session work',()=>{
+ const rows=localExerciseSteps(), canUseActivity=()=>true;
+ const warmup={exerciseUid:'second',phase:'warmup',rows,canUseActivity,now:1000};
+ const w={...workout(),phaseRoutines:{version:1,warmup:rows},
+  exercises:[{uid:'first',kind:'strength',sets:[{id:'first-set',t:'n',done:true,at:700}]},
+    {uid:'second',kind:'strength',sets:[{id:'second-warm',t:'w',done:true,at:800},{id:'second-set',t:'n',done:false}]}]};
+ const original=JSON.stringify(w), result=P.exercisePhaseRoutineEdit(w,warmup);
+ assert.equal(result.before,null);
+ assert.deepEqual(result.after,rows);
+ assert.deepEqual(result.draft,{...w,exercises:[w.exercises[0],{...w.exercises[1],exercisePhaseRoutines:{version:1,warmup:rows}}]});
+ assert.equal(JSON.stringify(w),original);
+ assert.deepEqual(P.exercisePhaseRoutineView(result.draft,warmup),rows);
+ const reset=P.exercisePhaseRoutineEdit(result.draft,{...warmup,rows:null});
+ assert.ok(P.exercisePhaseRoutineEdit(result.draft,{...warmup,rows:undefined}).invalid);
+ assert.deepEqual(reset.draft,w);
+ assert.ok(P.exercisePhaseRoutineEdit(w,{...warmup,phase:'cooldown'}).invalid);
+ const after={...result.draft,exercises:[w.exercises[0],{...result.draft.exercises[1],
+    sets:[w.exercises[1].sets[0],{...w.exercises[1].sets[1],done:true,at:950}]}]};
+ assert.ok(P.exercisePhaseRoutineEdit(after,warmup).invalid);
+ assert.ok(P.exercisePhaseRoutineEdit(after,{...warmup,phase:'cooldown'}).draft);
+});
+test('exercise phase recipes fail closed on unresolved target, readiness, options, and another timer',()=>{
+ const w={exercises:[{uid:'one',kind:'strength',sets:[{id:'one-set',t:'n',done:false}]}]};
+ const options={exerciseUid:'one',phase:'warmup',rows:localExerciseSteps(),canUseActivity:()=>true,now:1000};
+ for(const variant of [
+   {...w,readiness:{level:'reduce'}},{...w,readiness:{level:'urgent'}},{...w,phaseTimer:{}},
+   {...w,interval:{}},{...w,restEnd:2000},{...w,restPausedMs:100},{...w,exercises:[...w.exercises,...w.exercises]},
+   {...w,exercises:[{...w.exercises[0],group:'A'}]},{...w,exercises:[{...w.exercises[0],timed:true}]},
+ ])assert.ok(P.exercisePhaseRoutineEdit(variant,options).invalid);
+ for(const extra of [{limits:['reported limit']},{exerciseUid:'missing'}, {canUseActivity:null},
+   {canUseActivity:id=>id==='spin-bike-steady'}, {rows:[null]}, {rows:[options.rows[0],options.rows[0]]},
+ ])assert.ok(P.exercisePhaseRoutineEdit(w,{...options,...extra}).invalid);
+});
+test('one planned exercise can attach both recipes without changing its saved prescription or the day',()=>{
+ const rows=localExerciseSteps(), item={kind:'main',exId:'barbell-bench-press',sets:3,reps:'8',rest:120,note:'keep plan note'};
+ const warmup=P.exercisePhaseRoutineFields(item,{phase:'warmup',rows,canUseActivity:()=>true});
+ const cooldown=P.exercisePhaseRoutineFields(warmup.next,{phase:'cooldown',rows,canUseActivity:()=>true});
+ assert.deepEqual(P.scheduledExercisePhaseRoutines(cooldown.next),{version:1,warmup:rows,cooldown:rows});
+ assert.deepEqual(cooldown.next,{...item,exercisePhaseRoutines:{version:1,warmup:rows,cooldown:rows}});
+ assert.equal(item.exercisePhaseRoutines,undefined);
+ assert.deepEqual(P.exercisePhaseRoutineFields(cooldown.next,{phase:'warmup',rows:[]}).next,
+   {...item,exercisePhaseRoutines:{version:1,cooldown:rows}});
+ assert.ok(P.exercisePhaseRoutineFields({...item,kind:'cardio'},{phase:'warmup',rows,canUseActivity:()=>true}).invalid);
+});
+
+test('exercise phase step clock is bound to one reviewed lift, recipe order, phase, and lease',()=>{
+ const rows=localExerciseSteps(), first={uid:'one',kind:'strength',sets:[{id:'one-set',t:'n',done:false}],
+  exercisePhaseRoutines:{version:1,warmup:rows}};
+ const second={...first,uid:'two',sets:[{id:'two-set',t:'n',done:false}]};
+ const w={exercises:[first,second]}, lease=Symbol('exercise guide');
+ const opts={exerciseUid:'one',phase:'warmup',lease,index:0,approvedRoutineKey:JSON.stringify(rows),canUseActivity:()=>true,now:1000};
+ const read=(workout=w,extra={})=>P.exercisePhaseStepTimerTarget(workout,{...opts,...extra});
+ const target=read(), timer=P.startPhaseStepTimer(target,1000);
+ assert.ok(Object.isFrozen(target));
+ assert.deepEqual(P.phaseStepTimerView(timer,read(),61000),{left:120,reached:false});
+ assert.equal(P.phaseStepTimerReached(timer,read(),181000),true);
+ assert.equal(P.phaseStepTimerReached(timer,read(),186001),false);
+ assert.equal(P.phaseStepTimerView(timer,read(w,{exerciseUid:'two'}),61000),null);
+ assert.equal(P.phaseStepTimerView(timer,read({...w}),61000),null);
+ assert.equal(P.phaseStepTimerView(timer,read(w,{lease:Symbol('other')}),61000),null);
+ assert.equal(P.phaseStepTimerView(timer,read(w,{index:1}),61000),null);
+ assert.equal(read(w,{approvedRoutineKey:null}),null);
+ assert.equal(read(w,{exerciseUid:'absent'}),null);
+ first.exercisePhaseRoutines.warmup=[...rows].reverse();
+ assert.equal(read(),null,'an order-only change invalidates exact approval');
+ first.exercisePhaseRoutines.warmup=rows;
+ w.exercises[0]={...first};
+ assert.equal(P.phaseStepTimerView(timer,read(),61000),null,'a replaced lift object cannot adopt a running guide');
+});
+test('exercise step clock rechecks live activity fit, phase eligibility, and pending timers',()=>{
+ const rows=localExerciseSteps(), exercise={uid:'one',kind:'strength',sets:[{id:'one-set',t:'n',done:false}],
+  exercisePhaseRoutines:{version:1,warmup:rows,cooldown:rows}};
+ const w={exercises:[exercise]};
+ const opts={exerciseUid:'one',phase:'warmup',lease:{},index:0,approvedRoutineKey:JSON.stringify(rows),canUseActivity:()=>true,now:1000};
+ const read=(workout=w,extra={})=>P.exercisePhaseStepTimerTarget(workout,{...opts,...extra});
+ for(const state of [{interval:{}},{outdoorRun:{}},{phaseTimer:{}},{restPausedMs:50},{restEnd:1010},
+  {readiness:{level:'urgent'}},{readiness:{level:'reduce'}},{exercises:[exercise,exercise]}])assert.equal(read({...w,...state}),null);
+ assert.equal(read(w,{canUseActivity:null}),null);
+ assert.equal(read(w,{canUseActivity:id=>id==='spin-bike-steady'}),null,'not even the first step runs if another planned step is unavailable');
+ assert.equal(read(w,{phase:'cooldown'}),null);
+ Object.assign(exercise.sets[0],{done:true,at:900});
+ assert.equal(read(),null);
+ assert.equal(read(w,{phase:'cooldown'}).seconds,180);
+ delete exercise.exercisePhaseRoutines;
+ assert.equal(read(w,{phase:'cooldown'}),null);
+});
