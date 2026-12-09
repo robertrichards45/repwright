@@ -332,6 +332,8 @@
     if (/^(?:mute (?:my |the )?(?:mic|microphone)|stop listening)$/.test(text)) return {type:"mute_coach_mic"};
     if (/^(?:go quiet|quiet mode|pause coaching)$/.test(text)) return {type:"pause_coach"};
     if (/^(?:resume coaching|coach again)$/.test(text)) return {type:"resume_coach"};
+    if (/^(?:(?:what|which) (?:saved )?gym (?:is (?:set|selected|applied) for (?:this|my) workout|am i set up for (?:today|this workout)))$/.test(text))
+      return {type:"get_workout_equipment",scope:"gym"};
     if (/^(?:what equipment (?:is confirmed|is set|have i confirmed|did i confirm) for (?:this|my) workout|what equipment did i confirm today|show (?:my |the )?confirmed workout equipment)$/.test(text))
       return {type:"get_workout_equipment",scope:"workout"};
     if (/^(?:what equipment (?:is listed |is saved )?in my (?:fitness )?profile|what equipment have i saved in my (?:fitness )?profile|show my saved profile equipment)$/.test(text))

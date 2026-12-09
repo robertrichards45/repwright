@@ -33,6 +33,9 @@ test("explicit set commands accept weight and reps transcribed as number words",
 test("equipment readback recognizes only recorded or confirmed scope",()=>{
   assert.deepEqual(RWGuided.parse("What equipment is confirmed for this workout?"),{type:"get_workout_equipment",scope:"workout"});
   assert.deepEqual(RWGuided.parse("What equipment is saved in my fitness profile?"),{type:"get_workout_equipment",scope:"profile"});
+  assert.deepEqual(RWGuided.parse("Which saved gym is selected for this workout?"),{type:"get_workout_equipment",scope:"gym"});
+  assert.deepEqual(RWGuided.parse("What gym am I set up for today?"),{type:"get_workout_equipment",scope:"gym"});
+  assert.equal(RWGuided.parse("What gym am I at right now?").type,"question");
   assert.equal(RWGuided.parse("What equipment do I need for this workout?").type,"question");
   assert.equal(RWGuided.parse("I am at a hotel gym today").type,"workout_equipment_location");
 });
@@ -1432,3 +1435,56 @@ test("an attempted new set effort and reserve report cannot silently save half t
  assert.equal(pain.setEffort,"it felt sharp pain");
  assert.equal(RWGuided.parseRepsInReserve("RIR: 2"),2);
 });
+
+for(const muted of [true,false]){
+  test(muted?"written check-ins stay silent in Quiet":"written check-ins in On-demand use the selected voice",async()=>{
+    const requests=[],cues=[],phone=[],dialogs=new Map();
+    const set={id:"one",t:"n",done:false,w:"",r:"",u:"lb"};
+    const exercise={uid:"bench",kind:"strength",name:"Barbell bench press",sets:[set]};
+    const ACTIVE={id:"quiet-fixture",start:1700000000000,exercises:[exercise]};
+    const S={voiceStyle:"calm",voiceEngine:"coral",settings:{guideQuiet:true,coachMicMuted:muted,guideSpoken:true,
+      aiConsent:true,aiConsentProvider:"openai",guidedWarmupOffer:false}};
+    const window={RWGuided,RW_NATIVE:{guidedCoach:true}, addEventListener(){},
+      SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
+      speechSynthesis:{getVoices:()=>[{name:"Installed",lang:"en-US",localService:true}],
+        speak(utterance){phone.push(utterance.text);utterance.onend();},cancel(){}}};
+    const document={hidden:false,addEventListener(){},querySelector:()=>null};
+    runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
+      window,document,navigator:{language:"en-US"},RWGuided,AbortController,AbortSignal,setTimeout,clearTimeout,
+      fetch:async(url,init)=>{
+        requests.push({url,...JSON.parse(init.body)});
+        return {ok:true,blob:async()=>({size:20,type:"audio/mpeg",fixture:"selected-coral"})};
+      }
+    });
+    const guide=window.RWGuidedSession.install({
+      state:()=>({S,ACTIVE,restEnd:0,restPaused:false,SERVER:{online:true,ai:true,provider:"openai",guidedCueLookup:false}}),
+      currentSet:()=>({e:exercise,si:0}),setNumber:()=>1,render(){},esc:String,closeSheet(){},toast(){},
+      sheet:()=>({querySelector(selector){
+        if(!dialogs.has(selector))dialogs.set(selector,{value:"",addEventListener(){}});
+        return dialogs.get(selector);
+      }}),
+      native:message=>cues.push(message),
+      blobToB64:async blob=>blob.fixture,
+      dispatchAction:()=>assert.fail("a written next-set question cannot write a workout"),
+      aiCall:()=>assert.fail("a written next-set question cannot call text AI"),
+    });
+    assert.equal(guide.startRequested(ACTIVE),true);
+    assert.deepEqual(requests,[],"both modes hold unsolicited speech");
+    guide.type();
+    dialogs.get("#guideInput").value="What’s next?";
+    await dialogs.get("#guideForm").onsubmit({preventDefault(){}});
+    await new Promise(setImmediate);
+    assert.match(guide.controls(),/Next up, Barbell bench press, set 1/,"written answer still appears");
+    assert.deepEqual(phone,[],"never fall back to the phone voice here");
+    assert.deepEqual(cues.filter(m=>m.type==="guidedListen"),[],"a written answer never starts the mic");
+    if(muted){
+      assert.deepEqual(requests,[],"Quiet must not contact speech synthesis");
+      assert.deepEqual(cues.filter(m=>m.type==="guidedCue"),[]);
+    }else{
+      assert.deepEqual(requests.map(({url,voice,style})=>({url,voice,style})),[
+        {url:"/api/guided-voice",voice:"coral",style:"calm"}
+      ]);
+      assert.deepEqual(cues.filter(m=>m.type==="guidedCue").map(m=>m.audio),["selected-coral"]);
+    }
+  });
+}

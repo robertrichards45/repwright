@@ -307,6 +307,49 @@ async def pending_cardio_chime_ownership(browser):
     assert not posts and not errors,(posts,errors)
     await ctx.close()
 
+async def quiet_countdown_modes(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    posts=[]
+    async def local(route):
+        if not route.request.url.startswith(BASE+"/"):
+            return await route.abort()
+        if route.request.method=="POST":
+            posts.append(route.request.url)
+            return await route.abort()
+        return await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script(SPEECH)
+    page=await ctx.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#settings")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    for mode in ("On demand","Quiet"):
+        await page.goto(BASE+"/#settings")
+        await page.get_by_role("radiogroup",name="Coach mode").get_by_role("radio",name=mode,exact=True).click()
+        await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.guideQuiet===true")
+        await page.evaluate("""async mode=>{
+          const now=Date.now(),state=await RWDB.get('kv','state');
+          Object.assign(state.settings,{sound:true,vibrate:false,guideAutoStart:false,intervalCountdown:true});
+          await RWDB.put('kv','state',state);
+          const e={uid:'quiet-bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',
+            target:{sets:1,reps:'30 s hard',rest:30},sets:[{id:'quiet-round',t:'n'}]};
+          await RWDB.put('kv','active',{id:mode,name:'Audio mode fixture',start:now-52000,swaps:[],exercises:[e],
+            interval:{work:30,recovery:30,exercise:e.uid,exId:e.exId,sets:['quiet-round'],index:0,phase:'recovery',end:now+8000}});
+        }""",mode)
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await expect(page.locator("#intervalTimer")).to_be_visible()
+        await page.evaluate("()=>armWorkoutAudio(true)")
+        await page.clock.run_for(9000)
+        await expect(page.locator('#cardioCompletion[role=status]')).to_contain_text("Cardio intervals complete and logged.")
+        assert await page.evaluate("()=>[...__said]")==[],mode
+        tones=await page.evaluate("()=>[...cardioTones]")
+        assert tones==[660,660,660,880],(mode,tones)
+        row=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert row["exercises"][0]["sets"][0]["done"] and "interval" not in row
+    assert not posts,posts
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -573,6 +616,7 @@ async def main():
         assert not errors, errors
         await return_from_sleep(browser)
         await pending_cardio_chime_ownership(browser)
+        await quiet_countdown_modes(browser)
         await browser.close()
     print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart comparable readings; returning after expired hidden timers reconciles progress without late chimes; paused intervals survive reload without false chimes or extra records; delayed chimes only play for the current boundary")
 
