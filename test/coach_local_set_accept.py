@@ -184,6 +184,91 @@ async def built_in_front_plank(browser):
     await fresh.close()
     await ctx.close()
 
+async def scheduled_hollow_hold(browser):
+    """A second exact shipped hold uses the same measured-seconds policy."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                  service_workers="block",timezone_id="UTC")
+    posted=[]
+    async def local_only(route):
+        request=route.request
+        if not request.url.startswith(BASE+"/"):
+            return await route.abort()
+        if request.method=="POST":
+            posted.append(request.url)
+            return await route.abort()
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+    await page.evaluate("""async()=>{
+      const template=RW.makeStarterProgram(), day=template.blocks[0].days.find(x=>x.items.length);
+      const plan={...template,id:'hollow-hold-schedule',name:'Hollow hold plan',weeksTotal:1,revisions:[],
+        blocks:[{...template.blocks[0],weeks:[1],days:[{...day,dow:1,name:'Scheduled Hollow hold',
+          items:[{exId:'hollow-body-hold',ex:'Hollow body hold',kind:'acc',sets:2,reps:'30 sec',rest:0}]}]}]};
+      const s=window.__rw.state.S;
+      Object.assign(s,{activeProgramId:plan.id,startDate:'2026-12-07'});
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,
+        readinessCheckIn:false,restDefault:0,guidedWarmupOffer:false,automaticWorkoutReviews:false});
+      await RWDB.put('programs',plan.id,plan);
+      await RWDB.put('kv','state',s);
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Start workout: Scheduled Hollow hold",exact=True).click()
+    await expect(page).to_have_url(BASE+"/#train")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    before=await read()
+    assert before["programId"]=="hollow-hold-schedule"
+    exercise,=before["exercises"]
+    assert (exercise["exId"],exercise["kind"],exercise["target"]["reps"])==("hollow-body-hold","time","30 sec")
+    seconds=page.get_by_role("textbox",name="Actual seconds set 1",exact=True)
+    done=page.get_by_role("button",name="Complete set 1",exact=True)
+    await expect(seconds).to_have_value("")
+    await done.click()
+    await expect(page.locator(".toast")).to_contain_text("Enter the actual hold time")
+    assert await read()==before and not await page.evaluate("()=>window.__rw.restEnd()")
+
+    await seconds.fill("41")
+    await seconds.press("Tab")
+    await done.click()
+    await page.wait_for_function("async()=>(await RWDB.get('kv','active'))?.exercises[0].sets[0].done===true")
+    first=(await read())["exercises"][0]["sets"][0]
+    assert first["sec"]=="41" and not first.get("r"),first
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    staged=await read()
+    await page.get_by_role("button",name="Type check-in",exact=True).click()
+    checkin=page.get_by_role("dialog",name="Coach check-in")
+    await checkin.get_by_role("textbox",name="Command or question").fill("Second set done: 47 seconds")
+    await checkin.get_by_role("button",name="Send",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await expect(status).to_contain_text("Hollow body hold, set 2: 47 seconds.")
+    assert await read()==staged
+    await page.locator('[data-act="guideConfirm"]').click()
+    await expect(status).to_have_text("Saved Hollow body hold, set 2: 47 seconds.")
+    saved=await read()
+    actual_first,actual_second=saved["exercises"][0]["sets"]
+    assert actual_first==first
+    assert actual_second["sec"]=="47" and actual_second["done"] is True and not actual_second.get("r"),actual_second
+    await page.locator('[data-act="finishW"]').first.click()
+    await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+    final=await page.evaluate("id=>RWDB.get('sessions',id)",saved["id"])
+    assert final["exercises"][0]["sets"]==[actual_first,actual_second]
+    await page.keyboard.press("Escape")
+    await page.goto(BASE+"/#progress")
+    async with page.expect_download() as download:
+        await page.get_by_role("button",name="Sets (CSV)",exact=True).click()
+    downloaded=await download.value
+    rows=csv.DictReader(io.StringIO(Path(await downloaded.path()).read_text(encoding="utf-8-sig")))
+    assert [(r["seconds"],r["reps"],r["minutes"]) for r in rows if r["exercise_id"]=="hollow-body-hold"]==[
+        ("41","",""),("47","","")
+    ]
+    assert not posted,posted
+    await ctx.close()
+
 async def paired_cardio_metrics(browser):
     """One explicit review edits both metrics of the same last completed cardio set."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -834,10 +919,123 @@ async def timed_guided_review(browser):
     assert posted==[] and errors==[],(posted,errors)
     await ctx.close()
 
+async def numbered_set_once_rest(browser):
+    """Review and commit a measured set and its one-time rest together."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                  service_workers="block",timezone_id="UTC")
+    posted=[]
+    async def local_only(route):
+        request=route.request
+        if not request.url.startswith(BASE+"/"):
+            return await route.abort()
+        if request.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if request.method=="POST":
+            posted.append(request.url)
+            return await route.abort()
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true};window.atomicRestBridge=[];
+      window.ReactNativeWebView={postMessage:raw=>atomicRestBridge.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S,now=Date.now();
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
+        guideEffort:false,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'numbered-set-rest',name:'One-time rest fixture',start:now-600000,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:3,reps:'8',rest:30},sets:[
+            {id:'first',t:'n',done:true,at:now-60000,r:'8',w:'130',u:'lb'},
+            {id:'second',t:'n',done:false,r:'',w:'',u:'lb'},
+            {id:'third',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
+    }""")
+    await page.goto(BASE+"/#train")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    checkin=page.get_by_role("dialog",name="Coach check-in")
+    status=page.locator("#guidedStatus")
+    confirm=page.locator('[data-act="guideConfirm"]')
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    rest_events=lambda:page.evaluate("()=>atomicRestBridge.filter(x=>x.type==='restStart')")
+    async def tell(text):
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await checkin.get_by_role("textbox",name="Command or question").fill(text)
+        await checkin.get_by_role("button",name="Send",exact=True).click()
+    command="Second set done: 7 reps at 135 pounds, then rest for 90 seconds"
+    async def review():
+        await tell(command)
+        for phrase in ("Barbell bench press","set 2","7 reps","135", "90-second rest timer"):
+            await expect(status).to_contain_text(phrase)
+        await expect(confirm).to_be_visible()
+
+    baseline=await read()
+    await tell("Second set done: 7 reps at 135 pounds, then rest for 90")
+    await expect(status).to_contain_text("Give one exact set and 5 to 300 whole seconds of rest")
+    await expect(confirm).to_have_count(0)
+    assert await read()==baseline and await rest_events()==[] and posted==[]
+    await tell("Third set done: 7 reps at 135 pounds, then rest for 90 seconds")
+    await expect(status).to_contain_text("doesn’t match")
+    await expect(confirm).to_have_count(0)
+    assert await read()==baseline and await rest_events()==[] and posted==[]
+
+    await review()
+    await tell("confirm")
+    await expect(status).to_contain_text("Tap Confirm on the set and rest review")
+    await expect(confirm).to_be_visible()
+    assert await read()==baseline and await rest_events()==[]
+    assert not await page.evaluate("()=>window.__rw.restEnd()")
+    await page.evaluate("""()=>{
+      window.initialSetRestWriter=RWDB.compareAndPutActive;
+      RWDB.compareAndPutActive=async()=>false;
+    }""")
+    await confirm.click()
+    await expect(confirm).to_have_count(0)
+    await expect(status).not_to_contain_text("Saved Barbell bench press")
+    assert await read()==baseline and await rest_events()==[]
+    assert not await page.evaluate("()=>window.__rw.restEnd()")
+    await page.evaluate("()=>RWDB.compareAndPutActive=initialSetRestWriter")
+
+    await review()
+    await page.evaluate("""()=>{
+      window.setRestSaveEntered=false;
+      RWDB.compareAndPutActive=async(...args)=>{
+        window.setRestSaveEntered=true;
+        await new Promise(resolve=>window.releaseSetRestSave=resolve);
+        return initialSetRestWriter(...args);
+      };
+    }""")
+    await confirm.click()
+    await page.wait_for_function("()=>setRestSaveEntered")
+    assert await read()==baseline and await rest_events()==[] and posted==[]
+    assert not await page.evaluate("()=>window.__rw.restEnd()"),"uncommitted rest must not be visible to the ticker"
+    await page.evaluate("()=>releaseSetRestSave()")
+    await page.wait_for_function("async()=>(await RWDB.get('kv','active'))?.exercises[0].sets[1].done===true")
+    await page.wait_for_function("()=>atomicRestBridge.filter(x=>x.type==='restStart').length===1")
+    after=await read()
+    exercise,=after[0]["exercises"]
+    first,second,third=exercise["sets"]
+    assert (second["id"],second["done"],second["r"],second["w"],second["u"])==("second",True,"7","135","lb"),second
+    assert first==baseline[0]["exercises"][0]["sets"][0] and third==baseline[0]["exercises"][0]["sets"][2]
+    assert exercise["target"]==baseline[0]["exercises"][0]["target"] and exercise["target"]["rest"]==30
+    assert after[0]["restEnd"]-second["at"]==90_000 and await page.evaluate("()=>window.__rw.restEnd()")==after[0]["restEnd"]
+    assert after[0]["restSource"]=={"exercise":"bench","set":"second","at":second["at"]}
+    assert [event["seconds"] for event in await rest_events()]==[90]
+    await expect(status).to_contain_text("Started one 90-second rest timer.")
+    assert after[1]==baseline[1] and posted==[]
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await built_in_front_plank(browser)
+        await scheduled_hollow_hold(browser)
         await timed_guided_review(browser)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         paid=[]
@@ -1072,6 +1270,7 @@ async def main():
         assert after_timed[0]["exercises"][1]==before_timed[0]["exercises"][1]
         assert after_timed[1]==before_timed[1] and paid==[] and errors==[]
 
+        await numbered_set_once_rest(browser)
         await paired_cardio_metrics(browser)
         await same_weight_review(browser)
         await browser.close()

@@ -1107,6 +1107,84 @@ async def main():
               "the Coach review skips the named row, not the next exercise")
         await tap("coachChangeUndo")
         check(await read_skip()==before_guided,"the exact guided-request skip can be undone")
+        print("Correct one exact older completed set")
+        named_correction="Correct set 1 of Barbell bench press to 8 reps at 135 pounds"
+        correction_calls=len(ai)
+        read_correction=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+        exact_approval=page.locator('[data-act=coachChangeConfirm]')
+        async def seed_correction(mode):
+            await page.evaluate("""async mode=>{
+              const now=Date.now(), state=await RWDB.get('kv','state');
+              Object.assign(state.settings,{units:'lb',guideAutoStart:false});
+              await RWDB.put('kv','state',state);
+              const older={id:'bench-old',t:'n',done:true,r:'7',w:'125',u:'lb',at:now-30000,rpe:'8',rir:0,
+                feedback:{note:'Exact old set note to keep private',effort:'hard',stoppedEarly:false}};
+              const bench={uid:'bench-real',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                target:{sets:2,reps:'8',rest:120},sets:[older,{...older,id:'bench-newer',r:'6',w:'145',at:now-22000}]};
+              const curl={uid:'curl-current',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',
+                target:{sets:2,reps:'8',rest:120},sets:[
+                  {id:'curl-last',t:'n',done:true,r:'5',w:'35',u:'lb',at:now-8000},
+                  {id:'curl-next',t:'n',done:false,r:'',w:'',u:'lb'}]};
+              const duplicate={...bench,uid:'bench-repeat',sets:[{...older,id:'bench-other',w:'455'}]};
+              const running=mode==='saved';
+              const row={id:'review-numbered-'+mode,name:'Correct exact older set fixture',programId:'cp',start:now-120000,
+                workoutNote:'Preserve original workout metadata',swaps:[],
+                ...(running?{restEnd:now+180000,restFor:curl.name,restSource:{exercise:curl.uid,set:'curl-last',at:curl.sets[0].at}}:{}),
+                exercises:[curl,bench,...(mode==='duplicate'?[duplicate]:[])]};
+              await RWDB.put('kv','active',row);
+            }""",mode)
+            await page.reload()
+            await page.locator("#coachIn").wait_for()
+            return await read_correction()
+        initial=await seed_correction("duplicate")
+        result=await say(named_correction)
+        check("one exact lift" in result and await exact_approval.count()==0 and await read_correction()==initial and len(ai)==correction_calls,
+              f"a latest record cannot break a duplicate name tie: {result}")
+        for mode in ("stale","saved","guided"):
+            initial=await seed_correction(mode)
+            if mode=="guided":
+                await page.goto(BASE+"/#train")
+                await page.get_by_role("button",name="Guided Coach",exact=True).click()
+                await page.get_by_label("Speak workout cues",exact=True).uncheck()
+                await page.get_by_role("button",name="Start guided workout",exact=True).click()
+                initial=await read_correction()
+                await page.get_by_role("button",name="Type check-in",exact=True).click()
+                await page.locator("#guideInput").fill(named_correction)
+                await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+                await expect(page.locator("#guidedStatus")).to_contain_text("Open Coach for the on-screen review")
+                await page.goto(BASE+"/#coach")
+                await expect(exact_approval).to_have_count(1)
+                preview=await page.locator("#chat .msg.a").last.inner_text()
+            else:
+                preview=await say(named_correction)
+            check("Barbell bench press" in preview and "set 1" in preview.lower() and "135 lb" in preview and "125 lb" in preview and "7 reps" in preview,
+                  f"review shows actual prior and corrected values of the older set: {preview}")
+            check("Exact old set note to keep private" not in preview,"written preview does not echo the saved note")
+            check(await exact_approval.count()==1 and await read_correction()==initial and len(ai)==correction_calls,
+                  "review alone never edits the confirmed row or calls a provider")
+            if mode=="stale":
+                await page.evaluate("""async()=>{
+                  const w=await RWDB.get('kv','active');
+                  w.exercises[1].sets[0].w='132';await RWDB.put('kv','active',w);
+                }""")
+                winning=await read_correction()
+                existing_undo=await page.locator('[data-act=coachChangeUndo]').count()
+                result=await tap("coachChangeConfirm")
+                check("Nothing was saved" in result and await read_correction()==winning and
+                      await page.locator('[data-act=coachChangeUndo]').count()==existing_undo and await exact_approval.count()==0,
+                      "concurrent set edit stays intact; stale card never reoffers an ordinal automatically and offers no Undo")
+                continue
+            result=await say("yes")
+            check("Use Make this change" in result and await read_correction()==initial and len(ai)==correction_calls and await exact_approval.count()==1,
+                  f"bare yes cannot edit the saved set: {result}")
+            await tap("coachChangeConfirm")
+            changed=await read_correction()
+            old=initial[0]["exercises"][1]
+            corrected={**old["sets"][0],"r":"8","w":"135","u":"lb"}
+            check(changed==[{**initial[0],"exercises":[initial[0]["exercises"][0],{**old,"sets":[corrected,old["sets"][1]]}]},*initial[1:]],
+                  "actual reps/load of only the named older set changed; rest, private note, effort, RIR and other records stay exact")
+            await tap("coachChangeUndo")
+            check(await read_correction()==initial and len(ai)==correction_calls,"Undo restores exact active workout without a provider call")
         check(not errors, f"no page errors {errors}")
         await stale_gym_switch(browser)
         await browser.close()

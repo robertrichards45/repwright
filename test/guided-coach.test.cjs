@@ -1502,3 +1502,34 @@ for(const muted of [true,false]){
     }
   });
 }
+
+test("explicit numbered measured set and one rest preserve exact existing set fields",()=>{
+  assert.deepEqual(RWGuided.parse("First set done: eight reps at 135 pounds, then rest for seventy-five seconds."),
+    {type:"log_set_with_rest",ordinal:1,reps:8,load:135,unit:"lb",bodyweight:false,restSeconds:75});
+  assert.deepEqual(RWGuided.parse("Hey Coach, set 2 finished: ten reps at 32.5 kilograms each; then rest for 300 seconds"),
+    {type:"log_set_with_rest",ordinal:2,reps:10,load:32.5,unit:"kg",bodyweight:false,basis:"each",restSeconds:300});
+  assert.deepEqual(RWGuided.parse("Third set complete: 12 reps bodyweight and then rest for 5 seconds"),
+    {...RWGuided.parse("I did 12 reps bodyweight"),type:"log_set_with_rest",ordinal:3,restSeconds:5});
+  assert.deepEqual(RWGuided.parse("Set 2 done: 7 reps at 135 lb and rest for 90 seconds"),
+    {type:"log_set_with_rest",ordinal:2,reps:7,load:135,unit:"lb",bodyweight:false,restSeconds:90});
+});
+test("malformed set and rest mixtures never degrade to a timed set, partial log, or rest",()=>{
+  for(const words of [
+    "First set done: eight reps at 135, then rest for 75 seconds",
+    "First set done: eight reps, then rest for 75 seconds",
+    "First set done: 45 seconds, then rest for 75 seconds",
+    "I did eight at 135 pounds, then rest for 75 seconds",
+    "Set 49 done: eight at 135 lb, then rest for 75 seconds",
+    "First set done: eight at 135 lb, then rest for four seconds",
+    "First set done: eight at 135 lb, then rest for 301 seconds",
+    "First set done: eight at 135 lb, then rest for 75.0 seconds",
+    "First set done: eight at 135 lb, then rest for 1 minute",
+    "First set done: eight at 135 lb, then rest for 75 seconds and finish my workout",
+    "First set done: eight at 135 lb, then rest for 75 seconds?",
+    "First set done: eight at 135 lb,\nthen rest for 75 seconds",
+    "First set done: eight at 135 lb, then start rest for 75 seconds",
+  ])assert.deepEqual(RWGuided.parse(words),{type:"invalid_set_with_rest"},words);
+  assert.equal(RWGuided.parse("First set done: eight at 135 lb").type,"set");
+  assert.equal(RWGuided.parse("First set done: 45 seconds").type,"numbered_timed_set");
+  assert.equal(RWGuided.parse("Rest for 75 seconds").type,"start_rest_timer");
+});

@@ -230,10 +230,28 @@
     }
     return invalid;
   }
+  const explicitSetRestDuration=new RegExp(String.raw`^rest for (\d{1,3}|${workoutNumberWord}(?:[ -]${workoutNumberWord}){0,5})\s+seconds?[.!]?$`,"i");
+  function parseSetWithRest(input){
+    const source=withoutWakeLead(input.trim());
+    if(!pairedSetLead.test(source)||!/\b(?:then\s+(?:(?:start|set|take|begin|do)\s+(?:(?:a|the|my)\s+)?)?rest\b|and\s+rest\s+for\b)/i.test(source))return null;
+    const invalid={type:"invalid_set_with_rest"};
+    if(source.length>200||/[\u0000-\u001f\u007f-\u009f?]/.test(source))return invalid;
+    const clauses=/^(.+?)(?:[,.;]\s*|\s+)(?:(?:and\s+)?then|and)\s+((?:(?:start|set|take|begin|do)\s+(?:(?:a|the|my)\s+)?)?rest\b.+)$/i.exec(source);
+    const label=clauses&&ordinalSetHeading.exec(clauses[1].trim());
+    const duration=clauses&&explicitSetRestDuration.exec(clauses[2]);
+    if(!label||!duration||!numberedSetSlots.test(label[3]))return invalid;
+    const ordinal=ordinalSetNumber(label),restSeconds=readWorkoutNumber(duration[1].toLowerCase());
+    if(!Number.isInteger(ordinal)||ordinal<1||ordinal>48||!Number.isInteger(restSeconds)||restSeconds<5||restSeconds>300)return invalid;
+    const set=parse("I did "+label[3]);
+    return set.type==="set"&&(set.bodyweight||set.load!=null&&set.unit)
+      ? {...set,type:"log_set_with_rest",ordinal,restSeconds}:invalid;
+  }
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
     if (/^(?:(?:hey|ok|okay) coach|coach|u+m+|u+h+|h+m+|e+rm|a+h+|huh)?$/.test(text)) return {type:"ignore"};
+    const withRest=parseSetWithRest(input);
+    if(withRest)return withRest;
     const numberedTimed=parseNumberedTimedSet(input.trim());
     if(numberedTimed)return numberedTimed;
     const withRir=parseNewSetWithEffortRir(input);
