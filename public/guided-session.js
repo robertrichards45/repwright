@@ -1,7 +1,10 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, localRestReview, restTimerEditIntent, currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
+    const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
+    const localRestCommand=type=>type==="get_rest_timer"||restEdit(type);
+    const resting=()=>state().restPaused||state().restEnd>0;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     let typedPortionLease=null;
     const manualPortionTap=Symbol("on-screen Guided Voice check-in");
@@ -150,19 +153,19 @@ window.RWGuidedSession = (() => {
         delete scope.deferredPrompt;
         if (document.hidden) { scope.restCueDue = false; return; }
         if (validPromptTarget(deferred)) void askPrompt({...deferred,quietHandoff,textOnly:quietHandoff || !!deferred.panelSpoken});
-        else if (scope.restCueDue && state().restEnd <= Date.now()) void nextCue(true,quietHandoff);
+        else if (scope.restCueDue && !resting()) void nextCue(true,quietHandoff);
         scope.restCueDue = false;
       };
       release.notice = () => {
         const notice = scope.restNotice;
-        if (!ownsPanel() || scope.quiet || !notice || state().restEnd > Date.now()) return "";
+        if (!ownsPanel() || scope.quiet || !notice || resting()) return "";
         const next = currentSet(), phase = phaseCue(next);
         if (notice.set !== targetKey(next) || notice.kind !== restNoticeKind(phase) || notice.phaseMessage !== phase?.message) return "";
         return "Rest is over. " + (phase?.message || describe(next));
       };
       release.pending = () => ownsPanel() && scope.pending?.expiry > Date.now()
         ? scope.pending.description : "";
-      const privateReview=()=>scope.pending?.repeatSameLoad===true||privateMetric(scope.pending?.command?.type);
+      const privateReview=()=>scope.pending?.repeatSameLoad===true||privateMetric(scope.pending?.command?.type)||restEdit(scope.pending?.command?.type);
       release.privateApproval = after => ownsPanel()&&privateReview()&&scope.pending.expiry>Date.now()&&scope.pending.createdAt>after;
       release.revokePrivateReview = () => {if(ownsPanel()&&privateReview())scope.pending=null;};
       const isEffortReply = text => {
@@ -247,7 +250,7 @@ window.RWGuidedSession = (() => {
         // A reviewed metric can survive moving from Train into the
         // conversation panel. A deliberate spoken confirmation there
         // must not send the private status to cloud speech.
-        const quiet=cardioMetricPairIntent?.(parsed.type)||!!actualRirIntent?.(text)||privateMetric(scope.pending?.command?.type);
+        const quiet=cardioMetricPairIntent?.(parsed.type)||!!actualRirIntent?.(text)||privateMetric(scope.pending?.command?.type)||restEdit(scope.pending?.command?.type);
         const turn = scope.localTurn = {signal,text:"",quiet};
         try {
           await submit(text);
@@ -574,7 +577,8 @@ window.RWGuidedSession = (() => {
     const skipFeedbackReply = text => /^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim());
     async function answerPrompt(text, target = prompted, explicit = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
-      if(actualRirIntent?.(text))return explicit?submit(text,target,true):status("Use Voice check-in or type the reps in reserve to review them. Nothing was saved.");
+      if(setRirStatusRequested?.(text)||actualRirIntent?.(text))
+        return explicit?submit(text,target,true):status("Use Voice check-in or type a request about reps in reserve. Nothing was saved.");
       if (target.type === "heartRate") return logHeartRate(text,target);
       if (skipFeedbackReply(text)) {
         discardSetFeedback(target.exercise,target.set);
@@ -721,7 +725,15 @@ window.RWGuidedSession = (() => {
       const {e, si} = n, z = e.sets[si];
       if (e.kind === "cardio") return `Next up, ${e.name}.${e.target?.reps ? " Target: " + e.target.reps + "." : ""}`;
       const cap=RWGuided.equipmentLoadLimit(e), overCap=cap&&RWGuided.exceedsEquipmentLoadLimit(e,z.w,z.u);
-      if(overCap)return `Next up, ${e.name}, set ${setNumber(e,si)}. The entered target exceeds today’s equipment limit of ${cap.weight} ${cap.unit}. Review it first.`;
+      const isWarmup=z.t==="w";
+      const label=isWarmup?`warm-up set ${e.sets.slice(0,si+1).filter(row=>row.t==="w").length}`:`set ${setNumber(e,si)}`;
+      if(overCap)return `Next up, ${e.name}, ${label}. The entered target exceeds today’s equipment limit of ${cap.weight} ${cap.unit}. Review it first.`;
+      if(isWarmup){
+        const reps=z.r!=null&&/^[1-9]\d*$/.test(String(z.r))?" Aim for "+z.r+" reps.":"";
+        const weight=z.w!=null&&/^\d+(?:\.\d+)?$/.test(String(z.w))&&["kg","lb"].includes(z.u)
+          ?" Load "+z.w+" "+(z.u==="kg"?"kilograms":"pounds")+".":"";
+        return `Next up, ${e.name}, ${label}.${reps}${weight}`;
+      }
       return `Next up, ${e.name}, set ${setNumber(e, si)}.${z.r || e.target?.reps ? " Aim for " + (z.r || e.target.reps) + " reps." : ""}${z.w !== "" ? " Load " + z.w + " " + (z.u === "kg" ? "kilograms" : "pounds") + "." : ""}`;
     }
     const phaseCue = next => {
@@ -729,10 +741,22 @@ window.RWGuidedSession = (() => {
       return window.RWWorkoutPhases?.nextGuidedCue(ACTIVE,next,Date.now(),{offerGeneral:S.settings.guidedWarmupOffer!==false,
         canUseActivity:id=>phaseActivityFits?.(ACTIVE,id) ?? false});
     };
+    function canOfferExerciseRamp() {
+      const {ACTIVE}=state();
+      if(!enabled()||ACTIVE.guidanceOff||ACTIVE.start!==session.workoutStart||document.hidden||
+         !Number.isFinite(ACTIVE.start)||ACTIVE.start<=0||resting()||ACTIVE.restPausedMs>0||ACTIVE.restEnd>Date.now()||
+         ACTIVE.phaseTimer||ACTIVE.interval||ACTIVE.outdoorRun||session.pending||session.stationChoice||session.applying||
+         session.listening||session.conversation||currentPrompt()||typedPortionLease||
+         typeof window.RWWorkoutPhases?.nextGuidedCue!=="function")return false;
+      const next=currentSet(), e=next?.e, row=e?.sets?.[next?.si];
+      return !!(e&&ACTIVE.exercises.includes(e)&&!e.skipped&&e.kind==="strength"&&!e.group&&!e.assisted&&
+        !e.timed&&!e.sides&&row?.t==="n"&&!row.done&&!row.side&&!phaseCue(next));
+    }
     const describeStep = next => phaseCue(next)?.message || describe(next);
     const restNoticeKind = phase => phase?.phase || (phase ? "warning" : "set");
     function nextCue(rest = false, textOnly = false) {
       if (!enabled() || session.quiet) return;
+      if(state().restPaused){status("The rest timer is paused. Resume or skip it when you’re ready.");return;}
       if (session.conversation) {
         if (rest) {
           session.restCueDue = true;
@@ -756,7 +780,9 @@ window.RWGuidedSession = (() => {
       const phase = phaseCue(n);
       if (phase) return textOnly ? status(phase.message) : say(phase.message, false, true);
       if (n?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
-      if (textOnly) return status(describe(n));
+      // A ramp row is shown in Train; do not make a new speech request for
+      // each generated set and private load just to advance the guide.
+      if (textOnly || n?.e?.sets?.[n.si]?.t==="w") return status(describe(n));
       const opening = rest && n && RWGuided.personalities.encourageAtRest(coachPrefs().frequency, session.rests++) ? RWGuided.exerciseEncouragement(session.style,session.line++,n.e,coachPrefs().adult) + " " : "";
       return say(opening + describe(n));
     }
@@ -796,7 +822,7 @@ window.RWGuidedSession = (() => {
     function beginGuidance(workout, options) {
       revokeTypedPortionLease();
       const {S} = state();
-      session = {workout:workout.id, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S),
+      session = {workout:workout.id, workoutStart:workout.start, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S),
         ...options, quiet:!!S.settings.guideQuiet, line:Math.floor(Math.random() * 6), rests:0,
         status:micMuted() ? "Coach’s microphone is muted." : "Guided Coach is ready.", history:[]};
       if (!state().restEnd && !workout.interval) void nextCue();
@@ -994,10 +1020,10 @@ window.RWGuidedSession = (() => {
           closeSheet();await stationDecision(occupied==="move");return;
         }
         const metricKind=RWGuided.parse(text).type;
-        if(actualRirIntent?.(text)){closeSheet();void submit(text,target||undefined,true);return;}
+        if(setRirStatusRequested?.(text)||actualRirIntent?.(text)){closeSheet();void submit(text,target||undefined,true);return;}
         if(RWGuided.machineDistanceQuestion(text)||repeatSameLoadIntent?.(metricKind)||
            session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(metricKind)||cardioMetricPairIntent?.(metricKind)||privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(metricKind)||
-           ["get_rest_timer","skip_rest_timer"].includes(metricKind)){
+           localRestCommand(metricKind)){
           closeSheet();void submit(text);return;
         }
         if(target){closeSheet();void answerPrompt(text,target,true);return;}
@@ -1213,10 +1239,10 @@ window.RWGuidedSession = (() => {
       }
       if (prompt && text) {
         const kind=RWGuided.parse(text).type;
-        const deliberateLocalCheckIn=explicitFeedback&&(RWGuided.machineDistanceQuestion(text)||!!actualRirIntent?.(text)||repeatSameLoadIntent?.(kind)||
+        const deliberateLocalCheckIn=explicitFeedback&&(RWGuided.machineDistanceQuestion(text)||setRirStatusRequested?.(text)||!!actualRirIntent?.(text)||repeatSameLoadIntent?.(kind)||
           session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(kind)||cardioMetricPairIntent?.(kind)||
           privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(kind));
-        if (prompt.type === "effort" || deliberateLocalCheckIn || ["pause_coach","resume_coach","mute_coach_mic","get_rest_timer","skip_rest_timer"].includes(kind)) void submit(text, prompt, explicitFeedback);
+        if (prompt.type === "effort" || deliberateLocalCheckIn || localRestCommand(kind)||["pause_coach","resume_coach","mute_coach_mic"].includes(kind)) void submit(text, prompt, explicitFeedback);
         else void answerPrompt(text, prompt);
       }
       else if (!prompt && text && target === targetKey(currentSet())) void submit(text);
@@ -1253,13 +1279,13 @@ window.RWGuidedSession = (() => {
       status(text);
       render();
       if(change.repeatSameLoad||privateMetric(change.command?.type))return status(text);
-      if(change.command?.type==="skip_rest_timer"&&!restPhoneReadbackEnabled())return sayPrivateRest(text);
+      if(restEdit(change.command?.type)&&!restPhoneReadbackEnabled())return sayPrivateRest(text);
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
         return askPrompt({type:"confirmation", question:text, privateRead:change.privateRead===true,
           valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry});
       }
-      if(change.command?.type==="skip_rest_timer")return sayPrivateRest(text);
+      if(restEdit(change.command?.type))return sayPrivateRest(text);
       return say(text,true,false,change.privateRead===true);
     }
     async function confirm() {
@@ -1284,7 +1310,7 @@ window.RWGuidedSession = (() => {
           return status(result.message||(cardio?"The cardio round changed or couldn’t save. Check Train before trying again.":
             "The set changed or couldn’t save. Check Train before trying again."));
         }
-        if (old.command.type === "skip_rest_timer") return sayPrivateRest(result.ok ? result.message : result.message || failure);
+        if(restEdit(old.command.type))return sayPrivateRest(result.message||failure);
         if (!result.ok) return say(result.message || failure,true,false,old.privateRead===true);
         if (old.command.type === "workout_phase") {
           const advanced = old.command.phase === "warmup" && ["performed","skipped"].includes(old.command.mode) && !session.quiet;
@@ -1344,7 +1370,7 @@ window.RWGuidedSession = (() => {
         return say(`Saved ${old.weight} ${old.unit === "kg" ? "kilograms" : "pounds"} for the next time you do ${target.name} ${ACTIVE.programId ? "in this program" : "in a custom workout"}.`);
       }
       const n = currentSet();
-      if (!n || old.set !== targetKey(n) || state().restEnd) { render(); return say("The next set or rest timer changed. Check in again."); }
+      if (!n || old.set !== targetKey(n) || resting()) { render(); return say("The next set or rest timer changed. Check in again."); }
       const scope = session;
       scope.applying = true;
       let result;
@@ -1438,6 +1464,18 @@ window.RWGuidedSession = (() => {
         if(hadPending)render();
         return status(incompleteNumberedSetHelp||"Give the actual reps and weight with a unit, or say bodyweight. Nothing was logged.");
       }
+      if(setRirStatusRequested?.(text)){
+        if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired.");
+        const scope=session,hadPending=!!scope.pending;
+        if(scope.localTurn)scope.localTurn.quiet=true;
+        scope.pending=null;
+        if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+        if(hadPending)render();
+        scope.movementReadAt=Date.now();
+        const message=await setFeedbackStatus(text);
+        if(session===scope&&available()&&!scope.localTurn?.signal.aborted&&!document.hidden)return status(message);
+        return;
+      }
       const rir=actualRirIntent?.(text);
       if(rir){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired. Nothing was saved.");
@@ -1503,7 +1541,7 @@ window.RWGuidedSession = (() => {
         (["confirm","cancel"].includes(command.type)||command.type==="question"&&/^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good|no|nope|cancel|never ?mind|don't|leave it|stop)\b/i.test(text.trim())))
         return status("No rest timer change is waiting for confirmation. Use the button on the other review to apply it.");
       delete session.restSkipRefusedAt;
-      if(["get_rest_timer","skip_rest_timer"].includes(command.type)&&expectedPrompt&&!currentPrompt(expectedPrompt))
+      if(localRestCommand(command.type)&&expectedPrompt&&!currentPrompt(expectedPrompt))
         return status("That check-in expired. Your answer wasn’t saved.");
       if(command.type==="get_rest_timer"){
         markRestReadOnlyTopic();
@@ -1511,14 +1549,14 @@ window.RWGuidedSession = (() => {
         if(session===scope&&available()&&!document.hidden)return sayPrivateRest(result.message);
         return;
       }
-      if(command.type==="skip_rest_timer"){
-        const deadline=state().restEnd,target=workoutTarget?.(ACTIVE);
-        if(!target||!Number.isFinite(deadline)||deadline<=Date.now()||ACTIVE?.interval||ACTIVE?.outdoorRun||ACTIVE?.phaseTimer||ACTIVE?.restEnd!==deadline){
+      if(restEdit(command.type)){
+        const review=localRestReview?.(ACTIVE,command.type);
+        if(!review?.ok){
           markRestReadOnlyTopic();
-          return status("No lifting rest timer is running.");
+          return status(review?.message||"No lifting rest timer is running.");
         }
-        return propose({kind:"action",privateRead:true,command:{...command,target,deadline}},
-          "Skip the current rest timer? Confirm or cancel. Your workout log will stay unchanged.");
+        return propose({kind:"action",privateRead:true,command:{...command,target:review.target,deadline:review.deadline}},
+          review.title+"? Confirm or cancel. Your workout log will stay unchanged.");
       }
       const walkthrough=phaseGuideTurn?.(text);
       if(walkthrough)return S.settings.deviceRoutineReadback===true?say(walkthrough,true,false,true):status(walkthrough);
@@ -1602,7 +1640,8 @@ window.RWGuidedSession = (() => {
       if (currentPrompt() && !confirmingPrivate && (prompted.type !== "effort" || ["effort","question","skip","cancel"].includes(command.type))) return answerPrompt(text,prompted,explicitFeedback && command.type === "question" && !text.includes("?"));
       if (command.type === "confirm") return confirm();
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
-      if (command.type === "next") return reply(state().restEnd ? "You’re still resting. " + describeStep(n) : describeStep(n),true);
+      if (command.type === "next") return reply(state().restPaused?"The rest timer is paused. "+describeStep(n):
+        state().restEnd?"You’re still resting. "+describeStep(n):describeStep(n),true);
       if(command.type==="get_workout_equipment"){
         const result=await dispatchAction(command);
         return reply(result.message||"No equipment list is available for this workout.");
@@ -1741,6 +1780,8 @@ window.RWGuidedSession = (() => {
       if (["add_set","skip_exercise","start_rest_timer","extend_rest_timer"].includes(command.type)) {
         const set = n?.e.sets[n.si];
         if (ACTIVE.interval || ACTIVE.outdoorRun) return reply("Finish or stop the running tracker first.",true);
+        if(["extend_rest_timer","start_rest_timer"].includes(command.type)&&state().restPaused)
+          return sayPrivateRest("Resume or skip the paused rest timer first.");
         if (command.type === "extend_rest_timer" && state().restEnd <= Date.now()) return reply("No rest timer is running. Say start rest and the duration.",true);
         if (command.type === "start_rest_timer" && state().restEnd > Date.now()) return reply("Rest is already running. Say how much time to add.",true);
         if (["add_set","skip_exercise"].includes(command.type) && !set) return reply("There’s no next exercise to change.",true);
@@ -1752,7 +1793,7 @@ window.RWGuidedSession = (() => {
           prompt + " Confirm or cancel.");
       }
       if (command.type === "set" || command.type === "cardio") {
-        if (!n || state().restEnd) return reply("Wait for the rest timer or check your remaining sets.");
+        if (!n || resting())return sayPrivateRest(state().restPaused?"Resume or skip the paused rest timer before logging another set.":"Wait for the rest timer or check your remaining sets.");
         if (command.type === "cardio" && n.e.kind === "cardio") {
           return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE), values:{min:String(command.minutes)}}, `${n.e.name}, ${command.minutes} minutes. Confirm or cancel.`);
         }
@@ -1864,7 +1905,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

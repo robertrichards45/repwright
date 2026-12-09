@@ -355,6 +355,90 @@ async def main():
         await phase_page.get_by_role("button",name="Send",exact=True).click()
         await expect(phase_page.get_by_text("Mock general answer.",exact=True)).to_be_visible()
         assert len(cloud_requests)==1 and all("Private fixture" not in payload for _,payload in cloud_requests), cloud_requests
+        async def ramp_seed(mode):
+            await page.evaluate("""async mode=>{
+              const S=window.__rw.state.S,now=Date.now();
+              Object.assign(S.settings,{bar:45,plates:[45,25,10,5,2.5],guideAutoStart:false,guideEffort:false});
+              await RWDB.put('kv','state',S);
+              const make=(uid,w)=>({uid,exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                target:{sets:1,reps:8,rest:60},sets:[{id:'working-'+uid,t:'n',done:false,r:'8',w,u:'lb'}]});
+              const A={id:'ramp-'+mode,name:'Ramp fixture',start:now-60000,swaps:[],
+                exercises:[make('first','135'),make('second','185')],
+                equipmentToday:{version:1,available:['bb','bn','rk']},
+                prePost:{version:1,warmup:{status:'performed',minutes:3,at:now-5000,category:'general'}}};
+              if(mode==='custom')A.exercises[0].sets.unshift({id:'custom',t:'w',done:false,w:'65',u:'lb',r:'5'});
+              if(mode==='pending'){delete A.prePost;A.phaseTimer={version:1,phase:'warmup',target:180,elapsed:0,status:'running',startedAt:now};}
+              if(mode==='equipment')A.equipmentToday={version:1,available:['db']};
+              if(mode==='second')Object.assign(A.exercises[0].sets[0],{done:true,at:now-6500});
+              await RWDB.put('kv','active',A);
+            }""",mode)
+            await page.goto(BASE+"/#train")
+            await page.reload()
+            await page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await page.locator("#guideSpoken").uncheck()
+            await page.locator("#guideEffort").uncheck()
+            await page.locator("#guideStart").click()
+            await expect(status).to_be_visible()
+
+        await ramp_seed("normal")
+        before_ramp=await persisted()
+        offer=page.get_by_role("button",name="Review warm-up sets for Barbell bench press",exact=True)
+        await expect(offer).to_have_count(1)
+        await expect(offer).to_have_attribute("data-exercise","first")
+        await offer.click()
+        ramp=page.get_by_role("dialog",name="Confirm today’s working weight")
+        await expect(ramp).to_contain_text("135 lb")
+        await expect(ramp).not_to_contain_text("185 lb")
+        await expect(ramp).to_contain_text("45 lb × 8")
+        await expect(ramp).to_contain_text("not your available inventory")
+        assert await persisted()==before_ramp
+        await ramp.get_by_role("button",name="Cancel",exact=True).click()
+        assert await persisted()==before_ramp
+        await offer.click()
+        await page.evaluate("""()=>{
+          const real=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=async (expected,next,options)=>{
+            RWDB.compareAndPutActive=real;
+            if(options?.expectedWarmupState){
+              const s=await RWDB.get('kv','state');
+              s.settings.plates=[25,5];await RWDB.put('kv','state',s);
+            }
+            return real(expected,next,options);
+          };
+        }""")
+        await ramp.get_by_role("button",name="Confirm and add warm-up sets",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Workout or equipment changed")
+        assert await persisted()==before_ramp
+
+        await ramp_seed("normal")
+        before_ramp=await persisted()
+        await offer.click()
+        await ramp.get_by_role("button",name="Confirm and add warm-up sets",exact=True).click()
+        await expect(ramp).not_to_be_visible()
+        after_ramp=await persisted()
+        additions=after_ramp["exercises"][0]["sets"][:-1]
+        assert [(w["w"],w["u"],w["r"]) for w in additions]==[(45,"lb",8),(60,"lb",5),(85,"lb",3),(105,"lb",2)],additions
+        assert len({w["id"] for w in additions})==4 and all(w["t"]=="w" and w["done"] is False for w in additions)
+        assert after_ramp=={**before_ramp,"exercises":[
+            {**before_ramp["exercises"][0],"sets":additions+before_ramp["exercises"][0]["sets"]},
+            before_ramp["exercises"][1]]}
+        await expect(offer).to_have_count(0)
+        await typed("what's next")
+        await expect(status).to_contain_text("warm-up set")
+        await expect(status).to_contain_text("45")
+        assert await persisted()==after_ramp
+        for mode in ("custom","pending","equipment"):
+            await ramp_seed(mode)
+            await expect(offer).to_have_count(0)
+            row=await persisted()
+            assert row["exercises"][1]["sets"][0]["w"]=="185" and row["exercises"][0]["sets"][-1]["w"]=="135"
+        await ramp_seed("second")
+        await expect(offer).to_have_attribute("data-exercise","second")
+        await offer.click()
+        await expect(ramp).to_contain_text("185 lb")
+        await ramp.get_by_role("button",name="Cancel",exact=True).click()
+        assert not errors,errors
+
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 

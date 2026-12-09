@@ -36,6 +36,10 @@ async def main():
         await a.locator('input[data-ei="0"][data-si="0"][data-in="w"]').fill("135")
         await a.locator('input[data-ei="0"][data-si="0"][data-in="r"]').fill("8")
         await a.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click(); await a.wait_for_timeout(300)
+        await a.locator('#timer button[data-d="pause"]').click()
+        await expect(a.locator("#timer")).to_contain_text("Rest paused")
+        frozen_ms=await a.evaluate("async()=> (await RWDB.get('kv','active')).restPausedMs")
+        assert isinstance(frozen_ms,int) and frozen_ms>0
         await a.goto(BASE + "/#settings"); await a.wait_for_timeout(300)
         # Storage may have a more recent set correction or food entry than the open tab.
         await a.evaluate("""async () => {
@@ -59,12 +63,15 @@ async def main():
         assert "Body measurements: 2 fields to add" in preview, preview
         active = await b.evaluate("async () => await RWDB.get('kv','active')")
         assert active and active["exercises"][0]["name"] == "Barbell bench press", active
+        assert active["restEnd"]==0 and active["restPausedMs"]==frozen_ms
         assert [s["w"], s["r"], s["done"]] == ["135", "8", True] if (s := active["exercises"][0]["sets"][0]) else False
         assert s["feedback"] == {"effort":"hard","note":"Last rep slowed"}
         assert (await b.evaluate("async () => (await RWDB.get('meals','2026-12-07'))[0].id")) == "saved-snapshot-meal"
         await b.goto(BASE + "/#train"); await b.wait_for_timeout(300)
         assert await b.locator("[data-act=finishW]").count() >= 1
         await expect(b.locator("[data-set-feedback]").first).to_contain_text("Last rep slowed")
+        await expect(b.locator("#timer")).to_contain_text("Rest paused")
+        await expect(b.locator('#timer button[data-d="resume"]')).to_be_visible()
 
         # A phone with its own open workout keeps it.
         c = await phone(browser, errors)

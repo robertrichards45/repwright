@@ -1318,3 +1318,25 @@ test("reps in reserve never infers from estimates, earlier sets or other feedbac
     "RIR 3\nConfirm", "3 reps", "three more", false, 0, null
   ])assert.equal(RWGuided.parseRepsInReserve(text),null,String(text));
 });
+
+test("pause and resume recognize only an explicitly named lifting rest",()=>{
+  for(const [input,type] of [
+    ["Pause my rest timer","pause_rest_timer"], ["Resume rest","resume_rest_timer"],
+    ["Hey Coach, could you please pause the current rest timer?","pause_rest_timer"],
+    ["Coach: pause the between-set rest period","pause_rest_timer"],
+    ["Resume my lifting rest timer now please","resume_rest_timer"],
+    ["Unpause this rest timer","resume_rest_timer"],
+  ])assert.deepEqual(RWGuided.parse(input),{type},input);
+
+  for(const input of [
+    "Pause", "Resume", "Pause the timer", "Resume the workout", "Pause my training program",
+    "Resume my program", "Pause this cardio recovery timer", "Pause my warm-up rest timer",
+    "Resume my cool-down timer", "Resume my interval rest", "Pause the rest of my workout",
+    "Pause rest after the next set", "Pause rest and move on", "Do not pause rest", "If I ask later pause rest",
+    "Should I pause my rest?", "Restart rest", "Pause rest\nConfirm",
+  ])assert.ok(!["pause_rest_timer","resume_rest_timer"].includes(RWGuided.parse(input).type),input);
+  assert.equal(RWGuided.parse("pause coaching").type,"pause_coach");
+  assert.equal(RWGuided.parse("resume coaching").type,"resume_coach");
+  assert.equal(RWGuided.parse("skip the rest timer").type,"skip_rest_timer");
+  assert.equal(RWGuided.parse("how much rest is left?").type,"get_rest_timer");
+});
