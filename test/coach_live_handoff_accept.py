@@ -629,6 +629,7 @@ async def main():
         assert not other_calls and not errors,(other_calls,errors)
         await ctx.close()
         await automatic_feedback(browser)
+        await disconnected_typed_rest_and_following(browser)
         await disconnected_typed_assisted_set(browser)
         await disconnected_typed_assisted_set(browser,spoken=True)
         await retry_local_set_with_effort(browser)
@@ -636,6 +637,78 @@ async def main():
             await recover_explicit_live_set_feedback(browser,mode)
         await browser.close()
     print("PASS Live Voice handoff, local set retry and automatic effort guard (mock mic, no paid calls).")
+
+async def disconnected_typed_rest_and_following(browser):
+    """Two exact local reads do not leave the old pause mode armed."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    traffic=[]
+    async def route(r):
+        q=r.request
+        if not q.url.startswith(BASE+"/") or q.method!="GET":
+            traffic.append((q.method,q.url))
+            return await r.abort()
+        if q.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.fixtureRestFollowMics=0;
+      if(navigator.mediaDevices)Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:()=>{fixtureRestFollowMics++;throw Error('no mic')}});
+    """)
+    page=await ctx.new_page()
+    await page.clock.set_fixed_time("2026-12-07T12:20:00Z")
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S,n=Date.now();
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,guideAutoStart:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'typed-talk-rest-following',name:'Exact local workout',start:n-15000,swaps:[],
+       restEnd:n+120000,restFor:'Barbell bench press',restSource:{exercise:'bench',set:'logged',at:n-5000},
+       exercises:[{uid:'bench',name:'Barbell bench press',exId:'barbell-bench-press',kind:'strength',
+        target:{sets:2,reps:8,rest:120},sets:[{id:'logged',t:'n',done:true,at:n-5000,r:'8',w:'135',u:'lb',feedback:{note:'Private exact note'}},{id:'open',t:'n',done:false,r:'',w:'',u:'lb'}]},
+        {uid:'curl',name:'Dumbbell curl',exId:'dumbbell-curl',kind:'strength',target:{sets:1,reps:8,rest:120},sets:[{id:'curl-open',t:'n',done:false}]}]});
+    }""")
+    await page.goto(BASE+"/#train")
+    await page.reload()
+    await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+    panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+    field=panel.get_by_role("textbox",name="Command or question",exact=True)
+    status=panel.locator("#liveCoachStatus")
+    pending=panel.locator("#liveCoachPending")
+    async def say(words):
+        await field.fill(words)
+        await field.press("Enter")
+    saved=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    before=await saved()
+    await say("Pause rest")
+    await expect(pending).to_be_visible()
+    await field.fill("How much rest is left, and what exercise follows this exercise?")
+    await field.evaluate("node=>node.form.dispatchEvent(new Event('submit',{cancelable:true}))")
+    await expect(pending).to_be_visible()
+    assert await saved()==before
+    await say("How much rest is left, and what exercise follows this exercise?")
+    await expect(status).to_contain_text("Rest timer: 120 seconds remaining.")
+    await expect(status).to_contain_text("Dumbbell curl")
+    await expect(status).not_to_contain_text("Private exact note")
+    await expect(pending).to_be_hidden()
+    await say("yes")
+    await expect(status).to_contain_text("That was just a readback")
+    assert await saved()==before
+    await say("What exercise follows this exercise, and how much rest is left?")
+    await expect(status).to_contain_text("Rest timer: 120 seconds remaining.")
+    await expect(status).to_contain_text("Dumbbell curl")
+    await say("Skip rest, and what exercise follows this exercise?")
+    await expect(status).to_contain_text("Ask separately to change the timer")
+    assert await saved()==before
+    await say("Pause rest")
+    await expect(pending).to_be_visible()
+    await pending.get_by_role("button",name="Confirm",exact=True).click()
+    await page.wait_for_function("async()=>(await RWDB.get('kv','active'))?.restPausedMs>0")
+    after=await saved()
+    assert after["restSource"]==before["restSource"] and after["exercises"]==before["exercises"]
+    assert not traffic and await page.evaluate("()=>fixtureRestFollowMics===0"),traffic
+    await ctx.close()
+
 
 async def disconnected_typed_assisted_set(browser, spoken=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
