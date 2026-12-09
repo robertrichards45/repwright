@@ -8,6 +8,100 @@ BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 DOW = (datetime.date.today().weekday() + 1) % 7
 
+async def optional_phase_time_budget(browser):
+    """A protected 14-minute lift does not fit 15 minutes with 10 more planned optional minutes."""
+    context=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    attempted=[]
+    async def local_only(route):
+        if not route.request.url.startswith(BASE+"/") or route.request.method!="GET":
+            attempted.append((route.request.method,route.request.url))
+            return await route.abort()
+        if route.request.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await route.continue_()
+    await context.route("**/*",local_only)
+    page=await context.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#today")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const now=new Date(),dow=now.getDay();
+      const date=new Date(+now-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+      const id='phase-time-plan';
+      await RWDB.put('programs',id,{id,name:'Phase time fixture',weeksTotal:1,blocks:[{name:'Build',weeks:[1],days:[
+        {dow,name:'Protected strength',phaseTargets:{version:1,warmup:5,cooldown:5},items:[
+          {exId:'barbell-back-squat',kind:'main',sets:4,reps:'5',rest:180}
+        ]}
+      ]}]});
+      const state=await RWDB.get('kv','state') ?? window.__rw.state.S;
+      Object.assign(state,{imported:true,activeProgramId:id,startDate:date});
+      Object.assign(state.settings,{readinessCheckIn:true,guideAutoStart:false,aiConsent:false});
+      await RWDB.put('kv','state',state);
+    }""")
+    await page.reload()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('programs','phase-time-plan'),RWDB.all('sessions')])")
+    original=await read()
+    await page.get_by_role("button",name="Start workout: Protected strength",exact=True).click()
+    adjust=page.locator("#sheet")
+    await expect(adjust.get_by_role("heading",name="Quick check-in")).to_be_visible()
+    await expect(adjust.locator('#rcMinutes option[value=""]')).to_have_text(
+        "Full session (about 24 min, including optional warm-up/cool-down)")
+    await adjust.locator("#rcMinutes").select_option("15")
+    await adjust.get_by_role("button",name="Continue",exact=True).click()
+    await expect(adjust.locator("#rdKeep")).to_be_visible()
+    assert await read()==original
+    await adjust.locator("#rdKeep").click()
+    await expect(page).to_have_url(BASE+"/#train")
+
+    async def protected_review(minutes):
+        await expect(adjust.get_by_role("heading",name="Review the 15-minute limit",exact=True)).to_be_visible()
+        await expect(adjust).to_contain_text(f"About {minutes} min left")
+        await expect(adjust).to_contain_text("optional")
+        await expect(adjust).to_contain_text("The remaining work exceeds your time limit.")
+        await expect(adjust.locator('[data-act="propAccept"], [data-act="propEdit"]')).to_have_count(0)
+        await adjust.get_by_role("button",name="OK",exact=True).click()
+    await protected_review(24)
+    active=await read()
+    assert active[1:]==original[1:] and not active[0].get("prePost")
+    assert active[0]["phaseTargets"]=={"version":1,"warmup":5,"cooldown":5}
+    (main,)=active[0]["exercises"]
+    assert main["role"]=="main" and len(main["sets"])==4 and not any(row.get("done") for row in main["sets"])
+
+    async def open_fit(minutes):
+        await page.get_by_role("button",name="Adjust today",exact=True).click()
+        await expect(adjust).to_contain_text(f"Currently about {minutes} min left including rest and optional")
+        await adjust.locator("#adjMin").select_option("15")
+        await adjust.get_by_role("button",name="Fit it",exact=True).click()
+    await open_fit(24)
+    await protected_review(24)
+    assert await read()==active
+
+    await page.goto(BASE+"/#coach")
+    await page.locator("#coachIn").fill("I only have 15 minutes left in this workout")
+    await page.locator("#coachForm button.pri").click()
+    reply=page.locator("#chat .msg.a").last
+    await expect(reply).to_contain_text("About 24 min left")
+    await expect(reply).to_contain_text("optional warm-up/cool-down")
+    await expect(reply).to_contain_text("The remaining work exceeds your time limit.")
+    await expect(reply.locator('[data-act="coachChangeConfirm"]')).to_have_count(0)
+    assert await read()==active
+
+    await page.goto(BASE+"/#train")
+    prep=page.get_by_role("region",name="Workout preparation and recovery",exact=True)
+    await prep.get_by_label("Warm-up actual minutes").fill("2")
+    await prep.get_by_role("button",name="Log warm-up",exact=True).click()
+    await expect(prep).to_contain_text("Warm-up: 2 min")
+    reported=await read()
+    assert reported[0]["prePost"]["warmup"]["minutes"]==2
+    assert reported[0]["phaseTargets"]==active[0]["phaseTargets"]
+    await open_fit(19)
+    await protected_review(19)
+    assert await read()==reported
+    assert not attempted and not errors,(attempted,errors)
+    await context.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -87,6 +181,7 @@ async def main():
         await expect(page.locator(".sheet h3")).to_contain_text("15 minutes")
         assert await page.evaluate("async () => (await window.RWDB.get('kv','active')).exercises.every(e => !e.skipped)"), "nothing changes before Accept"
         assert not errors, errors
+        await optional_phase_time_budget(browser)
         await browser.close()
     print("PASS Chromium 390px: check-in skip/urgent/ease/undo data, Coach defer, time budget proposal")
 

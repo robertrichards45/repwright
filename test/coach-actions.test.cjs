@@ -1008,3 +1008,23 @@ test("equipment limit adaptation picks one exact known option only for an active
     "use slower reps for this workout only and double the weight",
   ])assert.deepEqual(C.parseEquipmentCap(lead+tail),{...active,capScope:"invalid"},tail);
 });
+
+test("named round distance is an exact readback intent, not part of the generic report",()=>{
+  const distance=(number,exercise)=>({number,exercise,heartOnly:false,distanceOnly:true});
+  assert.deepEqual(C.parseCurrentNamedRoundStatus("What distance did I log for round 2 of Spin bike?"),distance(2,"spin bike"));
+  assert.deepEqual(C.parseCurrentNamedRoundStatus("What was my recorded distance for interval 2 on Spin bike?"),distance(2,"spin bike"));
+  assert.deepEqual(C.parseCurrentNamedRoundStatus("Hey Coach, what was the logged distance for interval round three on Rowing machine in this workout?"),distance(3,"rowing machine"));
+  assert.deepEqual(C.parseCurrentNamedRoundStatus("What did I log for round 2 of Spin bike?"),{number:2,exercise:"spin bike",heartOnly:false});
+  for(const words of [
+    "What distance should I log for round 2 of Spin bike?",
+    "What was my distance for Spin bike?",
+    "What distance did I log for round 2?",
+    "What distance did I log for round 2 on that machine?",
+    "What distance did I log for round 0 of Spin bike?",
+    "What distance did I log for round 49 of Spin bike?",
+    "What distance did I log for round 2 of Spin bike yesterday?",
+    "What distance did I log for round 2 of Spin bike and show calories?",
+    "What distance did I log for round 2 of Spin bike. Explain?",
+    "What distance did I log for round 2 of Spin bike; pause the timer?",
+  ])assert.equal(C.parseCurrentNamedRoundStatus(words),null,words);
+});
