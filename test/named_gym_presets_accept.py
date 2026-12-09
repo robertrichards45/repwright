@@ -116,9 +116,32 @@ async def main():
         await expect(status).to_contain_text("Gym preset removed")
         assert await page.evaluate("()=>RWDB.get('kv','gymProfiles')")==[]
         await expect(d.locator('[data-confirmed-equip="db"]')).to_be_checked()
+        await page.evaluate("""async()=>{
+          const check=(condition,description)=>{if(!condition)throw Error(description);};
+          const raw=await RWDB.get("kv","active"), history=await RWDB.all("sessions");
+          const expected=JSON.stringify(raw), next={...raw,fixtureGymReview:true};
+          const reviewed=[{id:"home",label:"Home",equipment:["db"],loadLimits:[{exerciseId:"dumbbell-curl",basis:"",weight:35,unit:"lb"}]}];
+          const revised=[{...reviewed[0],loadLimits:[{...reviewed[0].loadLimits[0],weight:25}]}];
+          await RWDB.put("kv","gymProfiles",reviewed);
+          const snapshot=JSON.stringify(reviewed);
+          const gymWrite=RWDB.put("kv","gymProfiles",revised);
+          const staleWrite=RWDB.compareAndPutActive(expected,next,{expectedGymProfiles:snapshot});
+          await gymWrite;
+          check(await staleWrite===false,"a gym preset already changed in the transaction queue must reject the old review");
+          check(await RWDB.compareAndPutActive(expected,next,{expectedGymProfiles:null})===false,"invalid gym guard must fail closed");
+          check(JSON.stringify(await RWDB.get("kv","active"))===expected,"failed reviews cannot change the workout");
+          const newSnapshot=JSON.stringify(revised);
+          check(await RWDB.compareAndPutActive(expected,next,{expectedGymProfiles:newSnapshot,restDeadline:Date.now()-1})===false,
+            "matching gym cannot bypass an expired rest deadline");
+          check(await RWDB.compareAndPutActive(expected,next,{expectedGymProfiles:newSnapshot}),"exact active and gym snapshots should save");
+          check(JSON.stringify(await RWDB.get("kv","active"))===JSON.stringify(next),"matching guarded write is durable");
+          check(await RWDB.compareAndPutActive(expected,raw,{expectedGymProfiles:newSnapshot})===false,"matching gym cannot bypass stale active");
+          check(JSON.stringify(await RWDB.get("kv","gymProfiles"))===newSnapshot,"guard never modifies saved gym profiles");
+          check(JSON.stringify(await RWDB.all("sessions"))===JSON.stringify(history),"guard never modifies History");
+        }""")
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: offline named gym save, reload, unsaved gear load in Train and Builder, stale preset protection, and explicit removal")
+    print("PASS Chromium: offline named gym save, reload, unsaved gear load in Train and Builder, stale preset protection, explicit removal, and atomic gym-guarded workout saves")
 
 if __name__=="__main__":
     asyncio.run(main())

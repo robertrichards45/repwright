@@ -426,17 +426,28 @@ window.RWDB = (() => {
       if(JSON.stringify(current)!==expected)return false;
       await req(store.put(next,id));return true;
     }),
-    compareAndPutActive: (expected, next, {restDeadline}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+      if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       const read = store.get("active");
       read.onerror = () => reject(read.error);
       read.onsuccess = () => {
         if (JSON.stringify(read.result) !== expected) return resolve(false);
-        if (restDeadline!==undefined&&(!Number.isFinite(restDeadline)||read.result?.restEnd!==restDeadline||Date.now()>=restDeadline))return resolve(false);
-        try {
-          const write = store.put(next, "active");
-          write.onerror = () => reject(write.error);
-          write.onsuccess = () => resolve(true);
-        } catch (error) { reject(error); }
+        const writeActive = () => {
+          if (restDeadline!==undefined&&(!Number.isFinite(restDeadline)||read.result?.restEnd!==restDeadline||Date.now()>=restDeadline))return resolve(false);
+          try {
+            const write = store.put(next, "active");
+            write.onerror = () => reject(write.error);
+            write.onsuccess = () => resolve(true);
+          } catch (error) { reject(error); }
+        };
+        if(expectedGymProfiles===undefined)return writeActive();
+        // Keep the reviewed workout and saved gym profiles in the same write transaction.
+        const gyms=store.get("gymProfiles");
+        gyms.onerror=()=>reject(gyms.error);
+        gyms.onsuccess=()=>{
+          if(JSON.stringify(gyms.result??null)!==expectedGymProfiles)return resolve(false);
+          writeActive();
+        };
       };
     })),
     compareAndPutFeedbackTarget: async (expected, next, acceptsHistory) => {
