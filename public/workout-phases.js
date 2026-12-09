@@ -68,6 +68,11 @@
   const liftStep=name=>`Rehearse ${name||"the planned movement"} unloaded or with a comfortably light load. Use the existing warm-up set controls for a non-fatiguing ramp-up based on your confirmed working weight.`;
   const cardioStep=name=>`Rehearse ${name||"the planned cardio movement"} at an easy pace before increasing intensity. Do not start with a hard interval.`;
   const easeStep=name=>`Gradually ease the pace ${name?"during "+name:"of your cardio"} rather than stopping abruptly if it is safe to continue gently.`;
+  function phaseStepOrder(keys, order){
+    if(!Array.isArray(keys)||!Array.isArray(order)||order.length!==keys.length||order[0]!=="opening"||
+       new Set(order).size!==order.length||order.some(key=>!keys.includes(key)))return null;
+    return order.slice();
+  }
   function plan(phase,category,workout={},limits=[],canUseActivity){
     if(!validPhase(phase))throw Error('Unknown phase');
     category=validCategory(category)?category:'general';
@@ -80,21 +85,25 @@
     const lift=hasStrength||['upper','lower','full'].includes(category);
     const cardio=hasCardio||category==='cardio';
     let steps;
+    const keys=["opening"];
     if(phase==='warmup'){
       steps=['Begin with an easy activity you can do comfortably; gradually increase effort while staying able to talk.'];
-      if(lift)steps.push(liftStep(names.firstLift));
-      if(cardio)steps.push(cardioStep(names.firstCardio));
-      if(!lift&&!cardio)steps.push('Rehearse the planned movements in a comfortable range without adding fatigue.');
+      if(lift){steps.push(liftStep(names.firstLift));keys.push("lift");}
+      if(cardio){steps.push(cardioStep(names.firstCardio));keys.push("cardio");}
+      if(!lift&&!cardio){steps.push('Rehearse the planned movements in a comfortable range without adding fatigue.');keys.push("rehearsal");}
     }else{
       const completedCardio=usable.some(e=>e.kind==='cardio'&&e.sets?.some(z=>recorded(e,z)));
       steps=[completedCardio||cardio&&!hasWork(workout)?easeStep(names.cooldownCardio):'Ease out of the session with comfortable, light movement if appropriate.'];
       steps.push('Optional gentle mobility or stretching within a comfortable range; breathe normally. Stop if uncomfortable.');
+      keys.push("mobility");
     }
     const selected=restricted||lower?null:phaseActivity(workout,phase);
     const preferred=selected&&(!canUseActivity||canUseActivity(selected))?selected:null;
     if(preferred)steps[0]=activityCue(phase,preferred);
-    if(restricted||lower)steps.push('Respect your reported limitations and readiness; omit any unsuitable movements and keep the effort easy.');
-    return {phase,category,warning:null,steps,preferred,minutes:5,restricted:!!(restricted||lower),note:'About 5–10 minutes of gradual activity is a general starting point, not a required duration. Adjust to the session and your needs.'};
+    if(restricted||lower){steps.push('Respect your reported limitations and readiness; omit any unsuitable movements and keep the effort easy.');keys.push("caution");}
+    const order=!restricted&&!lower&&workout.phaseStepOrder?.version===1?phaseStepOrder(keys,workout.phaseStepOrder[phase]):null;
+    const ordered=order?order.map(key=>steps[keys.indexOf(key)]):steps;
+    return {phase,category,warning:null,steps:ordered,stepKeys:order||keys,defaultStepKeys:keys,preferred,minutes:5,restricted:!!(restricted||lower),note:'About 5–10 minutes of gradual activity is a general starting point, not a required duration. Adjust to the session and your needs.'};
   }
   // Only use the confirmed next working set, never historical or placeholder loads.
   // Plate denominations follow the existing calculator's per-side convention.
@@ -309,11 +318,26 @@
        new Set(order).size!==order.length||order.some(index=>!canonical.some(x=>x.index===index)))return canonical;
     return order.map(index=>canonical.find(x=>x.index===index));
   }
+  const mixedDay=day=>Array.isArray(day?.items)&&day.items.some(strengthExercise)&&day.items.some(item=>item.kind==="cardio");
+  function scheduledSequence(day){
+    const order=day?.phaseStepOrder;
+    return mixedDay(day)&&order?.version===1&&Array.isArray(order.warmup)&&order.warmup.length===3&&
+      order.warmup.join("|")==="opening|cardio|lift"?"cardio-first":"";
+  }
+  function phaseSequenceFields(day,value){
+    if(!mixedDay(day))return "";
+    const selected=(value??scheduledSequence(day))==="cardio-first";
+    return `<label class="f">Warm-up sequence<select aria-label="Warm-up sequence" data-rw-phase-sequence>
+      <option value="" ${selected?"":"selected"}>Default: easy start, lifting rehearsal, then cardio rehearsal</option>
+      <option value="cardio-first" ${selected?"selected":""}>Easy start, cardio rehearsal, then lifting rehearsal</option></select></label>
+      <p class="small mute">This changes the selected plan day only. Readiness and equipment rules still apply when starting it.</p>`;
+  }
   function targetSummary(workout){
     const planned=scheduledTargets(workout), activities=scheduledActivities(workout);
     return phases.flatMap(p=>[
       ...(planned?.[p]?[labels[p]+' target: '+planned[p]+' min (optional)']:[]),
-      ...(activities?.[p]?[labels[p]+' opening activity: '+activityLabel(activities[p])+' (optional)']:[])
+      ...(activities?.[p]?[labels[p]+' opening activity: '+activityLabel(activities[p])+' (optional)']:[]),
+      ...(p==="warmup"&&scheduledSequence(workout)?["Warm-up sequence: easy start, cardio rehearsal, then lifting rehearsal."]:[])
     ]);
   }
   function historySummary(workout){
@@ -351,7 +375,7 @@
     if(!Array.isArray(day?.items))return '';
     const exercises=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest').map(({kind,exId})=>({kind,exId}));
     if(!exercises.length)return '';
-    const state={exercises,phaseActivities:scheduledActivities(day)};
+    const state={exercises,phaseActivities:scheduledActivities(day),phaseStepOrder:scheduledSequence(day)?day.phaseStepOrder:undefined};
     return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
       <p class="small mute">For ${esc(day.name||'your next workout')}. These are optional suggestions, not logged activity or part of the workout estimate.</p>
       ${phases.map(phase=>{const info=plan(phase,category,state,limits,canUseActivity);return `<h3>${labels[phase]}</h3>${phase==="warmup"&&!info.warning?warmupNote(listedWarmup(day),false):""}${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:''}${info.warning?`<p>${esc(info.warning)}</p>`:`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`}`;}).join('')}
@@ -374,6 +398,6 @@
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul><div class="row wrap"><button class="btn sm" data-act="phaseWalkthrough" data-phase="${p}">Go through ${labels[p].toLowerCase()} steps</button>${!t?`<button class="btn sm" data-act="editPhaseOpening" data-phase="${p}">Edit ${labels[p].toLowerCase()} opening</button>`:''}</div><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,phaseActivity,scheduledActivities,readActivities,activityFields,stepSequence,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
+  const api={plan,phaseActivity,scheduledActivities,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,targetFields,scheduledTargets,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

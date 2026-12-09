@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, currentSet, lastLoggedSet, setFeedbackStatus, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, phaseGuideTurn, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     // Do not lose recognized words if this tab reloads before its exact set
     // save finishes. Keep temporary retry text out of the workout and AI history.
@@ -817,6 +817,8 @@ window.RWGuidedSession = (() => {
         else void submit(text);
       };
     }
+    const canListenForPhaseGuide=()=>enabled()&&available()&&!session.conversation&&!session.listening&&!session.applying&&!currentPrompt()&&!document.hidden&&canListen()&&!micMuted();
+    function listenForPhaseGuide(){if(canListenForPhaseGuide())listen();}
     function listen(explicitFeedback = false) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       const prompt = currentPrompt() ? prompted : null;
@@ -1050,6 +1052,8 @@ window.RWGuidedSession = (() => {
       const reply = message => say(message,true);
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+      const walkthrough=phaseGuideTurn?.(text);
+      if(walkthrough)return S.settings.deviceRoutineReadback===true?say(walkthrough,true,false,true):status(walkthrough);
       const brief=briefTurn?.(text);
       if(brief)return status(brief);
       const music=musicTurn?.(text,session.localTurn?.signal);
@@ -1372,7 +1376,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, canListenForPhaseGuide, listenForPhaseGuide, setMicMuted, setQuiet, holdConversation, controls, type, listen, submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
   }
   return {install};
 })();

@@ -266,3 +266,14 @@ test('phase walkthrough reorders only unique optional steps after the easy openi
  for(const bad of [[1,0,2],[0,2,2],[0,9,2],[0,1],null])
    assert.deepEqual(P.stepSequence(steps,bad).map(x=>x.text),steps);
 });
+
+test('a saved phase order must match the canonical cues and never changes the opening or warning',()=>{
+ const strength={kind:'strength',exId:'barbell-bench-press'},cardio={kind:'cardio',exId:'spin-bike-steady'};
+ const phaseStepOrder={version:1,warmup:['opening','cardio','lift']};
+ const w={exercises:[strength,cardio],phaseStepOrder};
+ assert.deepEqual(P.plan('warmup','general',w).stepKeys,['opening','cardio','lift']);
+ assert.deepEqual(P.plan('warmup','general',{...w,exercises:[strength]}).stepKeys,['opening','lift']);
+ assert.deepEqual(P.plan('warmup','general',w,['restricted fixture']).stepKeys,['opening','lift','cardio','caution']);
+ assert.deepEqual(P.plan('warmup','general',{...w,phaseStepOrder:{version:1,warmup:['lift','opening','cardio']}}).stepKeys,['opening','lift','cardio']);
+ assert.equal(P.phaseStepOrder(['opening','lift','cardio'],['opening','lift','fake']),null);
+});

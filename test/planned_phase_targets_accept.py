@@ -49,8 +49,13 @@ async def main():
           await RWDB.put('kv','state',s);
           const [id,plan]=(await RWDB.all('programs'))[0];
           if(plan.preferences)plan.preferences.gear=[...(plan.preferences.gear||[]),'rw','bk'];
-          for(const block of plan.blocks)for(const day of block.days)
+          for(const block of plan.blocks)for(const day of block.days){
             day.phaseActivities={version:1,warmup:'rowing-machine-steady',cooldown:null};
+            if(day.items.some(x=>['main','strength','power','acc','superset'].includes(x.kind))){
+              if(!day.items.some(x=>x.kind==='cardio'))day.items.push({exId:'spin-bike-steady',ex:'Spin bike',kind:'cardio',sets:1,reps:'8 min',rest:0});
+              day.phaseStepOrder={version:1,warmup:['opening','cardio','lift']};
+            }
+          }
           await RWDB.put('programs',id,plan);
         }""")
         await page.reload()
@@ -63,6 +68,7 @@ async def main():
         await expect(page.locator("#guidedStatus")).not_to_contain_text("Next up,")
         assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("prePost")
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseActivities"]["warmup"]=="rowing-machine-steady"
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseStepOrder"]["warmup"]==["opening","cardio","lift"]
         await expect(page.locator("#guidedStatus")).to_contain_text("rowing machine")
         before_edit=await page.evaluate("()=>RWDB.get('kv','active')")
         await phases.get_by_role("button",name="Edit warm-up opening",exact=True).click()
@@ -151,12 +157,16 @@ async def main():
         await warm.fill("6"); await cool.fill("")
         await page.get_by_label("Warm-up opening activity",exact=True).select_option("")
         await page.get_by_label("Cool-down opening activity",exact=True).select_option("spin-bike-steady")
+        await expect(page.get_by_label("Warm-up sequence",exact=True)).to_have_value("cardio-first")
+        await page.get_by_label("Warm-up sequence",exact=True).select_option("")
         await page.get_by_role("button",name="Save changes").click()
         await expect(page.locator(".toast")).to_contain_text("Saved")
         program=(await page.evaluate("()=>RWDB.all('programs')"))[0][1]
         assert next(d for d in days(program["blocks"]) if d["dow"]==1)["phaseTargets"]=={"version":1,"warmup":6,"cooldown":None}
         assert next(d for d in days(program["revisions"][0]["blocks"]) if d["dow"]==1)["phaseTargets"]["warmup"]==7
         assert next(d for d in days(program["blocks"]) if d["dow"]==1)["phaseActivities"]=={"version":1,"warmup":None,"cooldown":"spin-bike-steady"}
+        assert "phaseStepOrder" not in next(d for d in days(program["blocks"]) if d["dow"]==1)
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseStepOrder"]["warmup"]==["opening","cardio","lift"]
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseActivities"]["warmup"]=="rowing-machine-steady"
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseTargets"]["warmup"]==7
         assert not await page.evaluate("()=>RWDB.all('sessions')")
@@ -235,6 +245,39 @@ async def main():
         await expect(step).to_contain_text("Nothing was recorded")
         await walk.get_by_role("button",name="Close guide",exact=True).click()
         assert await page.evaluate("()=>RWDB.get('kv','active')")==guide_before
+        await phases.get_by_role("button",name="Go through warm-up steps",exact=True).click()
+        await walk.get_by_role("button",name="Move step 3 up",exact=True).click()
+        await walk.get_by_role("button",name="Save order for this workout",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Step order saved for this workout only")
+        ordered=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert ordered["phaseStepOrder"]=={"version":1,"warmup":["opening","cardio","lift"]}
+        assert {k:v for k,v in ordered.items() if k!="phaseStepOrder"}==guide_before
+        await page.reload()
+        await page.evaluate("""()=>{
+          window.RW_NATIVE={guidedCoach:true};window.guideStepBridge=[];
+          window.ReactNativeWebView={postMessage:raw=>guideStepBridge.push(JSON.parse(raw))};
+        }""")
+        await typed("Show my warm-up steps")
+        async def guide_voice(words):
+            await walk.get_by_role("button",name="Speak a guide command",exact=True).click()
+            await page.evaluate("""text=>{
+              const id=guideStepBridge.findLast(m=>m.type==="guidedListen")?.id;
+              if(!id)throw Error("Missing local instruction window");
+              dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id,text}}));
+            }""",words)
+        await guide_voice("Start steps")
+        await expect(walk.get_by_role("status")).to_contain_text("Step 1 of 3")
+        await guide_voice("Next step")
+        await expect(walk.get_by_role("status")).to_contain_text("Step 2 of 3")
+        await expect(walk.get_by_role("status")).to_contain_text("easy pace")
+        await walk.get_by_role("button",name="Close guide",exact=True).click()
+        await phases.get_by_role("button",name="Go through warm-up steps",exact=True).click()
+        await walk.get_by_role("button",name="Restore default order",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Default step order restored")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==guide_before
+        await page.locator(".toast").get_by_role("button",name="Undo",exact=True).click()
+        await page.wait_for_function("async()=>(await RWDB.get('kv','active'))?.phaseStepOrder?.warmup?.[1]==='cardio'")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==ordered
         assert not any("/api/ai" in u for u in requests)
         assert not errors,errors
         await browser.close()

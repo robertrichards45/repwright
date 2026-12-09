@@ -169,3 +169,15 @@ test('private plan CSV round-trips optional named phase activities without inclu
  const two='1-2,Monday,Upper,Incline treadmill walk,1,20 min,0,,,,,elliptical,';
  assert.throws(()=>parse([headings,row+',6,4,stationary bike,rowing machine',two].join('\n')),/one opening activity/);
 });
+
+test('private plan CSV restores a supported mixed warm-up sequence and rejects unsupported scope',()=>{
+ const headings=H+',warm-up minutes,cool-down minutes,warm-up activity,cool-down activity,warm-up sequence';
+ const lifting=row+',7,4,stationary bike,,cardio first';
+ const cardio='1-2,Monday,Upper,Incline treadmill walk,1,20 min,0,,,,,,,';
+ const parsed=parse([headings,lifting,cardio].join('\n'));
+ const result=P.privateShareCsv({...parsed,source:'Imported from pasted plan'},resolve);
+ assert.doesNotMatch(result,/75 lb|Easy, no grind/);
+ assert.deepEqual(parse(result).blocks[0].days[0].phaseStepOrder,{version:1,warmup:['opening','cardio','lift']});
+ assert.throws(()=>parse([headings,lifting].join('\n')),/needs both strength and cardio/);
+ assert.throws(()=>parse([headings,lifting.replace('cardio first','anything first'),cardio].join('\n')),/use cardio first/);
+});
