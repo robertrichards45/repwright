@@ -263,5 +263,46 @@
       return result;
     }finally{canvas.width=canvas.height=0;}
   }
-  const api={foodCsvRows,daysBefore,dayFacts,parseFoodLogReadback,formatFoodLogReadback,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas,composeMealPhotoViews};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
+  const validMealClipDuration=seconds=>Number.isFinite(seconds)&&seconds>0&&seconds<=45;
+  function mealFrameState(video){
+    if(!video||video.seeking||!Number.isFinite(video.readyState)||video.readyState<2)return null;
+    const {duration,currentTime:time,videoWidth:width,videoHeight:height}=video;
+    if(!validMealClipDuration(duration)||!Number.isFinite(time)||time<0||time>duration||
+       !Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1)return null;
+    return {duration,time,width,height};
+  }
+  // The caller owns the selected clip and its journal lease. This helper only
+  // copies the browser's current decoded pixels; it never reads the media file.
+  async function mealClipFrame(video){
+    const failure="Couldn’t capture this frame. Try another moment or choose a meal photo.";
+    if(!validMealClipDuration(video?.duration))throw Error("Choose a clip up to 45 seconds long.");
+    const before=mealFrameState(video);
+    if(!before)throw Error("Pause on a clear frame before choosing it.");
+    const canvas=root.document?.createElement("canvas");
+    if(!canvas)throw Error(failure);
+    const scale=Math.min(1,1024/Math.max(before.width,before.height));
+    const events=["seeking","play","loadstart","emptied","durationchange","resize"];
+    let changed=false, result;
+    const invalidate=()=>{changed=true;};
+    try{
+      for(const event of events)video.addEventListener?.(event,invalidate);
+      canvas.width=Math.max(1,Math.round(before.width*scale));
+      canvas.height=Math.max(1,Math.round(before.height*scale));
+      const ctx=canvas.getContext("2d",{alpha:false});
+      if(!ctx)throw Error(failure);
+      ctx.drawImage(video,0,0,canvas.width,canvas.height);
+      result=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",0.82));
+    }catch{throw Error(failure);}
+    finally{
+      for(const event of events)video.removeEventListener?.(event,invalidate);
+      canvas.width=canvas.height=0;
+    }
+    const after=mealFrameState(video);
+    if(changed||!after||Object.keys(before).some(key=>before[key]!==after[key]))
+      throw Error("The frame changed. Pause and choose it again.");
+    if(result?.type!=="image/jpeg"||!Number.isFinite(result.size)||result.size<1||result.size>1024*1024)
+      throw Error(failure);
+    return result;
+  }
+  const api={foodCsvRows,daysBefore,dayFacts,parseFoodLogReadback,formatFoodLogReadback,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas,composeMealPhotoViews,validMealClipDuration,mealClipFrame};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
 })(typeof window==='undefined'?globalThis:window);

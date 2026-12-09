@@ -194,3 +194,65 @@ test('one bounded JPEG preserves all meal views in distinct white letterboxes',a
  assert.deepEqual(closed,['portrait']);
  assert.equal(cvs.width,0);
 });
+
+test('meal clip accepts only a finite positive duration through the exact 45-second boundary',()=>{
+ for(const duration of [undefined,null,"30",0,-1,NaN,Infinity,45.0001,60])
+   assert.equal(N.validMealClipDuration(duration),false,String(duration));
+ for(const duration of [.01,1,30,45])
+   assert.equal(N.validMealClipDuration(duration),true,String(duration));
+});
+
+function mealClipFixture(videoFields={}){
+ const {readFileSync}=require('node:fs'),{runInNewContext}=require('node:vm');
+ const calls=[],events=new Map();
+ const video=Object.assign({duration:45,currentTime:20,readyState:2,seeking:false,videoWidth:3840,videoHeight:2160,
+   addEventListener:(type,listener)=>events.set(type,listener),
+   removeEventListener:(type,listener)=>{if(events.get(type)===listener)events.delete(type);}},videoFields);
+ Object.defineProperty(video,"src",{get(){assert.fail('frame helper must not inspect or fetch the video source');}});
+ let finish;
+ const canvas={getContext:(type,{alpha})=>{assert.equal(type,'2d');assert.equal(alpha,false);return {
+   drawImage(source,...dest){assert.equal(source,video);calls.push(['draw',...dest]);}
+ }},toBlob(callback,type,quality){calls.push(['encode',canvas.width,canvas.height,type,quality]);finish=callback;}};
+ const context={document:{createElement:kind=>{assert.equal(kind,'canvas');return canvas;}},
+   fetch:()=>assert.fail('frame capture is local')};
+ runInNewContext(readFileSync(require.resolve('../public/nutrition-review.js'),'utf8'),context);
+ return {video,canvas,calls,events,capture:()=>context.RWNutritionReview.mealClipFrame(video),
+   deliver:(jpeg=new Blob(['selected frame'],{type:'image/jpeg'}))=>finish(jpeg)};
+}
+
+test('one bounded local JPEG uses the exact decoded frame and releases the canvas',async()=>{
+ for(const [size,dest] of [[[3840,2160],[1024,576]],[[480,720],[480,720]],[[1080,1920],[576,1024]]]){
+   const f=mealClipFixture({videoWidth:size[0],videoHeight:size[1]});
+   const result=f.capture();f.deliver();
+   assert.equal((await result).type,'image/jpeg');
+   assert.deepEqual(f.calls,[['draw',0,0,...dest],['encode',...dest,'image/jpeg',0.82]]);
+   assert.equal(f.canvas.width,0);assert.equal(f.canvas.height,0);assert.equal(f.events.size,0);
+ }
+});
+
+test('invalid and stale meal frames fail closed even if a seek returns to the same time',async()=>{
+ for(const [fields,error] of [[{duration:45.01},/45 seconds/],[{readyState:1},/Pause on/],
+   [{videoHeight:0},/Pause on/],[{seeking:true},/Pause on/],[{currentTime:Infinity},/Pause on/],
+   [{currentTime:46},/Pause on/]]){
+   const f=mealClipFixture(fields);
+   await assert.rejects(f.capture(),error);assert.deepEqual(f.calls,[]);
+ }
+ for(const mutate of [
+   f=>{f.video.currentTime=20.5;},
+   f=>{f.video.duration=44;},
+   f=>{f.video.seeking=true;},
+   f=>{f.events.get('seeking')();}, // browser may already have returned to original position on callback
+   f=>{f.events.get('play')();}
+ ]){
+   const f=mealClipFixture();
+   const pending=f.capture();mutate(f);f.deliver();
+   await assert.rejects(pending,/frame changed/);
+   assert.equal(f.canvas.width,0);assert.equal(f.events.size,0);
+ }
+ for(const invalid of [null,new Blob(['text'],{type:'text/plain'}),
+   new Blob([new Uint8Array(1024*1024+1)],{type:'image/jpeg'})]){
+   const f=mealClipFixture(), pending=f.capture();f.deliver(invalid);
+   await assert.rejects(pending,/Couldn’t capture/);
+   assert.equal(f.events.size,0);
+ }
+});
