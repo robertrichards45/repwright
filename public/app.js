@@ -9619,6 +9619,7 @@ function liveCoach(previewOnly = false) {
   let separateSetRestAt=null, scopedReadOnlyAt=null;
   releaseIdleWorkoutAudio();
   const openedWorkout = !previewOnly ? ACTIVE : null;
+  const talkRoute=location.hash,talkVisit=exactSidedHistoryVisit,talkForeground=timerAudioVisit;
   const localLastSet = () => openedWorkout && ACTIVE === openedWorkout ? lastStrengthSet(openedWorkout) : null;
   window.RWLiveCoach.open({
     coachName: cnameOf(),
@@ -9741,6 +9742,17 @@ function liveCoach(previewOnly = false) {
       releaseGuidance.revokeUnrelatedReview?.();
       scopedReadOnlyAt=Date.now();
       return spoken?combinedRestFoodHint:coachRestFoodReadback(request);
+    }:undefined,
+    typedRestFollowing:openedWorkout&&talkRoute==="#train"?async(request,panelVisible)=>{
+      const visible=()=>panelVisible()&&location.hash===talkRoute&&exactSidedHistoryVisit===talkVisit&&
+        timerAudioVisit===talkForeground&&ACTIVE===openedWorkout;
+      if(!visible())return "That workout or check-in changed. Nothing changed.";
+      const pending=pendingCoachChange();
+      if(pending&&!pending.restTimer||releaseGuidance.pending?.())
+        return "Finish or cancel the current review before asking for the rest and following movement. Nothing changed.";
+      scopedReadOnlyAt=Date.now();
+      if(retirePendingCoachRestReviews())await persistCoachChat();
+      return coachRestAndFollowingRead(request,visible);
     }:undefined,
     typedAssistanceForm:openedWorkout?(words,options)=>liveCoachTypedAssistanceDraft(openedWorkout,words,options):undefined,
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
@@ -10910,6 +10922,15 @@ function coachNextMovementFromSaved(question,saved,{describeInterval=false}={}){
   const earlier=rows.slice(0,rows.indexOf(current)).filter(open).length;
   return `Your ${hasIntervalPauseMarker(saved.interval)?"paused ":""}cardio timer is on ${label(current)}. ${following}`+
     (earlier===1?" An earlier movement is still unfinished.":earlier>1?" Earlier movements are still unfinished.":"");
+}
+function retirePendingCoachRestReviews(){
+  let retired=false;
+  for(const {change} of CHAT){
+    if(change?.restTimer&&change.status==="pending"){
+      change.status="cancelled";coachChangeHandlers.delete(change.id);retired=true;
+    }
+  }
+  return retired;
 }
 // Both facts use the same stored workout and the set that owns its rest.
 async function coachRestAndFollowingRead(request,visible){
@@ -13426,12 +13447,7 @@ async function ask(q,{typedHere=false}={}) {
       const visible=()=>route()==="coach"&&!document.hidden&&visit===exactSidedHistoryVisit&&foreground===timerAudioVisit;
       coachChangeQuestion=null;
       // Retire the old timer review itself, not only spoken/typed assent.
-      for(const {change} of CHAT){
-        if(change?.restTimer&&change.status==="pending"){
-          change.status="cancelled";
-          coachChangeHandlers.delete(change.id);
-        }
-      }
+      retirePendingCoachRestReviews();
       coachBusy=true;movementReadPending++;
       try{
         const answer=await coachRestAndFollowingRead(restFollowing,visible);

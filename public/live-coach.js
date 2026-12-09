@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -558,6 +558,26 @@ window.RWLiveCoach = (() => {
       const words = textInput.value.trim();
       if (!words || speech || call || document.hidden) return;
       textInput.value = "";
+      const restFollowing=typedRestFollowing&&catalog?.restFollowingRead?.(words);
+      if(restFollowing){
+        if(event.isTrusted!==true||!dialog.isConnected)return;
+        if(setDraft||setSaving||feedback?.get?.()){
+          status.textContent="Finish or cancel the current check-in first. Nothing changed.";
+          return;
+        }
+        const current=speech={controller:new AbortController(),listening:false};
+        const visible=()=>speech===current&&!current.controller.signal.aborted&&!call&&!document.hidden&&dialog.isConnected;
+        controls();
+        try{
+          const answer=await typedRestFollowing(restFollowing,visible);
+          if(answer&&visible())status.textContent=answer;
+        }catch{
+          if(visible())status.textContent="I couldn’t verify the current lifting rest and following movement together. Nothing changed.";
+        }finally{
+          if(speech===current){speech=null;controls();if(dialog.isConnected)textInput.focus();}
+        }
+        return;
+      }
       if(assistanceAssent(words,event.isTrusted)||stageAssistance(words,event.isTrusted&&dialog.isConnected))return;
       assistanceTopic=false;
       if(setDraft?.kind==="typed-assistance"){clearSetDraft();controls();}
