@@ -198,10 +198,11 @@ window.RWDB = (() => {
         };
       });
     },
-    compareAndPutScheduledProgram: async (id,expected,next,{startDate,validUntil})=>{
+    compareAndPutScheduledProgram: async (id,expected,next,{startDate,validFrom=0,validUntil,dayOverridesKey,matchesOccurrence})=>{
       const db=await open();
       return new Promise((resolve,reject)=>{
-        const transaction=db.transaction(["kv","programs"],"readwrite");
+        const exact=typeof matchesOccurrence==="function";
+        const transaction=db.transaction(exact?["kv","programs","sessions"]:["kv","programs"],"readwrite");
         const state=transaction.objectStore("kv"),programs=transaction.objectStore("programs");
         let saved=false;
         transaction.oncomplete=()=>{if(saved)announce("programs");resolve(saved);};
@@ -210,11 +211,19 @@ window.RWDB = (() => {
         const settings=state.get("state");
         settings.onsuccess=()=>{
           const s=settings.result;
-          if(!s||s.activeProgramId!==id||s.startDate!==startDate||s.pause||Date.now()>=validUntil)return;
+          const inWindow=()=>{const now=Date.now();return now>=validFrom&&now<validUntil;};
+          if(!s||s.activeProgramId!==id||s.startDate!==startDate||s.pause||!inWindow()||
+             (dayOverridesKey!==undefined&&JSON.stringify(s.dayOverrides??null)!==dayOverridesKey))return;
           const program=programs.get(id);
           program.onsuccess=()=>{
-            if(JSON.stringify(program.result)!==expected||next?.id!==id||Date.now()>=validUntil)return;
-            programs.put(next,id).onsuccess=()=>{saved=true;};
+            if(JSON.stringify(program.result)!==expected||next?.id!==id||!inWindow())return;
+            const write=()=>{if(inWindow())programs.put(next,id).onsuccess=()=>{saved=true;};};
+            if(!exact){write();return;}
+            const active=state.get("active"),history=transaction.objectStore("sessions").getAll();
+            history.onsuccess=()=>{
+              try{if(matchesOccurrence(program.result,s,history.result,active.result))write();}
+              catch(error){reject(error);transaction.abort();}
+            };
           };
         };
       });

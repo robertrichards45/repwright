@@ -490,3 +490,20 @@ test("automatic Coach effort listening accepts narrowly scoped replies, not back
     'She said "too hard"', "Too hard. What time is pickup?", null, {}
   ]) assert.equal(C.automaticEffortReply(input), false, String(input));
 });
+
+test("automatic effort accepts one specific feedback contrast but never appended requests or background", () => {
+  for (const input of [
+    "Good, but the weight was too light.", "It felt easy, but my knee hurts.",
+    "Just right but my right shoulder started hurting after that set",
+    "Too hard but I got all my reps.", "Too hard, but I completed all of the reps"
+  ]) assert.equal(C.automaticEffortReply(input), true, input);
+  for (const input of [
+    "Good, but can you show me my previous weight?", "It felt easy, but your voice cut out.",
+    "Too hard, but I left my keys in the car", "Good, but my boss said the weight was too light",
+    "It felt easy, but my knee hurts when I drive", "It felt easy. But my knee hurts",
+    "It felt easy.But my knee hurts", "It felt easy． But my knee hurts",
+    "Good but the weight was too light. Show my previous weight",
+    "Good but the weight was too light but my knee hurts",
+    "Let's get lunch but the weight was too light", "My boss said good, but my knee hurts"
+  ]) assert.equal(C.automaticEffortReply(input), false, input);
+});

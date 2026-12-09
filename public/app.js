@@ -8809,6 +8809,17 @@ function coachCardioDay(program,date,settings,history,active){
     .filter(x=>x.day&&!(active&&matchesPlanDay(active,program,x.week,x.dow))&&!history.some(y=>matchesPlanDay(y,program,x.week,x.dow)));
   return rows.length===1?rows[0]:null;
 }
+// Use the same preview-day and persisted-schedule checks for recurring and
+// one-off cardio edits. For the one-off, resolve it again in the save transaction.
+function coachCardioScheduleGuard(today,date=null,occurrence=null){
+  return {startDate:S.startDate,dayOverridesKey:JSON.stringify(S.dayOverrides??null),
+    validFrom:+new Date(today.getFullYear(),today.getMonth(),today.getDate()),
+    validUntil:+new Date(today.getFullYear(),today.getMonth(),today.getDate()+1),
+    ...(occurrence?{matchesOccurrence:(program,settings,history,active)=>{
+      const current=coachCardioDay(program,date,settings,history,active);
+      return !!current&&current.week===occurrence.week&&current.dow===occurrence.dow;
+    }}:{})};
+}
 function coachCardioTimingText(target){
   const work=cardioSeconds(target?.reps), recovery=Number(target?.rest)||0;
   return work ? (recovery ? `${work} sec work / ${recovery} sec recovery` : `${runClock(work)} steady`) : String(target?.reps||"No timed target");
@@ -8851,16 +8862,22 @@ async function coachCardioSplit(q,request,ctx){
       async()=>{const r=await coachActiveWrite(plan);return r.ok?{...r,message:`Saved for this workout only: ${note}. Other exercises are unchanged.`}:r;});
   }
   if(!program||prog()?.id!==program.id)return coachPost(q,"Open the workout’s saved program first. Nothing changed.");
-  let dow,first,last,scope,expectedOccurrence=null;
+  let dow,first,last,scope,scheduleGuard;
   if(request.splitScope==="once"){
     dow=planned.dow;first=last=planned.week;scope=`${planned.day.name} · ${fmtDate(date)} only`;
-    expectedOccurrence=planned;
+    scheduleGuard=coachCardioScheduleGuard(new Date(),date,planned);
   }else{
     const weekdays=[...new Set(program.blocks.flatMap(b=>b.days.filter(d=>d.items.filter(item=>item.exId===e.exId&&item.kind==="cardio").length===1).map(d=>d.dow)))];
     dow=planned?.dow??(active?.programId===program.id&&weekdays.includes(active.dow)?active.dow:weekdays.length===1?weekdays[0]:null);
     if(dow==null)return coachPost(q,`I can’t identify one recurring plan day for ${name}. Open the exact day in Plan first. Nothing changed.`);
-    const today=new Date(),week=programWeekAt(today,S.startDate);
-    first=Math.max(1,week+Number((dow+6)%7<=(today.getDay()+6)%7));
+    const today=new Date(),startDate=S.startDate;
+    if(!startDate||S.pause)return coachPost(q,"An active scheduled plan is needed to split future cardio. Nothing changed.");
+    const starts=parseYmd(startDate);
+    if(!Number.isFinite(+starts)||ymd(starts)!==startDate)return coachPost(q,"The plan’s start date is unavailable. Nothing changed.");
+    const tomorrow=addDays(today,1), earliest=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow;
+    const week=programWeekAt(earliest,startDate);
+    first=week+Number((dow+6)%7<(earliest.getDay()+6)%7);
+    scheduleGuard=coachCardioScheduleGuard(today);
     last=program.weeksTotal;
     if(first>last)return coachPost(q,"This program has no future occurrences left. Nothing changed.");
     scope="Future workouts only; today’s workout stays unchanged";
@@ -8889,13 +8906,8 @@ async function coachCardioSplit(q,request,ctx){
   return offerCoachChange(q,{title,cardioSection:true,scopeLabel:scope,rows,reason:"Other exercises and logged records do not change."+skipped,
     confirm:`Replace only ${name} with ${rows[0].after} in ${changed} planned ${changed===1?"workout":"workouts"}? ${scope}.${skipped}`},
     async()=>{
-      if(expectedOccurrence){
-        const [settings,records,workout]=await Promise.all([RWDB.get("kv","state"),RWDB.all("sessions"),RWDB.get("kv","active")]);
-        const current=settings?.activeProgramId===program.id?coachCardioDay(program,date,settings,records.map(([,x])=>x),workout):null;
-        if(!current||current.week!==expectedOccurrence.week||current.dow!==expectedOccurrence.dow)
-          return {ok:false,stale:true,message:"The scheduled day changed. Ask again before editing it."};
-      }else if(prog()?.id!==program.id)return {ok:false,stale:true,message:"Your active program changed."};
-      const r=await coachProgramWrite(program.id,expected,next,`Coach: ${title}`);
+      if(prog()?.id!==program.id)return {ok:false,stale:true,message:"Your active program changed."};
+      const r=await coachProgramWrite(program.id,expected,next,`Coach: ${title}`,scheduleGuard);
       return r.ok?{ok:true,message:`Saved the ${name} split. ${scope}.${skipped}`,
         undo:{type:"program",programId:program.id,after:JSON.stringify(r.stored),at:r.stored.revisions[0].at}}:r;
     });
@@ -8946,14 +8958,11 @@ async function coachCardioSection(q,request,selection=null){
   if(!day||JSON.stringify(day.items[i])!==JSON.stringify(e))return coachPost(q,"That plan changed. Ask again before editing its cardio.");
   day.items[i]=updated;
   const next=blocks.map(({_target,...x})=>x), expected=JSON.stringify(p), dateLabel=fmtDate(date);
+  const scheduleGuard=coachCardioScheduleGuard(new Date(),date,planned);
   return offerCoachChange(q,{title,reason,cardioSection:true,scopeLabel:`${planned.day.name} · ${dateLabel} only`, rows:[{label:name,before:priorText,after:afterText}],
     confirm:`Change only ${name} to ${afterText} in ${planned.day.name} on ${dateLabel}? Other days and exercises stay unchanged.`},
     async()=>{
-      const [settings,rows,workout]=await Promise.all([RWDB.get("kv","state"),RWDB.all("sessions"),RWDB.get("kv","active")]);
-      const latest=settings?.activeProgramId===p.id?coachCardioDay(p,date,settings,rows.map(([,row])=>row),workout):null;
-      if(!latest||latest.week!==planned.week||latest.dow!==planned.dow)
-        return {ok:false,stale:true,message:"The schedule changed. Ask again for the exact day."};
-      const r=await coachProgramWrite(p.id,expected,next,`Coach: ${title}`);
+      const r=await coachProgramWrite(p.id,expected,next,`Coach: ${title}`,scheduleGuard);
       return r.ok?{ok:true,message:`Saved ${name}: ${afterText} for ${dateLabel} only. Other exercises and days are unchanged.`,
         undo:{type:"program",programId:p.id,after:JSON.stringify(r.stored),at:r.stored.revisions[0].at}}:r;
     });

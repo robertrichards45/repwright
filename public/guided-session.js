@@ -351,16 +351,19 @@ window.RWGuidedSession = (() => {
         if (session === scope && request === controller && !controller.signal.aborted) status(text + " (Audio unavailable.)");
       }
     }
-    function announceSetReceipt(text,{feedbackSaved=false,pain=false}={}){
+    function announceRoutineReceipt(text,line,deviceLine=line){
       // Keep the full result on-screen. Use only the already preloaded
       // selected voice, never a paid request or surprise phone voice.
+      if(state().S.settings.deviceRoutineReadback===true)
+        return say(text,false,false,true,deviceLine);
+      return say(text,false,false,false,line,true);
+    }
+    function announceSetReceipt(text,{feedbackSaved=false,pain=false}={}){
       const line=feedbackSaved?"Feedback saved.":"Set logged.";
       // A conversation sheet that cannot play this cached clip must not
       // synthesize the detailed display status or switch to the phone.
       if(session.localTurn)session.localTurn.quiet=true;
-      if(state().S.settings.deviceRoutineReadback===true)
-        return say(text,false,false,true,pain?"Feedback saved. Stop that movement if it hurts.":line);
-      return say(text,false,false,false,line,true);
+      return announceRoutineReceipt(text,line,pain?"Feedback saved. Stop that movement if it hurts.":line);
     }
     function validPromptTarget(target) {
       const workout = state().ACTIVE;
@@ -538,14 +541,14 @@ window.RWGuidedSession = (() => {
         render();
         const location = target.set ? target.exercise.name + ", set " + setNumber(target.exercise,target.exercise.sets.indexOf(target.set)) : target.exercise.name;
         const receipt = (target.set ? "Saved feedback for " : "I saved how that felt for ") + location + ".";
-        if (parsed.effort === "pain") return say(receipt + " Stop the movement if it hurts.", false, false, true);
-        // Only a generic success receipt can use cloud speech. Never send
-        // the athlete’s feedback or exercise name to synthesize this cue.
-        const spokenReceipt = "Feedback saved.";
-        if (session.localTurn) session.localTurn.spokenReceipt = spokenReceipt;
-        if (state().S.settings.deviceRoutineReadback === true)
-          return say(receipt,false,false,true,spokenReceipt);
-        return say(receipt,false,false,false,spokenReceipt);
+        // Keep safety guidance visible without sending the athlete's health
+        // or exercise details to speech synthesis. The only cloud-voice
+        // receipt is an already downloaded, non-personal clip.
+        const line = "Feedback saved.";
+        const pain = parsed.effort === "pain";
+        const caution = "Stop the movement if it hurts.";
+        if (session.localTurn && !pain) session.localTurn.spokenReceipt = line;
+        return announceRoutineReceipt(pain ? receipt + " " + caution : receipt, line, pain ? line + " " + caution : line);
       }
     }
     async function answerEffortBundle(bundle,parsed,target,explicit){

@@ -291,30 +291,55 @@ async def main():
 
 async def automatic_feedback(browser):
     # Exercise the real Live sheet, Guided target and IndexedDB using a mocked
-    # speech bridge. The browser must not attempt any provider or app POST.
-    for automatic, fallback, expected in [
-        ("I left my keys in the car", "Grip slipped on the last rep", "Grip slipped on the last rep"),
-        ("It felt cold outside", None, "Last two reps slowed down"),
-        ("Too hard after the seventh rep", None, "Too hard after the seventh rep"),
+    # speech bridge. AI traffic is intercepted: a receipt may probe selected
+    # cached audio but must never send the athlete’s words or generate speech.
+    for automatic, fallback, expected, cache in [
+        ("I left my keys in the car", "Grip slipped on the last rep", "Grip slipped on the last rep", None),
+        ("It felt cold outside", None, "Last two reps slowed down", None),
+        ("Too hard after the seventh rep", None, "Too hard after the seventh rep", "cold"),
+        ("Good, but the weight was too light", None, "Good, but the weight was too light", "warm"),
+        ("About right", None, "About right", "phone"),
     ]:
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True)
-        posts = []
+        posts, receipts, general_speech, general_chat = [], [], [], []
         async def route(r):
             if not r.request.url.startswith(BASE+"/"):
                 return await r.abort()
             if r.request.url.endswith("/api/health"):
-                return await r.fulfill(json={"ok":True,"ai":False})
+                return await r.fulfill(json={"ok":True,"ai":bool(cache),"provider":"openai"})
+            if r.request.url.endswith("/api/guided-voice") and cache:
+                body=r.request.post_data_json
+                if body["text"]=="Feedback saved.":
+                    receipts.append(body)
+                    if cache=="warm":
+                        return await r.fulfill(body=b"ID3 synthetic cached cue",content_type="audio/mpeg")
+                elif body["text"]=="Fixture general coaching reply.":
+                    general_speech.append(body)
+                    return await r.fulfill(body=b"ID3 synthetic new reply",content_type="audio/mpeg")
+                elif not body["text"].startswith(("How did that set feel?", "Barbell bench press. How did that set feel?",
+                                                  "Rest is over.", "Next up, Barbell bench press, set 1.")):
+                    posts.append(body)
+                return await r.fulfill(status=404,json={"error":"Fixture cache miss"})
+            if r.request.url.endswith("/api/ai") and cache=="warm":
+                general_chat.append(r.request.post_data_json)
+                return await r.fulfill(json={"text":"Fixture general coaching reply."})
             if r.request.method == "POST":
                 posts.append(r.request.url)
                 return await r.abort()
             await r.continue_()
         await ctx.route("**/*",route)
         await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true};
-          window.fixtureLocalTurns=[];
+          window.fixtureLocalTurns=[]; window.fixtureDeviceWords=[]; window.fixtureLivePlayback=[];
+          const mediaPlay=HTMLMediaElement.prototype.play;
+          HTMLMediaElement.prototype.play=function(){
+            if(this.id!=='liveCoachAudio')return mediaPlay.call(this);
+            fixtureLivePlayback.push(this.src); setTimeout(()=>this.dispatchEvent(new Event('ended')),0);
+            return Promise.resolve();
+          };
           window.ReactNativeWebView={postMessage(msg){window.fixtureLocalTurns.push(JSON.parse(msg));}};
           window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
           Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[];},cancel(){},
-            speak(u){setTimeout(()=>u.onend?.(),0);}
+            speak(u){fixtureDeviceWords.push(u.text);setTimeout(()=>u.onend?.(),0);}
           }});
           window.fixtureReply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
         """)
@@ -323,7 +348,18 @@ async def automatic_feedback(browser):
         errors=[]
         page.on("pageerror",lambda error:errors.append(str(error)))
         await page.goto(BASE+"/#today")
-        await page.get_by_role("button",name="Start blank workout",exact=True).click()
+        blank=page.get_by_role("button",name="Start blank workout",exact=True)
+        if cache:
+            await blank.wait_for()
+            await page.evaluate("""async cache=>{
+              const s=window.__rw.state.S;
+              Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',
+                liveVoiceConsent:false,guidedWarmupOffer:false,deviceRoutineReadback:cache==='phone'});
+              s.voiceEngine='cedar';
+              await RWDB.put('kv','state',s);
+            }""",cache)
+            await page.reload()
+        await blank.click()
         await page.get_by_role("button",name="Add exercise",exact=True).click()
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
@@ -362,6 +398,28 @@ async def automatic_feedback(browser):
         await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
         notes=await recorded()
         assert notes[0]==expected and all(v is None for v in notes[1:]),notes
+        if cache:
+            await expect(page.get_by_role("button",name="Tap to speak",exact=True)).to_be_enabled()
+            if cache=="phone":
+                await page.wait_for_function("()=>fixtureDeviceWords.includes('Feedback saved.')")
+                assert not receipts
+            else:
+                assert len(receipts)==1 and receipts[0].get("cacheOnly") is True,receipts
+                assert receipts[0]["voice"]=="cedar" and expected not in json.dumps(receipts),receipts
+                assert "Feedback saved." not in await page.evaluate("()=>fixtureDeviceWords")
+            assert len(await page.evaluate("()=>fixtureLivePlayback"))==(1 if cache=="warm" else 0)
+            if cache=="warm":
+                assert await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].feedback.effort")=="easy"
+                # General, explicit paid-capable speech still uses its original
+                # generation path (mocked response here, no provider egress).
+                n=await page.evaluate("()=>fixtureLocalTurns.length")
+                await page.get_by_role("button",name="Tap to speak",exact=True).click()
+                await page.wait_for_function("n=>fixtureLocalTurns.length>n",arg=n)
+                await page.evaluate("()=>fixtureReply(fixtureLocalTurns.findLast(m=>m.type==='guidedListen').id,'How can I improve my foot placement?')")
+                await expect(status).to_contain_text("Fixture general coaching reply.")
+                await page.wait_for_function("()=>fixtureLivePlayback.length===2")
+                assert len(general_chat)==1 and len(general_speech)==1,general_speech
+                assert not general_speech[0].get("cacheOnly")
         assert not posts and not errors,(posts,errors)
         await ctx.close()
 
