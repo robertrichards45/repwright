@@ -483,10 +483,14 @@ window.RWGuidedSession = (() => {
       return !document.hidden && audioReady() && state().SERVER.guidedCueLookup === true &&
         nav.onLine !== false && !nav.connection?.saveData;
     }
+    function preloadScopeAllowed(scope) {
+      return session === scope && enabled() && scope.spoken && !scope.quiet && !scope.conversation &&
+        selectedEffortVoice(scope) && preloadAllowed();
+    }
     async function preloadRecurring(scope) {
       const lines = window.RWGuided?.recurringCues || [];
       for (const line of lines) {
-        if (session !== scope || !scope.spoken || scope.quiet || !preloadAllowed()) return;
+        if (!preloadScopeAllowed(scope)) return;
         const key = clipKey(line, scope);
         if (clipCache.has(key) || preloadInFlight.has(key) || foregroundVoice.has(key) || missedPreloads.get(key) > Date.now()) continue;
         missedPreloads.delete(key);
@@ -495,7 +499,7 @@ window.RWGuidedSession = (() => {
           const blob = await fetchVoice(line,scope,AbortSignal.timeout(15000),true);
           // A foreground cue remains independent of the cheap lookup and may
           // have populated this exact clip while the lookup was pending.
-          if (!preloadAllowed() || clipKey(line,scope) !== key || clipCache.has(key)) continue;
+          if (!preloadScopeAllowed(scope) || clipKey(line,scope) !== key || clipCache.has(key)) continue;
           if (blob) rememberClip(key,blob);
           else {
             missedPreloads.set(key, Date.now() + PRELOAD_MISS_MS);
@@ -1248,12 +1252,13 @@ window.RWGuidedSession = (() => {
         else if(state().restPaused)status("Guided Coach resumed. Your rest timer is paused.");
         else if(state().restEnd>Date.now())status("Guided Coach resumed. Your rest timer is running.");
         else status(describeStep(currentSet()));
-        return;
-      }
-      if (!state().restEnd && !workout.interval) void nextCue();
+      } else if (!state().restEnd && !workout.interval) void nextCue();
       const scope = session;
-      if (scope.spoken && preloadAllowed() && typeof setTimeout === "function")
-        setTimeout(() => { if (session === scope) void preloadRecurring(scope); }, 4000);
+      // A restored window has an empty in-memory clip cache, even though its
+      // selected voice is saved. Rehydrate only the existing generic cached
+      // cues after the silent resume; never play or listen here.
+      if (scope.spoken && !scope.quiet && (silentResume || preloadAllowed()) && typeof setTimeout === "function")
+        setTimeout(() => { if (preloadScopeAllowed(scope)) void preloadRecurring(scope); }, 4000);
     }
     function autoStartEnabled() {
       const {settings} = state().S;

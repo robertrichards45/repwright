@@ -1854,7 +1854,50 @@ async function startBlank(from) {
   guide.applySaved(draft, S.guidedLoads, S.settings.units);
   return persistManualWorkoutStart(draft,$("#sheet"));
 }
-function setLabelSeq(e) { let n = 0; return e.sets.map(z => { if (z.t === "w") return "W"; if (z.t === "d") return "D"; if (z.side !== "R") n++; return z.side ? `${z.t === "a" ? "A" : ""}${n}${z.side}` : z.t === "a" ? "A" : String(n); }); }
+// Finish omits unlogged rows, but their positions can still identify a
+// completed set. Preserve only previously displayed ordinals, never pretend
+// that an omitted set was recorded or rebuild old imported workout labels.
+function deriveSetPositions(exercise) {
+  let working=0, shared=0, warmup=0, drop=0, csv=0;
+  return exercise.sets.map((set,i)=>{
+    const position=i+1;
+    if(set.t==="w")return {position,working:0,shared:++warmup,csv:0};
+    if(set.t==="d")return {position,working:0,shared:++drop,csv:++csv};
+    if(set.side!=="R")working++;
+    const prior=exercise.sets[i-1];
+    if(!(set.side==="R"&&prior?.side==="L"&&prior.t===set.t))shared++;
+    return {position,working,shared,csv:++csv};
+  });
+}
+function verifiedFinishedSetPositions(exercise) {
+  if(!exercise.sets[0]?.recordedPosition)return null;
+  let last=0;
+  const validated=[];
+  for(const set of exercise.sets){
+    const order=set.recordedPosition;
+    if(!order)return null;
+    const {position,working,shared,csv}=order;
+    const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=position;
+    if(!Number.isSafeInteger(position)||position<=last||position>10000||
+       !valid(working)||!valid(shared)||!valid(csv)||!shared||
+       (set.t==="w"?working!==0||csv!==0:set.t==="d"?working!==0||!csv:
+         !csv||working===0&&set.side!=="R"))return null;
+    validated.push({position,working,shared,csv});last=position;
+  }
+  return validated;
+}
+function ordinarySetLabel(set,order){
+  return set.t==="w"?"W":set.t==="d"?"D":set.side?
+    `${set.t==="a"?"A":""}${order.working}${set.side}`:set.t==="a"?"A":String(order.working);
+}
+function setLabelSeq(exercise){
+  const order=verifiedFinishedSetPositions(exercise)||deriveSetPositions(exercise);
+  return exercise.sets.map((set,i)=>ordinarySetLabel(set,order[i]));
+}
+function shareRowOrder(set,order){
+  return set.t==="w"?`W${order.shared}`:set.t==="d"?`D${order.shared}`:
+    `Set ${order.shared}${set.side?(set.side==="L"?" left":" right"):""}`;
+}
 let workoutPhaseWrite = false;
 const phaseCategory=workout=>sessionCategory(workout)||"general";
 function plannedPhaseActivityFits(id,program=prog()){
@@ -3940,7 +3983,9 @@ function startRest(e, set, notify = true) {
   if (e.group) { const grp = ACTIVE.exercises.filter(x => x.group === e.group && !x.skipped); const last = grp[grp.length - 1]; if (last !== e) return; }
   const sec = e.kind === "cardio" && e.target ? e.target.rest ?? S.settings.restDefault : e.target?.rest || S.settings.restDefault;
   if (!sec) return;
-  restEnd = Date.now() + sec * 1000; restFor = e.name; ACTIVE.restEnd = restEnd; ACTIVE.restFor = restFor;
+  // A regular rest and its durable ownership share the instant the set
+  // completed, just like the explicitly reviewed one-time rest.
+  restEnd = set.at + sec * 1000; restFor = e.name; ACTIVE.restEnd = restEnd; ACTIVE.restFor = restFor;
   ACTIVE.restSource={exercise:e.uid,set:set.id,at:set.at};
   if (notify) native({type:"restStart", seconds:sec, title:nextOpenSet()?.e.name || e.name});
 }
@@ -6008,9 +6053,18 @@ function recordedSet(exercise, set) {
 let finishingWorkout = false;
 async function finishWorkout(expected) {
   const A = ACTIVE, end = Date.now();
-  if (!A || guidedWorkoutKey(A)!==expected || guide.pendingExerciseFeedbackDrafts?.().length||pendingExactIntervalHeartRate(A)) return false;
-  const kept = A.exercises.map(e => ({...e, sets:e.sets.filter(z => recordedSet(e, z))
-    .map(z => z.done ? z : {...z, done:true})})).filter(e => e.sets.length || e.skipped || e.feedback);
+  if (!A || guidedWorkoutKey(A)!==expected || pendingSetFeedbackDrafts().length ||
+      guide.pendingExerciseFeedbackDrafts?.().length || pendingExactIntervalHeartRate(A)) return false;
+  const kept=A.exercises.map(e=>{
+    const positions=deriveSetPositions(e);
+    const rows=e.sets.flatMap((set,index)=>recordedSet(e,set)?[{set,order:positions[index]}]:[]);
+    const sparse=rows.some(({order},i)=>order.position!==i+1);
+    return {...e,sets:rows.map(({set,order})=>{
+      if(!sparse&&!set.recordedPosition)return set.done?set:{...set,done:true};
+      const {recordedPosition,...clean}=set;
+      return {...clean,done:true,...(sparse?{recordedPosition:order}:{})};
+    })};
+  }).filter(e=>e.sets.length||e.skipped||e.feedback);
   const prs = []; let vol = 0, sets = 0;
   for (const e of kept) {
     if (e.kind !== "strength") { sets += e.sets.filter(countsAsSet).length; continue; }
@@ -6275,29 +6329,38 @@ VIEWS.session = () => {
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}
   ${overallWorkoutFeedbackHtml(s)}
   ${["repwright","past-workout","strong"].includes(s.source) ? workoutReviewHtml(s) : ""}
-  ${s.exercises.map((e, ei) => `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z, i) => `${z.t === "w" ? "W" : z.t === "d" ? "D" : ""}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
+  ${s.exercises.map((e,ei)=>{
+    const positions=verifiedFinishedSetPositions(e);
+    const labels=(positions||deriveSetPositions(e)).map((order,i)=>ordinarySetLabel(e.sets[i],order));
+    const caption=(set,i)=>{
+      if(!positions)return set.t==="w"?"W":set.t==="d"?"D":"";
+      const label=shareRowOrder(set,positions[i]);
+      return esc(e.kind==="cardio"&&set.interval?label.replace(/^Set /,"Round "):label)+" · ";
+    };
+    return `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z,i) => `${caption(z,i)}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
-    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${builtInTimedHold(e,z) ? esc(timedHoldLogLabel(e,z)) : e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,setLabelSeq(e)[i])).join("")}
+    ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${builtInTimedHold(e,z) ? esc(timedHoldLogLabel(e,z)) : e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,labels[i])).join("")}
   ${e.sets.some(set=>historyStrengthSetAllowed(s,e,set)) ? `<details><summary>Correct logged weight or reps</summary><div class="row">${e.sets.map((set,si)=>{
-    const label=setLabelSeq(e)[si];
+    const label=labels[si];
     return historyStrengthSetAllowed(s,e,set)?`<button class="btn sm" data-act="historyStrengthCorrection" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="Correct ${esc(e.name)}, set ${esc(label)}">Correct set ${esc(label)}</button>`:"";
   }).join("")}</div></details>`:""}
   ${e.sets.some(set=>historyCardioDistanceAllowed(s,e,set)) ? `<details><summary>Log or edit cardio distance</summary><div class="row">${e.sets.map((set,si)=>{
-    const label=setLabelSeq(e)[si];
+    const label=labels[si];
     return historyCardioDistanceAllowed(s,e,set)?`<button class="btn sm" data-act="historyCardioReading" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="Edit distance for ${esc(e.name)}, set ${esc(label)}">Set ${esc(label)} distance</button>`:"";
   }).join("")}</div></details>`:""}
   ${e.sets.some(set=>historyCardioHeartRateAllowed(s,e,set)) ? `<details><summary>Log or edit cardio heart rate</summary><div class="row">${e.sets.map((set,si)=>{
-    const label=setLabelSeq(e)[si];
+    const label=labels[si];
     return historyCardioHeartRateAllowed(s,e,set)?`<button class="btn sm" data-act="historyCardioHeartRate" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="Edit heart rate for ${esc(e.name)}, set ${esc(label)}">Set ${esc(label)} heart rate</button>`:"";
   }).join("")}</div></details>`:""}
   ${e.sets.some(set=>savedSetFeedbackAllowed(s,e,set)) ? `<details><summary>Log or edit set feedback</summary><div class="row">${e.sets.map((set,si) => {
-      const label = setLabelSeq(e)[si];
+      const label = labels[si];
       if(!savedSetFeedbackAllowed(s,e,set))return "";
       const labelText=`${esc(e.name)}, set ${esc(label)}`, target=`data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}"`;
       return `<button class="btn sm" data-act="historySetFeedback" ${target} aria-label="${labelText} feedback">Set ${esc(label)} feedback</button>`
         +(historySetRirAllowed(s,e,set)?`<button class="btn sm" data-act="historySetRir" ${target} aria-label="${labelText} reps in reserve">Set ${esc(label)} reps in reserve</button>`:"");
-    }).join("")}</div></details>` : ""}</div>`).join("")}
+    }).join("")}</div></details>` : ""}</div>`;
+  }).join("")}
   ${s.exercises.some(e => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run)) ? `<details class="card"><summary>Cardio distance settings</summary>${s.exercises.map((e,i) => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run) ? `<div class="stack"><b>${esc(e.name)}</b>${cardioDistanceFields(e,i,s.id)}</div>` : "").join("")}</details>` : ""}
   ${s.source === "repwright" ? `<div class="card stack"><h3>Exercise feedback</h3>${s.exercises.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(s,e,i)}</div>`).join("")}</div>` : ""}
   <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Share workout</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
@@ -6496,7 +6559,7 @@ async function exportPrivateTrainingNotes(button) {
   } catch { toast("Couldn’t read saved workout notes. No file was downloaded."); }
   finally { button.disabled=false; }
 }
-function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { let n = 0; e.sets.forEach(z => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(++n), z.w && !e.assisted ? +z.w : 0, builtInTimedHold(e,z) ? "" : e.timed ? 0 : parseInt(z.r) || 0, z.dist || 0, builtInTimedHold(e,z) ? (actualHoldSeconds(z.sec) ?? "") : z.sec ? +z.sec : z.min ? +z.min * 60 : 0, [z.side ? `side ${z.side}` : "", z.t === "a" ? "AMRAP" : "", e.assisted && z.w ? `assisted ${z.w} ${z.u || ""}` : ""].filter(Boolean).join("; "), "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
+function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { const order=verifiedFinishedSetPositions(e)||deriveSetPositions(e); e.sets.forEach((z,i) => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(order[i].csv), z.w && !e.assisted ? +z.w : 0, builtInTimedHold(e,z) ? "" : e.timed ? 0 : parseInt(z.r) || 0, z.dist || 0, builtInTimedHold(e,z) ? (actualHoldSeconds(z.sec) ?? "") : z.sec ? +z.sec : z.min ? +z.min * 60 : 0, [z.side ? `side ${z.side}` : "", z.t === "a" ? "AMRAP" : "", e.assisted && z.w ? `assisted ${z.w} ${z.u || ""}` : ""].filter(Boolean).join("; "), "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
 function planItemText(item) {
   const interval = (item.kind === "cardio" || kindOf(exOf(item.exId || item.ex)) === "cardio") && cardioInterval(item);
   if (interval) {
@@ -6556,8 +6619,12 @@ function cardioDistanceLog(exercise) {
   const start = normalizedOdometerStart(exercise.odometerStart);
   const baseline = start && cardioDistanceMode(exercise)==="cumulative" ? parseMachineReading(start) : null;
   let previous, previousAt = -2, final, lastVerified, discontinuity = false, incomplete = false;
+  const positions=verifiedFinishedSetPositions(exercise);
   exercise.sets.forEach((set,index) => {
     if (!recordedSet(exercise,set)) return;
+    // A gap in saved rounds is still a gap after Finish omits the blank
+    // rows. Don't attribute a cumulative change to the next round alone.
+    const position=positions?positions[index].position-1:index;
     const distance = cardioDistance(exercise,set);
     if (distance?.mode !== "cumulative") {
       incomplete = true;
@@ -6570,15 +6637,15 @@ function cardioDistanceLog(exercise) {
       incomplete = true;
       return;
     }
-    if(baseline && index!==(lastVerified?previousAt+1:0))incomplete=true;
+    if(baseline && position!==(lastVerified?previousAt+1:0))incomplete=true;
     if (baseline && (baseline.unit !== current.unit || baseline.reading > current.reading)) discontinuity = true;
     if (previous && (current.unit !== previous.unit || current.reading < previous.reading)) discontinuity = true;
-    else if (previous && previousAt === index - 1) {
+    else if (previous && previousAt === position - 1) {
       const delta = Math.round((current.reading - previous.reading) * 1e6) / 1e6;
       changes.set(set,`${delta} ${current.unit}`);
     }
     previous = current;
-    previousAt = index;
+    previousAt = position;
     lastVerified = current;
   });
   const total = baseline && lastVerified && !discontinuity && !incomplete
@@ -6620,16 +6687,11 @@ function cardioShareDetails(exercise, set, delta) {
   return [phases, time, distance ? `${scope} ${distance.value}` : "", delta ? `Since previous round (work + recovery) ${delta}` : "", Number(set.hr) > 0 ? `Avg. heart rate ${set.hr} bpm${set.hrSource === "health" ? " (Apple Health)" : " (entered)"}` : ""].filter(Boolean);
 }
 function sharedSetLines(exercise) {
-  let working = 0, warmup = 0, drop = 0;
-  const machine = exercise.kind === "cardio" ? cardioDistanceLog(exercise) : null;
-  const lines = exercise.sets.flatMap((set,index) => {
-    // Count in the workout's order, even where only one side or a later
-    // round was logged. Missing rows are not exported as completed.
-    const prior=exercise.sets[index-1];
-    const pairedRight=set.side==="R"&&prior?.side==="L"&&prior.t===set.t;
-    const label=set.t==="w"?`W${++warmup}`:set.t==="d"?`D${++drop}`:
-      `Set ${pairedRight?working:++working}${set.side?(set.side==="L"?" left":" right"):""}`;
+  const order=verifiedFinishedSetPositions(exercise)||deriveSetPositions(exercise);
+  const machine=exercise.kind==="cardio"?cardioDistanceLog(exercise):null;
+  const lines=exercise.sets.flatMap((set,index)=>{
     if(!recordedSet(exercise,set))return [];
+    const label=shareRowOrder(set,order[index]);
     const heading = exercise.kind === "cardio" && set.interval ? label.replace(/^Set /, "Round ") : label;
     const weight = set.w != null && set.w !== "" ? `${exercise.assisted ? "assisted by " : ""}${set.w} ${["lb","kg"].includes(set.u) ? set.u : "(unit unrecorded)"}${exercise.loadBasis === "each" ? " each" : exercise.loadBasis === "total" ? " total" : ""}` : "";
     const effort = exercise.timed ? (set.sec != null && set.sec !== "" ? `${set.sec} s` : "") : set.r != null && set.r !== "" ? set.r + " reps" : "";

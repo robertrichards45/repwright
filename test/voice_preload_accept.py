@@ -66,6 +66,8 @@ async def main():
         assert not errors, errors
         await ctx.close()
         await quiet_live_handoff(browser)
+        await quiet_live_handoff(browser,resume_mode="recover")
+        await quiet_live_handoff(browser,resume_mode="cancel")
         await failed_checkin_voice(browser)
         await final_effort_never_generates_audio(browser)
         await final_effort_never_generates_audio(browser,after_offline="nonfinal")
@@ -246,7 +248,7 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
         assert not errors,errors
         await ctx.close()
 
-async def quiet_live_handoff(browser):
+async def quiet_live_handoff(browser,*,resume_mode=None):
     # No native speech bridge: use normal browser controls, stubbed WebRTC
     # microphone, and Audio playback that records only the chosen clip bytes.
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,
@@ -326,6 +328,23 @@ async def quiet_live_handoff(browser):
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideStart").click()
+    if resume_mode:
+        await expect(page.get_by_role("button",name="End guidance",exact=True)).to_be_visible()
+        await page.reload()
+        active=await page.evaluate("()=>RWDB.get('kv','active')")
+        await page.get_by_role("button",name="Resume Guided Coach",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Your rest timer is running")
+        await page.clock.fast_forward(1000)
+        assert not requested and not handshakes and not unexpected
+        assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[[],[],0]
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==active
+        if resume_mode=="cancel":
+            await page.get_by_role("button",name="End guidance",exact=True).click()
+            await page.clock.fast_forward(4500)
+            assert not requested and not handshakes and not unexpected and not errors
+            assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[[],[],0]
+            await ctx.close()
+            return
     await page.clock.fast_forward(4100)
     await page.wait_for_function("()=>window.__rw.restEnd()>Date.now()")
     await page.wait_for_function("()=>window.RW_NATIVE?.guidedCoach!==true")
@@ -340,24 +359,32 @@ async def quiet_live_handoff(browser):
     assert any(call["text"]==tail for call in requested),requested
     assert len([call for call in requested if call["text"]=="Set logged." and call["voice"]=="coral"])==1,requested
 
-    await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
-    panel=page.get_by_role("dialog")
-    await panel.get_by_role("button",name="Start live voice",exact=True).click()
-    await expect(panel.locator("#liveCoachStatus")).to_contain_text("Connected")
-    assert len(handshakes)==1 and await page.evaluate("micCalls")==1
-    # Rest ends under the Live owner. No new audio or mic belongs to
-    # Guided until the person explicitly gives it a command.
-    await page.clock.fast_forward(26000)
-    await page.wait_for_function("()=>window.__rw.restEnd()<=Date.now()")
-    await page.evaluate("()=>{handoffPeer.connectionState='failed';handoffPeer.onconnectionstatechange()}")
-    await expect(panel.locator("#liveCoachStatus")).to_contain_text("voice connection dropped")
-    assert await page.evaluate("micStops")==1
-    await ctx.set_offline(True)
-    await panel.get_by_role("button",name="Close",exact=True).click()
-    await expect(panel).to_have_count(0)
+    expected_mics=0 if resume_mode else 1
+    if resume_mode:
+        assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[[],[],0]
+        await ctx.set_offline(True)
+        await page.evaluate("()=>window.dispatchEvent(new Event('offline'))")
+        await page.clock.fast_forward(26000)
+        await page.wait_for_function("()=>!window.__rw.restEnd()")
+    else:
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        panel=page.get_by_role("dialog")
+        await panel.get_by_role("button",name="Start live voice",exact=True).click()
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("Connected")
+        assert len(handshakes)==1 and await page.evaluate("micCalls")==1
+        # Rest ends under the Live owner. No new audio or mic belongs to
+        # Guided until the person explicitly gives it a command.
+        await page.clock.fast_forward(26000)
+        await page.wait_for_function("()=>window.__rw.restEnd()<=Date.now()")
+        await page.evaluate("()=>{handoffPeer.connectionState='failed';handoffPeer.onconnectionstatechange()}")
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("voice connection dropped")
+        assert await page.evaluate("micStops")==1
+        await ctx.set_offline(True)
+        await panel.get_by_role("button",name="Close",exact=True).click()
+        await expect(panel).to_have_count(0)
     status=page.locator("#guidedStatus")
     await expect(status).to_contain_text("Next up, Barbell bench press")
-    assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[[],[],1]
+    assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[[],[],expected_mics]
     lookups_before=len(requested)
     await page.get_by_role("button",name="Type check-in",exact=True).click()
     checkin=page.get_by_role("dialog",name="Coach check-in")
@@ -367,7 +394,7 @@ async def quiet_live_handoff(browser):
     await expect(confirm).to_be_visible()
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     assert not before["exercises"][0]["sets"][1].get("done")
-    assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[[],[],1]
+    assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[[],[],expected_mics]
     await confirm.click()
     await expect(status).to_contain_text("Take 30 seconds")
     await page.wait_for_function("()=>voiceClips.length===1")
@@ -375,10 +402,13 @@ async def quiet_live_handoff(browser):
     row=after["exercises"][0]["sets"][1]
     assert (row["r"],row["w"],row["done"])==("7","135",True)
     assert after["exercises"][0]["sets"][0]==before["exercises"][0]["sets"][0]
-    assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[["ID3-selected-coral-ack"],[],1]
-    assert len(requested)==lookups_before and len(handshakes)==1 and not unexpected and not errors,(requested,unexpected,errors)
+    assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[["ID3-selected-coral-ack"],[],expected_mics]
+    assert len(requested)==lookups_before and len(handshakes)==expected_mics and not unexpected and not errors,(requested,unexpected,errors)
     await ctx.close()
-    print("PASS Chromium web: Live disconnect hands Guided back quietly; explicit offline set replays the selected cached voice only")
+    if resume_mode:
+        print("PASS Chromium web: Guided resumes silently after reload; explicit offline set uses only the restored selected clip")
+    else:
+        print("PASS Chromium web: Live disconnect hands Guided back quietly; explicit offline set replays the selected cached voice only")
 
 async def failed_checkin_voice(browser):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")

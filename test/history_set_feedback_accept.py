@@ -6,6 +6,89 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
+async def finished_sparse_set_preserves_label(browser):
+    """Completing the original Set 2 must not turn it into a different set in History or Share."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                  service_workers="block",timezone_id="UTC")
+    forbidden=[]
+    async def local_only(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            forbidden.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s.settings,{units:'lb',aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
+        restDefault:0,automaticWorkoutReviews:false,announceRecords:false});
+      await RWDB.put('kv','state',s);
+      const set=id=>({id,t:'n',r:'',w:'',u:'lb',done:false});
+      await RWDB.put('kv','active',{id:'sparse-finish',name:'Sparse finished lifting fixture',start:Date.now()-120000,swaps:[],
+        exercises:[{uid:'sparse-bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:'8',rest:0},sets:[set('unrecorded-set-1'),set('recorded-set-2')]}]});
+    }""")
+    await page.reload()
+    bench=page.locator("#ex-sparse-bench")
+    weight=bench.locator('input[data-in="w"][data-si="1"]')
+    reps=bench.locator('input[data-in="r"][data-si="1"]')
+    await weight.fill("135")
+    await weight.press("Tab")
+    await reps.fill("8")
+    await reps.press("Tab")
+    await bench.get_by_role("button",name="Complete set 2",exact=True).click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[1].done===true")
+    private_note="Hard near lockout. Private sparse-set note."
+    await page.get_by_role("button",name="How the set felt",exact=True).click()
+    editor=page.locator("#exerciseFeedbackForm")
+    await expect(page.get_by_role("heading",name="Barbell bench press · Set 2 feedback",exact=True)).to_be_visible()
+    await editor.locator("textarea").fill(private_note)
+    await editor.get_by_role("button",name="Save feedback",exact=True).click()
+    await expect(editor).to_have_count(0)
+    active=await page.evaluate("()=>RWDB.get('kv','active')")
+    empty,actual=active["exercises"][0]["sets"]
+    assert empty=={"id":"unrecorded-set-1","t":"n","r":"","w":"","u":"lb","done":False}
+    assert (actual["id"],actual["r"],actual["w"],actual["feedback"]["note"])==("recorded-set-2","8","135",private_note)
+    assert not active.get("restEnd")
+    await page.locator('[data-act="finishW"]').first.click()
+    recap=page.locator("#sheet")
+    await expect(recap.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+    await recap.get_by_role("link",name="View session",exact=True).click()
+    await expect(page.get_by_role("heading",name="Sparse finished lifting fixture",exact=True)).to_be_visible()
+    await page.reload()
+    feedback=page.locator("[data-set-feedback]")
+    await expect(feedback).to_have_count(1)
+    await expect(feedback).to_contain_text("Set 2 feedback:")
+    await expect(feedback).to_contain_text(private_note)
+    await page.get_by_role("button",name="Share workout",exact=True).click()
+    shared=await page.locator("#shareText").input_value()
+    set_lines=[line for line in shared.splitlines() if line.startswith("Set ")]
+    assert len(set_lines)==1 and set_lines[0].startswith("Set 2:") and "135 lb" in set_lines[0] and "8 reps" in set_lines[0],shared
+    assert private_note not in shared
+    await recap.get_by_role("button",name="Close",exact=True).click()
+    await page.get_by_text("Correct logged weight or reps",exact=True).click()
+    await expect(page.get_by_role("button",name="Correct Barbell bench press, set 1",exact=True)).to_have_count(0)
+    await page.get_by_role("button",name="Correct Barbell bench press, set 2",exact=True).click()
+    await expect(page.get_by_text("Barbell bench press · Set 2 ·",exact=False)).to_be_visible()
+    await page.get_by_label("Recorded reps",exact=True).fill("9")
+    await page.get_by_role("button",name="Save corrected set",exact=True).click()
+    await expect(page.get_by_role("heading",name="Correct a logged set",exact=True)).to_have_count(0)
+    saved=await page.evaluate("()=>RWDB.get('sessions','sparse-finish')")
+    only,=saved["exercises"][0]["sets"]
+    assert (saved["setCount"],only["id"],only["r"],only["w"],only["feedback"]["note"])==(1,"recorded-set-2","9","135",private_note)
+    assert not forbidden and not errors,(forbidden,errors)
+    await ctx.close()
+    print("PASS sparse History and Share preserve the exact original set number and its private note boundary.")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -230,6 +313,7 @@ async def main():
         assert await read_rir()==winner and await unaffected()==siblings
         assert not posts, posts
         assert not errors, errors
+        await finished_sparse_set_preserves_label(browser)
         await browser.close()
     print("PASS History: repair only the exact recorded set, keep metrics, reject stale edits; no AI requests.")
 
