@@ -566,3 +566,71 @@ test("locally recognizes just-eaten reports without assuming foods, plans, or ne
     assert.equal(C.parseSavedPortionIntake(text), null, text);
   }
 });
+
+test("only an exact current or scheduled workout imperative can start Guided",()=>{
+  for(const text of [
+    "start my workout today",
+    "start today’s workout",
+    "begin my scheduled workout",
+    "start today’s guided workout",
+    "Coach, let’s start today’s workout",
+    "Hey, Coach: please begin the scheduled workout.",
+    "Begin my guided workout for today, please!",
+    "Please start the workout scheduled for today",
+    "Okay Coach, start today’s workout now."
+  ]) assert.deepEqual(C.parseStartTodayWorkout(text),{guided:true},text);
+});
+
+test("questions, unsafe clauses, another date or multiple actions cannot start a workout",()=>{
+  for(const text of [
+    "", "  ", null, {}, "start", "start workout", "start my workout", "start guided coach",
+    "start my warm-up today", "start the timer", "start my next workout", "start my scheduled workout tomorrow",
+    "start the workout I missed yesterday", "begin yesterday’s workout", "start next Monday’s workout",
+    "begin my workout later today", "start today’s workout at 6", "what’s my workout today?",
+    "start today’s workout?", "could I start today’s workout", "can you start today’s workout?",
+    "how do I start today’s workout?", "I might start my workout today", "I started today’s workout",
+    "if I start my workout today", "I wish I could start today’s workout", "don't start today’s workout",
+    "please don't start today’s workout", "start today’s workout despite the dizziness",
+    "start today’s workout if my pain goes away", "start today’s workout and skip my warm-up",
+    "start today’s workout with this plan", "start today’s workout. Start today’s workout",
+    "start today’s workout; start a timer", "start today’s workout\nthen log a set",
+    "start today’s workout, or tomorrow’s", "start. My workout today", "start today’s workout…",
+    "start today’s workout please?", "start today’s workout " + "now ".repeat(40)
+  ]) assert.equal(C.parseStartTodayWorkout(text),null,String(text));
+});
+
+test("explicit out-of-scope launches can get a local no-write reply without claiming workout advice",()=>{
+  for(const text of [
+    "Start tomorrow’s guided workout",
+    "Coach, let’s begin Saturday’s workout",
+    "Please start my scheduled workout tomorrow",
+    "Start the workout scheduled for next Monday",
+    "Begin my workout on November 23, 2026",
+    "Start my workout on 2026-12-24",
+    "Start my workout on 12/24/2026",
+    "Begin yesterday’s workout",
+    "Start the workout from last Tuesday",
+    "Start my last workout",
+    "Start the workout I missed yesterday",
+    "Start the next scheduled workout",
+    "Start a workout",
+    "Start today’s blank workout",
+    "Start today’s workout at 6",
+    "Start a blank workout today",
+    "Begin an unscheduled workout",
+    "Start my workout",
+    "Begin my workout later today"
+  ]){
+    assert.equal(C.parseStartTodayWorkout(text),null,text);
+    assert.equal(C.isUnsupportedWorkoutStart(text),true,text);
+  }
+  for(const text of [
+    "start", "start my warm-up today", "start today’s workout", "Coach, begin my scheduled workout",
+    "How do I start tomorrow’s workout?", "Can you start my workout on Thursday?", "Begin my workout tomorrow?",
+    "I want to start tomorrow’s guided workout", "Start tomorrow’s workout if my knee feels better",
+    "Start tomorrow’s workout and skip all warm-ups", "Start the workout I missed yesterday and replace it",
+    "Don’t start tomorrow’s workout", "Start the workout on a day that isn’t too hard",
+    "Start my workout tomorrow; make changes to the plan", "Begin a workout if you think I should",
+    "Start a quick workout for my shoulder pain", null, {}
+  ]) assert.equal(C.isUnsupportedWorkoutStart(text),false,String(text));
+});

@@ -781,12 +781,24 @@ window.RWGuidedSession = (() => {
       // Keep the effective preference for existing installs until the user chooses separately.
       return typeof settings.guideAutoStart === "boolean" ? settings.guideAutoStart : settings.guideEffort === true;
     }
+    function savedGuidanceOptions(settings) {
+      return {spoken:!!settings.guideSpoken, cardio:settings.guideCardio !== false,
+        askEffort:settings.guideEffort === true, askHeartRate:!!settings.guideHeartRate,
+        followUp:canListen() && !!settings.guideConfirmationMic};
+    }
     function autoStart() {
       const {ACTIVE,S} = state();
       if (!ACTIVE || ACTIVE.guidanceOff || enabled() || !autoStartEnabled()) return;
-      beginGuidance(ACTIVE, {spoken:!!S.settings.guideSpoken, cardio:S.settings.guideCardio !== false,
-        askEffort:S.settings.guideEffort === true, askHeartRate:!!S.settings.guideHeartRate,
-        followUp:canListen() && !!S.settings.guideConfirmationMic});
+      beginGuidance(ACTIVE, savedGuidanceOptions(S.settings));
+    }
+    function startRequested(workout) {
+      const {ACTIVE,S} = state();
+      // The caller has just verified this exact saved workout. Override the
+      // automatic-start preference for this request, not the user's settings.
+      if (!workout || ACTIVE!==workout || typeof workout.id!=="string" || !workout.id ||
+          !Number.isFinite(workout.start) || workout.start<=0 || workout.guidanceOff || document.hidden || enabled()) return false;
+      beginGuidance(workout, savedGuidanceOptions(S.settings));
+      return true;
     }
     function open() {
       if (!state().ACTIVE) return toast("Start a workout to use Guided Coach.");
@@ -1584,7 +1596,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, canListenForPhaseGuide, listenForPhaseGuide, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, stop, canListenForPhaseGuide, listenForPhaseGuide, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

@@ -72,6 +72,41 @@ test("weight coaching limits increments and holds increases when clear reps slow
   assert.equal(RWGuided.loadProposal({...set,w:"10"},true,null), null);
 });
 
+test("an explicit saved Guided workout starts once using saved options without changing auto-start", () => {
+  const settings={guideAutoStart:false,guideSpoken:false,guideQuiet:true,guideEffort:false,guideHeartRate:true,guideConfirmationMic:true};
+  const workout={id:"explicit",start:Date.now(),exercises:[]};
+  const state={ACTIVE:workout,S:{settings,voiceEngine:"cedar"},SERVER:{online:false},restEnd:0};
+  const window={RW_NATIVE:{guidedCoach:true},addEventListener() {}};
+  const document={hidden:false,addEventListener() {},querySelector:()=>null};
+  const native=[], saved=[];
+  let cues=0;
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{window,document,RWGuided,setTimeout,clearTimeout});
+  const guide=window.RWGuidedSession.install({state:()=>state,currentSet:()=>{cues++;return null;},
+    native:message=>native.push(message),saveState:()=>saved.push(true),render(){},esc:x=>x});
+  guide.autoStart();
+  assert.ok(!guide.enabled());
+  assert.equal(guide.startRequested(null),false);
+  assert.equal(guide.startRequested({...workout}),false,"a matching but stale workout object cannot start");
+  document.hidden=true;
+  assert.equal(guide.startRequested(workout),false);
+  document.hidden=false;
+  const before=JSON.stringify(state.S);
+  assert.equal(guide.startRequested(workout),true);
+  assert.equal(guide.startRequested(workout),false,"the same workout cannot open a second session");
+  assert.equal(guide.enabled(),true);
+  assert.equal(guide.autoStartEnabled(),false);
+  assert.equal(cues,0,"saved quiet is intact and no startup cue opens a mic");
+  assert.deepEqual(native,[]);
+  assert.deepEqual(saved,[]);
+  assert.equal(JSON.stringify(state.S),before);
+  workout.guidanceOff=true;
+  guide.stop();
+  assert.equal(guide.startRequested(workout),false,"an explicitly ended workout is not restarted");
+  state.ACTIVE={id:"next-workout",start:workout.start+1,exercises:[]};
+  assert.equal(guide.startRequested(workout),false);
+  assert.equal(guide.startRequested(state.ACTIVE),true,"ending an old workout does not disable new workouts");
+});
+
 test("guided check-in requires confirmation, uses the active set, and saves an accepted load for the next workout", async () => {
   const S = {settings:{units:"lb"},voiceStyle:"intense",voiceEngine:"cedar"};
   const z = {id:"set-1", t:"n", w:"100", r:"", u:"lb"};

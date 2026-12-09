@@ -44,6 +44,52 @@ window.RWDB = (() => {
     // Messages from other windows only: a BroadcastChannel never delivers to the instance that posted.
     onOtherWindowWrite: fn => { if (channel) channel.onmessage = event => fn(event.data); },
     scheduleStamp,
+    compareAndStartScheduledWorkout: async (guard,draft,stillCurrent) => {
+      const no=reason=>({saved:false,reason});
+      const {programId,programExpected,scheduleExpected,localDay,validUntil,wk,dow}=guard||{};
+      if(typeof programId!=="string"||!programId||typeof programExpected!=="string"||!programExpected||
+        typeof scheduleExpected!=="string"||!scheduleExpected||typeof localDay!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(localDay)||
+        !Number.isFinite(validUntil)||!Number.isSafeInteger(wk)||wk<1||!Number.isInteger(dow)||dow<0||dow>6||
+        !draft||typeof draft.id!=="string"||!draft.id||draft.programId!==programId||draft.wk!==wk||draft.dow!==dow||
+        !Array.isArray(draft.exercises)||typeof stillCurrent!=="function")return no("invalid");
+      let workout;
+      try{workout=structuredClone(draft);}catch{return no("invalid");}
+      const currentTime=()=>{
+        const now=Date.now(), date=new Date(now);
+        const today=[date.getFullYear(),date.getMonth()+1,date.getDate()].map((part,i)=>String(part).padStart(i?2:4,"0")).join("-");
+        return now<validUntil&&today===localDay;
+      };
+      if(!currentTime())return no("expired");
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        // One read-write transaction serializes against manual starts, schedule edits and saved history.
+        const transaction=db.transaction(["kv","programs","sessions"],"readwrite");
+        const kv=transaction.objectStore("kv");
+        const active=kv.get("active"), settings=kv.get("state"), program=transaction.objectStore("programs").get(programId);
+        const history=transaction.objectStore("sessions").getAll();
+        let result=no("changed");
+        transaction.oncomplete=()=>{if(result.saved)announce("kv");resolve(result);};
+        transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("Scheduled workout start was cancelled."));
+        history.onsuccess=()=>{
+          try{
+            if(active.result!=null){result=no("active");return;}
+            const state=settings.result, plan=program.result;
+            if(!state||state.activeProgramId!==programId||state.pause||scheduleStamp(state)!==scheduleExpected||
+               plan?.id!==programId||JSON.stringify(plan)!==programExpected)return;
+            // nextPlanned treats any saved row for this occurrence as resolved, including skipped workouts.
+            if(history.result.some(session=>session?.programId===programId&&session.wk===wk&&session.dow===dow)){
+              result=no("completed");return;
+            }
+            if(!currentTime()){result=no("expired");return;}
+            let held=false;
+            try{held=stillCurrent()===true;}catch{}
+            if(!held)return;
+            if(!currentTime()){result=no("expired");return;}
+            kv.put(workout,"active").onsuccess=()=>{result={saved:true};};
+          }catch(error){reject(error);transaction.abort();}
+        };
+      });
+    },
     compareAndPutSchedule: async (expected,next,programGuard=null) => {
       const db=await open();
       return new Promise((resolve,reject)=>{

@@ -1,7 +1,7 @@
 """Exact schedule and log-count questions work with AI disabled or offline."""
 import asyncio
 from datetime import datetime, timezone
-import json, os
+import json, os, re
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
@@ -49,6 +49,8 @@ async def main():
         await expect(page.locator("#chat .msg.a").last).to_contain_text("On-device answer")
         assert sent==[]
         await ask("What's today's workout?", "There isn’t an active program on this device")
+        await ask("Start today’s guided workout", "There isn’t an active program on this device.")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
         await ask("How many workouts did I log today?", "0 workouts logged today")
         await ask("What workouts did I log today?", "You haven’t logged a workout today on this device.")
         await ask("What was my last logged workout?", "There are no logged workouts on this device.")
@@ -313,6 +315,135 @@ async def main():
         assert await page.evaluate("()=>RWDB.all('meals')")==constMeals
         assert len(sent)==2 and all(req["task"]=="coach" for req in sent) and not errors
         assert all("Holiday consistency" not in json.dumps(req) and "Night preset" not in json.dumps(req) for req in sent)
+        # A local start command is distinct from a schedule question. An
+        # existing real workout always wins; asking again must never reset it.
+        start_today="Start today’s guided workout"
+        async def send_start(words=start_today):
+            field=page.get_by_role("textbox",name="Message")
+            await field.fill(words)
+            await field.press("Enter")
+
+        existing=await page.evaluate("()=>RWDB.get('kv','active')")
+        archive=await page.evaluate("()=>RWDB.all('sessions')")
+        await ask(start_today,"You already have a workout in progress. Nothing new was started.")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==existing
+        assert await page.evaluate("()=>RWDB.all('sessions')")==archive
+
+        await page.evaluate("""async()=>{
+          await RWDB.del('kv','active');
+          const s=await RWDB.get('kv','state');
+          Object.assign(s,{dayOverrides:{},startDate:'2026-12-07'});
+          Object.assign(s.settings,{readinessCheckIn:true,guideAutoStart:false,guideSpoken:false});
+          await RWDB.put('kv','state',s);
+        }""")
+        await page.goto(BASE+"/#coach")
+        await page.reload()
+        await ask(start_today,"Your program is paused. Nothing was started.")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')"),"paused program started"
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          delete s.pause;
+          await RWDB.put('kv','state',s);
+        }""")
+        await page.reload()
+        await ask("Start tomorrow’s guided workout","I can only start today’s scheduled workout here. Nothing was started.")
+        await expect(page.get_by_role("dialog",name="Quick check-in",exact=True)).to_have_count(0)
+        assert not await page.evaluate("()=>RWDB.get('kv','active')"),"future workout started"
+        await page.clock.set_fixed_time(datetime(2026,12,8,12,tzinfo=timezone.utc))
+        await ask(start_today,"There isn’t an uncompleted workout scheduled for today.")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')"),"rest day started a workout"
+        await page.clock.set_fixed_time(datetime(2026,12,7,12,tzinfo=timezone.utc))
+
+        # A lab fixture for a real archived instance of this exact program day.
+        await page.evaluate("""async()=>{
+          const start=Date.parse('2026-12-07T08:00:00Z');
+          await RWDB.put('sessions','same-program-day',{id:'same-program-day',name:'Already completed Monday plan',
+            start,end:start+60000,source:'repwright',programId:'schedule-fixture',wk:1,dow:1,
+            exercises:[],prs:[],setCount:0,volumeLb:0,completionOnly:true});
+        }""")
+        await page.reload()
+        last_archive=await page.evaluate("()=>RWDB.all('sessions')")
+        await ask(start_today,re.compile("already|completed|uncompleted",re.I))
+        assert not await page.evaluate("()=>RWDB.get('kv','active')"),"archived workout was restarted"
+        assert await page.evaluate("()=>RWDB.all('sessions')")==last_archive
+        await page.evaluate("()=>RWDB.del('sessions','same-program-day')")
+        await page.reload()
+
+        async def open_readiness():
+            await send_start()
+            checkin=page.get_by_role("dialog",name="Quick check-in",exact=True)
+            await expect(checkin).to_be_visible()
+            assert not await page.evaluate("()=>RWDB.get('kv','active')"),"optional check-in saved an unfinished draft"
+            return checkin
+
+        checkin=await open_readiness()
+        # Pause the scheduled program from another writer between review and Skip.
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          s.pause={from:Date.now(),why:'pause from another window'};
+          await RWDB.put('kv','state',s);
+        }""")
+        await checkin.get_by_role("button",name="Skip",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Your schedule changed. Reopen Coach before starting today’s workout.")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')"),"stale check-in started the old schedule"
+        assert await page.evaluate("()=>RWDB.all('sessions')")==archive
+        await page.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          delete s.pause;
+          await RWDB.put('kv','state',s);
+        }""")
+        await page.goto(BASE+"/#coach")
+        await page.reload()
+
+        checkin=await open_readiness()
+        await checkin.get_by_role("button",name="Skip",exact=True).click()
+        await expect(page).to_have_url(BASE+"/#train")
+        await expect(page.locator(".toast")).to_contain_text("Started today’s guided workout.")
+        await expect(page.get_by_role("heading",name="Monday edit for week one",exact=True)).to_be_visible()
+        guidance=page.locator("#guidedStatus")
+        await expect(guidance).to_contain_text(re.compile("warm.up",re.I))
+        await expect(guidance).not_to_contain_text("Next up, Barbell bench press")
+        started=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert started["programId"]=="schedule-fixture" and started["wk"]==1 and started["dow"]==1,started
+        assert [e["exId"] for e in started["exercises"]]==["barbell-bench-press","spin-bike-intervals"],started
+        assert all(not z.get("done") for e in started["exercises"] for z in e["sets"])
+        assert not started.get("prePost") and not started.get("restEnd") and not started.get("phaseTimer"),started
+        assert await page.evaluate("()=>RWDB.all('sessions')")==archive
+        await page.goto(BASE+"/#coach")
+        await ask(start_today,"You already have a workout in progress. Nothing new was started.")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==started
+        assert await page.evaluate("()=>RWDB.all('sessions')")==archive
+        # Existing deliberate on-device check-in can start the same exact
+        # workout without an active Voice call or any new AI request.
+        await ctx.add_init_script("""window.__startNative=[];
+          window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+          window.ReactNativeWebView={postMessage:m=>__startNative.push(JSON.parse(m))};
+        """)
+        await page.evaluate("""async()=>{
+          await RWDB.del('kv','active');
+          const s=await RWDB.get('kv','state');
+          Object.assign(s.settings,{readinessCheckIn:false,aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false});
+          await RWDB.put('kv','state',s);
+        }""")
+        await page.goto(BASE+"/#today")
+        await page.reload()
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+        speak=panel.get_by_role("button",name="Tap to speak",exact=True)
+        await expect(speak).to_be_visible()
+        assert not await page.evaluate("()=>__startNative.some(m=>m.type==='guidedListen')")
+        await speak.click()
+        await page.evaluate("""()=>{
+          const listen=__startNative.findLast(m=>m.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:listen.id,text:'Begin my scheduled workout'}}));
+        }""")
+        await expect(page).to_have_url(BASE+"/#train")
+        await expect(guidance).to_contain_text(re.compile("warm.up",re.I))
+        second=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert second["id"]!=started["id"] and second["programId"]=="schedule-fixture" and second["dow"]==1,second
+        assert not second.get("prePost") and not second.get("phaseTimer"),second
+        assert await page.evaluate("()=>RWDB.all('sessions')")==archive
+        assert len(sent)==2 and not errors,(sent,errors)
         await browser.close()
     print("PASS Chromium: exact local machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
 
