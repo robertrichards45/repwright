@@ -586,6 +586,25 @@ test("locally recognizes just-eaten reports without assuming foods, plans, or ne
   }
 });
 
+test("Guided's written mixed check-in allows only one exact food and one workout snapshot", () => {
+  const food="I ate 1 saved portion of Turkey wrap for lunch today";
+  const remaining="What’s left in my workout?";
+  const request={foodName:"Turkey wrap",quantity:1,meal:"lunch",day:"today"};
+  assert.deepEqual(C.parseGuidedPortionSnapshot(food+"; "+remaining),{request});
+  assert.deepEqual(C.parseGuidedPortionSnapshot(remaining+"; "+food),{request});
+  assert.equal(C.parseGuidedPortionSnapshot(food),null);
+  assert.equal(C.parseGuidedPortionSnapshot(remaining),null);
+  // Existing typed Coach and one-shot voice do not adopt the composite parser.
+  assert.deepEqual(C.parseSavedPortionIntake(food+"; "+remaining),{unsupported:true});
+  for(const text of [
+    food+"; skip rest", food+"; "+remaining+"; add a set", food+"; "+food,
+    remaining+"; Should I eat 1 saved portion of Turkey wrap for lunch today?",
+    remaining+"; I ate 1 saved portion of Turkey wrap and an apple for lunch today",
+    food+"; "+remaining+" and exit Coach", food+";\n"+remaining,
+    remaining+"; "+food+" "+"x".repeat(120), "; "+food
+  ]) assert.deepEqual(C.parseGuidedPortionSnapshot(text),{unsupported:true},text);
+});
+
 test("only an exact current or scheduled workout imperative can start Guided",()=>{
   for(const text of [
     "start my workout today",

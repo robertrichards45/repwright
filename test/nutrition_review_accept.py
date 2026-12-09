@@ -4,6 +4,83 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+async def picker_survives_same_day_refresh(browser):
+    """A genuine photo-picker return survives a benign detached DOM input."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    hold=False; waiting=asyncio.Event(); release=asyncio.Event(); posts=[]; errors=[]
+    async def route(r):
+        url=r.request.url.split("?")[0]
+        if not url.startswith(BASE+"/"): return await r.abort()
+        if url.endswith("/api/health"):
+            if hold and not waiting.is_set():
+                waiting.set()
+                await release.wait()
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if r.request.method!="GET":
+            posts.append(url)
+            return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    page.on("pageerror",lambda err:errors.append(str(err)))
+    await page.goto(BASE+"/#fuel")
+    choose=page.get_by_role("button",name="Choose meal photo",exact=True)
+    await choose.wait_for()
+    day=await page.evaluate("""async()=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S,d=new Date();
+      s.settings.nutritionOn=true;await RWDB.put('kv','state',s);
+      const day=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+      await RWDB.put('meals',day,[{id:'untouched-meal',name:'Existing lunch',cal:100}]);
+      return day;
+    }""")
+    read=lambda:page.evaluate("d=>RWDB.get('meals',d)",day)
+    before=await read()
+    photo=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
+    hold=True
+    await page.evaluate("()=>window.dispatchEvent(new Event('online'))")
+    await asyncio.wait_for(waiting.wait(),timeout=6)
+    try:
+        async with page.expect_file_chooser() as choosing:
+            await choose.click()
+        picker=await choosing.value
+        original=picker.element
+        assert await original.evaluate('input=>input.isConnected&&input.id==="mealPhoto"')
+    finally:
+        hold=False
+        release.set()
+    await page.wait_for_function('input=>!input.isConnected&&!!document.getElementById("mealPhoto")',arg=original)
+    await picker.set_files(photo)
+    draft=page.get_by_role("region",name="Food estimate")
+    await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
+    assert not posts and not errors and await read()==before,(posts,errors)
+    await draft.get_by_role("button",name="Discard estimate").click()
+    await expect(draft).to_have_count(0)
+
+    async def open_picker():
+        async with page.expect_file_chooser() as chosen:
+            await choose.click()
+        return await chosen.value
+    # An older chooser from this very control cannot consume the newer
+    # chooser's authority; the latter still previews on the original day.
+    older=await open_picker()
+    newer=await open_picker()
+    assert await older.element.evaluate("el=>!el.isConnected")
+    await older.set_files(photo)
+    await expect(draft).to_have_count(0)
+    await newer.set_files(photo)
+    await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
+    await draft.get_by_role("button",name="Discard estimate").click()
+    await expect(draft).to_have_count(0)
+    left=await open_picker()
+    await page.get_by_role("link",name="Today",exact=True).click()
+    await page.goto(BASE+"/#fuel")
+    await choose.wait_for()
+    await left.set_files(photo)
+    await expect(draft).to_have_count(0)
+    assert not posts and not errors and await read()==before,(posts,errors)
+    await ctx.close()
+
+
 async def photo_review_item_controls(browser):
     """One synthetic photo estimate; edits and removals stay local until Save."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -45,7 +122,9 @@ async def photo_review_item_controls(browser):
     saved=lambda:page.evaluate("day=>RWDB.get('meals',day)",day)
     before=await saved()
     selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
-    await page.locator("#mealPhoto").set_input_files(selected)
+    async with page.expect_file_chooser() as chosen:
+        await page.get_by_role("button",name="Choose meal photo",exact=True).click()
+    await (await chosen.value).set_files(selected)
     draft=page.get_by_role("region",name="Food estimate")
     preview=draft.get_by_role("img",name="Selected meal photo preview")
     await expect(preview).to_be_visible()
@@ -805,6 +884,7 @@ async def main():
         await expect(scanner.get_by_role("button",name="Use live camera",exact=True)).to_be_enabled()
         await camera_ctx.close()
         assert not errors,errors
+        await picker_survives_same_day_refresh(b)
         await photo_review_item_controls(b)
         await photo_review_extra_views(b)
         await meal_clip_local_frame(b)
