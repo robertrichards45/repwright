@@ -287,6 +287,61 @@ window.RWDB = (() => {
       const next=[...list,item];
       await req(store.put(next,day));return next;
     }),
+    // A reviewed local diary append must not depend on the entire day staying
+    // unchanged. Compare the exact source and append to the live target list
+    // together in one transaction, keeping all neighboring entries.
+    async appendReviewedFoodEntry({sourceDay,sourceId,sourceExpected,day,item,itemExpected,localDay,validUntil}={}){
+      const fail=reason=>({saved:false,reason});
+      const stamp=date=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+      const validDay=value=>{
+        if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+        const [y,m,d]=value.split("-").map(Number);
+        return stamp(new Date(y,m-1,d))===value;
+      };
+      if(![sourceDay,day,localDay].every(validDay)||sourceDay>localDay)return fail("invalid-day");
+      let reviewed;
+      try{
+        if(typeof sourceId!=="string"||!sourceId||typeof sourceExpected!=="string"||
+           JSON.parse(sourceExpected)?.id!==sourceId||typeof itemExpected!=="string"||JSON.stringify(item)!==itemExpected)
+          return fail("invalid");
+        reviewed=JSON.parse(itemExpected);
+        if(!reviewed||Array.isArray(reviewed)||typeof reviewed.id!=="string"||!reviewed.id||
+           reviewed.id===sourceId||!Number.isFinite(validUntil))return fail("invalid");
+      }catch{return fail("invalid");}
+      const openedAt=Date.now(), midnight=new Date(openedAt);
+      midnight.setHours(0,0,0,0);
+      const tomorrow=new Date(midnight);
+      tomorrow.setDate(tomorrow.getDate()+1);
+      const validFrom=+midnight, cutoff=Math.min(+tomorrow,validUntil);
+      const inWindow=()=>{
+        const now=Date.now();
+        return now>=validFrom&&now<cutoff&&stamp(new Date(now))===localDay;
+      };
+      if(!inWindow())return fail("expired");
+      const yesterday=new Date(midnight);
+      yesterday.setDate(yesterday.getDate()-1);
+      if(day!==localDay&&day!==stamp(yesterday))return fail("invalid-day");
+      return tx("meals","readwrite",async store=>{
+        const target=await req(store.get(day));
+        if(target!==undefined&&!Array.isArray(target))return fail("invalid-day");
+        const meals=target||[], duplicates=meals.filter(entry=>entry?.id===reviewed.id);
+        if(!inWindow())return fail("expired");
+        if(duplicates.length){
+          // Only the exact already-stored entry is an idempotent success. It
+          // remains verifiable even if the historical source later changed.
+          if(duplicates.length===1&&JSON.stringify(duplicates[0])===itemExpected)
+            return {saved:true,duplicate:true,meals};
+          return fail("id-conflict");
+        }
+        const origin=sourceDay===day?meals:await req(store.get(sourceDay));
+        const candidates=Array.isArray(origin)?origin.filter(entry=>entry?.id===sourceId):[];
+        if(!inWindow())return fail("expired");
+        if(candidates.length!==1||JSON.stringify(candidates[0])!==sourceExpected)return fail("source-changed");
+        const next=[...meals,reviewed];
+        await req(store.put(next,day));
+        return {saved:true,duplicate:false,meals:next};
+      });
+    },
     removeFoodEntry: (day, expected) => tx("meals","readwrite",async store=>{
       const current=await req(store.get(day));
       const list=Array.isArray(current)?current:[];

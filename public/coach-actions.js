@@ -925,6 +925,41 @@
     return {minutes, remaining, scope:scopeOf(t)};
   }
 
+  // First-person reports of already eaten food only. A hit describes an intent,
+  // never proves that the named food exists or grants permission to write it.
+  function parseSavedPortionIntake(text) {
+    if (typeof text !== "string" || !text.trim()) return null;
+    const raw = text.normalize("NFKC").trim();
+    const t = raw.replace(/\s+/g, " ").replace(/[.!]$/, "");
+    // Explicitly referencing this intake lane is enough to answer locally, but
+    // questions, future plans, hypotheticals and negations never start a draft.
+    const reserved = /\bsaved portions?\b/i.test(t) && /^(?:(?:what if|if|(?:can|could|should|did|would) i|(?:can|could|would) you) |i(?:['’](?:ll|m|d)|\b) )[^.!?]*?\b(?:eat|ate|have|had|drink|drank|consume|consumed|log|record)\b/i.test(t);
+    const noWrite = () => reserved ? {unsupported:true} : null;
+    if (/\?/.test(raw)) return noWrite();
+    const report = /^i (?:ate|had|drank|consumed) (.+)$/i.exec(t);
+    if (!report) return noWrite();
+    const details = report[1];
+    if (/^(?:no|nothing|none|not|neither|never)\b/i.test(details)) return noWrite();
+    const parsed = /^(\d{1,2}(?:\.\d{1,2})?|one|two|three|four|five|six|seven|eight|nine|ten|half) saved portions? of (.+?) for (?:a )?(breakfast|lunch|dinner|snack) (today|yesterday)$/i.exec(details);
+    if (parsed && !/[\r\n]/.test(raw)) {
+      const [, amount, foodName, meal, day] = parsed;
+      const quantity = /^half$/i.test(amount) ? 0.5 : num(amount);
+      // Don't infer a single food from an apparent list, correction, clause,
+      // unspecified name, or a name containing a second portion statement.
+      if (quantity >= 0.01 && quantity <= 20 && foodName.length <= 100 &&
+          /^\p{L}[\p{L}\p{M}\p{N} '’-]*$/u.test(foodName) &&
+          !/\b(?:and|or|plus|with|but|except|maybe|probably|not|only|some|something|leftovers|unknown|today|yesterday|tomorrow|portion|portions|serving|servings)\b/i.test(foodName)) {
+        return {foodName, quantity, meal:meal.toLowerCase(), day:day.toLowerCase()};
+      }
+      return {unsupported:true};
+    }
+    // Keep drills/readiness/workout discussion with the existing handlers.
+    if (/^i (?:ate|drank|consumed) /i.test(t) || /^(?:my |a )?(?:breakfast|lunch|dinner|snack)\b/i.test(details) || /\b(?:saved portions?|for (?:a )?(?:breakfast|lunch|dinner|snack)|for my (?:breakfast|lunch|dinner|snack))\b/i.test(details)) {
+      return {unsupported:true};
+    }
+    return null;
+  }
+
   // Nutrition targets the app supports: daily calories, daily protein, foods to avoid.
   function parseNutrition(text, exclusions = []) {
     const t = normalize(text);
@@ -1007,6 +1042,6 @@
 
   const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,planFuturePhaseTarget,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseSavedPortionIntake, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
