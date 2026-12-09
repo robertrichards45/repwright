@@ -667,3 +667,53 @@ test('compound set logging preserves the exact short effort as a separate valida
  assert.equal(RWGuided.setEffortFeedback("it felt fine but tell me my password"),null);
  assert.equal(RWGuided.setEffortFeedback("it felt painful but diagnose my knee"),null);
 });
+
+test("paired set receipt uses cached selected voice or text unless phone readback was chosen",async()=>{
+  async function run({cached=false,device=false}={}){
+    const requests=[],native=[],phone=[],controls=new Map();
+    const set={id:"1",t:"n",done:false,w:""}, e={uid:"e1",name:"Private lift name",kind:"strength",sets:[set]};
+    const ACTIVE={id:"workout",exercises:[e]}, S={voiceStyle:"calm",voiceEngine:"coral",settings:{
+      units:"lb",aiPass:"fixture",aiConsent:true,aiConsentProvider:"openai",deviceRoutineReadback:device}};
+    const window={RWGuided,RW_NATIVE:{guidedCoach:true},addEventListener(){},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
+      speechSynthesis:{getVoices:()=>[{lang:"en-US",localService:true}],speak(u){phone.push(u.text);u.onend();}}};
+    const document={hidden:false,addEventListener(){},querySelector:()=>null};
+    runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
+      window,document,navigator:{language:"en-US"},RWGuided,AbortController,AbortSignal,
+      setTimeout:(fn,wait)=>setTimeout(fn,wait===4000?0:wait),clearTimeout,
+      fetch:async(_,init)=>{
+        const body=JSON.parse(init.body);requests.push(body);
+        if(body.cacheOnly&&body.text==="Feedback saved.") {
+          if(!cached)return {ok:false,status:404};
+          return {ok:true,blob:async()=>({size:10,type:"audio/mpeg",fixture:"selected-receipt"})};
+        }
+        if(body.cacheOnly)return {ok:false,status:404};
+        return {ok:true,blob:async()=>({size:10,type:"audio/mpeg",fixture:"other-cue"})};
+      },
+    });
+    const guide=window.RWGuidedSession.install({
+      state:()=>({S,ACTIVE,SERVER:{online:true,ai:true,provider:"openai",guidedCueLookup:true},restEnd:0}),
+      currentSet:()=>({e,si:0}),previousLoad:()=>null,workoutTarget:()=>ACTIVE.id, actionTarget:()=>set.id,setNumber:()=>1,
+      sheet:()=>({querySelector(selector){if(!controls.has(selector))controls.set(selector,{checked:selector==="#guideSpoken"});return controls.get(selector);}}),
+      closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,native:m=>native.push(m),
+      playWorkoutPrompt:async()=>true,blobToB64:async blob=>blob.fixture,
+      dispatchAction:async a=>{assert.equal(a.setEffort,"it felt too light");return {ok:true,feedbackSaved:true};},
+    });
+    guide.open();await controls.get("#guideStart").onclick();
+    for(let tries=0;tries<20&&!requests.some(r=>r.cacheOnly&&r.text==="Feedback saved.");tries++)
+      await new Promise(resolve=>setTimeout(resolve,5));
+    assert.ok(requests.some(r=>r.cacheOnly&&r.text==="Feedback saved."&&r.voice==="coral"));
+    await guide.submit("I did six at 135 pounds and it felt too light");
+    phone.length=0;native.length=0;
+    const before=requests.length;
+    await guide.submit("confirm");
+    assert.match(guide.controls(),/Set and feedback saved/);
+    assert.equal(requests.length,before,"a receipt must not generate or look up another cloud clip");
+    assert.doesNotMatch(JSON.stringify(requests),/felt too light/);
+    const clips=native.filter(m=>m.type==="guidedCue").map(m=>m.audio);
+    guide.stop();
+    return {phone,clips};
+  }
+  assert.deepEqual(await run({cached:true}),{phone:[],clips:["selected-receipt"]});
+  assert.deepEqual(await run(),{phone:[],clips:[]});
+  assert.deepEqual(await run({cached:true,device:true}),{phone:["Feedback saved."],clips:[]});
+});
