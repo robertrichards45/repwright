@@ -141,6 +141,136 @@ async def direct_train_typed_portion(browser):
     assert not posts and not errors,(posts,errors)
     await context.close()
 
+async def correct_exact_manual_diary_entry(browser):
+    """Correct a stored manual row in-place with an exact local compare-and-put."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},timezone_id="UTC",service_workers="block")
+    requests=[]
+    async def local(route):
+        url=route.request.url.split("?")[0]
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            requests.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    await page.clock.install(time="2026-12-09T12:15:00Z")
+    await page.goto(BASE+"/#fuel")
+    await expect(page.get_by_role("heading",name="Nutrition Beta")).to_be_visible()
+    await manual(page,name="Pasta bowl",cal="180",protein="11",carbs="20",fat="4")
+    day="2026-12-09"
+    await page.evaluate("""async day=>{
+      const rows=await RWDB.get('meals',day);
+      rows[0].legacyMarker={source:'old import normalization',opaque:[1,'keep']};
+      await RWDB.put('meals',day,[{id:'catalog',name:'Catalog food',cal:70,src:'Open Food Facts (reviewed)'},
+        rows[0],{id:'reviewed',name:'Reviewed estimate',cal:120,src:'AI estimate (reviewed)'},
+        {id:'cloned',name:'Saved diary copy',cal:60,src:'manual',coachIntake:{version:1,meal:'snack',quantity:1}},
+        {id:'branded',name:'Branded manual import',cal:92,src:'manual',brand:'A brand'}]);
+      await RWDB.put('meals','2026-12-08',[{id:'other-day',name:'Other day',cal:110,src:'manual'}]);
+      await RWDB.put('kv','active',{id:'untouched-manual-food-workout',name:'Unique workout',
+        start:Date.now()-30000,swaps:[],exercises:[]});
+    }""",day)
+    await page.reload()
+    read=lambda:page.evaluate("""day=>Promise.all([RWDB.get('meals',day),RWDB.get('meals','2026-12-08'),
+      RWDB.get('kv','active'),RWDB.all('sessions')])""",day)
+    baseline=await read()
+    for nonmanual in ("Catalog food","Reviewed estimate","Saved diary copy","Branded manual import"):
+        await expect(page.get_by_role("button",name="Edit "+nonmanual,exact=True)).to_have_count(0)
+    async def coach_protein(expected):
+        await page.goto(BASE+"/#coach")
+        field=page.locator("#coachIn")
+        await expect(field).to_be_visible()
+        await field.fill("How much protein have I logged today?")
+        await field.press("Enter")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text(f"Recorded protein today: {expected} g")
+        await page.goto(BASE+"/#fuel")
+    await coach_protein(11)
+
+    edit=page.get_by_role("button",name="Edit Pasta bowl",exact=True)
+    dialog=page.get_by_role("dialog",name="Correct manual food entry",exact=True)
+    protein=dialog.get_by_role("textbox",name="Protein (g)",exact=True)
+    save=dialog.get_by_role("button",name="Save correction",exact=True)
+    other=await ctx.new_page()
+    await other.goto(BASE+"/#coach")
+    await expect(other.locator("#coachIn")).to_be_visible()
+    await page.bring_to_front()
+    await edit.click()
+    await expect(protein).to_have_value("11")
+    await protein.fill("14")
+    await other.evaluate("""async day=>{
+      const rows=await RWDB.get('meals',day);
+      rows[0]={...rows[0],cal:99};
+      rows.push({id:'neighbor-in-new-window',name:'New neighbor',cal:20,src:'manual'});
+      await RWDB.put('meals',day,rows);
+    }""",day)
+    current=await read()
+    assert current[0][1]==baseline[0][1],"draft correction did not write"
+    await page.bring_to_front()
+    await save.click()
+    await expect(dialog).to_have_count(0)
+    saved=await read()
+    expected=[{**row,"protein":14} if row["id"]==baseline[0][1]["id"] else row for row in current[0]]
+    assert saved==[expected,*baseline[1:]],"same ID, order, neighbors, metadata, other day and workout all preserved"
+    await page.reload()
+    await edit.click()
+    await expect(protein).to_have_value("14")
+    await protein.fill("21")
+    await other.evaluate("""async([day,id])=>{
+      const rows=await RWDB.get('meals',day), found=rows.find(row=>row.id===id);
+      found.cal=190;
+      await RWDB.put('meals',day,rows);
+    }""",[day,baseline[0][1]["id"]])
+    newer=await read()
+    await page.bring_to_front()
+    await save.click()
+    await expect(dialog.get_by_role("status")).to_contain_text("That food entry changed")
+    assert await read()==newer,"a concurrently changed row must win without losing its original 14 g"
+    await dialog.get_by_role("button",name="Cancel",exact=True).click()
+    await page.reload()
+    await coach_protein(14)
+
+    await manual(page,name="Calculated bowl",protein="11",carbs="20")
+    await page.get_by_role("button",name="Edit Calculated bowl",exact=True).click()
+    await expect(dialog.get_by_role("textbox",name="Calories (calculated from macros)",exact=True)).to_have_value("124")
+    await protein.fill("0")
+    await dialog.get_by_role("textbox",name="Carbs (g)",exact=True).fill("")
+    await save.click()
+    await expect(dialog).to_have_count(0)
+    final=await read()
+    derived=next(row for row in final[0] if row["name"]=="Calculated bowl")
+    assert derived["src"]=="manual" and derived["calFromMacros"] is True and derived["cal"]==0
+    assert derived["protein"]==0 and "carbs" not in derived,"unknown and recorded zero remain distinct"
+    assert final[1:]==baseline[1:]
+    calculated=page.get_by_role("button",name="Edit Calculated bowl",exact=True)
+    await calculated.click()
+    await protein.fill("1300")
+    confirmations=[]
+    async def reject_large_calories(prompt):
+        confirmations.append(prompt.message)
+        await prompt.dismiss()
+    page.once("dialog",reject_large_calories)
+    await save.click()
+    assert confirmations==["Save 5,200 calories for one entry?"] and await read()==final
+    async def accept_large_calories(prompt):
+        confirmations.append(prompt.message)
+        await prompt.accept()
+    page.once("dialog",accept_large_calories)
+    await save.click()
+    await expect(dialog).to_have_count(0)
+    assert len(confirmations)==2
+    await calculated.click()
+    await expect(dialog.get_by_role("textbox",name="Calories (calculated from macros)",exact=True)).to_have_value("5200")
+    await dialog.get_by_role("textbox",name="Food & amount",exact=True).fill("Renamed calculated bowl")
+    await save.click()
+    await expect(dialog).to_have_count(0)
+    edited=next(row for row in (await read())[0] if row["id"]==derived["id"])
+    assert edited["cal"]==5200 and edited["name"]=="Renamed calculated bowl" and edited["calFromMacros"] is True
+    assert not requests,requests
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -642,6 +772,7 @@ async def main():
         assert not requests,requests
         await coach_ctx.close()
         await direct_train_typed_portion(browser)
+        await correct_exact_manual_diary_entry(browser)
         await browser.close()
     print("PASS Chromium 390px: food amounts parse (1,200 kcal, negatives), calories from macros, carb/fat totals, delete undo, past-midnight logging goes to the new day, food CSV named BeyondRep, local dates, duplicate import, atomic rollback, and reviewed offline Coach portion intake")
 

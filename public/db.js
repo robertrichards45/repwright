@@ -38,6 +38,39 @@ window.RWDB = (() => {
     const {overallFeedback,...reviewed}=session;
     return JSON.stringify(reviewed);
   };
+  const manualFoodAmounts={cal:20000,protein:2500,carbs:2500,fat:2500};
+  const canCorrectManualFoodEntry=entry=>!!entry&&typeof entry.id==="string"&&!!entry.id.trim()&&
+    entry.src==="manual"&&!["coachIntake","brand","brandName","barcode","estimate","estimated","isEstimate","savedPortion","savedMeal"]
+      .some(key=>entry[key]!=null);
+  function previewManualFoodCorrection(original,changes){
+    if(!canCorrectManualFoodEntry(original)||!changes||typeof changes!=="object"||Array.isArray(changes))return null;
+    const delta=Object.entries(changes);
+    if(!delta.length||delta.some(([key,value])=>key==="name"?
+      typeof value!=="string"||!value.trim()||value!==value.trim()||value.length>120:
+      !Object.hasOwn(manualFoodAmounts,key)||
+        (value!==null&&(typeof value!=="number"||!Number.isFinite(value)||value<0||value>manualFoodAmounts[key]))))
+      return null;
+    if(original.calFromMacros===true&&Object.hasOwn(changes,"cal"))return null;
+    const entry={...original};
+    for(const [key,value] of delta){
+      if(value===null)delete entry[key];else entry[key]=value;
+    }
+    if(original.calFromMacros===true&&delta.some(([key])=>["protein","carbs","fat"].includes(key))){
+      const grams=["protein","carbs","fat"].map(key=>entry[key]==null||String(entry[key]).trim()===""?null:Number(entry[key]));
+      if(grams.some(value=>value!==null&&(!Number.isFinite(value)||value<0||value>2500)))return null;
+      if(grams.every(value=>value===null))delete entry.cal;
+      else {
+        entry.cal=Math.round(4*(grams[0]??0)+4*(grams[1]??0)+9*(grams[2]??0));
+        if(entry.cal>manualFoodAmounts.cal)return null;
+      }
+    }
+    return entry;
+  }
+  function foodCorrectionDay(day){
+    if(typeof day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(day))return false;
+    const date=new Date(day+"T12:00:00Z");
+    return Number.isFinite(+date)&&date.toISOString().slice(0,10)===day;
+  }
   const scheduleStamp=state=>JSON.stringify({program:state?.activeProgramId??null,start:state?.startDate??null,
     pause:!!state?.pause,overrides:state?.dayOverrides||{},dismissed:state?.missedDismissed||{}});
   function applyingIntervalClock(current,next,transition,now){
@@ -416,6 +449,26 @@ window.RWDB = (() => {
         const next=[...meals,reviewed];
         await req(store.put(next,day));
         return {saved:true,duplicate:false,meals:next};
+      });
+    },
+    canCorrectManualFoodEntry, previewManualFoodCorrection,
+    async correctManualFoodEntry({day,id,expected,changes}={}){
+      if(!foodCorrectionDay(day)||typeof id!=="string"||!id.trim()||typeof expected!=="string")
+        return {saved:false,reason:"invalid"};
+      return tx("meals","readwrite",async store=>{
+        const list=await req(store.get(day));
+        if(!Array.isArray(list))return {saved:false,reason:"changed"};
+        const matches=list.flatMap((entry,index)=>entry?.id===id?[index]:[]);
+        const index=matches[0], original=list[index];
+        if(matches.length!==1||!canCorrectManualFoodEntry(original)||JSON.stringify(original)!==expected)
+          return {saved:false,reason:"changed",meals:list};
+        const entry=previewManualFoodCorrection(original,changes);
+        if(!entry)return {saved:false,reason:"invalid"};
+        if(JSON.stringify(entry)===expected)return {saved:false,reason:"unchanged",meals:list};
+        const meals=list.slice();
+        meals[index]=entry;
+        await req(store.put(meals,day));
+        return {saved:true,entry,meals};
       });
     },
     removeFoodEntry: (day, expected) => tx("meals","readwrite",async store=>{

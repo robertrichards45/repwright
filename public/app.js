@@ -8650,6 +8650,76 @@ function foodLogSummary(items) {
   }
   return totals;
 }
+function openManualFoodCorrection(day,index,id){
+  const entries=FOOD[day], entry=entries?.[index];
+  if(route()!=="fuel"||fuelDate!==day||!S.settings.nutritionOn||entry?.id!==id||
+     !RWDB.canCorrectManualFoodEntry?.(entry)||entries.filter(row=>row?.id===id).length!==1){
+    toast("That food entry changed. Check your journal.");return;
+  }
+  const expected=JSON.stringify(entry), wasToday=fuelFollowsToday, meansToday=ymd();
+  const derived=entry.calFromMacros===true;
+  const fields=[["name","Food & amount","text"],["cal",derived?"Calories (calculated from macros)":"Calories","decimal"],
+    ["protein","Protein (g)","decimal"],["carbs","Carbs (g)","decimal"],["fat","Fat (g)","decimal"]];
+  const seed=Object.fromEntries(fields.map(([key])=>[key,key==="name"?String(entry.name??""):
+    (foodValueRecorded(entry,key)?String(entry[key]):"")]));
+  const dialog=sheet(`<h3>Correct manual food entry</h3><p class="small mute">${esc(fmtDate(parseYmd(day)))||""}. This changes only this entry. A blank amount is not recorded; enter 0 to record zero.</p>
+    <form class="stack"><div class="grid2">${fields.map(([key,label,inputMode])=>
+      `<label class="f">${label}<input type="text" inputmode="${inputMode}" name="${key}" value="${esc(seed[key])}" ${key==="name"?'maxlength="120"':key==="cal"&&derived?"readonly":""}></label>`).join("")}</div>
+    <p class="small mute" role="status"></p><div class="row"><button class="btn pri" type="submit">Save correction</button>
+    <button class="btn" type="button" data-act="close">Cancel</button></div></form>`);
+  const form=$("form",dialog), notice=$('[role="status"]',dialog), save=$('button[type="submit"]',dialog);
+  const current=()=>dialog.isConnected&&$("#sheet")===dialog&&route()==="fuel"&&!document.hidden&&
+    S.settings.nutritionOn&&fuelDate===day&&(!wasToday||ymd()===meansToday);
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(save.disabled)return;
+    if(!current()){notice.textContent="The journal day changed. Open the entry again before correcting it.";return;}
+    const values=new FormData(form), changes={};
+    for(const [key,label] of fields){
+      if(key==="cal"&&derived)continue;
+      const input=String(values.get(key)??"").trim();
+      if(input===seed[key].trim())continue;
+      if(key==="name"){
+        if(!input||input.length>120){notice.textContent="Enter a food name (up to 120 characters).";return;}
+        changes.name=input;
+      }else if(!input)changes[key]=null;
+      else {
+        const number=Number(input.replaceAll(",",""));
+        const limit=key==="cal"?20000:2500;
+        if(!/^(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,3})?|\.\d{1,3})$/.test(input)||!Number.isFinite(number)||number>limit){
+          notice.textContent=`Enter ${label.toLowerCase()} from 0 to ${limit.toLocaleString()}, or leave it blank.`;return;
+        }
+        changes[key]=number;
+      }
+    }
+    if(!Object.keys(changes).length){notice.textContent="Nothing changed.";return;}
+    const projected=RWDB.previewManualFoodCorrection(entry,changes);
+    if(!projected){notice.textContent="Those values couldn’t be saved. Check the amounts.";return;}
+    const priorCalories=foodValueRecorded(entry,"cal")?Number(entry.cal):0;
+    if(projected.cal>5000&&(changes.cal>5000||derived&&projected.cal>priorCalories)&&
+       !confirm(`Save ${projected.cal.toLocaleString()} calories for one entry?`))return;
+    if(!current())return;
+    save.disabled=true;
+    try {
+      const result=await RWDB.correctManualFoodEntry({day,id,expected,changes});
+      if(!result?.saved){
+        if(Array.isArray(result?.meals)){FOOD[day]=result.meals;if(route()==="fuel")render();}
+        if(current())notice.textContent=result?.reason==="changed"?"That food entry changed. Close this editor and reopen the current entry.":
+          result?.reason==="unchanged"?"Nothing changed.":"Those values couldn’t be saved. Check the amounts.";
+        return;
+      }
+      const latest=await RWDB.get("meals",day).catch(()=>null);
+      if(Array.isArray(latest)){FOOD[day]=latest;if(route()==="fuel")render();}
+      const saved=latest?.filter?.(item=>item?.id===id);
+      if(saved?.length!==1||JSON.stringify(saved[0])!==JSON.stringify(result.entry)){
+        if(current())notice.textContent="I couldn’t verify that exact correction. Check the journal before trying again.";
+        return;
+      }
+      if(current()){closeSheet();toast("Food entry corrected.");}
+    }catch{if(current())notice.textContent="Couldn’t save this correction. Try again.";}
+    finally{save.disabled=false;}
+  };
+}
 VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty">Nutrition is hidden. Turn it on in <a href="#settings">Settings</a>.</div>`;
   if (fuelFollowsToday) fuelDate = ymd(); // left open past midnight: keep logging to the real today
   const t = targets(), items = FOOD[fuelDate] || [], tot = foodLogSummary(items);
@@ -8669,7 +8739,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   <div class="fp-row" style="margin-top:0"><button class="fp-btn pri sm" data-premium="mealPlanner">Meal planner</button>${RWNutritionReview.mealClipFrame?'<button type="button" class="fp-btn sm" data-act="mealClipFrame">Choose meal clip</button>':""}<a class="fp-btn sm" href="#profile">Fitness profile</a></div>
   <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
   <div id="foodAI"></div>
-  <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span><button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
+  <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
 VIEWS.fuel.after = () => {
   if (!S.settings.nutritionOn) { clearFoodDraft();return; }
   // The system picker can return to an old input after the journal moves
@@ -14174,6 +14244,7 @@ document.addEventListener("click", async e => {
         void estimateFoodDraft(foodDraft);
       }break;
     }
+    case "editManualFood": openManualFoodCorrection(b.dataset.day,+b.dataset.i,b.dataset.id);break;
     case "manualFood": sheet(`<h3>Manual entry</h3><div class="grid2">${[["name","Food & amount","text"],["cal","Calories","decimal"],["protein","Protein g","decimal"],["carbs","Carbs g","decimal"],["fat","Fat g","decimal"]].map(([k, l, m]) => `<label class="f">${l}<input type="text" inputmode="${m}" id="mf_${k}"></label>`).join("")}</div><p class="small mute">Common foods:</p><div class="seg" style="flex-wrap:wrap">${RW.FOODS.slice(0, 16).map((f, i) => `<button data-act="pickFood" data-i="${i}">${esc(f[0])}</button>`).join("")}</div><button class="btn pri" style="margin-top:10px" data-act="saveManual">Save</button>`); break;
     case "pickFood": { const f = RW.FOODS[+b.dataset.i]; [["name", f[0]], ["cal", f[1]], ["protein", f[2]], ["carbs", f[3]], ["fat", f[4]]].forEach(([k, v]) => $("#mf_" + k).value = v); break; }
     case "saveManual": {

@@ -585,7 +585,7 @@ window.RWLiveCoach = (() => {
       if (call !== current || (!changeTurn&&!setCapture) || !current.events || !firstToolDelivery(current,data.call_id)) return;
       // Do not replay an action from an interrupted utterance, even if it
       // reaches the data channel twice. Wait for a new, complete utterance.
-      if(current.reconnectTimer != null || current.awaitingSpeech) return;
+      if(current.reconnectTimer != null || current.awaitingSpeech || !recoveryReply(current,data.response_id)) return;
       const interruption=current.interruption;
       let args = null;
       try { args = JSON.parse(data.arguments); } catch {}
@@ -636,12 +636,29 @@ window.RWLiveCoach = (() => {
       mute.setAttribute("aria-pressed", String(!!current.muted));
     }
 
+    // Realtime VAD is not an audio playback boundary. Track the IDs carried by
+    // the ordered data channel so an old response cannot reopen the speaker
+    // (or dispatch a tool) just because the member finished repeating a turn.
+    function rememberResponseId(ids, id) {
+      if (typeof id !== "string" || !id || id.length>128 || ids.has(id)) return false;
+      // The call has a hard duration limit. On saturation, fail closed on a
+      // future recovery instead of letting an evicted ID look new.
+      if(ids.size>=1024) return false;
+      ids.add(id);
+      return true;
+    }
+    function recoveryReply(current, id) {
+      return !current.recovery || current.recovery.replies.has(id);
+    }
+
     function interrupt(current) {
       if (call !== current || current.reconnectTimer != null) return;
       current.interruption++;
       clearPendingInput(current);
       current.outputSpeech = false;
       current.awaitingSpeech = "start";
+      current.outputResponseId = null;
+      current.recovery = {item:null, committed:false, speakerOpen:false, replies:new Set()};
       current.reconnectTimer=setTimeout(() => {
         if (call === current) stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "peer-failed");
       },LIVE_RECONNECT_GRACE_MS);
@@ -665,12 +682,14 @@ window.RWLiveCoach = (() => {
     }
 
     async function play(current) {
-      if (call !== current || current.awaitingSpeech) return;
+      const canPlay = () => call === current && !current.awaitingSpeech &&
+        (!current.recovery || current.recovery.speakerOpen);
+      if (!canPlay()) return;
       try {
         await audio.play();
-        if (call === current && !current.awaitingSpeech) sound.hidden = true;
+        if (canPlay()) sound.hidden = true;
       } catch {
-        if (call === current && !current.awaitingSpeech) sound.hidden = false;
+        if (canPlay()) sound.hidden = false;
       }
     }
 
@@ -683,7 +702,7 @@ window.RWLiveCoach = (() => {
       stopPlayback();
       audio.muted = false;
       const selected = selection();
-      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set(),interruption:0};
+      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set(),seenResponses:new Set(),interruption:0};
       const online = () => restoreConnection(current);
       const offline = () => {
         if(call !== current) return;
@@ -766,6 +785,17 @@ window.RWLiveCoach = (() => {
           if (call !== current) return;
           let data;
           try { data = JSON.parse(event.data); } catch { return; }
+          if(typeof data?.type !== "string") return;
+          const recovery = current.recovery;
+          if(data.type === "response.created") {
+            const id = data.response?.id;
+            // Observe response IDs even during the outage. Receiving the same
+            // response.created again never makes it eligible for recovery.
+            const isNew = rememberResponseId(current.seenResponses,id);
+            if(isNew && recovery?.committed && current.reconnectTimer == null && !current.awaitingSpeech)
+              rememberResponseId(recovery.replies,id);
+            return;
+          }
           if (data.type === "response.function_call_arguments.done") {
             void runChangeTool(current, data);
             return;
@@ -773,18 +803,27 @@ window.RWLiveCoach = (() => {
           if (data.type !== "error") {
             if(current.reconnectTimer != null) return;
             if(current.muted && (data.type === "input_audio_buffer.speech_started" || data.type === "input_audio_buffer.speech_stopped")) return;
-            if(current.awaitingSpeech === "start") {
-              if(data.type !== "input_audio_buffer.speech_started") return;
-              current.awaitingSpeech = "end";
-            } else if(current.awaitingSpeech === "end") {
-              if(data.type !== "input_audio_buffer.speech_stopped") return;
-              current.awaitingSpeech = null;
-              audio.muted = false;
-              if(audio.srcObject) void play(current);
+            if(data.type === "input_audio_buffer.committed") {
+              if(recovery?.item && data.item_id === recovery.item) recovery.committed = true;
+              return;
             }
+            if(current.awaitingSpeech) {
+              if(data.type === "input_audio_buffer.speech_started") {
+                const id = data.item_id;
+                if(typeof id !== "string" || !id || id.length>128 || id===current.lastInputItem) return;
+                recovery.item = id;
+                recovery.committed = false;
+                current.awaitingSpeech = "end";
+              } else if(current.awaitingSpeech === "end" && data.type === "input_audio_buffer.speech_stopped" && data.item_id === recovery.item) {
+                current.awaitingSpeech = null;
+              } else return;
+            }
+            if((data.type.startsWith("output_audio_buffer.") || data.type === "response.output_audio_transcript.done" ||
+                data.type === "response.audio_transcript.done") && !recoveryReply(current,data.response_id)) return;
           }
           switch (data.type) {
             case "input_audio_buffer.speech_started":
+              current.lastInputItem = data.item_id;
               current.inputSpeech = true;
               current.speechHandoffUntil = 0;
               status.textContent = "Listening…";
@@ -796,7 +835,13 @@ window.RWLiveCoach = (() => {
               status.textContent = "Coach is thinking…";
               break;
             case "output_audio_buffer.started":
-              if (current.outputSpeech) break;
+              if (current.outputSpeech && (!recovery || current.outputResponseId === data.response_id)) break;
+              current.outputResponseId = data.response_id;
+              if(recovery && !recovery.speakerOpen) {
+                recovery.speakerOpen = true;
+                audio.muted = false;
+                if(audio.srcObject) void play(current);
+              }
               current.outputSpeech = true;
               current.speechHandoffUntil = 0;
               greeted = true;
@@ -804,13 +849,13 @@ window.RWLiveCoach = (() => {
               status.textContent = "Coach is speaking…";
               break;
             case "output_audio_buffer.stopped":
-              if (!current.outputSpeech) break;
+              if (!current.outputSpeech || (recovery && current.outputResponseId !== data.response_id)) break;
               current.outputSpeech = false;
               startIdleCountdown(current);
               status.textContent = "Connected. Ask a follow-up anytime.";
               break;
             case "output_audio_buffer.cleared":
-              current.outputSpeech = false;
+              if(!recovery || current.outputResponseId === data.response_id) current.outputSpeech = false;
               break;
             // RW-09.02: keep what the coach said (the transcript comes with the audio at no extra cost) so a
             // reconnect can pick up the conversation.
