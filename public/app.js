@@ -12220,9 +12220,16 @@ async function coachChangeTurn(q, stage = "all") {
         (value === "program" && /\b(?:all|every|future|permanent|going forward|from now on|whole)\b/.test(text)));
     if (choice) { coachChangeQuestion = null; return (await coachResume(q, asked, choice[0])) !== false; }
     if(asked.kind==="cardioSectionScope") {
-      const how=/\b(?:going|moving) forward\b|\bfuture\b|\bfrom now on\b/.test(text)?"future":
-        /\b(?:just today|today only|tomorrow only|this workout only|just this workout|this workout)\b/.test(text)?"once":null;
-      if(how){coachChangeQuestion=null;await coachCardioSection(q,{...asked.request,splitScope:how},{key:asked.key,i:asked.i});return true;}
+      const day=/^(?:for )?(?:just )?(today|tomorrow)(?: only)?$/.exec(text)?.[1], how=
+        /\b(?:going|moving) forward\b|\bfuture\b|\bfrom now on\b/.test(text)?"future":
+        day||/\b(?:this workout only|just this workout|this workout)\b/.test(text)?"once":null;
+      if(how){
+        coachChangeQuestion=null;
+        if(day&&(day==="today"?asked.request.scope!=="current":asked.request.scope!=="tomorrow"))
+          await scopedCardioTodayNoWrite(q,"That date is different from the cardio block I showed. Ask for the full split with the exact date. Nothing changed.");
+        else await coachCardioSection(q,{...asked.request,splitScope:how,...(day==="today"?{calendarToday:true,calendarTodayDay:asked.day}:{})},{key:asked.key,i:asked.i});
+        return true;
+      }
     }
     if (asked.kind === "cardioSectionTiming" && /^(?:make (?:it|that)|to|for)?\s*(?:\d|[a-z]+(?:[- ][a-z]+)?\s+(?:min|sec))/.test(text)) {
       const timing=C.cardioSectionTiming(text);
@@ -12518,7 +12525,7 @@ async function coachCardioSplit(q,request,ctx){
   if(request.sourceSeconds!=null&&cardioSeconds(target?.reps)!==request.sourceSeconds)
     return scopedCardioNoWrite(q,`That isn’t the ${cardioSplitTime(request.sourceSeconds)} source block you named. Nothing changed.`);
   if(!request.splitScope)return scopedCardioAsk(q,`Split only ${name}. Choose “This workout only” or “Future workouts”. Nothing has changed.`,
-    {kind:"cardioSectionScope",request,key,i},[["once","This workout only"],["future","Future workouts"]]);
+    {kind:"cardioSectionScope",request,key,i,day:ymd(date)},[["once","This workout only"],["future","Future workouts"]]);
   if(request.splitScope==="once"&&active&&(active.interval||active.outdoorRun||e.sets.some(z=>recordedSet(e,z))))
     return scopedCardioNoWrite(q,"I won’t split a running or already logged cardio block. Pick an unstarted block, or choose future workouts. Nothing changed.");
   const program=p||(active?.programId?PROGS[active.programId]:prog());
@@ -12534,9 +12541,14 @@ async function coachCardioSplit(q,request,ctx){
     after.splice(i,1,...replacement);
     const before=coachCardioTimingText(target), note=cardioSplitLabel(parts);
     const plan={title,after,diff:[`${name}: ${before} → ${note}`],expectedWorkout:JSON.stringify(active)};
-    return offerCoachChange(q,{title,cardioSection:true,scopeLabel:"This workout only",rows:[{label:name,before,after:note}],
+    return offerCoachChange(q,{title,cardioSection:true,scopeLabel:request.calendarToday?"This workout only · "+fmtDate(date):"This workout only",rows:[{label:name,before,after:note}],
       confirm:`Replace only ${name} with ${note}? Your other exercises and saved plan stay unchanged.`},
-      async()=>{const r=await coachActiveWrite(plan);return r.ok?{...r,message:`Saved for this workout only: ${note}. Other exercises are unchanged.`}:r;});
+      async()=>{
+        if(request.calendarToday&&(ymd()!==request.calendarTodayDay||!coachCardioActiveIsToday(ACTIVE,new Date())))
+          return {ok:false,reason:"review-invalid",message:"That review is no longer for today’s workout. Ask again for the exact split."};
+        const r=await coachActiveWrite(plan);
+        return r.ok?{...r,message:`Saved for this workout only: ${note}. Other exercises are unchanged.`}:r;
+      });
   }
   if(!program||prog()?.id!==program.id)return scopedCardioNoWrite(q,"Open the workout’s saved program first. Nothing changed.");
   if(request.splitScope!=="once"){
@@ -12729,6 +12741,24 @@ function coachRecurringCardioTiming(q,request){
         undo:{type:"program",programId:program.id,after:JSON.stringify(result.stored),at:result.stored.revisions[0].at,recurringCardioScope}}:result;
     },`${split?"Replace":"Change"} only ${name} ${split?"with":"to"} ${rows[0].after} in ${occurrences.length} future ${weekday} ${occurrences.length===1?"workout":"workouts"}? ${split?`Future ${weekday} workouts only; today stays unchanged. `:""}Nothing changes until you confirm.`);
 }
+function scopedCardioTodayNoWrite(q,message){
+  if(coachChangeQuestion?.kind?.startsWith("cardioSection"))coachChangeQuestion=null;
+  for(const {change} of CHAT){
+    if(change?.cardioSection&&change.status==="pending"){
+      change.status="stale";coachChangeHandlers.delete(change.id);
+    }
+  }
+  return scopedCardioNoWrite(q,message);
+}
+function coachCardioActiveIsToday(workout,date){
+  const start=workout?.start;
+  if(!Number.isSafeInteger(start)||start<=0||start>+date||ymd(new Date(start))!==ymd(date))return false;
+  // An ad hoc workout started today is an exact active match. If the workout
+  // refers to a plan occurrence, its stored designation must also match today.
+  if(workout.programId==null&&workout.wk==null&&workout.dow==null)return true;
+  const program=prog(), planned=coachCardioDay(program,date,S,SESS,null);
+  return !!planned&&matchesPlanDay(workout,program,planned.week,planned.dow);
+}
 async function coachCardioSection(q,request,selection=null){
   const C=RWCoachActions;
   if(request.scope==="program")return coachRecurringCardioTiming(q,request);
@@ -12738,8 +12768,16 @@ async function coachCardioSection(q,request,selection=null){
     return scopedCardioNoWrite(q,"I won’t change the whole plan. Tell me which cardio block for today or tomorrow, or open the specific day in Plan.");
   const active=request.scope==="current"?ACTIVE:null;
   const date=request.scope==="tomorrow"?addDays(new Date(),1):new Date();
+  if(request.calendarToday){
+    const day=ymd(date);
+    if(request.calendarTodayDay!==undefined&&request.calendarTodayDay!==day)
+      return scopedCardioTodayNoWrite(q,"The calendar day changed after that review. Ask for the split again. Nothing changed.");
+    if(active&&!coachCardioActiveIsToday(active,date))
+      return scopedCardioTodayNoWrite(q,"The workout in progress is not today’s workout, or I can’t verify its date. Say ‘this workout only’ if you mean that open workout. Nothing changed.");
+    request={...request,calendarTodayDay:day};
+  }
   const p=active?null:prog(), planned=active?null:coachCardioDay(p,date,S,SESS,ACTIVE);
-  if(!active&&!planned)return scopedCardioNoWrite(q,`I couldn’t identify one scheduled workout for ${request.scope==="tomorrow"?"tomorrow":"today"}. Open the exact day in Plan. Nothing changed.`);
+  if(!active&&!planned)return (request.calendarToday?scopedCardioTodayNoWrite:scopedCardioNoWrite)(q,`I couldn’t identify one scheduled workout for ${request.scope==="tomorrow"?"tomorrow":"today"}. Open the exact day in Plan. Nothing changed.`);
   const key=JSON.stringify(active?[active.id,active.exercises]:[p.id,ymd(date),planned.week,planned.dow,planned.day.items]);
   if(selection&&selection.key!==key)return scopedCardioNoWrite(q,"That workout changed while we were talking. Ask me again for the exact cardio block.");
   const exercises=active?active.exercises:planned.day.items;

@@ -1180,16 +1180,16 @@
     const anchoredFuture=new RegExp(String.raw`\s+(?:(?:on (${cardioWeekday})s? )?(?:going forward|moving forward|from now on)|(?:for )?(?:all |every )?future(?: (${cardioWeekday})s?)? workouts?(?: only)?|every (${cardioWeekday}))$`,"i").exec(destination);
     const suffixDay=normalize(anchoredFuture?.[1]??anchoredFuture?.[2]??anchoredFuture?.[3]??"");
     const weekdayTokens=DAYS.filter(day=>new RegExp(String.raw`\b${day}(?:'s|s)?\b`).test(t));
-    const rawScope=scopeOf(t);
+    const rawScope=scopeOf(t), hasToday=/\btoday(?:'s)?\b/.test(t);
     const splitScope=/\b(?:going forward|moving forward|from now on|future workouts|every time|permanently)\b/.test(t)||anchoredFuture?"future":
-      /\b(?:today only|just today|this workout only|just this workout|tomorrow only)\b/.test(t)?"once":null;
+      hasToday||/\b(?:this workout only|just this workout|tomorrow only)\b/.test(t)?"once":null;
     const explicitFuture=/\b(?:for (?:all |every )?future workouts?|all future workouts?|future workouts? only)\b/.test(t);
     const programSplit=splitScope==="future"&&(weekdayTokens.length>0||explicitFuture);
     const exactDay=sourceDay?.[1]||suffixDay||null;
     const source=sourceDay?.[2]??sourceText;
     // A duration before the source names the existing block, not the
     // replacement recipe. Keep it distinct from all destination durations.
-    const sourceLabel=source.replace(/^(?:my|the) /,"").replace(/[\u2010-\u2015\u2212]/g,"-");
+    const sourceLabel=source.replace(/^(?:my |the )?(?:today's )?/,"").replace(/[\u2010-\u2015\u2212]/g,"-");
     const qualifier=/^(\d{1,3})(?:-| )minutes? +(.+)$/.exec(sourceLabel);
     const explicitSourceDuration=!!qualifier||/(?:\b(?:minutes?|mins?|seconds?|secs?|hours?|hrs?)\b|\b\d+(?:\.\d+)?[ -]?(?:m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?|h(?:ours?|rs?)?)\b)/.test(sourceLabel);
     const sourceSeconds=qualifier?Number(qualifier[1])*60:null;
@@ -1238,7 +1238,10 @@
       segments.length<2||segments.length>4||segments.some(x=>!x)?"Name 2 to 4 supported cardio exercises, such as elliptical, spin bike and rowing machine.":
       new Set(segments.map(x=>x.exId)).size!==segments.length?"Give a different cardio exercise for each part.":
       segments.some(x=>x.seconds!=null)&&segments.some(x=>x.seconds==null)?"Give a time for each exercise, or leave all the times out to divide the original time.":"";
-    return {scope:programSplit?"program":rawScope==="tomorrow"?"tomorrow":rawScope==="date"?"date":"current",machine,index:ordinal?ORD[ordinal[1]]:null,
+    const scope=programSplit?"program":rawScope==="date"||weekdayTokens.length||hasToday&&rawScope==="tomorrow"?"date":
+      rawScope==="tomorrow"?"tomorrow":"current";
+    return {scope,machine,index:ordinal?ORD[ordinal[1]]:null,
+      ...(scope==="current"&&hasToday&&splitScope==="once"?{calendarToday:true}:{}),
       ...(programSplit?{workoutWeekday:invalidScope?null:DAYS.indexOf(exactDay),invalidScope}:{}),
       ...(!badSourceDuration&&sourceSeconds!==null?{sourceSeconds}:{}),
       splitScope,split:{segments,error}};
