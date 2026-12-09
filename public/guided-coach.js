@@ -240,7 +240,7 @@
     }
     const rest = /^(give me another|add|extend (?:my )?rest by|start (?:a |my )?rest(?: for)?|rest for) (\d+|[a-z -]+) (seconds?|minutes?)(?: to (?:my )?rest)?$/.exec(text);
     if (rest) {
-      const value = readNumber(rest[2]) > 0 ? readNumber(rest[2]) : parseHeartRate(rest[2]);
+      const value = readNumber(rest[2]) > 0 ? readNumber(rest[2]) : parseBpmNumber(rest[2]);
       const seconds = value * (rest[3].startsWith("minute") ? 60 : 1);
       const type = /^(?:start|rest for)/.test(rest[1]) ? "start_rest_timer" : "extend_rest_timer";
       if (seconds >= 5 && seconds <= 300) return {type,seconds};
@@ -251,11 +251,11 @@
     if (/^(?:that (?:was|felt) )?(?:about right|just right)$/.test(text)) return {type:"effort", easy:null};
     const bpm = /^(?:record|log) (?:my )?(?:average )?heart rate (?:at |as )?(.+)$/.exec(text);
     if (bpm) return {type:"record_heart_rate", value:String(parseHeartRate(bpm[1]) || "")};
-    const length = /^(?:record|log) (total |round )?distance (?:as )?(\d+(?:[.,]\d+)?|[.,]\d+) (miles?|mi|kilomet(?:er|re)s?|km|met(?:er|re)s?|m|yards?|yd)$/.exec(text);
+    const length = /^(?:record|log) (?:(total|running total|cumulative|round|per[ -]round) )?distance (?:as )?(\d+(?:[.,]\d+)?|[.,]\d+) (miles?|mi|kilomet(?:er|re)s?|km|met(?:er|re)s?|m|yards?|yd)$/.exec(text);
     if (length) {
       const unit = /^(?:mi|mile)/.test(length[3]) ? "mi" : /^k/.test(length[3]) ? "km" : /^y/.test(length[3]) ? "yd" : "m";
       return {type:"record_distance", value:String(Number(length[2].replace(",","."))), unit,
-        mode:length[1] === "total " ? "cumulative" : length[1] === "round " ? "round" : ""};
+        mode:length[1] ? (/round$/.test(length[1]) ? "round" : "cumulative") : ""};
     }
     const timed = /^(?:record|log) (?:cardio )?(?:duration|time) (?:as )?(\d+(?:\.\d+)?|[a-z]+) (minutes?|seconds?)$/.exec(text);
     if (timed) return {type:"record_duration", value:String(readNumber(timed[1]) / (timed[2].startsWith("second") ? 60 : 1))};
@@ -324,34 +324,30 @@
   }
 
   function parseHeartRate(input) {
-    const text = input.trim().toLowerCase().replace(/[.!?]+$/, "").replace(/-/g, " ")
-      .replace(/^(?:my )?(?:average )?heart rate(?: is| was| of)?[,:]?\s+/, "")
+    if (typeof input !== "string") return null;
+    const text = input.trim().toLowerCase().replace(/[.!?]+$/, "")
+      .replace(/^(?:(?:my )?(?:average )?(?:heart rate|pulse)(?: is| was| of)?|(?:it|that) (?:is|was))[,:]?\s+/, "")
       .replace(/\s+(?:b\.?p\.?m|beats per minute)\.?$/, "");
-    if (/^\d{1,3}$/.test(text)) {
-      const bpm = Number(text);
-      return bpm > 0 && bpm <= 300 ? bpm : null;
+    return parseBpmNumber(text);
+  }
+
+  function parseBpmNumber(text) {
+    const valid = bpm => Number.isInteger(bpm) && bpm > 0 && bpm <= 300 ? bpm : null;
+    // Do not treat a minus sign or separated measurements as a word hyphen.
+    if (/^\d{1,3}$/.test(text)) return valid(Number(text));
+    if (!/^[a-z]+(?:[ -][a-z]+)*$/.test(text)) return null;
+    const words = text.split(/[ -]/);
+    const digits = words.map(word => smallNumbers.indexOf(word));
+    if (words.length === 3 && digits.every(digit => digit >= 0 && digit <= 9)) {
+      return valid(Number(digits.join("")));
     }
-    const tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
-    const words = text.split(/\s+/);
-    let hundreds = 0;
-    const first = smallNumbers.indexOf(words[0]);
-    if (first >= 1 && first <= 3 && words[1] === "hundred") {
-      hundreds = first * 100;
-      if (words[2] === "and" && words.length === 3) return null;
-      words.splice(0, words[2] === "and" ? 3 : 2);
-    } else if (first >= 1 && first <= 2 && tens.indexOf(words[1]) >= 2) {
-      hundreds = first * 100;
-      words.shift();
+    // Common three-digit shorthand, e.g. "one forty-eight". Require the
+    // entire reading so an extra digit after a hundred is never ignored.
+    if (words.length >= 2 && words.length <= 3 &&
+        digits[0] >= 1 && digits[0] <= 2 && tensWords.indexOf(words[1]) >= 2) {
+      return valid(digits[0] * 100 + readWorkoutNumber(words.slice(1).join(" ")));
     }
-    if (words.length === 3 && words.every(word => smallNumbers.indexOf(word) >= 0 && smallNumbers.indexOf(word) < 10)) {
-      return parseHeartRate(words.map(word => smallNumbers.indexOf(word)).join(""));
-    }
-    const tensIndex = tens.indexOf(words[0]);
-    const ones = words.length > 1 ? smallNumbers.indexOf(words[1]) : 0;
-    let remainder = words.length === 0 ? 0 : words.length === 1 ? smallNumbers.indexOf(words[0]) : -1;
-    if (tensIndex >= 2 && words.length <= 2 && ones >= 0 && ones < 10) remainder = tensIndex * 10 + ones;
-    const bpm = hundreds + remainder;
-    return Number.isInteger(bpm) && remainder >= 0 && bpm > 0 && bpm <= 300 ? bpm : null;
+    return valid(readWorkoutNumber(text));
   }
 
   function parseEffortBundle(input) {

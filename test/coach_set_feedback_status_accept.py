@@ -64,6 +64,13 @@ async def main():
         await ask("Show me my last logged set from my last workout", "5 reps. Feedback is saved")
         chat=await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
         assert "Private old active note" not in chat and "Private previous session note" not in chat
+        await field.fill("Show my saved note for my last set in my last workout")
+        await page.get_by_role("button",name="Send",exact=True).click()
+        note=page.get_by_role("dialog",name="Saved set note")
+        await expect(note.locator("#coachSetNoteBody")).to_contain_text("Private previous session note")
+        await note.get_by_role("button",name="Done",exact=True).click()
+        await expect(field).to_be_focused()
+        assert await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")==chat
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==baseline
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
@@ -90,6 +97,22 @@ async def main():
         await ask("Did Coach save my last set feedback?", "About right; written note saved")
         chat=await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
         assert "Saved elsewhere, not copied into chat" not in chat
+        await field.fill("What did I say about my last set?")
+        await page.get_by_role("button",name="Send",exact=True).click()
+        await expect(note.locator("#coachSetNoteBody")).to_contain_text("Saved elsewhere, not copied into chat")
+        await note.get_by_role("button",name="Done",exact=True).click()
+        assert await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")==chat
+        await page.evaluate("""async()=>{
+          const active=await RWDB.get('kv','active');
+          active.exercises[0].sets[0].at=active.exercises[0].sets[1].at;
+          await RWDB.put('kv','active',active);
+        }""")
+        await ask("Show my last logged set", "doesn’t show the order those sets were completed")
+        await field.fill("Show the saved note for my last set")
+        await page.get_by_role("button",name="Send",exact=True).click()
+        await expect(note.locator("#coachSetNoteBody")).to_contain_text("doesn’t reliably show which set was last")
+        await expect(note.locator("#coachSetNoteBody")).not_to_contain_text("Private old active note")
+        await expect(note.locator("#coachSetNoteBody")).not_to_contain_text("Saved elsewhere")
         assert not requests and not errors, (requests,errors)
         await browser.close()
     print("PASS typed Coach and mocked device voice check exact latest feedback, preserve notes, and work offline.")
