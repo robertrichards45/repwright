@@ -6,7 +6,7 @@ BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 async def scenario(pw,width):
     browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
     context=await browser.new_context(viewport={"width":width,"height":844},is_mobile=True,has_touch=True,service_workers="block")
-    posts=[]; blocked=[]; errors=[]
+    posts=[]; blocked=[]; errors=[]; live_payloads=[]
     async def fixture(route):
         url=route.request.url.split("?")[0]
         if not url.startswith(BASE+"/"):
@@ -17,6 +17,7 @@ async def scenario(pw,width):
         if route.request.method=="POST":
             posts.append(url[len(BASE):])
             if url.endswith("/api/live-coach"):
+                live_payloads.append(route.request.post_data or "")
                 return await route.fulfill(body="simulated-answer")
             return await route.abort()
         return await route.continue_()
@@ -56,6 +57,11 @@ async def scenario(pw,width):
             target:interval?{sets:3,reps:'30 s hard',rest:60}:{sets:1,reps:'10 min',rest:0},
             sets:interval?[{id:'b1',t:'n'},{id:'b2',t:'n'},{id:'b3',t:'n'}]:[{id:'b1',t:'n'}]}
         ],phaseTargets:{version:1,warmup:5,cooldown:4}});
+      if(interval){
+        const before=new Date(now);before.setDate(before.getDate()-1);
+        const localDay=new Date(+before-before.getTimezoneOffset()*60000).toISOString().slice(0,10);
+        await RWDB.put('meals',localDay,[{id:'mixed-food-source',name:'Mixed route Turkey wrap',cal:360,protein:24,fat:0,src:'manual'}]);
+      }
     }""",width==390)
     await page.goto(BASE+"/#settings")
     await page.reload()
@@ -150,6 +156,32 @@ async def scenario(pw,width):
         await panel.get_by_role("button",name="Save feedback").click()
         await expect(panel.locator("#liveCoachStatus")).to_contain_text("Saved")
     await panel.get_by_role("button",name="Close",exact=True).click()
+    if width==390:
+        # After the first effort reply, the original rest is still running
+        # and the explicit Voice check-in is free to open a private food review.
+        before_food=await page.evaluate("()=>RWDB.get('kv','active')")
+        rest_deadline=await page.evaluate("()=>window.__rw.restEnd()")
+        assert rest_deadline==before_food["restEnd"] and rest_deadline>await page.evaluate("()=>Date.now()")
+        today=await page.evaluate("()=>{const now=new Date();return new Date(+now-now.getTimezoneOffset()*60000).toISOString().slice(0,10);}")
+        assert not await page.evaluate("day=>RWDB.get('meals',day)",today)
+        await one_command("I ate 1 saved portion of Mixed route Turkey wrap for lunch today")
+        food_sheet=page.get_by_role("dialog",name="Coach check-in")
+        portion=food_sheet.get_by_role("region",name="Review saved food portion",exact=True)
+        await expect(portion).to_contain_text("Mixed route Turkey wrap")
+        await expect(portion).to_contain_text("Lunch")
+        assert page.url.endswith("/#train")
+        assert not await page.evaluate("day=>RWDB.get('meals',day)",today),"voice review wrote before confirmation"
+        log_food=portion.get_by_role("button",name="Log this portion",exact=True)
+        await log_food.evaluate("(button)=>{button.click();button.click();}")
+        await expect(food_sheet.get_by_text("Logged 1 saved portion of Mixed route Turkey wrap",exact=False)).to_be_visible()
+        (food,)=await page.evaluate("day=>RWDB.get('meals',day)",today)
+        assert food["coachIntake"]=={"version":1,"meal":"lunch","quantity":1} and food["protein"]==24,food
+        assert food["id"]!="mixed-food-source" and food["fat"]==0 and "carbs" not in food,food
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before_food
+        assert await page.evaluate("()=>window.__rw.restEnd()")==rest_deadline
+        await food_sheet.get_by_role("button",name="Done",exact=True).click()
+        await page.keyboard.press("Escape")
+        await expect(food_sheet).to_have_count(0)
     final_lift=page.locator('[data-act=doneSet][data-ei="0"][data-si="1"]')
     if width==390:
         await page.clock.fast_forward(31000)
@@ -240,8 +272,35 @@ async def scenario(pw,width):
         assert len(cardio)==2 and [z.get("hr") for z in cardio]==["146","154"]
         assert all(z["interval"]=={"work":30,"recovery":60} for z in cardio),cardio
         assert saved["prePost"]["cooldown"]["minutes"]==2
-        share=await page.evaluate("()=>sessionText(window.__rw.state.SESS.find(s=>s.id==='mixed'))")
+        projections=await page.evaluate("""()=>{
+          const saved=window.__rw.state.SESS.find(s=>s.id==='mixed');
+          return [sessionText(saved),JSON.stringify(workoutReviewData(saved)),coachSystem('How was my workout?')];
+        }""")
+        share=projections[0]
         assert "146" in share and "154" in share and "Cool-down" in share,share
+        assert all("Mixed route Turkey wrap" not in text and "coachIntake" not in text for text in [*projections,*live_payloads])
+        assert await page.evaluate("day=>RWDB.get('meals',day)",today)==[food]
+
+        # Use the real Nutrition UI after finishing, then ask for recorded
+        # protein after a manual diary edit. No workout context or provider
+        # call should be necessary to reflect the up-to-date total.
+        await page.goto(BASE+"/#fuel")
+        food_row=page.locator(".li").filter(has_text="Mixed route Turkey wrap")
+        await expect(food_row).to_contain_text("Lunch · 1 saved portion")
+        await expect(food_row).to_contain_text("Carbs not recorded")
+        assert expected_note not in await page.locator("main").inner_text()
+        await page.get_by_role("button",name="Manual entry",exact=True).first.click()
+        for field,value in {"name":"Mixed journal yogurt","cal":"120","protein":"11","carbs":"8","fat":"0"}.items():
+            await page.locator("#mf_"+field).fill(value)
+        await page.locator('[data-act="saveManual"]').click()
+        await expect(page.get_by_text("Mixed journal yogurt",exact=True)).to_be_visible()
+        await page.goto(BASE+"/#coach")
+        await page.locator("#coachIn").fill("How much protein did I log today?")
+        await page.locator("#coachForm").get_by_role("button",name="Send",exact=True).click()
+        answer=page.locator("#chat .msg.a").last
+        await expect(answer).to_contain_text("Recorded protein today: 35 g from 2 of 2 saved food entries.")
+        assert expected_note not in await answer.inner_text()
+        assert await page.evaluate("()=>RWDB.get('sessions','mixed')")==saved
     else:
         assert not second.get("feedback")
         actual=saved["exercises"][1]["sets"][0]
@@ -249,7 +308,8 @@ async def scenario(pw,width):
     assert not await page.evaluate("()=>RWDB.get('kv','active')")
     assert posts==["/api/live-coach"] and not blocked and not errors,(posts,blocked,errors)
     await browser.close()
-    print(f"PASS {width}px mixed guided recovery: exact set feedback, cardio, and durable History; no provider call.")
+    nutrition=", offline food review and diary readback" if width==390 else ""
+    print(f"PASS {width}px mixed guided recovery: exact set feedback, cardio, durable History{nutrition}; no provider call.")
 async def main():
     async with async_playwright() as pw:
         for width in (320, 390, 430):

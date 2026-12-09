@@ -465,6 +465,40 @@ async def main():
         await expect(food_review).to_have_count(0)
         assert await food_rows("2026-12-10")==voice_rows,"replaying a consumed request changed the diary"
 
+        # A second tab's save must become visible immediately to Guided Coach:
+        # not from the Train page's loaded food cache or an OpenAI request.
+        other_tab=await coach_ctx.new_page()
+        await other_tab.goto(BASE+"/#fuel")
+        await other_tab.wait_for_function("()=>typeof RWDB?.appendFoodEntry==='function'")
+        await other_tab.evaluate("""()=>RWDB.appendFoodEntry('2026-12-10',{
+          id:'side-tab-snack',name:'Private diary fixture marker',cal:90,protein:7,carbs:4,fat:0,
+          src:'Open Food Facts (reviewed)'
+        })""")
+        await other_tab.close()
+        await coach.bring_to_front()
+        await check_in.click()
+        await emit_voice(await voice_id(),"How much protein have I logged today?")
+        await expect(status).to_contain_text("Recorded protein today: 55 g from 3 of 3 saved food entries.")
+        await expect(status).not_to_contain_text("Private diary fixture marker")
+        assert await coach.evaluate("()=>RWDB.get('kv','active')")==workout_before
+        assert await coach.evaluate("()=>window.__rw.restEnd()")==rest_before
+        assert await coach.evaluate("()=>RWDB.get('kv','chat')")==original_chat
+
+        await coach.get_by_role("button",name="Type check-in",exact=True).click()
+        await guided_type("How many calories did I log today?")
+        await expect(status).to_contain_text("Recorded calories today: 910 kcal from 3 of 3 saved food entries.")
+        assert coach.url.endswith("/#train") and len(await food_rows("2026-12-10"))==3
+        await coach.evaluate("""()=>{
+          window.__originalDiaryRead=RWDB.get;
+          RWDB.get=(store,key)=>store==='meals'&&key==='2026-12-10'
+            ?Promise.reject(new Error('fixture diary read failure')):__originalDiaryRead(store,key);
+        }""")
+        await check_in.click()
+        await emit_voice(await voice_id(),"Show my logged protein today")
+        await expect(status).to_contain_text("I couldn’t read the saved food log.")
+        await coach.evaluate("()=>{RWDB.get=__originalDiaryRead}")
+        voice_rows=await food_rows("2026-12-10")
+
         await coach.get_by_role("button",name="How the set felt",exact=True).click()
         await coach.get_by_role("button",name="Answer by voice",exact=True).click()
         await expect(status).to_contain_text("Listening for your feedback")

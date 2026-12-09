@@ -79,3 +79,68 @@ test('food export omits meal and portion when stored metadata is unsupported or 
   for(const row of rows.slice(1))assert.deepEqual(row,['2026-12-09','Food','','','','','','','']);
   assert.equal(N.foodCsvRows(null).length,1);
 });
+
+test('Coach parses only explicit today food-log facts, including natural paraphrases',()=>{
+  const examples={
+    cal:["How many calories did I log today?","What’s my logged calorie total so far today?",
+      "Could you please tell me today's recorded calories?","How many calories are in my food log today?"],
+    protein:["How much protein did I log today?","Show my logged protein today",
+      "What have I recorded for protein today?","How many grams of protein are logged today?"],
+    carbs:["Today, how many grams of carbs have I recorded?","Show my logged carbohydrates today",
+      "What carbs do I have logged today?","How much carbohydrate did I log today?"],
+    fat:["What’s my recorded fat today?","Can you show me today’s logged fat?",
+      "How many grams of fat did I log today?","What dietary fat have I logged for today?"],
+    macros:["What are today’s logged macros?","Show me my macros for today in my food diary",
+      "Give me my logged macro breakdown so far today"],
+    count:["How many food entries have I logged today?","Show my food log count today",
+      "How many foods did I record today?","Today, how many food log entries have I logged?"],
+  };
+  for(const [metric,questions] of Object.entries(examples))
+    for(const question of questions) assert.equal(N.parseFoodLogReadback(question),metric,question);
+  for(const question of ["How much protein is left today?","What are my macros today?","How much fat have I eaten today?",
+    "Set my logged fat target today","How can I reach my protein today?","How many calories should I log today?",
+    "What are today's logged macros if I skip dinner?","My logged food yesterday","What protein did I log this week?",
+    "How many calories did I burn today?","What body fat did I record today?","What nutrition settings did I log today?",
+    "How many food entries did I log today and yesterday?","Did I log oats today?","How much protein did Lucy log today?",
+    "Show my logged protein today plus a meal plan","How many meals did I log today?","Logged. Protein today","today,"])
+    assert.equal(N.parseFoodLogReadback(question),null,question);
+});
+
+test('Coach food tally keeps exact protein and count language without private diary labels',()=>{
+  const items=[{name:'PRIVATE BREAKFAST',protein:42.1,cal:450,src:'AI estimate (reviewed)'},
+    {name:'PRIVATE DINNER',fat:3,protein:0,src:'plain manual record',calFromMacros:true,cal:160}];
+  assert.equal(N.formatFoodLogReadback('protein',items),
+    'Recorded protein today: 42.1 g from 1 of 2 saved food entries. 1 entry has no confirmed protein amount. 1 food entry is an estimate.');
+  assert.equal(N.formatFoodLogReadback('count',items),'You have 2 food entries logged today on this device.');
+  assert.equal(N.formatFoodLogReadback('count',[items[0]]),'You have 1 food entry logged today on this device.');
+  assert.equal(N.formatFoodLogReadback('protein',[items[1]]),'You have 1 food entry logged today, but no reliable protein amount is recorded.');
+  assert.equal(N.formatFoodLogReadback('cal',items),
+    'Recorded calories today: 610 kcal from 2 of 2 saved food entries. 1 food entry is an estimate. Some logged calories were calculated from recorded macros.');
+  assert.equal(N.formatFoodLogReadback('macros',items),
+    'Recorded macros today: protein 42.1 g from 1 of 2 saved food entries; carbs not recorded; fat 3 g from 1 of 2 saved food entries. 1 food entry is an estimate.');
+  assert.equal(N.formatFoodLogReadback('carbs',[]),'You haven’t logged any food today on this device.');
+  assert.equal(N.formatFoodLogReadback('cal',null),'I couldn’t read the saved food log. Open Nutrition to review its entries.');
+  assert.equal(N.formatFoodLogReadback('cal',[[]]),'I couldn’t read the saved food log. Open Nutrition to review its entries.');
+  assert.equal(N.formatFoodLogReadback('goals',items),null);
+  for(const metric of ['protein','cal','fat','carbs','macros','count'])
+    assert.doesNotMatch(N.formatFoodLogReadback(metric,items),/PRIVATE|plain manual record|AI estimate \(reviewed\)/);
+});
+
+test('only directly reviewed numeric zeros count as known, preserving unknown legacy or copied rows',()=>{
+  const recent=[
+    {protein:0,cal:0,src:'photo estimate (reviewed)'},
+    {protein:0,carbs:0,src:'Open Food Facts (reviewed)'},
+    {protein:0,carbs:0,src:'Open Food Facts (reviewed)',coachIntake:{version:1,meal:'lunch',quantity:1}},
+    {protein:0,carbs:'0',src:'manual'},
+    {protein:'0',fat:0,src:'AI estimate (reviewed) for lunch'},
+  ];
+  assert.equal(N.dayFacts(recent).unknown.protein,5,'weekly facts retain previous zero handling');
+  assert.equal(N.dayFacts(recent,{includeReviewedZero:true}).unknown.protein,3);
+  assert.match(N.formatFoodLogReadback('protein',recent),/Recorded protein today: 0 g from 2 of 5 saved food entries\. 3 entries have no confirmed protein amount\./);
+  assert.match(N.formatFoodLogReadback('carbs',recent),/0 g from 1 of 5/);
+  assert.match(N.formatFoodLogReadback('cal',[recent[0]]),/Recorded calories today: 0 kcal from 1 of 1 saved food entries\. 1 food entry is an estimate\./);
+  assert.match(N.formatFoodLogReadback('fat',recent),/no reliable fat amount is recorded/);
+  assert.match(N.formatFoodLogReadback('macros',recent),/fat not recorded/);
+  assert.match(N.formatFoodLogReadback('protein',[{protein:0.001,src:'manual'}]),/0\.001 g/);
+  assert.match(N.formatFoodLogReadback('fat',[{fat:0.00013,src:'manual'}]),/<0\.001 g/);
+});
