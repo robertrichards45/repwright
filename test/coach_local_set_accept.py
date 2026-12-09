@@ -952,7 +952,7 @@ async def numbered_set_once_rest(browser):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
-        guideEffort:false,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
+        guideEffort:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'numbered-set-rest',name:'One-time rest fixture',start:now-600000,swaps:[],
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
@@ -983,6 +983,15 @@ async def numbered_set_once_rest(browser):
         await expect(confirm).to_be_visible()
 
     baseline=await read()
+    await tell("I did 7 reps at 135 pounds")
+    await expect(confirm).to_be_visible()
+    await tell("Skip the rest timer and log 8 reps at 135 pounds")
+    await expect(status).to_contain_text("Review the rest timer and the set separately.")
+    await expect(confirm).to_have_count(0)
+    await tell("Yes")
+    await expect(status).to_contain_text("Open the exact workout review")
+    assert await read()==baseline and await rest_events()==[] and posted==[]
+    assert not await page.evaluate("()=>atomicRestBridge.some(x=>x.type==='guidedListen')")
     await tell("Second set done: 7 reps at 135 pounds, then rest for 90")
     await expect(status).to_contain_text("Give one exact set and 5 to 300 whole seconds of rest")
     await expect(confirm).to_have_count(0)
@@ -1034,8 +1043,34 @@ async def numbered_set_once_rest(browser):
     assert after[0]["restEnd"]-second["at"]==90_000 and await page.evaluate("()=>window.__rw.restEnd()")==after[0]["restEnd"]
     assert after[0]["restSource"]=={"exercise":"bench","set":"second","at":second["at"]}
     assert [event["seconds"] for event in await rest_events()]==[90]
-    await expect(status).to_contain_text("Started one 90-second rest timer.")
+    await page.evaluate("()=>RWDB.compareAndPutActive=initialSetRestWriter")
+    await expect(status).to_contain_text("How did that set feel?")
     assert after[1]==baseline[1] and posted==[]
+    await page.get_by_role("button",name="Mute microphone",exact=True).click()
+    async def feedback(words):
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await checkin.get_by_role("textbox",name="Workout feedback").fill(words)
+        await checkin.get_by_role("button",name="Save check-in",exact=True).click()
+    await feedback("I did 8 reps at 135 pounds; skip the rest timer")
+    await expect(status).to_contain_text("Review the rest timer and the set separately.")
+    assert await read()==after, "the compound must not become input to the exact feedback target"
+    await feedback("skip")
+    await tell("Skip the rest timer")
+    await expect(confirm).to_be_visible()
+    await confirm.click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active')).restEnd===0")
+    cleared=await read()
+    assert cleared[0]["exercises"]==after[0]["exercises"]
+    await tell("I did 8 reps at 135 pounds")
+    await expect(confirm).to_be_visible()
+    assert await read()==cleared
+    await confirm.click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[2].done===true")
+    final=await read()
+    assert final[0]["exercises"][0]["sets"][:2]==[first,second]
+    assert str(final[0]["exercises"][0]["sets"][2]["r"])=="8",final
+    assert final[1]==baseline[1]
+    assert not posted and not await page.evaluate("()=>atomicRestBridge.some(x=>x.type==='guidedListen')")
     await ctx.close()
 
 async def current_pain_is_not_retroactive_feedback(browser):
@@ -1254,6 +1289,30 @@ async def main():
             await page.get_by_role("button",name="Send",exact=True).click()
             await expect(page.get_by_text(seen,exact=False)).to_be_visible()
         await ctx.set_offline(True)
+        unsupported="I did 8 reps at 135 pounds; skip the rest timer"
+        await send(unsupported,"Review the rest timer and the set separately.")
+        await send("Yes","That was just a readback.")
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==original
+        # Exercise Live's local interception even while Guided is disabled.
+        # Replace only the launch surface: request/CAS hooks are real and all
+        # provider routes remain blocked by this fixture.
+        await page.evaluate("""()=>{
+          window.realLiveOpen=RWLiveCoach.open;
+          RWLiveCoach.open=options=>{window.localLiveHooks=options};
+        }""")
+        await page.locator("#coachForm").get_by_role("button",name="Talk to Coach",exact=True).click()
+        live_result=await page.evaluate("""async text=>{
+          const h=window.localLiveHooks, signal=new AbortController().signal;
+          const result=[await h.commandTurn(text,signal,{}),await h.commandTurn('Yes',signal,{})];
+          h.onDispose?.();
+          RWLiveCoach.open=window.realLiveOpen;
+          return result;
+        }""",unsupported)
+        assert live_result==[
+            {"text":"Review the rest timer and the set separately. Nothing was saved or changed.","quiet":True},
+            {"text":"Open the exact workout review before making a change.","quiet":True}
+        ],live_result
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==original
         await send("Log 8 reps", "Include reps, weight and units")
         await send("Log 201 reps at 135 lb", "Use 1 to 200 reps")
         await send("Log 8 reps at 60 kg", "This workout uses lb")

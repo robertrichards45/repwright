@@ -15,6 +15,16 @@ async def main():
         await ctx.add_init_script("""window.RW_NATIVE = {guidedCoach: true};
             window.bridgeMessages = []; window.ReactNativeWebView = {
               postMessage: data => window.bridgeMessages.push(JSON.parse(data))
+            };
+            window.liftPhaseTones=[];
+            window.Audio=class extends EventTarget{play(){return Promise.reject(Error('fixture media denied'));}pause(){}};
+            window.AudioContext=class{
+              constructor(){this.state='suspended';this.currentTime=0;this.destination={};}
+              resume(){this.state='running';return Promise.resolve();}
+              createGain(){return {connect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}}};}
+              createOscillator(){return {frequency:{},connect(){},
+                start(){window.liftPhaseTones.push(this.frequency.value);},
+                stop(){queueMicrotask(()=>this.onended?.());}};}
             };""")
         page = await ctx.new_page()
         errors = []
@@ -437,6 +447,90 @@ async def main():
         await offer.click()
         await expect(ramp).to_contain_text("185 lb")
         await ramp.get_by_role("button",name="Cancel",exact=True).click()
+        # Optional lift steps are independent of the workout's phase/timers,
+        # another lift and their actual set records.
+        await ramp_seed("normal")
+        await page.evaluate("""async()=>{
+          const w=await RWDB.get('kv','active');
+          w.exercises[1].exId='barbell-back-squat';w.exercises[1].name='Barbell back squat';
+          w.equipmentToday={version:1,available:['bb','bn','bk','rw']};
+          delete w.phaseTimer;delete w.restEnd;delete w.restPausedMs;
+          await RWDB.put('kv','active',w);
+        }""")
+        await page.reload()
+        lift_button=page.get_by_role("button",name="Options for Barbell bench press",exact=True).first
+        await lift_button.click()
+        await page.get_by_role("button",name="Edit optional warm-up steps",exact=True).click()
+        editor=page.get_by_role("dialog",name="Edit Barbell bench press warm-up steps")
+        await editor.get_by_label("Activity 1",exact=True).select_option("spin-bike-steady")
+        await editor.get_by_label("Step 1 planned minutes",exact=True).fill("2")
+        await editor.get_by_label("Activity 2",exact=True).select_option("rowing-machine-steady")
+        await editor.get_by_label("Step 2 planned minutes",exact=True).fill("3")
+        before_lift=await persisted()
+        await editor.get_by_role("button",name="Review steps",exact=True).click()
+        review=page.get_by_role("dialog",name="Review Barbell bench press warm-up")
+        await expect(review).to_contain_text("2 min easy stationary bike")
+        await expect(review).to_contain_text("3 min easy rowing machine")
+        assert await persisted()==before_lift
+        await review.get_by_role("button",name="Save for this workout").click()
+        await expect(page.locator(".toast")).to_contain_text("saved for this lift only")
+        saved_lift=await persisted()
+        assert saved_lift!=before_lift
+        assert saved_lift["exercises"][0]["sets"]==before_lift["exercises"][0]["sets"]
+        assert saved_lift["exercises"][1:]==before_lift["exercises"][1:]
+        assert {k:v for k,v in saved_lift.items() if k!="exercises"}=={k:v for k,v in before_lift.items() if k!="exercises"}
+        view=page.get_by_role("button",name="View optional warm-up steps",exact=True)
+        await expect(view).to_have_count(1)
+        await view.click()
+        steps=page.get_by_role("dialog",name="Barbell bench press warm-up steps")
+        await expect(steps).to_contain_text("Start each countdown yourself. Nothing is logged.")
+        await steps.get_by_role("button",name="Close steps").click()
+        await page.locator(".toast").get_by_role("button",name="Undo",exact=True).click()
+        await expect(view).to_have_count(0)
+        assert await persisted()==before_lift
+
+        # Reopen the exact saved recipe as a separate fixture. Completing and
+        # closing guide timers must never write phase records or workout sets.
+        await page.clock.install()
+        await page.evaluate("""async draft=>{
+          const state=await RWDB.get('kv','state');state.settings.sound=true;
+          await RWDB.put('kv','state',state);
+          await RWDB.put('kv','active',draft);
+        }""",saved_lift)
+        await page.reload()
+        await view.click()
+        await expect(steps).to_contain_text("2 min easy stationary bike")
+        await expect(steps).to_contain_text("3 min easy rowing machine")
+        await expect(steps.get_by_role("timer",name="Step time left")).to_have_count(0)
+        await steps.get_by_role("button",name="Start steps",exact=True).click()
+        await expect(steps).to_contain_text("Step 1 of 2")
+        assert await persisted()==saved_lift
+        await steps.get_by_role("button",name="Start step timer",exact=True).click()
+        await expect(steps.get_by_role("timer",name="Step time left")).to_contain_text("2:00")
+        await page.clock.fast_forward(121000)
+        await expect(steps).to_contain_text("Step time is up.")
+        await expect(steps).to_contain_text("BeyondRep started the in-app chime.")
+        assert await page.evaluate("()=>window.liftPhaseTones")==[660]
+        assert await persisted()==saved_lift
+        await steps.get_by_role("button",name="Next step",exact=True).click()
+        await expect(steps).to_contain_text("Step 2 of 2")
+        await steps.get_by_role("button",name="Start step timer",exact=True).click()
+        await expect(steps.get_by_role("timer",name="Step time left")).to_contain_text("3:00")
+        await steps.get_by_role("button",name="Close steps").click()
+        await page.clock.fast_forward(181000)
+        assert await page.evaluate("()=>window.liftPhaseTones")==[660]
+        assert await persisted()==saved_lift
+        await page.goto(BASE+"/#coach")
+        await page.locator("#coachIn").fill("Show warm-up steps for Barbell bench press")
+        await page.get_by_role("button",name="Send",exact=True).click()
+        await expect(steps).to_contain_text("2 min easy stationary bike")
+        await expect(steps).to_contain_text("3 min easy rowing machine")
+        await expect(steps.get_by_role("timer",name="Step time left")).to_have_count(0)
+        await steps.get_by_role("button",name="Close steps").click()
+        await page.locator("#coachIn").fill("Show warm-up steps for Barbell back squat")
+        await page.get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#chat")).to_contain_text("couldn’t find available steps for one exact lift")
+        assert await persisted()==saved_lift
         assert not errors,errors
 
         await browser.close()

@@ -254,12 +254,37 @@
       .replace(/^(?:(?:hey|ok|okay) )?coach(?:[,:])? +/,"").replace(/[.!]+$/,"").replace(/ +/g," ");
     return /^my (?:(?:left|right) )?(?:(?:upper|lower|middle) back|back|knee|shoulder|wrist|elbow|hip|ankle|foot|hand|neck|forearm|calf|thigh|heel) (?:hurts|is hurting|aches|is aching|is in pain)(?: (?:right now|now))?$/.test(clean);
   }
-  function parse(input) {
+  function hasSeparateSetAndRestActions(input){
+    const text=withoutWakeLead(input).trim().replace(/[.!]$/, "");
+    if(text.length>260||/[?\r\n]/.test(text))return false;
+    // Recognize only two complete existing commands, not fragments of a note.
+    // Try explicit separators without pre-splitting spoken numbers ("one hundred and five").
+    const boundaries=[...text.matchAll(/\s*[,;]\s*(?:(?:and then|then|and) +)?|\s+(?:and then|then|and)\s+/gi)];
+    const rest=type=>["skip_rest_timer","pause_rest_timer","resume_rest_timer","start_rest_timer","extend_rest_timer"].includes(type);
+    const fullSet=command=>command.type==="set"&&
+      (command.bodyweight||command.load!=null&&command.unit);
+    const set=(command,raw)=>{
+      if(fullSet(command))return true;
+      const heading=ordinalSetHeading.exec(raw);
+      if(!heading||!numberedSetSlots.test(heading[3]))return false;
+      const index=ordinalSetNumber(heading);
+      return Number.isInteger(index)&&index>=1&&index<=48&&fullSet(parse("I did "+heading[3],false));
+    };
+    return boundaries.some(match=>{
+      const left=text.slice(0,match.index).trim(),right=text.slice(match.index+match[0].length).trim();
+      if(!left||!right)return false;
+      const first=parse(left,false),second=parse(right,false);
+      return rest(first.type)&&set(second,right)||set(first,left)&&rest(second.type);
+    });
+  }
+  function parse(input, checkCompound=true) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
     if (/^(?:(?:hey|ok|okay) coach|coach|u+m+|u+h+|h+m+|e+rm|a+h+|huh)?$/.test(text)) return {type:"ignore"};
     const withRest=parseSetWithRest(input);
     if(withRest)return withRest;
+    if(checkCompound&&hasSeparateSetAndRestActions(input))
+      return {type:"invalid_set_with_rest",separateActions:true};
     const numberedTimed=parseNumberedTimedSet(input.trim());
     if(numberedTimed)return numberedTimed;
     const withRir=parseNewSetWithEffortRir(input);

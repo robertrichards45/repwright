@@ -1780,13 +1780,23 @@ window.RWPremium = (() => {
       if(action!=="play"&&action!=="resume")return null;
       if(!musicPlayer.paused&&!musicPlayer.ended)return {text:"Workout music is already playing.",quiet:true};
       musicNotice="";
+      const player=musicPlayer, source=musicSource, workout=state().ACTIVE;
+      const trainRequest=route()==="train"&&!!workout?.id;
       const start=playWorkoutFile(signal), epoch=musicEpoch;
       const outcome=await start;
       if(outcome==="cancelled")return null;
       if(outcome==="changed")return {text:"The music selection changed. Check Workout music.",quiet:true};
       if(outcome==="playing")return {text:"Workout music is playing.",quiet:true};
-      if(musicEpoch===epoch){
-        musicNotice="Tap Play or Resume to continue your workout music.";updateMusicControls();
+      if(musicEpoch===epoch&&musicPlayer===player&&musicSource===source&&!signal?.aborted){
+        // Dictation returns asynchronously and may not carry a browser
+        // activation. Never retry automatically: offer the same file in Train.
+        const offer=trainRequest?{epoch,player,source,workoutId:workout.id,workoutStart:workout.start}:null;
+        if(offer&&route()==="train"&&!document.hidden&&player.paused&&!player.ended&&interruptedWorkoutMatches(offer))
+          interruptedMusic=offer;
+        musicNotice="Tap Play or Resume to continue your workout music.";
+        updateMusicControls();
+        if(offer&&ownsInterruptedMusic(offer))
+          return {text:"Tap Resume workout music in Train. The browser needs a tap.",quiet:true};
       }
       return {text:"Tap Play or Resume in Workout music. The browser needs a tap.",quiet:true};
     }
