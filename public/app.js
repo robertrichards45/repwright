@@ -7369,12 +7369,13 @@ VIEWS.fuel.after = () => {
     file.onchange=()=>{
       const photo=file.files?.[0], lease=file.foodPickerLease;
       file.value="";file.foodPickerLease=null;
-      if(!photo||!file.isConnected||route()!=="fuel"||!S.settings.nutritionOn||lease&&!ownsFoodPicker(lease,"primary"))return;
+      if(!photo||route()!=="fuel"||!S.settings.nutritionOn)return;
       if(photoDay!==fuelDate||(photoFromToday&&photoDay!==ymd())){
         if(fuelFollowsToday&&fuelDate!==ymd())render();
         toast("The journal day changed. Choose the photo again.");
         return;
       }
+      if(!file.isConnected||lease&&!ownsFoodPicker(lease,"primary"))return;
       void prepareFoodPhoto(photo);
     };
   }
