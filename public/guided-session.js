@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -8,6 +8,9 @@ window.RWGuidedSession = (() => {
     const localRestCommand=type=>type==="get_rest_timer"||timerEdit(type);
     const timedSetIntent=type=>type==="numbered_timed_set"||type==="invalid_numbered_timed_set";
     const timedSetWrite=type=>type==="log_timed_set";
+    const setWithRestIntent=type=>type==="log_set_with_rest"||type==="invalid_set_with_rest";
+    const setWithRestWrite=type=>type==="log_set_with_rest";
+    const scopedWrite=type=>timedSetWrite(type)||setWithRestWrite(type);
     const resting=()=>state().restPaused||state().restEnd>0;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     let typedPortionLease=null, routeEpoch=0;
@@ -252,7 +255,7 @@ window.RWGuidedSession = (() => {
       };
       release.pending = () => ownsPanel() && scope.pending?.expiry > Date.now()
         ? scope.pending.description : "";
-      const privateReview=()=>scope.pending?.repeatSameLoad===true||privateMetric(scope.pending?.command?.type)||timedSetWrite(scope.pending?.command?.type)||timerEdit(scope.pending?.command?.type);
+      const privateReview=()=>scope.pending?.repeatSameLoad===true||privateMetric(scope.pending?.command?.type)||scopedWrite(scope.pending?.command?.type)||timerEdit(scope.pending?.command?.type);
       release.privateApproval = after => ownsPanel()&&privateReview()&&scope.pending.expiry>Date.now()&&scope.pending.createdAt>after;
       release.revokePrivateReview = () => {if(ownsPanel()&&privateReview())scope.pending=null;};
       const isEffortReply = text => {
@@ -322,6 +325,8 @@ window.RWGuidedSession = (() => {
             ? {text:answer,privateRead:true} : {text:"Check Train or History to see set feedback.",quiet:true};
         }
         const parsed = RWGuided.parse(text);
+        if(setWithRestIntent(parsed.type)||setWithRestWrite(scope.pending?.command?.type)&&["confirm","cancel"].includes(parsed.type))
+          return {text:"Close this conversation and use Guided Coach in Train to review the exact set and one-time rest. Nothing was logged or started.",quiet:true};
         if(parsed.type==="workout_editor"){
           return {text:"For today, open Train. For an earlier workout, open History. For a future workout, open Plan. Nothing changed.",
             privateRead:true,quiet:capabilities?.installedVoicePrivateReadback!==true};
@@ -339,7 +344,7 @@ window.RWGuidedSession = (() => {
         // A reviewed metric can survive moving from Train into the
         // conversation panel. A deliberate spoken confirmation there
         // must not send the private status to cloud speech.
-        const quiet=cardioMetricPairIntent?.(parsed.type)||!!actualRirIntent?.(text)||privateMetric(scope.pending?.command?.type)||timedSetWrite(scope.pending?.command?.type)||timerEdit(scope.pending?.command?.type);
+        const quiet=cardioMetricPairIntent?.(parsed.type)||!!actualRirIntent?.(text)||privateMetric(scope.pending?.command?.type)||scopedWrite(scope.pending?.command?.type)||timerEdit(scope.pending?.command?.type);
         const turn = scope.localTurn = {signal,text:"",quiet};
         try {
           await submit(text);
@@ -1283,7 +1288,10 @@ window.RWGuidedSession = (() => {
           }
         }
         const metricKind=RWGuided.parse(text).type;
-        if(privateSetStatusRequested?.(text)||actualRirIntent?.(text)||workingSetSkipIntent?.(text)){
+        if(privateSetStatusRequested?.(text)||actualRirIntent?.(text)||workingSetSkipIntent?.(text)||namedSetCorrectionIntent?.(text)){
+          closeSheet();void submit(text,target||undefined,true);return;
+        }
+        if(setWithRestIntent(metricKind)||setWithRestWrite(session.pending?.command?.type)&&["confirm","cancel"].includes(metricKind)){
           closeSheet();void submit(text,target||undefined,true);return;
         }
         if(timedSetIntent(metricKind)||timedSetWrite(session.pending?.command?.type)&&["confirm","cancel"].includes(metricKind)){
@@ -1527,7 +1535,7 @@ window.RWGuidedSession = (() => {
       }
       if (prompt && text) {
         const kind=RWGuided.parse(text).type;
-        const deliberateLocalCheckIn=explicitFeedback&&(workingSetSkipIntent?.(text)||timedSetIntent(kind)||RWGuided.machineDistanceQuestion(text)||privateSetStatusRequested?.(text)||!!actualRirIntent?.(text)||repeatSameLoadIntent?.(kind)||
+        const deliberateLocalCheckIn=explicitFeedback&&(workingSetSkipIntent?.(text)||namedSetCorrectionIntent?.(text)||timedSetIntent(kind)||setWithRestIntent(kind)||RWGuided.machineDistanceQuestion(text)||privateSetStatusRequested?.(text)||!!actualRirIntent?.(text)||repeatSameLoadIntent?.(kind)||
           session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(kind)||cardioMetricPairIntent?.(kind)||
           privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(kind));
         if (prompt.type === "effort" || deliberateLocalCheckIn || localRestCommand(kind)||["pause_coach","resume_coach","mute_coach_mic"].includes(kind)) void submit(text, prompt, explicitFeedback);
@@ -1549,7 +1557,7 @@ window.RWGuidedSession = (() => {
       routeEpoch++;
       revokeTypedPortionLease();
       if(session){
-        if(timedSetWrite(session.pending?.command?.type))session.pending=null;
+        if(scopedWrite(session.pending?.command?.type))session.pending=null;
         delete session.stationChoice;
         delete session.completeSetReceipt;
         const departed=event?.oldURL ? new URL(event.oldURL).hash : undefined;
@@ -1559,14 +1567,14 @@ window.RWGuidedSession = (() => {
     });
     window.addEventListener("pagehide",()=>{
       routeEpoch++;
-      if(timedSetWrite(session?.pending?.command?.type))session.pending=null;
+      if(scopedWrite(session?.pending?.command?.type))session.pending=null;
       revokeTypedPortionLease();
       endNavigatedListen();
     });
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return;
       routeEpoch++;
-      if(timedSetWrite(session?.pending?.command?.type))session.pending=null;
+      if(scopedWrite(session?.pending?.command?.type))session.pending=null;
       revokeTypedPortionLease();
       if(!session)return;
       delete session.stationChoice;
@@ -1584,7 +1592,7 @@ window.RWGuidedSession = (() => {
       const pending = session.pending = {...change, description:text, createdAt, expiry:createdAt + 90000};
       status(text);
       render();
-      if(change.repeatSameLoad||privateMetric(change.command?.type)||timedSetWrite(change.command?.type))return status(text);
+      if(change.repeatSameLoad||privateMetric(change.command?.type)||scopedWrite(change.command?.type))return status(text);
       if(timerEdit(change.command?.type)&&!restPhoneReadbackEnabled())return sayPrivateRest(text);
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
@@ -1594,11 +1602,14 @@ window.RWGuidedSession = (() => {
       if(timerEdit(change.command?.type))return sayPrivateRest(text);
       return say(text,true,false,change.privateRead===true);
     }
-    async function confirm() {
+    async function confirm(fromButton=false) {
       const old = session.pending;
+      if(setWithRestWrite(old?.command?.type)&&!fromButton)
+        return status("Tap Confirm on the set and rest review. Nothing was logged or started. "+old.description);
       session.pending = null;
       if (!old || old.expiry < Date.now()) {
         render();
+        if(setWithRestWrite(old?.command?.type))return status("That set and rest review expired. Nothing was logged or started.");
         return timedSetWrite(old?.command?.type)?status("That timed set review expired. Nothing was logged."):
           say("There’s nothing current to confirm. Check in again.");
       }
@@ -1608,12 +1619,18 @@ window.RWGuidedSession = (() => {
         scope.applying = true;
         let result;
         try { result = await dispatchAction(old.command); }
-        catch(error){if(!timedSetWrite(old.command.type))throw error;result={ok:false,reason:"storage"};}
+        catch(error){if(!scopedWrite(old.command.type))throw error;result={ok:false,reason:"storage"};}
         finally { scope.applying = false; }
         if (session !== scope || !available()) return;
         render();
         const failure = result?.reason === "storage" ? "I couldn’t save that. Try the command again."
           : "The workout or timer changed, or that action is unavailable.";
+        if(setWithRestWrite(old.command.type)){
+          if(!result?.ok)return status(result?.message||"I couldn’t verify the set and rest timer. Check Train before trying again.");
+          if(result.ordinal!==old.command.ordinal||result.restSeconds!==old.command.restSeconds||typeof result.message!=="string")
+            return status("I couldn’t verify the set and rest timer. Check Train before trying again.");
+          return currentPrompt()?toast(result.message):status(result.message);
+        }
         if(timedSetWrite(old.command.type)){
           if(!result?.ok)return status(result?.message||"The timed set changed or couldn’t save. Check Train before trying again.");
           if(result.ordinal!==old.command.ordinal||result.seconds!==old.command.seconds||typeof result.message!=="string")
@@ -1758,8 +1775,10 @@ window.RWGuidedSession = (() => {
       }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
-      if(workingSetSkipIntent?.(text)){
-        if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired. Nothing was skipped.");
+      const skipNamed=workingSetSkipIntent?.(text), correctNamed=namedSetCorrectionIntent?.(text);
+      if(skipNamed||correctNamed){
+        const noWrite=skipNamed?" Nothing was skipped.":" Nothing was changed.";
+        if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired."+noWrite);
         const scope=session,visit=routeEpoch,workout=state().ACTIVE,hadPending=!!scope.pending;
         if(scope.localTurn)scope.localTurn.quiet=true;
         scope.pending=null;
@@ -1767,13 +1786,49 @@ window.RWGuidedSession = (() => {
         if(hadPending)render();
         scope.movementReadAt=Date.now();
         if(currentPrompt()||expectedPrompt)
-          return status("Finish or skip the current check-in first. Nothing was skipped.");
+          return status("Finish or skip the current check-in first."+noWrite);
         let result;
         try{result=await changeTurn?.(text);}
         catch{}
         if(scope===session&&available()&&workout===state().ACTIVE&&routeEpoch===visit&&!document.hidden&&!scope.localTurn?.signal.aborted)
-          return status((result?.text||"I couldn’t review that set. Nothing was skipped.")+(result?.pending?" Open Coach for the on-screen review.":""));
+          return status((result?.text||"I couldn’t review that set."+noWrite)+(result?.pending?" Open Coach for the on-screen review.":""));
         return;
+      }
+      if(setWithRestIntent(command.type)){
+        if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired. Nothing was logged or started.");
+        const scope=session,visit=routeEpoch,hadPending=!!scope.pending;
+        if(scope.localTurn)scope.localTurn.quiet=true;
+        scope.pending=null;
+        if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+        if(hadPending)render();
+        scope.movementReadAt=Date.now();
+        if(command.type==="invalid_set_with_rest")return status("Give one exact set and 5 to 300 whole seconds of rest. Nothing was logged or started.");
+        if(expectedPrompt||currentPrompt())return status("Finish or skip the current check-in first. Nothing was logged or started.");
+        scope.applying=true;
+        let reviewed;
+        try {reviewed=await dispatchAction({...command,type:"preview_set_with_rest"});}
+        catch{}
+        finally{scope.applying=false;}
+        if(scope!==session||routeEpoch!==visit||window.location?.hash!=="#train"||!available()||scope.localTurn?.signal.aborted||document.hidden)return;
+        if(!reviewed?.ok)return status(reviewed?.message||"I couldn’t review that set and rest. Nothing was logged or started.");
+        const n=currentSet();
+        if(!n||actionTarget(ACTIVE,n)!==reviewed.target||workoutTarget(state().ACTIVE)!==reviewed.workoutTarget||
+           reviewed.ordinal!==command.ordinal||reviewed.restSeconds!==command.restSeconds||typeof reviewed.message!=="string")
+          return status("The workout changed. Nothing was logged or started.");
+        delete scope.movementReadAt;
+        return propose({kind:"action",privateRead:true,command:{...command,target:reviewed.target,
+          workoutTarget:reviewed.workoutTarget,reviewedValues:reviewed.values}},reviewed.message);
+      }
+      if(setWithRestWrite(session.pending?.command?.type)){
+        if(command.type==="confirm"||/^(?:yes|yeah|yep|sure|okay|ok)(?:[, ]+(?:please|go ahead|do it|save it))?[.!]*$/i.test(text.trim()))
+          return status("Tap Confirm on the set and rest review. Nothing was logged or started. "+session.pending.description);
+        if(command.type==="cancel"){
+          session.pending=null;
+          render();
+          return status("Canceled. Nothing was logged or started.");
+        }
+        session.pending=null;
+        render();
       }
       if(timedSetIntent(command.type)){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired. Nothing was logged.");
@@ -2313,7 +2368,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) silence(); } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:()=>listen(true,false,manualPortionTap), submit, confirmFromButton:()=>setWithRestWrite(session?.pending?.command?.type)?confirm(true):submit("confirm"), nextCue, afterSet, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, exerciseDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

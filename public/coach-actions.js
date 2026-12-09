@@ -1148,6 +1148,50 @@
     return {minutes, remaining, scope:scopeOf(t)};
   }
 
+  function exactSetMeasurementNumber(text) {
+    if(/^\d+(?:\.\d+)?$/.test(text))return Number(text);
+    const parts=text.split(/[ -]/);
+    let hundreds=0;
+    const hundredsCount=NUM[parts[0]];
+    if(Number.isInteger(hundredsCount)&&hundredsCount>=1&&hundredsCount<=9&&parts[1]==="hundred"){
+      hundreds=100*hundredsCount;
+      parts.splice(0,2);
+      if(parts[0]==="and"){
+        parts.shift();
+        if(!parts.length)return NaN;
+      }
+    }
+    if(!parts.length)return hundreds||NaN;
+    if(parts.length===1)return hundreds+(NUM[parts[0]]??cardioTens[parts[0]]??NaN);
+    const tail=NUM[parts[1]];
+    return parts.length===2&&cardioTens[parts[0]]&&Number.isInteger(tail)&&tail>=1&&tail<=9?
+      hundreds+cardioTens[parts[0]]+tail:NaN;
+  }
+  // A named correction is never a "latest set" change or a program edit.
+  // Nonmatching variants that still specify a numbered set fail locally.
+  function parseNamedSetCorrection(words) {
+    if(typeof words!=="string")return null;
+    const raw=words.normalize("NFKC").replace(/^\s*(?:(?:hey|ok|okay)\s+)?coach[,:]\s*/i,"");
+    const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:(?:can|could|would) you )?(?:please )?/,"");
+    const ordinal=String.raw`(?:set ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten)|(?:the |my )?(first|second|third|fourth|fifth|sixth) (?:working )?set)`;
+    if(!new RegExp(String.raw`^(?:correct|change|fix|update|edit) ${ordinal}\b`).test(t))return null;
+    const unsupported={scope:"unsupported"};
+    if(raw.length>190||/[,;|\r\n]/.test(raw)||
+       /\b(?:yesterday|tomorrow|last workout|previous workout|future|going forward|moving forward|from now on|next (?:week|session|workout)|in my plan)\b/.test(t))return unsupported;
+    const clause=t.replace(/ (?:today|(?:in|for) (?:this|my current) workout)(?: only)?$/,"");
+    const m=new RegExp(String.raw`^(?:correct|change|fix|update|edit) ${ordinal} (?:of|for|on) (?:(?:the|my) )?(.+?) to (.+)$`).exec(clause);
+    if(!m||m[3].length>90||!/^\p{L}[\p{L}\p{M}\p{N} '&()–—-]*$/u.test(m[3])||
+       /\b(?:and then|also|or|all my|instead of)\b/.test(m[3]))return unsupported;
+    const number=m[1]?num(m[1]):ORD[m[2]];
+    const exact=/^(.+?) reps? (?:at|with) (.+?)\s*(lb|kg)(?: (each|per hand|per dumbbell|total|combined))?$/.exec(m[4]);
+    if(!exact)return unsupported;
+    const reps=exactSetMeasurementNumber(exact[1]),value=exactSetMeasurementNumber(exact[2]);
+    if(!Number.isInteger(number)||number<1||number>48||!Number.isInteger(reps)||reps<1||reps>100||
+       !Number.isFinite(value)||value<.01||value>2000)return unsupported;
+    const basis=exact[4]?/^(?:total|combined)$/.test(exact[4])?"total":"each":null;
+    return {scope:"current",ordinal:number,exercise:m[3],reps,value,unit:exact[3],...(basis?{basis}:{})};
+  }
+
   // Read one exact named, numbered set from the active workout. This is a
   // read-only intent, not a shortcut for "save set ..." or a History lookup.
   function parseCurrentNamedSetStatus(words) {
@@ -1159,6 +1203,19 @@
     if(!m||/\b(?:and then|also|or|last workout|previous workout|yesterday|tomorrow)\b/.test(m[2]))return null;
     const number=num(m[1]);
     return Number.isInteger(number)&&number>=1&&number<=48&&m[2].length<=90?{number,exercise:m[2]}:null;
+  }
+
+  // Explicitly read saved measurements for one named interval round, never
+  // reinterpret a running counter or guess which machine/round the user meant.
+  function parseCurrentNamedRoundStatus(words) {
+    if(typeof words!=="string"||words.length>150||/[;\r\n]/.test(words))return null;
+    const raw=words.normalize("NFKC").replace(/^\s*(?:(?:hey|ok|okay)\s+)?coach[,:]\s*/i,"");
+    if(raw.includes(","))return null;
+    const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:please )?/,"");
+    const m=/^(what did i (?:log|record) for|what (?:was|is) (?:my |the )?(?:average )?heart rate (?:for|in)|did (?:you|coach) (?:log|save|record) (?:my |the )?(?:average )?heart rate for) (?:the )?(?:interval round|round|interval) ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten) (?:of|for|on) (?:the )?([\p{L}][\p{L}\p{M}\p{N} '’()&–—-]*?)(?: (?:in|during) (?:this|my current) workout)?$/u.exec(t);
+    if(!m||m[3].length>90||/\b(?:and then|also|or|last workout|previous workout|yesterday|tomorrow)\b/.test(m[3]))return null;
+    const number=num(m[2]);
+    return Number.isInteger(number)&&number>=1&&number<=48?{number,exercise:m[3],heartOnly:m[1].includes("heart rate")}:null;
   }
 
   // First-person reports of already eaten food only. A hit describes an intent,
@@ -1299,6 +1356,6 @@
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseCurrentNamedSetStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

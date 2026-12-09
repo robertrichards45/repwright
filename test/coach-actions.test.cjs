@@ -653,6 +653,25 @@ test("skipping one explicit set cannot fall through to generic tail trimming",()
   assert.equal(C.parseRemaining("Skip the final two sets").removeSets,2);
 });
 
+test("named completed-set corrections require a fixed ordinal, lift, reps and measured load",()=>{
+  assert.deepEqual(C.parseNamedSetCorrection("Correct set 1 of Barbell bench press to 8 reps at 135 pounds"),
+    {scope:"current",ordinal:1,exercise:"barbell bench press",reps:8,value:135,unit:"lb"});
+  assert.deepEqual(C.parseNamedSetCorrection("Hey Coach, update my second set of dumbbell curl to eight reps at forty-five pounds each in this workout."),
+    {scope:"current",ordinal:2,exercise:"dumbbell curl",reps:8,value:45,unit:"lb",basis:"each"});
+  assert.equal(C.parseNamedSetCorrection("Change set one of Barbell bench press to eight reps at one hundred and thirty-five pounds today").value,135);
+  for(const text of ["Correct set 1 of Barbell bench press to 8 reps at 135",
+    "Correct set 1 of Barbell bench press to 8 reps at 135 pounds tomorrow",
+    "Correct set 1 of Barbell bench press to 8 reps at 135 pounds in my last workout",
+    "Correct set 1 of Barbell bench press to 8 reps at 135 pounds; skip rest",
+    "Correct set 1 of Barbell bench press to 8 reps at 135 pounds and say yes",
+    "Correct set 1 of Barbell bench press to 8 reps at bodyweight",
+    "Correct set 99 of Barbell bench press to 8 reps at 135 pounds",
+    "Correct set 1 of Barbell bench press to one reps at thirty thirteen pounds"
+  ]) assert.deepEqual(C.parseNamedSetCorrection(text),{scope:"unsupported"},text);
+  assert.equal(C.parseNamedSetCorrection("Correct my last set to 8 reps at 135 pounds"),null);
+  assert.equal(C.parseNamedSetCorrection("What did I log for set 1 of Barbell bench press?"),null);
+});
+
 test("an exact named set question only requests a current readback",()=>{
   assert.deepEqual(C.parseCurrentNamedSetStatus("What did I log for set 1 of Barbell bench press?"),
     {number:1,exercise:"barbell bench press"});
@@ -664,6 +683,19 @@ test("an exact named set question only requests a current readback",()=>{
     "What did I log for set one or two of Barbell bench press?",
     "What did I log for set 1 of Barbell bench press; start rest?"
   ]) assert.equal(C.parseCurrentNamedSetStatus(words),null,words);
+});
+
+test("named interval readback requires a machine label and an explicit round",()=>{
+  assert.deepEqual(C.parseCurrentNamedRoundStatus("What did I log for round 2 of Spin bike?"),
+    {number:2,exercise:"spin bike",heartOnly:false});
+  assert.deepEqual(C.parseCurrentNamedRoundStatus("Hey Coach, what was my average heart rate for round two of Spin bike — intervals?"),
+    {number:2,exercise:"spin bike — intervals",heartOnly:true});
+  assert.deepEqual(C.parseCurrentNamedRoundStatus("Did you log my heart rate for interval 2 of Rowing machine in this workout?"),
+    {number:2,exercise:"rowing machine",heartOnly:true});
+  for(const text of ["Log heart rate for round 2 of Spin bike", "What did I log for round 49 of Spin bike?",
+    "What did I log for round 2 of Spin bike in my last workout?", "What did I log for round 2?",
+    "What did I log for round 2 of Spin bike; pause this timer?"])
+    assert.equal(C.parseCurrentNamedRoundStatus(text),null,text);
 });
 
 test("only an exact current or scheduled workout imperative can start Guided",()=>{

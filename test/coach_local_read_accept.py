@@ -152,6 +152,7 @@ async def main():
         await expect(readback).to_contain_text("Barbell bench press, set 1: 8 reps, 135 lb, 0 reps in reserve")
         assert "Private named set note must never leave" not in await readback.inner_text()
         assert await recorded_work()==exact_guided and not paid
+        await page.get_by_role("button",name="End guidance",exact=True).click()
         await page.goto(BASE+"/#coach")
         await number_seed("duplicate")
         exact=await recorded_work()
@@ -164,6 +165,50 @@ async def main():
         assert "165 lb" not in missing and "13 reps" not in missing
         assert await recorded_work()==exact and not paid
         assert "Private named set note must never leave" not in await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
+        await ctx.set_offline(False)
+        await page.evaluate("""async()=>{
+          const active=await RWDB.get('kv','active'), t=Date.now();
+          const row=(id,at,hr,work,recovery,dist,done=true)=>({id,t:'n',at,hr,dist,done,interval:{work,recovery}});
+          active.exercises.push({uid:'unique-spin-interval',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+            target:{sets:5,reps:'30 s hard',rest:60},distanceMode:'cumulative',distanceUnit:'mi',sets:[
+              row('first',t-90000,'',30,60,'0.25 mi'),
+              {...row('chosen-second',t-40000,'154',43,77,'0.67 mi'),feedback:{note:'Private interval reflection withheld',effort:'hard'}},
+              row('newest-third',t-1500,'183',40,50,'0.91 mi'),
+              row('draft-fourth',t,'200',60,99,'0.99 mi',false),
+              {id:'unverified-clock',t:'n',done:true,at:t-140000,hr:'129',min:'3',dist:'0.10 mi'}]});
+          await RWDB.put('kv','active',active);
+        }""")
+        await page.reload()
+        await expect(field).to_be_visible()
+        await ctx.set_offline(True)
+        exact=await recorded_work()
+        round_question='What did I log for round 2 of Spin bike — intervals?'
+        answer=await ask_numbered(round_question,'Spin bike — intervals, round 2','120 sec recorded (43 sec work, 77 sec recovery)','154 BPM')
+        assert not any(s in answer for s in ('Private interval reflection withheld','0.67 mi','0.91 mi','183 BPM','200 BPM'))
+        heart=await ask_numbered('What was my heart rate for interval 2 on Spin bike?','Spin bike — intervals, round 2','154 BPM')
+        assert 'sec recorded' not in heart and '0.67 mi' not in heart
+        await ask_numbered('What was my average heart rate for round 1 of Spin bike?','Average heart rate wasn’t recorded')
+        pending=await ask_numbered('What did I log for round 4 of Spin bike?','hasn’t been logged as a complete round yet')
+        assert not any(s in pending for s in ('200 BPM','0.99 mi','99 sec recovery'))
+        unverified=await ask_numbered('What did I log for round 5 of Spin bike?','doesn’t have a saved interval clock')
+        assert '180 sec' not in unverified and '0.10 mi' not in unverified
+        await ask_numbered('What did I log for round 6 of Spin bike?','That numbered round isn’t in this workout')
+        await ask_numbered('What did I log for round 2 of Spin bike plus?','couldn’t find that exact interval exercise')
+        assert await recorded_work()==exact and not paid
+        assert 'Private interval reflection withheld' not in await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
+        await page.goto(BASE+'/#train')
+        await page.get_by_role('button',name='Guided Coach',exact=True).click()
+        await page.get_by_label('Speak workout cues',exact=True).uncheck()
+        await page.get_by_role('button',name='Start guided workout',exact=True).click()
+        exact_guided=await recorded_work()
+        await page.get_by_role('button',name='Type check-in',exact=True).click()
+        await page.locator('#guideInput').fill(round_question)
+        await page.locator('#guideForm').get_by_role('button',name='Send',exact=True).click()
+        round_read=page.locator('#guidedStatus')
+        await expect(round_read).to_contain_text('120 sec recorded (43 sec work, 77 sec recovery). Recorded average heart rate: 154 BPM.')
+        await expect(round_read).not_to_contain_text('Private interval reflection withheld')
+        await expect(round_read).not_to_contain_text('0.67 mi')
+        assert await recorded_work()==exact_guided and not paid
         await ctx.set_offline(False)
         await page.goto(BASE+"/#settings")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
