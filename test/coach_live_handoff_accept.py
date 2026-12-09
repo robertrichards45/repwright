@@ -197,6 +197,16 @@ async def main():
         await page.get_by_role("button", name="Start live voice").click()
         await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
         await page.evaluate("""() => {
+          const audio=document.querySelector('#liveCoachAudio');
+          window.fixtureOldRemoteStream=new MediaStream();
+          window.fixtureRemotePlays=[];
+          audio.play=()=>{
+            fixtureRemotePlays.push({old:audio.srcObject===fixtureOldRemoteStream,muted:audio.muted});
+            return Promise.resolve();
+          };
+          fixtureCoachPeer.ontrack({streams:[fixtureOldRemoteStream]});
+          fixtureVoiceEvent('response.created',{response:{id:'pre-drop-response'}});
+          fixtureVoiceEvent('output_audio_buffer.started',{response_id:'pre-drop-response'});
           fixtureCoachPeer.connectionState='connected';
           fixtureSetOnline(false);
         }""")
@@ -222,10 +232,38 @@ async def main():
           name:'beyondrep_review_feedback',call_id:'stale-restored',arguments:JSON.stringify({
             request:'Answer my workout check-in: Too hard after the sixth rep'})})""")
         await expect(page.locator("#liveCoachSetReview")).to_be_hidden()
+        async def assert_old_audio_quiet():
+            state=await page.evaluate("""()=>{
+              const audio=document.querySelector('#liveCoachAudio');
+              return {audibleOld:audio.srcObject===fixtureOldRemoteStream&&!audio.muted,plays:fixtureRemotePlays};
+            }""")
+            assert not state["audibleOld"] and not any(p["old"] and not p["muted"] for p in state["plays"]),state
         await page.evaluate("""() => {
-          fixtureVoiceEvent('input_audio_buffer.speech_started');
-          fixtureVoiceEvent('input_audio_buffer.speech_stopped');
+          fixtureRemotePlays.length=0;
+          fixtureVoiceEvent('input_audio_buffer.speech_started',{item_id:'after-drop-input'});
+          fixtureVoiceEvent('input_audio_buffer.speech_stopped',{item_id:'stale-before-drop-input'});
+          fixtureVoiceEvent('input_audio_buffer.committed',{item_id:'stale-before-drop-input'});
         }""")
+        await assert_old_audio_quiet()
+        await page.evaluate("""()=>{
+          fixtureVoiceEvent('input_audio_buffer.speech_stopped',{item_id:'after-drop-input'});
+          fixtureVoiceEvent('output_audio_buffer.started',{response_id:'pre-drop-response'});
+        }""")
+        await assert_old_audio_quiet()
+        await page.evaluate("""()=>{
+          fixtureVoiceEvent('input_audio_buffer.committed',{item_id:'after-drop-input'});
+          fixtureVoiceEvent('response.created',{response:{id:'after-drop-response'}});
+          fixtureVoiceEvent('response.created',{response:{id:'pre-drop-response'}});
+          fixtureVoiceEvent('output_audio_buffer.started',{response_id:'pre-drop-response'});
+        }""")
+        await assert_old_audio_quiet()
+        await page.evaluate("""()=>fixtureVoiceEvent('output_audio_buffer.started',
+          {response_id:'after-drop-response'})""")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Coach is speaking")
+        assert await page.evaluate("()=>!document.querySelector('#liveCoachAudio').muted && fixtureRemotePlays.length===1")
+        await page.evaluate("""()=>fixtureVoiceEvent('output_audio_buffer.stopped',
+          {response_id:'pre-drop-response'})""")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Coach is speaking")
         assert await page.evaluate("fixtureMicStopped") == 0 and len(handshakes) == 1
         # A simulated model tool may not read local machine data or stage
         # a paired update. Both remain available from explicit local Coach.
@@ -236,7 +274,7 @@ async def main():
             ("private-metrics","beyondrep_change","request","Record heart rate 148 BPM and round distance 0.3 miles","written review"),
         ]:
             await page.evaluate("""([call_id,name,field,words])=>fixtureVoiceEvent('response.function_call_arguments.done',{
-              name,call_id,arguments:JSON.stringify({[field]:words})})""",[call_id,name,field,words])
+              name,call_id,response_id:'after-drop-response',arguments:JSON.stringify({[field]:words})})""",[call_id,name,field,words])
             await page.wait_for_function("id=>fixtureCoachEvents.some(e=>e.item?.call_id===id)",arg=call_id)
             tool_reply=await page.evaluate("id=>JSON.parse(fixtureCoachEvents.find(e=>e.item?.call_id===id).item.output)",call_id)
             assert tool_reply["saved"] is False and message in tool_reply["say"] and "0.3" not in tool_reply["say"]
@@ -248,7 +286,7 @@ async def main():
         # in the app response, even though the user's audio was live.
         await page.evaluate("""()=>{
           fixtureCoachPeer.events.onmessage({data:JSON.stringify({type:'response.function_call_arguments.done',
-            name:'beyondrep_review_feedback',call_id:'exact-checkin',arguments:JSON.stringify({
+            name:'beyondrep_review_feedback',call_id:'exact-checkin',response_id:'after-drop-response',arguments:JSON.stringify({
               request:'Answer my workout check-in: Too hard after the sixth rep'})})});
         }""")
         exact_checkin=page.get_by_role("region",name="Review set feedback")
