@@ -56,6 +56,40 @@ async def main():
         await say("make that 30 kg")
         await expect(page.locator("#liveCoachStatus")).to_contain_text("current unit")
         assert (await first())["w"] == "65"
+        active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+        before=await active()
+        await say("Correct my last set to nine reps at 140 pounds total")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("9 reps at 70 lb each")
+        assert await active()==before
+        await page.locator("#liveCoachConfirm").click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Saved 9 reps at 70 lb each")
+        after=await active()
+        expected=before["exercises"][0]["sets"][0].copy()
+        expected.update(r="9",w="70")
+        assert after["exercises"][0]["sets"][0]==expected
+        assert after["exercises"][0]["sets"][1:]==before["exercises"][0]["sets"][1:]
+        assert after.get("restEnd")==before.get("restEnd")
+        await say("Correct my last set to 10 reps at 150 lb total")
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("10 reps at 75 lb each")
+        await page.evaluate("""async()=>{const current=await RWDB.get('kv','active');
+          await RWDB.put('kv','active',{...current,workoutNote:'Another view changed the workout'});
+        }""")
+        await page.locator("#liveCoachConfirm").click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("The workout changed")
+        assert (await first())==expected
+        assert (await active())["workoutNote"]=="Another view changed the workout"
+        await page.reload()
+        await page.goto(BASE+"/#coach")
+        await page.locator("#coachIn").fill("Correct my last set to 10 reps at 150 lb total")
+        await page.get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#chat .cc-card").last).to_contain_text("10 reps at 75 lb each")
+        assert (await first())==expected
+        await page.get_by_role("button",name="Make this change",exact=True).last.click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Saved 10 reps at 75 lb each")
+        assert (await first())["r"]=="10" and (await first())["w"]=="75"
+        await page.locator("#chat [data-act=coachChangeUndo]").last.click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Undone.")
+        assert (await first())==expected
         assert not errors, errors
         await browser.close()
     print("PASS Chromium 390px: spoken corrections — '130 pounds total' on per-hand dumbbells saves 65 each after Confirm, reps correction, Cancel keeps the set, other units refused")

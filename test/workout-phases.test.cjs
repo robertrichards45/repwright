@@ -301,3 +301,35 @@ test('a phase routine keeps exact activity order and minutes without changing ti
  }
  assert.throws(()=>P.readRoutine('warmup',rows,()=>false));
 });
+
+test('Guided and Train tell the athlete how to resolve a stale warm-up timer before cool-down',()=>{
+ const w=workout(), start=1000, now=90000;
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'start',minutes:1},start);
+ w.exercises[0].sets[0].done=true;
+ const snapshot=structuredClone(w);
+ assert.match(P.render(w,'general'),/Discard warm-up timer/);
+ const cue=P.nextGuidedCue(w,null,now);
+ assert.equal(cue.phase,'cooldown');
+ assert.match(cue.message,/warm-up timer has ended but hasn’t been cleared.*discard/i);
+ assert.match(P.coachStatus(w,'cooldown','status','general',[],now),/discard.*timer/i);
+ assert.match(P.coachStatus(w,'warmup','status','general',[],now),/discard.*timer/i);
+ assert.doesNotMatch(cue.message,/start cool-down/i);
+ assert.throws(()=>P.timerChange(w,{phase:'cooldown',action:'start',minutes:1},now));
+ assert.deepEqual(w,snapshot);
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'discard'},now);
+ assert.match(P.nextGuidedCue(w,null,now).message,/start cool-down/i);
+ assert.deepEqual(P.records(w),{});
+});
+
+test('a completion view cannot outlive a discarded, paused or replaced phase timer',()=>{
+ const w=workout(), now=61000;
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'start',minutes:1},1000);
+ const expired=P.timerView(w,now);
+ assert.ok(P.timerReached(w,expired));
+ const missing={...w,phaseTimer:P.timerChange(w,{phase:'warmup',action:'discard'},now)};
+ const paused={...w,phaseTimer:P.timerChange(w,{phase:'warmup',action:'pause'},now)};
+ const restarted={...missing,phaseTimer:P.timerChange(missing,{phase:'warmup',action:'start',minutes:1},now+1)};
+ for(const updated of [missing,paused,restarted])assert.equal(P.timerReached(updated,expired),null);
+ assert.ok(P.timerReached(restarted,P.timerView(restarted,now+60001)));
+ assert.deepEqual(P.records(w),{});
+});

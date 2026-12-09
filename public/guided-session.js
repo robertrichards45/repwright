@@ -990,6 +990,7 @@ window.RWGuidedSession = (() => {
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
         if (old.command.type === "defer_exercise") return say(`Moved ${result.exercise} to the end.${result.next ? ` Next up: ${result.next}.` : ""}`,true);
         if (old.command.type === "undo_last_set") return say(`Unmarked your last set of ${result.exercise}.`,true);
+        if(old.command.type==="update_set_pair")return say("Both the reps and weight were corrected. Rest and feedback stayed unchanged.",true,false,true);
         if (old.command.type === "update_set" || old.command.type === "update_set_load" || old.command.type.startsWith("record_")) {
           return say(old.command.type === "record_effort" && old.command.value === "pain"
             ? "I saved that. Stop the movement if it hurts." : `Updated the last set of ${result.exercise}.`,true);
@@ -1221,6 +1222,14 @@ window.RWGuidedSession = (() => {
           result.min && `${result.min} minutes`, result.hr && `average heart rate ${result.hr} BPM`
         ].filter(Boolean).join(", ");
         return reply(`Last time you logged ${result.name}, on ${result.date}, your first recorded working set was ${details}.`,true);
+      }
+      if(command.type==="invalid_update_set_pair")return say("Give both exact values, like 8 reps at 135 pounds. Nothing changed.",true,false,true);
+      if(command.type==="update_set_pair"){
+        const scope=session,target=workoutTarget(ACTIVE), result=await dispatchAction({...command,type:"preview_update_set_pair"});
+        if(session!==scope||!available()||target!==workoutTarget(state().ACTIVE))return;
+        if(!result.ok)return say(result.message||"That set can’t be corrected here.",true,false,true);
+        return propose({kind:"action",privateRead:true,command:{...command,target,exercise:result.exerciseId,set:result.set}},
+          `Change your last logged set of ${result.exercise} from ${result.before} to ${result.after}? Confirm or cancel.`);
       }
       if (["undo_last_set","update_set","update_set_load","record_heart_rate","record_duration","record_distance","record_effort"].includes(command.type)) {
         if (command.type === "update_set_load" && command.unit && command.unit !== S.settings.units) return reply(`Use the workout’s current unit, ${S.settings.units === "kg" ? "kilograms" : "pounds"}.`);

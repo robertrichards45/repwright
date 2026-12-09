@@ -452,6 +452,61 @@
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
   }
 
+  // Feedback can recommend one comparable, untouched planned workout, never a
+  // program-wide prescription. "No target" is not evidence of a planned load.
+  const repRange = value => /^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/.exec(String(value ?? ""));
+  const PROGRAM_DAYS = [1,2,3,4,5,6,0];
+  function feedbackStep(weight, unit) {
+    return unit === "kg" ? (weight >= 90 ? 5 : 2.5) : (weight >= 200 ? 10 : 5);
+  }
+  function planComparableFeedbackIncrease(program, {exId,anchor,increase,firstWeek,firstDow = 1,exclude = []} = {}, library = []) {
+    const {weight,unit,basis,repFloor,repCeiling,requiredSets} = anchor || {};
+    const total = program?.weeksTotal;
+    const invalid = {invalid:"I couldn’t find an upcoming planned load that matches those sets and reps. Nothing changed."};
+    if (typeof exId !== "string" || !exId || !Number.isFinite(weight) || weight <= 0 ||
+        !["lb","kg"].includes(unit) || !["","each","total"].includes(basis) ||
+        !Number.isInteger(repFloor) || !Number.isInteger(repCeiling) || repFloor < 1 || repCeiling < repFloor || repCeiling > 30 ||
+        !Number.isInteger(requiredSets) || requiredSets < 2 || requiredSets > 10 ||
+        !Number.isFinite(increase) || increase <= 0 || increase > feedbackStep(weight,unit) ||
+        !Number.isInteger(total) || total > 520 || !Number.isInteger(firstWeek) || firstWeek < 1 || firstWeek > total ||
+        !PROGRAM_DAYS.includes(firstDow) || !Array.isArray(program?.blocks) || !Array.isArray(exclude) ||
+        program.blocks.some(b => !Array.isArray(b?.weeks) || !Array.isArray(b.days))) return invalid;
+    const nextWeight = Number((weight + increase).toFixed(2));
+    if (nextWeight <= weight || nextWeight > 2000) return invalid;
+    const excluded = new Set(exclude.filter(x => x && Number.isInteger(x.week) && PROGRAM_DAYS.includes(x.dow)).map(x => `${x.week}:${x.dow}`));
+    for (let week = firstWeek; week <= total; week++) {
+      const blocks = program.blocks.filter(b => b.weeks.includes(week));
+      if (blocks.length !== 1) continue;
+      for (const dow of PROGRAM_DAYS.slice(week === firstWeek ? PROGRAM_DAYS.indexOf(firstDow) : 0)) {
+        if (excluded.has(`${week}:${dow}`)) continue;
+        const days = blocks[0].days.filter(d => d?.dow === dow);
+        if (days.length !== 1 || !Array.isArray(days[0].items)) continue;
+        const matched = days[0].items.filter(i => i?.exId === exId);
+        if (matched.length !== 1) continue;
+        const item = matched[0];
+        if (item.kind !== "main" || item.assisted || item.timed || item.sides ||
+            !(typeof item.sets === "number" || /^\d+$/.test(item.sets ?? "")) || Number(item.sets) !== requiredSets) continue;
+        const reps = repRange(item.reps);
+        if (!reps || Number(reps[1]) !== repFloor || Number(reps[2] || reps[1]) !== repCeiling) continue;
+        const load = /^(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)(?:\s+(each|per hand|per dumbbell|total|for both|combined))?$/i.exec(String(item.load ?? "").trim());
+        if (!load || Number(load[1]) !== weight || load[2].toLowerCase() !== unit) continue;
+        const suffix = load[3]?.toLowerCase();
+        const writtenBasis = !suffix ? "" : ["each","per hand","per dumbbell"].includes(suffix) ? "each" : "total";
+        const fieldBasis = item.loadBasis ?? "";
+        if (!["","each","total"].includes(fieldBasis) || (writtenBasis && fieldBasis && writtenBasis !== fieldBasis) ||
+            (writtenBasis || fieldBasis) !== basis) continue;
+        const proposed = `${nextWeight} ${unit}${suffix ? " " + suffix : basis ? " " + basis : ""}`;
+        const nextBlocks = isolateWeeks(program,week,week);
+        const targetDay = nextBlocks.find(b => b._target).days.find(d => d.dow === dow);
+        targetDay.items.find(i => i?.exId === exId).load = proposed;
+        return {next:{...clone(program),blocks:finish(nextBlocks)},count:1,weeks:[week,week],
+          rows:[{label:`${itemName(item, library)} · ${days[0].name || "Workout"}, week ${week}`,before:item.load,after:proposed}],
+          target:{week,dow,exId,weight:nextWeight,unit,basis}};
+      }
+    }
+    return invalid;
+  }
+
   // A cloud Coach proposal: a short list of allowed operations, each validated against the saved plan and library.
   // The model never writes anything; unknown, unsafe or unmatched operations are rejected and listed.
   const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes"]);
@@ -542,34 +597,101 @@
   const EASY = /\b(?:easy|too light|could have done (?:\d+|[a-z]+) more|had more in the tank|felt light)\b/;
   const HARD = /\b(?:too hard|very hard|last (?:two|2|few) reps? (?:were|was) (?:hard|difficult|tough)|grinder|failed|couldn't finish|exhausted|stopped (?:\d+|[a-z]+) minutes? early)\b/;
   const CONCERN = /\b(?:pain(?:ful)?|hurt(?:s|ing)?|sharp (?:pain|twinge)|chest (?:pain|tight(?:ness)?|pressure)|dizz(?:y|iness)|light[- ]?headed|faint(?:ed)?|numb(?:ness)?|tingl\w*|swollen|swelling|popped|injur\w*|tweak(?:ed)?)\b/;
-  function feedbackSignals(sessions, exId, limit = 4) {
-    const recent = (sessions || []).filter(s => s && !s.completionOnly).sort((a, b) => b.start - a.start)
-      .map(s => ({s, e:s.exercises.find(e => e.exId === exId && !e.skipped)})).filter(x => x.e).slice(0, limit);
-    const out = {sessions:recent.length, easy:0, hard:0, concern:false, comments:[], allRepsHit:true, rpe:[]};
-    for (const {e} of recent) {
-      const texts = [e.feedback?.note, e.feedback?.text, ...e.sets.map(z => z.feedback?.note || z.note)].filter(Boolean).map(normalize);
-      if (texts.some(x => CONCERN.test(x))) out.concern = true;
-      if (texts.some(x => EASY.test(x)) || e.feedback?.effort === "easy") out.easy++;
-      if (texts.some(x => HARD.test(x)) || ["hard","pain"].includes(e.feedback?.effort)) out.hard++;
+  const REVIEW_DAY = 864e5;
+  const workSetForReview = z => z && (z.t === "n" || z.t === "a");
+  const concernNote = text => CONCERN.test(text.replace(/\b(?:no|without) (?:pain|dizziness|numbness|swelling|injury)\b/g, ""));
+  const positiveNote = text => EASY.test(text) &&
+    !/\b(?:not|wasn't|weren't) (?:(?:very|really|that|particularly) )?(?:easy|too light)\b/.test(text);
+  const equipmentKey = s => Array.isArray(s.equipmentToday?.available)
+    ? [...new Set(s.equipmentToday.available.filter(x => typeof x === "string"))].sort()
+    : null;
+  function feedbackSignals(sessions, exId, limit = 4, options = {}) {
+    const now = Number.isFinite(options.now) ? options.now : Date.now();
+    const scoped = options.programId !== undefined;
+    const recent = (Array.isArray(sessions) ? sessions : []).filter(s => s && !s.completionOnly && Number.isFinite(s.start) &&
+      s.start <= now && s.start >= now - 28 * REVIEW_DAY)
+      .sort((a, b) => b.start - a.start || String(a.id || "").localeCompare(String(b.id || "")))
+      .map(s => ({s, matches:(Array.isArray(s.exercises) ? s.exercises : []).filter(e => e?.exId === exId)}))
+      .filter(x => x.matches.length);
+    const out = {sessions:0, easy:0, hard:0, concern:false, comments:[], allRepsHit:true, rpe:[], anchor:null, ready:false, incompatible:false};
+    const cap = Number.isInteger(limit) ? Math.max(1, Math.min(8, limit)) : 4;
+    // A reported symptom in this exercise still blocks a heavier proposal even
+    // if it occurred during warm-up or in another program. It isn't work evidence.
+    out.concern = recent.some(({matches}) => matches.some(e => {
+      const sets = Array.isArray(e.sets) ? e.sets.filter(Boolean) : [];
+      return e.skipped === "pain" || [e.feedback, ...sets.map(z => z.feedback)].some(f => f?.effort === "pain" ||
+        [f?.note, f?.text].some(value => typeof value === "string" && concernNote(normalize(value)))) ||
+        sets.some(z => z.done && typeof z.note === "string" && concernNote(normalize(z.note)));
+    }));
+    const relevant = recent.filter(({s}) => !scoped || (s.programId ?? null) === (options.programId ?? null)).slice(0, cap);
+    const rows = [], easyDays = new Set(), hardDays = new Set();
+    for (const {s, matches} of relevant) {
+      const e = matches[0], sets = Array.isArray(e.sets) ? e.sets.filter(Boolean) : [];
+      const work = sets.filter(workSetForReview), done = work.filter(z => z.done === true);
+      const allRated = [e.feedback, ...done.map(z => z.feedback)].filter(Boolean);
+      const notes = values => values.filter(v => typeof v === "string" && v.trim()).map(normalize);
+      const exerciseNotes = notes([e.feedback?.note, e.feedback?.text]);
+      const setNotes = done.map(z => notes([z.feedback?.note, z.feedback?.text, z.note]));
+      const texts = [...exerciseNotes, ...setNotes.flat()];
       out.comments.push(...texts.slice(0, 2));
-      for (const z of e.sets.filter(z => z.done && z.t !== "w")) {
-        if (Number(z.rpe) > 0) out.rpe.push(Number(z.rpe));
-        const low = Number(String(e.target?.reps || "").split(/[-–]/)[0]);
-        if (low && Number(z.r) < low) out.allRepsHit = false;
-      }
+      const rpes = done.map(z => Number(z.rpe)).filter(v => Number.isFinite(v) && v >= 1 && v <= 10);
+      out.rpe.push(...rpes);
+      const hard = !!done.length && (allRated.some(f => f.stoppedEarly || ["hard","pain"].includes(f.effort)) ||
+        texts.some(x => HARD.test(x)) || rpes.some(v => v >= 9));
+      const day = localDay(s.start);
+      if (hard) hardDays.add(day);
+      // One easy set does not speak for an otherwise unrated exercise.
+      const easySets = done.filter((z, i) => z.feedback?.effort === "easy" || setNotes[i].some(positiveNote)).length;
+      const easy = !!done.length && !hard && (e.feedback?.effort === "easy" || exerciseNotes.some(positiveNote) ||
+        easySets >= Math.ceil(done.length / 2));
+      const range = repRange(e.target?.reps);
+      const floor = Number(range?.[1]), ceiling = Number(range?.[2] || range?.[1]);
+      const required = Number(e.target?.sets);
+      const repsHit = range && floor > 0 && ceiling >= floor && ceiling <= 30 && !!done.length &&
+        done.every(z => Number.isInteger(Number(z.r)) && Number(z.r) >= ceiling);
+      if (done.length && !repsHit) out.allRepsHit = false;
+      const weight = Number(done[0]?.w), unit = done[0]?.u;
+      const basis = e.loadBasis ?? "";
+      const complete = matches.length === 1 && !e.skipped && e.kind === "strength" && !e.assisted && !e.timed &&
+        !(s.readiness?.applied && s.readiness.level !== "keep") && (!e.feedback?.stoppedEarly && !done.some(z => z.feedback?.stoppedEarly)) &&
+        work.length === done.length && Number.isInteger(required) && required >= 2 && required <= 10 && done.length >= required &&
+        !done.some(z => z.side) && ["lb","kg"].includes(unit) && ["","each","total"].includes(basis) &&
+        Number.isFinite(weight) && weight > 0 && weight <= 2000 &&
+        done.every(z => z.u === unit && Number(z.w) === weight) &&
+        done.every(z => z.rpe == null || z.rpe === "" || Number.isFinite(Number(z.rpe)) && Number(z.rpe) >= 1 && Number(z.rpe) <= 7.5);
+      if (done.length) out.sessions++;
+      if (easy && complete && repsHit) easyDays.add(day);
+      // Named gym selection is persisted in equipmentToday. Also accept the
+      // top-level ID on older/imported records; the actual selected gym wins.
+      const gymProfileId = [s.equipmentToday?.gym?.id, s.gymProfileId].find(id => typeof id === "string" && id.trim()) ?? null;
+      rows.push({s, easy, eligible:complete && !!repsHit,
+        anchor:Object.freeze({weight, unit, basis, gymProfileId, repFloor:floor, repCeiling:ceiling, requiredSets:required}),
+        setup:JSON.stringify([s.programId ?? null, gymProfileId, equipmentKey(s), floor, ceiling, e.target?.sets ?? null])});
     }
+    out.easy = easyDays.size;
+    out.hard = hardDays.size;
+    const [a,b] = rows;
+    if (a?.eligible) out.anchor = a.anchor;
+    out.incompatible = !!b && (!a.eligible || !b.eligible || a.setup !== b.setup ||
+      a.anchor.weight !== b.anchor.weight || a.anchor.unit !== b.anchor.unit || a.anchor.basis !== b.anchor.basis ||
+      localDay(a.s.start) === localDay(b.s.start));
+    out.ready = !!b && !out.incompatible && a.easy && b.easy && now - a.s.start <= 21 * REVIEW_DAY;
     return out;
   }
-  // A progression suggestion only when more than one session agrees and nothing concerning was said.
+  // A proposal, never a write: two recent, comparable sessions must agree,
+  // with explicit symptom/hard evidence taking priority over load increases.
   function feedbackProposal(signals, {name, load}) {
     if (signals.concern) return {safety:`You mentioned something that sounds like pain or a warning sign with ${name}. I won’t add load. If it’s sharp, worsening, or comes with dizziness, chest pain or numbness, stop and get it checked.`};
     const avgRpe = signals.rpe.length ? signals.rpe.reduce((a, b) => a + b, 0) / signals.rpe.length : null;
-    if (signals.easy >= 2 && signals.allRepsHit && (avgRpe == null || avgRpe <= 7.5)) {
-      const step = load >= 200 ? 10 : 5;
-      return {increase:step, why:`${signals.easy} of your last ${signals.sessions} ${name} sessions felt easy and you hit every rep${avgRpe ? ` (average RPE ${avgRpe.toFixed(1)})` : ""}.`};
+    if (signals.hard >= 2 || (avgRpe != null && avgRpe >= 9.5)) return {decrease:true, why:`Your recent work on ${name} had repeated signs of high effort${avgRpe ? ` (average RPE ${avgRpe.toFixed(1)})` : ""}.`};
+    if (signals.hard) return {hold:`Your recent feedback for ${name} includes hard work. I won’t suggest adding load while the evidence conflicts.`};
+    if (signals.ready && signals.anchor && Number(load) === signals.anchor.weight && (avgRpe == null || avgRpe <= 7.5)) {
+      const weight = signals.anchor.weight;
+      const step = feedbackStep(weight,signals.anchor.unit);
+      if (weight + step <= 2000)
+        return {increase:step, why:`Your two most recent comparable ${name} sessions felt easy and you hit the top of your rep target${avgRpe ? ` (average RPE ${avgRpe.toFixed(1)})` : ""}.`};
     }
-    if (signals.easy === 1) return {wait:`One session felt easy. I’ll suggest more weight if the next ${name} session feels the same and you hit every rep.`};
-    if (signals.hard >= 2 || (avgRpe != null && avgRpe >= 9.5)) return {decrease:true, why:`Your last sessions of ${name} were very hard${avgRpe ? ` (average RPE ${avgRpe.toFixed(1)})` : ""}.`};
+    if (signals.easy === 1 && !signals.incompatible) return {wait:`One completed session felt easy. I’ll suggest more weight if the next comparable ${name} session feels the same and you hit the top of your rep target.`};
     return {hold:`Your ${name} feedback and numbers don’t point to a change yet.`};
   }
 
@@ -854,7 +976,7 @@
   }
 
   const api = {normalize, scopeOf, intent, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,planFuturePhaseTarget,
-    planEquipmentCap, planShorten, planDays, planPrescription, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

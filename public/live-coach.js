@@ -458,6 +458,7 @@ window.RWLiveCoach = (() => {
       stopSpeech();
       stopPlayback();
       if (previous) {
+        audio.muted = false;
         clearTimeout(previous.timeout);
         clearTimeout(previous.idleTimer);
         clearTimeout(previous.limitTimer);
@@ -477,14 +478,19 @@ window.RWLiveCoach = (() => {
       status.textContent = message + reviewNotice + (checkIn&&!retained?" Your workout check-in still needs an answer below.":"");
     }
 
-    async function runChangeTool(current, data) {
-      if (call !== current || (!changeTurn&&!setCapture) || !current.events || typeof data.call_id !== "string" ||
-          !data.call_id || data.call_id.length>128) return;
-      // Repeated delivery must not re-run a local action or ask the provider
-      // to generate the same spoken reply again.
-      if(current.toolCalls.has(data.call_id))return;
+    function firstToolDelivery(current, id) {
+      if (typeof id !== "string" || !id || id.length>128 || current.toolCalls.has(id)) return false;
       if(current.toolCalls.size>=512)current.toolCalls.delete(current.toolCalls.values().next().value);
-      current.toolCalls.add(data.call_id);
+      current.toolCalls.add(id);
+      return true;
+    }
+
+    async function runChangeTool(current, data) {
+      if (call !== current || (!changeTurn&&!setCapture) || !current.events || !firstToolDelivery(current,data.call_id)) return;
+      // Do not replay an action from an interrupted utterance, even if it
+      // reaches the data channel twice. Wait for a new, complete utterance.
+      if(current.reconnectTimer != null || current.awaitingSpeech) return;
+      const interruption=current.interruption;
       let args = null;
       try { args = JSON.parse(data.arguments); } catch {}
       let result;
@@ -496,7 +502,7 @@ window.RWLiveCoach = (() => {
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim())
           result=await changeTurn(words,{confirm:data.name==="beyondrep_confirm"});
       } catch { result = null; }
-      if (call !== current) return;
+      if (call !== current || current.interruption!==interruption) return;
       const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
         : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
       startIdleCountdown(current);
@@ -513,24 +519,71 @@ window.RWLiveCoach = (() => {
       }, LIVE_IDLE_SECONDS * 1000);
     }
 
+    function updateCallMic(current) {
+      const paused = current.reconnectTimer != null;
+      current.stream?.getAudioTracks().forEach(track => { track.enabled = !paused && !current.muted; });
+      mute.textContent = current.muted ? "Unmute mic" : "Mute mic";
+      mute.setAttribute("aria-pressed", String(!!current.muted));
+    }
+
+    function interrupt(current) {
+      if (call !== current || current.reconnectTimer != null) return;
+      current.interruption++;
+      current.awaitingSpeech = "start";
+      current.reconnectTimer=setTimeout(() => {
+        if (call === current) stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "peer-failed");
+      },LIVE_RECONNECT_GRACE_MS);
+      updateCallMic(current);
+      // The live element is autoplaying; muting it also covers a remote track
+      // that arrives (or a play promise that resolves) in the middle of recovery.
+      audio.muted = true;
+      audio.pause();
+      sound.hidden = true;
+      status.textContent = "Voice connection interrupted. The mic is paused while Coach is trying to recover…";
+    }
+
+    function restoreConnection(current) {
+      if(call !== current || current.reconnectTimer == null || navigator.onLine === false ||
+          current.peer?.connectionState !== "connected" || !current.connected ||
+          current.events?.readyState === "closed" || current.events?.readyState === "closing") return;
+      clearTimeout(current.reconnectTimer);
+      current.reconnectTimer = null;
+      updateCallMic(current);
+      status.textContent = "Voice connection restored. Repeat anything Coach didn’t answer.";
+    }
+
     async function play(current) {
+      if (call !== current || current.awaitingSpeech) return;
       try {
         await audio.play();
-        if (call === current) sound.hidden = true;
+        if (call === current && !current.awaitingSpeech) sound.hidden = true;
       } catch {
-        if (call === current) sound.hidden = false;
+        if (call === current && !current.awaitingSpeech) sound.hidden = false;
       }
     }
 
     async function connect() {
       if (call || speech || blocked || locallyMuted || previewOnly || !mayStart() || document.hidden || !dialog.isConnected) return;
+      if(navigator.onLine === false) {
+        status.textContent = "You’re offline. Use the local workout controls, or tap Start when you’re back online.";
+        return;
+      }
       stopPlayback();
+      audio.muted = false;
       const selected = selection();
-      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set()};
-      const offline = () => { current.wentOffline = true; }, route = () => { current.routeChangedAt = Date.now(); };
+      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set(),interruption:0};
+      const online = () => restoreConnection(current);
+      const offline = () => {
+        if(call !== current) return;
+        current.wentOffline = true;
+        if(current.connected) interrupt(current);
+        else stop("You’re offline. Use the local workout controls, or tap Start when you’re back online.", "peer-failed");
+      };
+      const route = () => { current.routeChangedAt = Date.now(); };
       window.addEventListener?.("offline", offline);
+      window.addEventListener?.("online", online);
       navigator.mediaDevices?.addEventListener?.("devicechange", route);
-      current.abort.signal.addEventListener?.("abort", () => { window.removeEventListener?.("offline", offline); navigator.mediaDevices?.removeEventListener?.("devicechange", route); });
+      current.abort.signal.addEventListener?.("abort", () => { window.removeEventListener?.("offline", offline); window.removeEventListener?.("online", online); navigator.mediaDevices?.removeEventListener?.("devicechange", route); });
       call = current;
       current.timeout = setTimeout(() => {
         if (call === current) stop("The voice connection timed out. Try again.", "connect-timeout");
@@ -572,18 +625,8 @@ window.RWLiveCoach = (() => {
             stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "peer-failed");
             return;
           }
-          if (peer.connectionState === "disconnected" && current.reconnectTimer == null) {
-            status.textContent = "Voice connection interrupted. Trying to recover…";
-            current.reconnectTimer = setTimeout(() => {
-              if (call === current && peer.connectionState !== "connected")
-                stop("The voice connection dropped. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "peer-failed");
-              current.reconnectTimer = null;
-            },LIVE_RECONNECT_GRACE_MS);
-          } else if (peer.connectionState === "connected" && current.reconnectTimer != null) {
-            clearTimeout(current.reconnectTimer);
-            current.reconnectTimer = null;
-            status.textContent = "Voice connection restored. Repeat anything Coach didn’t answer.";
-          }
+          if (peer.connectionState === "disconnected") interrupt(current);
+          else restoreConnection(current);
         };
         events.onclose = () => {
           if (call === current) stop("The voice connection closed. Tap Start to reconnect. Repeat anything Coach didn’t answer.", "channel-closed");
@@ -602,15 +645,31 @@ window.RWLiveCoach = (() => {
             if (call === current) stop("Live voice reached its conversation limit. Start it again when you’re ready.", "limit");
           }, LIVE_LIMIT_MINUTES * 60000);
           mute.hidden = false;
-          mute.textContent = "Mute mic";
-          mute.setAttribute("aria-pressed", "false");
-          status.textContent = "Connected. Ask your coach a question.";
+          updateCallMic(current);
+          if (current.reconnectTimer == null) status.textContent = "Connected. Ask your coach a question.";
+          else restoreConnection(current);
           // Opening the mic must not create a paid greeting. Respond to the first real utterance.
         };
         events.onmessage = event => {
           if (call !== current) return;
           let data;
           try { data = JSON.parse(event.data); } catch { return; }
+          if (data.type === "response.function_call_arguments.done") {
+            void runChangeTool(current, data);
+            return;
+          }
+          if (data.type !== "error") {
+            if(current.reconnectTimer != null) return;
+            if(current.awaitingSpeech === "start") {
+              if(data.type !== "input_audio_buffer.speech_started") return;
+              current.awaitingSpeech = "end";
+            } else if(current.awaitingSpeech === "end") {
+              if(data.type !== "input_audio_buffer.speech_stopped") return;
+              current.awaitingSpeech = null;
+              audio.muted = false;
+              if(audio.srcObject) void play(current);
+            }
+          }
           switch (data.type) {
             case "input_audio_buffer.speech_started": startIdleCountdown(current); status.textContent = "Listening…"; break;
             case "input_audio_buffer.speech_stopped": startIdleCountdown(current); status.textContent = "Coach is thinking…"; break;
@@ -621,7 +680,6 @@ window.RWLiveCoach = (() => {
             case "response.output_audio_transcript.done": case "response.audio_transcript.done":
               remember("assistant", data.transcript); break;
             // Coach-modification directive: the model passes words back; the app validates, proposes and saves.
-            case "response.function_call_arguments.done": void runChangeTool(current, data); break;
             case "error": stop("The voice service ended the conversation. Try again.", "provider-error", {providerCode:typeof data.error?.code === "string" ? data.error.code.slice(0, 40) : ""}); break;
           }
         };
@@ -679,12 +737,9 @@ window.RWLiveCoach = (() => {
       else if (playback) { try { await audio.play(); sound.hidden = true; } catch {} }
     };
     mute.onclick = () => {
-      const tracks = call?.stream?.getAudioTracks();
-      if (!tracks?.length) return;
-      const muted = tracks[0].enabled;
-      tracks.forEach(track => { track.enabled = !muted; });
-      mute.textContent = muted ? "Unmute mic" : "Mute mic";
-      mute.setAttribute("aria-pressed", String(muted));
+      if (!call?.stream?.getAudioTracks().length) return;
+      call.muted = !call.muted;
+      updateCallMic(call);
     };
     end.onclick = () => stop("Conversation ended.");
     if (lastFeedback) lastFeedback.onclick = () => {

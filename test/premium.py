@@ -14,7 +14,7 @@ async def main():
         p = await ctx.new_page()
         errors = []
         p.on("pageerror", lambda error: errors.append(str(error)))
-        base = "http://localhost:3123/"
+        base = os.environ.get("REPWRIGHT_PREMIUM_URL", "http://localhost:3123/").rstrip("/") + "/"
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(base) else r.abort())
 
         await p.goto(base + "#build")

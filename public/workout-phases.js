@@ -232,6 +232,10 @@
     if(current&&action==="performed"&&current.status!=="review")throw Error("Review elapsed time before logging it.");
     return {phaseTimer:null,prePost:change(workout,{phase,action,minutes,category},now)};
   }
+  function pendingTimerMessage(t,next){
+    const action=next?`Discard just that timer to continue with ${labels[next].toLowerCase()}.`:"Discard that timer before continuing.";
+    return `The ${labels[t.phase].toLowerCase()} timer ${t.left===0?"has ended but hasn’t been cleared":"is still open"}. ${action} No minutes will be logged.`;
+  }
   // Guided cues are advisory and never start a timer or record completed activity.
   // The authored note stays in the workout UI, not in cloud speech requests.
   // BR3-28.01: with options.offerGeneral (default on), a workout whose plan has no warm-up still starts with an
@@ -249,6 +253,8 @@
     const activity=info?.preferred;
     const generalWarmup=phase==='warmup'&&options.offerGeneral!==false&&!targets?.warmup&&!hasNote&&activeTimer?.phase!=='warmup';
     if(!phase||recordsNow[phase])return null;
+    if(activeTimer&&activeTimer.phase!==phase)
+      return {phase,showNote:phase==='warmup'&&hasNote,message:pendingTimerMessage(activeTimer,phase)};
     if(info.routine&&activeTimer?.phase!==phase){
       const label=labels[phase].toLowerCase(), order=info.routine.map(({id,minutes})=>`${minutes} min on the ${activityLabel(id)}`).join(', then ');
       return {phase,showNote:phase==='warmup'&&hasNote,general:true,message:`Your optional ${label} sequence is ${order}. Keep it easy. Say “show my ${label} steps” for the guide. Nothing starts until you choose.`};
@@ -290,6 +296,8 @@
     const label=labels[phase], row=records(workout)[phase], t=timerView(workout,now), suggestion=plan(phase,category,workout,limits,canUseActivity);
     if(suggestion.warning)return suggestion.warning;
     if(row)return label+(row.status==="skipped"?" was skipped.":` was logged at ${row.minutes} minutes.`);
+    if(mode==="status"&&t&&(!canChange(workout,t.phase)||t.phase!==phase&&canChange(workout,phase)))
+      return pendingTimerMessage(t);
     if(!canChange(workout,phase))return phase==="warmup"?"Warm-up is available before your working sets.":"Cool-down is available after working sets and after stopping the cardio tracker.";
     if(mode==="saved"){
       if(suggestion.restricted) return "Review the saved warm-up note in Train first. It may not fit your current readiness or reported limitations.";
@@ -304,8 +312,11 @@
     return `${label} timer is ${t.status} with ${t.left} seconds left.`;
   }
   function timerReached(workout,view){
-    if(!view||view.status!=="running"||view.left!==0||!canChange(workout,view.phase)||records(workout)[view.phase]||safety(workout))return null;
-    return {key:JSON.stringify([workout.id,view.phase,view.startedAt,view.target]),message:`${labels[view.phase]} time reached. Review the timer and log only the time you completed.`};
+    const current=timer(workout);
+    if(current?.status!=="running"||view?.status!=="running"||view.left!==0||view.elapsed!==current.target||
+       view.phase!==current.phase||view.startedAt!==current.startedAt||view.target!==current.target||
+       !canChange(workout,current.phase)||records(workout)[current.phase]||safety(workout))return null;
+    return {key:JSON.stringify([workout.id,current.phase,current.startedAt,current.target]),message:`${labels[current.phase]} time reached. Review the timer and log only the time you completed.`};
   }
   function timerText(t){if(!t)return '';return Math.floor(t.left/60)+':'+String(t.left%60).padStart(2,'0')+(t.status==='review'?' · Review':t.left===0?' · Time reached; review when ready.':t.status==='paused'?' · Paused':'');}
   function summary(workout){
@@ -430,7 +441,7 @@
       if(row)return `<div class="stack"><b>${labels[p]}</b><span>${esc(summary({prePost:{version:1,[p]:row}})[0])}</span>${allowed?`<button class="btn sm" data-act="phaseUndo" data-phase="${p}">Undo ${labels[p].toLowerCase()} record</button>`:''}</div>`;
       if(!allowed)return `<div><b>${labels[p]}</b><p class="small mute">${active?'Finish the active cardio timer first.':p==='warmup'?'Working sets have started; no warm-up recorded.':'Available after working sets.'}</p></div>`;
       if(t&&t.phase!==p) return `<div class="stack"><b>${labels[p]}</b>
-        <p class="small mute">The ${labels[t.phase].toLowerCase()} timer ${t.left===0?"has ended but hasn’t been cleared":"is still open"}. Discard just that timer to continue with ${labels[p].toLowerCase()}. No minutes will be logged.</p>
+        <p class="small mute">${pendingTimerMessage(t,p)}</p>
         <button type="button" class="btn sm" data-act="phaseTimer" data-phase="${t.phase}" data-mode="discard">Discard ${labels[t.phase].toLowerCase()} timer</button>
       </div>`;
       const timerButton=(mode,label)=>`<button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="${mode}">${label}</button>`;

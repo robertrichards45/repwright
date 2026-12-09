@@ -5,6 +5,7 @@ on:
     paths:
       - 'public/**'
       - 'test/**'
+      - 'scripts/run-browser-suites.sh'
       - 'package.json'
       - 'server.js'
       - '.github/workflows/phase2-browser.yml'
@@ -38,45 +39,47 @@ jobs:
           server=$!
           trap 'kill "$server" 2>/dev/null || true; cat /tmp/beyondrep-browser.log' EXIT
           for i in {1..40}; do curl -fsS http://127.0.0.1:3187/api/health && break; sleep 1; done
-          python test/body_measurements_accept.py
-          python test/body_reminder_accept.py
-          python test/workout_reminders_accept.py
-          python test/quick_body_entry_accept.py
-          python test/guided_measurements_accept.py
-          python test/nutrition_review_accept.py
-          python test/muscle_meal_planner_accept.py
-          python test/workout_phases_accept.py
-          python test/cardio_distance_default_accept.py
-          python test/profile_unit_choices_accept.py
-          python test/guided_workout_phases_accept.py
-          python test/workout_adjust_atomic_accept.py
-          python test/plan_edit_atomic_accept.py
-          python test/planned_phase_targets_accept.py
-          python test/plan_import_accept.py
-          python test/coach_builder_entry_accept.py
-          python test/schedule_move_once_accept.py
-          python test/cardio_variety_accept.py
-          python test/device_readiness_accept.py
-          python test/one_tap_coach_accept.py
-          python test/voice_routine_device_accept.py
-          python test/coach_local_read_accept.py
-          python test/coach_local_set_accept.py
-          python test/coach_local_math_accept.py
-          python test/coach_local_reference_accept.py
-          python test/coach_local_schedule_accept.py
-          python test/coach_chat_dedupe_accept.py
-          python test/workout_review_cost_accept.py
-          python test/voice_preload_accept.py
-          python test/coach_preview_accept.py
-          python test/voice_persistence_accept.py
-          python test/session_equipment_accept.py
-          python test/gym_equipment_photo_accept.py
-          python test/camera_countdown_chimes_accept.py
-          python test/named_gym_presets_accept.py
-          python test/fitness_tests_accept.py
-          python test/fitness_builder_handoff_accept.py
-          python test/migration_accept.py
-          python test/onboarding_accept.py
-          python test/release_notes_accept.py
-          python test/strength_trend_accept.py
-          python test/outage_accept.py
+          bash scripts/run-browser-suites.sh \
+            test/body_measurements_accept.py \
+            test/body_reminder_accept.py \
+            test/workout_reminders_accept.py \
+            test/quick_body_entry_accept.py \
+            test/guided_measurements_accept.py \
+            test/nutrition_review_accept.py \
+            test/muscle_meal_planner_accept.py \
+            test/workout_phases_accept.py \
+            test/cardio_distance_default_accept.py \
+            test/profile_unit_choices_accept.py \
+            test/guided_workout_phases_accept.py \
+            test/workout_adjust_atomic_accept.py \
+            test/plan_edit_atomic_accept.py \
+            test/planned_phase_targets_accept.py \
+            test/plan_import_accept.py \
+            test/coach_builder_entry_accept.py \
+            test/schedule_move_once_accept.py \
+            test/cardio_variety_accept.py \
+            test/device_readiness_accept.py \
+            test/one_tap_coach_accept.py \
+            test/voice_routine_device_accept.py \
+            test/coach_local_read_accept.py \
+            test/coach_local_set_accept.py \
+            test/coach_local_math_accept.py \
+            test/coach_local_reference_accept.py \
+            test/coach_local_schedule_accept.py \
+            test/coach_chat_dedupe_accept.py \
+            test/workout_review_cost_accept.py \
+            test/voice_preload_accept.py \
+            test/coach_preview_accept.py \
+            test/voice_persistence_accept.py \
+            test/session_equipment_accept.py \
+            test/coach_equipment_limits_accept.py \
+            test/gym_equipment_photo_accept.py \
+            test/camera_countdown_chimes_accept.py \
+            test/named_gym_presets_accept.py \
+            test/fitness_tests_accept.py \
+            test/fitness_builder_handoff_accept.py \
+            test/migration_accept.py \
+            test/onboarding_accept.py \
+            test/release_notes_accept.py \
+            test/strength_trend_accept.py \
+            test/outage_accept.py

@@ -261,6 +261,13 @@
     if (timed) return {type:"record_duration", value:String(readNumber(timed[1]) / (timed[2].startsWith("second") ? 60 : 1))};
     const effort = /^(?:record|log) (?:my )?effort (?:as )?(easy|about right|hard|pain)$/.exec(text);
     if (effort) return {type:"record_effort", value:effort[1] === "about right" ? "right" : effort[1]};
+    const pairedCorrection=/^(?:(?:correct|change|update) (?:my |the )?last (?:logged )?set to|make (?:my |the )?last set) (.+\breps?\b.+)$/i.exec(text);
+    if(pairedCorrection){
+      const read=parse("I did "+pairedCorrection[1]);
+      if(read.type!=="set"||!read.unit||!(read.load>0)||!Number.isInteger(read.reps)||read.setEffort)
+        return {type:"invalid_update_set_pair"};
+      return {type:"update_set_pair",value:String(read.load),reps:read.reps,unit:read.unit,...(read.basis?{basis:read.basis}:{})};
+    }
     const correct = /^(?:(?:correct|change) (?:my |the )?last set to|make (?:that|it)|that was|it was) (\d+|[a-z]+) reps?$/.exec(text);
     if (correct) return {type:"update_set", value:String(readNumber(correct[1]))};
     // RW-P54.03: spoken weight corrections for the last logged set ("make that 65 pounds", "that was 120 total", "that was 60 each").

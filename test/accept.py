@@ -1,11 +1,12 @@
+import os
 import asyncio, json, sys
 from playwright.async_api import async_playwright
-URL="http://localhost:3123/"
+URL=os.environ.get("REPWRIGHT_PREMIUM_URL", "http://localhost:3123/").rstrip("/") + "/"
 res=[]
 def ok(c,m): res.append(("PASS" if c else "FAIL")+" "+m); print(res[-1])
 async def main():
     async with async_playwright() as p:
-        b=await p.chromium.launch()
+        b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await b.new_context(viewport={"width":375,"height":812},device_scale_factor=2,is_mobile=True,has_touch=True,accept_downloads=True)
         page=await ctx.new_page(); errs=[]
         page.on("console", lambda m: errs.append(m.text) if m.type=="error" else None)

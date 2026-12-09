@@ -7,7 +7,7 @@ const {runInNewContext} = require("node:vm");
 const offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 const answer = "v=0\r\nm=audio 10000 UDP/TLS/RTP/SAVPF 111\r\n";
 
-function harness({micDenied = false, captureMissing = false} = {}) {
+function harness({micDenied = false, captureMissing = false, initiallyOffline = false, changeTurn, setCapture} = {}) {
   const nodes = new Map(), timers = new Map(), durations = new Map(), peers = [], tracks = [], endings = [];
   let nextTimer = 0, fetches = 0, lastBody = null;
   const dialog = {isConnected:true, querySelector(sel) {
@@ -15,7 +15,7 @@ function harness({micDenied = false, captureMissing = false} = {}) {
     return nodes.get(sel);
   }};
   class Peer {
-    constructor() { this.channel = {send() {}, close() { this.closed = true; }}; peers.push(this); }
+    constructor() { this.channel = {sent:[], send(data) { this.sent.push(JSON.parse(data)); }, close() { this.closed = true; }}; peers.push(this); }
     createDataChannel() { return this.channel; }
     addTrack() {}
     async createOffer() { return {sdp:offer}; }
@@ -23,13 +23,14 @@ function harness({micDenied = false, captureMissing = false} = {}) {
     async setRemoteDescription() { this.channel.onopen(); }
     close() { this.closed = true; }
   }
-  const window = {RTCPeerConnection:Peer, addEventListener() {}};
+  const window = Object.assign(new EventTarget(), {RTCPeerConnection:Peer});
+  const navigator = {onLine:!initiallyOffline};
   runInNewContext(readFileSync(require.resolve("../public/live-coach.js"), "utf8"), {
     window, document:{body:{}, hidden:false, addEventListener() {}}, RTCPeerConnection:Peer, AbortController,
     setTimeout:(cb, ms) => { const id = ++nextTimer; durations.set(id, ms); timers.set(id, cb); return id; },
     clearTimeout:id => { durations.delete(id); timers.delete(id); },
     MutationObserver:class { observe() {} },
-    navigator:{mediaDevices:{getUserMedia:async () => {
+    navigator:Object.assign(navigator,{mediaDevices:{getUserMedia:async () => {
       if (micDenied) throw Object.assign(new Error("denied"), {name:"NotAllowedError"});
       if (captureMissing) return {getAudioTracks:() => [],getTracks:() => []};
       const track = new EventTarget();
@@ -39,12 +40,14 @@ function harness({micDenied = false, captureMissing = false} = {}) {
       });
       tracks.push(track);
       return {getAudioTracks:() => [track], getTracks:() => [track]};
-    }}},
+    }}}),
     fetch:async (url, req) => { fetches++; lastBody = JSON.parse(req.body); return new Response(answer); },
   });
-  window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason)});
+  window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason),changeTurn,setCapture});
   return {nodes, timers, durations, peers, tracks, endings, start:() => nodes.get("#liveCoachStart").onclick(),
-    status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches, lastBody:() => lastBody};
+    status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches, lastBody:() => lastBody, network(online) {
+      navigator.onLine = online; window.dispatchEvent(new Event(online ? "online" : "offline"));
+    }};
 }
 const released = h => { const p = h.peers.at(-1), t = h.tracks.at(-1); return p.closed && p.channel.closed && t.stopped && h.timers.size === 0; };
 
@@ -156,4 +159,106 @@ test("capture with no audio track cannot open a billable connection", async () =
   assert.equal(h.timers.size,0);
   assert.deepEqual(h.endings,["microphone-ended"]);
   assert.match(h.status(),/microphone stopped/i);
+});
+
+test("a browser offline event pauses Live Coach until networking and its peer have recovered", async () => {
+  const h = harness();
+  await h.start();
+  const peer=h.peers[0], track=h.tracks[0], mute=h.nodes.get("#liveCoachMute");
+  peer.connectionState="connected";
+  h.network(false);
+  assert.match(h.status(), /mic is paused/i);
+  assert.equal(track.enabled,false);
+  peer.connectionState="disconnected"; peer.onconnectionstatechange();
+  assert.equal([...h.durations.values()].filter(ms=>ms===8000).length,1,"one grace period spans both signals");
+  h.network(true);
+  assert.equal(track.enabled,false,"coming online cannot resume a disconnected peer");
+  mute.onclick();
+  assert.equal(track.enabled,false,"a mute choice during recovery never turns capture back on");
+  peer.connectionState="connected"; peer.onconnectionstatechange();
+  assert.match(h.status(), /connection restored/i);
+  assert.equal(track.enabled,false,"explicit mute stays set");
+  assert.equal(mute.textContent,"Unmute mic");
+  mute.onclick();
+  assert.equal(track.enabled,true);
+  h.network(false);
+  peer.onconnectionstatechange();
+  assert.equal(track.enabled,false,"peer reconnection alone cannot resume while offline");
+  const timeout=[...h.durations.entries()].find(([,ms])=>ms===8000)[0];
+  h.timers.get(timeout)();
+  assert.ok(released(h));
+  assert.deepEqual(h.endings,["peer-failed"]);
+  assert.equal(h.fetches(),1,"never automatically redial");
+  h.network(true);
+  assert.equal(h.fetches(),1);
+});
+
+test("starting offline never requests a microphone or starts a provider session", async () => {
+  const h=harness({initiallyOffline:true});
+  await h.start();
+  assert.match(h.status(),/offline/i);
+  assert.equal(h.tracks.length,0);
+  assert.equal(h.fetches(),0);
+  h.network(true);
+  assert.equal(h.fetches(),0,"getting online does not restart a previously blocked call");
+  await h.start();
+  assert.equal(h.fetches(),1);
+});
+
+test("Live Coach keeps an exact pending review and fences interrupted provider commands", async () => {
+  let localSaves=0, unrelatedAction=0;
+  const h=harness({
+    setCapture:{review:words=>({text:"Set ready for review",summary:words,
+      commit:async()=>{localSaves++;return {text:"Set logged"};}})},
+    changeTurn:async()=>{unrelatedAction++;return {text:"Changed",saved:true};},
+  });
+  await h.start();
+  const peer=h.peers[0];
+  peer.connectionState="connected";
+  const event=(type, fields={})=>peer.channel.onmessage({data:JSON.stringify({type,...fields})});
+  const tool=(call_id,name,args)=>event("response.function_call_arguments.done",{call_id,name,arguments:JSON.stringify(args)});
+  tool("set-1","beyondrep_review_set",{request:"8 reps at 135 lb"});
+  assert.equal(h.nodes.get("#liveCoachSetSummary").textContent,"8 reps at 135 lb");
+  h.network(false);
+  tool("stale-1","beyondrep_review_set",{request:"5 reps at 150 lb"});
+  tool("stale-2","beyondrep_confirm",{heard:"yes"});
+  event("output_audio_buffer.started");
+  assert.match(h.status(), /mic is paused/i,"late audio does not hide the outage");
+  assert.equal(h.nodes.get("#liveCoachSetSummary").textContent,"8 reps at 135 lb");
+  assert.equal(unrelatedAction,0);
+  await h.nodes.get("#liveCoachSetSave").onclick();
+  assert.equal(localSaves,1,"the member can confirm the already reviewed set offline");
+  h.network(true);
+  tool("late-1","beyondrep_confirm",{heard:"yes"});
+  assert.equal(unrelatedAction,0);
+  event("input_audio_buffer.speech_started");
+  tool("late-2","beyondrep_confirm",{heard:"yes"});
+  assert.equal(unrelatedAction,0,"fresh speech must finish before new commands can run");
+  event("input_audio_buffer.speech_stopped");
+  tool("stale-2","beyondrep_confirm",{heard:"yes"});
+  assert.equal(unrelatedAction,0,"a replay of an observed stale event still cannot run");
+  tool("fresh-1","beyondrep_confirm",{heard:"yes"});
+  assert.equal(unrelatedAction,1);
+  assert.equal(h.fetches(),1);
+});
+
+test("an interrupted in-flight tool cannot trigger a late provider response", async () => {
+  let finish;
+  const h=harness({changeTurn:()=>new Promise(resolve=>{finish=resolve;})});
+  await h.start();
+  const peer=h.peers[0],audio=h.nodes.get("#liveCoachAudio");
+  peer.connectionState="connected";
+  const event=(type, fields={})=>peer.channel.onmessage({data:JSON.stringify({type,...fields})});
+  event("response.function_call_arguments.done",{call_id:"in-flight",name:"beyondrep_change",arguments:JSON.stringify({request:"please make a change"})});
+  assert.equal(typeof finish,"function");
+  h.network(false);
+  assert.equal(audio.muted,true);
+  h.network(true);
+  assert.equal(audio.muted,true,"stale output cannot play as soon as networking returns");
+  event("input_audio_buffer.speech_started");
+  event("input_audio_buffer.speech_stopped");
+  assert.equal(audio.muted,false);
+  finish({text:"Old response",saved:false});
+  await Promise.resolve();
+  assert.deepEqual(peer.channel.sent,[],"no stale result or paid response.create after a disconnect");
 });

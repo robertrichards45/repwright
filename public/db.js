@@ -170,6 +170,34 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
     })),
+    readCoachProgressionEvidence: async ()=>{
+      const db=await open();
+      const transaction=db.transaction(["kv","sessions"],"readonly"), kv=transaction.objectStore("kv");
+      const [state,active,gyms,sessions]=await Promise.all([
+        req(kv.get("state")),req(kv.get("active")),req(kv.get("gymProfiles")),req(transaction.objectStore("sessions").getAll())
+      ]);
+      return {state,active,gyms,sessions,key:JSON.stringify([state,active,gyms,sessions])};
+    },
+    compareAndPutFeedbackProgram: async (id,expected,next,{key,validUntil})=>{
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        const transaction=db.transaction(["kv","programs","sessions"],"readwrite"), kv=transaction.objectStore("kv");
+        const programs=transaction.objectStore("programs"), state=kv.get("state"), active=kv.get("active"), gyms=kv.get("gymProfiles");
+        const plan=programs.get(id), history=transaction.objectStore("sessions").getAll();
+        let saved=false;
+        transaction.oncomplete=()=>{if(saved)announce("programs");resolve(saved);};
+        transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("Coach progression update cancelled."));
+        history.onsuccess=()=>{
+          try{
+            if(typeof key!=="string"||!Number.isFinite(validUntil)||Date.now()>=validUntil||!state.result||
+               state.result.activeProgramId!==id||state.result.pause||next?.id!==id||
+               JSON.stringify(plan.result)!==expected||
+               JSON.stringify([state.result,active.result,gyms.result,history.result])!==key)return;
+            programs.put(next,id).onsuccess=()=>{saved=true;};
+          }catch(error){reject(error);transaction.abort();}
+        };
+      });
+    },
     compareAndPutScheduledProgram: async (id,expected,next,{startDate,validUntil})=>{
       const db=await open();
       return new Promise((resolve,reject)=>{
