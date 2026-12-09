@@ -40,6 +40,36 @@ window.RWDB = (() => {
   };
   const scheduleStamp=state=>JSON.stringify({program:state?.activeProgramId??null,start:state?.startDate??null,
     pause:!!state?.pause,overrides:state?.dayOverrides||{},dismissed:state?.missedDismissed||{}});
+  function applyingIntervalClock(current,next,transition,now){
+    if(!["pause","resume"].includes(transition)||!current?.interval||!next?.interval||
+       current.phaseTimer!=null||current.outdoorRun!=null||current.restPausedMs!=null||
+       (current.restEnd!=null&&current.restEnd!==0))return false;
+    const {interval:clock,...workout}=current, {interval:draft,...nextWorkout}=next;
+    const {end,pausedMs,...schedule}=clock, {end:nextEnd,pausedMs:_unused,...nextSchedule}=draft;
+    if(nextEnd!==0||Object.hasOwn(draft,"pausedMs")||(clock.steady!=null&&clock.steady!==false)||
+       !["work","recovery"].includes(clock.phase)||![clock.work,clock.recovery].every(sec=>
+         Number.isSafeInteger(sec)&&sec>0&&Number.isSafeInteger(sec*1000))||
+       typeof clock.exercise!=="string"||!clock.exercise||typeof clock.exId!=="string"||!clock.exId||
+       !Array.isArray(clock.sets)||!clock.sets.length||clock.sets.some(id=>typeof id!=="string"||!id)||
+       new Set(clock.sets).size!==clock.sets.length||
+       !Number.isSafeInteger(clock.index)||clock.index<0||clock.index>=clock.sets.length||
+       JSON.stringify(workout)!==JSON.stringify(nextWorkout)||JSON.stringify(schedule)!==JSON.stringify(nextSchedule))return false;
+    const exercises=current.exercises?.filter?.(item=>item?.uid===clock.exercise);
+    if(exercises?.length!==1||exercises[0].kind!=="cardio"||exercises[0].skipped||exercises[0].exId!==clock.exId)return false;
+    const rows=exercises[0].sets?.filter?.(row=>row?.id===clock.sets[clock.index]);
+    if(rows?.length!==1||rows[0].done===true)return false;
+    const max=clock[clock.phase]*1000;
+    const left=transition==="pause"?end-now:pausedMs;
+    if(!Number.isSafeInteger(left)||left<1||left>max)return false;
+    if(transition==="pause"){
+      if(!Number.isSafeInteger(end)||end<=now||Object.hasOwn(clock,"pausedMs"))return false;
+      draft.pausedMs=left;
+    }else{
+      if(end!==0||!Number.isSafeInteger(now+left))return false;
+      draft.end=now+left;
+    }
+    return true;
+  }
   return {
     // Messages from other windows only: a BroadcastChannel never delivers to the instance that posted.
     onOtherWindowWrite: fn => { if (channel) channel.onmessage = event => fn(event.data); },
@@ -426,9 +456,10 @@ window.RWDB = (() => {
       if(JSON.stringify(current)!==expected)return false;
       await req(store.put(next,id));return true;
     }),
-    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
+      if(intervalTransition!==undefined&&(restTransition!==undefined||restDeadline!==undefined))return resolve(false);
       const read = store.get("active");
       read.onerror = () => reject(read.error);
       read.onsuccess = () => {
@@ -448,6 +479,7 @@ window.RWDB = (() => {
             next.restEnd=now+left;
           }else if(restTransition!==undefined)return resolve(false);
           try {
+            if(intervalTransition!==undefined&&!applyingIntervalClock(read.result,next,intervalTransition,now))return resolve(false);
             const write = store.put(next, "active");
             write.onerror = () => reject(write.error);
             write.onsuccess = () => resolve(true);

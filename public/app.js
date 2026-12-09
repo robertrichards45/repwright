@@ -2804,19 +2804,109 @@ function missedIntervalHeartRateFields(exercise,labels) {
       data-exercise="${esc(exercise.uid)}" data-set="${esc(set.id)}" data-at="${esc(set.at)}">Add heart rate for interval set ${esc(labels[index])}</button>`] : []);
   return choices.length ? `<div class="stack"><p class="small mute">Missed a heart-rate check-in? Enter a recorded reading if you have one. You can leave it blank.</p><div class="row">${choices.join("")}</div></div>` : "";
 }
+const intervalEditIntent=type=>type==="pause_cardio_interval"||type==="resume_cardio_interval";
+let intervalClockWrite=null;
+function intervalPhaseMs(timer) {
+  if(!timer||timer.steady||!["work","recovery"].includes(timer.phase))return 0;
+  const seconds=timer[timer.phase];
+  return Number.isInteger(seconds)&&seconds>0&&seconds<=3600?seconds*1000:0;
+}
+function pausedIntervalMs(timer){
+  return timer?.end===0&&Number.isInteger(timer.pausedMs)&&timer.pausedMs>0&&timer.pausedMs<=intervalPhaseMs(timer)?timer.pausedMs:0;
+}
+function hasIntervalPauseMarker(timer){
+  return !!timer&&!timer.steady&&(Object.hasOwn(timer,"pausedMs")||timer.end===0);
+}
+function exactIntervalRound(workout){
+  const timer=workout?.interval;
+  if(!intervalPhaseMs(timer)||(timer.steady!=null&&timer.steady!==false)||workout.phaseTimer!=null||
+     workout.outdoorRun!=null||workout.restPausedMs!=null||(workout.restEnd!=null&&workout.restEnd!==0)||
+     ![timer.work,timer.recovery].every(seconds=>Number.isInteger(seconds)&&seconds>0&&seconds<=3600)||
+     !Array.isArray(timer.sets)||!timer.sets.length||timer.sets.some(id=>typeof id!=="string"||!id)||
+     !Number.isInteger(timer.index)||timer.index<0||timer.index>=timer.sets.length||
+     typeof timer.exercise!=="string"||!timer.exercise||typeof timer.sets[timer.index]!=="string"||
+     new Set(timer.sets).size!==timer.sets.length)return null;
+  const found=workout.exercises.filter(row=>row.uid===timer.exercise),exercise=found[0];
+  if(found.length!==1||exercise.exId!==timer.exId||exercise.kind!=="cardio"||exercise.skipped)return null;
+  const rows=exercise.sets.filter(z=>z.id===timer.sets[timer.index]),set=rows[0];
+  return rows.length===1&&!set.done?{timer,exercise,set}:null;
+}
+function localIntervalReview(workout,type){
+  const ready=exactIntervalRound(workout),pause=type==="pause_cardio_interval", timer=ready?.timer;
+  if(!ready||(!pause&&type!=="resume_cardio_interval")||intervalClockWrite===timer||
+     pendingIntervalSave?.timer===timer||intervalSaveIssue?.timer===timer||
+     (pause?(hasIntervalPauseMarker(timer)||!Number.isInteger(timer.end)||timer.end<=Date.now()):!pausedIntervalMs(timer)))
+    return {ok:false,message:pause?"No active cardio interval can be paused right now.":"No cardio interval is paused right now."};
+  const round=timer.index+1;
+  return {ok:true,mode:pause?"pause":"resume",title:pause?"Pause the current cardio interval":"Resume the paused cardio interval",
+    location:`${ready.exercise.name}, round ${round} ${timer.phase==="work"?"effort":"recovery"}`,
+    target:guidedWorkoutKey(workout)};
+}
+async function changeIntervalClock(workout,type,target,coach=false){
+  const fail=(message,reason="changed")=>{if(!coach)toast(message);return {ok:false,reason,message};};
+  const stale="The cardio interval changed. Review it in Train.";
+  const review=localIntervalReview(workout,type), timer=workout?.interval;
+  if(!review.ok||ACTIVE!==workout||review.target!==target)return fail(stale);
+  if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)return fail("Another workout change is saving. Try again.","busy");
+  // Stop any already-queued audio before awaiting storage. The timer tick and
+  // HR save path also see this write lock and cannot advance the old boundary.
+  intervalClockWrite=timer;
+  invalidateCardioChime();
+  let ownsWrite=false,saved=false;
+  const focusInside=!!document.activeElement?.closest("#intervalTimer");
+  try {
+    await waitForLocalActiveWrites();
+    if(ACTIVE!==workout||workout.interval!==timer||guidedWorkoutKey(workout)!==target||
+       guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)return fail(stale);
+    guidedWrite=ownsWrite=true;
+    const draft=JSON.parse(target);
+    draft.interval.end=0;
+    delete draft.interval.pausedMs;
+    saved=await RWDB.compareAndPutActive(target,draft,{intervalTransition:review.mode});
+    if(!saved||ACTIVE!==workout||workout.interval!==timer||guidedWorkoutKey(workout)!==target||
+       guidedWorkoutKey(await RWDB.get("kv","active"))!==guidedWorkoutKey(draft)||
+       ACTIVE!==workout||workout.interval!==timer||guidedWorkoutKey(workout)!==target){
+      if(ACTIVE===workout)activeSyncBase??=target;
+      queueOtherWindowRefresh();
+      return fail(stale);
+    }
+    timer.end=draft.interval.end;
+    if(review.mode==="pause"){
+      timer.pausedMs=draft.interval.pausedMs;
+      guide.clearHeartRate?.();
+    }else delete timer.pausedMs;
+    return {ok:true,message:review.mode==="pause"?"Cardio interval paused. No round was added.":
+      "Cardio interval resumed. The paused time isn’t counted."};
+  }catch{
+    if(saved){if(ACTIVE===workout)activeSyncBase??=target;queueOtherWindowRefresh();}
+    return fail("Couldn’t verify the cardio timer change. Check Train.","storage");
+  }finally{
+    if(ownsWrite)guidedWrite=false;
+    if(intervalClockWrite===timer)intervalClockWrite=null;
+    if(route()==="train"){
+      render();
+      if(focusInside&&!document.hidden)$(`#intervalTimer [data-act="${pausedIntervalMs(workout?.interval)?"intervalResume":"intervalPause"}"]`)?.focus();
+    }
+  }
+}
 function intervalHtml(timer) {
   const exercise = ACTIVE.exercises.find(e => e.uid === timer.exercise);
-  const left = Math.max(0, Math.ceil((timer.end - Date.now()) / 1000));
-  const saving = pendingSteadySave?.timer === timer || pendingIntervalSave?.timer === timer;
+  const paused=hasIntervalPauseMarker(timer), frozen=pausedIntervalMs(timer);
+  const left = Math.max(0,Math.ceil((paused?frozen:timer.end-Date.now())/1000));
+  const saving = pendingSteadySave?.timer === timer || pendingIntervalSave?.timer === timer||intervalClockWrite===timer;
   const steadyRetry = steadySaveIssue?.timer === timer;
   const retry = steadyRetry || intervalSaveIssue?.timer === timer;
   const heartSet=timer.phase==="recovery"&&exercise?.sets.find(set=>set.id===timer.sets[timer.index]);
-  const showHeart=!!heartSet&&guide.heartRateOn?.();
+  const showHeart=!paused&&!!heartSet&&guide.heartRateOn?.();
   return `<div class="timer" id="intervalTimer" role="timer"><div class="t-wrap">
     <span class="small">${timer.steady ? "Cardio" : `${timer.phase === "work" ? (/\bbrisk\b/i.test(exercise?.target?.reps) ? "Brisk effort" : "Go hard") : "Recover"} · Round ${timer.index + 1} of ${timer.sets.length}`}</span>
-    <span class="t" id="intervalLeft">${runClock(steadyRetry ? steadySaveIssue.seconds : retry ? 0 : left)}</span><span class="small">${esc(exercise?.name || "Cardio")}${retry ? (steadyRetry ? " · elapsed time held for retry" : " · timer paused; round progress held for retry") : ""}</span>
+    <span class="t" id="intervalLeft">${runClock(steadyRetry ? steadySaveIssue.seconds : retry ? 0 : left)}</span><span class="small">${esc(exercise?.name || "Cardio")}${paused?(frozen?" · Paused":" · Timer state unavailable; stop in Train"):
+      retry?(steadyRetry?" · elapsed time held for retry":" · timer paused; round progress held for retry"):""}</span>
     ${showHeart ? `<span class="small" id="intervalHeartStatus" role="status">${heartSet.hr?`Saved ${esc(heartSet.hr)} bpm.`:"Enter your average heart rate for this round."}</span>` : ""}</div>
     ${showHeart&&!heartSet.hr&&!saving&&!retry ? '<button data-act="guideHeartListen">Heart rate</button>' : ""}
+    ${!saving&&!retry&&exactIntervalRound(ACTIVE)&&(!paused||frozen)?
+      (paused?'<button data-act="intervalResume" aria-label="Resume cardio intervals">Resume</button>':
+        '<button data-act="intervalPause" aria-label="Pause cardio intervals">Pause</button>'):""}
     <button data-act="stopIntervals" ${saving ? "disabled" : ""}>${saving ? "Saving cardio…" : retry ? "Retry saving cardio" : timer.steady ? "Finish cardio" : "Stop"}</button></div>`;
 }
 let cardioChime = null;
@@ -2830,7 +2920,8 @@ function cardioTimerSignal(workout,timer,frequency,completing=false) {
   // A natural finish may remove its own timer while this short sound is
   // starting. An explicit stop cancels it; a replaced workout never owns it.
   const owns=()=>cardioChime===receipt&&ACTIVE===workout&&!workout.phaseTimer&&!workout.outdoorRun&&
-    !(workout.restEnd>Date.now())&&(workout.interval===timer||completing&&!workout.interval);
+    !(workout.restEnd>Date.now())&&!hasIntervalPauseMarker(timer)&&intervalClockWrite!==timer&&
+    (workout.interval===timer||completing&&!workout.interval);
   const receipt=cardioChime={controller,owns};
   return timerSignal(frequency,controller.signal,false,owns);
 }
@@ -2921,7 +3012,7 @@ function tickIntervals(now, stop = false) {
   if(stop)invalidateCardioChime();
   const workout = ACTIVE;
   const timer = workout?.interval;
-  if (!timer) return;
+  if (!timer||intervalClockWrite===timer) return;
   const exercise = workout.exercises.find(e => e.uid === timer.exercise);
   if (timer.steady) {
     if(pendingSteadySave?.timer===timer)return pendingSteadySave.promise;
@@ -2938,6 +3029,7 @@ function tickIntervals(now, stop = false) {
   if(pendingIntervalSave?.timer===timer)return pendingIntervalSave.promise;
   const issue=intervalSaveIssue?.timer===timer?intervalSaveIssue:null;
   if(issue)return stop?commitIntervalTransition(workout,timer,issue.now,issue.stop,true):undefined;
+  if(hasIntervalPauseMarker(timer))return stop?commitIntervalTransition(workout,timer,now,true,false):undefined;
   intervalCountdown(timer,now,stop);
   const set=exercise?.sets.find(z=>z.id===timer.sets[timer.index]);
   if(!stop&&now<timer.end&&set&&!set.done&&!exercise.skipped&&exercise.exId===timer.exId){
@@ -2960,6 +3052,18 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
     const effort=/\bbrisk\b/i.test(exercise?.target?.reps)?"brisk":"";
     const completed=[];
     let recoveryId, boundary=null;
+    if(hasIntervalPauseMarker(clock)){
+      if(!stop)return;
+      const frozen=pausedIntervalMs(clock), ready=exactIntervalRound(workout);
+      const set=ready&&exercise?.sets.find(z=>z.id===ready.set.id);
+      // Work was completed before entering recovery. Exclude all wall time
+      // spent paused, and don't create a record for an unfinished effort.
+      if(frozen&&clock.phase==="recovery"&&set){
+        logInterval(set,clock.work,Math.max(0,clock.recovery-Math.ceil(frozen/1000)),now,effort);
+        completed.push(set);
+      }
+      delete draft.interval;
+    }
     while(draft.interval){
       const set=exercise?.sets.find(z=>z.id===clock.sets[clock.index]);
       if(!set||set.done||exercise.skipped||exercise.exId!==clock.exId){
@@ -3024,7 +3128,8 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
       const recoverySet=recoveryId&&live?.sets.find(z=>z.id===recoveryId);
       if(!stop&&recoverySet&&draft.interval&&timer.end-Date.now()>=8000){
         void guide.askHeartRate?.(live,recoverySet,()=>ACTIVE===workout&&workout.interval===timer&&
-          timer.phase==="recovery"&&timer.sets[timer.index]===recoverySet.id&&Date.now()<timer.end);
+          !hasIntervalPauseMarker(timer)&&intervalClockWrite!==timer&&timer.phase==="recovery"&&
+          timer.sets[timer.index]===recoverySet.id&&Date.now()<timer.end);
       }
       if(!stop&&!draft.interval&&clock.index===clock.sets.length){
         toast("Cardio intervals complete");
@@ -3318,7 +3423,8 @@ async function playWorkoutPrompt(blob, signal) {
 // (works offline, no cost). If the phone voice is busy or unavailable, a short tick instead.
 let lastCountdown = "";
 function intervalCountdown(timer, now, stop) {
-  if (stop || document.hidden || S.settings.intervalCountdown === false || !(timer.end > now)) return;
+  if (stop || document.hidden || S.settings.intervalCountdown === false || hasIntervalPauseMarker(timer)||
+      intervalClockWrite===timer || !(timer.end > now)) return;
   const left = Math.ceil((timer.end - now) / 1000), key = `${timer.exercise}:${timer.index}:${timer.phase}:${left}`;
   if (left < 1 || left > 3 || key === lastCountdown) return;
   lastCountdown = key;
@@ -3848,6 +3954,10 @@ function previewOccupiedNextStation(workout,completedExercise) {
 }
 async function dispatchGuidedAction(action) {
   const workout = ACTIVE, next = nextOpenSet(), set = next?.e.sets[next.si];
+  if(intervalEditIntent(action?.type)){
+    if(typeof action.target!=="string")return {ok:false,message:"The cardio interval changed. Review it in Train."};
+    return changeIntervalClock(workout,action.type,action.target,true);
+  }
   if(action?.type==="get_rest_timer")return {ok:true,message:await liftingRestReadback()};
   if(action?.type==="pause_rest_timer"||action?.type==="resume_rest_timer"){
     if(typeof action.target!=="string")return {ok:false,message:"The rest timer changed. Review it in Train."};
@@ -4442,6 +4552,58 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
 }
 function savedSetFeedbackAllowed(session, exercise, set) {
   return ["repwright","past-workout"].includes(session?.source) && !!set?.done && exercise?.sets.includes(set);
+}
+function historySetRirAllowed(session,exercise,set) {
+  return savedSetFeedbackAllowed(session,exercise,set)&&!session.completionOnly&&exercise.kind==="strength"&&
+    !exercise.skipped&&!exercise.timed&&!exercise.assisted&&!exercise.sides&&!exercise.group&&set.t==="n"&&!set.side;
+}
+function openHistorySetRir(session,exercise,set) {
+  if(!historySetRirAllowed(session,exercise,set))return;
+  const ei=session.exercises.indexOf(exercise),si=exercise.sets.indexOf(set);
+  if(ei<0||si<0||route()!=="session"||routeArg()!==session.id||!SESS.includes(session))return;
+  const expected=JSON.stringify(session), previous=validActualRir(set.rir)?String(set.rir):"none";
+  const label=setLabelSeq(exercise)[si];
+  const options=[["none","Not recorded"],...Array.from({length:11},(_,value)=>[String(value),String(value)])];
+  const dialog=sheet(`<h3>Edit reps in reserve</h3>
+    <p class="small">${esc(exercise.name)} · Set ${esc(label)} · ${esc(fmtDate(session.start))}</p>
+    <form class="stack" id="historySetRirForm">
+      <label class="f">Reps in reserve<select name="rir">${options.map(([value,text])=>`<option value="${value}" ${previous===value?"selected":""}>${text}</option>`).join("")}</select></label>
+      <p class="small mute">Enter how many good-form reps you had left on this completed set. Zero is a rating; choose Not recorded to remove it. Other workout details stay the same.</p>
+      <p class="small" role="status"></p>
+      <div class="row"><button class="btn pri">Save rating</button><button class="btn" type="button" data-act="close">Cancel</button></div>
+    </form>`);
+  const form=dialog.querySelector("form"),button=form.querySelector("button"),message=form.querySelector('[role="status"]');
+  const show=text=>{if(dialog.isConnected)message.textContent=text;};
+  const current=()=>dialog.isConnected&&route()==="session"&&routeArg()===session.id&&
+    SESS.includes(session)&&JSON.stringify(session)===expected;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(button.disabled)return;
+    const value=String(new FormData(form).get("rir")??"");
+    if(value!=="none"&&!/^(?:[0-9]|10)$/.test(value))return show("Choose a whole number from 0 to 10, or Not recorded.");
+    if(!current())return show("This workout changed. Reopen History before editing the rating.");
+    if(value===previous)return show("That rating is already saved.");
+    const draft=JSON.parse(expected), entry=draft.exercises[ei].sets[si];
+    if(value==="none")delete entry.rir;
+    else entry.rir=Number(value);
+    button.disabled=true;
+    try{
+      if(!await RWDB.compareAndPutCardioSession(session.id,expected,draft)){
+        queueOtherWindowRefresh();
+        return show("This workout changed. Reopen History before editing the rating.");
+      }
+      if(JSON.stringify(await RWDB.get("sessions",session.id))!==JSON.stringify(draft)){
+        queueOtherWindowRefresh();
+        return show("Couldn’t verify the rating. Reopen History to check what was saved.");
+      }
+      if(current()){
+        SESS[SESS.indexOf(session)]=draft;
+        closeSheet();render();
+        toast(value==="none"?"Reps-in-reserve rating removed.":"Reps-in-reserve rating saved.");
+      }else queueOtherWindowRefresh();
+    }catch{show("Couldn’t verify the rating. Reopen History to check what was saved.");}
+    finally{button.disabled=false;}
+  };
 }
 function historyStrengthSetAllowed(session,exercise,set) {
   return ["repwright","past-workout"].includes(session?.source)&&!session.completionOnly&&
@@ -5417,7 +5579,10 @@ VIEWS.session = () => {
   }).join("")}</div></details>`:""}
   ${e.sets.some(set=>savedSetFeedbackAllowed(s,e,set)) ? `<details><summary>Log or edit set feedback</summary><div class="row">${e.sets.map((set,si) => {
       const label = setLabelSeq(e)[si];
-      return savedSetFeedbackAllowed(s,e,set) ? `<button class="btn sm" data-act="historySetFeedback" data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}" aria-label="${esc(e.name)}, set ${esc(label)} feedback">Set ${esc(label)} feedback</button>` : "";
+      if(!savedSetFeedbackAllowed(s,e,set))return "";
+      const labelText=`${esc(e.name)}, set ${esc(label)}`, target=`data-id="${esc(s.id)}" data-ei="${ei}" data-si="${si}"`;
+      return `<button class="btn sm" data-act="historySetFeedback" ${target} aria-label="${labelText} feedback">Set ${esc(label)} feedback</button>`
+        +(historySetRirAllowed(s,e,set)?`<button class="btn sm" data-act="historySetRir" ${target} aria-label="${labelText} reps in reserve">Set ${esc(label)} reps in reserve</button>`:"");
     }).join("")}</div></details>` : ""}</div>`).join("")}
   ${s.exercises.some(e => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run)) ? `<details class="card"><summary>Cardio distance settings</summary>${s.exercises.map((e,i) => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run) ? `<div class="stack"><b>${esc(e.name)}</b>${cardioDistanceFields(e,i,s.id)}</div>` : "").join("")}</details>` : ""}
   ${s.source === "repwright" ? `<div class="card stack"><h3>Exercise feedback</h3>${s.exercises.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(s,e,i)}</div>`).join("")}</div>` : ""}
@@ -8379,7 +8544,7 @@ function liveCoach(previewOnly = false) {
       if(commandEnabled&&!localIntent.casual&&["confirm","cancel"].includes(restIntent)&&releaseGuidance.privateApproval?.(
         Math.max(recentMovementNoWriteReply(words,localIntent)??0,recentRestNoWriteReply(words,localIntent)??0)))
         return releaseGuidance.command?.(words,signal,options);
-      if(restIntent==="get_rest_timer"||restTimerEditIntent(restIntent)){
+      if(restIntent==="get_rest_timer"||restTimerEditIntent(restIntent)||intervalEditIntent(restIntent)){
         releaseGuidance.revokePrivateReview?.();
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
@@ -8407,7 +8572,7 @@ function liveCoach(previewOnly = false) {
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
       if(cardio||actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
-         coachUnscopedPhaseRequest(words)||pairedPhaseQuestion()||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
+         coachUnscopedPhaseRequest(words)||pairedPhaseQuestion()||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
         if(r)return {text:r.text,quiet:true};
@@ -8426,6 +8591,8 @@ function liveCoach(previewOnly = false) {
       if(setRirStatusRequested(words))
         return {text:"Use the on-device Coach check-in to read your saved reps-in-reserve rating.",saved:false};
       const timerIntent=RWGuided.parse(words).type;
+      if(intervalEditIntent(timerIntent)||pendingCoachChange()?.intervalTimer)
+        return {text:"Use the local cardio timer review in BeyondRep. Nothing was changed here.",saved:false};
       if(timerIntent==="get_rest_timer"||restTimerEditIntent(timerIntent)||pendingCoachChange()?.restTimer)
         return {text:"Use the written rest review in BeyondRep to control the timer. Nothing was changed here.",saved:false};
       if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
@@ -8437,7 +8604,7 @@ function liveCoach(previewOnly = false) {
     onEnd:previewOnly ? null : noteVoiceEnd,
     pendingCommand:!previewOnly ? () => {
       const pending=pendingCoachChange();
-      return pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer?pending.title:releaseGuidance.pending?.();
+      return pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer?pending.title:releaseGuidance.pending?.();
     } : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
       observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback,notice:releaseGuidance.notice} : undefined,
@@ -9100,7 +9267,8 @@ function coachSetStatusRequest(question) {
   const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"")
     .replace(/^(?:(?:hey|ok|okay) )?coach[,.:]? +/,"");
   const history=/last workout$/.test(q);
-  const rir=/^(?:how many reps in reserve (?:did i (?:log|record|save)|were (?:logged|recorded|saved)) (?:for|on)|what (?:was|is) (?:my |the )?(?:logged |saved )?rir (?:for|on)) (?:my |the )?last (?:logged )?set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
+  const rir=/^(?:how many (?:reps in reserve|rir) (?:did i (?:log|record|save)|were (?:logged|recorded|saved)) (?:for|on)|what (?:was|is) (?:my |the )?(?:logged |saved |reported )?rir (?:for|on)) (?:my |the )?last (?:logged )?set(?: (?:in|from) (?:my|the) last workout)?$/.test(q)||
+    /^how many reps (?:did i have left|were left) (?:in (?:the|my) tank|in reserve) (?:for|on|after) (?:my |the )?last (?:logged )?set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
   if(rir)return {mode:"rir",history};
   const request = /^(?:(?:show|read) (?:me )?|did (?:you|coach) (?:save|log) )?(?:(?:my|the) )?last set feedback(?: (?:in|from) (?:my|the) last workout)?$/.test(q) ||
     /^(?:is|was) (?:my|the) last set feedback (?:saved|logged)(?: (?:in|from) (?:my|the) last workout)?$/.test(q) ||
@@ -9629,7 +9797,8 @@ function offerCoachChange(q, proposal, apply, say = null) {
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
-    ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{})};
+    ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
+    ...(proposal.intervalTimer?{intervalTimer:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change});
 }
 async function confirmCoachChange(id) {
@@ -10262,6 +10431,19 @@ async function coachRestTimer(q,type) {
       return result.ok?result:{...result,stale:result.reason!=="storage"};
     },review.title+"? Your workout log will stay unchanged.");
 }
+async function coachIntervalTimer(q,type) {
+  const active=ACTIVE, review=localIntervalReview(active,type);
+  if(!review.ok)return coachPost(q,review.message,{restNoWriteAt:Date.now()});
+  const expires=Date.now()+90000;
+  return offerCoachChange(q,{title:review.title,scopeLabel:"This cardio round only",intervalTimer:true,
+    rows:[{label:review.location,before:review.mode==="pause"?"Counting down":"Paused",after:review.mode==="pause"?"Pause":"Resume"}]},
+    async()=>{
+      if(ACTIVE!==active||Date.now()>=expires)
+        return {ok:false,stale:true,message:"This cardio timer review changed or expired. Review it in Train."};
+      const result=await dispatchGuidedAction({type,target:review.target});
+      return result.ok?result:{...result,stale:result.reason!=="storage"};
+    },review.title+"? "+review.location+". Time spent paused won’t count.");
+}
 async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
@@ -10269,6 +10451,7 @@ async function coachChangeTurn(q, stage = "all") {
   const rir=actualRirIntent(q);
   if(rir){await coachLocalSetRir(q,rir);return true;}
   if(cardioMetricPairIntent(parsed.type)){await coachActiveCardioMetricPair(q,parsed);return true;}
+  if(intervalEditIntent(parsed.type)){await coachIntervalTimer(q,parsed.type);return true;}
   if(restTimerEditIntent(parsed.type)){await coachRestTimer(q,parsed.type);return true;}
   if(parsed.type==="get_rest_timer"){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
   const privateRirRead=setRirStatusRequested(q);
@@ -12050,6 +12233,11 @@ document.addEventListener("click", async e => {
       openHistoryCardioHeartRate(session,exercise,set);
       break;
     }
+    case "historySetRir": {
+      const session=SESS.find(row=>row.id===b.dataset.id),exercise=session?.exercises[ei];
+      openHistorySetRir(session,exercise,exercise?.sets[si]);
+      break;
+    }
     case "historySetFeedback": {
       const session = SESS.find(s=>s.id===b.dataset.id), exercise = session?.exercises[ei], set = exercise?.sets[si];
       if (savedSetFeedbackAllowed(session,exercise,set)) feedbackEditor(session,exercise,set);
@@ -12085,6 +12273,8 @@ document.addEventListener("click", async e => {
       break;
     }
     case "startIntervals": startIntervals(A?.exercises[ei]); break;
+    case "intervalPause": await changeIntervalClock(A,"pause_cardio_interval",guidedWorkoutKey(A)); break;
+    case "intervalResume": await changeIntervalClock(A,"resume_cardio_interval",guidedWorkoutKey(A)); break;
     case "stopIntervals": await tickIntervals(Date.now(), true); break;
     case "doneSet": await completeManualSet(ei, si); break;
     case "addSet": { const e2 = A.exercises[ei], ss = e2.sets; const l = ss[ss.length - 1] || {}; if (e2.sides) { ss.push(blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"L"}), blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"R"})); } else ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
@@ -12330,6 +12520,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "guideHeartListen": {
+      if(hasIntervalPauseMarker(A?.interval)||intervalClockWrite)return;
       const timer=A?.interval, exercise=A?.exercises.find(row=>row.uid===timer?.exercise);
       const set=timer?.phase==="recovery"&&exercise?.sets.find(row=>row.id===timer.sets[timer.index]);
       if(set){
@@ -12568,7 +12759,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:nextOpenSet, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;

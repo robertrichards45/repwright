@@ -167,6 +167,67 @@ async def main():
         assert fixed["exercises"][0]["sets"][0]["hr"]=="151" and "hrSource" not in fixed["exercises"][0]["sets"][0]
         await page.reload()
         await expect(page.get_by_text("Avg. heart rate 151 bpm (entered)",exact=False)).to_be_visible()
+        await page.evaluate("""async()=>{
+          const t=Date.now()-3600000;
+          await RWDB.put('sessions','rir-history',{id:'rir-history',name:'Private rating fixture',
+            source:'repwright',start:t,end:t+180000,workoutNote:'Private workout note',
+            setCount:2,volumeLb:2025,prs:[],coachReview:{status:'ready',summary:'Prior unchanged Coach review'},
+            exercises:[{uid:'b',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',sets:[
+              {id:'a',t:'n',done:true,at:t+30000,w:'135',r:'8',u:'lb',rir:3},
+              {id:'b',t:'n',done:true,at:t+60000,w:'135',r:'7',u:'lb',rpe:'8',
+                feedback:{effort:'hard',note:'Private existing set note'}}]}]});
+        }""")
+        await page.goto(BASE+"/#session/rir-history")
+        await page.reload()
+        read_rir=lambda:page.evaluate("()=>RWDB.get('sessions','rir-history')")
+        unaffected=lambda:page.evaluate("async()=>[await RWDB.get('kv','active'),(await RWDB.all('sessions')).filter(([k])=>k!=='rir-history')]")
+        initial=await read_rir()
+        siblings=await unaffected()
+        opening=page.get_by_role("button",name="Barbell bench press, set 2 reps in reserve",exact=True)
+        modal=page.get_by_role("dialog",name="Edit reps in reserve")
+        rating=modal.get_by_role("combobox",name="Reps in reserve",exact=True)
+        save_rating=modal.get_by_role("button",name="Save rating",exact=True)
+        async def edit_rir():
+            await expect(page.get_by_role("heading",name="Private rating fixture")).to_be_visible()
+            if not await opening.is_visible():
+                await page.get_by_text("Log or edit set feedback",exact=True).click()
+            await opening.click()
+            await expect(modal).to_be_visible()
+        await edit_rir()
+        await expect(rating).to_have_value("none")
+        await rating.select_option("0")
+        assert await read_rir()==initial
+        await modal.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(modal).not_to_be_visible()
+        assert await read_rir()==initial
+        await edit_rir()
+        await rating.select_option("0")
+        await save_rating.click()
+        await expect(modal).not_to_be_visible()
+        with_zero=await read_rir()
+        expected={**initial,"exercises":[{**initial["exercises"][0],"sets":[
+            initial["exercises"][0]["sets"][0],{**initial["exercises"][0]["sets"][1],"rir":0}]}]}
+        assert with_zero==expected and type(with_zero["exercises"][0]["sets"][1]["rir"]) is int
+        await page.reload()
+        await expect(page.locator("[data-set-feedback]").filter(has_text="Private existing set note")).to_contain_text("0 reps in reserve")
+        await edit_rir()
+        await expect(rating).to_have_value("0")
+        await rating.select_option("none")
+        await save_rating.click()
+        await expect(modal).not_to_be_visible()
+        assert await read_rir()==initial
+        await page.reload()
+        await expect(page.locator("[data-set-feedback]").filter(has_text="Private existing set note")).not_to_contain_text("0 reps in reserve")
+        await edit_rir()
+        await rating.select_option("9")
+        winner=await page.evaluate("""async()=>{
+          const row=await RWDB.get('sessions','rir-history');
+          row.exercises[0].sets[1].rir=4;row.workoutNote='Newer private workout note';
+          await RWDB.put('sessions',row.id,row);return row;
+        }""")
+        await save_rating.click()
+        await expect(modal.get_by_role("status")).to_contain_text("This workout changed")
+        assert await read_rir()==winner and await unaffected()==siblings
         assert not posts, posts
         assert not errors, errors
         await browser.close()

@@ -199,10 +199,10 @@ background:radial-gradient(120% 80% at 50% 0%,rgba(210,15,42,.28),rgba(11,11,12,
 .timer{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:40;display:flex;align-items:center;gap:10px;background:var(--ink);color:var(--bg);padding:8px 10px 8px 16px;border-radius:16px;box-shadow:0 10px 30px #0005;width:min(440px,94vw)}
 .timer .t{font:700 calc(28px * var(--ts,1))/1 var(--fd);flex:1}
 .timer button{min-height:40px;padding:0 12px;border-radius:10px;border:0;background:color-mix(in srgb,var(--bg) 18%,transparent);color:inherit;font-weight:700;cursor:pointer}
-#timer{flex-wrap:wrap;gap:8px}
-#timer .t-wrap{min-width:min(100%,calc(75px * var(--ts,1)))}
-#timer button{min-width:44px}
-@media(max-width:390px){#timer{gap:6px}#timer button{padding-inline:9px}}
+#timer,#intervalTimer{flex-wrap:wrap;gap:8px}
+#timer .t-wrap,#intervalTimer .t-wrap{min-width:min(100%,calc(75px * var(--ts,1)))}
+#timer button,#intervalTimer button{min-width:44px}
+@media(max-width:390px){#timer,#intervalTimer{gap:6px}#timer button,#intervalTimer button{padding-inline:9px}}
 @media(min-width:900px){.timer{bottom:20px}}
 .chatlog{display:grid;gap:10px}
 .cc-card{margin-top:10px;padding:12px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,0));display:grid;gap:8px;white-space:normal}

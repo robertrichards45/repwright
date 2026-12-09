@@ -173,6 +173,64 @@ async def pending_cardio_chime_ownership(browser):
     await unlock()
     assert await page.evaluate("()=>cardioTones")==[], "a stopped interval cannot play its delayed recovery chime"
 
+    await seed("paused-recovery")
+    original=await page.evaluate("()=>RWDB.get('kv','active')")
+    pause_at=await page.evaluate("()=>Date.now()")
+    await page.locator('#intervalTimer [data-act=intervalPause]').evaluate("button=>button.click()")
+    await expect(page.locator('#intervalTimer [data-act=intervalResume]')).to_be_visible()
+    paused=await page.evaluate("()=>RWDB.get('kv','active')")
+    remaining=original["interval"]["end"]-pause_at
+    assert paused=={**original,"interval":{**original["interval"],"end":0,"pausedMs":remaining}}
+    await unlock()
+    assert await page.evaluate("()=>cardioTones")==[], "pausing retires the still-pending recovery chime"
+    await page.clock.fast_forward(180000)
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==paused
+    assert await page.evaluate("()=>cardioTones")==[]
+    await page.reload()
+    await expect(page.locator('#intervalTimer [data-act=intervalResume]')).to_be_visible()
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==paused
+    await page.evaluate("async()=>{await armWorkoutAudio(true);window.cardioTones=[];}")
+    resume_at=await page.evaluate("()=>Date.now()")
+    await page.locator('#intervalTimer [data-act=intervalResume]').evaluate("button=>button.click()")
+    await expect(page.locator('#intervalTimer [data-act=intervalPause]')).to_be_visible()
+    running=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert running=={**original,"interval":{**original["interval"],"end":resume_at+remaining}}
+    assert await page.evaluate("()=>cardioTones")==[], "resuming is not a round boundary"
+    await page.clock.fast_forward(remaining-500)
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==running
+    await page.clock.fast_forward(1000)
+    await expect(page.get_by_text("Go hard · Round 2 of 2",exact=True)).to_be_visible()
+    round_two=await page.evaluate("()=>RWDB.get('kv','active')")
+    rows=round_two["exercises"][0]["sets"]
+    assert rows[0]["done"] and rows[0]["interval"]=={"work":30,"recovery":60}
+    assert rows[1]==original["exercises"][0]["sets"][1], rows
+    assert await page.evaluate("()=>cardioTones")==[880], "only the actual recovered boundary sounds"
+
+    # A restarted tracker can have just one unfinished work round. Start with
+    # an already logged neighbor and ensure Stop cannot invent another log.
+    await page.evaluate("""async()=>{
+      const old=await RWDB.get('kv','active'), [logged,next]=old.exercises[0].sets;
+      logged.hr=146; logged.dist='1.2';
+      await RWDB.put('kv','active',{...old,interval:{...old.interval,sets:[next.id],index:0,end:Date.now()+20000}});
+    }""")
+    await page.set_viewport_size({"width":320,"height":720})
+    await page.reload()
+    await expect(page.get_by_text("Go hard · Round 1 of 1",exact=True)).to_be_visible()
+    one_before=await page.evaluate("()=>RWDB.get('kv','active')")
+    pause_btn=page.locator('#intervalTimer [data-act=intervalPause]')
+    stop_btn=page.locator('#intervalTimer [data-act=stopIntervals]')
+    for button in [pause_btn,stop_btn]:
+        box=await button.bounding_box()
+        assert 0<=box["x"] and box["x"]+box["width"]<=320 and box["width"]>=44,box
+    await pause_btn.evaluate("button=>button.click()")
+    await expect(page.locator('#intervalTimer [data-act=intervalResume]')).to_be_visible()
+    assert (await page.evaluate("()=>RWDB.get('kv','active')"))["interval"]["pausedMs"]>0
+    await stop_btn.evaluate("button=>button.click()")
+    await expect(page.locator("#intervalTimer")).to_have_count(0)
+    after_stop=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert after_stop=={field:value for field,value in one_before.items() if field!="interval"}
+    await page.set_viewport_size({"width":390,"height":844})
+
     # Boot a passive writer before the chime starts. Its DB transaction never
     # takes the foreground from the active timer under test.
     writer=await ctx.new_page()
@@ -456,6 +514,6 @@ async def main():
         await return_from_sleep(browser)
         await pending_cardio_chime_ownership(browser)
         await browser.close()
-    print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart comparable readings; returning after expired hidden timers reconciles progress without late chimes; deferred cardio chimes survive natural completion but not stop or replacement")
+    print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart comparable readings; returning after expired hidden timers reconciles progress without late chimes; paused intervals survive reload without false chimes or extra records; delayed chimes only play for the current boundary")
 
 asyncio.run(main())
