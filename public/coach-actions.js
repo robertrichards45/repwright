@@ -140,6 +140,24 @@
   }
 
   // -------- past workout corrections --------
+  // Opt-in typed command; general History language deliberately remains separate.
+  function isExactSidedHistoryLead(text) {
+    return typeof text === "string" && /^\s*correct\s+recorded\s+sets?\b/i.test(text);
+  }
+  function parseExactSidedHistoryCorrection(text) {
+    if (typeof text !== "string" || text.length > 240 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) return null;
+    const command = /^correct +recorded +set +([1-9]\d?) +(left|right) +of +([\p{L}\p{N}][\p{L}\p{M}\p{N} '’()\-–—&/]{0,79}?) +on +(\d{4}-\d{2}-\d{2}) +to +([1-9]\d{0,2}) +reps? +at +(\d{1,4}(?:\.\d{1,2})?) +(lbs?|pounds?|kgs?|kilos?|kilograms?)(?: +(each|total))?$/iu.exec(text.trim());
+    if (!command) return null;
+    const [, ordinal, side, exercise, day, reps, weight, unit, basis] = command;
+    const [year, month, date] = day.split("-").map(Number);
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (year < 1 || month < 1 || month > 12 || date < 1 || date > days[month - 1] ||
+        +ordinal > 48 || +reps > 200 || +weight <= 0 || +weight > 2000) return null;
+    return {day, exercise:exercise.trim(), ordinal:+ordinal, side:/^l/i.test(side) ? "L" : "R", weight:+weight,
+      reps:+reps, unit:/^k/i.test(unit) ? "kg" : "lb", basis:basis?.toLowerCase() ?? null};
+  }
+
   // "yesterday on my second bench press set, I did 225 pounds for eight reps, not 205"
   function parseHistoryCorrection(text) {
     const t = normalize(text);
@@ -1488,7 +1506,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
