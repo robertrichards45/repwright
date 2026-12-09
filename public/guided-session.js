@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, savedPortionTurn, phaseGuideTurn, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -259,6 +259,7 @@ window.RWGuidedSession = (() => {
       const privateReview=()=>scope.pending?.repeatSameLoad===true||privateMetric(scope.pending?.command?.type)||scopedWrite(scope.pending?.command?.type)||timerEdit(scope.pending?.command?.type);
       release.privateApproval = after => ownsPanel()&&privateReview()&&scope.pending.expiry>Date.now()&&scope.pending.createdAt>after;
       release.revokePrivateReview = () => {if(ownsPanel()&&privateReview())scope.pending=null;};
+      release.revokeForUnscopedPain=()=>{if(ownsPanel())invalidateUnscopedPainReview(scope);};
       const isEffortReply = text => {
         const value = text.trim();
         if (!value || value.includes("?")) return false;
@@ -324,6 +325,10 @@ window.RWGuidedSession = (() => {
           if(!ownsPanel()||signal.aborted)return {text:"The workout changed.",quiet:true};
           return capabilities?.installedVoicePrivateReadback === true
             ? {text:answer,privateRead:true} : {text:"Check Train or History to see set feedback.",quiet:true};
+        }
+        if(RWGuided.isUnscopedPresentPain?.(text)){
+          invalidateUnscopedPainReview(scope);
+          return {text:presentPainReadOnly,quiet:true};
         }
         const parsed = RWGuided.parse(text);
         if(setWithRestIntent(parsed.type)||setWithRestWrite(scope.pending?.command?.type)&&["confirm","cancel"].includes(parsed.type))
@@ -755,6 +760,7 @@ window.RWGuidedSession = (() => {
     const skipFeedbackReply = text => /^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim());
     async function answerPrompt(text, target = prompted, explicit = false, spokenSkip = false, nativeAnswer = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
+      if(target.type!=="effort"&&RWGuided.isUnscopedPresentPain?.(text))return showUnscopedPain();
       if(privateSetStatusRequested?.(text)||actualRirIntent?.(text))
         return explicit?submit(text,target,true):status("Use Voice check-in or type the set question. Nothing was saved.");
       if (target.type === "heartRate") return logHeartRate(text,target,nativeAnswer);
@@ -1924,8 +1930,23 @@ window.RWGuidedSession = (() => {
       session.restSkipRefusedAt=Date.now();
       if(hadPending)render();
     }
+    function invalidateUnscopedPainReview(scope){
+      const changed=!!(scope.pending||scope.stationChoice);
+      scope.pending=null;
+      delete scope.stationChoice;
+      if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+      scope.movementReadAt=Date.now();
+      if(scope.localTurn)scope.localTurn.quiet=true;
+      if(changed)render();
+    }
+    function showUnscopedPain(){
+      invalidateUnscopedPainReview(session);
+      return status(presentPainReadOnly);
+    }
     async function submit(text, expectedPrompt, explicitFeedback = false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
+      if(RWGuided.isUnscopedPresentPain?.(text)&&!(expectedPrompt?.type==="effort"&&currentPrompt(expectedPrompt)))
+        return showUnscopedPain();
       const {ACTIVE,S} = state();
       const reply = message => say(message,true);
       const occupied=stationPhrase(text);

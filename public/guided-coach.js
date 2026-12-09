@@ -246,6 +246,14 @@
     return set.type==="set"&&(set.bodyweight||set.load!=null&&set.unit)
       ? {...set,type:"log_set_with_rest",ordinal,restSeconds}:invalid;
   }
+  // A plain report of present pain is not automatically feedback for a set.
+  // Keep this separate from the anchored workout-feedback parser.
+  function isUnscopedPresentPain(text){
+    if(typeof text!=="string"||text.length>100||/[?\u0000-\u001f\u007f-\u009f]/.test(text))return false;
+    const clean=text.normalize("NFKC").trim().toLowerCase()
+      .replace(/^(?:(?:hey|ok|okay) )?coach(?:[,:])? +/,"").replace(/[.!]+$/,"").replace(/ +/g," ");
+    return /^my (?:(?:left|right) )?(?:(?:upper|lower|middle) back|back|knee|shoulder|wrist|elbow|hip|ankle|foot|hand|neck|forearm|calf|thigh|heel) (?:hurts|is hurting|aches|is aching|is in pain)(?: (?:right now|now))?$/.test(clean);
+  }
   function parse(input) {
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
@@ -692,7 +700,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {isUnscopedPresentPain, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, nextMovementQuestion, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

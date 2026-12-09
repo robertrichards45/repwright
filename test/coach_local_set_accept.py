@@ -1038,12 +1038,88 @@ async def numbered_set_once_rest(browser):
     assert after[1]==baseline[1] and posted==[]
     await ctx.close()
 
+async def current_pain_is_not_retroactive_feedback(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    unexpected=[]
+    async def local(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            unexpected.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,guideSpoken:false,guideEffort:false,guideAutoStart:false,guidedWarmupOffer:false});
+      await RWDB.put('kv','state',s);
+      const now=Date.now();
+      await RWDB.put('kv','active',{id:'current-pain-target',name:'Local check-in fixture',start:now-300000,swaps:[],
+        exercises:[
+          {uid:'already-benched',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',role:'main',
+            target:{sets:1,reps:'8',rest:30},sets:[{id:'past-bench',t:'n',r:'8',w:'135',u:'lb',done:true,at:now-45000}]},
+          {uid:'next-squat',exId:'barbell-back-squat',name:'Barbell back squat',kind:'strength',role:'main',
+            target:{sets:1,reps:'5',rest:30},sets:[{id:'pending-squat',t:'n',r:'',w:'',u:'lb',done:false}]}
+        ]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    before=await read()
+    status=page.locator("#guidedStatus")
+    confirm=page.locator('[data-act="guideConfirm"]')
+    async def say(words):
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        checkin=page.get_by_role("dialog",name="Coach check-in")
+        await checkin.locator("#guideInput").fill(words)
+        await checkin.get_by_role("button",name="Send",exact=True).click()
+        await expect(checkin).to_have_count(0)
+
+    async def caution():
+        await say("My knee hurts")
+        await expect(status).to_contain_text("Stop the movement if it hurts")
+        await expect(status).to_contain_text("Nothing was logged")
+        await expect(confirm).to_have_count(0)
+        assert await read()==before
+
+    await caution()
+    await say("First set done: five reps at 95 pounds")
+    await expect(confirm).to_be_visible()
+    await expect(status).to_contain_text("Barbell back squat")
+    assert await read()==before
+    await caution()
+    await say("yes")
+    await expect(confirm).to_have_count(0)
+    assert await read()==before, "an unrelated yes after a safety note cannot log the squat or edit the bench"
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await field.fill("My knee hurts")
+    await field.press("Enter")
+    reply=page.locator("#chat .msg.a").last
+    for marker in ("Stop the movement if it hurts","Nothing was logged"):
+        await expect(reply).to_contain_text(marker)
+    await expect(page.locator('[data-act="coachChangeConfirm"]')).to_have_count(0)
+    assert await read()==before
+    assert not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await built_in_front_plank(browser)
         await scheduled_hollow_hold(browser)
         await timed_guided_review(browser)
+        await current_pain_is_not_retroactive_feedback(browser)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         paid=[]
         async def route(r):
