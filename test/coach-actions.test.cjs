@@ -634,6 +634,25 @@ test("Guided's written mixed check-in allows only one exact food and one workout
   ]) assert.deepEqual(C.parseGuidedPortionSnapshot(text),{unsupported:true},text);
 });
 
+test("skipping one explicit set cannot fall through to generic tail trimming",()=>{
+  assert.deepEqual(C.parseSkipWorkingSet("Skip set 2 of Barbell bench press today"),
+    {scope:"current",mode:"ordinal",ordinal:2,exercise:"barbell bench press"});
+  assert.deepEqual(C.parseSkipWorkingSet("Skip the final set of bench press"),
+    {scope:"current",mode:"final",ordinal:null,exercise:"bench press"});
+  assert.deepEqual(C.parseSkipWorkingSet("Hey Coach, skip the next working set only."),
+    {scope:"current",mode:"next",ordinal:null,exercise:null});
+  for(const words of ["Skip set 2", "Skip set 2 of bench press tomorrow", "Skip set 2 of bench press; start rest",
+    "Skip the final set of bench press or dumbbell curl", "Skip set 49 of bench press",
+    "Skip the last two sets of bench press", "Skip the next set only from now on"]){
+    assert.deepEqual(C.parseSkipWorkingSet(words),{scope:"unsupported"},words);
+    assert.equal(C.parseRemaining(words),null,words);
+  }
+  assert.equal(C.parseRemaining("Skip the final set of bench press"),null);
+  assert.equal(C.parseSkipWorkingSet("Skip this exercise"),null);
+  assert.equal(C.parseSkipWorkingSet("Skip the rest timer"),null);
+  assert.equal(C.parseRemaining("Skip the final two sets").removeSets,2);
+});
+
 test("an exact named set question only requests a current readback",()=>{
   assert.deepEqual(C.parseCurrentNamedSetStatus("What did I log for set 1 of Barbell bench press?"),
     {number:1,exercise:"barbell bench press"});
