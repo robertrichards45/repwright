@@ -1894,6 +1894,21 @@ function setLabelSeq(exercise){
   const order=verifiedFinishedSetPositions(exercise)||deriveSetPositions(exercise);
   return exercise.sets.map((set,i)=>ordinarySetLabel(set,order[i]));
 }
+// A historical label is eligible for typed correction only if Finish
+// verified the complete original L/R sequence. Legacy and sparse rows
+// keep their existing History editor; never infer their provenance.
+function completeSidedHistoryRowIds(exercise,start,end){
+  const rows=exercise?.sets;
+  if(exercise?.kind!=="strength"||exercise.sides!==true||exercise.skipped||exercise.assisted||exercise.timed||
+     exercise.group||typeof exercise.uid!=="string"||!exercise.uid||typeof exercise.exId!=="string"||!exercise.exId||
+     !Array.isArray(rows)||rows.length<2||rows.length>96||rows.length%2||
+     !Number.isFinite(start)||!Number.isFinite(end)||end<=start)return null;
+  if(!rows.every((set,i)=>set?.t==="n"&&set.done===true&&!set.excludeFromWorkout&&set.recordedPosition==null&&
+     set.side===(i%2?"R":"L")&&typeof set.id==="string"&&set.id&&
+     Number.isFinite(set.at)&&set.at>=start&&set.at<=end&&!builtInTimedHold(exercise,set)))return null;
+  const rowIds=rows.map(set=>set.id);
+  return new Set(rowIds).size===rows.length?rowIds:null;
+}
 function shareRowOrder(set,order){
   return set.t==="w"?`W${order.shared}`:set.t==="d"?`D${order.shared}`:
     `Set ${order.shared}${set.side?(set.side==="L"?" left":" right"):""}`;
@@ -6089,7 +6104,9 @@ async function finishWorkout(expected) {
     const positions=deriveSetPositions(e);
     const rows=e.sets.flatMap((set,index)=>recordedSet(e,set)?[{set,order:positions[index]}]:[]);
     const sparse=rows.some(({order},i)=>order.position!==i+1);
-    return {...e,sets:rows.map(({set,order})=>{
+    const {sidedHistoryEvidence:_unverifiedEvidence,...exercise}=e;
+    const rowIds=completeSidedHistoryRowIds(e,A.start,end);
+    return {...exercise,...(rowIds?{sidedHistoryEvidence:{version:1,rowIds}}:{}),sets:rows.map(({set,order})=>{
       if(!sparse&&!set.recordedPosition)return set.done?set:{...set,done:true};
       const {recordedPosition,...clean}=set;
       return {...clean,done:true,...(sparse?{recordedPosition:order}:{})};
@@ -9485,10 +9502,10 @@ function liveCoach(previewOnly = false) {
       if(resume){const result=await resume;return signal.aborted?null:{text:result.text,quiet:true};}
       const start=coachStartTodayWorkout(words,()=>!signal.aborted);
       if(start){const result=await start;return {text:result.text,quiet:true};}
-      if(coachNumberedSideLead.test(words.trim())){
+      if(isExactSidedHistoryLead(words)||coachNumberedSideLead.test(words.trim())){
         releaseGuidance.revokeUnrelatedReview?.();
         scopedReadOnlyAt=Date.now();
-        return {text:coachNumberedSideHint,quiet:true};
+        return {text:isExactSidedHistoryLead(words)?exactSidedHistoryTextHint:coachNumberedSideHint,quiet:true};
       }
       const localIntent=RWGuided.parse(words), restIntent=localIntent.type;
       if(scopedReadOnlyAt!==null&&Date.now()-scopedReadOnlyAt<90000&&
@@ -9574,6 +9591,7 @@ function liveCoach(previewOnly = false) {
     }:undefined,
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
+      if(isExactSidedHistoryLead(words))return {text:exactSidedHistoryTextHint,saved:false};
       if(coachRestFoodRequest(words))return {text:combinedRestFoodHint,saved:false};
       if(coachNumberedSideLead.test(words.trim()))return {text:coachNumberedSideHint,saved:false};
       // A generative provider cannot stage or confirm a correction of actual
@@ -9670,7 +9688,7 @@ VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => {
   e.preventDefault();
   if(coachBusy)return;
   const field=$("#coachIn"),v=field.value.trim();
-  if(v){field.value="";ask(v);}
+  if(v){field.value="";ask(v,{typedHere:e.isTrusted});}
 }; };
 function reviewCoachBuilder(intent){
   const profile=S.profile, allowedMinutes=Array.from({length:22},(_,i)=>15+i*5), allowedDays=[1,2,3,4,5,6];
@@ -11265,7 +11283,7 @@ async function coachSessionWrite(sessionId, expected, mutate) {
   if (JSON.stringify(stored) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t confirm the change saved. Check History before trying again."};
   return {ok:true, stored};
 }
-async function coachHistorySetWrite(sessionId, ei, si, weight, reps, expected) {
+async function coachHistorySetWrite(sessionId, ei, si, weight, reps, expected, exactGuard=null) {
   const session = SESS.find(s => s.id === sessionId);
   if (!session || JSON.stringify(session) !== expected) return {ok:false, stale:true, message:"That workout changed since I suggested this. Ask me again."};
   const exercise = session.exercises[ei], set = exercise?.sets[si];
@@ -11276,7 +11294,10 @@ async function coachHistorySetWrite(sessionId, ei, si, weight, reps, expected) {
   updated.w = String(weight); updated.r = String(reps);
   draft.volumeLb = strengthVolumeLb(draft.exercises);
   if (draft.coachReview) draft.coachReview.status = "stale";
-  const result = await RWDB.correctCompletedSet(session.id, expected, current => RWRecords.correctedHistory(current, draft, exercise.exId, S.settings.units, exercise.loadBasis || ""));
+  const result = await RWDB.correctCompletedSet(session.id, expected, current => {
+    if(exactGuard&&!exactGuard(current))return null;
+    return RWRecords.correctedHistory(current,draft,exercise.exId,S.settings.units,exercise.loadBasis||"");
+  });
   if (!result.saved) { otherWindowChanged = true; return {ok:false, stale:true, message:"That workout changed in another window. Ask me again."}; }
   for (const {entry, expected:old} of result.changes) {
     const index = SESS.findIndex(row => row.id === entry.id);
@@ -12210,6 +12231,91 @@ async function coachResume(q, asked, scope) {
   coachChangeQuestion = null;
   return coachPost(q, hints[scope] || hints.program);
 }
+const exactSidedHistoryTextHint="Use typed Coach chat to review and approve an exact dated left or right History correction. No set was changed.";
+let exactSidedHistoryVisit=0;
+window.addEventListener("hashchange",()=>{exactSidedHistoryVisit++;});
+const isExactSidedHistoryLead=text=>RWCoachActions.isExactSidedHistoryLead(text);
+function exactSidedHistoryTarget(sessions,intent){
+  const key=name=>typeof name==="string"?name.trim().normalize("NFKC").replace(/\s+/g," ").toLowerCase():"";
+  const wanted=key(intent.exercise), matches=[];
+  for(const session of sessions){
+    if(session?.completionOnly||!Number.isFinite(session?.start)||ymd(new Date(session.start))!==intent.day||
+       !Array.isArray(session.exercises))continue;
+    session.exercises.forEach((exercise,ei)=>{
+      if(key(exercise?.name)===wanted)matches.push({session,exercise,ei});
+    });
+  }
+  if(matches.length!==1)return null;
+  const {session,exercise,ei}=matches[0];
+  if(session.source!=="repwright"||typeof session.id!=="string"||!session.id||session.end>Date.now()||
+     session.exercises.filter(row=>row?.uid===exercise.uid).length!==1)return null;
+  const ids=completeSidedHistoryRowIds(exercise,session.start,session.end);
+  const evidence=exercise.sidedHistoryEvidence;
+  if(!ids||evidence?.version!==1||!sameJson(evidence.rowIds,ids))return null;
+  const label=String(intent.ordinal)+intent.side;
+  const indices=setLabelSeq(exercise).flatMap((value,i)=>value===label?[i]:[]);
+  if(indices.length!==1)return null;
+  const si=indices[0], row=exercise.sets[si], basis=exercise.loadBasis??null;
+  if(row.side!==intent.side||row.u!==intent.unit||!historyStrengthSetAllowed(session,exercise,row)||
+     ![null,"each","total"].includes(basis)||intent.basis!==null&&intent.basis!==basis||
+     basis==="each"&&intent.basis!=="each")return null;
+  return {session,exercise,ei,si,row,label,basis};
+}
+async function reviewExactSidedHistoryCommand(q,typedHere){
+  const visit=exactSidedHistoryVisit, active=()=>route()==="coach"&&!document.hidden&&exactSidedHistoryVisit===visit;
+  const intent=RWCoachActions.parseExactSidedHistoryCorrection(q);
+  const no=message=>coachPost(null,message,{movementNoWriteAt:Date.now()});
+  if(!typedHere)return no(exactSidedHistoryTextHint);
+  if(!intent)return no("Include one set number, left or right, the exact exercise name and date, reps and weight with units. No set was changed.");
+  const unresolved="I couldn’t verify one exact completed side with those units on that date. Choose the set directly in History. No set was changed.";
+  coachBusy=true;
+  try{
+    const sessions=(await RWDB.all("sessions")).map(([,entry])=>entry);
+    if(!active())return;
+    const target=exactSidedHistoryTarget(sessions,intent);
+    if(!target)return no(unresolved);
+    const {session,exercise,ei,si,row,label,basis}=target;
+    const expected=JSON.stringify(session);
+    if(Number(row.w)===intent.weight&&Number(row.r)===intent.reps)
+      return no("That side already has the reps and weight you gave. No set was changed.");
+    const expectedExercises=JSON.parse(JSON.stringify(session.exercises));
+    Object.assign(expectedExercises[ei].sets[si],{w:String(intent.weight),r:String(intent.reps)});
+    const unitLabel=row.u+(basis==="each"?" each":basis==="total"?" total":"");
+    // A private local answer fences old conversational approvals, even
+    // after dismissing this sheet. Only its explicit button can commit.
+    await no("Check the exact dated set in the review. Save it there if it’s the side you meant.");
+    if(!active())return;
+    const dialog=sheet(`<h3>Review exact History correction</h3>
+      <p><b>${esc(exercise.name)} · Set ${esc(label)}</b><br>${esc(session.name||"Workout")} · ${esc(intent.day)}</p>
+      <p>${esc(row.r)} reps at ${esc(row.w)} ${esc(unitLabel)} → ${esc(intent.reps)} reps at ${esc(intent.weight)} ${esc(unitLabel)}</p>
+      <p class="small mute">Only this logged side’s reps and weight change. Records and volume may be recalculated.</p>
+      <p class="small" role="status"></p>
+      <div class="row"><button type="button" class="btn pri" id="saveExactSidedHistory">Save exact correction</button>
+      <button type="button" class="btn" data-act="close">Cancel</button></div>`);
+    const button=$("#saveExactSidedHistory",dialog), status=dialog.querySelector('[role="status"]'),expires=Date.now()+60000;
+    const canSave=()=>active()&&dialog.isConnected&&$("#sheet")===dialog&&Date.now()<=expires;
+    button.onclick=async event=>{
+      if(!event.isTrusted||button.disabled)return;
+      if(!canSave()){status.textContent="That review expired. Open History or ask again.";return;}
+      button.disabled=true;
+      try{
+        const result=await coachHistorySetWrite(session.id,ei,si,intent.weight,intent.reps,expected,current=>{
+          if(!canSave())return false;
+          const checked=exactSidedHistoryTarget(current,intent);
+          return !!checked&&checked.ei===ei&&checked.si===si&&checked.row.id===row.id&&JSON.stringify(checked.session)===expected;
+        });
+        if(!result.ok){status.textContent=result.message;return;}
+        if(!sameJson(result.stored?.exercises,expectedExercises)){
+          status.textContent="I couldn’t verify the exact corrected row. Check History before trying again.";return;
+        }
+        if(dialog.isConnected&&$("#sheet")===dialog)closeSheet();
+        if(active())await no(`Saved ${exercise.name} · Set ${label} · ${intent.day}: ${intent.reps} reps at ${intent.weight} ${unitLabel}.`);
+      }catch{status.textContent="I couldn’t verify the correction. Check History before trying again.";}
+      finally{button.disabled=false;}
+    };
+  } catch{if(active())await no(unresolved);}
+  finally{coachBusy=false;if(active())render();}
+}
 async function coachHistory(q, request) {
   const plan = RWCoachActions.planHistoryCorrection(SESS, request, coachKnownExercises(), Date.now());
   if (plan.historyCorrectionNoWrite) {
@@ -12957,9 +13063,13 @@ async function coachFromFeedback(q, want) {
   return true;
 }
 
-async function ask(q) {
+async function ask(q,{typedHere=false}={}) {
   if (coachBusy) return;
   if(route()==="coach"){
+    if(RWCoachActions.isExactSidedHistoryLead(q)){
+      await reviewExactSidedHistoryCommand(q,typedHere);
+      return;
+    }
     const restFood=coachRestFoodRequest(q);
     if(restFood){
       coachBusy=true;
@@ -14712,7 +14822,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,typedReviewHint:text=>coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {

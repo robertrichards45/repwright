@@ -164,6 +164,137 @@ async def sided_history_keeps_exact_row(browser):
     await ctx.close()
 
 
+async def named_sided_history_correction_requires_exact_new_evidence(browser):
+    """A freshly finished sided lift can be corrected on one trusted exact row."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                  service_workers="block",timezone_id="UTC")
+    forbidden=[]
+    async def local_only(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            forbidden.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await route.continue_()
+    await ctx.route("**/*",local_only)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const state=(await RWDB.get('kv','state'))??window.__rw.state.S, now=Date.now();
+      Object.assign(state.settings,{units:'lb',aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,
+        automaticWorkoutReviews:false,announceRecords:false});
+      await RWDB.put('kv','state',state);
+      const row=(id,side,at,w)=>({id,t:'n',done:true,side,at,w:String(w),r:'8',u:'lb'});
+      const lift={uid:'finished-cable-row',exId:'single-arm-cable-row',name:'Single-arm cable row',kind:'strength',sides:true,
+        target:{sets:2,reps:'8',rest:0},sets:[row('proof-l1','L',now-90000,30),row('proof-r1','R',now-80000,35),
+          row('proof-l2','L',now-70000,40),row('proof-r2','R',now-60000,40)]};
+      lift.sets[1].feedback={effort:'right',note:'Private right side note'};
+      await RWDB.put('kv','active',{id:'exact-sided-finish',name:'Exact sided workout',start:now-120000,swaps:[],
+        exercises:[lift,{uid:'peer-bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:1,reps:'8',rest:0},sets:[{id:'peer-bench-set',t:'n',done:true,at:now-50000,w:'100',r:'8',u:'lb'}]}]});
+      const start=now-86400000-120000;
+      const legacy={...structuredClone(lift),sets:[row('legacy-l1','L',start+30000,20),row('legacy-r1','R',start+40000,25)]};
+      await RWDB.put('sessions','legacy-sided',{id:'legacy-sided',source:'repwright',name:'Legacy sided workout',start,end:start+60000,
+        setCount:1,prs:[],exercises:[legacy]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Finish",exact=True).first.click()
+    recap=page.get_by_role("dialog")
+    await expect(recap.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+    await recap.get_by_role("link",name="View session",exact=True).click()
+    await expect(page.get_by_role("heading",name="Exact sided workout",exact=True)).to_be_visible()
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    read=lambda:page.evaluate("""()=>Promise.all([RWDB.get('sessions','exact-sided-finish'),
+      RWDB.get('sessions','legacy-sided'),RWDB.get('kv','active')])""")
+    before=await read()
+    assert not before[2],"Finish actually ended the local active workout"
+    assert before[0]["exercises"][0]["sidedHistoryEvidence"]=={
+        "version":1,"rowIds":["proof-l1","proof-r1","proof-l2","proof-r2"]}
+    assert "sidedHistoryEvidence" not in before[0]["exercises"][1] and "sidedHistoryEvidence" not in before[1]["exercises"][0]
+    async def ask(words):
+        await field.fill(words)
+        await field.press("Enter")
+    def command(day,reps=9):
+        return f"Correct recorded set 1 right of Single-arm cable row on {day} to {reps} reps at 45 pounds"
+    review=page.get_by_role("dialog",name="Review exact History correction",exact=True)
+    save=review.get_by_role("button",name="Save exact correction",exact=True)
+    answers=page.locator("#chat .msg.a")
+
+    old_count=await answers.count()
+    await ask(command("2026-12-06"))
+    await expect(answers).to_have_count(old_count+1)
+    await expect(review).to_have_count(0)
+    assert await read()==before,"an unproven legacy pair remains manual-only"
+
+    await ask(command("2026-12-07"))
+    await expect(review).to_contain_text("Set 1R",ignore_case=True)
+    await expect(save).to_be_visible()
+    assert await read()==before
+    await save.evaluate("button=>button.click()")
+    await expect(review).to_be_visible()
+    assert await read()==before,"a script-generated click is not approval"
+
+    await page.keyboard.press("Escape")
+    await expect(review).to_have_count(0)
+    old_count=await answers.count()
+    await ask("yes")
+    await expect(answers).to_have_count(old_count+1)
+    assert await read()==before,"generic chat assent cannot approve the named side correction"
+
+    # A different saved workout with an identical date/name can appear
+    # after preview, even with no changes to the original session itself.
+    await ask(command("2026-12-07"))
+    await expect(review).to_contain_text("Set 1R",ignore_case=True)
+    await page.evaluate("""async()=>{
+      const entry=await RWDB.get('sessions','exact-sided-finish');
+      entry.id='conflicting-session';
+      await RWDB.put('sessions',entry.id,entry);
+    }""")
+    await save.click()
+    await expect(review.get_by_role("status")).to_contain_text("That workout changed")
+    assert await read()==before
+    await review.get_by_role("button",name="Cancel",exact=True).click()
+    await page.evaluate("()=>RWDB.del('sessions','conflicting-session')")
+    await page.reload()
+
+    # A late edit of the opposite row wins and cannot be overwritten.
+    await ask(command("2026-12-07"))
+    await expect(review).to_contain_text("Set 1R",ignore_case=True)
+    await page.evaluate("""async()=>{
+      const entry=await RWDB.get('sessions','exact-sided-finish');
+      entry.exercises[0].sets[0].w='33';
+      await RWDB.put('sessions',entry.id,entry);
+    }""")
+    newer=await read()
+    await save.click()
+    await expect(review.get_by_role("status")).to_contain_text("That workout changed")
+    assert await read()==newer
+    await review.get_by_role("button",name="Cancel",exact=True).click()
+    await page.reload()
+
+    await ask(command("2026-12-07"))
+    await expect(review).to_contain_text("Set 1R",ignore_case=True)
+    await save.click()
+    await expect(review).to_have_count(0)
+    await page.wait_for_function("async()=> (await RWDB.get('sessions','exact-sided-finish'))?.exercises[0]?.sets[1]?.r==='9'")
+    await page.reload()
+    after=await read()
+    expected=[*newer[0]["exercises"]]
+    old=expected[0]["sets"]
+    expected[0]={**expected[0],"sets":[old[0],{**old[1],"w":"45","r":"9"},*old[2:]]}
+    assert after[0]["exercises"]==expected,"only exact 1R reps and load should change"
+    assert after[1:]==before[1:] and not forbidden and not errors,(forbidden,errors)
+    await ctx.close()
+    print("PASS newly finished sided evidence, exact trusted 1R correction, legacy no-write and no outbound requests.")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -390,6 +521,7 @@ async def main():
         assert not errors, errors
         await finished_sparse_set_preserves_label(browser)
         await sided_history_keeps_exact_row(browser)
+        await named_sided_history_correction_requires_exact_new_evidence(browser)
         await browser.close()
     print("PASS History: repair only the exact recorded set, keep metrics, reject stale edits; no AI requests.")
 

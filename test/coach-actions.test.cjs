@@ -15,6 +15,30 @@ const bench = (id, start, sets) => ({id, start, end:start + 3600e3, name:"Upper 
     {exId:"treadmill-run", name:"Treadmill run", kind:"cardio", sets:[{id:id + "c", t:"n", min:"20", dist:"2.8 mi", done:true}]}]});
 const SESSIONS = [bench("y", NOW - DAY - 3 * 3600e3, [[205, 8], [205, 8], [205, 7]]), bench("old", NOW - 5 * DAY, [[200, 8], [200, 8], [200, 8]])];
 
+test("explicit dated History correction parses just one numbered side and exact actual values", () => {
+  const q = "Correct recorded set 2 right of Barbell bench press on 2026-12-08 to 9 reps at 45 pounds";
+  assert.deepEqual(C.parseExactSidedHistoryCorrection(q),
+    {day:"2026-12-08", exercise:"Barbell bench press", ordinal:2, side:"R", weight:45, reps:9, unit:"lb", basis:null});
+  assert.deepEqual(C.parseExactSidedHistoryCorrection("  CORRECT recorded set 48 left of Single-arm row (Bench) on 2000-02-29 to 200 reps at 12.25 kilos EACH  "),
+    {day:"2000-02-29", exercise:"Single-arm row (Bench)", ordinal:48, side:"L", weight:12.25, reps:200, unit:"kg", basis:"each"});
+  assert.equal(C.parseExactSidedHistoryCorrection(q+" total").basis,"total");
+  assert.equal(C.parseExactSidedHistoryCorrection(q.replace("45 pounds","2000 lb")).weight,2000);
+  for (const phrase of [
+    q+"?", q+" and record the other side", q+"\n", q.replace("right","left or right"), q.replace("right",""),
+    q.replace("set 2","set 49"), q.replace("set 2","set 0"), q.replace("9 reps","201 reps"), q.replace("9 reps","0 reps"),
+    q.replace("45 pounds","0 lb"), q.replace("45 pounds","2000.01 lb"), q.replace("45 pounds","45"), q+" each total",
+    q.replace("2026-12-08","yesterday"), q.replace("2026-12-08","2026-2-08"), q.replace("2026-12-08","2026-02-29"),
+    q.replace("2026-12-08","1900-02-29"), q.replace("2026-12-08","0000-01-01"), q.replace("2026-12-08","2026-04-31"),
+    q.replace("2026-12-08","2026-13-01"), q.replace("2026-12-08","2026-12-00"), q.replace("Barbell bench press","a".repeat(81)),
+  ]) {
+    assert.equal(C.parseExactSidedHistoryCorrection(phrase),null,phrase);
+    assert.equal(C.isExactSidedHistoryLead(phrase),true,phrase);
+  }
+  assert.equal(C.isExactSidedHistoryLead("Correct yesterday's bench press"),false);
+  assert.equal(C.parseExactSidedHistoryCorrection("Could you "+q.toLowerCase()),null);
+});
+
+
 const program = () => ({id:"p", name:"Strength 5-day", weeksTotal:8, blocks:[
   {name:"Build", weeks:[1, 2, 3, 4], days:[
     {dow:1, name:"Lower A", items:[{exId:"back-squat", ex:"Back squat", kind:"main", sets:3, reps:"5", rest:180, load:"275 lb"},
