@@ -723,11 +723,14 @@ async def spoken_steady_early_stop(browser, *, refusal=None):
         assert await read()==before and len(await calls())==1 and not unexpected
         await ctx.close()
         return
-    await expect(status).to_contain_text("Stop the cardio timer")
+    # Status becomes the listening indicator after the installed review cue.
+    steady_question="Stop the cardio timer for Spin bike? This logs only elapsed time and keeps any saved measurements."
+    await page.wait_for_function("q=>__said.some(line=>line.startsWith(q))",arg=steady_question)
+    await expect(page.locator('[data-act="guideCancel"]')).to_be_visible()
     await page.clock.run_for(250)
     await page.wait_for_function("()=>cardioBridge.filter(m=>m.type==='guidedListen').length===2")
     fresh=(await calls())[-1]
-    assert await read()==before
+    assert fresh!=old_id and await read()==before
     await answer(old_id,"confirm this cardio stop")
     assert await read()==before
     if refusal=="bare":
@@ -1010,16 +1013,24 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    pre_start=await page.evaluate("()=>RWDB.get('kv','active')")
+    native_rest_cancels=await page.evaluate("()=>cardioBridge.filter(m=>m.type==='restCancel').length")
     await page.evaluate("""()=>{
       dispatchEvent(new Event('rw-guided-wake'));
       const first=cardioBridge.findLast(m=>m.type==='guidedListen');
       dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:first.id,text:'start the planned intervals'}}));
     }""")
-    await expect(page.locator("#guidedStatus")).to_contain_text("30 seconds work")
-    assert await page.evaluate("()=>!(window.__rw.state.ACTIVE.interval)")
-    native_rest_cancels=await page.evaluate("()=>cardioBridge.filter(m=>m.type==='restCancel').length")
+    round_count=3 if prior_review or finished_review=="stopped" else 2
+    interval_question=f"Spin bike — intervals: {round_count} rounds, 30 seconds work and 60 seconds recovery per round."
+    await page.wait_for_function("q=>__said.some(line=>line.startsWith(q))",arg=interval_question)
+    await expect(page.locator('[data-act="guideCancel"]')).to_be_visible()
     await page.clock.run_for(450)
     await page.wait_for_function("()=>cardioBridge.filter(m=>m.type==='guidedListen').length===2")
+    entry,approval=await page.evaluate("()=>cardioBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
+    assert entry!=approval and not pre_start.get("interval")
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==pre_start
+    assert await page.evaluate("()=>!(window.__rw.state.ACTIVE.interval)")
+    assert await page.evaluate("()=>cardioBridge.filter(m=>m.type==='restCancel').length")==native_rest_cancels
     if refuse:
         before=await page.evaluate("()=>RWDB.get('kv','active')")
         await page.evaluate("""()=>{
