@@ -977,6 +977,94 @@
     return {edits,output};
   }
 
+  // Whole-command parser: never consume one clause and silently discard another.
+  function parseRoutineEditBundle(raw){
+    if(typeof raw!=="string"||raw.length>500||/[\r\n?]/.test(raw))return null;
+    let t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"");
+    const suffix=/ (?:just for today|for today only|today only|today|this workout only|for this workout only|for (?:all |my )?future workouts|all future workouts|going forward|from now on|in my (?:whole |entire )?(?:program|plan|routine))$/.exec(t);
+    const scope=suffix?(/future|forward|from now|program|plan|routine/.test(suffix[0])?"program":"current"):null;
+    if(suffix)t=t.slice(0,suffix.index);
+    const clauses=t.split(/ (?:and(?: then| also)?|also|then) (?=(?:remove|drop|add|replace|swap|set|change|move|make)\b)/);
+    if(!/^(?:remove|drop|add|replace|swap|set|change|move|make)\b/.test(t)||clauses.length>12)return null;
+    const operations=[],name=s=>s.trim().replace(/^(?:the |my )/,"");
+    for(const clause of clauses){
+      let m,op;
+      if((m=/^(?:replace|swap) (.+?) (?:with|for) (.+)$/.exec(clause)))op={op:"replace",from:name(m[1]),to:name(m[2])};
+      else if((m=/^(?:remove|drop) (.+?)(?: from (.+))?$/.exec(clause))&&!/\bsets?\b/.test(m[1]))op={op:"remove",exercise:name(m[1]),...(m[2]?{day:name(m[2])}:{})};
+      else if((m=/^add (.+?) (?:for |with )?(\d{1,2}) sets? (?:of |at |x )?(\d{1,3}(?:[-–]\d{1,3})?)(?: reps?)?(?: to (.+))?$/.exec(clause)))op={op:"add",exercise:name(m[1]),sets:Number(m[2]),reps:m[3],...(m[4]?{day:name(m[4])}:{})};
+      else if((m=/^(?:set|change|make) (.+?) (?:to |at )?(\d{1,2}) sets? (?:of |at |x )?(\d{1,3}(?:[-–]\d{1,3})?)(?: reps?)?$/.exec(clause)))op={op:"prescribe",exercise:name(m[1]),sets:Number(m[2]),reps:m[3]};
+      else if((m=/^(?:set|change|make) (.+?) (?:to |at )?(\d{1,3}) (sets?|reps?)$/.exec(clause)))op={op:"prescribe",exercise:name(m[1]),[/sets?/.test(m[3])?"sets":"reps"]:/sets?/.test(m[3])?Number(m[2]):m[2]};
+      else if((m=/^(?:set|change) (?:the )?rest (?:for|on) (.+?) to (\d{1,3}) (seconds?|minutes?)$/.exec(clause)))op={op:"prescribe",exercise:name(m[1]),rest:Number(m[2])*(m[3].startsWith("min")?60:1)};
+      else if((m=/^move (.+?) (before|after) (.+)$/.exec(clause)))op={op:"reorder",exercise:name(m[1]),position:m[2],anchor:name(m[3])};
+      if(!op||[op.exercise,op.from,op.to,op.anchor,op.day].some(v=>v!==undefined&&(!v||v.length>80||/\b(?:and|or|if|unless|because|today|tomorrow|future|always|never)\b/.test(v))))return clauses.length>1?{invalid:true,scope}:null;
+      operations.push(op);
+    }
+    if(operations.length===1&&operations[0].op==="replace")return null;
+    return {scope,operations};
+  }
+  function routineBundlePlan(program,occurrences,operations,library,compatible=()=>true){
+    const fail=invalid=>({invalid});
+    if(!program||!Array.isArray(occurrences)||!occurrences.length||!Array.isArray(operations)||!operations.length||operations.length>12)return fail("No exact routine edit to review.");
+    const catalog=new Map(library.map(x=>[x.id,x])),context=[...new Set(occurrences.flatMap(o=>o.day.items.map(i=>i.exId)))];
+    const resolve=(n,ids)=>resolveAvoidanceExercise(n,library,ids)||null;
+    const byOccurrence=new Map(),rows=[],counts=operations.map(()=>0);
+    const summary=i=>i.ex+" · "+i.sets+" × "+i.reps+(i.rest?" · "+i.rest+"s rest":"");
+    const repOK=r=>/^[1-9]\d?(?:[-–][1-9]\d?)?$/.test(r);
+    const mode=x=>["cardio","mobility"].includes(x.p)?x.p:"strength";
+    for(const o of occurrences){
+      if(!Number.isInteger(o.week)||!Number.isInteger(o.dow)||!o.day||!Array.isArray(o.day.items))return fail("The workout selection changed.");
+      const day=clone(o.day),items=day.items;
+      for(let j=0;j<operations.length;j++){
+        const op=operations[j];if(op.day&&normalize(op.day)!==normalize(day.name)&&normalize(op.day)!==DAYS[day.dow])continue;
+        const pool=[...new Set([...context,...items.map(i=>i.exId)])];
+        const src=op.op==="add"?null:resolve(op.from||op.exercise,pool);
+        const dest=op.op==="replace"||op.op==="add"?resolve(op.to||op.exercise,[...catalog.keys()]):null;
+        if((op.op!=="add"&&!src)||(["replace","add"].includes(op.op)&&(!dest||!compatible(dest))))return fail("An exercise could not be resolved or does not fit your saved equipment and restrictions.");
+        const index=src?items.findIndex(i=>i.exId===src.id):-1;
+        if(src&&index<0)continue;
+        if(src&&items.filter(i=>i.exId===src.id).length!==1)return fail("A matching workout contains duplicate exercise names.");
+        const item=items[index],before=item?summary(item):"",label=day.name+" · week "+o.week;
+        if(item&&(item.kind==="warmup"||item.group))return fail("A grouped or phase movement needs its dedicated review.");
+        let after;
+        if(op.op==="remove"){items.splice(index,1);after="Removed";}
+        else if(op.op==="add"){
+          if(!op.day&&occurrences.length!==1)return fail("Tell me which workout day should receive the new exercise.");
+          if(items.some(i=>i.exId===dest.id))continue;
+          if(mode(dest)!=="strength"||!Number.isInteger(op.sets)||op.sets<1||op.sets>10||!repOK(op.reps)||items.length>=14)return fail("The new lifting exercise needs a valid set and rep target.");
+          const added={exId:dest.id,ex:dest.n,kind:"acc",sets:op.sets,reps:op.reps,rest:90,load:""};
+          items.push(added);after=summary(added);
+        }else if(op.op==="replace"){
+          if(mode(src)!==mode(dest)||items.some(i=>i.exId===dest.id))return fail("That substitution changes the exercise mode or duplicates a movement.");
+          // Explicitly requested replacements may use different movement patterns,
+          // but must satisfy equipment, restriction and set-mode validation.
+          if(mode(src)==="strength"&&/\b(?:sec|min|each side)\b/i.test(item.reps))return fail("This set mode needs its dedicated replacement review.");
+          items[index]={exId:dest.id,ex:dest.n,kind:item.kind,sets:item.sets,reps:item.reps,rest:item.rest,load:""};
+          after=summary(items[index]);
+        }else if(op.op==="prescribe"){
+          if(!compatible(src)||mode(src)!=="strength"||item.kind==="cardio")return fail("That movement needs its dedicated review or is excluded by your saved restrictions.");
+          if(op.sets!==undefined&&(!Number.isInteger(op.sets)||op.sets<1||op.sets>10)||op.reps!==undefined&&!repOK(op.reps)||op.rest!==undefined&&(!Number.isInteger(op.rest)||op.rest<0||op.rest>600))return fail("One set, rep or rest target is outside the supported range.");
+          for(const k of ["sets","reps","rest"])if(op[k]!==undefined)item[k]=op[k];
+          after=summary(item);if(after===before)continue;
+        }else if(op.op==="reorder"){
+          const anchor=resolve(op.anchor,items.map(i=>i.exId));
+          if(!anchor||anchor.id===src.id||items.filter(i=>i.exId===anchor.id).length!==1||items.some(i=>i.group))return fail("I couldn’t verify the requested exercise order.");
+          items.splice(index,1);const at=items.findIndex(i=>i.exId===anchor.id);
+          if(items[at].kind==="warmup")return fail("Warm-up order needs its own review.");
+          items.splice(at+(op.position==="after"?1:0),0,item);after=item.ex+" "+op.position+" "+anchor.n;
+        }else return fail("An unsupported edit was included.");
+        rows.push({label,before,after});counts[j]++;
+      }
+      if(!items.some(i=>i.kind!=="warmup"&&i.kind!=="rest"))return fail("This would leave a workout empty. Confirm a rest-day change separately.");
+      if(JSON.stringify(day)!==JSON.stringify(o.day))byOccurrence.set(o.week+":"+o.dow,day);
+    }
+    if(counts.some(n=>n===0)||!byOccurrence.size)return fail("At least one requested change did not match an uncompleted workout or was already applied. No part of the bundle was saved.");
+    const grouped=new Map();
+    for(const row of rows){const k=JSON.stringify([row.before,row.after]);if(!grouped.has(k))grouped.set(k,{...row,count:0});grouped.get(k).count++;}
+    if(grouped.size>8)return fail("There are too many different changes to review at once. Choose a smaller scope.");
+    const blocks=program.blocks.flatMap(b=>b.weeks.some(w=>b.days.some(d=>byOccurrence.has(w+":"+d.dow)))?b.weeks.map(w=>({...clone(b),weeks:[w],days:b.days.map(d=>byOccurrence.get(w+":"+d.dow)||clone(d))})): [clone(b)]);
+    return {next:{...clone(program),blocks},rows:[...grouped.values()].map(r=>({label:r.count+" matching workout"+(r.count===1?"":"s"),before:r.before,after:r.after})),count:byOccurrence.size,counts};
+  }
+
   const outdoorMovement=x=>/\b(?:outdoors?|outside)\b/i.test(String(x?.n||x?.name||x?.ex||""))||String(x?.e||"").split(/[+|]/).includes("cy");
   const machineFamily=x=>String(x?.e||"").split(/[+|]/).find(k=>["tm","bk","el","rw","ab","sk","st"].includes(k))||null;
   const steadyMachine=x=>x?.p==="cardio"&&!!machineFamily(x)&&!outdoorMovement(x)&&!/interval|sprint|run/i.test(x.n);
@@ -1735,7 +1823,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, parseBulkCardioSplit, bulkCardioDay, unverifiedWorkoutChangeClaim, parseCombinedCardioPreferences, outdoorMovement, machineFamily, steadyMachine, combinedCardioDay, parseNamedAvoidance, resolveAvoidanceExercise, avoidanceScopeReply, avoidanceChoice, avoidanceApproval, planAvoidanceReplace, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {normalize, scopeOf, intent, parseRoutineEditBundle, routineBundlePlan, parseBulkCardioSplit, bulkCardioDay, unverifiedWorkoutChangeClaim, parseCombinedCardioPreferences, outdoorMovement, machineFamily, steadyMachine, combinedCardioDay, parseNamedAvoidance, resolveAvoidanceExercise, avoidanceScopeReply, avoidanceChoice, avoidanceApproval, planAvoidanceReplace, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;

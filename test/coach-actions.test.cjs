@@ -1370,3 +1370,23 @@ test("bulk cardio splits every exact-duration steady block and leaves other time
   assert.ok(C.bulkCardioDay(items,lib,candidates,1200,()=>false).invalid);
   assert.ok(C.bulkCardioDay(items,lib,candidates.slice(0,1),1200).invalid);
 });
+
+test("mixed routine commands preserve all clauses and scope",()=>{
+  const r=C.parseRoutineEditBundle("Replace back squat with leg press and change dumbbell curl to 3 sets of 12 and move dumbbell curl before leg press going forward");
+  assert.equal(r.scope,"program");assert.deepEqual(r.operations.map(x=>x.op),["replace","prescribe","reorder"]);
+  assert.equal(C.parseRoutineEditBundle("Remove back squat and do something confusing today"),null);
+  assert.equal(C.parseRoutineEditBundle("Set dumbbell curl to 12 reps today").scope,"current");
+});
+test("mixed routine edits are atomic across selected future occurrences",()=>{
+  const lib=LIB, item=(id)=>({exId:id,ex:lib.find(x=>x.id===id).n,kind:"acc",sets:3,reps:"8",rest:90,load:""});
+  const day={dow:1,name:"Lower",items:[item("back-squat"),item("dumbbell-curl")]};
+  const p={id:"p",weeksTotal:3,blocks:[{weeks:[1,2,3],name:"Build",days:[day]}]};
+  const q=C.parseRoutineEditBundle("Replace back squat with leg press standard stance and change dumbbell curl to 3 sets of 12 and move dumbbell curl before leg press standard stance going forward");
+  const before=JSON.stringify(p),r=C.routineBundlePlan(p,[{week:2,dow:1,day},{week:3,dow:1,day}],q.operations,lib);
+  assert.equal(r.invalid,undefined,r.invalid);assert.equal(r.count,2);assert.equal(JSON.stringify(p),before);
+  assert.deepEqual(r.next.blocks.find(b=>b.weeks.includes(1)).days[0],day);
+  const updated=r.next.blocks.find(b=>b.weeks.includes(2)).days[0].items;
+  assert.deepEqual(updated.map(x=>x.exId),["dumbbell-curl","leg-press-standard-stance"]);assert.equal(updated[0].reps,"12");
+  assert.ok(C.routineBundlePlan(p,[{week:2,dow:1,day}],q.operations,lib,x=>x.id!=="leg-press-standard-stance").invalid);
+  assert.ok(C.routineBundlePlan(p,[{week:2,dow:1,day}],[...q.operations,{op:"remove",exercise:"unknown thing"}],lib).invalid);
+});
