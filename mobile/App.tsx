@@ -66,7 +66,7 @@ function syncWorkoutAlerts(raw: unknown, requestPermission: boolean) {
     const retained = new Set<string>();
     for (const entry of existing) {
       if (!entry.identifier.startsWith(WORKOUT_ALERT_PREFIX)) continue;
-      if (wanted.has(entry.identifier)) retained.add(entry.identifier);
+      if (wanted.has(entry.identifier) && entry.content?.data?.kind === 'beyondrep-workout-reminder') retained.add(entry.identifier);
       else await Notifications.cancelScheduledNotificationAsync(entry.identifier);
     }
     for (const [identifier, at] of wanted) {
@@ -101,7 +101,7 @@ function workoutReminderTap(response: Notifications.NotificationResponse | null)
   if (response?.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER ||
       typeof request?.identifier !== 'string' ||
       !request.identifier.startsWith(WORKOUT_ALERT_PREFIX) ||
-      request.content.data?.kind !== 'beyondrep-workout-reminder') return null;
+      request.content?.data?.kind !== 'beyondrep-workout-reminder') return null;
   return request.identifier;
 }
 
