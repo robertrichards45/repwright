@@ -48,7 +48,7 @@ function syncWorkoutAlerts(raw: unknown, requestPermission: boolean) {
     const now = Date.now();
     const wanted = new Map<string, number>();
     for (const item of raw) {
-      if (!item || typeof item.id !== 'string' || !/^20\\d{2}-\\d{2}-\\d{2}$/.test(item.id) ||
+      if (!item || typeof item.id !== 'string' || !/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(item.id) ||
           !Number.isSafeInteger(item.at) || item.at > now + 15 * DAY_MS) return { status: 'invalid', count: 0 };
       if (item.at <= now) continue;
       wanted.set(WORKOUT_ALERT_PREFIX + item.id + ':' + item.at, item.at);
