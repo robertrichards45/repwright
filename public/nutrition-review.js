@@ -129,12 +129,14 @@
     if(!has(goals,goal))throw Error('Choose a valid review goal');
     if(!food||typeof food!=='object'||!Array.isArray(completeDates)||!Array.isArray(body)||!Array.isArray(workoutDates))throw Error('Invalid review records');
     const requested=new Set(completeDates);if([...requested].some(d=>!days.includes(d)))throw Error('Choose completed days within the review window');
-    const daily=days.map(date=>{const facts=dayFacts(food[date]??[]);return {date,confirmed:requested.has(date)&&facts.entries>0,...facts};});
+    const daily=days.map(date=>{const facts=dayFacts(food[date]??[],{includeReviewedZero:true});return {date,confirmed:requested.has(date)&&facts.entries>0,...facts};});
     const confirmed=daily.filter(d=>d.confirmed), comparisons={};
     for(const k of ['cal','protein']){
-      const complete=confirmed.filter(d=>d.unknown[k]===0),target=number(targets[k]);
-      const average=complete.length>=3?complete.reduce((n,d)=>n+d.totals[k],0)/complete.length:null;
-      comparisons[k]={days:complete.length,average,target:target>0?target:null,difference:average!==null&&target>0?average-target:null};
+      const complete=confirmed.filter(d=>d.unknown[k]===0&&Number.isFinite(d.totals[k])),target=number(targets[k]);
+      // A corrupt/overflowing day is not reliable evidence. Incremental mean
+      // also avoids overflowing a sum of individually finite daily totals.
+      const average=complete.length>=3?complete.reduce((mean,d,i)=>mean+(d.totals[k]-mean)/(i+1),0):null;
+      comparisons[k]={days:complete.length,excludedDays:confirmed.length-complete.length,average,target:target>0?target:null,difference:average!==null&&target>0?average-target:null};
     }
     const notes={bulk:'Review your training performance, recovery and regular meals before deciding whether your existing plan needs an adjustment.',cut:'Do not change food targets from one measurement or an incomplete food log. Review recovery, performance and sustained trends first.',maintenance:'A single reading does not establish a need to change your routine.',recomp:'Review strength and recovery alongside multiple comparable measurements. Scale and tape readings cannot establish muscle gain.',performance:'Consider recorded training, how sessions felt and recovery before changing fueling.',general:'Use the review to identify any missing information, not to grade your food choices.'};
     return {status:'review',goal,from:days.at(-1),through:days[0],days:daily,loggedDays:daily.filter(d=>d.entries>0).length,confirmedDays:confirmed.length,windowDays,comparisons,workoutCount:workoutDates.filter(d=>days.includes(d)).length,
@@ -146,7 +148,9 @@
   function renderResult(r){
     if(r.status!=='review')return `<p role="status">${esc(r.message)}</p>`;
     const trend=(name,t,unit)=>`<p><b>${name}:</b> ${t.latest?`${fmt(t.latest.value)} ${esc(t.unit)} on ${esc(t.latest.date)} (${esc(t.latest.method)})`:'No reading'}${t.change!==null?` · ${t.change>0?'+':''}${fmt(t.change)} ${unit} vs previous matching-method reading`:' · No comparable prior reading'}</p>`;
-    const comparison=(key,label,unit)=>{const c=r.comparisons[key];return `<p><b>${label}:</b> ${c.average===null?'Not enough confirmed days with non-missing recorded values':`${fmt(c.average)} ${unit}/day across ${c.days} selected days${c.target!==null?` · entered target ${fmt(c.target)} ${unit}/day`:''}`}</p>`;};
+    const comparison=(key,label,unit)=>{const c=r.comparisons[key];
+      const coverage=`${c.days} of ${r.confirmedDays} marked-complete days have reliable recorded values`;
+      return `<p><b>${label}:</b> ${c.average===null?'Not enough confirmed days with non-missing recorded values (at least 3 required)':`${fmt(c.average)} ${unit}/day across ${c.days} selected days${c.target!==null?` · entered target ${fmt(c.target)} ${unit}/day`:''}`}<br><span class="small mute">${coverage}${c.excludedDays?` · ${c.excludedDays} excluded (missing or invalid values)`:''}.</span></p>`;};
     return `<div role="status" class="stack"><p class="small mute">${esc(r.from)} to ${esc(r.through)} · ${r.loggedDays}/${r.windowDays} days have food entries · ${r.confirmedDays} marked complete for this review · ${r.workoutCount} recorded workouts · ${r.days.reduce((n,d)=>n+d.estimated,0)} estimated food entries.</p><p class="small mute">Latest body measurements are shown separately from this food and workout window.</p>${trend('Weight',r.weight,r.weight.unit)}${trend('Body fat',r.bodyFat,'percentage points')}${comparison('cal','Recorded energy','kcal')}${comparison('protein','Recorded protein','g')}<p>${esc(r.note)}</p><p class="small mute">${esc(r.limitation)} No targets or plans have changed.</p></div>`;
   }
   function mount(host,input){
