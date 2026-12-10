@@ -1816,3 +1816,14 @@ test("exact unnumbered wake reports require actual reps, load and explicit unit"
     "0 reps at 135 pounds","8 reps at 0 pounds","8 reps at 135 pounds each","8 reps at 135 pounds then rest"])
     assert.equal(G.parseExactUnnumberedWakeSet(phrase),null,phrase);
 });
+
+
+test("generic-looking spoken gym locations need an explicit temporary scope",()=>{
+  const parse=RWGuided.temporarySpokenGymLocation;
+  assert.deepEqual(parse("I’m at Travel Gym today"),{label:"travel gym"});
+  assert.deepEqual(parse("Hey Coach, I am at the Hotel Gym for this workout only."),{label:"hotel gym"});
+  for(const text of ["I’m at Travel Gym Annex today","I’m at Travel Gym today and going forward",
+    "I'm at Travel Gym today?","I’m at Home Gym","I’m at a different gym today"])
+    assert.deepEqual(parse(text),{label:null},text);
+  assert.equal(parse("I’m at Holiday Gym today"),null);
+});

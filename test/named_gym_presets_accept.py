@@ -3,6 +3,100 @@ import asyncio, os
 from playwright.async_api import async_playwright, expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
+async def spoken_exact_reserved_gym(browser):
+    """Mock native Shortcut speech cannot invent or persist a gym switch."""
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    hits=[]
+    async def guard(r):
+     if not r.request.url.startswith(BASE+'/') or r.request.method!='GET':
+      hits.append(r.request.url);return await r.abort()
+     if r.request.url.endswith('/api/health'):return await r.fulfill(json={'ok':True,'ai':False})
+     await r.continue_()
+    await ctx.route('**/*',guard)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};window.mic=[];window.spoken=[];
+     window.ReactNativeWebView={postMessage:x=>mic.push(JSON.parse(x))};
+     window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+     Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
+       cancel(){},speak(u){spoken.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+    pg=await ctx.new_page(); await pg.clock.install()
+    await pg.goto(BASE+'/#train')
+    await pg.get_by_role('button',name='Blank workout',exact=True).wait_for()
+    await pg.evaluate("""async()=>{const S=window.__rw.state.S,now=Date.now();
+      Object.assign(S.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:true,guideEffort:false,
+        coachMicMuted:false,deviceRoutineReadback:true,deviceVoiceFallback:true,guidedWarmupOffer:false});
+      await RWDB.put('kv','state',S);
+      const gyms=[{id:'home',label:'Home',equipment:['lp','db'],loadLimits:[{exerciseId:'leg-press-standard-stance',basis:'',weight:300,unit:'lb'}]}, {id:'travel',label:'Travel Gym',equipment:['db','bn']}, {id:'holiday',label:'Holiday Gym',equipment:['db','bn']}];
+      await RWDB.put('kv','gymProfiles',gyms);
+      const rows=[{id:'completed',t:'n',w:'275',u:'lb',r:'6',done:true,at:now-40000},
+        {id:'open',t:'n',w:'350',u:'lb',r:'6',done:false}];
+      await RWDB.put('kv','active',{id:'spokencap',name:'Cap exact',start:now-120000,swaps:[],
+        equipmentToday:{version:1,gym:{id:'home',label:'Home'},available:['lp','db']},
+        exercises:[{uid:'leg',exId:'leg-press-standard-stance',name:'Leg press — standard stance',kind:'strength',
+          sets:rows,target:{sets:2,reps:'6',load:'350 lb',rest:120}}]});
+    }""")
+    await pg.reload()
+    await pg.get_by_role('button',name='Guided Coach',exact=True).click()
+    await pg.locator('#guideSpoken').check(); await pg.locator('#guideEffort').uncheck()
+    await pg.locator('#guideConfirmationMic').check(); await pg.locator('#guideStart').click()
+    status=pg.locator('#guidedStatus')
+    await expect(status).to_be_visible(); await pg.clock.run_for(300)
+    read=lambda:pg.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','gymProfiles'),RWDB.all('sessions'),RWDB.get('kv','state')])")
+    count=lambda:pg.evaluate("()=>mic.filter(x=>x.type==='guidedListen').length")
+    async def say(words):
+     n=await count()
+     await pg.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+     await pg.wait_for_function("n=>mic.filter(x=>x.type==='guidedListen').length===n+1",arg=n,timeout=3000)
+     await pg.evaluate("""text=>{const id=mic.findLast(x=>x.type==='guidedListen').id;
+       dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));}""",words)
+     await pg.clock.run_for(1000)
+    before=await read()
+    await say("I’m at Travel Gym today")
+    await expect(status).to_contain_text("set this workout up for Travel Gym")
+    assert await read()==before
+    await say("I’m at Travel Gym Annex today")
+    await expect(status).to_contain_text("Nothing changed")
+    await say("yes")
+    await expect(status).to_contain_text("use the button on its review")
+    assert await read()==before
+    await say("I’m at Travel Gym today and going forward")
+    await expect(status).to_contain_text("Nothing changed")
+    assert await read()==before
+    await say("I’m at Travel Gym today")
+    await expect(status).to_contain_text("set this workout up for Travel Gym")
+    await pg.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+      await RWDB.put('kv','active',{...w,workoutNote:'Newer private note'});}""")
+    changed=await read()
+    await say("confirm")
+    await expect(status).to_contain_text("Nothing was saved")
+    assert await read()==changed
+    await pg.evaluate("""async()=>{const gyms=await RWDB.get('kv','gymProfiles');
+      await RWDB.put('kv','gymProfiles',[...gyms,{id:'duplicate-travel',label:'Travel Gym',equipment:['lp']}]);}""")
+    duplicate=await read()
+    await say("I’m at Travel Gym today")
+    await expect(status).to_contain_text("Nothing changed")
+    assert await read()==duplicate
+    await pg.evaluate("""async gyms=>RWDB.put('kv','gymProfiles',gyms)""",changed[1])
+    await pg.reload()
+    await pg.get_by_role("button",name="Resume Guided Coach",exact=True).wait_for()
+    await say("I’m at Travel Gym today")
+    await expect(status).to_contain_text("set this workout up for Travel Gym")
+    assert await read()==changed
+    await say("confirm")
+    await pg.wait_for_function("""async()=>(await RWDB.get('kv','active')).equipmentToday?.gym?.id==='travel'""")
+    travel=await read()
+    assert travel[1:]==changed[1:] and travel[0]["exercises"][0]["sets"][0]==changed[0]["exercises"][0]["sets"][0]
+    await say("I’m at Holiday Gym today")
+    await expect(status).to_contain_text("set this workout up for Holiday Gym")
+    assert await read()==travel
+    await say("confirm")
+    await pg.wait_for_function("""async()=>(await RWDB.get('kv','active')).equipmentToday?.gym?.id==='holiday'""")
+    holiday=await read()
+    assert holiday[1:]==changed[1:] and holiday[0]["exercises"][0]["sets"][0]==changed[0]["exercises"][0]["sets"][0]
+    assert await count()==4 and not hits,hits
+    await ctx.close()
+    print("PASS exact spoken Travel and Holiday reviews, stale/duplicate/mismatched/ongoing denial, no permanent or historical writes")
+
+
 async def substituted_plan_load(browser):
     """An approved change of movement must not carry over the source's planned weight."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block",timezone_id="UTC")
@@ -395,6 +489,7 @@ async def main():
         assert restored==original_manual
         assert not errors,errors
         await substituted_plan_load(b)
+        await spoken_exact_reserved_gym(b)
         await b.close()
     print("PASS Chromium: offline named gym save, reload, unsaved gear load in Train and Builder, stale preset protection, explicit removal, atomic gym-guarded workout saves, dual-transaction rollback, and exact Train gym review/apply/stale rejection/undo")
 
