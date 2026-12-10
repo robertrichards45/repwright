@@ -139,6 +139,37 @@
     return best;
   }
 
+  // A next-occurrence target is not a correction of a historical set.
+  // Restrict this offline fast path to one explicit load edit. Other/mixed
+  // requests still need the full conversational proposal path.
+  function parseNextLoad(input) {
+    const t=normalize(input);
+    if(!/\bnext (?:time|occurrence)\b/.test(t)||/\b(?:pain|hurts?|injur\w*|numb\w*|unsafe)\b/.test(t)||
+       /\b(?:from now on|every time|all future|going forward|never|don't|do not|should i|is it safe)\b/.test(t))return null;
+    const cmd=/\b(?:change|increase|raise|set|make|adjust|update|lower|reduce|bump)\b\s+(.+?)\s+(?:to|at)\s+(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)(?:\s+(each|per hand|total|combined))?\b(.*)$/.exec(t);
+    if(!cmd)return null;
+    const [,phrase,amount,unit,basis,suffix]=cmd;
+    if(/\b(?:and|also|then|but|instead of|or)\b/.test(suffix)||/\b(?:sets?|reps?|rest|minutes?|seconds?|replace|swap|remove|add)\b/.test(phrase))return null;
+    let name=phrase.replace(/^(?:my|the|that) /,"").replace(/ (?:weight|load)(?: target)?$/,"").trim();
+    if(/^(?:it|that|this|weight|load|the weight|the load)$/.test(name)){
+      const earlier=t.slice(0,cmd.index);
+      const prior=/\b(?:i did|i performed|i used|i do|i train)\s+([a-z][a-z0-9 '()-]{1,70}?)(?=\s+(?:and i|at \d|with \d|for \d|yesterday|last time|next time|but|and then|and|today)|$)/.exec(earlier);
+      if(!prior)return null;
+      name=prior[1].trim();
+    }
+    if(!name||name.length>80||/\b(?:and|or|then|all|every|yesterday|today|next time)\b/.test(name)||!(+amount>0&&+amount<=2000))return null;
+    return {name,weight:+amount,unit,basis:basis?(/each|per hand/.test(basis)?"each":"total"):null};
+  }
+  function nextLoadExercise(name,library,ids){
+    const t=normalize(name).replace(/\blat raises?\b/g,"lateral raise");
+    const wanted=tokens(t);
+    if(!wanted.length)return null;
+    const planned=new Set(ids);
+    const matches=library.filter(x=>planned.has(x.id)&&!x.reference&&wanted.every(w=>tokens(x.n).includes(w)));
+    // Never choose between different equipment variants silently.
+    return matches.length===1?matches[0]:null;
+  }
+
   // -------- past workout corrections --------
   // Opt-in typed command; general History language deliberately remains separate.
   function isExactSidedHistoryLead(text) {
@@ -1534,7 +1565,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {normalize, scopeOf, intent, parseNextLoad, nextLoadExercise, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
