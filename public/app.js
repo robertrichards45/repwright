@@ -54,7 +54,7 @@ const guideOf = x => RW.GUIDES[x.n] || null;
 const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.p === "core" && /plank|hold|carry/i.test(x.n)) ? "time" : "strength";
 
 /* ================= state ================= */
-const SETTINGS0 = {workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, coachWakeEnabled:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
 const PREVIOUS_RELEASE=Object.freeze({
   id:"workout-tools-2026-12-07",
@@ -253,6 +253,7 @@ function native(msg) {
   try {
     if(!window.ReactNativeWebView)return false;
     if(msg.type==="guidedListen")stopCompletedRecapSpeech();
+    if(appLoaded&&["guidedListen","guidedCue"].includes(msg.type))stopCoachWakeBridge();
     window.ReactNativeWebView.postMessage(JSON.stringify(msg));
     if(msg.type==="guidedListen"||msg.type==="guidedStop"){
       const previous=nativeGuidedCaptureId;
@@ -623,7 +624,7 @@ function toast(t, undoFn, durationMs=undoFn?5000:2600) {
 let phaseGuideController=null;
 let browserGpsController=null;
 const sheetDismissals = new WeakMap();
-function sheet(html, {onDismiss} = {}) { closeSheet(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; if (onDismiss) sheetDismissals.set(bg, onDismiss); bg.addEventListener("click", e => { if (e.target === bg) dismissSheet(e, bg); }); document.body.appendChild(bg); const title = bg.querySelector(".sheet h1,.sheet h2,.sheet h3"); if (title) { title.id ||= "sheetTitle"; bg.firstElementChild.setAttribute("aria-labelledby", title.id); } const f = bg.querySelector("button,input,select,textarea"); if (f && f.tagName !== "BUTTON") f.focus(); return bg; }
+function sheet(html, {onDismiss} = {}) { closeSheet(); if(appLoaded)stopCoachWakeBridge(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; if (onDismiss) sheetDismissals.set(bg, onDismiss); bg.addEventListener("click", e => { if (e.target === bg) dismissSheet(e, bg); }); document.body.appendChild(bg); const title = bg.querySelector(".sheet h1,.sheet h2,.sheet h3"); if (title) { title.id ||= "sheetTitle"; bg.firstElementChild.setAttribute("aria-labelledby", title.id); } const f = bg.querySelector("button,input,select,textarea"); if (f && f.tagName !== "BUTTON") f.focus(); return bg; }
 function dismissSheet(event, expected = $("#sheet")) {
   if (!expected || expected !== $("#sheet")) return;
   if (event.isTrusted && !document.hidden) sheetDismissals.get(expected)?.();
@@ -640,6 +641,7 @@ function closeSheet() {
     s.remove();
   }
   if(otherWindowChanged)queueOtherWindowRefresh();
+  if(appLoaded)syncCoachWake();
 }
 // RW-16.03/RW-42.03: another window of this app saved data. Reload from storage so this window never writes
 // stale data over newer work. Wait while the person is typing, a sheet is open or a save is in flight here.
@@ -8150,7 +8152,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <div class="seg seg-grid" role="radiogroup" aria-label="Coach mode">${Object.entries(COACH_MODES).map(([k, m]) => `<button type="button" role="radio" aria-checked="${coachMode() === k}" class="${coachMode() === k ? "on" : ""}" data-act="coachMode" data-mode="${k}">${esc(m.label)}</button>`).join("")}</div>
     <p class="small mute" style="margin:0" id="coachModeHelp">${esc(coachMode() === "custom" ? "Custom: you’ve set the controls below yourself. Pick a mode to reset them together." : COACH_MODES[coachMode()].help)}</p></fieldset>
   <div class="grid2">
-    <label class="f">Your coach's name<input type="text" id="coachNameSetting" maxlength="24" autocomplete="off" placeholder="Coach" value="${esc(S.settings.coachName || "")}"><span class="small mute" style="font-weight:400">Shown on Today and in coaching. The wake phrase stays “Hey Coach”.</span></label>
+    <label class="f">Your coach's name<input type="text" id="coachNameSetting" maxlength="24" autocomplete="off" placeholder="Coach" value="${esc(S.settings.coachName || "")}"><span class="small mute" style="font-weight:400">Shown on Today and in coaching. The wake phrase follows your name on supported native builds. Unusable names use Hey Coach instead.</span></label>
     <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries(RWGuided.styleLabels).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Workout voice<select id="coachVoiceSetting"><option value="auto" ${!legacyCoachVoice() || legacyCoachVoice() === "auto" ? "selected" : ""}>Match the delivery style</option>${RWGuided.voices.map(value => `<option value="${value}" ${legacyCoachVoice() === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
   </div><div class="grid2">
@@ -8159,6 +8161,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
+  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true && window.RW_NATIVE?.coachWake ? "checked" : ""} ${window.RW_NATIVE?.coachWake ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p class="small mute" style="margin:0">${window.RW_NATIVE?.coachWake ? "Optional on-device listening while BeyondRep is open. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting." : "Requires a supported native iPhone build. Use Talk to Coach in this version."}</p>
   <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
   <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideEffort === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Applies when a workout begins. This does not change your effort prompts or microphone permissions.</p>
@@ -8286,7 +8289,12 @@ VIEWS.settings.after = () => {
   $("#appearanceSetting").onchange = e => { S.settings.appearance = e.target.value; applyAppearance(); void saveState(); render(); };
   $("#launchSoundSetting").onchange = e => { try { localStorage.setItem("br-forged-launch-sound-v1", e.target.checked ? "1" : "0"); } catch (_) { e.target.checked = !e.target.checked; alert("Intro sound preference could not be saved on this device."); } };
   $("#textSizeSetting").onchange = e => { S.settings.textSize = e.target.value; applyTextSize(); void saveState(); render(); };
-  $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); };
+  $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); if($("#coachWakeLabel"))$("#coachWakeLabel").textContent=`Hands-free wake phrase: “Hey ${coachWakeName()}”`; syncCoachWake(); };
+  $("#coachWakeSetting").onchange = e => {
+    const epoch = ++coachWakePermissionEpoch;
+    if (!e.target.checked) { S.settings.coachWakeEnabled=false; syncCoachWake(); void saveState(); return; }
+    if (!native({type:"coachWakePermission",epoch})) { e.target.checked=false; toast("Wake phrase needs the supported native app."); }
+  };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
   $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
@@ -10183,7 +10191,7 @@ function liveCoachStartBlock(passcode=S.settings.aiPass) {
   if(!hasAiConsent("openai"))return "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
   return "";
 }
-function liveCoach(previewOnly = false) {
+function liveCoach(previewOnly = false, wakeStart = false) {
   const passcode=S.settings.aiPass, unavailable=liveCoachStartBlock(passcode);
   const voiceSetting = legacyCoachVoice();
   const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
@@ -10216,7 +10224,8 @@ function liveCoach(previewOnly = false) {
     previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
-    autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
+    wakeStart:!previewOnly && wakeStart,
+    autoStart:!previewOnly && !wakeStart && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
     setCapture:openedWorkout?{review:words=>liveCoachSetDraft(openedWorkout,words),feedback:words=>liveCoachFeedbackDraft(openedWorkout,words),
       latest:()=>readLiveCoachSet(openedWorkout),local:!commandEnabled}:undefined,
     lastSetFeedback:openedWorkout ? {available:() => !!localLastSet(), open:() => {
@@ -16339,6 +16348,50 @@ window.addEventListener("rw-guided-result",event=>{
 window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
+// A wake event only opens the existing Coach surface; it never commits a
+// workout action. A generation invalidates delayed native events on rename,
+// mute, navigation into a private capture, and foreground changes.
+// Mirror mobile/coach-wake.ts's syntax gate. The native recognizer remains
+// authoritative; this makes an invalid display name visibly fall back to Coach.
+function coachWakeName(name=cnameOf()){
+  if(typeof name!=="string"||name.length>24)return "Coach";
+  const clean=name.normalize("NFKC").toLocaleLowerCase("en-US").replace(/\u2019/g,"'").trim().replace(/[.!?,]+$/,"").trim().replace(/\s+/g," ");
+  return /^[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[ '-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*$/u.test(clean)&&/\p{L}/u.test(clean)&&! /^(\p{L})\1{2,}$/u.test(clean)?name:"Coach";
+}
+let coachWakeEpoch=0, coachWakePermissionEpoch=0, coachWakeArmed=null;
+function coachWakeAllowed(){
+  return appLoaded && !!window.RW_NATIVE?.coachWake && S.settings.coachWakeEnabled===true &&
+    !S.settings.coachMicMuted && !document.hidden && !$("#sheet") && !nativeGuidedCaptureId &&
+    !privateWorkoutDictation && !completedRecapSpeech && !timerMedia && !deviceMicCheck && !quickBodyListen &&
+    !window.speechSynthesis?.speaking &&
+    !document.activeElement?.matches?.("textarea,input:not([type=checkbox]):not([type=button]):not([type=submit]),[contenteditable=true]");
+}
+function stopCoachWakeBridge(){
+  if(coachWakeArmed!==null){coachWakeArmed=null;++coachWakeEpoch;native({type:"coachWakeStop"});}
+}
+function syncCoachWake(){
+  if(!coachWakeAllowed()){stopCoachWakeBridge();return;}
+  const name=coachWakeName();
+  if(coachWakeArmed!==name){stopCoachWakeBridge();coachWakeArmed=name;++coachWakeEpoch;}
+  native({type:"coachWakePoll",name,epoch:coachWakeEpoch});
+}
+window.addEventListener("rw-coach-wake-permission",event=>{
+  if(event.detail?.epoch!==coachWakePermissionEpoch||!window.RW_NATIVE?.coachWake)return;
+  S.settings.coachWakeEnabled=event.detail.granted===true;
+  void saveState();
+  if(route()==="settings")render();
+  if(!S.settings.coachWakeEnabled)toast("Wake phrase needs microphone and on-device speech permission.");
+  syncCoachWake();
+});
+window.addEventListener("rw-coach-wake",event=>{
+  if(!coachWakeAllowed()||event.detail?.epoch!==coachWakeEpoch||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
+  stopCoachWakeBridge();
+  liveCoach(false,true);
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopCoachWakeBridge();else syncCoachWake();});
+document.addEventListener("focusin",()=>{if(appLoaded&&!coachWakeAllowed())stopCoachWakeBridge();});
+window.addEventListener("hashchange",()=>{if(appLoaded)syncCoachWake();});
+
 const optionalWorkoutCueAudioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
   premiumBridge?.optionalCoachCueCanPlay?.()===true;
 const guide = RWGuidedSession.install({
@@ -16382,6 +16435,7 @@ const premiumBridge=RWPremium.install({
   dispatchEvent(new Event("br-app-ready"));                        // the intro hands over; boot-guard stands down
   setTimeout(reportLaunchProblems, 3000);
   native({type:"guidedReady"});
+  if(NATIVE())setInterval(syncCoachWake,1000);
   void syncHeartRate();
   if (ACTIVE) native({type:"keepAwake", on:true});
   checkServer();

@@ -3,11 +3,72 @@ import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import { ExpoSpeechRecognitionModule as recognition } from 'expo-speech-recognition';
 
+import { coachWakePhrase, matchesCoachWake } from './coach-wake';
+
 type ListenResult = { text: string } | { notice: string };
 
 let stopListening: (() => void) | undefined;
 let stopPlayer: (() => void) | undefined;
 let playbackId = 0;
+let wakeStop: (() => void) | undefined;
+let wakeNextAt = 0;
+let wakeMicReleasedAt = 0;
+
+// No transcript is retained or delivered to the web app. Only a matched
+// wake phrase can emit the event. Dictation and playback own the mic first.
+export function stopCoachWake() {
+  const wasListening = !!wakeStop;
+  wakeStop?.();
+  return wasListening;
+}
+export async function requestCoachWakePermission() {
+  if (AppState.currentState !== 'active' || !recognition.supportsOnDeviceRecognition()) return false;
+  try { return (await recognition.requestPermissionsAsync()).granted; } catch { return false; }
+}
+export async function listenForCoachWake(name: string, matched: () => void) {
+  const phrase = coachWakePhrase(name);
+  if (!phrase || wakeStop || stopListening || stopPlayer ||
+      Date.now() < wakeNextAt || AppState.currentState !== 'active') return;
+  let started = false, finished = false;
+  const subscriptions: { remove: () => void }[] = [];
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  function finish(hit = false) {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timeout);
+    subscriptions.forEach(sub => sub.remove());
+    wakeStop = undefined;
+    wakeNextAt = Date.now() + 1200;
+    if (started) { wakeMicReleasedAt = Date.now(); recognition.abort(); }
+    if (hit && AppState.currentState === 'active') matched();
+  }
+  wakeStop = () => finish();
+  try {
+    if (!recognition.supportsOnDeviceRecognition()) { finish(); wakeNextAt = Date.now() + 15000; return; }
+    const permission = await recognition.getPermissionsAsync();
+    if (finished) return;
+    if (!permission.granted || stopListening || stopPlayer || AppState.currentState !== 'active') {
+      finish(); wakeNextAt = Date.now() + 15000; return;
+    }
+    subscriptions.push(
+      recognition.addListener('result', event => {
+        const result = event.results[0];
+        if (result && matchesCoachWake(name, result.transcript, result.confidence, event.isFinal)) finish(true);
+      }),
+      recognition.addListener('end', () => finish()),
+      recognition.addListener('error', () => { finish(); wakeNextAt = Date.now() + 15000; }),
+    );
+    timeout = setTimeout(() => finish(), 12000);
+    recognition.start({
+      lang: 'en-US', requiresOnDeviceRecognition: true, continuous: true, interimResults: false,
+      contextualStrings: [phrase],
+      addsPunctuation: false, iosVoiceProcessingEnabled: true,
+      iosCategory: { category: 'playAndRecord', categoryOptions: ['mixWithOthers', 'allowBluetooth', 'allowBluetoothA2DP', 'defaultToSpeaker'] },
+    });
+    started = true;
+  } catch { finish(); wakeNextAt = Date.now() + 15000; }
+}
+
 
 export function stopGuidedPlayback() {
   playbackId++;
@@ -15,12 +76,14 @@ export function stopGuidedPlayback() {
 }
 
 export function stopGuidedNative() {
+  stopCoachWake();
   stopGuidedPlayback();
   stopListening?.();
 }
 
 export async function listenOnce(dispatch: (result: ListenResult) => void) {
   if (stopListening || AppState.currentState !== 'active') return;
+  const interruptedWake = stopCoachWake();
   stopGuidedPlayback();
   let finished = false, started = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -36,6 +99,9 @@ export async function listenOnce(dispatch: (result: ListenResult) => void) {
   }
   stopListening = finish;
   try {
+    const handoffDelay = Math.max(interruptedWake ? 300 : 0, 300 - (Date.now() - wakeMicReleasedAt));
+    if (handoffDelay > 0) await new Promise(resolve => setTimeout(resolve, handoffDelay));
+    if (finished) return;
     if (!recognition.supportsOnDeviceRecognition()) {
       finish({ notice: 'On-device dictation is unavailable. Type your check-in.' });
       return;
@@ -73,6 +139,8 @@ export async function listenOnce(dispatch: (result: ListenResult) => void) {
 
 export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3') {
   if (AppState.currentState !== 'active' || stopListening || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length > (format === 'wav' ? 3000000 : 1400000)) return;
+  stopCoachWake();
+  wakeNextAt = Date.now() + 2500;
   stopGuidedPlayback();
   const id = playbackId;
   const file = new File(Paths.cache, `coach-cue-${Date.now()}-${id}.${format}`);
@@ -87,13 +155,15 @@ export async function playGuidedCue(base64: string, format: 'mp3' | 'wav' = 'mp3
     if (stopPlayer === cleanup) stopPlayer = undefined;
     try { if (file.exists) file.delete(); } catch {}
   };
+  // Reserve audio ownership before asynchronous file/audio-mode work.
+  // Otherwise a wake poll can start recording before the player exists.
+  stopPlayer = cleanup;
   try {
     file.create();
     await file.write(base64, { encoding: 'base64' });
     await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldPlayInBackground: false });
     if (id !== playbackId || stopListening || AppState.currentState !== 'active') { cleanup(); return; }
     player = createAudioPlayer(file.uri);
-    stopPlayer = cleanup;
     subscription = player.addListener('playbackStatusUpdate', status => { if (status.didJustFinish) cleanup(); });
     timer = setTimeout(cleanup, 40000);
     player.play();

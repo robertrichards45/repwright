@@ -33,3 +33,128 @@ test("no screen builds its own phone-voice utterance", () => {
     }
   }
 });
+
+
+// The native wake gate is independent of paid services and workout commands.
+const W = require('../mobile/coach-wake.ts');
+test('wake phrase follows configured identity and requires the full phrase', () => {
+  for(const name of ['Coach','Steve','Jerome','Jaquan']){
+    assert.strictEqual(W.matchesCoachWake(name,'Hey '+name,0.95,true),true);
+    assert.strictEqual(W.matchesCoachWake(name,('HEY '+name+'!').toUpperCase(),0.95,true),true);
+    assert.strictEqual(W.matchesCoachWake(name,name,0.95,true),false);
+    assert.strictEqual(W.matchesCoachWake(name,'I said hey '+name,0.95,true),false);
+    assert.strictEqual(W.matchesCoachWake(name,'Hey '+name+' do this',0.95,true),false);
+  }
+  assert.strictEqual(W.matchesCoachWake('Steve','Hey Coach',0.99,true),false);
+  assert.strictEqual(W.matchesCoachWake('Steve','Hey Steven',0.99,true),false);
+  assert.strictEqual(W.matchesCoachWake('','Hey Coach',0.9,true),true);
+  assert.strictEqual(W.matchesCoachWake('<script>','Hey script',0.99,true),false);
+});
+test('wake detector rejects low, missing or invalid confidence and interim transcripts', () => {
+  for(const confidence of [0.84,-1,NaN,Infinity,1.1,undefined,null,'0.99'])
+    assert.strictEqual(W.matchesCoachWake('Steve','Hey Steve',confidence,true),false);
+  assert.strictEqual(W.matchesCoachWake('Steve','Hey Steve',0.99,false),false);
+  assert.strictEqual(W.matchesCoachWake('Steve','Hey Steve',0.85,true),true);
+});
+
+test('arbitrary names are not restricted to examples or filtered for profanity', () => {
+  for (const [name, spoken] of [
+    ['Hercules', 'Hey Hercules'], ['Jarvis', 'Hey Jarvis'],
+    ['Asshole', 'Hey asshole'], ['Big Mike', 'Hey Big Mike'],
+    ['Maverick', 'Hey Maverick'], ['Zorvani', 'Hey Zorvani'],
+    ['Jean-Luc', 'Hey Jean-Luc'], ['O’Malley', "Hey O'Malley"],
+    ['José', 'Hey José'], ['नमस्ते', 'Hey नमस्ते']
+  ]) {
+    assert.strictEqual(W.matchesCoachWake(name, spoken, 0.97, true), true, name);
+    assert.strictEqual(W.matchesCoachWake(name, name, 0.97, true), false, name);
+    assert.strictEqual(W.matchesCoachWake(name, 'Hey Coach', 0.97, true), false, name);
+  }
+});
+test('unusable placeholder names do not silently arm a wake phrase', () => {
+  for (const name of ['XXX', 'xxx', 'ZZZZ', '123', '🤖', '!!!', '<script>', 'a'.repeat(25)]) {
+    assert.strictEqual(W.coachWakePhrase(name), null, name);
+    assert.strictEqual(W.matchesCoachWake(name, 'Hey Coach', 0.99, true), false, name);
+  }
+});
+
+test('settings and native wake matching agree, including the explicit fallback', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const helper = src.match(/function coachWakeName\(name=cnameOf\(\)\)\{[\s\S]*?\n\}/);
+  assert.ok(helper, 'wake name helper exists');
+  const pick = require('node:vm').runInNewContext(helper[0]+';coachWakeName');
+  for (const name of ['Coach','Asshole','Big Mike','Zorvani','O’Malley','José','नमस्ते','XXX','123','🤖','!!!','<script>','']) {
+    const expected = W.coachWakePhrase(name) || 'hey coach';
+    assert.strictEqual(W.coachWakePhrase(pick(name)), expected, name);
+    assert.strictEqual(W.matchesCoachWake(pick(name), expected, 0.97, true), true, name);
+  }
+  assert.match(src, /Hands-free wake phrase: “Hey \$\{esc\(coachWakeName\(\)\)\}”/);
+  assert.match(src, /const name=coachWakeName\(\);\s*if\(coachWakeArmed!==name\)/);
+});
+
+function nativeWakeHarness() {
+  // Exercise the real native module's control flow without an iPhone or network.
+  const source = require('node:module').stripTypeScriptTypes(
+    fs.readFileSync(path.join(__dirname,'..','mobile','guided-native.ts'),'utf8')
+  ).replace(/^import .*\n/gm,'').replace(/\bexport (?=(?:async )?function)/g,'');
+  const events = new Map(), timers = new Map(), starts = [];
+  let now = 1000, sequence = 0, aborts = 0, granted = true, supported = true, audioMode;
+  const state = {currentState:'active'};
+  const recognition = {
+    supportsOnDeviceRecognition:()=>supported,
+    requestPermissionsAsync:async()=>({granted}),getPermissionsAsync:async()=>({granted}),
+    addListener(name,callback){events.set(name,callback);return {remove(){if(events.get(name)===callback)events.delete(name);}};},
+    start(options){starts.push(options);},abort(){aborts++;}
+  };
+  class FakeFile {constructor(){this.exists=false;this.uri='file:///fixture';}create(){this.exists=true;}async write(){}delete(){this.exists=false;}}
+  const schedule = (callback,delay)=>{timers.set(++sequence,{callback,delay});return sequence;};
+  const sandbox = {AppState:state,recognition,Date:{now:()=>now},setTimeout:schedule,clearTimeout:id=>timers.delete(id),
+    coachWakePhrase:W.coachWakePhrase,matchesCoachWake:W.matchesCoachWake,File:FakeFile,Paths:{cache:'fixture'},
+    setAudioModeAsync:()=>new Promise(resolve=>{audioMode=resolve;}),
+    createAudioPlayer:()=>({addListener:()=>({remove(){}}),remove(){},play(){}})};
+  const api = require('node:vm').runInNewContext(source+';({listenForCoachWake,stopCoachWake,requestCoachWakePermission,listenOnce,playGuidedCue,stopGuidedNative})',sandbox);
+  return {api,events,timers,starts,state,get aborts(){return aborts;},advance:ms=>{now+=ms;},
+    deny:()=>{granted=false;},unsupported:()=>{supported=false;},audioReady:()=>audioMode?.(),
+    result:(transcript,confidence=0.98,isFinal=true)=>events.get('result')?.({results:[{transcript,confidence}],isFinal})};
+}
+test('native wake listener is local-only, bounded, rename-aware and ignores stale events',async()=>{
+  const h=nativeWakeHarness();let hits=0;
+  const listen=(name='Asshole')=>h.api.listenForCoachWake(name,()=>hits++);
+  assert.equal(await h.api.requestCoachWakePermission(),true);
+  await listen();await listen();
+  assert.equal(h.starts.length,1);
+  assert.equal(h.starts[0].requiresOnDeviceRecognition,true);
+  assert.equal(h.starts[0].contextualStrings[0],'hey asshole');
+  h.result('Hey asshole',0.84);h.result('Hey asshole',0.98,false);h.result('I said Hey asshole');
+  assert.equal(hits,0);
+  const late=h.events.get('result');
+  h.result('Hey asshole');
+  assert.equal(hits,1);assert.equal(h.aborts,1);assert.equal(h.timers.size,0);assert.equal(h.events.size,0);
+  late({results:[{transcript:'Hey asshole',confidence:0.98}],isFinal:true});
+  assert.equal(hits,1);
+  await listen();assert.equal(h.starts.length,1);
+  h.advance(1500);await listen('Big Mike');
+  assert.equal(h.starts[1].contextualStrings[0],'hey big mike');
+  h.state.currentState='background';h.result('Hey Big Mike');
+  assert.equal(hits,1);assert.equal(h.events.size,0);
+  await listen();assert.equal(h.starts.length,2);
+  h.state.currentState='active';h.advance(2000);await listen();h.events.get('error')();
+  assert.equal(h.timers.size,0);assert.equal(h.events.size,0);
+  h.advance(2000);await listen();assert.equal(h.starts.length,3);
+  h.advance(15000);h.deny();await listen();assert.equal(h.starts.length,3);
+});
+test('native audio preparation reserves the microphone even before the player exists',async()=>{
+  const h=nativeWakeHarness();
+  const preparing=h.api.playGuidedCue('YQ==');
+  await Promise.resolve();await Promise.resolve();
+  h.advance(3000);
+  await h.api.listenForCoachWake('Coach',()=>assert.fail('playback must own audio'));
+  assert.equal(h.starts.length,0);
+  h.audioReady();await preparing;
+  await h.api.listenForCoachWake('Coach',()=>assert.fail('playback must own audio'));
+  assert.equal(h.starts.length,0);
+  h.api.stopGuidedNative();
+  await h.api.listenForCoachWake('Coach',()=>{});
+  assert.equal(h.starts.length,1);
+  h.api.stopGuidedNative();
+  assert.equal(h.events.size,0);assert.equal(h.timers.size,0);
+});
