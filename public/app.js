@@ -10120,6 +10120,11 @@ function liveCoach(previewOnly = false) {
         return {text:isExactSidedHistoryLead(words)?exactSidedHistoryTextHint:coachNumberedSideHint,quiet:true};
       }
       const localIntent=RWGuided.parse(words), restIntent=localIntent.type;
+      if(parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting&&coachApprovalDirection(RWCoachActions.normalize(words),localIntent)){
+        releaseGuidance.revokeUnrelatedReview?.();
+        const result=await coachVoiceChange(words);
+        return signal.aborted?null:{text:result?.text,privateRead:true};
+      }
       if(scopedReadOnlyAt!==null&&Date.now()-scopedReadOnlyAt<90000&&
          coachApprovalDirection(RWCoachActions.normalize(words),localIntent))
         return {text:movementUnrelatedReply,quiet:true};
@@ -10161,11 +10166,6 @@ function liveCoach(previewOnly = false) {
       if(localReadback){const text=await localReadback;return signal.aborted?null:{text,quiet:true};}
       // The same exact conversions, glossary and clocks as typed Coach.
       // They are read-only local answers, not a reason to open AI or audio.
-      if(parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting&&coachApprovalDirection(RWCoachActions.normalize(words),localIntent)){
-        releaseGuidance.revokeUnrelatedReview?.();
-        const result=await coachVoiceChange(words);
-        return signal.aborted?null:{text:result?.text,privateRead:true};
-      }
       const localReference=coachLocalMath(words)??coachLocalReference(words);
       if(localReference!==null){
         releaseGuidance.revokeUnrelatedReview?.();
@@ -10272,6 +10272,7 @@ function liveCoach(previewOnly = false) {
     typedAssistanceForm:openedWorkout?(words,options)=>liveCoachTypedAssistanceDraft(openedWorkout,words,options):undefined,
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
+      if(parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting&&coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words)))return coachVoiceChange(words,options);
       if(isExactSidedHistoryLead(words))return {text:exactSidedHistoryTextHint,saved:false};
       if(coachRestFoodRequest(words))return {text:combinedRestFoodHint,saved:false};
       if(coachNumberedSideLead.test(words.trim()))return {text:coachNumberedSideHint,saved:false};
@@ -12979,7 +12980,7 @@ function parseCoachSettingRequest(words){
   const q=words.trim().toLowerCase().replace(/[’‘]/g,"'").replace(/[.!?]+$/,"").replace(/\s+/g," ").replace(/^(?:hey coach[, ]+|coach[, ]+)?(?:please )?/,"");
   const day=/(?:new )?(?:workout|training) day(?:'s)?(?: start time| rollover| cutoff)?/;
   if(day.test(q)){
-    if(/^(?:what(?:'s| is)|when (?:does|will)|show me|tell me)\b/.test(q)&&!/\b(?:change|set|move)\b/.test(q))return {key:"workoutDayStart",read:true};
+    if(/^(?:what(?:'s| is| time)|when (?:does|will)|show me|tell me)\b/.test(q)&&!/\b(?:change|set|move)\b/.test(q))return {key:"workoutDayStart",read:true};
     const m=/^(?:(?:i (?:want to|wanna|would like to|need to) )?(?:change|set|move|make) (?:my |the )?(?:new )?(?:workout|training) day(?:'s)?(?: start time| rollover| cutoff)?(?: (?:to )?(?:start|begin))? (?:at |to )?|(?:start|begin) (?:my |the )?(?:new )?(?:workout|training) day at |(?:my |the )?(?:new )?(?:workout|training) day (?:should start|should begin|starts|begins) at )(.+)$/.exec(q);
     if(!m)return /\b(?:change|set|move|start|begin)\b/.test(q)?{invalid:true}:null;
     const raw=m[1].trim();
@@ -13035,6 +13036,13 @@ async function coachSettingTurn(q,request){
 async function coachChangeTurn(q, stage = "all") {
   const settingRequest=parseCoachSettingRequest(q);
   if(settingRequest)return coachSettingTurn(q,settingRequest);
+  const settingsPending=stage!=="requests"?pendingCoachChange():null;
+  if(settingsPending?.coachSetting){
+    const direction=coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q));
+    if(direction){await chatAppend({role:"user",content:q,local:true});
+      if(direction==="confirm")await confirmCoachChange(settingsPending.id);else await cancelCoachChange(settingsPending.id);
+      return true;}
+  }
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
@@ -14125,6 +14133,7 @@ async function ask(q,{typedHere=false}={}) {
   if(route()==="coach"){
     const settingRequest=parseCoachSettingRequest(q);
     if(settingRequest){coachBusy=true;try{await coachSettingTurn(q,settingRequest);}finally{coachBusy=false;if(route()==="coach")render();}return;}
+    if(pendingCoachChange()?.coachSetting&&coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q))){await coachChangeTurn(q,"answers");return;}
     if(RWCoachActions.isExactSidedHistoryLead(q)){
       await reviewExactSidedHistoryCommand(q,typedHere);
       return;
