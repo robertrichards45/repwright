@@ -3459,9 +3459,10 @@ async function dispatchPlannedIntervalStart(workout,action){
       queueOtherWindowRefresh();
       return {ok:false,message:steady?"Check Train to verify whether steady cardio started.":"Check Train to verify whether the interval started."};
     }
-    workout.interval=draft.interval;
+    // Keep the live snapshot's property order identical to the persisted CAS draft.
     restEnd=workout.restEnd=0;
     delete workout.restSource;
+    workout.interval=draft.interval;
     invalidateRestCompletion();
     native({type:"restCancel"});
     if(visible()){

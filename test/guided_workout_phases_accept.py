@@ -1,6 +1,7 @@
 """Browser checks for Guided Coach phase commands, including the native dictation bridge fixture."""
 import asyncio
 import os
+import re
 
 from playwright.async_api import async_playwright, expect
 
@@ -313,8 +314,28 @@ async def steady_start_shortcut(browser):
     await command("start the planned steady cardio")
     await expect(status).to_contain_text("No steady cardio timer started",timeout=2500)
     assert await active()==latest and len(await ids())==7
+    # No reload between the two actions: the in-memory workout must match
+    # the original persisted snapshot even when restEnd was absent at start.
+    await page.clock.fast_forward(12000)
+    old=await command("stop the current cardio timer")
+    await expect(status).to_contain_text(re.compile(r"Stop the cardio timer for|Listening for confirm or cancel"),timeout=2500)
+    await page.clock.run_for(250)
+    fresh=await await_listen(9)
+    assert await active()==latest
+    await reply(old,"confirm this cardio stop")
+    assert await active()==latest
+    await reply(fresh,"confirm this cardio stop")
+    await expect(status).to_contain_text("Cardio stopped and logged",timeout=2500)
+    stopped=await active()
+    row=stopped["exercises"][0]["sets"][0]
+    seconds=int(timer["work"]+(row["at"]-timer["end"])/1000)
+    assert 10<=seconds<=30 and row["id"]=="steady" and row["done"] and row["min"]==f"{seconds/60:.2f}"
+    assert not any(key in row for key in ("hr","dist")) and "interval" not in stopped
+    assert stopped["exercises"][0]["feedback"]["stoppedEarly"] is True
+    assert len(stopped["exercises"][0]["sets"])==1 and not await page.evaluate("()=>RWDB.all('sessions')")
+    assert not blocked and not errors,(blocked,errors)
     await ctx.close()
-    print("PASS Chromium mock native: deliberate steady-cardio review and confirmation, no stale/ambient write, clocks and records exact")
+    print("PASS Chromium mock native: deliberate steady-cardio start and early stop, exact clock and records, no stale/ambient write")
 
 async def complete_shortcut_journey(browser):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
