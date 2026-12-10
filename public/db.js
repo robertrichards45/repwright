@@ -194,18 +194,26 @@ window.RWDB = (() => {
     },
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
-    putStatePreservingBody: (next, {profileWeightEdited=false}={}) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+    putStatePreservingBody: (next, {profileWeightEdited=false,expectedProfileVersion}={}) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("state");
       read.onerror=()=>reject(read.error);
       read.onsuccess=()=>{
         try {
           const latest=read.result, updated={...next};
+          const storedVersion=Number(latest?.profile?.profileUpdatedAt)||0,nextVersion=Number(next.profile?.profileUpdatedAt)||0;
+          if(expectedProfileVersion!==undefined){
+            if(storedVersion!==expectedProfileVersion){reject(Error("Your fitness profile changed in another window. Reopen it and try again."));return;}
+            updated.profile={...next.profile,profileUpdatedAt:Math.max(Date.now(),storedVersion+1,nextVersion)};
+          }else if(latest?.profile&&storedVersion>nextVersion){
+            // Never let unrelated stale settings or workout saves undo a newer profile edit.
+            updated.profile=latest.profile;
+          }
           if (latest && Array.isArray(latest.body)) {
             const stale=JSON.stringify(next.body||[])!==JSON.stringify(latest.body);
             updated.body=latest.body;
             updated.settings={...next.settings};
             for(const key of ["bodyWeightUnit","bodyLengthUnit"]) if(Object.hasOwn(latest.settings||{},key)) updated.settings[key]=latest.settings[key];
-            if(stale&&!profileWeightEdited&&Object.hasOwn(latest.profile||{},"weightLb")) updated.profile={...next.profile,weightLb:latest.profile.weightLb};
+            if(stale&&!profileWeightEdited&&Object.hasOwn(latest.profile||{},"weightLb")) updated.profile={...updated.profile,weightLb:latest.profile.weightLb};
           }
           // Only compareAndPutCoachSetting changes the workout-day boundary.
           // A stale unrelated profile or preference save must not undo it.
