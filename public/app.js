@@ -8064,11 +8064,17 @@ function plateApproximation(weight, bar, plateSizes) {
 function loadedPlateWeight(input) {
   if(input.length>256)return null;
   if (!input.trim()) return 0;
-  const entries = input.split(/[, +]+/).filter(Boolean);
-  if (!/^\s*\d+(?:\.\d{1,2})?(?:\s*[, +]\s*\d+(?:\.\d{1,2})?)*\s*$/.test(input)) return null;
-  const weights = entries.map(Number);
-  if (weights.some(weight => !Number.isFinite(weight) || weight <= 0)) return null;
-  const total = weights.reduce((sum, weight) => sum + Math.round(weight * 100), 0);
+  const normalized = input.trim().replace(/\s*[x×*]\s*/gi, "x");
+  const entry = String.raw`(?:\d+x)?\d+(?:\.\d{1,2})?`;
+  if (!new RegExp(`^${entry}(?:\\s*[, +]\\s*${entry})*$`).test(normalized)) return null;
+  let total = 0;
+  for (const token of normalized.split(/[,\s+]+/)) {
+    const parts = token.split("x");
+    const weight = Number(parts.pop());
+    const count = parts.length ? Number(parts[0]) : 1;
+    if (weight <= 0 || !Number.isSafeInteger(count) || count < 1) return null;
+    total += Math.round(weight * 100) * count;
+  }
   return Number.isSafeInteger(total) ? total / 100 : null;
 }
 function plateEquipmentField() {
@@ -8133,10 +8139,11 @@ function calcBody() {
       if (!single && left !== right) result += '<p class="small" style="color:var(--warn)">The sides have different weights.</p>';
     }
     return `${plateEquipmentField()}
-      <p class="small mute">Enter each plate’s weight in lb, separated by commas. Leave an empty side blank.</p>
+      <p class="small mute">Enter plate weights in lb, such as 45, 25 or 3 × 45. Leave an empty side blank.</p>
       ${single ? plateField("cMachineHorn", "Plates on loading horn", calc.machineHorn) :
         plateField(machine ? "cMachineLeft" : "cLeftPlates", "Left side", machine ? calc.machineLeft : calc.leftPlates) +
         plateField(machine ? "cMachineRight" : "cRightPlates", "Right side", machine ? calc.machineRight : calc.rightPlates)}
+      ${single ? "" : '<button class="btn sm" type="button" id="cCopyLeftPlates">Copy left plates to right</button>'}
       ${machine ? machineResistanceField() : ""}
       <div aria-live="polite">${result}</div>`;
   }
@@ -8170,6 +8177,14 @@ function calcBody() {
 }
 VIEWS.tools.after = () => {
   const b = $("#calcBody");
+  b.addEventListener("click", e => {
+    if (!e.target.closest("#cCopyLeftPlates") || calc.mode !== "loaded" || calc.loadedEquipment === "singleHorn") return;
+    if (calc.loadedEquipment === "barbell") calc.rightPlates = calc.leftPlates;
+    else calc.machineRight = calc.machineLeft;
+    clearTimeout(b._t);
+    b.innerHTML = calcBody();
+    $("#cCopyLeftPlates")?.focus();
+  });
   b.addEventListener("change", e => {
     if (e.target.id !== "cLoadedEquipment") return;
     clearTimeout(b._t);
