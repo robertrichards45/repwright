@@ -72,25 +72,30 @@ test("native wake detection uses the exact renamed Coach phrase, final high-conf
 test("app-wide wake bridge rejects stale events and yields to microphone, guide and modal ownership", () => {
   const source = require("node:fs").readFileSync(require("node:path").join(__dirname,"../public/app.js"),"utf8");
   const start=source.indexOf("let coachWakeLease=");
-  const end=source.indexOf('window.addEventListener("rw-health-resume",()=>{coachWakeLease=null;coachWakeBlocked=null;syncCoachWake();});',start);
+  const end=source.indexOf("let fpObs =",start);
   assert.ok(start>=0&&end>start);
   const make = new Function("name", `
     let appLoaded=true,nativeGuidedCaptureId=null,now=1000000,opens=0,modal=false,busy=false;
-    const events={},calls=[];
+    const events={},calls=[],statusNode={textContent:""};
     const window={RW_NATIVE:{coachWake:true},addEventListener:(n,cb)=>events[n]=cb};
-    const document={hidden:false,activeElement:null,querySelector:()=>modal?{}:null,addEventListener:(n,cb)=>events[n]=cb};
+    const document={hidden:false,activeElement:null,getElementById:()=>statusNode,querySelector:()=>modal?{}:null,addEventListener:(n,cb)=>events[n]=cb};
     const S={settings:{coachName:name,coachWakeEnabled:true,coachMicMuted:false}};
     const cnameOf=()=>S.settings.coachName;
     const Date={now:()=>now},guide={wakeAvailable:()=>!busy};
     const native=m=>{calls.push(m);return true;},toast=()=>{},liveCoach=()=>{opens++;modal=true;};
     ${source.slice(start,end)}
-    return {calls,S,window,document,sync:syncCoachWake,ev:detail=>events["rw-coach-wake-result"]({detail}),
+    return {calls,S,window,document,statusNode,sync:syncCoachWake,ev:detail=>events["rw-coach-wake-result"]({detail}),
       modal:v=>modal=v,busy:v=>busy=v,advance:()=>now+=3000,opens:()=>opens};
   `);
   const x=make("Steve");x.sync();
   const first=x.calls.at(-1);
   assert.strictEqual(first.name,"Steve");assert.strictEqual(first.enabled,true);
   x.sync();assert.strictEqual(x.calls.length,1);
+  assert.match(x.statusNode.textContent,/Paused or starting/);
+  x.ev({id:"stale",state:"listening"});assert.match(x.statusNode.textContent,/Paused or starting/);
+  x.ev({id:first.id,state:"listening"});assert.match(x.statusNode.textContent,/Listening for/);assert.strictEqual(x.opens(),0);
+  x.ev({id:first.id,state:"paused"});assert.match(x.statusNode.textContent,/Paused or starting/);
+  x.ev({id:first.id,state:"other"});assert.strictEqual(x.opens(),0);
   x.ev({id:"stale"});assert.strictEqual(x.opens(),0);
   x.ev({id:first.id});assert.strictEqual(x.opens(),1);
   x.ev({id:first.id});assert.strictEqual(x.opens(),1);
