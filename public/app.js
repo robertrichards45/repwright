@@ -521,7 +521,8 @@ async function changeToday(type,target,review=null) {
     toast(type==="move"?`${nx.day.name} moved to ${fmtDate(parseYmd(target))}`:"Rest day today. Your plan is unchanged.",async()=>{
       try{
         if(type==="move"&&SESS.some(s=>matchesPlanDay(s,p,nx.wk,nx.day.dow)))return toast("That workout is already logged; its schedule won’t be moved again.");
-        if(!await applyScheduleChange(applied,before,programGuard))return toast("Your schedule changed. This move wasn’t undone.");
+        const undoMove=moveOccurrence?{wk:moveOccurrence.wk,dow:moveOccurrence.dow,undo:true}:null;
+        if(!await applyScheduleChange(applied,before,programGuard,undoMove))return toast(undoMove?"Your schedule changed, or that workout was started or logged. This move wasn’t undone.":"Your schedule changed. This move wasn’t undone.");
         render();toast("Schedule restored.");
       }catch(e){warnSave(e);}
     });
@@ -540,7 +541,10 @@ async function undoTodaySchedule() {
   const key=ymd(mondayOf(trainingDate()));
   if(next.missedDismissed[key])next.missedDismissed[key]=next.missedDismissed[key].filter(d=>d!==prior.dow);
   try{
-    if(!await applyScheduleChange(expected,next,p?{id:p.id,value:JSON.stringify(p)}:null))return toast("Your schedule changed. Reload before undoing it.");
+    const undoMove=p&&linked?.type==="moved"&&linked.from===today&&linked.wk===prior.wk&&linked.dow===prior.dow
+      ?{wk:prior.wk,dow:prior.dow,undo:true}:null;
+    if(!await applyScheduleChange(expected,next,p?{id:p.id,value:JSON.stringify(p)}:null,undoMove))
+      return toast(undoMove?"Your schedule changed, or that workout was started or logged. This move wasn’t undone.":"Your schedule changed. Reload before undoing it.");
     render();
   }catch(e){warnSave(e);}
 }

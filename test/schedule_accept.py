@@ -127,6 +127,62 @@ async def coach_night_shift_move(browser, mode):
             await expect(dialog).to_contain_text("Wednesday strength session")
             await expect(selector).to_have_value("2026-12-10")
             assert await read()==before
+        if mode in ("undo-active","undo-finished","undo-unrelated"):
+            peer_errors=[]
+            peer=await ctx.new_page()
+            peer.on("pageerror",lambda err:peer_errors.append(str(err)))
+            await peer.clock.set_fixed_time("2026-12-10T02:59:59Z")
+            await peer.goto(BASE+"/#today")
+            await page.clock.set_fixed_time("2026-12-10T02:59:59Z")
+            await dialog.get_by_role("button",name="Move this workout",exact=True).click()
+            note=page.locator(".toast")
+            await expect(note).to_contain_text("moved to Thu, Dec 10")
+            undo=note.get_by_role("button",name="Undo",exact=True)
+            await page.locator("#coachIn").fill("Unsent question to Coach")
+            await page.clock.set_fixed_time("2026-12-10T03:00:01Z")
+            await peer.clock.set_fixed_time("2026-12-10T03:00:01Z")
+            await peer.reload()
+            if mode=="undo-unrelated":
+                await peer.goto(BASE+"/#train")
+                await peer.locator("[data-act=startEmpty]:visible").first.click()
+            else:
+                await peer.get_by_role("button",name="Start workout: Wednesday strength session",exact=True).click()
+            await expect(peer).to_have_url(BASE+"/#train")
+            await peer.wait_for_function("async()=> !!(await RWDB.get('kv','active'))")
+            if mode=="undo-finished":
+                await peer.locator('[data-in=w][data-ei="0"][data-si="0"]').fill("135")
+                await peer.locator('[data-in=r][data-ei="0"][data-si="0"]').fill("8")
+                await peer.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+                await peer.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done")
+                await peer.locator('[data-act=finishW]:visible').first.click()
+                await expect(peer.get_by_role("dialog",name="Workout complete")).to_be_visible()
+            before_undo=await read()
+            assert before_undo["state"]["dayOverrides"]["2026-12-10"]["from"]=="2026-12-09"
+            if mode=="undo-finished":
+                done=before_undo["history"][0][1]
+                assert before_undo["active"] is None and (done["programId"],done["wk"],done["dow"])==("night-shift",1,3)
+            else:
+                active=before_undo["active"]
+                assert before_undo["history"]==[] and bool(active.get("programId"))==(mode=="undo-active")
+                if mode=="undo-active": assert (active["programId"],active["wk"],active["dow"])==("night-shift",1,3)
+            await expect(page.locator("#coachIn")).to_be_focused()
+            assert await page.evaluate("()=>window.__rw.state.ACTIVE===null&&window.__rw.state.SESS.length===0")
+            await undo.click()
+            if mode=="undo-unrelated":
+                # A legitimate peer refresh may replace the success toast.
+                await page.wait_for_function("async()=> !Object.keys((await RWDB.get('kv','state')).dayOverrides||{}).length")
+            else:
+                await expect(note).to_contain_text("This move wasn’t undone.")
+            after=await read()
+            assert (after["plan"],after["active"],after["history"])==(before_undo["plan"],before_undo["active"],before_undo["history"])
+            if mode=="undo-unrelated":
+                assert not after["state"]["dayOverrides"] and not after["state"]["missedDismissed"]
+            else:
+                assert after["state"]["dayOverrides"]==before_undo["state"]["dayOverrides"]
+                assert after["state"]["missedDismissed"]==before_undo["state"]["missedDismissed"]
+            assert not blocked and not errors and not peer_errors,(blocked,errors,peer_errors)
+            print("PASS exact moved-workout Undo collision policy:",mode)
+            return
         if mode in ("other-active","other-done","destination","destination-marked"):
             peer_errors=[]
             peer=await ctx.new_page()
@@ -276,6 +332,7 @@ async def main():
         await expect(hero.locator("h1")).to_have_text("Day B")
         assert not errors, errors
         for mode in ("named","tomorrow","rollover","queued-rollover","daytime","other-active","other-done","destination","destination-marked",
+                     "undo-active","undo-finished","undo-unrelated",
                      "wake-review","wake-save","wake-review-active","wake-rollover","wake-active","wake-finished","wake-compound","wake-hidden"):
             await coach_night_shift_move(browser,mode)
         await browser.close()
