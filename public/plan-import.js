@@ -72,7 +72,9 @@
         if(!weeks)error(at,'start with a week range, such as Weeks 1-2.');
         if(weekday&&!dayItems)error(at,'add exercises to the workout above before starting another day.');
         const when=day[1].toLowerCase();
-        const key=weeks.replace(/\s+/g,'').replace('–','-')+'/'+when;
+        // Equivalent spellings (1, 01, 1-1) are the same scheduled week range.
+        const [from,to=from]=weeks.split(/\s*[-–]\s*/).map(Number);
+        const key=from+'-'+to+'/'+when;
         if(seenDays.has(key))error(at,'list each weekday once per week block.');
         seenDays.add(key);weekday=when;workout=day[2].trim();dayItems=0;timers=null;
         continue;

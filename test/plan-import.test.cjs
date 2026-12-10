@@ -198,3 +198,20 @@ test('private plan CSV round-trips bounded phase routines, not private load and 
  unsafe.blocks[0].days[0].phaseRoutines.warmup[0].privateNote='test fixture hidden note';
  assert.equal(P.privateShareCsv({...unsafe,source:'Imported from pasted plan'},resolve),null);
 });
+
+test('written plan rejects repeated weekday headings across equivalent week range spellings',()=>{
+  const start=['BeyondRep training plan','Weeks 1','Monday: Mixed',
+    '- Barbell bench press | 3 sets | 8 reps | rest 90 s'];
+  for(const repeat of ['Weeks 1','Weeks 01','Weeks 1-1','Weeks 01–01','Weeks 1 to 1']){
+    assert.throws(()=>parse([...start,repeat,'Monday: Mixed',
+      '- Incline treadmill walk | 1 set | 20 min | rest 0 s'].join('\n')),/Line 6:.*list each weekday once/);
+  }
+  const distinct=parse([...start,'Weeks 01-01','Wednesday: Walk',
+    '- Incline treadmill walk | 1 set | 20 min | rest 0 s'].join('\n'));
+  assert.equal(distinct.weeksTotal,1);
+  assert.deepEqual(distinct.blocks[0].days.map(d=>d.dow),[1,3]);
+  const later=parse([...start,'Weeks 2','Monday: Mixed',
+    '- Incline treadmill walk | 1 set | 20 min | rest 0 s'].join('\n'));
+  assert.equal(later.weeksTotal,2);
+  assert.equal(later.blocks.length,2);
+});
