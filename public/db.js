@@ -30,6 +30,11 @@ window.RWDB = (() => {
       t.oncomplete = () => { res(out); if (mode === "readwrite") announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
   }
+  const allowsRestFeedbackShortcut=state=>{
+    const settings=state?.settings;
+    return settings?.guideEffort===true&&settings.guideSpoken===true&&settings.guideConfirmationMic===true&&
+      settings.deviceRoutineReadback===true&&settings.deviceVoiceFallback!==false&&!settings.coachMicMuted&&!settings.guideQuiet;
+  };
   const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   // Private whole-workout reflections are not reviewed or sent to the provider.
   // Ignore just this field when comparing evidence, retaining it in every write.
@@ -614,7 +619,9 @@ window.RWDB = (() => {
     },emptyActiveLease!==undefined?"kv":undefined),
     // This version checks the foreground lease inside the write transaction.
     guardsActiveWriteLease: true,
-    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
+    guardsRestFeedbackShortcutPolicy: true,
+    restFeedbackShortcutAllowed: () => tx("kv", "readonly", async store=>allowsRestFeedbackShortcut(await req(store.get("state")))),
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
       if(intervalTransition!==undefined&&(restTransition!==undefined||restDeadline!==undefined))return resolve(false);
@@ -648,18 +655,25 @@ window.RWDB = (() => {
             write.onsuccess = () => resolve(true);
           } catch (error) { reject(error); }
         };
+        const verifyShortcutPolicy=()=>{
+          if(requireRestFeedbackShortcutPolicy===undefined)return writeActive();
+          if(requireRestFeedbackShortcutPolicy!==true||typeof lease!=="function")return resolve(false);
+          const saved=store.get("state");
+          saved.onerror=()=>reject(saved.error);
+          saved.onsuccess=()=>allowsRestFeedbackShortcut(saved.result)?writeActive():resolve(false);
+        };
         const verifyRankedContext=()=>{
-          if(expectedRankedSwapContext===undefined)return writeActive();
+          if(expectedRankedSwapContext===undefined)return verifyShortcutPolicy();
           const {profile,programId,preferences}=expectedRankedSwapContext,state=store.get("state");
           state.onerror=()=>reject(state.error);
           state.onsuccess=()=>{
             const saved=state.result;
             if(JSON.stringify({profile:saved?.profile??null,programId:saved?.activeProgramId??null})!==profile||
                (read.result?.programId||saved?.activeProgramId||null)!==programId)return resolve(false);
-            if(programId===null)return preferences==="null"?writeActive():resolve(false);
+            if(programId===null)return preferences==="null"?verifyShortcutPolicy():resolve(false);
             const plan=programs.get(programId);
             plan.onerror=()=>reject(plan.error);
-            plan.onsuccess=()=>JSON.stringify(plan.result?.preferences??null)===preferences?writeActive():resolve(false);
+            plan.onsuccess=()=>JSON.stringify(plan.result?.preferences??null)===preferences?verifyShortcutPolicy():resolve(false);
           };
         };
         const verifyWarmupState=()=>{

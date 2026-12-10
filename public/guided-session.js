@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,nextSetIdentityRequested,readNextSetIdentity,guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, prepareGuidedCardioSplit, prepareGuidedFutureCardioSplit, prepareGuidedCooldownRoutine, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,nextSetIdentityRequested,readNextSetIdentity,guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, openRecoveredRestFeedback, restFeedbackPolicyWriter, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, prepareGuidedCardioSplit, prepareGuidedFutureCardioSplit, prepareGuidedCooldownRoutine, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice"||p?.kind==="warmup-set-voice"||p?.kind==="occupied-substitute-voice"||p?.kind==="cardio-split-voice"||p?.kind==="cooldown-routine-voice";
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
@@ -423,8 +423,18 @@ window.RWGuidedSession = (() => {
            set.done!==true||!Number.isFinite(set.at)||set.feedback||set.excludeFromWorkout||target.finalSetFollowUp||
            workout.exercises.filter(row=>row.uid===exercise.uid).length!==1||
            workout.exercises.flatMap(row=>row.sets).filter(row=>row.id===set.id).length!==1||!valid())return null;
-        return {verify:async()=>valid()&&workoutTarget(await window.RWDB.get("kv","active").catch(()=>null))===expected&&valid(),
+        const updatedWriter=()=>restFeedbackPolicyWriter===true&&window.RWDB?.guardsRestFeedbackShortcutPolicy===true&&
+          typeof window.RWDB.restFeedbackShortcutAllowed==="function";
+        const policyAllowed=()=>updatedWriter()?window.RWDB.restFeedbackShortcutAllowed().catch(()=>false):Promise.resolve(false);
+        const unavailable=()=>updatedWriter()?"This voice check-in is unavailable. Nothing was saved. Use Train to enter feedback manually.":
+          "This voice check-in needs an app update. Nothing was saved. When done training, use Settings → Reload app update.";
+        return {verify:async()=>valid()&&
+            workoutTarget(await window.RWDB.get("kv","active").catch(()=>null))===expected&&await policyAllowed()&&valid(),
+          unavailable,
           apply:async words=>{
+            if(!valid())return {text:"That check-in expired. Nothing was saved."};
+            if(!await policyAllowed())return {text:unavailable()};
+            if(!valid())return {text:"That check-in expired. Nothing was saved."};
             const noWrite={text:"Nothing was saved. Give one exact set rating with optional reps in reserve, or use Tap to answer."};
             const text=typeof words==="string"?words.trim():"";
             const reply=/^(?:(?:this set|the set) (?:felt|was) )?(too easy|about right|too hard)[.!]?$/i.exec(text);
@@ -440,7 +450,7 @@ window.RWGuidedSession = (() => {
             const paired=pair&&!pair.invalid;
             if((!rating&&!paired)||!valid())return noWrite;
             const result=await savePromptAnswer(target,paired?"":rating,{verifyReviewedSet:true,
-              exactTalkFeedbackLease:valid,...(paired?{exactTalkRir:pair}:{})});
+              exactTalkFeedbackLease:valid,requireRestFeedbackShortcutPolicy:true,...(paired?{exactTalkRir:pair}:{})});
             if(!result?.ok)return {text:result?.reason==="unverified"?
               "I couldn’t verify whether the feedback saved. Check Train before trying again.":noWrite.text};
             if(scope.deferredPrompt===target)delete scope.deferredPrompt;
@@ -2936,8 +2946,45 @@ window.RWGuidedSession = (() => {
           controller.signal,scope.style,true);
       }finally{clearInterval(invalidate);}
     }
+    const restFeedbackRecoveryLead=/^review feedback for (?:my|the) current rest set\b/i;
+    const restFeedbackRecoveryExact=/^review feedback for (?:my|the) current rest set[.!]?$/i;
+    const restFeedbackRecoveryRefusal="No matching set feedback review is available. Nothing was saved. Open How the set felt in Train.";
+    async function reopenRestSetFeedback(text,expectedPrompt,origin,nativeReview){
+      const scope=session,{S,ACTIVE:workout}=state(), last=workout&&lastLoggedSet(workout);
+      const exercise=last?.exercise,set=last?.set, source=workout?.restSource;
+      const exact=workout&&workoutTarget(workout), deadline=workout?.restEnd;
+      const eligible=()=>scope===session&&origin?.shortcut===true&&nativeReview&&canSpeakSameLoadReview(origin)&&
+        window.RW_NATIVE?.platform==="ios"&&typeof window.ReactNativeWebView?.postMessage==="function"&&
+        // This existing capture lease already proves the exact saved set owns the running rest.
+        origin.foodRest?.valid()===true&&origin.workoutKey===exact&&workoutTarget(workout)===exact&&
+        !scope.pending&&!expectedPrompt&&!currentPrompt()&&!scope.localTurn&&!scope.listening&&
+        scope.askEffort&&S.settings.guideEffort===true&&deadline-Date.now()>=10000;
+      if(!restFeedbackRecoveryExact.test(text)||!eligible()||!set||!exercise||
+         set.done!==true||set.t!=="n"||set.side||set.excludeFromWorkout||set.feedback||set.rir!=null||
+         !Number.isFinite(set.at)||set.at<workout.start||set.at>Date.now()||
+         exercise.kind!=="strength"||exercise.assisted||exercise.sides||exercise.timed||exercise.skipped||
+         exercise.group||builtInTimedHold(exercise,set)||source?.exercise!==exercise.uid||source?.set!==set.id||
+         source?.at!==set.at||unsavedSetFeedback(exercise,set))return status(restFeedbackRecoveryRefusal);
+      const requested=Date.now(), limit=2500;
+      scope.applying=true;
+      let saved,stored,timeout;
+      try{
+        [saved,stored]=await Promise.race([Promise.all([window.RWDB.get("kv","active"),window.RWDB.get("kv","state")]),
+          new Promise(resolve=>{timeout=setTimeout(()=>resolve([]),limit);})]);
+      }catch{}
+      finally{clearTimeout(timeout);scope.applying=false;}
+      if(scope!==session||document.hidden||window.location?.hash!=="#train")return;
+      const settings=stored?.settings;
+      if(!eligible()||settings?.guideEffort!==true||settings?.guideSpoken!==true||settings?.guideConfirmationMic!==true||
+         settings?.deviceRoutineReadback!==true||settings.deviceVoiceFallback===false||settings.coachMicMuted||settings.guideQuiet||
+         Date.now()<requested||Date.now()-requested>=limit||workoutTarget(saved)!==exact||
+         !openRecoveredRestFeedback?.({workout,exercise,set,exact,deadline}))
+        status(restFeedbackRecoveryRefusal);
+    }
     async function submit(text, expectedPrompt, explicitFeedback = false, scopedReviewOrigin=null, nativeReview=false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
+      if(restFeedbackRecoveryLead.test(text.trim()))
+        return reopenRestSetFeedback(text.trim(),expectedPrompt,scopedReviewOrigin,nativeReview);
       if(/^(?:confirm|cancel) this amrap set[.!]?$/i.test(text.trim()))return status(amrapNoWrite);
       const amrap=RWGuided.parseSpokenAmrap?.(text);
       if(amrap){
