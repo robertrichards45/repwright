@@ -47,6 +47,11 @@ jobs:
           PORT=3188 RW_FEEDBACK_FILE=/tmp/fb.jsonl node server.js > /tmp/s3188.log 2>&1 &
           trap 'kill $(jobs -p) 2>/dev/null || true; tail -50 /tmp/s3187.log' EXIT
           for port in 3187 3123 3188; do for i in {1..40}; do curl -fsS http://127.0.0.1:$port/api/health >/dev/null && break; sleep 1; done; done
+          # Intro has a wall-clock audio/visual timing assertion. Keep the exact
+          # test, but do not contend with a second Chromium suite during it.
+          intro_status=0
+          BROWSER_JOBS=1 bash scripts/run-browser-suites.sh test/intro_startup_accept.py || intro_status=$?
+          remaining_status=0
           bash scripts/run-browser-suites.sh \
             test/accept.py \
             test/accessibility_accept.py \
@@ -71,7 +76,6 @@ jobs:
             test/false_activation_accept.py \
             test/feature_switches_accept.py \
             test/forged_launch_accept.py \
-            test/intro_startup_accept.py \
             test/handsfree_panel_accept.py \
             test/history_set_feedback_accept.py \
             test/instructions_accept.py \
@@ -105,4 +109,5 @@ jobs:
             test/plan_editor_actions_accept.py \
             test/coach_change_accept.py \
             test/diagnostics_accept.py \
-            test/coach_concurrency_accept.py
+            test/coach_concurrency_accept.py || remaining_status=$?
+          test "$intro_status" = 0 && test "$remaining_status" = 0
