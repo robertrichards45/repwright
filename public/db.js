@@ -207,6 +207,9 @@ window.RWDB = (() => {
             for(const key of ["bodyWeightUnit","bodyLengthUnit"]) if(Object.hasOwn(latest.settings||{},key)) updated.settings[key]=latest.settings[key];
             if(stale&&!profileWeightEdited&&Object.hasOwn(latest.profile||{},"weightLb")) updated.profile={...next.profile,weightLb:latest.profile.weightLb};
           }
+          // Only compareAndPutCoachSetting changes the workout-day boundary.
+          // A stale unrelated profile or preference save must not undo it.
+          if(latest) updated.settings={...updated.settings,workoutDayStart:workoutDayStart(latest)};
           const write=store.put(updated,"state");
           write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(updated);
         } catch(error){reject(error);store.transaction.abort();}
