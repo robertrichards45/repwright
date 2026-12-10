@@ -457,7 +457,7 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, ha
     print("PASS Chromium mock native: verified steady handoff audio policy:",handoff) if handoff else print(
         "PASS Chromium mock native: deliberate steady-cardio start and early stop, exact clock and records, no stale/ambient write")
 
-async def complete_shortcut_journey(browser):
+async def complete_shortcut_journey(browser, *, close_preflight=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     blocked=[]
     async def local_only(route):
@@ -650,6 +650,40 @@ async def complete_shortcut_journey(browser):
       window.__rw.state.S.settings.guideConfirmationMic=true;
     }""")
     assert len(await ids())==after_finish
+    # A slow read may open neither a late mic nor another reservation on a
+    # duplicate event. After it expires, a fresh explicit action still works.
+    before_preflight=await page.evaluate("()=>journeyBridge.filter(x=>x.type==='guidedListen'||x.type==='guidedStop')")
+    before_audio=await page.evaluate("()=>journeySpeech.slice()")
+    await page.evaluate("""()=>{
+      const read=RWDB.get;
+      RWDB.get=(store,id,...args)=>{
+        if(store!=='sessions'||id!=='whole-shortcut')return read(store,id,...args);
+        RWDB.get=read;
+        return new Promise(resolve=>{window.releaseRecapPreflight=()=>read(store,id,...args).then(resolve);});
+      };
+    }""")
+    await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake'))")
+    await page.wait_for_function("()=>typeof window.releaseRecapPreflight==='function'")
+    if close_preflight:
+        await recap.get_by_role("button",name="Done",exact=True).click()
+        await expect(recap).to_have_count(0)
+        assert await page.evaluate("()=>journeyBridge.filter(x=>x.type==='guidedListen'||x.type==='guidedStop')")==before_preflight
+        await page.evaluate("()=>releaseRecapPreflight()")
+        await page.clock.run_for(300)
+        assert await page.evaluate("()=>journeyBridge.filter(x=>x.type==='guidedListen'||x.type==='guidedStop')")==before_preflight
+        assert await page.evaluate("()=>journeySpeech")==before_audio
+        assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+        assert not blocked and not errors,(blocked,errors)
+        await ctx.close()
+        print("PASS closing exact recap during storage-only preflight emits no native listen or stop.")
+        return
+    await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake'))")
+    await page.clock.run_for(2700)
+    await page.evaluate("()=>releaseRecapPreflight()")
+    await page.clock.run_for(300)
+    assert await page.evaluate("()=>journeyBridge.filter(x=>x.type==='guidedListen'||x.type==='guidedStop')")==before_preflight
+    assert await page.evaluate("()=>journeySpeech")==before_audio
+    assert await page.evaluate("()=>RWDB.all('sessions')")==rows
     await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake'))")
     review_id=await await_listen(after_finish+1)
     await reply(confirmation,"Workout felt hard")
@@ -1349,6 +1383,7 @@ async def main():
         await steady_start_shortcut(browser)
         await steady_start_shortcut(browser,natural=True)
         await complete_shortcut_journey(browser)
+        await complete_shortcut_journey(browser,close_preflight=True)
         await authored_phase_shortcut_steps(browser)
         await authored_phase_shortcut_steps(browser,warmup=True)
         await authored_phase_shortcut_steps(browser,warmup=True,private_steps=True)

@@ -2143,6 +2143,18 @@ function coachPhaseGuideTurn(words){
     "Open the exact phase steps before controlling a step timer. Nothing was changed.":null;
   return phaseGuideController.advance(action);
 }
+const warmupStepBookmarkKey="beyondrep.warmup-step.v1", warmupStepBookmarkAge=30*60000;
+function warmupStepFingerprint(info){
+  // Local change detector only. Persist no authored instructions or notes.
+  const source=JSON.stringify([info.authoredWarmup===true,info.routine??null,info.stepKeys,info.steps]);
+  let left=2166136261,right=0x9e3779b9;
+  for(let i=0;i<source.length;i++){
+    const unit=source.charCodeAt(i);
+    left=Math.imul(left^unit,16777619);
+    right=Math.imul(right^unit,2246822519);
+  }
+  return `${(left>>>0).toString(16).padStart(8,"0")}${(right>>>0).toString(16).padStart(8,"0")}`;
+}
 function phaseWalkthrough(workout,phase,lift=null){
   const engine=window.RWWorkoutPhases;
   if(!workout||!engine||!["warmup","cooldown"].includes(phase))return;
@@ -2169,6 +2181,15 @@ function phaseWalkthrough(workout,phase,lift=null){
     (!lift||JSON.stringify(info.routine)===approvedRoutineKey);
   const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!lift&&!authored&&!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
   const canonical=keys.map((_,index)=>index), stored=!lift&&workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
+  const bookmark=!lift&&phase==="warmup"&&ownerPath==="#train"&&(authored||initial.routine)&&
+    typeof workout.id==="string"&&workout.id.length>0&&workout.id.length<=128&&Number.isSafeInteger(workout.start)&&workout.start>0
+      ?{version:1,id:workout.id,start:workout.start,phase,fingerprint:warmupStepFingerprint(initial)}:null;
+  const readBookmark=()=>{try{return sessionStorage.getItem(warmupStepBookmarkKey);}catch{return null;}};
+  const clearBookmark=only=>{
+    if(!bookmark||(only!==undefined&&readBookmark()!==only))return;
+    try{sessionStorage.removeItem(warmupStepBookmarkKey);}catch{}
+  };
+  let bookmarkVisit=0;
   let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null;
   const clearStepTimer=()=>{stepAlarm?.controller?.abort();stepAlarm=null;stepTimer=null;};
   const timerTarget=()=>{
@@ -2184,7 +2205,8 @@ function phaseWalkthrough(workout,phase,lift=null){
   const shortcutHelp=!lift&&!authored&&initial.routine&&guide.canListenForPhaseGuide()&&
     S.settings.guideSpoken===true&&S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false
       ?'<p class="small mute">Use your Guided Shortcut and say “start steps”, then “next step”. For a timed step, say “start the step timer”, “pause the step timer”, “resume the step timer”, or “cancel the step timer”. At the last step say “finish guide”.</p>':"";
-  const dialog=sheet(`<h3>${title}</h3><p class="small mute">Go at an easy pace. ${intro}</p>${shortcutHelp}<div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">${lift?"Close steps":"Close guide"}</button></div>`);
+  const dialog=sheet(`<h3>${title}</h3><p class="small mute">Go at an easy pace. ${intro}</p>${shortcutHelp}<div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">${lift?"Close steps":"Close guide"}</button></div>`,{onDismiss:()=>clearBookmark()});
+  dialog.querySelector('[data-act="close"]')?.addEventListener("click",event=>{if(event.isTrusted)clearBookmark();});
   const host=$("#phaseStepGuide",dialog);
   const draw=()=>{
     if(!dialog.isConnected)return;
@@ -2316,7 +2338,16 @@ function phaseWalkthrough(workout,phase,lift=null){
     else if(action==="previous")cursor=Math.max(0,cursor-1);
     else if((action==="next"||action==="skip")&&cursor<order.length)cursor++;
     else if(action!=="repeat")return "You’re at the end of these steps.";
-    if(cursor!==before)clearStepTimer();
+    if(cursor!==before){
+      clearStepTimer();
+      bookmarkVisit++;
+      if(bookmark){
+        if(cursor<0||cursor>=order.length)clearBookmark();
+        else if(!document.hidden)try{
+          sessionStorage.setItem(warmupStepBookmarkKey,JSON.stringify({...bookmark,index:cursor,at:Date.now()}));
+        }catch{}
+      }
+    }
     draw();host.querySelector("button:not([disabled]):not([hidden])")?.focus();
     if(cursor<0)return "The phase steps are open for review.";
     if(cursor>=order.length)return "End of the guide. Nothing was recorded.";
@@ -2405,6 +2436,26 @@ function phaseWalkthrough(workout,phase,lift=null){
     }
     if(action)advance(action);
   });
+  const savedBookmark=bookmark&&readBookmark();
+  if(savedBookmark){
+    const restore=async ()=>{
+      let entry;
+      try{entry=JSON.parse(savedBookmark);}catch{clearBookmark(savedBookmark);return;}
+      const valid=()=>entry&&Object.keys(entry).length===7&&Object.entries(bookmark).every(([key,value])=>entry[key]===value)&&
+        Number.isSafeInteger(entry.at)&&Date.now()>=entry.at&&Date.now()-entry.at<warmupStepBookmarkAge&&
+        Number.isInteger(entry.index)&&entry.index>=0&&entry.index<order.length&&
+        order.every((value,index)=>value===canonical[index]);
+      if(!valid()){clearBookmark(savedBookmark);return;}
+      const version=bookmarkVisit;
+      const durable=await RWDB.get("kv","active").catch(()=>null);
+      if(!dialog.isConnected||phaseGuideController?.dialog!==dialog||document.hidden||version!==bookmarkVisit||
+         cursor!==-1||readBookmark()!==savedBookmark)return;
+      if(!valid()||guidedWorkoutKey(durable)!==expected||!sameGuide(read())){clearBookmark(savedBookmark);return;}
+      cursor=entry.index;
+      draw(); // no activity credit, timer, cue or microphone side effect
+    };
+    void restore();
+  }
   draw();
   return true;
 }
@@ -6355,13 +6406,16 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
     function start(){
       if(!root.isConnected||$("#sheet")!==root||Date.now()>=until){if(completedRecapVoice===offer)completedRecapVoice=null;return false;}
       if(!isCurrent()||!empty()||privateWorkoutDictation||nativeGuidedCaptureId!=null)return true;
-      const capture={id:`recap-effort-${Date.now()}-${++privateWorkoutDictationNonce}`,form,status,update:updateDictation,received:false};
+      const arrived=Date.now(), preflightLimit=2500;
+      const capture={id:`recap-effort-${arrived}-${++privateWorkoutDictationNonce}`,form,status,update:updateDictation,received:false};
       privateWorkoutDictation=capture;
       const owns=()=>privateWorkoutDictation===capture&&isCurrent()&&empty();
-      const stopOwn=(message,stopNative)=>{if(privateWorkoutDictation===capture)stopPrivateWorkoutDictation(message,stopNative);};
-      capture.timeout=setTimeout(()=>stopOwn("No workout feedback was saved."),15000);
+      let dispatched=false;
+      const stopOwn=(message,stopNative=dispatched)=>{if(privateWorkoutDictation===capture)stopPrivateWorkoutDictation(message,stopNative);};
+      // Expire the storage-only reservation silently. It never owned the mic.
+      capture.timeout=setTimeout(()=>stopOwn("",false),preflightLimit);
       capture.accept=async detail=>{
-        if(!owns())return stopOwn("",false);
+        if(!dispatched||!owns())return stopOwn("",false);
         const rating=typeof detail.text==="string"&&!detail.notice&&detail.text.length<=80
           ?/^(?:this |the )?workout felt (hard|about right|easy)[.!]?$/i.exec(detail.text.trim())?.[1]?.toLowerCase():null;
         if(!rating)return stopOwn("Say only how the whole workout felt. Nothing was saved.",false);
@@ -6388,11 +6442,16 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
         }catch{stopOwn("Couldn’t verify that feedback was saved. Check History.",false);}
       };
       void Promise.all([RWDB.get("sessions",id),RWDB.get("kv","active")]).then(([latest,active])=>{
-        if(!owns()||nativeGuidedCaptureId!=null)return stopOwn();
-        if(active||!matches(latest))return stopOwn("This workout changed. Nothing was saved.");
+        const elapsed=Date.now()-arrived;
+        if(elapsed<0||elapsed>=preflightLimit||!owns()||nativeGuidedCaptureId!=null)return stopOwn("",false);
+        if(active||!matches(latest))return stopOwn("This workout changed. Nothing was saved.",false);
+        clearTimeout(capture.timeout);
+        if(!native({type:"guidedListen",id:capture.id}))
+          return stopOwn("Couldn’t start on-device dictation. Nothing was saved.",false);
+        dispatched=true;
+        capture.timeout=setTimeout(()=>stopOwn("No workout feedback was saved."),15000);
         status.textContent="Listening once for whole-workout effort.";
-        if(!native({type:"guidedListen",id:capture.id}))stopOwn("Couldn’t start on-device dictation. Nothing was saved.");
-      }).catch(()=>stopOwn("Couldn’t verify this workout. Nothing was saved."));
+      }).catch(()=>stopOwn("Couldn’t verify this workout. Nothing was saved.",false));
       if(typeof MutationObserver==="function"){
         capture.observer=new MutationObserver(()=>{if(!isCurrent())stopOwn();});
         capture.observer.observe(document.body,{subtree:true,childList:true});
