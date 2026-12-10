@@ -10064,7 +10064,7 @@ async function coachFeedbackPick(kind) {
   toast(`Encouragement: ${RWPersonalities.frequencyLabels[next]}`, async () => { S.settings.coachFrequency = before; await saveState(); render(); });
 }
 function coachMusicTurn(words,signal) {
-  if(typeof words!=="string"||words.length>180||/[\r\n\u0000-\u001f?]/.test(words))return null;
+  if(typeof words!=="string"||words.length>180||/[\r\n\u0000-\u001f]/.test(words))return null;
   const raw=words.normalize("NFKC").trim().replace(/[.!]+$/,"").replace(/\s+/g," ")
     .replace(/^(?:(?:hey|ok|okay),? )?coach[:,]? /i,"").replace(/^please /i,"");
   const text=RWCoachActions.normalize(raw);
