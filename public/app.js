@@ -811,6 +811,18 @@ function syncWorkoutPhoneAlerts(requestPermission=false,force=false){
     workoutPhoneAlertKey=tag;workoutPhoneAlertRequest=id;
   }
 }
+// A lock-screen notification is an invitation, never permission to start a
+// session, change a workout or open the microphone.
+function openWorkoutReminderFromPhone(){
+  if(!appLoaded)return;
+  if(ACTIVE){
+    toast("A workout is already in progress. Your current session is unchanged.");
+    return;
+  }
+  go("today");
+  refreshWorkoutReminder();
+}
+window.addEventListener("rw-workout-reminder-open",openWorkoutReminderFromPhone);
 window.addEventListener("rw-workout-reminders",event=>{
   const d=event.detail;
   if(!d||d.id!==workoutPhoneAlertRequest)return;
