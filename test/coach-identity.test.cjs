@@ -243,3 +243,23 @@ test('wake command capture keeps music mixing and ordinary tap retains existing 
   assert.equal(output.length,2);
   assert.equal(h.timers.size,0);
 });
+
+test('browser music priority pauses auto wake without changing stored wake preference or native behavior',()=>{
+  const src=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
+  const helper=src.slice(src.indexOf('function browserMusicPriority(){'),src.indexOf('function coachWakeSupported(){'));
+  const gate=src.slice(src.indexOf('function coachWakeAllowed(){'),src.indexOf('function stopCoachWakeBridge(){'));
+  const window={},values=new Map(),S={settings:{coachWakeEnabled:true,coachMicMuted:false}};
+  const document={hidden:false,activeElement:null};
+  const env={window,localStorage:{getItem:key=>values.get(key)??null},S,document,appLoaded:true,
+    coachWakeSupported:()=>true,$:()=>null,nativeGuidedCaptureId:null,privateWorkoutDictation:null,
+    completedRecapSpeech:null,timerMedia:null,deviceMicCheck:null,quickBodyListen:null};
+  const run=require('node:vm').runInNewContext(helper+gate+';({priority:browserMusicPriority,allowed:coachWakeAllowed})',env);
+  assert.equal(run.allowed(),true);
+  values.set('br-browser-music-priority-v1','1');
+  assert.equal(run.allowed(),false);assert.equal(S.settings.coachWakeEnabled,true);
+  window.RW_NATIVE={coachWake:true};
+  assert.equal(run.allowed(),true);
+  delete window.RW_NATIVE;values.set('br-browser-music-priority-v1','0');
+  assert.equal(run.allowed(),true);
+  assert.match(src,/id="browserMusicPrioritySetting"/);
+});
