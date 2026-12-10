@@ -12,6 +12,7 @@ import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
+import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
 
@@ -41,13 +42,15 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const ready = useRef(false);
+  const musicGeneration = useRef(0);
+  const musicBusy = useRef(false);
   const pendingCheckIn = useRef(false);
   const pendingToday = useRef(false);
   const healthAuthorization = useRef<Promise<unknown> | null>(null);
@@ -90,6 +93,19 @@ export default function App() {
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
+      if (m.type === 'appleMusic') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || !ready.current ||
+            AppState.currentState !== 'active' || typeof m.id !== 'string' || !/^[a-z0-9:-]{1,80}$/i.test(m.id)) return;
+        const generation = musicGeneration.current;
+        const current = () => ready.current && generation === musicGeneration.current && AppState.currentState === 'active';
+        const send = (result: object) => { if (current()) emitGuided('rw-apple-music', {id:m.id,...result}); };
+        if (musicBusy.current) { send({ok:false,reason:'busy'}); return; }
+        musicBusy.current = true;
+        try { send(await nativeMusicCommand(m,current)); }
+        catch { send({ok:false,reason:'unavailable'}); }
+        finally { musicBusy.current = false; }
+        return;
+      }
       if (['coachWakePermission', 'coachWakePoll', 'coachWakeStop'].includes(m.type)) {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL || !ready.current) return;
         if (m.type === 'coachWakeStop') { stopCoachWake(); return; }
@@ -236,7 +252,7 @@ export default function App() {
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
         setSupportMultipleWindows={false}
-        onLoadStart={() => { ready.current = false; stopGuidedNative(); }}
+        onLoadStart={() => { ready.current = false; musicGeneration.current++; stopGuidedNative(); }}
         onLoadEnd={() => setLoading(false)}
         onError={(e: any) => setFailed(e.nativeEvent.description || 'Network error')}
         onHttpError={(e: any) => { if (e.nativeEvent.statusCode >= 500) setFailed(`Server error ${e.nativeEvent.statusCode}`); }}
