@@ -96,7 +96,7 @@ function restAlarmFixture(mode){
   let peerSound=true;
   const fixture=runInNewContext(peerPolicySource+alarmSource+
     "\n({end(inApp){restEnd=0;restDone(inApp);}, replace(next){ACTIVE=next;restoreSavedRestClock(ACTIVE);}, probe:refreshWorkoutChimePolicyFromPeer})",{
-    cardioChime:null,RWDB:{get:async()=>({settings:{sound:peerSound}})},
+    cardioChime:null,phaseAlarm:null,RWDB:{get:async()=>({settings:{sound:peerSound}})},
     ACTIVE:{id:"workout-1"},restEnd:0,restFor:"",restCompletion:null,$:()=>null,S:{settings:{sound:true,notify:true}},
     document,window:{Audio,Notification:{}},Notification:{permission:"granted"},navigator,
     actx,armWorkoutAudio:arm,localTimerWave:()=>null,URL:{createObjectURL:()=>"blob:test",revokeObjectURL(){}},
