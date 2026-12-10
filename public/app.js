@@ -841,6 +841,9 @@ const routeArg = () => decodeURIComponent((location.hash || "").split("/").slice
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); }
 let lastRoute = null, appLoaded = false;
 function render() {
+  // A pre-boot hash or connection event must not expose editable defaults.
+  // Normal startup renders the current hash once the stored state is loaded.
+  if(!appLoaded&&route()==="settings")return;
   if(privateWorkoutDictation&&!privateWorkoutDictationAvailable())stopPrivateWorkoutDictation();
   if(appLoaded) {
     cancelOutdatedPhaseAlarm();

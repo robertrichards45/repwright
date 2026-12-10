@@ -16,6 +16,20 @@ async def main():
             window.addEventListener('br-app-ready', () => {
                 window.__reminderReadyAt = Date.now();
             }, {once: true});
+            // Hold only the next launch's real IndexedDB open completion.
+            if(sessionStorage.getItem('holdReminderTestBoot')!=='yes')return;
+            sessionStorage.removeItem('holdReminderTestBoot');
+            const open=IDBFactory.prototype.open;
+            const success=Object.getOwnPropertyDescriptor(IDBRequest.prototype,'onsuccess');
+            IDBFactory.prototype.open=function(...args){
+                const request=open.apply(this,args);
+                if(args[0]==='repwright')Object.defineProperty(request,'onsuccess',{set(fn){
+                    success.set.call(this,event=>{
+                        window.__releaseReminderTestBoot=()=>fn.call(request,event);
+                    });
+                }});
+                return request;
+            };
         })()""")
         page=await ctx.new_page()
         errors=[]
@@ -90,8 +104,24 @@ async def main():
         await expect(card).to_be_visible()
         await page.clock.set_fixed_time(datetime(2026,12,9,22,15,tzinfo=timezone.utc))
         await page.reload()
+        await page.wait_for_function("()=>Number.isFinite(window.__reminderReadyAt)")
+        await expect(page.locator("#workoutReminderHost")).to_be_attached()
         await expect(card).to_have_count(0)
-        await page.goto(BASE+"/#settings")
+        # A quick Settings navigation during a slow local-storage open must
+        # not expose writable controls initialized with default values.
+        await page.evaluate("()=>sessionStorage.setItem('holdReminderTestBoot','yes')")
+        await page.reload()
+        await page.wait_for_function("()=>typeof window.__releaseReminderTestBoot==='function'")
+        await page.evaluate("""()=>new Promise(resolve=>{
+            window.addEventListener('hashchange',()=>resolve(),{once:true});
+            location.hash='#settings';
+        })""")
+        assert await page.evaluate("()=>window.__reminderReadyAt===null")
+        await expect(config).to_have_count(0)
+        await page.evaluate("()=>window.__releaseReminderTestBoot()")
+        await page.wait_for_function("()=>Number.isFinite(window.__reminderReadyAt)")
+        await expect(config.locator("#workoutReminderMode")).to_have_value("rotation")
+        await expect(pattern).to_have_value("train, rest, train, rest, rest")
         pause=config.get_by_label("Pause workout reminders through")
         await pause.fill("2026-12-10")
         # Simulate a connection status change after the real edit, before
