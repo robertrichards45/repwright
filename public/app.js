@@ -10135,13 +10135,37 @@ function liveCoach(previewOnly = false) {
   const canAsk = !previewOnly && aiReady() && hasAiConsent(SERVER.provider) && (!SERVER.passcode || !!S.settings.aiPass);
   const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach && (ACTIVE || commandEnabled || canAsk);
   const speechTurn = canAsk && (canDictate || commandEnabled) ? async (messages,signal) => {
-    const response = await aiCall({task:"coach", system:coachSystem(messages.filter(m => m.role === "user").at(-1)?.content || "") + "\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.", messages},
+    // Use the same privacy-filtered, durable conversation as typed Coach.
+    // Never upload on-device/private workout check-ins as conversation history.
+    await chatSaving;
+    const question=messages.filter(m=>m.role==="user").at(-1)?.content;
+    if(typeof question!=="string"||!question.trim())throw new Error("I didn’t catch your question.");
+    const initial=CHAT, expected=JSON.stringify(initial);
+    const stillCurrent=()=>!signal?.aborted&&CHAT===initial&&JSON.stringify(CHAT)===expected;
+    const stored=await RWDB.get("kv","chat");
+    if(!stillCurrent()||JSON.stringify(Array.isArray(stored)?stored:[])!==expected)
+      throw new Error("Your Coach conversation changed. Ask again to continue the newest chat.");
+    const user={role:"user",content:question,mid:coachChangeId()};
+    const outgoing=window.RWMemory.outboundChat([...initial,user]);
+    const response = await aiCall({task:"coach", system:coachSystem(question) + "\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.", messages:outgoing},
       "Coach questions", {interactive:false,signal});
-    // A structured proposal in a spoken reply becomes a change card; only the plain words are spoken.
+    if(!stillCurrent())throw new Error("Your Coach conversation changed. Nothing was added to it.");
+    // Persist both sides, even when no workout change was requested. A proposed
+    // change is not a saved workout; existing approval and readback still apply.
     const offered = typeof response.text === "string" ? coachCloudChange(response.text) : {content:""};
-    if (offered.change) await chatAppend({role:"assistant",content:offered.content,local:true,change:offered.change});
     const reply = offered.content.trim() + (offered.change ? " Say yes to save it, or no to leave your plan as it is." : "");
-    if (!reply) throw new Error("The coach didn’t return a reply. Tap to speak again.");
+    if (!reply.trim()) throw new Error("The coach didn’t return a reply. Tap to speak again.");
+    const assistant={role:"assistant",content:offered.content,mid:coachChangeId(),...(offered.change?{change:offered.change}:{})};
+    const next=[...initial,user,assistant].slice(-200);
+    let saved=false;
+    try {
+      const result=await RWDB.compareAndPutCoachChat(expected,next);
+      saved=result.saved;
+      if(!saved)throw new Error("Your newer Coach chat was kept. Ask again to continue it.");
+      if(CHAT===initial&&JSON.stringify(CHAT)===expected)CHAT=next;
+    } finally {
+      if(!saved&&offered.change)coachChangeHandlers.delete(offered.change.id);
+    }
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
   const releaseGuidance = guide.holdConversation();
@@ -10152,7 +10176,7 @@ function liveCoach(previewOnly = false) {
   const localLastSet = () => openedWorkout && ACTIVE === openedWorkout ? lastStrengthSet(openedWorkout) : null;
   window.RWLiveCoach.open({
     coachName: cnameOf(),
-    sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
+    sheet, closeSheet, context:previewOnly ? undefined : coachSystem, recentHistory:previewOnly ? undefined : ()=>window.RWMemory.outboundChat(CHAT), onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
     unavailable, getLiveStartBlock:!previewOnly?()=>liveCoachStartBlock(passcode):null,
