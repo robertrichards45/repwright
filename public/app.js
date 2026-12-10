@@ -10094,7 +10094,6 @@ function liveCoach(previewOnly = false) {
     }
     // Keep the shared reference used by queued local chat writes.
     CHAT.splice(0,CHAT.length,...next);
-    if(route()==="coach")render();
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
   const releaseGuidance = guide.holdConversation();
