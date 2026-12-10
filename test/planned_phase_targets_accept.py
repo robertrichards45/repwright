@@ -94,8 +94,10 @@ async def main():
         await page.goto(BASE+"/#today")
         await page.get_by_role("button",name="Start workout:",exact=False).click()
         skip=page.locator("#rcSkip")
-        if await skip.is_visible(): await skip.click()
         phases=page.get_by_role("region",name="Workout preparation and recovery")
+        # Starting now checks the persisted plan asynchronously before opening readiness.
+        await expect(skip.or_(phases).first).to_be_visible(timeout=10000)
+        if await skip.is_visible(): await skip.click()
         await expect(phases.locator("#phaseTarget_warmup")).to_have_value("7")
         rows=(await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"]
         assert sum(row.get("exercisePhaseRoutines",{}).get("warmup")==recipe["warmup"] for row in rows)==1,rows
