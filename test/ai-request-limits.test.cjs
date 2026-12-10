@@ -32,9 +32,11 @@ const source=`
 const http=require('node:http');
 const listen=http.Server.prototype.listen;
 http.Server.prototype.listen=function(...args){ this.once('listening',()=>console.log('TEST_PORT='+this.address().port));return listen.apply(this,args); };
+let providerCalls=0;
+process.on('message',message=>{if(message==='provider-call-count')process.send(providerCalls);});
 global.fetch=async url=>{
  if (String(url).startsWith('https://api.openai.com/')){
-  console.log('MOCK_PROVIDER_CALL');
+  providerCalls++;
   if (String(url).endsWith('/v1/realtime/calls') && process.env.FIXTURE_REALTIME_LIMIT)
     return Response.json({error:{type:'insufficient_quota',code:process.env.FIXTURE_REALTIME_LIMIT,message:'not for display'}},{status:429});
   return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'Fixture reply'}]}]});
@@ -44,7 +46,7 @@ global.fetch=async url=>{
 require('./server');
 `;
 async function launch(t,config){
-  const child=spawn(process.execPath,['-e',source],{cwd:path.join(__dirname,'..'),env:{PATH:process.env.PATH,PORT:'0',OPENAI_API_KEY:'fixture-not-live',APP_PASSCODE:'fixture-pass',...config},stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,['-e',source],{cwd:path.join(__dirname,'..'),env:{PATH:process.env.PATH,PORT:'0',OPENAI_API_KEY:'fixture-not-live',APP_PASSCODE:'fixture-pass',...config},stdio:['ignore','pipe','pipe','ipc']});
   t.after(()=>{child.kill();});
   let output='';
   const port=await new Promise((resolve,reject)=>{
@@ -53,7 +55,20 @@ async function launch(t,config){
     child.on('error',e=>{clearTimeout(timer);reject(e);});
     child.on('exit',()=>{clearTimeout(timer);reject(new Error('Fixture server exited'));});
   });
-  return {base:'http://127.0.0.1:'+port,count:()=>output.split('MOCK_PROVIDER_CALL').length-1};
+  // The response socket and child stdout are independent streams. Ask
+  // the mock process for its actual count after the HTTP assertions.
+  const count=()=>new Promise((resolve,reject)=>{
+    const finish=(count,error)=>{
+      clearTimeout(timer);
+      child.off('message',onMessage);
+      if(error)reject(error);else resolve(count);
+    };
+    const onMessage=count=>Number.isSafeInteger(count)?finish(count):finish(null,new Error('Bad fixture count'));
+    const timer=setTimeout(()=>finish(null,new Error('Fixture count did not arrive')),5000);
+    child.once('message',onMessage);
+    child.send('provider-call-count',error=>{if(error)finish(null,error);});
+  });
+  return {base:'http://127.0.0.1:'+port,count};
 }
 const post=(base,pass='fixture-pass')=>fetch(base+'/api/ai',{method:'POST',headers:{'x-rw-provider':'openai','x-rw-pass':pass,'content-type':'application/json'},
  body:JSON.stringify({task:'coach',messages:[{role:'user',content:'Fixture only.'}]})});
@@ -65,7 +80,7 @@ test('server rejects AI during pause and still serves health and the manual app'
   assert.equal(denied.status,503);
   assert.match((await denied.json()).error,/Manual workouts/);
   assert.equal((await fetch(base+'/')).status,200);
-  assert.equal(count(),0);
+  assert.equal(await count(),0);
 });
 test('authenticated admitted requests count once; subsequent AI work is blocked at the daily cap',async t=>{
   const {base,count}=await launch(t,{RW_AI_DAILY_REQUEST_LIMIT:'1'});
@@ -75,7 +90,7 @@ test('authenticated admitted requests count once; subsequent AI work is blocked 
   assert.equal(denied.status,429);
   assert.equal((await denied.json()).reason,'server_daily_limit');
   assert.ok(Number(denied.headers.get('retry-after'))>0);
-  assert.equal(count(),1);
+  assert.equal(await count(),1);
 });
 
 test('server forwards the safe upstream Realtime reason and never retries quota errors',async t=>{
@@ -89,5 +104,5 @@ test('server forwards the safe upstream Realtime reason and never retries quota 
   assert.equal(message.reason,'openai_realtime_quota');
   assert.match(message.error,/project spending limit/);
   assert.doesNotMatch(JSON.stringify(message),/not for display/);
-  assert.equal(count(),1);
+  assert.equal(await count(),1);
 });

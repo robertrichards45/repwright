@@ -426,10 +426,14 @@ window.RWGuidedSession = (() => {
         return {verify:async()=>valid()&&workoutTarget(await window.RWDB.get("kv","active").catch(()=>null))===expected&&valid(),
           apply:async words=>{
             const noWrite={text:"Nothing was saved. Give one exact set rating, or use Tap to answer."};
-            const reply=/^(?:(?:this set|the set) (?:felt|was) )?(too easy|about right|too hard)[.!]?$/i.exec(
-              typeof words==="string"?words.trim():"");
-            if(!reply||!valid())return noWrite;
-            const rating={"too easy":"Too easy","about right":"About right","too hard":"Too hard"}[reply[1].toLowerCase()];
+            const text=typeof words==="string"?words.trim():"";
+            const reply=/^(?:(?:this set|the set) (?:felt|was) )?(too easy|about right|too hard)[.!]?$/i.exec(text);
+            // Only single, unambiguous verdicts in this exact owned prompt.
+            // Never retain the utterance or interpret other commands as ratings.
+            const rating=reply?{"too easy":"Too easy","about right":"About right","too hard":"Too hard"}[reply[1].toLowerCase()]:
+              /^that felt easy[.!]?$/i.test(text)?"Too easy":
+              /^a little too heavy[.!]?$/i.test(text)?"Too hard":null;
+            if(!rating||!valid())return noWrite;
             const result=await savePromptAnswer(target,rating,{verifyReviewedSet:true,exactTalkFeedbackLease:valid});
             if(!result?.ok)return {text:result?.reason==="unverified"?
               "I couldn’t verify whether the feedback saved. Check Train before trying again.":noWrite.text};

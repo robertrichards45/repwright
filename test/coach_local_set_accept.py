@@ -2028,13 +2028,45 @@ async def talk_feedback_shortcut(browser,mode):
             await reply(set_token,"Too hard")
             await shortcut()
             assert await count()==3 and await read()==exact
-            await reply(feedback_token,"This set felt about right")
+            negatives={"passive-negated-rating":"That didn’t feel easy",
+                        "passive-symptom-rating":"That felt easy, but my knee hurts",
+                        "passive-bare-rating":"Heavy",
+                        "passive-rest-command-rating":"That felt easy, extend rest 10 seconds",
+                        "passive-rest-changed-rating":"That felt easy",
+                        "passive-lift-changed-rating":"That felt easy"}
+            if mode in negatives:
+                if mode in ("passive-rest-changed-rating","passive-lift-changed-rating"):
+                    await page.evaluate("""async mode=>{const w=await RWDB.get('kv','active');
+                      if(mode==='passive-lift-changed-rating')w.exercises[0].exId='dumbbell-bench-press';
+                      else w.restEnd+=1000;
+                      await RWDB.put('kv','active',w);}""",mode)
+                baseline=await read()
+                await reply(feedback_token,negatives[mode])
+                await expect(status).to_contain_text("Nothing was saved")
+                await reply(feedback_token,"This set felt about right")
+                await page.clock.run_for(300)
+                assert await count()==3 and await read()==baseline
+                assert "Feedback saved." not in await words()
+                assert not posts and not errors,(posts,errors)
+                await ctx.close()
+                print(f"PASS exact Talk feedback Shortcut: {mode}")
+                return
+            natural={"passive-natural-answer":("That felt easy","easy","Too easy"),
+                     "passive-final-natural-answer":("A little too heavy","hard","Too hard")}
+            text,effort,note=natural.get(mode,("This set felt about right","right","About right"))
+            await reply(feedback_token,text)
             await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
             after=await read()
-            assert after['exercises'][0]['sets'][0]['feedback']=={'effort':'right','note':'About right','stoppedEarly':False}
+            assert after['exercises'][0]['sets'][0]['feedback']=={'effort':effort,'note':note,'stoppedEarly':False}
+            restored=copy.deepcopy(after)
+            del restored['exercises'][0]['sets'][0]['feedback']
+            assert restored==exact
+            await reply(feedback_token,"Too hard")
+            await page.clock.run_for(300)
+            assert await read()==after
             assert after['restEnd']==exact['restEnd'] and after['restSource']==exact['restSource']
             assert after['exercises'][0]['sets'][1:]==exact['exercises'][0]['sets'][1:]
-            if mode=="passive-final-answer":
+            if mode in ("passive-final-answer","passive-final-natural-answer"):
                 assert after["exercises"][1]==exact["exercises"][1] and not after["exercises"][0].get("feedback")
                 assert after["restSource"]=={"exercise":"lift","set":"left","at":after["exercises"][0]["sets"][0]["at"]}
                 await expect(panel.locator("#liveCoachFeedbackQuestion")).not_to_contain_text("overall")
@@ -4273,6 +4305,7 @@ async def main():
                      "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-legacy-got","natural-legacy-bodyweight"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout",
+                     "passive-natural-answer","passive-final-natural-answer","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",
                      "passive-final-answer","passive-final-timer","passive-final-rest-changed","passive-final-close","passive-final-short-rest","passive-final-overall"):
             await talk_feedback_shortcut(browser,mode)
         for mode in ("sided","left","rest","optout","amrap","malformed","duplicate","timer","custom","warmup","warmup-skipped"):
