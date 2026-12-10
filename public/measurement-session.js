@@ -126,7 +126,13 @@
       }catch(err){error=err.message||'Could not complete that action.';busy=false;}
       draw();
     }
-    function mount(element){if(host!==element){host=element;host.addEventListener('input',changed);host.addEventListener('change',changed);host.addEventListener('click',click);}draw();}
+    function mount(element){
+      if(host!==element){
+        if(host){host.removeEventListener('input',changed);host.removeEventListener('change',changed);host.removeEventListener('click',click);}
+        host=element;host.addEventListener('input',changed);host.addEventListener('change',changed);host.addEventListener('click',click);
+      }
+      draw();
+    }
     return {mount,getState:()=>state};
   }
   const api={create,current,parseReading,templateKeys,recoverCheckpoint,draft,cancel,skip,pause,resume,finish,beginSave,completeSave,writeRequest,addFields,undoLast,createController};

@@ -21,3 +21,24 @@ test('resume validates saved observations, order, date, units and never assumes 
  assert.equal(M.recoverCheckpoint({version:1,state:{...s,cursor:99}},date,rows),null);
 });
 test('selection validation excludes unsupported legacy prompt and duplicates',()=>{assert.deepEqual(M.templateKeys(['leftArm','waist']),['leftArm','waist']);for(const x of [[],['arm'],['waist','waist'],['unknown'],null])assert.equal(M.templateKeys(x),null);});
+
+test('measurement controller detaches old host listeners and keeps one action per remount',async()=>{
+  const makeHost=()=>({isConnected:true,innerHTML:'',handlers:new Map(),
+    addEventListener(k,f){if(!this.handlers.has(k))this.handlers.set(k,new Set());this.handlers.get(k).add(f);},
+    removeEventListener(k,f){this.handlers.get(k)?.delete(f);}});
+  const emit=async(host,type,event)=>{for(const f of [...(host.handlers.get(type)||[])])await f(event);};
+  const click=(host,act)=>emit(host,'click',{target:{closest:()=>({dataset:{ms:act}})}});
+  const a=makeHost(),b=makeHost();
+  const c=M.createController({today:()=>date,settings:()=>({}),records:()=>[],save:async()=>null,undo:async()=>false});
+  c.mount(a);await click(a,'start');c.mount(b);
+  assert.equal(a.handlers.get('click').size,0);
+  assert.equal(a.handlers.get('input').size,0);
+  assert.equal(a.handlers.get('change').size,0);
+  await click(a,'skip');
+  assert.equal(M.current(c.getState()),'waist');
+  c.mount(a);c.mount(a);
+  assert.equal(a.handlers.get('click').size,1);
+  assert.equal(b.handlers.get('click').size,0);
+  await click(a,'skip');
+  assert.equal(c.getState().cursor,1);
+});
