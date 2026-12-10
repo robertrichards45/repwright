@@ -73,7 +73,7 @@ function syncWorkoutAlerts(raw: unknown, requestPermission: boolean) {
       if (retained.has(identifier) || at <= Date.now()) continue;
       await Notifications.scheduleNotificationAsync({
         identifier,
-        content: { title: 'BeyondRep workout reminder', body: 'Your workout window is open. Train when you’re ready.', sound: true },
+        content: { title: 'BeyondRep workout reminder', body: 'Your workout window is open. Train when you’re ready.', sound: true, data: { kind: 'beyondrep-workout-reminder' } },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(at) },
       });
       retained.add(identifier);
@@ -94,6 +94,17 @@ function syncWorkoutAlerts(raw: unknown, requestPermission: boolean) {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
+// Only a default tap on our own scheduled reminder can open the Today view.
+// A rest notification, custom action, or arbitrary data payload is not a workout tap.
+function workoutReminderTap(response: Notifications.NotificationResponse | null) {
+  const request = response?.notification?.request;
+  if (response?.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER ||
+      typeof request?.identifier !== 'string' ||
+      !request.identifier.startsWith(WORKOUT_ALERT_PREFIX) ||
+      request.content.data?.kind !== 'beyondrep-workout-reminder') return null;
+  return request.identifier;
+}
+
 const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, workoutReminders: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
@@ -103,6 +114,8 @@ export default function App() {
   const ready = useRef(false);
   const pendingCheckIn = useRef(false);
   const pendingToday = useRef(false);
+  const pendingWorkoutReminder = useRef(false);
+  const lastWorkoutReminderTap = useRef<string | null>(null);
   const healthAuthorization = useRef<Promise<unknown> | null>(null);
   const emitGuided = useCallback((name: string, value?: object) => {
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
@@ -112,6 +125,10 @@ export default function App() {
     if (pendingToday.current && ref.current) {
       pendingToday.current = false;
       ref.current.injectJavaScript("window.location.hash = '#today'; true;");
+    }
+    if (pendingWorkoutReminder.current) {
+      pendingWorkoutReminder.current = false;
+      emitGuided('rw-workout-reminder-open');
     }
     if (!pendingCheckIn.current) return;
     pendingCheckIn.current = false;
@@ -130,6 +147,17 @@ export default function App() {
       checkIn();
     };
     const urls = Linking.addEventListener('url', event => link(event.url));
+    const handleWorkoutReminder = (response: Notifications.NotificationResponse | null) => {
+      const id = workoutReminderTap(response);
+      if (!mounted || !id || lastWorkoutReminderTap.current === id) return;
+      lastWorkoutReminderTap.current = id;
+      pendingWorkoutReminder.current = true;
+      checkIn();
+      // Consume the handled response so a later cold launch does not replay it.
+      void Notifications.clearLastNotificationResponseAsync().catch(() => {});
+    };
+    const notificationResponses = Notifications.addNotificationResponseReceivedListener(handleWorkoutReminder);
+    void Notifications.getLastNotificationResponseAsync().then(handleWorkoutReminder).catch(() => {});
     const appState = AppState.addEventListener('change', state => {
       if (state === 'active') {
         checkIn();
@@ -137,7 +165,7 @@ export default function App() {
       } else stopGuidedNative();
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
+    return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); notificationResponses.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
