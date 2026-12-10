@@ -19,6 +19,12 @@
         "NSLocationWhenInUseUsageDescription": "BeyondRep uses your location during outdoor GPS tracking to measure distance.",
         "NSPhotoLibraryUsageDescription": "BeyondRep lets you pick a meal photo or a progress photo when you choose to.",
         "WKAppBoundDomains": ["repwright-production.up.railway.app"],
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSAllowsArbitraryLoadsInWebContent": false,
+          "NSAllowsArbitraryLoadsForMedia": false,
+          "NSAllowsLocalNetworking": true
+        },
         "ITSAppUsesNonExemptEncryption": false
       }
     },

@@ -47,3 +47,11 @@ Run `node scripts/testflight-change-review.cjs BASE_SHA HEAD_SHA` using the full
 ## Package safety and application regression checks
 
 Offline PR verification now includes the existing application test suite and native bridge source invariants. The release gate hashes IPA files in bounded chunks rather than loading the whole package into memory; it rejects symlinked or hardlinked packages, unexpected artifact directories and invalid manifests. Archive verification rejects case/Unicode aliases and file/directory conflicts before extraction and verifies speech and photo permission descriptions and the expected app-bound domain. These are defensive checks, not a substitute for signed macOS export or physical-device testing.
+
+## Native configuration preflight
+
+The offline PR workflow installs the locked mobile dependencies, typechecks the Expo/React Native shell and evaluates supported iOS config plugins with `expo config --type introspect --json`. The same checks run before the staged signing workflow. This detects missing generated HealthKit and permission configuration, altered app identity, deep-link scheme, app-bound domain and configured background modes before spending macOS build minutes. Native source changes under `mobile/` trigger this PR workflow. Expo introspection covers static modifiers, not native compilation or physical-device behavior. The output is temporary and is not published as an artifact. The existing active Codemagic configuration is unchanged.
+
+Reference: https://docs.expo.dev/config-plugins/development-and-debugging/#introspection
+
+The first evaluated preflight exposed an unrestricted ATS flag in the generated configuration. The native source now explicitly disables arbitrary network, web and media loads while preserving scoped local networking for development. The configured production origin remains HTTPS; the evaluated and exported app checks reject unrestricted flags and domain exceptions. This is a configuration correction, not proof of a prior exploitable vulnerability or a substitute for device network testing. Merging mobile/app.json changes may trigger the existing unsigned GitHub iOS packaging workflow; it does not activate TestFlight or Codemagic distribution.

@@ -57,6 +57,11 @@ def inspect_ipa(ipa, config):
             require(info.get(key) == value, "Unexpected " + key)
         require(any("repwright" in u.get("CFBundleURLSchemes", []) for u in info.get("CFBundleURLTypes", [])), "Missing app URL scheme")
         require(info.get("WKAppBoundDomains") == [DOMAIN], "Unexpected trusted app-bound domains")
+        ats = info.get("NSAppTransportSecurity", {})
+        require(isinstance(ats, dict), "Invalid transport security configuration")
+        for key in ("NSAllowsArbitraryLoads", "NSAllowsArbitraryLoadsInWebContent", "NSAllowsArbitraryLoadsForMedia"):
+            require(ats.get(key, False) is False, "Unrestricted transport security override: " + key)
+        require(not ats.get("NSExceptionDomains"), "Unexpected transport domain exceptions")
         for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription",
                     "NSSpeechRecognitionUsageDescription", "NSPhotoLibraryUsageDescription"):
             require(isinstance(info.get(key), str) and bool(info[key].strip()), "Missing " + key)
