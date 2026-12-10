@@ -603,39 +603,55 @@ function workoutCategory(day) {
 const cnameOf = () => (S.settings.coachName || "").trim() || "Coach";
 // A wake request contains only a lease ID, never a transcript or workout command.
 // The native recognizer is foreground-only and does not send ambient audio to AI.
-let coachWakeLease=null, coachWakeSerial=0, coachWakePermission=false, coachWakeBlocked=null, coachWakeLast=0;
+let coachWakeLease=null, coachWakeSerial=0, coachWakePermission=false, coachWakeBlocked=null, coachWakeLast=0, coachWakeSaving=false, coachWakeListening=false, coachWakeFailure="";
+function coachWakeStatus(){
+  if(window.RW_NATIVE?.coachWake!==true)return "Requires the updated iPhone app.";
+  if(S.settings.coachWakeEnabled!==true)return "Wake phrase off.";
+  if(S.settings.coachMicMuted)return "Paused — microphone muted.";
+  if(!coachWakeName())return "Choose a Coach name made of words.";
+  if(coachWakeBlocked===coachWakeName())return coachWakeFailure||"Wake unavailable. Toggle off and on to retry.";
+  if(coachWakeListening&&coachWakeLease&&coachWakeAvailable())return "Listening for the wake phrase.";
+  return "Paused or starting — waiting for an available microphone.";
+}
+function updateCoachWakeStatus(){const node=document.getElementById?.("coachWakeStatus");if(node){const next=coachWakeStatus();if(node.textContent!==next)node.textContent=next;}}
 function coachWakeName(){
   const name=cnameOf().normalize("NFC").trim().replace(/\s+/gu," ").replace(/’/gu,"'");
   return name.length<=24&&/^[\p{L}\p{M}]+(?:[ '\-][\p{L}\p{M}]+)*$/u.test(name)?name:null;
 }
 function coachWakeAvailable(){
-  return appLoaded&&window.RW_NATIVE?.coachWake===true&&S.settings.coachWakeEnabled===true&&
+  return appLoaded&&!coachWakeSaving&&window.RW_NATIVE?.coachWake===true&&S.settings.coachWakeEnabled===true&&
     !S.settings.coachMicMuted&&!document.hidden&&!nativeGuidedCaptureId&&
-    !document.activeElement?.matches?.("input,textarea,select,[contenteditable=true]")&&
+    !document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=range]):not([type=submit]),textarea,select,[contenteditable=true]")&&
     !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
     !window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending&&
     guide.wakeAvailable?.()===true&&Date.now()-coachWakeLast>=2000;
 }
 function stopCoachWake(){
-  if(!coachWakeLease)return;
-  coachWakeLease=null;
-  native({type:"coachWakeConfig",enabled:false});
+  coachWakeListening=false;
+  if(coachWakeLease){coachWakeLease=null;native({type:"coachWakeConfig",enabled:false});}
+  updateCoachWakeStatus();
 }
 function syncCoachWake(){
   const name=coachWakeName();
   if(!coachWakeAvailable()||!name||coachWakeBlocked===name){stopCoachWake();return;}
-  if(coachWakeLease?.name===name&&!coachWakePermission)return;
+  if(coachWakeLease?.name===name&&!coachWakePermission){updateCoachWakeStatus();return;}
+  coachWakeListening=false;
   const id="coach-wake-"+(++coachWakeSerial)+"-"+Date.now();
   coachWakeLease={id,name};
   if(native({type:"coachWakeConfig",enabled:true,id,name,requestPermission:coachWakePermission}))coachWakePermission=false;
   else coachWakeLease=null;
+  updateCoachWakeStatus();
 }
 window.addEventListener("rw-coach-wake-result",event=>{
   const lease=coachWakeLease;
   if(!lease||event.detail?.id!==lease.id)return;
   if(typeof event.detail.status==="string"){
-    coachWakeBlocked=lease.name;stopCoachWake();toast(event.detail.status);return;
+    coachWakeBlocked=lease.name;coachWakeFailure=event.detail.status;stopCoachWake();toast(event.detail.status);return;
   }
+  if(event.detail.state==="listening"||event.detail.state==="paused"){
+    coachWakeListening=event.detail.state==="listening"&&coachWakeAvailable();updateCoachWakeStatus();return;
+  }
+  if(event.detail.state!==undefined)return;
   if(!coachWakeAvailable()||lease.name!==coachWakeName()){stopCoachWake();return;}
   coachWakeLast=Date.now();
   stopCoachWake();
@@ -644,11 +660,11 @@ window.addEventListener("rw-coach-wake-result",event=>{
   liveCoach();
 });
 document.addEventListener("visibilitychange",()=>{
-  if(document.hidden)stopCoachWake();else {coachWakeLease=null;coachWakeBlocked=null;syncCoachWake();}
+  if(document.hidden)stopCoachWake();else {stopCoachWake();coachWakeBlocked=null;syncCoachWake();}
 });
 window.addEventListener("pagehide",stopCoachWake);
-document.addEventListener("focusin",event=>{if(event.target?.matches?.("input,textarea,select,[contenteditable=true]"))stopCoachWake();});
-window.addEventListener("rw-health-resume",()=>{coachWakeLease=null;coachWakeBlocked=null;syncCoachWake();});
+document.addEventListener("focusin",event=>{if(event.target?.matches?.("input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=range]):not([type=submit]),textarea,select,[contenteditable=true]"))stopCoachWake();});
+window.addEventListener("rw-health-resume",()=>{stopCoachWake();coachWakeBlocked=null;syncCoachWake();});
 
 let fpObs = null;
 function fpHeaderWatch() {
@@ -8214,7 +8230,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
   <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideEffort === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Applies when a workout begins. This does not change your effort prompts or microphone permissions.</p>
   <label class="switch"><input id="readinessCheckIn" type="checkbox" ${st.readinessCheckIn !== false ? "checked" : ""}> Quick check-in before planned workouts</label>
-  <label class="switch"><input id="coachAdultLanguage" type="checkbox" ${st.coachAdultLanguage === true ? "checked" : ""}> I’m 18 or older — allow occasional casual profanity</label><p class="small mute" style="margin:0">Off by default. Never insults, slurs or pressure, and never used about pain or injury.</p><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><label class="switch"><input id="coachWakeEnabled" type="checkbox" ${st.coachWakeEnabled===true?"checked":""} ${window.RW_NATIVE?.coachWake===true?"":"disabled"}> Hands-free wake phrase</label><p class="small mute" style="margin:0">Say “Hey ${esc(cnameOf())}” by itself, then speak when Coach opens. Requires the updated iPhone app and microphone permission; initial Live Voice setup is separate. On-device listening runs only while BeyondRep is open and the microphone is available. It pauses for other voice activity, reviews, and when the app is hidden or muted. No background speech is sent to AI.</p><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
+  <label class="switch"><input id="coachAdultLanguage" type="checkbox" ${st.coachAdultLanguage === true ? "checked" : ""}> I’m 18 or older — allow occasional casual profanity</label><p class="small mute" style="margin:0">Off by default. Never insults, slurs or pressure, and never used about pain or injury.</p><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><label class="switch"><input id="coachWakeEnabled" type="checkbox" ${st.coachWakeEnabled===true?"checked":""} ${window.RW_NATIVE?.coachWake===true?"":"disabled"}> Hands-free wake phrase</label><p class="small mute" style="margin:0">Say “Hey ${esc(cnameOf())}” by itself, then speak when Coach opens. Requires the updated iPhone app and microphone permission; initial Live Voice setup is separate. On-device listening runs only while BeyondRep is open and the microphone is available. It pauses for other voice activity, reviews, and when the app is hidden or muted. No background speech is sent to AI.</p><p id="coachWakeStatus" class="small mute" role="status">${esc(coachWakeStatus())}</p><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
   <div class="card stack"><h3>Apple Health</h3>
     <label class="switch"><input type="checkbox" id="autoHeartRate" ${st.autoHeartRateSince ? "checked" : ""} ${window.RW_NATIVE?.heartRateAuto ? "" : "disabled"}> Automatically import Apple Watch heart rate</label>
     <p class="small mute">${window.RW_NATIVE?.heartRateAuto
@@ -8344,11 +8360,14 @@ VIEWS.settings.after = () => {
   };
   $("#coachWakeEnabled").onchange=async e=>{
     const enabled=e.target.checked;
+    const previous=S.settings.coachWakeEnabled===true;
+    coachWakeSaving=true;e.target.disabled=true;
     stopCoachWake();coachWakeBlocked=null;
     S.settings.coachWakeEnabled=enabled;
     coachWakePermission=enabled;
     try { await saveState(); }
-    catch(error){S.settings.coachWakeEnabled=false;coachWakePermission=false;e.target.checked=false;warnSave(error);return;}
+    catch(error){S.settings.coachWakeEnabled=previous;coachWakePermission=false;e.target.checked=previous;warnSave(error);return;}
+    finally{coachWakeSaving=false;e.target.disabled=false;updateCoachWakeStatus();}
     if(enabled&&!coachWakeName()){toast("Choose a Coach name made of words, such as Steve or Jerome.");return;}
     syncCoachWake();
   };
