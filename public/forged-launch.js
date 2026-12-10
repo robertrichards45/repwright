@@ -52,6 +52,7 @@
     clearTimeout(timer); clearTimeout(startTimer);
     stopAudio();
     if (overlay) { overlay.remove(); overlay = null; }
+    if (!preview) window.__brIntroAudioPending = false;
   }
   function button(text, action) {
     const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.addEventListener("click", action); return b;
@@ -74,13 +75,13 @@
     return img;
   }
 
-  // In auto mode an AudioContext is classified as ambient by the browser.
-  // Do not change the session type, take over an active non-ambient session,
-  // or attempt to override an interrupted audio session.
+  // Auto/default is not a mixing guarantee, and state describes this page,
+  // not whether Apple Music or Spotify is playing. Fail silent unless the
+  // browser explicitly reports an ambient session. Never set a category here.
   const canPlayAutomatically = (starting = false) => {
     const session = navigator.audioSession;
-    return !!session && session.state !== "interrupted" &&
-      (session.type === "ambient" || (session.type === "auto" && (!starting || session.state !== "active")));
+    return !!session && session.type === "ambient" && session.state !== "interrupted" &&
+      (!starting || session.state === "inactive");
   };
   function soundStatus(status) {
     try { localStorage.setItem("br-forged-launch-audio-result-v1", status); } catch (_) {}
@@ -160,8 +161,9 @@
     close();
     if (document.hidden) return;
     const token = generation;
+    if (!preview) window.__brIntroAudioPending = true;
     // Sound is part of the short asset wait so a cold launch doesn't have to skip it; it never delays past ART_WAIT_MS.
-    const soundReady = soundEnabled && (withSound || !reduced) ? loadSound().then(() => true, () => true) : Promise.resolve(true);
+    const soundReady = soundEnabled && (withSound || (!reduced && canPlayAutomatically(true))) ? loadSound().then(() => true, () => true) : Promise.resolve(true);
     overlay = document.createElement("div"); overlay.className = "br-launch";
     const scene = document.createElement("div"); scene.className = "br-launch-scene"; scene.setAttribute("aria-hidden", "true");
     const shield = new Image(); shield.className = "br-launch-shield"; shield.alt = ""; shield.decoding = "async"; shield.src = "brand/fp/shield-216.webp";
