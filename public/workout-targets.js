@@ -84,6 +84,7 @@
   function mergeBackup(local,backup){
     const incoming=list(backup),next=list(local);
     if(!Array.isArray(backup?.targets)||incoming.length!==backup.targets.length)throw Error("Invalid workout targets in the backup.");
+    if(local!=null&&(!Array.isArray(local.targets)||next.length!==local.targets.length))throw Error("Existing workout targets need review before restoring. No targets changed.");
     let added=0,kept=0,full=0;
     for(const item of incoming){
       if(next.some(x=>x.id===item.id)){kept++;continue;}
