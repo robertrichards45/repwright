@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureCooldownStep, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, workingSetSkipIntent, namedSetCorrectionIntent, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -1753,7 +1753,7 @@ window.RWGuidedSession = (() => {
       if(!advance&&!currentPrompt()&&lease.visible()&&restPhoneReadbackEnabled()&&state().restEnd-Date.now()>=10000)
         void say(receipt,false,false,true,"Feedback saved.");
     }
-    function listen(explicitFeedback = false, automaticEffort = false, source = null, deliberateScopedReview = false, cooldownStep = null) {
+    function listen(explicitFeedback = false, automaticEffort = false, source = null, deliberateScopedReview = false, authoredPhaseStep = null) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       const prompt = currentPrompt() ? prompted : null;
       if(prompted?.scopedWorkoutReview&&source!==scopedReviewPlaybackProof)return;
@@ -1763,7 +1763,7 @@ window.RWGuidedSession = (() => {
       const id = ++listenId;
       const path=window.location?.hash;
       session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap};
-      if(cooldownStep)session.listening.cooldownStep=cooldownStep;
+      if(authoredPhaseStep)session.listening.authoredPhaseStep=authoredPhaseStep;
       if(automaticEffort&&prompt?.type==="effort")session.listening.automaticRir=automaticRirLease(prompt);
       if(deliberateScopedReview&&!prompt&&!session.pending&&path==="#train"&&!document.querySelector("#sheet"))
         session.listening.scopedReviewOrigin={scope:session,workout:state().ACTIVE,visit:routeEpoch,
@@ -1881,18 +1881,18 @@ window.RWGuidedSession = (() => {
       if (!enabled() || !session.listening || session.listening.id !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
       clearTimeout(listenTimer);
-      const {target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, cooldownStep} = session.listening;
+      const {target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep} = session.listening;
       session.listening = null;
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
-      if(cooldownStep){
-        if(!notice&&cooldownStep.authorized()){
+      if(authoredPhaseStep){
+        if(!notice&&authoredPhaseStep.authorized()){
           if(exactMicOptOut(text)){setMicMuted(true);return;}
           const scope=session;
           scope.applying=true;
-          void cooldownStep.run(text,cooldownStep.authorized).catch(()=>null).then(line=>{
+          void authoredPhaseStep.run(text,authoredPhaseStep.authorized).catch(()=>null).then(line=>{
             scope.applying=false;
-            if(line&&cooldownStep.authorized())void say(line,true,false,true);
+            if(line&&authoredPhaseStep.authorized())void say(line,true,false,true);
           });
         }
         return;
@@ -2017,7 +2017,7 @@ window.RWGuidedSession = (() => {
       if(document.querySelector('#sheet, dialog[open], [role="dialog"][aria-modal="true"]')){
         if(!canListenForPhaseGuide()||session.pending||!session.spoken||session.quiet||
            state().S.settings.guideSpoken!==true||!restPhoneReadbackEnabled())return;
-        const run=captureCooldownStep?.(), scope=session, visit=routeEpoch, epoch=privateReviewEpoch;
+        const run=captureAuthoredPhaseStep?.(), scope=session, visit=routeEpoch, epoch=privateReviewEpoch;
         if(run)listen(true,false,null,false,{run,authorized:()=>scope===session&&visit===routeEpoch&&epoch===privateReviewEpoch&&
           enabled()&&!document.hidden&&window.location?.hash==="#train"&&!micMuted()&&!scope.quiet&&
           !scope.conversation&&state().S.settings.guideSpoken===true&&restPhoneReadbackEnabled()});
@@ -2689,8 +2689,18 @@ window.RWGuidedSession = (() => {
         return propose({kind:"action",privateRead:true,command:{...command,target:review.target,deadline:review.deadline}},
           review.title+"? Confirm or cancel. Your workout log will stay unchanged.");
       }
+      const phaseOrigin=scopedReviewOrigin, phaseNow=Date.now();
+      const deliberatePhaseOpen=phaseOrigin&&phaseOrigin.scope===session&&phaseOrigin.workout===ACTIVE&&
+        phaseOrigin.visit===routeEpoch&&phaseOrigin.reviewEpoch===privateReviewEpoch&&
+        phaseOrigin.workoutKey===workoutTarget(ACTIVE)&&phaseNow>=phaseOrigin.started&&phaseNow-phaseOrigin.started<18000&&
+        window.location?.hash==="#train"&&!document.hidden&&!document.querySelector("#sheet")&&!micMuted()&&
+        session.spoken&&!session.quiet&&!session.conversation&&S.settings.guideSpoken===true&&restPhoneReadbackEnabled();
       const walkthrough=phaseGuideTurn?.(text);
-      if(walkthrough)return S.settings.deviceRoutineReadback===true?say(walkthrough,true,false,true):status(walkthrough);
+      if(walkthrough){
+        const hint=deliberatePhaseOpen&&captureAuthoredPhaseStep?.()
+          ?walkthrough+" Use your Guided Shortcut and say start, followed by the word steps.":walkthrough;
+        return S.settings.deviceRoutineReadback===true?say(walkthrough,true,false,true,hint):status(walkthrough);
+      }
       const brief=briefTurn?.(text);
       if(brief){
         const scope=session,result=await brief;

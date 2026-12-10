@@ -7,8 +7,8 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 
-async def authored_cooldown_shortcut_steps(browser, *, another_timer=False):
-    """The open authored cool-down owns each one-shot Shortcut without another screen tap."""
+async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=False, private_steps=False, after_work=False):
+    """The open authored routine owns each one-shot Shortcut without another screen tap."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
     blocked=[]
     async def local(route):
@@ -32,18 +32,26 @@ async def authored_cooldown_shortcut_steps(browser, *, another_timer=False):
     page.set_default_timeout(8000)
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async anotherTimer=>{
+    await page.evaluate("""async ({anotherTimer,warmup,privateSteps,afterWork})=>{
       const s=window.__rw.state.S, now=Date.now();
       Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:true,guideEffort:false,
         guideConfirmationMic:true,guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
       await RWDB.put('kv','state',s);
-      const workout={id:'authored-cooldown-shortcut',name:'Cooldown fixture',start:now-120000,
+      const workout={id:'authored-phase-shortcut',name:'Phase fixture',start:now-120000,
         swaps:[],equipmentToday:{version:1,available:['bk','rw']},phaseRoutines:{version:1,cooldown:[{id:'spin-bike-steady',minutes:2},{id:'rowing-machine-steady',minutes:3}]},
         exercises:[{uid:'bike',exId:'spin-bike-intervals',kind:'cardio',name:'Spin bike',
-          target:{sets:1,reps:'30 s hard',rest:60},sets:[{id:'logged',t:'n',done:true,at:now-1000,min:'1.5'}]}]};
+          target:{sets:1,reps:'30 s hard',rest:60},sets:[{id:'logged',t:'n',done:!warmup||afterWork,...(warmup&&!afterWork?{}:{at:now-1000,min:'1.5'})}]}]};
+      if(warmup){
+        workout.phaseRoutines.warmup=workout.phaseRoutines.cooldown;
+        workout.phaseRoutines.cooldown=[{id:'rowing-machine-steady',minutes:4},{id:'spin-bike-steady',minutes:3}];
+      }
+      if(privateSteps){
+        delete workout.phaseRoutines.warmup;
+        workout.authoredWarmup={version:1,steps:[{kind:'warmup',name:'My private drill',note:'local only marker pangolin',duration:'2 min'}]};
+      }
       if(anotherTimer)workout.phaseTimer=RWWorkoutPhases.timerChange(workout,{phase:'cooldown',action:'start',minutes:5},now);
       await RWDB.put('kv','active',workout);
-    }""",another_timer)
+    }""",{"anotherTimer":another_timer,"warmup":warmup,"privateSteps":private_steps,"afterWork":after_work})
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
@@ -62,8 +70,24 @@ async def authored_cooldown_shortcut_steps(browser, *, another_timer=False):
         await result(ids[-1],text)
         return ids[-1]
     before=await read()
-    await wake(1,"guide me through cool-down steps")
-    dialog=page.get_by_role("dialog",name="Cool-down steps")
+    phase_name="Warm-up" if warmup else "Cool-down"
+    await wake(1,f"guide me through {phase_name.lower()} steps")
+    dialog=page.get_by_role("dialog",name=f"{phase_name} steps")
+    if after_work:
+        await expect(page.locator("#guidedStatus")).to_contain_text("This phase isn’t available right now.")
+        await expect(dialog).to_have_count(0)
+        assert len(await listen_ids())==1 and await read()==before and not blocked
+        await ctx.close()
+        return
+    if private_steps:
+        await expect(dialog).to_contain_text("local only marker pangolin")
+        await expect(dialog.get_by_text("Use your Guided Shortcut",exact=False)).to_have_count(0)
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        assert len(await listen_ids())==1 and await read()==before
+        assert await page.evaluate("()=>stepVoice.every(x=>!x.includes('pangolin')&&!x.includes('private drill')&&!x.includes('say start, followed by the word steps'))")
+        assert not blocked,blocked
+        await ctx.close()
+        return
     await expect(dialog).to_contain_text("2 min on the stationary bike")
     await expect(dialog).to_contain_text("3 min on the rowing machine")
     if another_timer:
@@ -73,8 +97,12 @@ async def authored_cooldown_shortcut_steps(browser, *, another_timer=False):
         assert await read()==before and not blocked,blocked
         await ctx.close()
         return
-    await expect(dialog).to_contain_text("Use your Guided Shortcut")
+    if warmup:
+        await expect(dialog.get_by_text("4 min on the rowing machine",exact=False)).to_have_count(0)
+    await page.wait_for_function("()=>stepVoice.some(x=>x.includes('Guided Shortcut')&&x.includes('say start, followed by the word steps'))",timeout=2500)
+    assert len(await listen_ids())==1 and await read()==before
     await wake(2,"start steps")
+    await expect(dialog).to_contain_text("Use your Guided Shortcut")
     await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 3")
     start_id=await wake(3,"start the step timer")
     await result(start_id,"start the step timer")
@@ -91,7 +119,7 @@ async def authored_cooldown_shortcut_steps(browser, *, another_timer=False):
     await expect(dialog.get_by_role("button",name="Start step timer")).to_be_visible()
     await expect(clock).to_have_text("")
     await wake(7,"finish my workout")
-    await page.wait_for_function("()=>stepVoice.some(x=>x.includes('No cool-down step changed'))")
+    await page.wait_for_function("name=>stepVoice.some(x=>x.includes('No '+name+' step changed'))",arg=phase_name.lower())
     await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 3")
     await wake(8,"next step")
     await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 3")
@@ -100,7 +128,7 @@ async def authored_cooldown_shortcut_steps(browser, *, another_timer=False):
     await expect(dialog.get_by_role("status")).to_contain_text("Step 3 of 3")
     last=await wake(10,"finish guide")
     await result(last,"close the guide")
-    await expect(dialog.get_by_role("status")).to_contain_text("End of cool-down guide")
+    await expect(dialog.get_by_role("status")).to_contain_text(f"End of {phase_name.lower()} guide")
     await wake(11,"close the guide")
     await expect(dialog).to_have_count(0)
     assert await read()==before and len(await listen_ids())==11 and not blocked,blocked
@@ -959,8 +987,11 @@ async def main():
         for mode in ("cooldown","panel","feedback","feedback-skip","remaining"):
             await natural_interval_offers_optional_cooldown(browser,mode)
         await complete_shortcut_journey(browser)
-        await authored_cooldown_shortcut_steps(browser)
-        await authored_cooldown_shortcut_steps(browser,another_timer=True)
+        await authored_phase_shortcut_steps(browser)
+        await authored_phase_shortcut_steps(browser,warmup=True)
+        await authored_phase_shortcut_steps(browser,warmup=True,private_steps=True)
+        await authored_phase_shortcut_steps(browser,warmup=True,after_work=True)
+        await authored_phase_shortcut_steps(browser,another_timer=True)
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 
