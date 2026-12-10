@@ -10,10 +10,14 @@ let stopListening: (() => void) | undefined;
 let stopPlayer: (() => void) | undefined;
 let playbackId = 0;
 let cuePreparing = false;
+// Native abort completion is asynchronous; retain this fence even if the web
+// first sends a disable message and then immediately requests explicit dictation.
+const WAKE_MIC_SETTLE_MS = 350;
+let wakeReleaseAt = 0;
 
 // One microphone owner: foreground wake recognition yields to explicit
 // dictation and workout audio. Never send ambient transcripts to the web app.
-type WakeConfig = { name: string; id: string; failures: number; dispatch: (event: { id: string; status?: string; state?: "listening" | "paused" }) => void };
+type WakeConfig = { name: string; id: string; failures: number; permissionPending: boolean; dispatch: (event: { id: string; status?: string; state?: "listening" | "paused" }) => void };
 let wakeConfig: WakeConfig | undefined;
 let wakeStop: (() => void) | undefined;
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -23,7 +27,9 @@ function pauseWake() {
   clearTimeout(wakeHandoffTimer);
   wakeTimer = undefined;
   wakeHandoffTimer = undefined;
+  const target = wakeConfig;
   wakeStop?.();
+  if (target && wakeConfig === target) target.dispatch({ id: target.id, state: "paused" });
 }
 export function disableCoachWake() {
   wakeConfig = undefined;
@@ -31,27 +37,44 @@ export function disableCoachWake() {
 }
 function scheduleWake(delay = 1000) {
   clearTimeout(wakeTimer);
-  if (!wakeConfig || wakeStop || wakeHandoffTimer || stopListening || stopPlayer || cuePreparing || AppState.currentState !== 'active') return;
+  if (!wakeConfig || wakeConfig.permissionPending || wakeStop || wakeHandoffTimer || stopListening || stopPlayer || cuePreparing || AppState.currentState !== 'active') return;
   const target = wakeConfig;
   wakeTimer = setTimeout(() => {
     wakeTimer = undefined;
     if (wakeConfig === target) void startWake(target);
-  }, delay);
+  }, Math.max(delay, wakeReleaseAt - Date.now()));
 }
 async function startWake(target: WakeConfig) {
-  if (wakeConfig !== target || wakeStop || wakeHandoffTimer || stopListening || stopPlayer || cuePreparing || AppState.currentState !== 'active') return;
+  if (wakeConfig !== target || target.permissionPending || wakeStop || wakeHandoffTimer || stopListening || stopPlayer || cuePreparing || AppState.currentState !== 'active') return;
   let stopped = false, started = false, handled = false;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  let confirmedAt: number | undefined;
   const subscriptions: { remove: () => void }[] = [];
   const finish = (abort = true) => {
     if (stopped) return;
     stopped = true;
+    clearTimeout(watchdog);
     subscriptions.forEach(sub => sub.remove());
     if (wakeStop === cancel) wakeStop = undefined;
-    if (started && abort) { try { recognition.abort(); } catch {} }
+    if (started && abort) {
+      wakeReleaseAt = Date.now() + WAKE_MIC_SETTLE_MS;
+      try { recognition.abort(); } catch {}
+    }
   };
   const cancel = () => finish();
   wakeStop = cancel;
   const current = () => !stopped && wakeConfig === target && AppState.currentState === 'active' && !stopListening && !stopPlayer && !cuePreparing;
+  const failed = () => {
+    if (!current()) { finish(); return; }
+    finish();
+    if (++target.failures >= 3) {
+      disableCoachWake();
+      target.dispatch({ id: target.id, status: 'Wake recognition was interrupted repeatedly. Re-enable hands-free wake in Coach settings to retry.' });
+    } else {
+      target.dispatch({ id: target.id, state: 'paused' });
+      scheduleWake(10000);
+    }
+  };
   try {
     if (!recognition.supportsOnDeviceRecognition()) {
       finish(false);
@@ -67,10 +90,13 @@ async function startWake(target: WakeConfig) {
     }
     subscriptions.push(
       recognition.addListener('start', () => {
-        if (current() && !handled) target.dispatch({ id: target.id, state: 'listening' });
+        if (!current() || handled || confirmedAt !== undefined) return;
+        clearTimeout(watchdog);
+        confirmedAt = Date.now();
+        target.dispatch({ id: target.id, state: 'listening' });
       }),
       recognition.addListener('result', event => {
-        if (!current() || handled) return;
+        if (!current() || handled || confirmedAt === undefined) return;
         const result = event.results[0];
         if (!coachWakeMatches(target.name, result?.transcript, event.isFinal, result?.confidence)) return;
         handled = true;
@@ -84,29 +110,39 @@ async function startWake(target: WakeConfig) {
             disableCoachWake();
             target.dispatch({ id: target.id });
           } else scheduleWake();
-        }, 350);
+        }, WAKE_MIC_SETTLE_MS);
       }),
       recognition.addListener('end', () => {
         if (stopped) return;
         finish(false);
-        if (wakeConfig === target) { target.dispatch({ id: target.id, state: 'paused' }); scheduleWake(1500); }
+        if (wakeConfig === target) {
+          if (confirmedAt !== undefined && Date.now() - confirmedAt >= 30000) target.failures = 0;
+          target.dispatch({ id: target.id, state: 'paused' });
+          scheduleWake(1500);
+        }
       }),
-      recognition.addListener('error', () => {
-        if (stopped) return;
-        finish();
-        if (wakeConfig !== target) return;
-        if (++target.failures >= 3) {
-          disableCoachWake();
-          target.dispatch({ id: target.id, status: 'Wake recognition was interrupted repeatedly. Re-enable hands-free wake in Coach settings to retry.' });
-        } else { target.dispatch({ id: target.id, state: 'paused' }); scheduleWake(10000); }
+      recognition.addListener('error', event => {
+        if (!current()) return;
+        // Silence is normal for an opt-in wake listener, not a permanent fault.
+        if (event.error === 'no-speech' && confirmedAt !== undefined) {
+          finish();
+          target.failures = 0;
+          target.dispatch({ id: target.id, state: 'paused' });
+          scheduleWake(3000);
+          return;
+        }
+        if (confirmedAt !== undefined && Date.now() - confirmedAt >= 30000) target.failures = 0;
+        failed();
       }),
     );
+    // Some interruptions never produce a start event. Recover with bounded retries.
+    watchdog = setTimeout(failed, 8000);
+    started = true;
     recognition.start({
       lang: 'en-US', requiresOnDeviceRecognition: true, continuous: true, interimResults: false,
       addsPunctuation: false, iosVoiceProcessingEnabled: true,
       iosCategory: { category: 'playAndRecord', categoryOptions: ['mixWithOthers', 'allowBluetooth', 'allowBluetoothA2DP', 'defaultToSpeaker'] },
     });
-    started = true;
   } catch {
     finish();
     if (wakeConfig === target) { disableCoachWake(); target.dispatch({ id: target.id, status: 'Wake recognition could not start. Use Talk to Coach.' }); }
@@ -116,7 +152,7 @@ export async function configureCoachWake(name: unknown, id: unknown, requestPerm
   disableCoachWake();
   const normalized = coachWakeName(name);
   if (!normalized || typeof id !== 'string' || !id || id.length > 80 || AppState.currentState !== 'active') return;
-  const target: WakeConfig = { name: normalized, id, failures: 0, dispatch };
+  const target: WakeConfig = { name: normalized, id, failures: 0, permissionPending: requestPermission, dispatch };
   wakeConfig = target;
   if (requestPermission) {
     try {
@@ -132,7 +168,7 @@ export async function configureCoachWake(name: unknown, id: unknown, requestPerm
       return;
     }
   }
-  if (wakeConfig === target) scheduleWake();
+  if (wakeConfig === target) { target.permissionPending = false; scheduleWake(); }
 }
 
 
@@ -151,8 +187,8 @@ export function stopGuidedNative() {
 
 export async function listenOnce(dispatch: (result: ListenResult) => void) {
   if (stopListening || AppState.currentState !== 'active') return;
-  const waking = !!(wakeStop || wakeHandoffTimer);
   pauseWake();
+  const releaseDelay = Math.max(0, wakeReleaseAt - Date.now());
   stopGuidedPlayback();
   let finished = false, started = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -169,7 +205,7 @@ export async function listenOnce(dispatch: (result: ListenResult) => void) {
   }
   stopListening = finish;
   try {
-    if (waking) await new Promise(resolve => setTimeout(resolve, 350));
+    if (releaseDelay) await new Promise(resolve => setTimeout(resolve, releaseDelay));
     if (finished) return;
     if (!recognition.supportsOnDeviceRecognition()) {
       finish({ notice: 'On-device dictation is unavailable. Type your check-in.' });
