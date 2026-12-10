@@ -1452,7 +1452,8 @@ function defaultLoadBasis(x) {
 }
 function loadBasisFor(x) { return S.loadBasis?.[x.id] || defaultLoadBasis(x); }
 // Owner decision (Dec 6, 2026): a logged dumbbell weight is per hand, and volume counts both hands.
-const handsFor = e => (e.loadBasis || (e.loadBasis === undefined ? loadBasisFor(exOf(e.exId)) : null)) === "each" ? 2 : 1;
+// An explicit left/right row already represents one limb; bilateral per-hand rows represent two.
+const handsFor = (e, z) => z?.side === "L" || z?.side === "R" ? 1 : (e.loadBasis || (e.loadBasis === undefined ? loadBasisFor(exOf(e.exId)) : null)) === "each" ? 2 : 1;
 /* RW-P54.01 set types. AMRAP (t:"a") is a working set. Per-side exercises log L/R rows (a pair is one set; volume counts both sides).
    Timed sets log seconds (z.sec) and assisted sets log assistance in the weight field; neither adds weight volume or estimated 1RM. */
 const SET_TYPE_NAMES = {n:"working", w:"warmup", d:"drop", a:"amrap"};
@@ -1503,7 +1504,7 @@ function showTour(i) {
 function strengthVolumeLb(exercises) {
   let vol = 0;
   for (const e of exercises) if (e.kind === "strength" && !e.skipped) for (const z of e.sets) {
-    if (loadCounts(e, z) && z.done !== false && ["lb","kg",undefined,""].includes(z.u)) vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0) * handsFor(e);
+    if (loadCounts(e, z) && z.done !== false && ["lb","kg",undefined,""].includes(z.u)) vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0) * handsFor(e,z);
   }
   return Math.round(vol);
 }
@@ -6747,7 +6748,7 @@ async function finishWorkout(expected,{spokenRecap=false}={}) {
   for (const e of kept) {
     if (e.kind !== "strength") { sets += e.sets.filter(countsAsSet).length; continue; }
     const prev = bestOf(e.exId, A.start); let now = {e1:0};
-    for (const z of e.sets) if (z.t !== "w") { if (countsAsSet(z)) sets++; if (!loadCounts(e, z)) continue; const lb = toLb(+z.w || 0, z.u); vol += lb * (+z.r || 0) * handsFor(e); const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
+    for (const z of e.sets) if (z.t !== "w") { if (countsAsSet(z)) sets++; if (!loadCounts(e, z)) continue; const lb = toLb(+z.w || 0, z.u); vol += lb * (+z.r || 0) * handsFor(e,z); const v = e1rm(lb, +z.r); if (v > now.e1) now = {e1:v, w:+z.w, u:z.u, r:+z.r}; }
     // RW-P52.02: load, reps-at-load and estimated-1RM records against comparable history only.
     for (const record of window.RWRecords?.find(SESS, e, A.start) || []) prs.push({exId:e.exId, name:e.name, type:record.type, text:RWRecords.describe(record, S.settings.units)});
   }
@@ -8667,7 +8668,7 @@ function strongSessionTotals(input,unit) {
   for (const e of s.exercises) {
     for (const z of e.sets) {
       if(z.t==="w"||e.kind!=="strength")continue;
-      vol+=toLb(+z.w||0,z.u)*(parseInt(z.r)||0)*handsFor(e);
+      vol+=toLb(+z.w||0,z.u)*(parseInt(z.r)||0)*handsFor(e,z);
       count++;
     }
   }
@@ -9024,7 +9025,7 @@ function buildPastSession(draft) {
   const exercises = draft.exercises.length ? draft.exercises.map(exercise => pastExercise(exercise,!!draft.screenshotHash)).filter(Boolean)
     : day ? day.items.filter(i => i.kind !== "warmup").map(i => pastExercise({name:i.ex || exOf(i.exId).n, kind:i.kind})).filter(Boolean) : [];
   const sets = exercises.flatMap(e => e.sets.filter(z => z.t !== "w").map(z => ({e, z})));
-  const volume = sets.reduce((total, {e, z}) => total + (e.kind === "strength" && ["lb","kg"].includes(z.u) ? toLb(+z.w || 0,z.u) * (+z.r || 0) * handsFor(e) : 0), 0);
+  const volume = sets.reduce((total, {e, z}) => total + (e.kind === "strength" && ["lb","kg"].includes(z.u) ? toLb(+z.w || 0,z.u) * (+z.r || 0) * handsFor(e,z) : 0), 0);
   return {id:"past-" + uid(), name, start:+date, ...(draft.durationSeconds > 0 ? {end:+date + draft.durationSeconds * 1000} : {}),
     source:"past-workout", dateOnly:!draft.time,
     ...(draft.screenshotHash ? {screenshotHash:draft.screenshotHash,screenshotTotal:draft.screenshotTotal, ...(draft.screenshotVisualHash ? {screenshotVisualHash:draft.screenshotVisualHash} : {})} : {}), ...(draft.inputId ? {importId:draft.inputId} : {}), ...(day ? {programId:plan.p.id,wk:plan.wk,dow:day.dow} : {}),

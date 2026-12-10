@@ -93,3 +93,29 @@ test("corrected history only rebuilds dependent badges, preserving unrelated raw
   assert.deepStrictEqual(changes[1].prs[0],later.prs[0]);
   assert.match(changes[1].prs[1].text,/115 lb × 8.*previous best 100 lb/);
 });
+
+test("single-side dumbbell rows count once across strength volume paths", () => {
+  const source = require("node:fs").readFileSync(require.resolve("../public/app.js"), "utf8");
+  const helper = source.split("\n").find(line => line.startsWith("const handsFor ="));
+  const loadCounts = source.split("\n").find(line => line.startsWith("const loadCounts ="));
+  const volume = source.slice(source.indexOf("function strengthVolumeLb("), source.indexOf("const CARDIO_DISTANCE_UNITS="));
+  const {handsFor, strengthVolumeLb} = require("node:vm").runInNewContext(
+    [helper, loadCounts, volume, "({handsFor, strengthVolumeLb})"].join("\n"),
+    {loadBasisFor: () => "each", exOf: id => ({id}), toLb: (w,u) => u === "kg" ? w / 0.45359237 : w}
+  );
+  const paired = ex([set(60,10,{side:"L"}),set(60,10,{side:"R"})],{loadBasis:"each"});
+  assert.equal(strengthVolumeLb([paired]),1200);
+  assert.equal(strengthVolumeLb([ex([set(60,10,{side:"L"})],{loadBasis:"each"})]),600);
+  assert.equal(strengthVolumeLb([ex([set(60,10,{side:"R"})],{loadBasis:"each"})]),600);
+  assert.equal(strengthVolumeLb([ex([set(60,10)],{loadBasis:"each"})]),1200);
+  assert.equal(strengthVolumeLb([ex([set(120,10)],{loadBasis:"total"})]),1200);
+  assert.equal(strengthVolumeLb([ex([set(60,10,{side:"L",done:false})],{loadBasis:"each"})]),0);
+  assert.equal(strengthVolumeLb([ex([set(60,10,{side:"R",t:"w"})],{loadBasis:"each"})]),0);
+  assert.equal(strengthVolumeLb([ex([set(10,10,{side:"L",u:"kg"})],{loadBasis:"each"})]),220);
+  assert.equal(handsFor({exId:"db"},{side:"L"}),1);
+  assert.equal(handsFor({exId:"db"},{}),2);
+  assert.equal(handsFor({loadBasis:null},{}),1);
+  assert.equal(handsFor({loadBasis:"each"}),2); // migration still detects per-hand exercises
+  assert.equal((source.match(/\*\s*handsFor\(e,z\)/g)||[]).length,4);
+  assert.doesNotMatch(source,/\*\s*handsFor\(e\)/);
+});
