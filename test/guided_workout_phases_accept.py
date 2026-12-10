@@ -702,9 +702,77 @@ async def complete_shortcut_journey(browser):
     await ctx.close()
     print("PASS Guided mock hands-free journey: explicit Shortcut/voice only after setup, exact local warm-up, set/rest with zero RIR, both cardio rounds and BPMs, authored timed cool-down and History.")
 
+async def silent_spoken_guidance_restore(browser):
+    """Restoring an unfinished spoken workout is written-only until an action."""
+    context=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url==BASE+"/api/health":
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","guidedCueLookup":True})
+        if r.request.method not in ("GET","HEAD"):
+            posts.append(r.request.url)
+            return await r.abort()
+        await r.continue_()
+    await context.route("**/*",route)
+    await context.add_init_script("""(()=>{
+      window.bootSpeech=[];window.bootBridge=[];
+      window.RW_NATIVE={guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>bootBridge.push(JSON.parse(raw))};
+      const voice={name:"Installed startup voice",lang:"en-US",localService:true};
+      Object.defineProperty(window,"SpeechSynthesisUtterance",{value:class{constructor(text){this.text=text;}},configurable:true});
+      Object.defineProperty(window,"speechSynthesis",{value:{
+        getVoices:()=>[voice],speak:cue=>{bootSpeech.push(cue.text);queueMicrotask(()=>cue.onend?.());},
+        cancel:()=>{}
+      },configurable:true});
+    })()""")
+    page=await context.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__brLaunch?.isReady()")
+    await page.evaluate("""async()=>{
+      const state=window.__rw.state.S;
+      Object.assign(state.settings,{guideAutoStart:true,guideSpoken:true,guideQuiet:false,
+        deviceVoiceFallback:true,aiConsent:true,aiConsentProvider:"openai",coachWakeEnabled:false,guidedWarmupOffer:true});
+      await RWDB.put("kv","state",state);
+      await RWDB.put("kv","active",{id:"silent-restore",start:Date.now()-5000,name:"Silent restore",swaps:[],
+        phaseTargets:{version:1,warmup:3,cooldown:null},
+        exercises:[{uid:"bench",exId:"barbell-bench-press",name:"Barbell bench press",kind:"strength",
+          target:{sets:1,reps:"8",rest:60},sets:[{id:"working",t:"n",r:"",w:"",u:"lb",done:false}]}]});
+    }""")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.reload()
+    status=page.locator("#guidedStatus")
+    await expect(status).to_contain_text("Start with your planned warm-up")
+    await page.clock.run_for(4400)
+    assert await page.evaluate("()=>bootSpeech")==[]
+    assert not await page.evaluate("()=>bootBridge.some(m=>m.type==='guidedListen'||m.type==='guidedCue')")
+    assert not posts and await page.evaluate("()=>RWDB.get('kv','active')")==before
+    await page.evaluate("()=>{window.__rw.state.S.settings.aiConsent=false;}")
+    await page.get_by_role("button",name="End guidance",exact=True).click()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await page.wait_for_function("()=>bootSpeech.some(text=>text.includes('Start with your planned warm-up'))")
+    await page.get_by_role("button",name="Start warm-up timer",exact=True).click()
+    await page.wait_for_function("async()=>!!(await RWDB.get('kv','active')).phaseTimer")
+    saved=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.reload()
+    timer=page.locator("#phaseClock")
+    await expect(timer).to_be_visible()
+    initial=await timer.inner_text()
+    await page.clock.run_for(5000)
+    assert await timer.inner_text()!=initial
+    assert await page.evaluate("()=>bootSpeech")==[]
+    assert not await page.evaluate("()=>bootBridge.some(m=>m.type==='guidedListen'||m.type==='guidedCue')")
+    assert not posts and await page.evaluate("()=>RWDB.get('kv','active')")==saved
+    await context.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        await silent_spoken_guidance_restore(browser)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await ctx.add_init_script("""window.RW_NATIVE = {guidedCoach: true};

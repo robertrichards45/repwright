@@ -19,9 +19,61 @@ def wav_fixture(seconds=45):
     return fixture.getvalue()
 
 
+async def quiet_launch_and_music_controls(browser):
+    """Intro, wake settings and music panels don't unlock the workout alarm engine."""
+    ctx = await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            blocked.append(r.request.url)
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.workoutAlarmCreates=0;
+      window.AudioContext=class{
+        constructor(){workoutAlarmCreates++;this.state='suspended';}
+        resume(){this.state='running';return Promise.resolve();}
+        close(){this.state='closed';return Promise.resolve();}
+      };
+      window.RW_NATIVE={coachWake:true,guidedCoach:true};
+      window.ReactNativeWebView={postMessage(){}};
+    """)
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#today")
+    await page.wait_for_function("()=>!!window.__rw")
+    skip=page.locator(".br-launch button").filter(has_text="Skip")
+    if await skip.is_visible():
+        await skip.click()
+        await expect(skip).to_have_count(0)
+    # Go directly to Settings; the trusted switch gesture should not arm an
+    # unrelated workout timer in addition to the separate wake permission.
+    await page.goto(BASE+"/#settings")
+    wake=page.locator("#coachWakeSetting")
+    await expect(wake).to_be_enabled()
+    await wake.check()
+    assert await page.evaluate("()=>workoutAlarmCreates")==0, "wake settings armed unrelated workout audio"
+    await page.goto(BASE+"/#today")
+    await page.locator('[data-premium="music"]').first.click()
+    music=page.get_by_role("dialog",name="Workout music",exact=True)
+    await expect(music).to_be_visible()
+    await music.get_by_role("button",name="Done",exact=True).click()
+    assert await page.evaluate("()=>workoutAlarmCreates")==0, "music controls armed unrelated workout audio"
+    await page.goto(BASE+"/#help")
+    await page.get_by_role("button",name="Start 10-second timer check").click()
+    assert await page.evaluate("()=>workoutAlarmCreates")==1, "intentional timer gesture must still arm audio"
+    assert not blocked,blocked
+    await ctx.close()
+    print("PASS: intro/wake/music stays out of the workout audio engine; direct timer check still arms it")
+
+
+
+
 async def run():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        await quiet_launch_and_music_controls(browser)
         for width in (320, 390):
             context = await browser.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
                                                 service_workers="block")
