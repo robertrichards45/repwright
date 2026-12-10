@@ -497,6 +497,122 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
     await ctx.close()
 
 
+async def spoken_occupied_substitute(browser, *, mode="saved"):
+    """A fresh local Shortcut reviews and separately confirms one canonical occupied movement."""
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+    unexpected=[]
+    async def local(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            unexpected.append(url)
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.correctionBridge=[];window.correctionSpeech=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>correctionBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
+        speak(u){correctionSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}}});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async mode=>{
+      const s=window.__rw.state.S,n=Date.now();
+      Object.assign(s.settings,{units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
+        guideConfirmationMic:false,guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
+      await RWDB.put('kv','state',s);
+      const done={id:'saved',t:'n',done:true,at:n-10000,w:'135',u:'lb',r:'8',feedback:{note:'Keep test note'}};
+      const bench={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',
+        kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[done,{id:'first-work',t:'n',done:false}]};
+      const curl={uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'keep-curl',t:'n',done:false}]};
+      const w={id:'spoken-substitute',name:'Occupied exercise',start:n-60000,
+        exercises:[bench,curl],equipmentToday:{version:1,available:['bb','db','bn','cb','mc','rk']},swaps:[]};
+      if(mode==='custom')bench.name='Private training label';
+      if(mode==='pain')bench.feedback={effort:'pain'};
+      if(mode==='phase')w.phaseTimer={phase:'warmup',end:n+90000};
+      if(mode==='rest')Object.assign(w,{restEnd:n+90000,restFor:bench.name,restSource:{exercise:bench.uid,set:done.id,at:done.at}});
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+    ids=lambda:page.evaluate("()=>correctionBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    async def wake(n):
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>correctionBridge.filter(m=>m.type==='guidedListen').length===n",arg=n,timeout=2500)
+        return (await ids())[-1]
+
+
+    before=await read()
+    status=page.locator("#guidedStatus")
+    first=await wake(1)
+    await reply(first,"Pick a substitute for this occupied exercise")
+    if mode in ("rest","pain","phase","custom"):
+        await expect(status).to_contain_text("Nothing changed.")
+        assert await read()==before and len(await ids())==1 and not unexpected
+        assert not await page.evaluate("()=>correctionSpeech.some(t=>t.includes('this occupied substitute'))")
+        await ctx.close()
+        return
+    await expect(status).to_contain_text("For this workout only")
+    await page.wait_for_function("()=>correctionSpeech.some(t=>t.includes('this occupied substitute'))",timeout=2500)
+    assert await read()==before and len(await ids())==1
+    await expect(page.locator('[data-act="guideConfirm"]')).to_have_count(0)
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');w.exercises[0].sets[1].w='125';
+          await RWDB.put('kv','active',w);}""")
+        before=await read()
+    if mode=="hidden":
+        await page.evaluate("""()=>{const cas=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=(...args)=>new Promise(resolve=>window.releaseOccupied=()=>resolve(cas(...args)));}""")
+    if mode=="unverified":
+        await page.evaluate("""()=>{const cas=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=async(...args)=>{await cas(...args); throw Error('lost ack');};}""")
+    second=await wake(2)
+    await reply(first,"Confirm this occupied substitute")
+    await reply(second+123,"Confirm this occupied substitute")
+    assert await read()==before
+    await reply(second,"Yes" if mode=="bare" else "Confirm this occupied substitute")
+    if mode=="hidden":
+        await page.wait_for_function("()=>!!window.releaseOccupied")
+        await page.evaluate("""async()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+          document.dispatchEvent(new Event('visibilitychange')); await window.releaseOccupied();}""")
+        assert await read()==before
+    elif mode=="unverified":
+        await expect(status).to_contain_text("couldn’t verify whether the substitute was saved")
+        assert len((await read())[0]["exercises"])==3
+        assert not await page.evaluate("()=>correctionSpeech.some(t=>t.includes('substitute was saved'))")
+    elif mode in ("stale","bare"):
+        await expect(status).to_contain_text("Nothing changed.")
+        if mode=="bare":
+            await reply(await wake(3),"Confirm this occupied substitute")
+            await expect(status).to_contain_text("Nothing changed.")
+        assert await read()==before
+    else:
+        await expect(status).to_contain_text("Swapped only the remaining")
+        after=await read()
+        src,dst,neighbor=after[0]["exercises"]
+        assert src["sets"]==before[0]["exercises"][0]["sets"][:1] and dst["exId"]!=src["exId"]
+        assert len(dst["sets"])==1 and dst["sets"][0]["id"]=="first-work" and not dst["sets"][0]["done"]
+        assert neighbor==before[0]["exercises"][1] and after[1:]==before[1:]
+        await reply(second,"Confirm this occupied substitute")
+        assert await read()==after
+        await page.reload()
+        assert await read()==after
+    if mode!="saved":assert len(await ids())==(3 if mode=="bare" else 2)
+    assert not unexpected,unexpected
+    await ctx.close()
+
+
 async def warmup_ramp_shortcut(browser, *, mode="saved"):
     """An explicit numbered ramp report saves only after fresh exact spoken approval."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
@@ -2824,6 +2940,8 @@ async def main():
         await numbered_set_once_rest(browser,spoken=True,retry_hint="uncertain")
         for mode in ("saved","bare","changed","hidden","typed","overlap","typed-review","spoken-undo","undo-stale","undo-rest","undo-typed","undo-unverified","undo-rest-expiry"):
             await named_earlier_set_shortcut(browser,mode=mode)
+        for mode in ("saved","bare","stale","hidden","rest","pain","phase","custom","unverified"):
+            await spoken_occupied_substitute(browser,mode=mode)
         for mode in ("saved","final","music","ordinal","rest","bare","stale","hidden","pain","phase","missing","extra","typed"):
             await warmup_ramp_shortcut(browser,mode=mode)
         for mode in ("saved","bare","stale","hidden","rest","last","custom","written","ordinal","ordinal-wrong",

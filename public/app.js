@@ -13399,43 +13399,77 @@ function rankedProfileStamp(settings){
   return JSON.stringify({profile:settings?.profile??null,programId:settings?.activeProgramId??null});
 }
 function rankedProgramId(workout,settings=S){return workout.programId||settings?.activeProgramId||null;}
-async function coachChooseRankedSubstitute(q,offer,excluded=[],requiredId=null){
-  if(coachChangeQuestion?.rankedOffer===offer)coachChangeQuestion=null;
-  const {workout,exercise,expected,visit,expires}=offer;
-  const valid=()=>!coachCapture&&route()==="coach"&&!document.hidden&&coachSwapVisit===visit&&Date.now()<expires&&
+async function prepareRankedSubstitute(offer,visible,excluded=[],requiredId=null,stillCurrent=visible){
+  const {workout,exercise,expected,expires}=offer;
+  const refused=error=>({error});
+  const valid=()=>stillCurrent()&&!document.hidden&&Date.now()<expires&&
     ACTIVE===workout&&guidedWorkoutKey(workout)===expected&&workout.readiness?.level!=="urgent"&&
     !workout.exercises.some(e=>e.skipped==="pain"||exerciseReportedPain(e));
-  if(!valid())return rankedSubstituteNoWrite(q,"The workout or substitute offer changed. Ask again.");
+  if(!visible()||!valid())return refused("The workout or substitute offer changed. Ask again.");
   const programId=rankedProgramId(workout),profile=rankedProfileStamp(S);
   const preferences=JSON.stringify(programId?PROGS[programId]?.preferences??null:null);
   const [saved,savedState,savedProgram]=await Promise.all([
     RWDB.get("kv","active"),RWDB.get("kv","state"),programId?RWDB.get("programs",programId):null
   ]).catch(()=>[]);
-  if(!valid()||guidedWorkoutKey(saved)!==expected||rankedProfileStamp(savedState)!==profile||
+  if(!visible()||!valid()||guidedWorkoutKey(saved)!==expected||rankedProfileStamp(savedState)!==profile||
      JSON.stringify(savedProgram?.preferences??null)!==preferences||rankedProfileStamp(S)!==profile||rankedProgramId(workout)!==programId)
-    return rankedSubstituteNoWrite(q,"The workout, equipment or restrictions changed. Ask again.");
+    return refused("The workout, equipment or restrictions changed. Ask again.");
   const allowedNow=to=>valid()&&rankedProfileStamp(S)===profile&&rankedProgramId(workout)===programId&&
     JSON.stringify(programId?PROGS[programId]?.preferences??null:null)===preferences&&
     !namedActiveSwapIssue(workout,exercise,to)&&hasEquip(to.e,coachSubstituteGear(exercise,true));
   const to=offer.ids.filter(id=>!excluded.includes(id)&&(!requiredId||requiredId===id))
     .map(id=>EXI.get(id)).find(candidate=>candidate&&!candidate.custom&&allowedNow(candidate));
-  if(!to)return rankedSubstituteNoWrite(q,"No other substitute from this offer fits what’s available.");
+  if(!to)return refused("No other substitute from this offer fits what’s available.");
   const prepared=prepareActiveSwap(workout,exercise,to);
-  if(prepared.error)return rankedSubstituteNoWrite(q,prepared.error);
+  if(prepared.error)return refused(prepared.error);
   const {P,open}=prepared;
   P.expectedRankedSwapContext={profile,programId,preferences};
+  const apply=async approval=>{
+    const lease=()=>approval()&&allowedNow(to);
+    if(!lease())return {ok:false,reason:"review-invalid",message:"The workout, equipment or current review changed. Ask again."};
+    const result=await coachActiveWrite(P,{lease});
+    if(!result.ok)return result;
+    return {...result,message:`Swapped only the remaining ${open===1?"set":"sets"} to ${to.n} for this workout.`};
+  };
+  return {P,open,to,apply};
+}
+async function coachChooseRankedSubstitute(q,offer,excluded=[],requiredId=null){
+  if(coachChangeQuestion?.rankedOffer===offer)coachChangeQuestion=null;
+  const {exercise,visit}=offer;
+  const current=()=>!coachCapture&&route()==="coach"&&coachSwapVisit===visit;
+  const {error,P,open,to,apply}=await prepareRankedSubstitute(offer,current,excluded,requiredId);
+  if(error)return rankedSubstituteNoWrite(q,error);
   const nextExcluded=[...excluded,to.id];
   return offerCoachChange(q,{title:P.title,rows:[{label:"Remaining sets",before:`${exercise.name} × ${open}`,after:`${to.n} × ${open} · pick a starting weight`}],
     scopeLabel:"This workout only",rankedSubstitute:true,activeReplacement:true,
     decline:words=>coachChooseRankedSubstitute(words,offer,nextExcluded),
     confirm:`I’d choose ${to.n} for the remaining ${open===1?"set":"sets"} of ${exercise.name}. Completed sets and your plan stay as they are. Use Confirm this substitute to approve.`},
-  async(id)=>{
-    const lease=()=>CHAT.findLast(row=>row.role==="assistant")?.rankedReviewId===id&&allowedNow(to);
-    if(!lease())return {ok:false,reason:"review-invalid",message:"The workout, equipment or current review changed. Ask again."};
-    const result=await coachActiveWrite(P,{lease});
-    if(!result.ok)return result.reason==="unverified"?result:{...result,reason:"review-invalid",stale:false};
-    return {...result,message:`Swapped only the remaining ${open===1?"set":"sets"} to ${to.n} for this workout.`};
+  async id=>{
+    const result=await apply(()=>CHAT.findLast(row=>row.role==="assistant")?.rankedReviewId===id);
+    return result.ok||result.reason==="unverified"?result:{...result,reason:"review-invalid",stale:false};
   });
+}
+async function prepareGuidedOccupiedSubstitute(workout,expected,visible) {
+  const next=guidedNextOpenSet(), exercise=next?.e, row=exercise?.sets[next.si];
+  const current=()=>visibleTrainWorkout(workout)&&workingSetSkipClockClear(workout)&&
+    guidedNextOpenSet()?.e===exercise&&exercise?.sets[next.si]===row;
+  if(!visible()||!current()||!workout.id||typeof expected!=="string"||guidedWorkoutKey(workout)!==expected||
+     !exercise?.uid||!row?.id||row.done!==false||recordedSet(exercise,row)||exercise.group||
+     !EXI.has(exercise.exId)||EXI.get(exercise.exId).custom||EXI.get(exercise.exId).n!==exercise.name||
+     workout.exercises.filter(entry=>entry.uid===exercise.uid).length!==1||
+     exercise.sets.filter(entry=>entry.id===row.id).length!==1)
+    return {error:"The current exercise or timer can’t be verified."};
+  const ids=coachSubstitutes(exercise,3,true).map(x=>x.id), expires=Date.now()+30000;
+  const result=await prepareRankedSubstitute({workout,exercise,expected,ids,expires},()=>visible()&&current(),[],null,current);
+  if(result.error)return result;
+  const {to,open,apply}=result;
+  if(EXI.get(to.id)?.n!==to.n)return {error:"The replacement name can’t be verified."};
+  const commit=async approval=>{
+    const result=await apply(approval);
+    if(result.reason==="storage")return {ok:false,reason:"unverified",message:"I couldn’t verify whether the substitute was saved. Check Train."};
+    return result;
+  };
+  return {expires,apply:commit,detail:`For this workout only, replace ${exercise.name} with ${to.n} for your ${open} remaining ${open===1?"set":"sets"}. Completed sets and your plan stay unchanged.`};
 }
 async function coachOfferSubstitutes(q, exercise, reason) {
   const options = coachSubstitutes(exercise, 3, reason === "busy");
@@ -16034,7 +16068,7 @@ const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
   optionalWorkoutCueAudioReady,
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
-  savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedWarmupSet,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
+  savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {
