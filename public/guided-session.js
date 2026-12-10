@@ -1000,7 +1000,7 @@ window.RWGuidedSession = (() => {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
       if(RWGuided.parse(text).separateActions)return rejectSeparateSetRest(session);
       if(target.type!=="effort"&&RWGuided.isUnscopedPresentPain?.(text))return showUnscopedPain();
-      if(guidedLastSetStatusMode?.(text)||privateSetStatusRequested?.(text)||actualRirIntent?.(text))
+      if(privateSetStatusRequested?.(text)||actualRirIntent?.(text))
         return explicit?submit(text,target,true):status("Use Voice check-in or type the set question. Nothing was saved.");
       if (target.type === "heartRate") return logHeartRate(text,target,nativeAnswer);
       const explicitScope=/^this (set|exercise)\b/i.exec(text.trim())?.[1]?.toLowerCase();
@@ -3414,7 +3414,7 @@ window.RWGuidedSession = (() => {
         return say(message,true,false,true,
           "On your next Guided Shortcut, report the entire set again: the set number, reps, and the actual weight and unit, or say bodyweight. Nothing was logged.");
       }
-      const lastSetStatus=guidedLastSetStatusMode?.(text);
+      const lastSetStatus=scopedReviewOrigin?.shortcut===true&&nativeReview?guidedLastSetStatusMode?.(text):null;
       if(lastSetStatus||nextSetIdentityRequested?.(text)){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired.");
         const scope=session,workout=state().ACTIVE,visit=routeEpoch,path=window.location?.hash;
