@@ -1491,7 +1491,7 @@ window.RWGuidedSession = (() => {
       const target = duration.steady ? `You have ${Number((duration.work / 60).toFixed(2))} minutes.` : `Go ${/\bbrisk\b/i.test(exercise.target?.reps) ? "at a brisk pace" : "hard"} for ${duration.work} seconds, then recover for ${duration.recovery}.`;
       return say(`${exercise.name}. ${target}`);
     }
-    function beginGuidance(workout, options, silentResume = false) {
+    function beginGuidance(workout, options, silentResume = false, preload = true) {
       revokeTypedPortionLease();
       const {S} = state();
       session = {workout:workout.id, workoutStart:workout.start, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S),
@@ -1508,7 +1508,7 @@ window.RWGuidedSession = (() => {
       // A restored window has an empty in-memory clip cache, even though its
       // selected voice is saved. Rehydrate only the existing generic cached
       // cues after the silent resume; never play or listen here.
-      if (scope.spoken && !scope.quiet && (silentResume || preloadAllowed()) && typeof setTimeout === "function")
+      if (preload && scope.spoken && !scope.quiet && (silentResume || preloadAllowed()) && typeof setTimeout === "function")
         setTimeout(() => { if (preloadScopeAllowed(scope)) void preloadRecurring(scope); }, 4000);
     }
     function autoStartEnabled() {
@@ -1521,11 +1521,13 @@ window.RWGuidedSession = (() => {
         askEffort:settings.guideEffort === true, askHeartRate:!!settings.guideHeartRate,
         followUp:canListen() && !!settings.guideConfirmationMic};
     }
-    function autoStart() {
+    function autoStart({restored=false} = {}) {
       const {ACTIVE,S} = state();
       matchesManualGuidance(ACTIVE);
       if (!ACTIVE || ACTIVE.guidanceOff || enabled() || !autoStartEnabled()) return;
-      beginGuidance(ACTIVE, savedGuidanceOptions(S.settings));
+      // Reload restores written guidance without taking audio focus or warming
+      // cloud voice. A deliberate workout start still uses its normal cues.
+      beginGuidance(ACTIVE, savedGuidanceOptions(S.settings), restored, !restored);
     }
     function startRequested(workout) {
       const {ACTIVE,S} = state();

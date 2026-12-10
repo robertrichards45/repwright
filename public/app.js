@@ -15649,8 +15649,14 @@ function shareHtml(o) {
 const armAudioOnInteraction=event=>{
   if(!event.isTrusted)return;
   const target=event.target;
-  if(target?.closest?.("#sheet")?.querySelector("#liveCoachAudio")||
-     target?.closest?.('[data-act="liveCoach"],[data-act="previewCoachVoice"]'))return;
+  const panel=target?.closest?.("#sheet");
+  const label=target?.closest?.("label");
+  // These surfaces own their own audio or mic intent. A trusted tap to
+  // dismiss the silent intro, change wake permission, or manage music is
+  // not permission to acquire a second, unrelated workout audio context.
+  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-premium="music"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting';
+  if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus")||
+     target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting"))return;
   void armWorkoutAudio(true);
 };
 document.addEventListener("click",armAudioOnInteraction,true);
@@ -16651,7 +16657,7 @@ const premiumBridge=RWPremium.install({
   restoreSavedRestClock(ACTIVE);
   const restoredPhase=livePhaseCue();
   if(restoredPhase)phaseAlarm={key:lastPhaseCue=phaseCueStamp(restoredPhase),outcome:"elapsedSaved"};
-  guide.autoStart?.();
+  guide.autoStart?.({restored:true});
   tickIntervals(Date.now());
   render(); tick = setInterval(tickFn, 250);
   dispatchEvent(new Event("br-app-ready"));                        // the intro hands over; boot-guard stands down
