@@ -9,11 +9,20 @@
   const MAX_E1RM_REPS = 12;              // estimates from higher reps are too uncertain to call a record
   const e1rm = (lb, reps) => reps === 1 ? lb : lb * (1 + reps / 30);
 
+  // Form inputs are decimal strings; imported booleans, objects and nonfinite readings are not evidence.
+  const reading = v => typeof v === "number" || (typeof v === "string" && v.trim() !== "") ? Number(v) : NaN;
+  const validTime = v => Number.isFinite(v) && Math.abs(v) <= 8640000000000000;
   function workingSets(exercise) {
-    if (!exercise || exercise.kind !== "strength" || exercise.skipped || exercise.timed || exercise.assisted) return [];
-    return (exercise.sets || []).filter(z => z.done && (z.t === "n" || z.t === "a") && ["lb","kg"].includes(z.u) &&
-      Number(z.w) > 0 && Number.isInteger(Number(z.r)) && Number(z.r) > 0)
-      .map(z => ({lb:toLb(Number(z.w), z.u), w:Number(z.w), u:z.u, r:Number(z.r)}));
+    if (!exercise || exercise.kind !== "strength" || exercise.skipped || exercise.timed || exercise.assisted ||
+        !Array.isArray(exercise.sets)) return [];
+    const out = [];
+    for (const z of exercise.sets) {
+      if (!z || z.done !== true || (z.t !== "n" && z.t !== "a") || !["lb","kg"].includes(z.u)) continue;
+      const w = reading(z.w), r = reading(z.r), lb = toLb(w, z.u);
+      if (Number.isFinite(w) && w > 0 && Number.isFinite(lb) && lb > 0 && Number.isSafeInteger(r) && r > 0)
+        out.push({lb,w,u:z.u,r});
+    }
+    return out;
   }
   const basisOf = exercise => exercise?.loadBasis || "";
 
@@ -21,10 +30,11 @@
   function history(sessions, exId, basis, before) {
     const sets = [];
     for (const session of sessions || []) {
-      if (!(session.start < before) || session.completionOnly) continue;
-      for (const exercise of session.exercises || []) {
-        if (exercise.exId !== exId || basisOf(exercise) !== basis) continue;
-        sets.push(...workingSets(exercise));
+      if (!session || !validTime(session.start) || !(session.start < before) || session.completionOnly ||
+          !Array.isArray(session.exercises)) continue;
+      for (const exercise of session.exercises) {
+        if (!exercise || exercise.exId !== exId || basisOf(exercise) !== basis) continue;
+        for (const set of workingSets(exercise)) sets.push(set);
       }
     }
     return sets;
@@ -32,25 +42,31 @@
 
   // Records set by `exercise` (done in a workout that started at `start`) against earlier comparable history.
   function find(sessions, exercise, start) {
+    if (!exercise || !validTime(start)) return [];
     const now = workingSets(exercise);
+    if (!now.length) return [];
     const prior = history(sessions, exercise.exId, basisOf(exercise), start);
-    if (!now.length || !prior.length) return [];
+    if (!prior.length) return [];
     const out = [];
-    const topNow = now.reduce((a, z) => z.lb > a.lb || (Math.abs(z.lb - a.lb) <= TOLERANCE_LB && z.r > a.r) ? z : a);
-    const topPrior = Math.max(...prior.map(z => z.lb));
+    // Use conversion tolerance only to compare records, not to choose the maximum observed load.
+    const topNow = now.reduce((a, z) => z.lb > a.lb || (z.lb === a.lb && z.r > a.r) ? z : a);
+    const topPrior = prior.reduce((max, z) => Math.max(max, z.lb), 0);
     if (topNow.lb > topPrior + TOLERANCE_LB) out.push({type:"load", set:topNow, previousLb:topPrior});
     else {
       // Most reps at this load or heavier.
       const best = now.reduce((a, z) => {
-        const before = Math.max(0, ...prior.filter(p => p.lb >= z.lb - TOLERANCE_LB).map(p => p.r));
+        const before = prior.reduce((max, p) => p.lb >= z.lb - TOLERANCE_LB ? Math.max(max, p.r) : max, 0);
         return before && z.r > before && (!a || z.r - before > a.gain) ? {set:z, previous:before, gain:z.r - before} : a;
       }, null);
       if (best) out.push({type:"reps", set:best.set, previousReps:best.previous});
     }
-    const est = list => Math.max(0, ...list.filter(z => z.r <= MAX_E1RM_REPS).map(z => e1rm(z.lb, z.r)));
+    const est = list => list.reduce((max,z) => {
+      const estimate = z.r <= MAX_E1RM_REPS ? e1rm(z.lb,z.r) : 0;
+      return Number.isFinite(estimate) ? Math.max(max,estimate) : max;
+    }, 0);
     const e1Now = est(now), e1Prior = est(prior);
     if (e1Now && e1Prior && e1Now > e1Prior * 1.005 && !out.length) {
-      const set = now.filter(z => z.r <= MAX_E1RM_REPS).reduce((a, z) => e1rm(z.lb, z.r) > e1rm(a.lb, a.r) ? z : a);
+      const set = now.find(z => z.r <= MAX_E1RM_REPS && e1rm(z.lb,z.r) === e1Now);
       out.push({type:"e1rm", set, e1rmLb:e1Now, previousLb:e1Prior});
     }
     return out;
