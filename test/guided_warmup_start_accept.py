@@ -108,6 +108,107 @@ async def active_shortcut_foreground(browser):
     await ctx.close()
     print("PASS active Guided Shortcut: only one foreground Train listen, never behind a sheet, muted, missing the bridge, or hidden")
 
+async def authored_warmup_bookmark(b,mode):
+ ctx=await b.new_context(viewport={'width':390,'height':844},service_workers='block',timezone_id='UTC')
+ blocked=[]
+ async def route(r):
+  if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+   blocked.append(r.request.url);return await r.abort()
+  if r.request.url.endswith('/api/health'):return await r.fulfill(json={'ok':True,'ai':False,'passcode':False})
+  await r.continue_()
+ await ctx.route('**/*',route)
+ await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios',coachWake:true};window.mic=[];window.lines=[];
+ window.ReactNativeWebView={postMessage:msg=>mic.push(JSON.parse(msg))};window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+ Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return [{name:'Installed',lang:'en-US',localService:true}]},
+ cancel(){},speak(u){lines.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+ p=await ctx.new_page(); p.set_default_timeout(4500); errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
+ await p.clock.install(time=__import__('datetime').datetime(2026,12,7,12,tzinfo=__import__('datetime').timezone.utc))
+ await p.goto(BASE+'/#today')
+ await p.get_by_role("button",name="Start blank workout").wait_for()
+ await p.evaluate("""async()=>{
+  const s=window.__rw.state.S;s.activeProgramId='probe';s.startDate='2026-12-07';s.profile.equipment=['bk','rw','bb'];s.dayOverrides={};delete s.pause;
+  Object.assign(s.settings,{aiConsent:false,readinessCheckIn:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
+   coachMicMuted:false,coachWakeEnabled:true,coachName:'Steve',guideConfirmationMic:true,deviceRoutineReadback:true,deviceVoiceFallback:true});
+  await RWDB.put('kv','state',s);
+  await RWDB.put('programs','probe',{id:'probe',name:'Phase audit',weeksTotal:2,blocks:[{name:'Phase',weeks:[1,2],days:[
+    {dow:1,name:'Warm-up first',phaseRoutines:{version:1,warmup:[{id:'spin-bike-steady',minutes:2},{id:'rowing-machine-steady',minutes:3}]},
+     items:[{exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',sets:2,reps:'8',rest:30}]}]}]});
+ }""")
+ await p.reload()
+ count=lambda:p.evaluate("()=>mic.filter(m=>m.type==='guidedListen').length")
+ read=lambda:p.evaluate("()=>RWDB.get('kv','active')")
+ async def say(text):
+  await p.evaluate("""text=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:mic.findLast(m=>m.type==='guidedListen').id,text}}))""",text)
+ async def hey(text):
+  n=await count()
+  await p.wait_for_function("()=>mic.some(m=>m.type==='coachWakePoll'&&m.name==='Steve')")
+  await p.evaluate("""()=>{const w=mic.findLast(m=>m.type==='coachWakePoll');dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:w.name,epoch:w.epoch}}));}""")
+  await p.clock.run_for(900)
+  await expect(p.get_by_role('dialog',name='Talk to Steve',exact=True)).to_be_visible()
+  await p.wait_for_function("n=>mic.filter(m=>m.type==='guidedListen'&&m.source==='wake').length>n",arg=n)
+  await say(text)
+ async def guide(text):
+  n=await count()
+  await p.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+  await p.wait_for_function("n=>mic.filter(m=>m.type==='guidedListen').length===n+1",arg=n)
+  await say(text)
+ await hey("Start today’s guided workout")
+ await p.wait_for_url("**/#train")
+ status=p.locator('#guidedStatus')
+ await expect(status).to_contain_text('warm-up',ignore_case=True)
+ await p.clock.run_for(200)
+ initial=await read()
+ assert initial['phaseRoutines']['warmup']==[{'id':'spin-bike-steady','minutes':2},{'id':'rowing-machine-steady','minutes':3}]
+ assert await p.evaluate("()=>lines.some(l=>l.includes('stationary bike')&&l.includes('rowing machine')&&l.indexOf('stationary bike')<l.indexOf('rowing machine'))")
+ assert len(initial['exercises'])==1 and not any(z['done'] for z in initial['exercises'][0]['sets'])
+ await guide("Guide me through warm-up steps")
+ phase=p.get_by_role('dialog',name='Warm-up steps')
+ await expect(phase).to_contain_text("2 min on the stationary bike")
+ await expect(phase).to_contain_text("3 min on the rowing machine")
+ await guide("Start steps")
+ await expect(phase.get_by_role('status')).to_contain_text('Step 1')
+ await guide("Next step")
+ await expect(phase.get_by_role('status')).to_contain_text('Step 2')
+ # The pointer contains position/identity only, never notes or measurements.
+ bookmark=await p.evaluate("()=>JSON.parse(sessionStorage.getItem('beyondrep.warmup-step.v1'))")
+ assert set(bookmark)=={'version','id','start','phase','fingerprint','index','at'}
+ assert bookmark['index']==1 and bookmark['id']==initial['id'] and bookmark['phase']=='warmup'
+ assert await read()==initial and not blocked and not errors
+ if mode=="close":
+  await phase.get_by_role("button",name="Close guide",exact=True).click()
+  assert not await p.evaluate("()=>sessionStorage.getItem('beyondrep.warmup-step.v1')")
+ elif mode=="changed":
+  await p.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+    w.phaseRoutines.warmup.reverse();await RWDB.put('kv','active',w);}""")
+  initial=await read()
+ elif mode=="expired":
+  await p.evaluate("""()=>{const key='beyondrep.warmup-step.v1',x=JSON.parse(sessionStorage.getItem(key));
+    x.at=Date.now()-31*60000;sessionStorage.setItem(key,JSON.stringify(x));}""")
+ elif mode=="malformed":
+  await p.evaluate("""()=>{const key='beyondrep.warmup-step.v1',x=JSON.parse(sessionStorage.getItem(key));
+    x.index=99;sessionStorage.setItem(key,JSON.stringify(x));}""")
+ elif mode=="resume":
+  await guide("Start the step timer")
+  await expect(phase.get_by_role("timer",name="Step time left")).to_contain_text("3:00")
+ await p.reload()
+ assert await count()==0 and not await p.evaluate("()=>lines.length")
+ await expect(p.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+ await guide("Guide me through warm-up steps")
+ await expect(phase).to_be_visible()
+ if mode=="resume":
+  await expect(phase.get_by_role('status')).to_contain_text('Step 2 of 3')
+  await expect(phase.get_by_role('status')).to_contain_text("rowing machine")
+  await expect(phase.get_by_role("button",name="Start step timer",exact=True)).to_be_visible()
+  await expect(phase.get_by_role("timer",name="Step time left")).to_have_text("")
+ else:
+  await expect(phase.get_by_role("button",name="Start steps",exact=True)).to_be_visible()
+  assert not await p.evaluate("()=>sessionStorage.getItem('beyondrep.warmup-step.v1')")
+ assert await count()==1 and await read()==initial and not blocked and not errors
+ assert not await p.evaluate("()=>mic.some(m=>m.type==='restStart'||m.type==='phaseTimerStart')")
+ await ctx.close()
+ print(f"PASS scheduled wake warm-up bookmark: {mode}")
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -211,6 +312,8 @@ async def main():
         assert recorded["exercises"]==initial["exercises"],"reading a warm-up changed the working sets"
         assert not posts and not errors,(posts,errors)
         await ctx.close()
+        for mode in ("resume","close","changed","expired","malformed"):
+            await authored_warmup_bookmark(browser,mode)
         # Same-tab reload never opens the mic by itself. An explicit native
         # Workout Coach Check-in can resume this exact previously guided workout.
         posts=[]
