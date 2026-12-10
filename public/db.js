@@ -170,10 +170,14 @@ window.RWDB = (() => {
         };
       });
     },
-    compareAndPutSchedule: async (expected,next,programGuard=null) => {
+    compareAndPutSchedule: async (expected,next,programGuard=null,moveOccurrence=null) => {
+      const undo=moveOccurrence?.undo===true;
+      if(moveOccurrence&&(!programGuard?.id||!Number.isInteger(moveOccurrence.wk)||moveOccurrence.wk<1||
+        !Number.isInteger(moveOccurrence.dow)||moveOccurrence.dow<0||moveOccurrence.dow>6||
+        !undo&&(typeof moveOccurrence.source!=="string"||typeof moveOccurrence.target!=="string")))return false;
       const db=await open();
       return new Promise((resolve,reject)=>{
-        const tx=db.transaction(programGuard?["kv","programs"]:["kv"],"readwrite"),store=tx.objectStore("kv");
+        const tx=db.transaction(moveOccurrence?["kv","programs","sessions"]:programGuard?["kv","programs"]:["kv"],"readwrite"),store=tx.objectStore("kv");
         let saved=false;
         tx.oncomplete=()=>{resolve(saved);if(saved)announce("kv");};
         tx.onerror=tx.onabort=()=>reject(tx.error);
@@ -182,8 +186,31 @@ window.RWDB = (() => {
           read.onerror=()=>reject(read.error);
           read.onsuccess=()=>{
             if(!read.result||scheduleStamp(read.result)!==expected)return;
-            store.put({...read.result,dayOverrides:next.dayOverrides,missedDismissed:next.missedDismissed},"state");
-            saved=true;
+            const write=()=>{
+              store.put({...read.result,dayOverrides:next.dayOverrides,missedDismissed:next.missedDismissed},"state");
+              saved=true;
+            };
+            if(!moveOccurrence){write();return;}
+            // A review sheet defers cross-window refresh. Check durable
+            // workout ownership in the same transaction as the override.
+            const active=store.get("active"), history=tx.objectStore("sessions").getAll();
+            history.onsuccess=()=>{
+              const exact=entry=>entry?.programId===programGuard.id&&entry.wk===moveOccurrence.wk&&entry.dow===moveOccurrence.dow;
+              if(history.result.some(exact))return;
+              if(undo){
+                // Undo reverses only this link; another workout's active
+                // row or the elapsed workout-day boundary is not a conflict.
+                if(!exact(active.result))write();
+                return;
+              }
+              const dayKey=instant=>{
+                const day=workoutDate(new Date(instant),read.result);
+                return [day.getFullYear(),day.getMonth()+1,day.getDate()].map((part,i)=>String(part).padStart(i?2:4,"0")).join("-");
+              };
+              if(dayKey(Date.now())!==moveOccurrence.source||active.result!=null||
+                history.result.some(session=>session&&!session.completionOnly&&dayKey(session.start)===moveOccurrence.target))return;
+              write();
+            };
           };
         };
         if(!programGuard){checkState();return;}

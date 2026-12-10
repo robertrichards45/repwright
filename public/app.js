@@ -429,16 +429,16 @@ function nextPlanned(p, {settings=S,sessions=SESS,excluded=null} = {}) {
 }
 let scheduleWrite=false;
 const scheduleFields=()=>({dayOverrides:JSON.parse(JSON.stringify(S.dayOverrides||{})),missedDismissed:JSON.parse(JSON.stringify(S.missedDismissed||{}))});
-async function applyScheduleChange(expected,next,programGuard=null) {
+async function applyScheduleChange(expected,next,programGuard=null,moveOccurrence=null) {
   if(scheduleWrite||RWDB.scheduleStamp(S)!==expected)return false;
   scheduleWrite=true;
   try{
-    if(!await RWDB.compareAndPutSchedule(expected,next,programGuard))return false;
+    if(!await RWDB.compareAndPutSchedule(expected,next,programGuard,moveOccurrence))return false;
     if(RWDB.scheduleStamp(S)!==expected)return false;
     Object.assign(S,next);return true;
   }finally{scheduleWrite=false;}
 }
-function openMoveToday(requestedDate=null){
+function openMoveToday(requestedDate=null,voiceReview=null){
   const p=prog(),next=nextPlanned(p);
   if(!p||!next||next.inDays!==0||ACTIVE||S.pause)return toast("There isn’t an unstarted workout to move today.");
   if(next.moved)return toast("This workout already moved once. Review your saved schedule before deciding what to do.");
@@ -450,7 +450,44 @@ function openMoveToday(requestedDate=null){
     <div class="row"><button class="btn pri" id="confirmMoveWorkout">Move this workout</button><button class="btn" data-act="close">Cancel</button></div>`);
   if(requestedDate)$("#moveWorkoutDate",dialog).value=requestedDate;
   const review={program:{id:p.id,value:JSON.stringify(p)},schedule:RWDB.scheduleStamp(S),source:trainingDay(),wk:next.wk,dow:next.day.dow};
-  $("#confirmMoveWorkout",dialog).onclick=()=>void changeToday("move",$("#moveWorkoutDate",dialog).value,review);
+  const button=$("#confirmMoveWorkout",dialog),select=$("#moveWorkoutDate",dialog);
+  button.onclick=async event=>{
+    const target=select.value;
+    if(voiceReview){
+      if(!event.isTrusted||!voiceReview.visible()||document.hidden||$("#sheet")!==dialog)return;
+      button.disabled=select.disabled=true;
+      const result=await voiceReview.verify(target);
+      if(document.hidden||!voiceReview.visible()||$("#sheet")!==dialog)return;
+      button.disabled=select.disabled=false;
+      if(!result)return toast("Your schedule changed. Reopen Today before moving it.");
+    }
+    return changeToday("move",target,review);
+  };
+}
+async function prepareWakeMoveToday(move,turnCurrent,reviewVisible) {
+  const refused={text:"There isn’t an unstarted workout to move to that day. Nothing was moved.",quiet:true};
+  const p=prog(), next=nextPlanned(p), today=trainingDate(), source=ymd(today);
+  if(!turnCurrent()||!p||next?.inDays!==0||next.moved||ACTIVE||S.pause||scheduleWrite)return refused;
+  const days=move.tomorrow?1:(move.weekday-today.getDay()+7)%7||7;
+  const requested=ymd(addDays(today,days)), plan=JSON.stringify(p), stamp=RWDB.scheduleStamp(S);
+  const exact=()=>reviewVisible()&&trainingDay()===source&&prog()===p&&JSON.stringify(p)===plan&&RWDB.scheduleStamp(S)===stamp&&!S.pause&&!scheduleWrite;
+  const verify=async target=>{
+    if(!exact()||!eligibleMoveDates(p).some(date=>ymd(date)===target))return false;
+    try {
+      const [active,storedPlan,settings,history]=await Promise.all([
+        RWDB.get("kv","active"),RWDB.get("programs",p.id),RWDB.get("kv","state"),RWDB.all("sessions")
+      ]);
+      if(active||JSON.stringify(storedPlan)!==plan||!settings||settings.pause||RWDB.scheduleStamp(settings)!==stamp||
+         trainingDay(new Date(),settings)!==source||!exact())return false;
+      const sessions=history.map(([,session])=>session);
+      return !sessions.some(session=>matchesPlanDay(session,p,next.wk,next.day.dow)||
+        !session.completionOnly&&trainingDay(new Date(session.start),settings)===target);
+    }catch{return false;}
+  };
+  const began=Date.now();
+  if(!await verify(requested)||!turnCurrent()||!exact()||Date.now()-began>=2500)return refused;
+  openMoveToday(requested,{verify,visible:reviewVisible});
+  return {text:"Review the date and tap Move this workout. Nothing was moved.",quiet:true};
 }
 function eligibleMoveDates(p){
   const now=trainingDate();
@@ -477,13 +514,15 @@ async function changeToday(type,target,review=null) {
   next.missedDismissed[key]=[...new Set([...(next.missedDismissed[key]||[]),nx.day.dow])];
   for(const k of Object.keys(next.dayOverrides))if(k<ymd(addDays(trainingDate(),-14)))delete next.dayOverrides[k];
   try{
-    if(!await applyScheduleChange(expected,next,programGuard))return toast("Your schedule changed in another tab. Reload before changing it.");
+    const moveOccurrence=type==="move"?{wk:review.wk,dow:review.dow,source:review.source,target}:null;
+    if(!await applyScheduleChange(expected,next,programGuard,moveOccurrence))return toast("Your schedule changed in another tab. Reload before changing it.");
     closeSheet();render();
     const applied=RWDB.scheduleStamp(S);
     toast(type==="move"?`${nx.day.name} moved to ${fmtDate(parseYmd(target))}`:"Rest day today. Your plan is unchanged.",async()=>{
       try{
         if(type==="move"&&SESS.some(s=>matchesPlanDay(s,p,nx.wk,nx.day.dow)))return toast("That workout is already logged; its schedule won’t be moved again.");
-        if(!await applyScheduleChange(applied,before,programGuard))return toast("Your schedule changed. This move wasn’t undone.");
+        const undoMove=moveOccurrence?{wk:moveOccurrence.wk,dow:moveOccurrence.dow,undo:true}:null;
+        if(!await applyScheduleChange(applied,before,programGuard,undoMove))return toast(undoMove?"Your schedule changed, or that workout was started or logged. This move wasn’t undone.":"Your schedule changed. This move wasn’t undone.");
         render();toast("Schedule restored.");
       }catch(e){warnSave(e);}
     });
@@ -502,7 +541,10 @@ async function undoTodaySchedule() {
   const key=ymd(mondayOf(trainingDate()));
   if(next.missedDismissed[key])next.missedDismissed[key]=next.missedDismissed[key].filter(d=>d!==prior.dow);
   try{
-    if(!await applyScheduleChange(expected,next,p?{id:p.id,value:JSON.stringify(p)}:null))return toast("Your schedule changed. Reload before undoing it.");
+    const undoMove=p&&linked?.type==="moved"&&linked.from===today&&linked.wk===prior.wk&&linked.dow===prior.dow
+      ?{wk:prior.wk,dow:prior.dow,undo:true}:null;
+    if(!await applyScheduleChange(expected,next,p?{id:p.id,value:JSON.stringify(p)}:null,undoMove))
+      return toast(undoMove?"Your schedule changed, or that workout was started or logged. This move wasn’t undone.":"Your schedule changed. Reload before undoing it.");
     render();
   }catch(e){warnSave(e);}
 }
@@ -10663,6 +10705,17 @@ function liveCoach(previewOnly = false, wakeStart = false) {
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text||presentPainReadOnly,quiet:true};
       }
+      if(wakeStart&&options?.wakeCaptureCurrent?.()===true&&
+         /^(?:(?:hey|ok|okay) coach[,.:]? +)?(?:(?:can|could|would) you )?(?:please )?(?:move|reschedule) (?:today['’]s (?:workout|session)|my (?:workout|session) today)\b/i.test(words.trim())){
+        const move=RWGuided.parseTodayMove(words);
+        const visible=()=>route()==="today"&&location.hash===talkRoute&&timerAudioVisit===talkForeground&&
+          exactSidedHistoryVisit===talkVisit&&!document.hidden&&!openedWorkout&&!ACTIVE&&window.RW_NATIVE?.guidedCoach===true&&
+          window.RW_NATIVE?.coachWake===true&&window.RW_NATIVE?.platform==="ios"&&
+          typeof window.ReactNativeWebView?.postMessage==="function"&&S.settings.coachWakeEnabled===true&&!S.settings.coachMicMuted;
+        const current=()=>!signal.aborted&&options.wakeCaptureCurrent()===true&&visible();
+        return move?prepareWakeMoveToday(move,current,visible):
+          {text:"Give one date for today’s workout only. Nothing was moved.",quiet:true};
+      }
       const resume=coachResumeActiveWorkout(words,()=>!signal.aborted);
       if(resume){const result=await resume;return signal.aborted?null:{text:result.text,quiet:true};}
       const start=coachStartTodayWorkout(words,()=>!signal.aborted);
@@ -15328,9 +15381,9 @@ async function ask(q,{typedHere=false}={}) {
     if(coachTextSetLead.test(q.trim())){reviewCoachSet(q);return;}
     const oneTime=RWGuided.parseTodayMove?.(q);
     if(oneTime){
-      const now=new Date();
-      const days=oneTime.tomorrow?1:(oneTime.weekday-now.getDay()+7)%7||7;
-      openMoveToday(ymd(addDays(now,days)));return;
+      const today=trainingDate();
+      const days=oneTime.tomorrow?1:(oneTime.weekday-today.getDay()+7)%7||7;
+      openMoveToday(ymd(addDays(today,days)));return;
     }
     const fewer=RWGuided.parseSavedSetReduction?.(q);
     if(fewer){reviewCoachSetReduction(fewer);return;}
