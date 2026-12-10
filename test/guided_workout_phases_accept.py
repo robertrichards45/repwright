@@ -714,13 +714,19 @@ async def complete_shortcut_journey(browser, *, close_preflight=False):
             return await route.fulfill(json={"ok":True,"ai":False})
         return await route.continue_()
     await ctx.route("**/*",local_only)
-    await ctx.add_init_script("""window.journeyBridge=[];window.journeySpeech=[];window.journeySpeechVoices=[];
+    await ctx.add_init_script("""window.journeyBridge=[];window.journeySpeech=[];window.journeySpeechVoices=[];window.journeyRecapAudio=[];
       window.RW_NATIVE={guidedCoach:true,platform:'ios'};
       window.ReactNativeWebView={postMessage:raw=>journeyBridge.push(JSON.parse(raw))};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      let pendingRecap=null;
       Object.defineProperty(window,'speechSynthesis',{value:{
         getVoices(){return [{name:'Fixture installed',lang:'en-US',localService:true}]},
-        cancel(){},speak(u){journeySpeech.push(u.text);journeySpeechVoices.push([u.text,u.voice?.name]);queueMicrotask(()=>u.onend?.());}
+        cancel(){if(pendingRecap){journeyRecapAudio.push('cancel');pendingRecap=null;}},
+        speak(u){journeySpeech.push(u.text);journeySpeechVoices.push([u.text,u.voice?.name]);
+          if(u.text.startsWith('In this saved workout,')){
+            pendingRecap=u;journeyRecapAudio.push('start');
+            setTimeout(()=>{if(pendingRecap===u){pendingRecap=null;journeyRecapAudio.push('end');u.onend?.();}},650);
+          }else queueMicrotask(()=>u.onend?.());}
       }});""")
     page=await ctx.new_page()
     errors=[]
@@ -918,6 +924,51 @@ async def complete_shortcut_journey(browser, *, close_preflight=False):
     await page.wait_for_function("()=>journeySpeech.some(t=>t.startsWith('How did the whole workout feel?'))",timeout=2500)
     assert await page.evaluate("()=>journeySpeech.filter(t=>t.startsWith('How did the whole workout feel?')).length")==1
     assert len(await ids())==opening+2
+    recapLine="In this saved workout, you logged 1 working set, 2 cardio entries."
+    if not close_preflight:
+        # Summary belongs to the just-finished model shown in this sheet,
+        # and must not consume its separate optional feedback offer.
+        audio=await page.evaluate("()=>journeySpeech.length")
+        await command("How did I do?")
+        await expect(feedback.get_by_role("status")).to_contain_text(recapLine,timeout=2500)
+        await page.wait_for_function("line=>journeySpeech.some(t=>t.startsWith(line))",arg=recapLine,timeout=2500)
+        spoken=await page.evaluate("n=>journeySpeech.slice(n)",audio)
+        assert len(spoken)==1 and spoken[0].startswith(recapLine)
+        assert all(private not in spoken[0] for private in ("Hands-free mixed workout","Barbell","141","156","135"))
+        await page.clock.run_for(750)
+        assert await page.evaluate("()=>journeyRecapAudio")==["start","end"]
+        assert len(await ids())==opening+3 and await active() is None
+        assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+        await page.evaluate("async()=>{const s=window.__rw.state.S;s.settings.deviceRoutineReadback=false;await RWDB.put('kv','state',s)}")
+        await command("How did I do?")
+        await expect(feedback.get_by_role("status")).to_contain_text(recapLine,timeout=2500)
+        await page.clock.run_for(300)
+        assert await page.evaluate("()=>journeySpeech.length")==audio+1
+        assert len(await ids())==opening+4 and await page.evaluate("()=>RWDB.all('sessions')")==rows and await active() is None
+        await page.evaluate("async()=>{const s=window.__rw.state.S;s.settings.deviceRoutineReadback=true;await RWDB.put('kv','state',s)}")
+        # Another window replacing the workout while the completed-record
+        # read is held revokes the readback even before the sheet refreshes.
+        peer=await ctx.new_page()
+        await peer.goto(BASE+"/#settings")
+        await peer.wait_for_function("()=>!!window.__rw?.state?.S")
+        await page.bring_to_front()
+        await page.evaluate("""()=>{
+          const read=RWDB.readExactCompletedRecap;
+          RWDB.readExactCompletedRecap=async id=>{
+            const snapshot=await read(id);RWDB.readExactCompletedRecap=read;
+            return new Promise(done=>window.releaseHeldRecapFacts=()=>done(snapshot));
+          };
+        }""")
+        await command("How did I do?")
+        await page.wait_for_function("()=>typeof window.releaseHeldRecapFacts==='function'")
+        await peer.evaluate("()=>RWDB.put('kv','active',{id:'new-recap-workout',start:Date.now(),exercises:[]})")
+        await expect(feedback.get_by_role("status")).to_contain_text("draft is unchanged",timeout=2500)
+        await page.evaluate("()=>releaseHeldRecapFacts()")
+        await page.clock.run_for(300)
+        assert await page.evaluate("()=>journeySpeech.length")==audio+1 and len(await ids())==opening+5
+        assert await page.evaluate("()=>RWDB.all('sessions')")==rows and (await active())["id"]=="new-recap-workout"
+        await peer.evaluate("()=>RWDB.del('kv','active')")
+        await peer.close()
     after_finish=len(await ids())
     await page.evaluate("""()=>{
       window.__rw.state.S.settings.guideConfirmationMic=false;
