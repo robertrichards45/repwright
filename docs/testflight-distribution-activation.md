@@ -43,3 +43,7 @@ Additional references:
 ## Review web/native changes before distributing a new build
 
 Run `node scripts/testflight-change-review.cjs BASE_SHA HEAD_SHA` using the full Git commit IDs from the previous build manifest and the candidate. The advisory report distinguishes native files, known bridge files, distribution tooling, web/backend files, and unclassified paths. A web-only deployment can still affect older installed native shells because the WebView loads the deployed site. Review bridge changes for backward compatibility with the oldest supported installed shell, including missing capabilities, request/response shape and unknown message handling. Unclassified paths require review; the report never skips tests, publishes, or triggers a build. No native build recommendation is a substitute for device acceptance.
+
+## Package safety and application regression checks
+
+Offline PR verification now includes the existing application test suite and native bridge source invariants. The release gate hashes IPA files in bounded chunks rather than loading the whole package into memory; it rejects symlinked or hardlinked packages, unexpected artifact directories and invalid manifests. Archive verification rejects case/Unicode aliases and file/directory conflicts before extraction and verifies speech and photo permission descriptions and the expected app-bound domain. These are defensive checks, not a substitute for signed macOS export or physical-device testing.

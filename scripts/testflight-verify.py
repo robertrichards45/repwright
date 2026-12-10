@@ -6,6 +6,7 @@ import json
 import pathlib
 import plistlib
 import stat
+import unicodedata
 import zipfile
 
 BUNDLE = "com.robert.repwright"
@@ -23,11 +24,28 @@ def inspect_ipa(ipa, config):
     with zipfile.ZipFile(ipa) as archive:
         names = archive.namelist()
         require(len(names) == len(set(names)), "Duplicate archive paths")
+        # macOS may extract on a case-insensitive, Unicode-normalizing volume.
+        # Reject aliases and file/directory conflicts before calling unzip.
+        entries = {}
+        spelling = {}
         for item in archive.infolist():
-            parts = pathlib.PurePosixPath(item.filename).parts
-            require(parts and not item.filename.startswith("/") and "\\" not in item.filename
-                    and ".." not in parts, "Unsafe archive path")
-            require(not stat.S_ISLNK(item.external_attr >> 16), "Unexpected archive symlink")
+            name = item.orig_filename
+            raw = name[:-1] if name.endswith("/") else name
+            parts = raw.split("/")
+            require(name == item.filename and parts and all(p not in ("", ".", "..") for p in parts)
+                    and "\\" not in name and "\x00" not in name, "Unsafe archive path")
+            mode = stat.S_IFMT(item.external_attr >> 16)
+            require(mode in (0, stat.S_IFREG, stat.S_IFDIR), "Unexpected archive file type")
+            require(not (mode == stat.S_IFDIR and not item.is_dir()) and
+                    not (mode == stat.S_IFREG and item.is_dir()), "Archive file type mismatch")
+            for i in range(1, len(parts) + 1):
+                prefix = "/".join(parts[:i])
+                key = unicodedata.normalize("NFD", prefix).casefold()
+                require(spelling.get(key, prefix) == prefix, "Archive path alias")
+                spelling[key] = prefix
+                directory = i < len(parts) or item.is_dir()
+                require(entries.get(key, directory) == directory, "Archive file/directory conflict")
+                entries[key] = directory
         require(archive.testzip() is None, "Corrupt IPA")
         plists = [n for n in names if n.startswith("Payload/") and n.endswith(".app/Info.plist") and n.count("/") == 2]
         require(len(plists) == 1, "Expected exactly one top-level iPhone app")
@@ -38,8 +56,9 @@ def inspect_ipa(ipa, config):
         for key, value in expected.items():
             require(info.get(key) == value, "Unexpected " + key)
         require(any("repwright" in u.get("CFBundleURLSchemes", []) for u in info.get("CFBundleURLTypes", [])), "Missing app URL scheme")
-        require(DOMAIN in info.get("WKAppBoundDomains", []), "Missing trusted app-bound domain")
-        for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription"):
+        require(info.get("WKAppBoundDomains") == [DOMAIN], "Unexpected trusted app-bound domains")
+        for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription",
+                    "NSSpeechRecognitionUsageDescription", "NSPhotoLibraryUsageDescription"):
             require(isinstance(info.get(key), str) and bool(info[key].strip()), "Missing " + key)
         exe = info.get("CFBundleExecutable", "")
         require(isinstance(exe, str) and exe and "/" not in exe and "\\" not in exe and exe not in (".", ".."), "Invalid executable name")
