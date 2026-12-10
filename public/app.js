@@ -10843,9 +10843,18 @@ function liveCoachSetDraft(workout,words,wakeReview=false,releaseWakeFeedback) {
             S.voiceEngine!=="device"&&S.settings.deviceRoutineReadback!==true&&hasAiConsent("openai"),
           selectedReceiptVerify:async()=>guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))===savedKey,
           offerFeedback:shortcut?()=>releaseWakeFeedback?.(workout,e,z,foreground):undefined,
-          receiptAllowed:()=>foreground()&&!timerMedia&&!nativeGuidedCaptureId&&
+          receiptAllowed:()=>foreground()&&ACTIVE===workout&&guidedWorkoutKey(workout)===savedKey&&
+            !timerMedia&&!nativeGuidedCaptureId&&restEnd===deadline&&
             S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false&&
-            (!restEnd||restEnd-Date.now()>=8000)};
+            (!deadline||deadline-Date.now()>=8000),
+          verifyPhoneReceipt:async()=>{
+            // Read exact active and preferences in the same local snapshot.
+            const snapshot=await RWDB.readPhaseGuideOwner?.(null);
+            if(!snapshot||guidedWorkoutKey(snapshot.active)!==savedKey)return false;
+            const prefs=snapshot.state?.settings;
+            return prefs?.deviceRoutineReadback===true&&prefs.deviceVoiceFallback!==false&&
+              !prefs.coachMicMuted;
+          }};
       }};
   }
   return {text:"The set is ready to review. Tap Confirm set in BeyondRep. Nothing was logged yet."+(busy?" The next station is a separate choice; confirming this set won’t change the order.":""),summary,canRetry,commit:async()=>{
@@ -12259,6 +12268,8 @@ function coachSetStatusRequest(question) {
   if(typeof question!=="string"||question.length>120||/[\r\n]/.test(question))return null;
   const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"")
     .replace(/^(?:(?:hey|ok|okay) )?coach[,.:]? +/,"");
+  const effortRead=/^how did (?:my|the) (?:last|current|next) (?:logged )?set feel\b/.test(q);
+  if(effortRead)return {mode:/^how did (?:my|the) last (?:logged )?set feel$/.test(q)?"effort":"effort_scope",history:false};
   const history=/last workout$/.test(q);
   const rir=/^(?:how many (?:reps in reserve|rir) (?:did i (?:log|record|save)|were (?:logged|recorded|saved)) (?:for|on)|what (?:was|is) (?:my |the )?(?:logged |saved |reported )?rir (?:for|on)) (?:my |the )?last (?:logged )?set(?: (?:in|from) (?:my|the) last workout)?$/.test(q)||
     /^how many reps (?:did i have left|were left) (?:in (?:the|my) tank|in reserve) (?:for|on|after) (?:my |the )?last (?:logged )?set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
@@ -12274,7 +12285,8 @@ const lastSetRecordRequested=words=>coachSetStatusRequest(words)?.mode==="record
 const namedSetStatusRequest=words=>window.RWCoachActions?.parseCurrentNamedSetStatus?.(words);
 const namedRoundStatusRequest=words=>window.RWCoachActions?.parseCurrentNamedRoundStatus?.(words);
 const nextSetTargetRequest=words=>window.RWCoachActions?.parseNextSetTargets?.(words);
-const privateSetStatusRequested=words=>setRirStatusRequested(words)||lastSetRecordRequested(words)||!!namedSetStatusRequest(words)||!!namedRoundStatusRequest(words)||!!nextSetTargetRequest(words);
+const storedEffortStatusRequested=words=>["effort","effort_scope"].includes(coachSetStatusRequest(words)?.mode);
+const privateSetStatusRequested=words=>storedEffortStatusRequested(words)||setRirStatusRequested(words)||lastSetRecordRequested(words)||!!namedSetStatusRequest(words)||!!namedRoundStatusRequest(words)||!!nextSetTargetRequest(words);
 function coachLocalSetFeedbackStatus(question){
   const target=nextSetTargetRequest(question);
   if(target)return readNextSetTarget(target.metric);
@@ -12283,6 +12295,7 @@ function coachLocalSetFeedbackStatus(question){
   const named=namedSetStatusRequest(question);
   if(named)return readCommittedNamedSetStatus(named);
   const request=coachSetStatusRequest(question);
+  if(storedEffortStatusRequested(question))return readGuidedLastSetStatus(request.mode).then(answer=>answer?.text??answer);
   return request?readCommittedSetStatus(request.mode,request.history):null;
 }
 async function readNextSetTarget(metric,{withSpeech=false}={}) {
@@ -12383,9 +12396,11 @@ async function readNextSetTarget(metric,{withSpeech=false}={}) {
 }
 const guidedLastSetStatusMode=words=>{
   const request=coachSetStatusRequest(words);
-  return request&&!request.history&&["record","feedback"].includes(request.mode)?request.mode:null;
+  return request&&!request.history&&["record","feedback","effort","effort_scope"].includes(request.mode)?request.mode:null;
 };
 async function readGuidedLastSetStatus(mode){
+  if(mode==="effort_scope")return "Ask only how your last saved working set felt. No workout changes were made.";
+  const effortOnly=mode==="effort";
   const active=ACTIVE,expected=guidedWorkoutKey(active), saved=await RWDB.get("kv","active").catch(()=>null);
   const uncertain="I couldn’t verify the last saved set in this workout. Check Train.";
   if(!active||ACTIVE!==active||guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected||
@@ -12393,9 +12408,10 @@ async function readGuidedLastSetStatus(mode){
        e.sets.some(z=>!z||typeof z!=="object"||typeof z.done!=="boolean"))||
      new Set(saved.exercises.map(e=>e.uid)).size!==saved.exercises.length)return uncertain;
   const rows=saved.exercises.flatMap(exercise=>exercise.sets.flatMap((set,si)=>
-    set.done&&!set.excludeFromWorkout?[{exercise,set,si}]:[]));
+    set.done&&!set.excludeFromWorkout&&(!effortOnly||exercise.kind==="strength"&&["n","a","f"].includes(set.t))
+      ?[{exercise,set,si}]:[]));
   const plain=text=>({text,speech:text});
-  if(!rows.length)return plain("No set has been saved in this workout yet.");
+  if(!rows.length)return plain(effortOnly?"No working set has been saved in this workout yet.":"No set has been saved in this workout yet.");
   if(rows.some(({set})=>!Number.isFinite(set.at)||set.at<saved.start||set.at>Date.now()))return uncertain;
   const latestAt=Math.max(...rows.map(({set})=>set.at)), newest=rows.filter(({set})=>set.at===latestAt);
   if(newest.length!==1)return uncertain;
@@ -12430,6 +12446,10 @@ async function readGuidedLastSetStatus(mode){
   } else if(e.kind==="cardio"&&numberIs(z.min,.01,1440))values.push(`${+z.min} minutes`);
   const format=title=>{
     const location=`${title}, ${label}`;
+    if(effortOnly){
+      const rating=typeof f?.effort==="string"&&["hard","easy","right"].includes(f.effort)?EFFORTS[f.effort]:"";
+      return rating?`Saved effort for ${location}: ${rating}.`:`No hard, easy, or about-right rating is saved for ${location}.`;
+    }
     if(mode==="feedback")return hasFeedback?`Feedback was saved for ${location}.`:`No feedback is saved for ${location}.`;
     return values.length?`Last saved: ${location}, ${values.join(", ")}.`:
       `The last set was marked complete: ${location}. No verified measurements are saved for that set.`;

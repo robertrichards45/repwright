@@ -327,7 +327,7 @@ async def natural_rest(browser, scenario='normal'):
     print(f"PASS natural-rest chime sequencing: {scenario}")
 
 
-async def trusted_timer_confirm_releases_capture(browser,interval=False,cancel=False):
+async def trusted_timer_confirm_releases_capture(browser,interval=False,cancel=False,paused=False):
     c=await browser.new_context(service_workers='block',viewport={'width':390,'height':844});bad=[]
     async def guard(r):
        if not r.request.url.startswith(BASE+'/') or r.request.method!='GET':bad.append(r.request.url);return await r.abort()
@@ -358,8 +358,15 @@ async def trusted_timer_confirm_releases_capture(browser,interval=False,cancel=F
     if interval:
        await pg.locator('[data-act="startIntervals"]').first.click()
        await pg.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.interval")
+    if paused:
+       await say("Pause the cardio intervals" if interval else "Pause my rest timer")
+       await expect(status).to_contain_text("Listening for confirm or cancel")
+       await pg.locator('[data-act="guideConfirm"]').click()
+       await expect(status).to_contain_text("Cardio interval paused." if interval else "Rest timer paused.")
     original=await read()
-    await say("Pause the cardio intervals" if interval else "Pause my rest timer")
+    command=(("Resume interval timer" if interval else "Resume my rest timer") if paused else
+             ("Pause the cardio intervals" if interval else "Pause my rest timer"))
+    await say(command)
     await expect(status).to_contain_text("Listening for confirm or cancel")
     old=(await ids())[-1]
     stops=lambda:pg.evaluate("()=>fixtureNative.filter(m=>m.type==='guidedStop').length")
@@ -367,6 +374,32 @@ async def trusted_timer_confirm_releases_capture(browser,interval=False,cancel=F
     approve=pg.locator('[data-act="guideConfirm"]')
     await approve.evaluate("button=>button.click()")
     assert await read()==original and await stops()==n
+    if cancel=="spoken":
+       old_button=await approve.element_handle()
+       await pg.evaluate("id=>fixtureSpeak(id,'cancel')",old)
+       await expect(status).to_contain_text("Timer change canceled. The timer is unchanged.")
+       assert await stops()==n and await approve.count()==0 and await read()==original
+       await old_button.evaluate("button=>button.click()")
+       await pg.evaluate("id=>fixtureSpeak(id,'confirm')",old)
+       await say("yes")
+       assert await approve.count()==0 and await read()==original
+       await say("What’s next?" if interval else "Rest timer status")
+       await expect(status).to_contain_text("paused" if paused else "Spin bike" if interval else "seconds remaining")
+       assert await stops()==n and await read()==original and not bad,bad
+       await say(command)
+       await expect(status).to_contain_text("Listening for confirm or cancel")
+       fresh=(await ids())[-1]
+       assert fresh!=old
+       await pg.evaluate("id=>fixtureSpeak(id,'cancel')",old)
+       assert await approve.count()==1 and await read()==original
+       await approve.click()
+       await expect(status).to_contain_text("resumed." if paused else "paused.")
+       changed=await read()
+       assert changed!=original and changed[0]["exercises"]==original[0]["exercises"] and changed[1]==original[1]
+       assert await stops()==n+1 and not bad,bad
+       await c.close()
+       print(f"PASS spoken {'interval' if interval else 'rest'} Cancel retires exact {'Resume' if paused else 'Pause'} review with no write")
+       return
     if cancel:
        canceled=pg.locator('[data-act="guideCancel"]')
        await canceled.evaluate("button=>button.click()")
@@ -931,6 +964,9 @@ async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
         await trusted_timer_confirm_releases_capture(browser,interval=True)
         await trusted_timer_confirm_releases_capture(browser,cancel=True)
         await trusted_timer_confirm_releases_capture(browser,interval=True,cancel=True)
+        for interval in (False,True):
+            for paused in (False,True):
+                await trusted_timer_confirm_releases_capture(browser,interval=interval,cancel="spoken",paused=paused)
         await browser.close()
 
 asyncio.run(main())

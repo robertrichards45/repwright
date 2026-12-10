@@ -472,6 +472,9 @@
     if (/^(?:skip (?:this|the) exercise|skip this one)$/.test(text)) return {type:"skip_exercise"};
     if (/^(?:undo|undo my last set|undo (?:the )?last set)$/.test(text)) return {type:"undo_last_set"};
     if (/^(?:i'm finished|i am finished|i'm done|finish (?:(?:my|the) )?workout)$/.test(text)) return {type:"finish_workout"};
+    // Complete-workout scope only, never a partial movement or compound.
+    if (/^(?:i'm|i am) done (?:for today|with my workout)$/.test(text)&&!/[?][.!?]*$/.test(input.trim()))
+      return {type:"finish_workout"};
     if (/^(?:swap (?:this|the) exercise|switch exercises|find a substitute|let's switch exercises)$/.test(text)) return {type:"suggest_exercise_substitution"};
     if (/^add (?:another|one more|a) set$/.test(text)) return {type:"add_set"};
     if (/^(?:mute (?:my |the )?(?:mic|microphone)|stop listening)$/.test(text)) return {type:"mute_coach_mic"};

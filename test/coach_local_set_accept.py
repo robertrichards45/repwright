@@ -1395,6 +1395,84 @@ async def spoken_numbered_side(browser,mode):
     print(f"PASS isolated spoken numbered side: {mode}")
 
 
+async def spoken_saved_effort_read(browser):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    unexpected=[]
+    async def offline(route):
+        req=route.request
+        if not req.url.startswith(BASE+"/") or req.method!="GET":
+            unexpected.append((req.method,req.url));return await route.abort()
+        if req.url.endswith("/api/health"):return await route.fulfill(json={"ok":True,"ai":False})
+        return await route.continue_()
+    await ctx.route("**/*",offline)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.effortMic=[];window.effortWords=[];
+      window.ReactNativeWebView={postMessage:raw=>effortMic.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){effortWords.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+    page=await ctx.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    status=page.locator("#guidedStatus")
+    async def seed(kind,phone):
+        await page.evaluate("""async([kind,phone])=>{
+          const S=window.__rw.state.S, now=Date.now();
+          Object.assign(S.settings,{aiConsent:false,guideSpoken:true,guideEffort:false,guideAutoStart:false,
+            guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:phone,deviceVoiceFallback:phone,sound:false});
+          await RWDB.put('kv','state',S);
+          const feedback={effort:kind,note:'Raw confidential workout note'};
+          const completed=(id,t,at,fb)=>({id,t,done:true,at,r:'8',w:'135',u:'lb',rir:0,feedback:fb});
+          const bench={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+            target:{sets:1,reps:'12',rest:30},sets:[completed('record','n',now-15000,feedback)]};
+          const curl={uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'20',rest:30},
+            sets:[completed('warm','w',now-10000,{effort:'right'}),{id:'next',t:'n',done:false,r:'',w:'',u:'lb'}]};
+          if(kind==='tie')curl.sets.unshift(completed('tie','n',now-15000,{effort:'right'}));
+          const archived={...bench,sets:[completed('archived','n',now-100,{effort:'easy'})]};
+          await RWDB.put('sessions','recent-archive',{id:'recent-archive',start:now-5000,end:now-100,exercises:[archived]});
+          await RWDB.put('kv','active',{id:'current-effort-read',name:'Workout',start:now-90000,swaps:[],restEnd:0,exercises:[bench,curl]});
+        }""",[kind,phone])
+        await page.reload()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.locator("#guideSpoken").check()
+        await page.locator("#guideEffort").uncheck()
+        await page.locator("#guideStart").click()
+        await expect(status).to_be_visible()
+        await page.clock.run_for(250)
+        await page.evaluate("()=>{effortMic.length=0;effortWords.length=0;}")
+    async def ask(text):
+        before=await read()
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("()=>effortMic.some(m=>m.type==='guidedListen')")
+        await page.evaluate("""text=>{const id=effortMic.findLast(x=>x.type==='guidedListen').id;
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));}""",text)
+        await page.clock.run_for(300)
+        assert await read()==before and not unexpected,unexpected
+        await page.evaluate("()=>effortMic.length=0")
+    for kind,phone,line in (
+        ("hard",False,"Saved effort for Barbell bench press, set 1: Too hard."),
+        ("easy",True,"Saved effort for Barbell bench press, set 1: Too easy."),
+        ("right",True,"Saved effort for Barbell bench press, set 1: About right."),
+        ("missing",True,"No hard, easy, or about-right rating is saved for Barbell bench press, set 1."),
+        ("tie",True,"I couldn’t verify the last saved set in this workout."),
+    ):
+        await seed(kind,phone)
+        await ask("How did my last set feel?")
+        await expect(status).to_contain_text(line)
+        spoken=await page.evaluate("()=>effortWords")
+        assert ("Raw confidential" not in str(spoken) and "reserve" not in str(spoken) and "135" not in str(spoken))
+        if phone and kind not in ("tie",):assert spoken==[line],spoken
+        else:assert spoken==[],spoken
+    for phrase in ("How did my next set feel?", "How did my current set feel?", "How did my last set feel in my last workout?",
+                   "How did my last set feel and skip the rest timer?"):
+        await ask(phrase)
+        await expect(status).to_contain_text("Ask only how your last saved working set felt.")
+        assert not await page.evaluate("()=>effortWords")
+    await ctx.close()
+    print("PASS exact saved effort readback uses latest working row across reload, private/quiet and no writes")
+
 async def spoken_amrap(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
     posts=[]
@@ -1748,7 +1826,7 @@ async def wake_ordinary_set_receipt(browser,mode):
       const cached=mode.startsWith('cached-wake-');
       if(cached){S.voiceEngine='coral';S.voiceStyle='calm';}
       Object.assign(S.settings,{aiConsent:cached,aiConsentProvider:cached?'openai':null,guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
-        guidedWarmupOffer:false,coachMicMuted:false,coachWakeEnabled:true,coachName:'Steve',deviceRoutineReadback:mode!=='optout'&&!cached,deviceVoiceFallback:mode!=='optout'&&!cached,sound:false});
+        guidedWarmupOffer:false,coachMicMuted:false,coachWakeEnabled:true,coachName:'Steve',deviceRoutineReadback:!['optout','phone-wake-peer-on'].includes(mode)&&!cached,deviceVoiceFallback:mode!=='optout'&&!cached,sound:false});
       if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
       await RWDB.put('kv','state',S);
       const realSide=false;
@@ -2132,7 +2210,7 @@ async def wake_ordinary_set_receipt(browser,mode):
     await expect(status).to_contain_text("Tap to speak again")
     if mode.startswith("natural-"):
         await expect(status).to_contain_text("set 2: 8 reps" if mode=="natural-prefix" else "set 1: 8 reps")
-    if cached or mode=="optout":
+    if cached or mode in ("optout","phone-wake-peer-on"):
         assert await words()==[]
     else:
         await page.wait_for_function("()=>sameWords.some(w=>w.includes('135')&&w.toLowerCase().includes('tap to speak again'))")
@@ -2238,7 +2316,30 @@ async def wake_ordinary_set_receipt(browser,mode):
         await panel.get_by_role("button",name="Tap to speak",exact=True).click()
         await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
         assert await token()!=ident
+        async def peer_phone(enabled):
+            second=await ctx.new_page()
+            await second.goto(BASE+"/#settings")
+            phone=second.get_by_label("Use my phone’s voice for routine commands",exact=True)
+            await expect(phone).to_be_visible()
+            assert await phone.is_checked() is not enabled
+            await phone.set_checked(enabled)
+            await second.wait_for_function("async enabled=> (await RWDB.get('kv','state')).settings.deviceRoutineReadback===enabled",arg=enabled)
+            assert not await page.evaluate("()=>document.hidden")
+            assert await page.evaluate("()=>window.__rw.state.S.settings.deviceRoutineReadback") is not enabled
+        if mode in ("phone-wake-revoke","phone-wake-peer-on"):
+            await peer_phone(mode=="phone-wake-peer-on")
+        if mode=="phone-wake-revoke-held":
+            await page.evaluate("""()=>{const stored=RWDB.readPhaseGuideOwner;RWDB.readPhaseGuideOwner=async(...args)=>{
+              if(window.__rw.state.ACTIVE.exercises[0].sets[0].done){
+                RWDB.readPhaseGuideOwner=stored;await new Promise(r=>window.releasePhonePolicy=r);
+              }
+              return stored(...args);
+            };}""")
         await reply(await token(),"yes" if mode=="bare" else "Confirm" if mode=="legacy" else "Confirm this set")
+        if mode=="phone-wake-revoke-held":
+            await page.wait_for_function("()=>typeof window.releasePhonePolicy==='function'")
+            await peer_phone(False)
+            await page.evaluate("()=>releasePhonePolicy()")
         n=2
     if cached:
         await expect(status).to_contain_text("Saved Barbell bench press, set 1: 8 reps at 135 lb")
@@ -2284,7 +2385,7 @@ async def wake_ordinary_set_receipt(browser,mode):
         await ctx.close()
         print(f"PASS exact wake set selected cache-only receipt: {mode}")
         return
-    if mode.startswith("natural-") or mode in ("voice","legacy","button","optout","shortcut","shortcut-effort","shortcut-food"):
+    if mode.startswith("natural-") or mode in ("voice","legacy","button","optout","shortcut","shortcut-effort","shortcut-food","phone-wake-revoke","phone-wake-revoke-held","phone-wake-peer-on"):
         await expect(status).to_contain_text("Saved Barbell bench press, set "+("2" if mode=="natural-prefix" else "1")+": 8 reps at 135 lb")
         after=await read()
         set1,set2=after["exercises"][0]["sets"]
@@ -2293,7 +2394,7 @@ async def wake_ordinary_set_receipt(browser,mode):
         assert set2==before["exercises"][0]["sets"][0 if mode=="natural-prefix" else 1]
         assert after["restSource"]["set"]==set1["id"] and after["restEnd"]-set1["at"]==30000
         await page.clock.run_for(200)
-        assert sum(word.startswith("Set saved.") for word in await words())==(0 if mode=="optout" else 1)
+        assert sum(word.startswith("Set saved.") for word in await words())==(0 if mode in ("optout","phone-wake-revoke","phone-wake-revoke-held","phone-wake-peer-on") else 1)
     else:
         if mode=="hidden":
             await page.wait_for_function("()=>window.wakeWriteAttempted&&window.wakeWriteResult===false")
@@ -2511,6 +2612,7 @@ async def talk_feedback_shortcut(browser,mode):
             negatives={"passive-negated-rating":"That didn’t feel easy",
                         "passive-final-negated-hard":"That did not feel hard",
                         "passive-final-compound-hard":"That felt hard, extend rest 10 seconds",
+                        "passive-final-deictic-compound":"That set was about right and skip rest",
                         "passive-final-stale-hard":"That felt hard",
                         "passive-symptom-rating":"That felt easy, but my knee hurts",
                         "passive-bare-rating":"Heavy",
@@ -2541,6 +2643,7 @@ async def talk_feedback_shortcut(browser,mode):
                 return
             natural={"passive-natural-answer":("That felt easy","easy","Too easy"),
                      "passive-final-natural-answer":("A little too heavy","hard","Too hard"),
+                     "passive-final-deictic-answer":("That was about right","right","About right"),
                      "passive-final-felt-hard":("That felt hard","hard","Too hard")}
             text,effort,note=natural.get(mode,("This set felt about right","right","About right"))
             rir={"passive-rir-two":2,"passive-rir-zero":0}.get(mode)
@@ -2563,7 +2666,7 @@ async def talk_feedback_shortcut(browser,mode):
             assert await read()==after
             assert after['restEnd']==exact['restEnd'] and after['restSource']==exact['restSource']
             assert after['exercises'][0]['sets'][1:]==exact['exercises'][0]['sets'][1:]
-            if mode in ("passive-final-answer","passive-final-natural-answer","passive-final-felt-hard"):
+            if mode in ("passive-final-answer","passive-final-natural-answer","passive-final-felt-hard","passive-final-deictic-answer"):
                 assert after["exercises"][1]==exact["exercises"][1] and not after["exercises"][0].get("feedback")
                 assert after["restSource"]=={"exercise":"lift","set":"left","at":after["exercises"][0]["sets"][0]["at"]}
                 await expect(panel.locator("#liveCoachFeedbackQuestion")).not_to_contain_text("overall")
@@ -4850,6 +4953,7 @@ async def main():
 
         await guided_exact_assistance(browser)
         await guided_exact_assistance(browser,spoken=True)
+        await spoken_saved_effort_read(browser)
         await numbered_set_once_rest(browser)
         await numbered_set_once_rest(browser,spoken=True)
         await numbered_set_once_rest(browser,spoken=True,incomplete_flow="opted-in")
@@ -4883,7 +4987,7 @@ async def main():
             await spoken_future_cardio_split(browser,mode)
         for mode in ("set","feedback","missing","sided","empty","tied","custom","optout","changed"):
             await spoken_last_set_receipt(browser,mode)
-        for mode in ("voice","legacy","button","optout","bare","stale","hidden","shortcut","shortcut-bare",
+        for mode in ("voice","legacy","button","optout","phone-wake-revoke","phone-wake-revoke-held","phone-wake-peer-on","bare","stale","hidden","shortcut","shortcut-bare",
                      "shortcut-expired","shortcut-audio-error","shortcut-muted","shortcut-mic-off","shortcut-background","shortcut-stale","shortcut-effort","shortcut-food"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale",
@@ -4902,7 +5006,7 @@ async def main():
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout",
                      "passive-natural-answer","passive-final-natural-answer","passive-final-felt-hard",
-                     "passive-final-negated-hard","passive-final-compound-hard","passive-final-stale-hard","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",
+                     "passive-final-negated-hard","passive-final-compound-hard","passive-final-stale-hard","passive-final-deictic-answer","passive-final-deictic-compound","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",
                      "passive-rir-two","passive-rir-zero","passive-rir-uncertain","passive-rir-pain","passive-rir-rest-changed","passive-rir-existing",
                      "passive-final-answer","passive-final-timer","passive-final-rest-changed","passive-final-close","passive-final-short-rest","passive-final-overall"):
             await talk_feedback_shortcut(browser,mode)
