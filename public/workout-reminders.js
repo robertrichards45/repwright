@@ -53,8 +53,8 @@
   const within=(now,start,end)=>start<end?(start<=now&&now<end):(now>=start||now<end);
   function normalize(value){
     if(!value||typeof value!=='object')throw Error('Choose reminder settings first.');
-    const {enabled,mode,days,start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes,pauseThrough="",tone="coach"}=value;
-    if(typeof enabled!=='boolean'||!['program','custom','rotation'].includes(mode))throw Error('Choose a reminder schedule.');
+    const {enabled,mode,days,start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes,pauseThrough="",tone="coach",phoneAlerts=false}=value;
+    if(typeof enabled!=='boolean'||typeof phoneAlerts!=='boolean'||!['program','custom','rotation'].includes(mode))throw Error('Choose a reminder schedule.');
     if(!Array.isArray(days)||days.length>7||days.some(d=>!Number.isInteger(d)||d<0||d>6)||(enabled&&mode==='custom'&&!days.length))throw Error('Choose at least one valid reminder day.');
     if(!validTime(start)||!validTime(end)||start===end)throw Error('Start and cutoff must be different valid times.');
     if(Boolean(quietFrom)!==Boolean(quietUntil)||(quietFrom&&(!validTime(quietFrom)||!validTime(quietUntil)||quietFrom===quietUntil)))throw Error('Set both quiet hours to different times, or leave both blank.');
@@ -62,13 +62,13 @@
     if(typeof tone!=='string'||!Object.hasOwn(toneOptions,tone))throw Error('Choose a supported reminder tone.');
     if(pauseThrough!==''&&calendarDay(pauseThrough)===null)throw Error('Choose a valid pause-through date or leave it blank.');
     return {enabled,mode,days:[...new Set(days)].sort(),start,end,quietFrom,quietUntil,snoozeMinutes,maxSnoozes,
-      ...(tone!=="coach"?{tone}:{}),...(pauseThrough?{pauseThrough}:{}),...(mode==='rotation'?{rotation:readRotation(value.rotation)}:{})};
+      ...(phoneAlerts?{phoneAlerts:true}:{}),...(tone!=="coach"?{tone}:{}),...(pauseThrough?{pauseThrough}:{}),...(mode==='rotation'?{rotation:readRotation(value.rotation)}:{})};
   }
   function updateSettings(before,value){
     const settings=normalize(value);
     let prior;
     try { prior=normalize(before?.settings); } catch {}
-    const windowKey=({tone,...window})=>JSON.stringify(window);
+    const windowKey=({tone,phoneAlerts,...window})=>JSON.stringify(window);
     return {settings,action:prior&&windowKey(prior)===windowKey(settings)?before.action??null:null};
   }
   const MAX_PRESETS=8;
@@ -151,11 +151,46 @@
     const used=Number.isInteger(action?.used)&&action.used>=0?action.used:0;
     return {scheduled,canSnooze:used<c.maxSnoozes,snoozeMinutes:c.snoozeMinutes,used};
   }
+  // Plan at most one local alert per logical workout window, using device wall time.
+  // Reschedule after changes/resume; do not invent a catch-up alert after its first due time.
+  const ALERT_HORIZON_DAYS=14;
+  function phoneAlertPlan(state,now,{active=false,paused=false,isPlanned=()=>false,isRest=()=>false,starts=[]}={}){
+    if(!(now instanceof Date)||!Number.isFinite(now.getTime())||paused||!state?.settings?.enabled||!state.settings.phoneAlerts)return [];
+    let c;try{c=normalize(state.settings);}catch{return [];}
+    const start=minutes(c.start),end=minutes(c.end),overnight=start>end;
+    const result=[],today=key(now),currentWindow=key(scheduleDate(c,now)),nowMs=now.getTime();
+    for(let offset=-1;offset<ALERT_HORIZON_DAYS;offset++){
+      const day=new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset,12);
+      const scheduled=key(day);
+      if(c.pauseThrough&&scheduled<=c.pauseThrough||isRest(scheduled))continue;
+      if(!(c.mode==='rotation'?rotatesOn(c.rotation,scheduled):c.mode==='program'?isPlanned(day):c.days.includes(day.getDay())))continue;
+      if(active&&scheduled===currentWindow)continue;
+      const action=state.action?.date===scheduled?state.action:null;
+      if(action?.skipped===true)continue;
+      const begin=new Date(day.getFullYear(),day.getMonth(),day.getDate(),Math.floor(start/60),start%60);
+      const cutoff=new Date(day.getFullYear(),day.getMonth(),day.getDate()+(overnight?1:0),Math.floor(end/60),end%60);
+      if(cutoff<=begin)continue;
+      let earliest=begin.getTime();
+      if(Number.isFinite(action?.until))earliest=Math.max(earliest,Math.ceil(action.until/60000)*60000);
+      for(let t=earliest;t<cutoff.getTime();t+=60000){
+        const when=new Date(t),m=localMinutes(when);
+        if(!within(m,start,end)||key(scheduleDate(c,when))!==scheduled)continue;
+        if(c.quietFrom&&within(m,minutes(c.quietFrom),minutes(c.quietUntil)))continue;
+        // Already-due windows are never replayed on app re-entry.
+        if(t<=nowMs)break;
+        const due=decide(state,when,{isPlanned,isRest,starts});
+        if(!due||due.scheduled!==scheduled)break;
+        result.push({id:scheduled,at:t});
+        break;
+      }
+    }
+    return result.slice(0,ALERT_HORIZON_DAYS);
+  }
   function act(state,due,now,skip){
     if(!due)throw Error('No workout reminder is due.');
     if(!skip&&!due.canSnooze)throw Error('The snooze limit has been reached for this window.');
     return {settings:state.settings,action:{date:due.scheduled,used:due.used+(skip?0:1),skipped:skip===true,until:skip?null:now.getTime()+due.snoozeMinutes*60000}};
   }
-  const api={defaults,toneOptions,message,normalize,updateSettings,presets,presetReadback,findPreset,savePreset,removePreset,mergePresetBackup,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
+  const api={defaults,toneOptions,message,normalize,updateSettings,presets,presetReadback,findPreset,savePreset,removePreset,mergePresetBackup,decide,phoneAlertPlan,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutReminders=api;
 })(typeof window==='undefined'?globalThis:window);
