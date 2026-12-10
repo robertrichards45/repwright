@@ -441,11 +441,13 @@ window.RWDB = (() => {
     // together in one transaction, keeping all neighboring entries.
     async appendReviewedFoodEntry({sourceDay,sourceId,sourceExpected,day,item,itemExpected,localDay,validUntil,workoutOwner}={}){
       const fail=reason=>({saved:false,reason});
-      const owned=workoutOwner!==undefined, {id,start,stillCurrent}=workoutOwner||{};
+      const owned=workoutOwner!==undefined, {id,start,stillCurrent,expected,deadline}=workoutOwner||{};
+      const exactRest=expected!==undefined||deadline!==undefined;
+      if(exactRest&&(typeof expected!=="string"||!Number.isFinite(deadline)||deadline<=Date.now()))return fail("workout-changed");
       if(owned&&(typeof id!=="string"||!id||!Number.isFinite(start)||start<=0||typeof stillCurrent!=="function"))return fail("workout-changed");
       const leaseCurrent=()=>{
         if(!owned)return true;
-        try{return stillCurrent()===true;}catch{return false;}
+        try{return (!exactRest||Date.now()<deadline)&&stillCurrent()===true;}catch{return false;}
       };
       const stamp=date=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
       const validDay=value=>{
@@ -481,7 +483,8 @@ window.RWDB = (() => {
         // diary append. The id/start pair survives ordinary rest/set edits.
         if(owned){
           const active=await req(kv.get("active"));
-          if(active?.id!==id||active?.start!==start||!leaseCurrent())return fail("workout-changed");
+          if(active?.id!==id||active?.start!==start||!leaseCurrent()||
+             exactRest&&(active.restEnd!==deadline||JSON.stringify(active)!==expected))return fail("workout-changed");
         }
         const target=await req(store.get(day));
         if(target!==undefined&&!Array.isArray(target))return fail("invalid-day");
