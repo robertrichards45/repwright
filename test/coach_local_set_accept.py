@@ -304,7 +304,7 @@ async def scheduled_hollow_hold(browser):
     assert not posted,posted
     await ctx.close()
 
-async def paired_cardio_metrics(browser):
+async def paired_cardio_metrics(browser, *, voice_cue=None):
     """One explicit review edits both metrics of the same last completed cardio set."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     paid=[]
@@ -312,7 +312,7 @@ async def paired_cardio_metrics(browser):
         if not r.request.url.startswith(BASE+"/"):
             return await r.abort()
         if r.request.url.endswith("/api/health"):
-            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            return await r.fulfill(json={"ok":True,"ai":not voice_cue,"provider":"openai","passcode":False})
         if r.request.method!="GET":
             paid.append(r.request.url)
             return await r.abort()
@@ -323,6 +323,13 @@ async def paired_cardio_metrics(browser):
       window.fixtureCardioMic=[];
       window.ReactNativeWebView={postMessage:raw=>fixtureCardioMic.push(JSON.parse(raw))};
     """)
+    if voice_cue:
+        await ctx.add_init_script("""window.metricSpeech=[];
+          window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+          Object.defineProperty(window,'speechSynthesis',{value:{
+            getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
+            speak(u){metricSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+          }});""")
     page=await ctx.new_page()
     page.set_default_timeout(8000)
     errors=[]
@@ -379,6 +386,58 @@ async def paired_cardio_metrics(browser):
         before[0]["exercises"][0]["sets"][1].update(hr="148",dist=distance)
         before[0]["exercises"][0]["sets"][1].pop("hrSource",None)
         assert after==before, "only the exact last cardio round's heart rate and distance may change"
+
+    if voice_cue:
+        await seed("cumulative")
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.evaluate("()=>Object.assign(window.__rw.state.S.settings,{deviceVoiceFallback:true,deviceRoutineReadback:true})")
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        before=await read()
+        ids=lambda:page.evaluate("()=>fixtureCardioMic.filter(x=>x.type==='guidedListen').map(x=>x.id)")
+        async def result(id,text):
+            await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+        async def wake():
+            n=len(await ids())
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            opened=await ids()
+            assert len(opened)==n+1,opened
+            return opened[-1]
+        first=await wake()
+        await result(first,cumulative)
+        await expect(status).to_contain_text("148 BPM and 0.6 mi")
+        await page.wait_for_function("()=>metricSpeech.some(t=>t.includes('readings are ready for review'))",timeout=2500)
+        assert len(await ids())==1 and await read()==before
+        await page.evaluate("""fail=>{
+          const original=RWDB.compareAndPutActive;window.cardioMetricWrites=0;
+          RWDB.compareAndPutActive=async(...args)=>{
+            window.cardioMetricWrites++;
+            if(fail)throw Error('fixture failed before commit');
+            return original(...args);
+          };
+        }""",voice_cue=="failure")
+        second=await wake()
+        await result(first,"confirm")
+        await result("wrong-id","confirm")
+        assert await read()==before
+        await result(second,"confirm")
+        await result(second,"confirm")
+        if voice_cue=="failure":
+            await expect(status).to_contain_text("couldn’t verify both readings")
+            assert await read()==before
+            assert not await page.evaluate("()=>metricSpeech.includes('Both cardio readings were saved.')")
+        else:
+            await expect(status).to_contain_text("Saved 148 BPM and 0.6 mi")
+            await page.wait_for_function("()=>metricSpeech.includes('Both cardio readings were saved.')",timeout=2500)
+            assert await page.evaluate("()=>metricSpeech.filter(t=>t==='Both cardio readings were saved.').length")==1
+            await check_only_metrics(before,"0.6 mi")
+        assert await page.evaluate(r"()=>metricSpeech.every(t=>!/148|0\.6|BPM|Spin bike.*148/i.test(t))")
+        assert await page.evaluate("()=>cardioMetricWrites")==1
+        assert len(await ids())==2 and not paid and not errors,(paid,errors)
+        await ctx.close()
+        return
 
     await seed("round")
     before=await read()
@@ -2256,6 +2315,8 @@ async def main():
         await numbered_set_once_rest(browser,spoken=True,retry_hint="typed")
         await numbered_set_once_rest(browser,spoken=True,retry_hint="uncertain")
         await paired_cardio_metrics(browser)
+        await paired_cardio_metrics(browser,voice_cue="saved")
+        await paired_cardio_metrics(browser,voice_cue="failure")
         await same_weight_review(browser)
         await written_preview_is_not_spoken_echo(browser)
         await browser.close()
