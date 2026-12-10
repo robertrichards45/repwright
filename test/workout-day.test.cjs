@@ -104,7 +104,7 @@ test("3 AM and 4 AM boundaries work across US Eastern daylight saving transition
     for(const [year,month,day] of [[2026,2,8],[2026,10,1]]){
       const previousDay=new Date(year,month,day-1);
       for(const hour of [3,4]){
-        const st=state(String(hour).padStart(2,"0")+":00"),before=new Date(year,month,day,hour,0,0,-1),at=new Date(year,month,day,hour);
+        const st=state(String(hour).padStart(2,"0")+":00"),at=new Date(year,month,day,hour),before=new Date(+at-1);
         assert.equal(key(D.workoutDate(before,st)),key(previousDay));
         assert.equal(key(D.workoutDate(at,st)),key(at));
         assert.equal(+D.workoutBoundary(previousDay,st,1),+at);
