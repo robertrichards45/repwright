@@ -959,7 +959,7 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycl
     await ctx.close()
 
 
-async def successive_spoken_interval_readings(browser, *, refuse=False, prior_review=None, finished_review=None, current_review=None):
+async def successive_spoken_interval_readings(browser, *, refuse=False, prior_review=None, finished_review=None, current_review=None, resume_bpm=None):
     """Both recoveries ask once, take an exact BPM, and let the timer advance without more taps."""
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -980,7 +980,8 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         await route.continue_()
     await ctx.route("**/*",local_only)
     await ctx.add_init_script(SPEECH + """
-      window.cardioBridge=[];
+      window.cardioBridge=[];window.resumeBpmPlayers=[];
+      window.Audio=new Proxy(window.Audio,{construct(C,args){const a=new C(...args);resumeBpmPlayers.push(a);return a;}});
       window.SpeechSynthesisUtterance=class {constructor(text){this.text=text}};
       window.speechSynthesis.getVoices=()=>[{name:'Installed HR fixture',localService:true,lang:'en-US',default:true}];
       window.speechSynthesis.speak=u=>{__said.push(u.text);setTimeout(()=>u.onend?.(),20);};
@@ -1328,6 +1329,105 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         await ctx.close()
         print(f"PASS exact current recovery after reload: {current_review}")
         return
+    if resume_bpm:
+        await reach_boundary()
+        await expect(page.get_by_text("Recover · Round 1 of 2",exact=True)).to_be_visible()
+        await page.clock.run_for(450)
+        before=await reads()
+        original_capture=(await calls())[-1]["id"]
+        assert len(await calls())==3 and len(await prompts())==1
+        if resume_bpm=="short":
+            await page.clock.run_for(51_000)
+        await page.get_by_role("button",name="Pause cardio intervals",exact=True).click()
+        await expect(page.get_by_role("button",name="Resume cardio intervals",exact=True)).to_be_visible()
+        paused=await reads()
+        assert paused["interval"]["end"]==0 and paused["exercises"]==before["exercises"]
+        assert paused["interval"]["pausedMs"]<12_000 if resume_bpm=="short" else paused["interval"]["pausedMs"]>40_000
+        await result(original_capture,147)
+        assert await reads()==paused
+        if resume_bpm=="peer-off":
+            other=await ctx.new_page()
+            await other.goto(BASE+"/#settings/coach")
+            await other.locator("#deviceRoutineReadback").uncheck()
+            await other.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.deviceRoutineReadback===false")
+            await page.bring_to_front()
+        if resume_bpm=="busy":
+            await page.evaluate("()=>speechSynthesis.speaking=true")
+        if resume_bpm=="music":
+            import io, wave
+            buffer=io.BytesIO()
+            with wave.open(buffer,"wb") as wav:
+                wav.setparams((1,2,8000,0,"NONE","not compressed"))
+                wav.writeframes(bytes(2*8000*45))
+            await page.get_by_role("button",name="Workout music",exact=True).click()
+            music=page.get_by_role("dialog",name="Workout music",exact=True)
+            await music.locator("#rwAudioFile").set_input_files({"name":"Recovery fixture.wav","mimeType":"audio/wav","buffer":buffer.getvalue()})
+            await music.get_by_role("button",name="Play",exact=True).click()
+            await expect(music.get_by_role("status")).to_have_text("Playing: Recovery fixture.wav")
+            await music.get_by_role("button",name="Done",exact=True).click()
+            await page.evaluate("""()=>{
+              const a=window.resumeBpmTrack=resumeBpmPlayers.find(e=>e.src.startsWith('blob:'));
+              a.currentTime=7;window.resumeBpmMedia={src:a.src,events:[]};
+              for(const event of ['pause','play','ended'])a.addEventListener(event,()=>resumeBpmMedia.events.push(event));
+            }""")
+        if resume_bpm=="hidden":
+            await page.evaluate("""()=>{
+              const get=RWDB.get;
+              RWDB.get=(store,key)=>{
+                if(store!=='kv'||key!=='state')return get(store,key);
+                RWDB.get=get;
+                return get(store,key).then(value=>new Promise(done=>window.releaseBpmResumePolicy=()=>done(value)));
+              };
+            }""")
+        if resume_bpm=="reload":
+            await page.reload()
+            await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+            assert len(await calls())==0
+        before_resume_calls=len(await calls())
+        await page.get_by_role("button",name="Resume cardio intervals",exact=True).click()
+        await page.wait_for_function("async()=> (await RWDB.get('kv','active')).interval.end>0")
+        if resume_bpm=="hidden":
+            await page.wait_for_function("()=>typeof window.releaseBpmResumePolicy==='function'")
+            await page.evaluate("""()=>{const hidden=Object.getOwnPropertyDescriptor(document,'hidden');
+              Object.defineProperty(document,'hidden',{configurable:true,value:true});
+              document.dispatchEvent(new Event('visibilitychange'));
+              if(hidden)Object.defineProperty(document,'hidden',hidden);else delete document.hidden;
+              document.dispatchEvent(new Event('visibilitychange'));releaseBpmResumePolicy();
+            }""")
+        if resume_bpm!="reload":await expect(page.locator("#intervalHeartStatus")).to_contain_text("Enter your average heart rate")
+        line="To log your heart rate, use Workout Coach Check-in and say your BPM and interval number."
+        talks=lambda:page.evaluate("line=>__said.filter(text=>text===line)",line)
+        if resume_bpm=="normal":
+            await page.wait_for_function("line=>__said.includes(line)",arg=line)
+        await page.clock.run_for(450)
+        assert len(await calls())==before_resume_calls and await talks()==([line] if resume_bpm=="normal" else [])
+        if resume_bpm=="music":
+            assert await page.evaluate("()=>!resumeBpmTrack.paused&&resumeBpmTrack.src===resumeBpmMedia.src&&resumeBpmTrack.currentTime>=7&&resumeBpmMedia.events.length===0")
+        resumed=await reads()
+        assert resumed["interval"]["clockId"]==before["interval"]["clockId"] and resumed["interval"]["index"]==0
+        assert resumed["exercises"]==before["exercises"]
+        await result(original_capture,148)
+        assert await reads()==resumed
+        if resume_bpm=="normal":
+            async def wake_text(text):
+                n=len(await calls())
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+                await page.wait_for_function("n=>cardioBridge.filter(m=>m.type==='guidedListen').length===n+1",arg=n)
+                new=(await calls())[-1]["id"]
+                await page.evaluate("([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))",[new,text])
+            await wake_text("Log 151 as my heart rate for interval 1")
+            await expect(page.locator("#guidedStatus")).to_contain_text("Review interval 1")
+            assert await reads()==resumed
+            await page.clock.run_for(250)
+            await wake_text("Confirm this interval heart rate")
+            await expect(page.locator("#guidedStatus")).to_contain_text("Saved 151 BPM for interval 1")
+            resumed["exercises"][0]["sets"][0]["hr"]="151"
+            assert await reads()==resumed and len(await calls())==before_resume_calls+2 and await talks()==[line]
+        assert not await page.evaluate("()=>RWDB.all('sessions')") and not errors and not unexpected,(errors,unexpected)
+        print(f"PASS scoped recovery BPM invitation after manual Resume: {resume_bpm}")
+        await ctx.close()
+        return
+
     old_id=None
     for round_idx,bpm in enumerate((141,156)):
         await reach_boundary()
@@ -1492,9 +1592,140 @@ async def failed_spoken_interval_reading(browser, *, interrupted_write=False, pa
     assert not unexpected and not errors,(unexpected,errors)
     await ctx.close()
 
+async def spoken_terminal_interval_next(browser, mode="normal"):
+    """A finished interval may announce the next step, never instead of its own chime."""
+    ctx = await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[]
+    async def local(route):
+        request=route.request
+        if not request.url.startswith(BASE+"/") or request.method not in ("GET","HEAD"):
+            blocked.append(request.url)
+            return await route.abort()
+        if request.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        return await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script(SPEECH+"""
+      window.terminalBridge=[];
+      window.terminalCancels=0;
+      window.terminalPlayers=[];
+      const AudioElement=window.Audio;
+      window.Audio=class extends AudioElement {constructor(...args){super(...args);terminalPlayers.push(this)}};
+      window.SpeechSynthesisUtterance=class {constructor(text){this.text=text}};
+      speechSynthesis.getVoices=()=>[{name:'Local fixture',lang:'en-US',localService:true}];
+      speechSynthesis.cancel=()=>terminalCancels++;
+      speechSynthesis.speak=u=>{__said.push(u.text);if(!window.holdTerminalCue)setTimeout(()=>u.onend?.(),20)};
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:s=>terminalBridge.push(JSON.parse(s))};
+    """)
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error: errors.append(str(error)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    await page.evaluate("""async mode=>{
+      const now=Date.now(),s=window.__rw.state.S;
+      Object.assign(s.settings,{sound:mode!=='sound-off',guideAutoStart:false,guideCardio:false,guideEffort:false,guideSpoken:true,
+        guideHeartRate:false,guideConfirmationMic:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:true,
+        intervalCountdown:false,aiConsent:false,coachMicMuted:false,guidedWarmupOffer:false});
+      await RWDB.put('kv','state',s);
+      const bike={uid:'bike',exId:'spin-bike-intervals',name:'Private interval drill',kind:'cardio',
+       target:{sets:1,reps:'30 s hard',rest:60},sets:[{id:'round',t:'n',done:false}]};
+      const lift={uid:'lift',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+       target:{sets:1,reps:'8',rest:45},sets:[{id:'lift-set',t:'n',done:false,r:'',w:''}]};
+      await RWDB.put('kv','active',{id:'interval-next-proof',name:'Fixture',start:now-120000,swaps:[],
+        prePost:{version:1,warmup:{status:'skipped',category:'general',at:now-20000}},
+        exercises:[bike,lift],interval:{clockId:'exactterminal1',work:30,recovery:60,exercise:bike.uid,
+          exId:bike.exId,sets:['round'],index:0,phase:'recovery',end:now+24000}});
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").uncheck()
+    await page.locator("#guideStart").click()
+    if mode=="music":
+        import io, wave
+        wav=io.BytesIO()
+        with wave.open(wav,"wb") as track:
+            track.setparams((1,2,8000,0,"NONE","not compressed"))
+            track.writeframes(b"\0\0"*8000*45)
+        await page.get_by_role("button",name="Workout music",exact=True).click()
+        player=page.get_by_role("dialog",name="Workout music")
+        await player.locator("#rwAudioFile").set_input_files(
+            {"name":"Interval fixture.wav","mimeType":"audio/wav","buffer":wav.getvalue()})
+        await player.get_by_role("button",name="Play",exact=True).click()
+        await expect(player.get_by_role("status")).to_contain_text("Playing: Interval fixture.wav")
+        await player.get_by_role("button",name="Done",exact=True).click()
+        await page.evaluate("""()=>{
+          const audio=window.terminalTrack=terminalPlayers.find(a=>a.src.startsWith('blob:'));
+          audio.currentTime=7;
+          window.terminalTrackState={url:audio.src,events:[]};
+          for(const event of ['pause','play','ended'])audio.addEventListener(event,()=>terminalTrackState.events.push(event));
+        }""")
+        await page.wait_for_function("()=>!terminalTrack.paused&&terminalTrack.currentTime>=7")
+    peer=None
+    if mode in ("peer","peer-active"):
+        peer=await ctx.new_page()
+        # The second fixture tab cannot race the primary timer owner.
+        before_boundary=await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-15000")
+        await peer.add_init_script(f"Date.now=()=>{before_boundary}")
+        await peer.goto(BASE+"/#settings/coach")
+        await expect(peer.locator("#deviceRoutineReadback")).to_be_checked()
+        await page.bring_to_front()
+    await page.evaluate("async()=>{await armWorkoutAudio(true);__said.length=0;cardioTones.length=0}")
+    initial=await page.evaluate("()=>RWDB.get('kv','active')")
+    deadline=initial["interval"]["end"]
+    await page.clock.run_for(int(await page.evaluate("end=>end-Date.now()",deadline)+550))
+    await expect(page.locator("#cardioCompletion")).to_contain_text("Cardio intervals complete and logged",timeout=2500)
+    await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press",timeout=2500)
+    done=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert "interval" not in done and done["exercises"][1]==initial["exercises"][1]
+    record=done["exercises"][0]["sets"][0]
+    assert record["done"] is True and record["at"]==deadline and record["min"]=="1.50"
+    assert not await page.evaluate("()=>__said"),"do not overlap the timer cue"
+    if mode=="peer-active":
+        await page.evaluate("()=>window.holdTerminalCue=true")
+        await page.clock.run_for(900)
+        await page.wait_for_function("()=>__said.length===1")
+    cancellations=await page.evaluate("()=>terminalCancels")
+    if peer:
+        await peer.locator("#deviceRoutineReadback").uncheck()
+        await peer.wait_for_function("async()=>!(await RWDB.get('kv','state')).settings.deviceRoutineReadback")
+        await page.bring_to_front()
+    if mode=="route":
+        await page.goto(BASE+"/#history")
+    if mode=="stale":
+        done=await page.evaluate("""async()=>{
+          const w=await RWDB.get('kv','active');
+          w.exercises[1].sets[0].w='15';await RWDB.put('kv','active',w);return w;
+        }""")
+    await page.clock.run_for(1700)
+    if mode=="peer-active":
+        assert await page.evaluate("n=>terminalCancels===n+1",cancellations)
+    evidence=await page.evaluate("""async()=>({
+      said:__said,tones:cardioTones,bridge:terminalBridge.filter(x=>x.type==='guidedListen'||x.type==='guidedCue'),
+      active:await RWDB.get('kv','active'),history:await RWDB.all('sessions')
+    })""")
+    expected=["Your next exercise is ready."] if mode in ("normal","peer-active") else []
+    assert evidence["said"]==expected,(mode,evidence)
+    if mode in ("normal","optout","peer","peer-active","stale"):
+        assert evidence["tones"]==[880],(mode,evidence)
+    if mode=="sound-off":
+        assert not evidence["tones"]
+    if mode=="music":
+        assert await page.evaluate("()=>!terminalTrack.paused&&terminalTrack.src===terminalTrackState.url&&terminalTrack.currentTime>=7&&!terminalTrackState.events.length")
+    assert not evidence["bridge"] and not evidence["history"] and evidence["active"]==done
+    assert not blocked and not errors,(blocked,errors)
+    print(f"PASS exact natural interval continuation: {mode}")
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
+        for mode in ("normal","optout","sound-off","music","peer","peer-active","route","stale"):
+            await spoken_terminal_interval_next(browser,mode)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await ctx.add_init_script(SPEECH)
@@ -1782,6 +2013,8 @@ async def main():
             await successive_spoken_interval_readings(browser,current_review=current)
         await successive_spoken_interval_readings(browser)
         await successive_spoken_interval_readings(browser,refuse=True)
+        for mode in ("normal","short","busy","music","hidden","peer-off","reload"):
+            await successive_spoken_interval_readings(browser,resume_bpm=mode)
         for mode in ("saved","bare","hidden","changed"):
             await successive_spoken_interval_readings(browser,prior_review=mode)
         await failed_spoken_interval_reading(browser)

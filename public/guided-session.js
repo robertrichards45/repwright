@@ -958,6 +958,43 @@ window.RWGuidedSession = (() => {
       }
       return true;
     }
+    function captureIntervalBpmResume(workout,clock,exercise,set){
+      const scope=session, original=prompted, visit=routeEpoch, epoch=privateReviewEpoch;
+      if(!original||original.type!=="heartRate"||original.workout!==workout||original.exercise!==exercise||original.set!==set||
+         !currentPrompt(original)||scope?.listening?.prompt!==original||set.hr||set.hrSource||!heartRateOn()||
+         hasCurrentIntervalHeartDraft(workout,clock,exercise,set))return null;
+      return async stillReviewed=>{
+        const synth=window.speechSynthesis, peer=remainingPeerEpoch, recognition=listenId;
+        const initial=Date.now();
+        const owned=()=>scope===session&&state().ACTIVE===workout&&workout.interval===clock&&
+          routeEpoch===visit&&privateReviewEpoch===epoch&&remainingPeerEpoch===peer&&listenId===recognition&&
+          window.location?.hash==="#train"&&!document.hidden&&heartRateOn()&&!scope.quiet&&!micMuted()&&
+          scope.spoken&&state().S.settings.guideSpoken===true&&restPhoneReadbackEnabled()&&
+          !scope.localTurn&&!scope.pending&&!scope.listening&&!scope.conversation&&!scope.applying&&!currentPrompt()&&
+          !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
+          optionalWorkoutCueAudioReady?.()===true&&clock.end-Date.now()>=12000&&stillReviewed();
+        if(!synth||synth.speaking||synth.pending||request||!owned())return;
+        const expected=workoutTarget(workout);
+        let timeout, snapshots;
+        try{
+          snapshots=await Promise.race([
+            Promise.all([window.RWDB?.get("kv","active"),window.RWDB?.get("kv","state")]),
+            new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),650);})
+          ]);
+        }catch{}finally{clearTimeout(timeout);}
+        const policy=snapshots?.[1]?.settings;
+        if(!owned()||synth.speaking||synth.pending||request||Date.now()-initial>1200||
+           workoutTarget(snapshots?.[0])!==expected||!policy||policy.guideHeartRate!==true||
+           policy.guideSpoken!==true||policy.deviceRoutineReadback!==true||policy.deviceVoiceFallback===false||
+           policy.coachMicMuted||policy.guideQuiet)return;
+        const controller=request=new AbortController();
+        const watchdog=setInterval(()=>{if(!owned()||Date.now()-initial>8500)controller.abort();},120);
+        try{
+          await speakOnDevice("To log your heart rate, use Workout Coach Check-in and say your BPM and interval number.",
+            controller.signal,scope.style,true);
+        }finally{clearInterval(watchdog);if(request===controller)request=null;}
+      };
+    }
     function askHeartRate(exercise, set, valid = () => set.done, followUp, steadyHandoff) {
       if (!heartRateOn() || set.hr) return false;
       return askPrompt({type:"heartRate", question:heartQuestion, exercise, set, valid:() => !set.hr && valid(), followUp, steadyHandoff});
@@ -974,7 +1011,7 @@ window.RWGuidedSession = (() => {
         valid:() => snapshot()===expected&&(!chain||chain.valid())&&(!steadyHandoff||steadyHandoff()),
         question:"How did that exercise feel overall? Tell me what went well or why you stopped, or say skip."});
     }
-    function intervalDone(exercise,set,steadyHandoff){
+    function intervalDone(exercise,set,steadyHandoff,intervalVoiceOnly=false){
       const scope=session, workout=state().ACTIVE, at=set?.at;
       const message=()=>{
         if(!enabled()||session!==scope||state().ACTIVE!==workout||scope.quiet||document.hidden||
@@ -986,6 +1023,10 @@ window.RWGuidedSession = (() => {
         return next?describe(next):"";
       };
       if(!enabled()||scope.quiet||document.hidden||!exercise||!set||!Number.isFinite(at))return;
+      if(intervalVoiceOnly){
+        if(scope.askEffort&&!(exercise.feedback?.effort||exercise.feedback?.note))return;
+        return speakSteadyHandoff({steadyHandoff:()=>steadyHandoff?.()===true&&(!request||request.signal.aborted),cardioHandoff:message});
+      }
       // Keep an opted-in feedback question first. Its written save/skip
       // receipt can include the next step without starting any other timer.
       if(scope.askEffort&&!(exercise.feedback?.effort||exercise.feedback?.note))return exerciseDone(exercise,false,null,message,steadyHandoff);
@@ -1038,10 +1079,11 @@ window.RWGuidedSession = (() => {
       try{await speakOnDevice(message,controller.signal,scope.style,true);}
       finally{clearInterval(watchdog);}
     }
-    function captureSteadyVisit(){
-      const scope=session, visit=routeEpoch;
+    function captureSteadyVisit(fencePeer=false){
+      const scope=session, visit=routeEpoch, peer=remainingPeerEpoch, recognition=listenId, review=privateReviewEpoch;
       const current=()=>enabled()&&scope===session&&visit===routeEpoch&&
-        window.location?.hash==="#train"&&!document.hidden&&!scope.quiet;
+        window.location?.hash==="#train"&&!document.hidden&&!scope.quiet&&
+        (!fencePeer||peer===remainingPeerEpoch&&recognition===listenId&&review===privateReviewEpoch);
       return current()?current:null;
     }
     function steadyDone(exercise,set,ownsCompletion){
@@ -4349,7 +4391,7 @@ window.RWGuidedSession = (() => {
       if(pending?.repeatVoice||scopedWrite(type))return trusted===true&&confirm(true);
       return submit("confirm");
     }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, captureIntervalBpmResume, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();
