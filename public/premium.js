@@ -1692,6 +1692,10 @@ window.RWPremium = (() => {
           }
           return;
         }
+        if(reason==="coach-settings"){
+          offerPausedMusic(workout);
+          return;
+        }
         if(reason==="sheet-closed"||document.hidden)return;
         musicNotice="";
         const start=playWorkoutFile(undefined,undefined,()=>{
