@@ -7,6 +7,35 @@ const ex = (sets, o = {}) => ({exId:"bench", kind:"strength", sets, ...o});
 const sess = (daysAgo, exercise, o = {}) => ({id:"s" + daysAgo, start:T - daysAgo * DAY, exercises:[exercise], ...o});
 const types = list => list.map(r => r.type);
 
+test("maximum load evidence cannot be displaced by a lighter high-rep set", () => {
+  const prior = [sess(3, ex([set(100, 8)]))];
+  for (const sets of [[set(101,3),set(100.5,12)],[set(100.5,12),set(101,3)]]) {
+    const result = R.find(prior, ex(sets), T);
+    assert.deepStrictEqual(types(result), ["load"]);
+    assert.strictEqual(result[0].set.lb,101);
+  }
+  assert.deepStrictEqual(types(R.find(prior, ex([set(100.5,12)]), T)), ["reps"]);
+});
+
+test("nonfinite, coerced and invalid timestamp evidence is excluded", () => {
+  const bad = [set(Infinity,5),set(100,5,{w:true}),set(100,5,{r:true}),set(100,5,{done:"false"}),
+    set(100,5,{w:{valueOf:()=>100}}),set(1e308,5,{u:"kg"}),set(100,Number.MAX_SAFE_INTEGER+1)];
+  assert.deepStrictEqual(R.workingSets(ex(bad)), []);
+  assert.deepStrictEqual(R.workingSets(ex([null,...bad,set(100,5)])), [{lb:100,w:100,u:"lb",r:5}]);
+  for (const start of [-Infinity,NaN,String(T-DAY),null,-9e15]) {
+    assert.deepStrictEqual(R.find([sess(3,ex([set(100,5)]),{start})],ex([set(110,5)]),T),[]);
+  }
+  assert.deepStrictEqual(R.find([sess(3,ex([set(100,5)]))],ex([set(110,5)]),Infinity),[]);
+});
+
+test("large histories do not exceed JavaScript argument limits", () => {
+  const rows = Array.from({length:150000},()=>set(100,8));
+  const prior = [sess(3,ex(rows))];
+  assert.deepStrictEqual(types(R.find(prior,ex([set(101,3)]),T)),["load"]);
+  assert.deepStrictEqual(types(R.find(prior,ex([set(100,9)]),T)),["reps"]);
+  assert.deepStrictEqual(R.find(prior,ex([set(100,8)]),T),[]);
+});
+
 test("load, reps-at-load and estimated-1RM records", () => {
   const prior = [sess(3, ex([set(135, 8), set(135, 8)]))];
   assert.deepStrictEqual(types(R.find(prior, ex([set(140, 5)]), T)), ["load"]);
