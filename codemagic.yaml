@@ -101,18 +101,23 @@ workflows:
     #       - 'scripts/check-ios-bridge.cjs'
     #       - 'scripts/testflight-verify.py'
     #       - 'scripts/testflight-verify-test.py'
+    #       - 'scripts/testflight-release-gate.cjs'
+    #       - 'scripts/testflight-release-gate.test.cjs'
     scripts:
       - name: Enforce owner opt-in and main-only distribution
         script: |
           set -euo pipefail
           node scripts/testflight-build-number.cjs --gate
+          node scripts/testflight-release-gate.cjs config
+          test ! -e build/testflight
+          test ! -e build/testflight-quarantine
       - name: Validate shared app and distribution checks
         script: |
           set -euo pipefail
           npm ci
           npm test
           node scripts/check-ios-bridge.cjs
-          node --test scripts/testflight-build-number.test.cjs
+          node --test scripts/testflight-build-number.test.cjs scripts/testflight-release-gate.test.cjs
           python3 scripts/testflight-verify-test.py
           cd mobile
           npm ci
@@ -134,12 +139,12 @@ workflows:
           xcode-project use-profiles --custom-export-options='{"testFlightInternalTestingOnly": true,"manageAppVersionAndBuildNumber": false}'
           xcode-project build-ipa --workspace "$workspace" --scheme "$scheme" \
             --export-options-plist "$HOME/export_options.plist" \
-            --config Release --ipa-directory "$CM_BUILD_DIR/build/testflight"
+            --config Release --ipa-directory "$CM_BUILD_DIR/build/testflight-quarantine"
       - name: Verify signed IPA identity, version and HealthKit
         script: |
           set -euo pipefail
           shopt -s nullglob
-          ipas=("$CM_BUILD_DIR"/build/testflight/*.ipa)
+          ipas=("$CM_BUILD_DIR"/build/testflight-quarantine/*.ipa)
           test "${#ipas[@]}" -eq 1
           ipa="${ipas[0]}"
           python3 scripts/testflight-verify.py ipa "$ipa" mobile/app.json
@@ -154,7 +159,7 @@ workflows:
           codesign -d --entitlements :- "$app" > "$tmp/entitlements.plist"
           security cms -D -i "$app/embedded.mobileprovision" > "$tmp/profile.plist"
           python3 scripts/testflight-verify.py signing "$tmp/profile.plist" "$tmp/entitlements.plist" "$HOME/export_options.plist"
-          python3 scripts/testflight-verify.py manifest "$ipa" mobile/app.json "$(git rev-parse HEAD)" build/testflight/manifest.json
+          python3 scripts/testflight-verify.py manifest "$ipa" mobile/app.json "$(git rev-parse HEAD)" build/testflight-quarantine/manifest.json
       - name: Generate internal What to Test notes
         script: |
           set -euo pipefail
@@ -176,10 +181,11 @@ workflows:
           lines += ["Test sign-in, saved workout and nutrition history, guided Coach, warm-up, voice logging, rest chimes, Bluetooth audio, interruptions, and screen-lock behavior."]
           Path("release_notes.json").write_text(json.dumps([{"language":"en-US","text":"\n".join(lines)}]))
           PYTHON
-      - name: Recheck owner distribution gate before upload
+      - name: Recheck owner gate and promote verified artifact before upload
         script: |
           set -euo pipefail
           node scripts/testflight-build-number.cjs --gate
+          node scripts/testflight-release-gate.cjs promote . "$(git rev-parse HEAD)"
     artifacts:
       - build/testflight/*.ipa
       - build/testflight/manifest.json
