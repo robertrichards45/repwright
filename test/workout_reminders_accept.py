@@ -92,10 +92,45 @@ async def main():
         await page.reload()
         await expect(card).to_have_count(0)
         await page.goto(BASE+"/#settings")
-        await config.get_by_label("Pause workout reminders through").fill("2026-12-10")
+        pause=config.get_by_label("Pause workout reminders through")
+        await pause.fill("2026-12-10")
+        # Simulate a connection status change after the real edit, before
+        # Save. netDot is independent proof that the event handler ran.
+        await pause.evaluate("""field=>{
+            window.reminderPauseBeforeRedraw=field;
+            document.querySelector('#netDot').hidden=true;
+            window.dispatchEvent(new Event('offline'));
+        }""")
+        await expect(page.locator("#netDot")).not_to_have_attribute("hidden","")
+        await expect(pause).to_have_value("2026-12-10")
+        await expect(pause).to_be_focused()
+        assert await pause.evaluate("field=>field===window.reminderPauseBeforeRedraw")
+        # Check the unsaved edit also survives after focus moves elsewhere.
+        await pause.blur()
+        await pause.evaluate("""()=>{
+            document.querySelector('#netDot').hidden=true;
+            window.dispatchEvent(new Event('offline'));
+        }""")
+        await expect(page.locator("#netDot")).not_to_have_attribute("hidden","")
+        await expect(pause).to_have_value("2026-12-10")
+        assert not (await page.evaluate("()=>RWDB.get('kv','workoutReminders')"))["settings"].get("pauseThrough")
+        # Deliberately delay this one IndexedDB save. Playwright's
+        # wait_for_function treats a Promise as truthy before it resolves,
+        # so an async predicate there cannot fence navigation on commit.
+        await page.evaluate("""()=>{
+            const save=RWDB.compareAndPutWorkoutReminders;
+            RWDB.compareAndPutWorkoutReminders=async (...args)=>{
+                await new Promise(resolve=>setTimeout(resolve,300));
+                return save(...args);
+            };
+        }""")
         await config.get_by_role("button",name="Save workout reminders").click()
-        # A matching toast from an earlier save can still be visible; wait for this setting on disk.
-        await page.wait_for_function("async()=>(await RWDB.get('kv','workoutReminders'))?.settings?.pauseThrough==='2026-12-10'")
+        for _ in range(80):
+            if await page.evaluate("async()=>(await RWDB.get('kv','workoutReminders'))?.settings?.pauseThrough==='2026-12-10'"):
+                break
+            await asyncio.sleep(.05)
+        else:
+            raise AssertionError("The vacation pause never committed")
         await page.goto(BASE+"/#today")
         for day,hour,visible in [(10,22,False),(11,1,False),(13,22,True)]:
             frozen=datetime(2026,12,day,hour,15,tzinfo=timezone.utc)

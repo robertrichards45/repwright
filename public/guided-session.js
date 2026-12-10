@@ -2362,7 +2362,7 @@ window.RWGuidedSession = (() => {
       routeEpoch++;
       revokeTypedPortionLease();
       if(session){
-        if(scopedWrite(session.pending?.command?.type)||session.pending?.kind==="assisted"||session.pending?.repeatVoice||earlierBpm(session.pending?.command?.type)||exactStrengthVoice(session.pending?.command?.type)||privateSetVoiceReview(session.pending))session.pending=null;
+        if(session.pending?.timerReviewVisible||scopedWrite(session.pending?.command?.type)||session.pending?.kind==="assisted"||session.pending?.repeatVoice||earlierBpm(session.pending?.command?.type)||exactStrengthVoice(session.pending?.command?.type)||privateSetVoiceReview(session.pending))session.pending=null;
         delete session.stationChoice;
         delete session.completeSetReceipt;
         delete session.privateSetUndo;
@@ -2374,7 +2374,7 @@ window.RWGuidedSession = (() => {
     window.addEventListener("pagehide",()=>{
       clearPhysicalReadback();
       routeEpoch++;
-      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
+      if(session?.pending?.timerReviewVisible||scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
       revokeTypedPortionLease();
       endNavigatedListen();
     });
@@ -2382,7 +2382,7 @@ window.RWGuidedSession = (() => {
       if(document.hidden)clearPhysicalReadback();
       if (!document.hidden) return;
       routeEpoch++;
-      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
+      if(session?.pending?.timerReviewVisible||scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
       revokeTypedPortionLease();
       if(!session)return;
       delete session.stationChoice;
@@ -2701,13 +2701,16 @@ window.RWGuidedSession = (() => {
         scope.applying = true;
         let result;
         try {
-          const action=approved?{...old.command,guidedReviewVisible:spokenApproval.visible}:old.command;
+          const timerVisible=old.timerReviewVisible;
+          if(timerVisible&&!timerVisible())return status("That timer review expired. No timer was changed.");
+          const action=approved?{...old.command,guidedReviewVisible:spokenApproval.visible}:
+            timerVisible?{...old.command,guidedReviewVisible:timerVisible}:old.command;
           result=await dispatchAction(old.command.type==="finish_workout"&&old.spokenFinishRequest&&nativeReview
             ?{...action,spokenRecap:true}:action);
         }
         catch(error){if(!scopedWrite(old.command.type))throw error;result={ok:false,reason:"storage"};}
         finally { scope.applying = false; }
-        if (session !== scope || !available()) return;
+        if (session !== scope || !available() || old.timerReviewVisible&&!old.timerReviewVisible()) return;
         render();
         const failure = result?.reason === "storage" ? "I couldn’t save that. Try the command again."
           : "The workout or timer changed, or that action is unavailable.";
@@ -3729,11 +3732,17 @@ window.RWGuidedSession = (() => {
         if(session===scope&&available()&&!document.hidden)return sayPrivateRest(result.message);
         return;
       }
+      const captureTimerReviewVisibility=()=>{
+        const owner=session, visit=routeEpoch, epoch=privateReviewEpoch, expires=Date.now()+90000;
+        const timerReviewVisible=()=>session===owner&&state().ACTIVE===ACTIVE&&routeEpoch===visit&&
+          privateReviewEpoch===epoch&&window.location?.hash==="#train"&&!document.hidden&&available()&&Date.now()<expires;
+        return timerReviewVisible;
+      };
       if(intervalEdit(command.type)){
         if(expectedPrompt&&!explicitFeedback)return sayPrivateRest("Tap Voice check-in to review a cardio timer change.");
         const review=localIntervalReview?.(ACTIVE,command.type);
         if(!review?.ok){markRestReadOnlyTopic();return sayPrivateRest(review?.message||"No cardio interval is available.");}
-        return propose({kind:"action",privateRead:true,command:{...command,target:review.target}},
+        return propose({kind:"action",privateRead:true,timerReviewVisible:captureTimerReviewVisibility(),command:{...command,target:review.target}},
           review.title+"? "+review.location+". Confirm or cancel.");
       }
       if(restEdit(command.type)){
@@ -3742,7 +3751,7 @@ window.RWGuidedSession = (() => {
           markRestReadOnlyTopic();
           return status(review?.message||"No lifting rest timer is running.");
         }
-        return propose({kind:"action",privateRead:true,command:{...command,target:review.target,deadline:review.deadline}},
+        return propose({kind:"action",privateRead:true,timerReviewVisible:captureTimerReviewVisibility(),command:{...command,target:review.target,deadline:review.deadline}},
           review.title+"? Confirm or cancel. Your workout log will stay unchanged.");
       }
       const phaseOrigin=scopedReviewOrigin, phaseNow=Date.now();

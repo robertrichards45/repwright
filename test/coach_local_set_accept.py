@@ -1724,7 +1724,8 @@ async def wake_ordinary_set_receipt(browser,mode):
       const row=(id,t,side)=>({id,t,...(side?{side}:{}),done:false,r:'',w:'',u:'lb'});
       const previous={...row('left','n',realSide?'L':null),
         ...{}};
-      if(mode==='natural-prefix')Object.assign(previous,{done:true,at:now-15000,w:'125',r:'7'});
+      if(mode==='natural-prefix'||mode.startsWith('reuse-'))
+        Object.assign(previous,{done:true,at:now-15000,w:'125',r:'7',u:mode==='reuse-unit'?'kg':'lb'});
       if(mode==='natural-warmup')previous.t='w';
       const pending=realSide?row(mode==='duplicate'?'left':'right','n',mode==='malformed'?'L':'R'):row('regular','n');
       const lift={uid:'lift',exId:realSide?'half-kneeling-single-arm-cable-row':'barbell-bench-press',
@@ -1792,6 +1793,85 @@ async def wake_ordinary_set_receipt(browser,mode):
             "natural-compound":"8 reps at 135 pounds and it was hard","natural-previous":"I did 8 reps at 135 pounds last week",
             "natural-legacy-got":"I got 8 reps at 135 pounds","natural-legacy-bodyweight":"I did 8 reps bodyweight"}.get(
                 mode,"I did 8 reps at 135 pounds" if mode.startswith("natural-") else "First set done: 8 reps at 135 pounds")
+    if mode.startswith("reuse-"):
+        phrase={"reuse-invalid":"Same weight",
+                "reuse-ambiguous":"I did ten or twelve reps at the same weight"}.get(mode,"I did ten reps at the same weight")
+        status=panel.locator("#liveCoachStatus")
+        button=panel.get_by_role("button",name="Confirm set",exact=True)
+        if mode=="reuse-mixed-client":
+            # A per-file cache can pair new app.js with a live-coach.js that
+            # doesn't affirm exact same-load approval support yet.
+            await page.evaluate("()=>delete RWLiveCoach.exactWakeSameLoad")
+        if mode=="reuse-mixed-db":
+            await page.evaluate("()=>delete RWDB.guardsActiveWriteLease")
+        await reply(ident,phrase)
+        if mode in ("reuse-invalid","reuse-ambiguous","reuse-unit","reuse-mixed-client","reuse-mixed-db"):
+            if mode in ("reuse-mixed-client","reuse-mixed-db"):
+                await expect(status).to_contain_text("Reload app update")
+            await expect(status).to_contain_text("Nothing was logged")
+            await expect(button).not_to_be_visible()
+            await page.clock.run_for(250)
+            assert await read()==before and await count()==1 and not posts and not errors
+        else:
+            await expect(status).to_contain_text("set 2: 10 reps at 125 lb.")
+            await expect(status).to_contain_text("Confirm this same load set")
+            assert await read()==before and await count()==1
+            assert any("set 2: 10 reps at 125 lb." in line for line in await words())
+            await button.evaluate("button=>button.click()")
+            assert await read()==before
+            if mode=="reuse-trusted":
+                await button.click()
+                await expect(status).to_contain_text("Saved Barbell bench press, set 2: 10 reps at 125 lb.")
+                saved=await read()
+                assert saved["exercises"][0]["sets"][0]==before["exercises"][0]["sets"][0]
+                assert saved["exercises"][0]["sets"][1]["done"]
+                assert await count()==1 and not posts and not errors
+                await ctx.close()
+                print("PASS wake-origin exact same-load review: reuse-trusted")
+                return
+            if mode=="reuse-stale":
+                await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+                  w.exercises[0].sets[0].w='145';await RWDB.put('kv','active',w);}""")
+                before=await read()
+            if mode=="reuse-hidden":
+                await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+                  document.dispatchEvent(new Event('visibilitychange'));}""")
+            await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+            if mode in ("reuse-stale","reuse-hidden"):
+                await page.clock.run_for(350)
+                assert await count()==1 and await read()==before
+            else:
+                await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
+                fresh=await token()
+                assert fresh!=ident
+                await reply(ident,"Confirm this same load set")
+                assert await read()==before
+                if mode=="reuse-late-stale":
+                    await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+                      w.exercises[0].sets[0].w='145';await RWDB.put('kv','active',w);}""")
+                    before=await read()
+                await reply(fresh,"Yes" if mode=="reuse-bare" else
+                    "Confirm this set" if mode=="reuse-unscoped" else "Confirm this same load set")
+                if mode=="reuse-save":
+                    await expect(status).to_contain_text("Saved Barbell bench press, set 2: 10 reps at 125 lb.")
+                    saved=await read()
+                    first,second=saved["exercises"][0]["sets"]
+                    assert first==before["exercises"][0]["sets"][0]
+                    assert second["done"] and second["r"]=="10" and second["w"]=="125" and second["u"]=="lb"
+                    assert saved["restSource"]=={"exercise":"lift","set":second["id"],"at":second["at"]}
+                    assert saved["restEnd"]-second["at"]==30000
+                    await page.wait_for_function("()=>sameWords.includes('Set saved.')")
+                    before=saved
+                else:
+                    await expect(status).to_contain_text("Nothing was logged")
+                await reply(fresh,"Confirm this same load set")
+                await page.clock.run_for(250)
+                assert await read()==before and await count()==2
+            if mode!="reuse-save":assert "Set saved." not in await words()
+            assert not posts and not errors,(posts,errors)
+        await ctx.close()
+        print(f"PASS wake-origin exact same-load review: {mode}")
+        return
     await reply(ident,phrase)
     if mode.startswith("natural-legacy-"):
         status=panel.locator("#liveCoachStatus")
@@ -4518,6 +4598,9 @@ async def main():
         for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale",
                      "natural-question","natural-same","natural-compound","natural-previous",
                      "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-legacy-got","natural-legacy-bodyweight"):
+            await wake_ordinary_set_receipt(browser,mode)
+        for mode in ("reuse-save","reuse-trusted","reuse-bare","reuse-unscoped","reuse-stale","reuse-late-stale","reuse-hidden",
+                     "reuse-invalid","reuse-ambiguous","reuse-unit","reuse-mixed-client","reuse-mixed-db"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout",
                      "passive-natural-answer","passive-final-natural-answer","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",

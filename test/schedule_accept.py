@@ -167,12 +167,28 @@ async def coach_night_shift_move(browser, mode):
                 if mode=="undo-active": assert (active["programId"],active["wk"],active["dow"])==("night-shift",1,3)
             await expect(page.locator("#coachIn")).to_be_focused()
             assert await page.evaluate("()=>window.__rw.state.ACTIVE===null&&window.__rw.state.SESS.length===0")
+            await page.evaluate("""()=>{
+                window.undoNotices=[];
+                const collect=records=>{
+                    for(const record of records)for(const node of record.addedNodes)
+                        if(node.matches?.('.toast'))window.undoNotices.push(node.textContent);
+                };
+                new MutationObserver(collect).observe(document.body,{childList:true});
+            }""")
             await undo.click()
             if mode=="undo-unrelated":
-                # A legitimate peer refresh may replace the success toast.
-                await page.wait_for_function("async()=> !Object.keys((await RWDB.get('kv','state')).dayOverrides||{}).length")
+                # Poll the awaited durable value. A Promise is not a polling predicate.
+                for _ in range(80):
+                    if await page.evaluate("async()=> !Object.keys((await RWDB.get('kv','state')).dayOverrides||{}).length"):
+                        break
+                    await asyncio.sleep(.05)
+                else:
+                    raise AssertionError("Undo did not remove the linked overrides")
             else:
-                await expect(note).to_contain_text("This move wasn’t undone.")
+                # Another-window sync can replace the visible toast after the
+                # refusal was rendered. Assert it was shown, then check durable state.
+                await page.wait_for_function("""()=>undoNotices.some(t=>t.includes('This move wasn’t undone.')||
+                    t.includes('is already logged; its schedule won’t be moved again.'))""")
             after=await read()
             assert (after["plan"],after["active"],after["history"])==(before_undo["plan"],before_undo["active"],before_undo["history"])
             if mode=="undo-unrelated":
