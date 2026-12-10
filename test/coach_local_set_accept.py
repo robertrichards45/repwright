@@ -2033,11 +2033,16 @@ async def talk_feedback_shortcut(browser,mode):
                         "passive-bare-rating":"Heavy",
                         "passive-rest-command-rating":"That felt easy, extend rest 10 seconds",
                         "passive-rest-changed-rating":"That felt easy",
-                        "passive-lift-changed-rating":"That felt easy"}
+                        "passive-lift-changed-rating":"That felt easy",
+                        "passive-rir-uncertain":"That felt easy, I had about two reps in reserve",
+                        "passive-rir-pain":"That felt easy, I had two reps in reserve, but my knee hurts",
+                        "passive-rir-rest-changed":"That felt easy, I had two reps in reserve",
+                        "passive-rir-existing":"That felt easy, I had two reps in reserve"}
             if mode in negatives:
-                if mode in ("passive-rest-changed-rating","passive-lift-changed-rating"):
+                if mode in ("passive-rest-changed-rating","passive-lift-changed-rating","passive-rir-rest-changed","passive-rir-existing"):
                     await page.evaluate("""async mode=>{const w=await RWDB.get('kv','active');
                       if(mode==='passive-lift-changed-rating')w.exercises[0].exId='dumbbell-bench-press';
+                      else if(mode==='passive-rir-existing')w.exercises[0].sets[0].rir=4;
                       else w.restEnd+=1000;
                       await RWDB.put('kv','active',w);}""",mode)
                 baseline=await read()
@@ -2054,12 +2059,20 @@ async def talk_feedback_shortcut(browser,mode):
             natural={"passive-natural-answer":("That felt easy","easy","Too easy"),
                      "passive-final-natural-answer":("A little too heavy","hard","Too hard")}
             text,effort,note=natural.get(mode,("This set felt about right","right","About right"))
+            rir={"passive-rir-two":2,"passive-rir-zero":0}.get(mode)
+            if rir is not None:
+                text="That felt easy, I had two reps in reserve" if rir==2 else "This set felt hard, and I had zero reps left"
+                effort,note=("easy" if rir==2 else "hard"),""
             await reply(feedback_token,text)
             await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+            if rir is not None:
+                await expect(status).to_contain_text(f"{rir} reps in reserve saved.")
             after=await read()
             assert after['exercises'][0]['sets'][0]['feedback']=={'effort':effort,'note':note,'stoppedEarly':False}
             restored=copy.deepcopy(after)
             del restored['exercises'][0]['sets'][0]['feedback']
+            if rir is not None:
+                assert restored['exercises'][0]['sets'][0].pop('rir')==rir
             assert restored==exact
             await reply(feedback_token,"Too hard")
             await page.clock.run_for(300)
@@ -4390,6 +4403,7 @@ async def main():
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout",
                      "passive-natural-answer","passive-final-natural-answer","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",
+                     "passive-rir-two","passive-rir-zero","passive-rir-uncertain","passive-rir-pain","passive-rir-rest-changed","passive-rir-existing",
                      "passive-final-answer","passive-final-timer","passive-final-rest-changed","passive-final-close","passive-final-short-rest","passive-final-overall"):
             await talk_feedback_shortcut(browser,mode)
         for mode in ("sided","left","rest","optout","amrap","malformed","duplicate","timer","custom","warmup","warmup-skipped"):

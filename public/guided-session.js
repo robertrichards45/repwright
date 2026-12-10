@@ -425,7 +425,7 @@ window.RWGuidedSession = (() => {
            workout.exercises.flatMap(row=>row.sets).filter(row=>row.id===set.id).length!==1||!valid())return null;
         return {verify:async()=>valid()&&workoutTarget(await window.RWDB.get("kv","active").catch(()=>null))===expected&&valid(),
           apply:async words=>{
-            const noWrite={text:"Nothing was saved. Give one exact set rating, or use Tap to answer."};
+            const noWrite={text:"Nothing was saved. Give one exact set rating with optional reps in reserve, or use Tap to answer."};
             const text=typeof words==="string"?words.trim():"";
             const reply=/^(?:(?:this set|the set) (?:felt|was) )?(too easy|about right|too hard)[.!]?$/i.exec(text);
             // Only single, unambiguous verdicts in this exact owned prompt.
@@ -433,13 +433,20 @@ window.RWGuidedSession = (() => {
             const rating=reply?{"too easy":"Too easy","about right":"About right","too hard":"Too hard"}[reply[1].toLowerCase()]:
               /^that felt easy[.!]?$/i.test(text)?"Too easy":
               /^a little too heavy[.!]?$/i.test(text)?"Too hard":null;
-            if(!rating||!valid())return noWrite;
-            const result=await savePromptAnswer(target,rating,{verifyReviewedSet:true,exactTalkFeedbackLease:valid});
+            // A short answer to this one owned card can instead give both
+            // actual values. Keep only structured values, never the utterance.
+            const anchored=/^(?:this set|that set|that) (?:felt|was) /i.test(text);
+            const pair=anchored?RWGuided.parseSetEffortRir(text.replace(/^(?:that set|that) /i,"this set ")):null;
+            const paired=pair&&!pair.invalid;
+            if((!rating&&!paired)||!valid())return noWrite;
+            const result=await savePromptAnswer(target,paired?"":rating,{verifyReviewedSet:true,
+              exactTalkFeedbackLease:valid,...(paired?{exactTalkRir:pair}:{})});
             if(!result?.ok)return {text:result?.reason==="unverified"?
               "I couldn’t verify whether the feedback saved. Check Train before trying again.":noWrite.text};
             if(scope.deferredPrompt===target)delete scope.deferredPrompt;
             token.refreshFeedback?.();
-            return {text:`Saved feedback for ${exercise.name}, set ${setNumber(exercise,exercise.sets.indexOf(set))}.`,
+            return {text:`Saved feedback for ${exercise.name}, set ${setNumber(exercise,exercise.sets.indexOf(set))}.`+
+                (paired?` ${pair.rir} reps in reserve saved.`:""),
               saved:true,receiptAllowed:()=>ownsPanel()&&!document.hidden&&!micMuted()&&state().ACTIVE===workout&&
                 routeEpoch===visit&&ownsRest()&&deadline-Date.now()>=8000&&restPhoneReadbackEnabled()};
           }};
