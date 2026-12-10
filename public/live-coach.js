@@ -309,7 +309,7 @@ window.RWLiveCoach = (() => {
       speech.controller.abort();
       speech = null;
     }
-    function listenOnce(feedbackKey, automatic = false, deliberate = false) {
+    function listenOnce(feedbackKey, automatic = false, deliberate = false, fromWake = false) {
       if (!onDeviceCheckIn || locallyMuted || speech || call || document.hidden) return;
       if (feedbackKey) attemptedFeedback = feedbackKey;
       stopPlayback();
@@ -328,7 +328,7 @@ window.RWLiveCoach = (() => {
         stopSpeech(); controls();
         status.textContent = "Mic off. Tap to speak when you’re ready.";
       },automatic ? FEEDBACK_LISTEN_MS : 18000);
-      try{if(native({type:"guidedListen", id:current.id})===false)throw Error("Microphone bridge unavailable");}
+      try{if(native({type:"guidedListen", id:current.id,...(fromWake?{source:"wake"}:{})})===false)throw Error("Microphone bridge unavailable");}
       catch{clearTimeout(current.timeout);current.controller.abort();speech=null;controls();status.textContent="Microphone unavailable. Try Tap to speak or type your command.";}
     }
     function reviewWorkoutCheckIn(words) {
@@ -1192,7 +1192,7 @@ window.RWLiveCoach = (() => {
     // A recognized wake phrase opens a single local command capture, not a
     // paid streaming session. It never grants a private write lease.
     if(wakeStart&&!previewOnly&&!document.hidden&&dialog.isConnected&&onDeviceCheckIn&&!locallyMuted){
-      if(!speech&&!feedback?.get())listenOnce(undefined,false,false);
+      if(!speech&&!feedback?.get())listenOnce(undefined,false,false,true);
     }else if(autoStart&&!explicitStartOnly)void connect();
   }
   return {open};

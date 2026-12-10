@@ -222,3 +222,24 @@ test('browser restores after one unexpected shutdown with delay and stops after 
   h.lease(false);await h.restore();assert.equal(h.ready(),true);
   assert.equal(S.settings.coachWakeEnabled,true);
 });
+
+test('wake command capture keeps music mixing and ordinary tap retains existing voice processing',async()=>{
+  const h=nativeWakeHarness();
+  const output=[];
+  await h.api.listenOnce(result=>output.push(result),true);
+  assert.equal(h.starts.length,1);
+  assert.equal(h.starts[0].iosVoiceProcessingEnabled,false);
+  assert.equal(h.starts[0].iosCategory.mode,'default');
+  assert.ok(h.starts[0].iosCategory.categoryOptions.includes('mixWithOthers'));
+  assert.ok(h.starts[0].iosCategory.categoryOptions.includes('allowBluetoothA2DP'));
+  assert.ok(!h.starts[0].iosCategory.categoryOptions.includes('allowBluetooth'));
+  h.result('Play workout music');
+  assert.equal(output[0].text,'Play workout music');
+  await h.api.listenOnce(result=>output.push(result));
+  assert.equal(h.starts.length,2);
+  assert.equal(h.starts[1].iosVoiceProcessingEnabled,true);
+  assert.ok(h.starts[1].iosCategory.categoryOptions.includes('allowBluetooth'));
+  h.events.get('end')();
+  assert.equal(output.length,2);
+  assert.equal(h.timers.size,0);
+});

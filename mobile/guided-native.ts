@@ -97,8 +97,8 @@ export function stopGuidedNative() {
   stopListening?.();
 }
 
-export async function listenOnce(dispatch: (result: ListenResult) => void) {
-  if (stopListening || AppState.currentState !== 'active') return;
+export async function listenOnce(dispatch: (result: ListenResult) => void, preserveMusic = false) {
+  if (stopListening || AppState.currentState !== 'active') { dispatch({notice:'The microphone is busy. Try again when ready.'}); return; }
   const interruptedWake = stopCoachWake();
   stopGuidedPlayback();
   let finished = false, started = false;
@@ -142,12 +142,17 @@ export async function listenOnce(dispatch: (result: ListenResult) => void) {
       recognition.addListener('error', () => finish({ notice: 'Voice check-in was interrupted. Try again or type it.' }, true)),
     );
     timeout = setTimeout(() => finish({ notice: 'Mic off. Check in again when you’re ready.' }), 7000);
+    // Wake-triggered commands keep the same audio category as passive wake.
+    // The built-in mic with A2DP output avoids a forced HFP route transition.
+    // Deliberate tap-to-speak retains its existing Bluetooth mic processing.
+    started = true;
     recognition.start({
       lang: 'en-US', requiresOnDeviceRecognition: true, continuous: false, interimResults: false,
-      addsPunctuation: false, iosVoiceProcessingEnabled: true,
-      iosCategory: { category: 'playAndRecord', categoryOptions: ['mixWithOthers', 'allowBluetooth', 'allowBluetoothA2DP', 'defaultToSpeaker'] },
+      addsPunctuation: false, iosVoiceProcessingEnabled: !preserveMusic,
+      iosCategory: preserveMusic
+        ? { category: 'playAndRecord', mode: 'default', categoryOptions: ['defaultToSpeaker', 'allowBluetoothA2DP', 'mixWithOthers'] }
+        : { category: 'playAndRecord', categoryOptions: ['mixWithOthers', 'allowBluetooth', 'allowBluetoothA2DP', 'defaultToSpeaker'] },
     });
-    started = true;
   } catch {
     finish({ notice: 'On-device dictation could not start. Type your check-in.' });
   }
