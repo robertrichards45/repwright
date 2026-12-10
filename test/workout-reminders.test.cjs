@@ -280,3 +280,32 @@ test('mocked native reminder reconciliation verifies receipts, isolates rest ale
  assert.equal(rows.size,2);assert.ok([...rows.keys()].some(k=>k.includes(second.id)));
  granted=false;assert.deepEqual(await sync([first],false),{status:'permission-required',count:0});assert.equal(rows.size,1);
 });
+
+
+test('native notification tap accepts only the default action for a tagged workout reminder',()=>{
+ const fs=require('node:fs');
+ const native=fs.readFileSync(require.resolve('../mobile/App.tsx'),'utf8');
+ const start=native.indexOf('function workoutReminderTap('),end=native.indexOf('const BRIDGE =',start);
+ assert.ok(start>=0&&end>start);
+ const helper=native.slice(start,end).replace('response: Notifications.NotificationResponse | null','response');
+ const tap=new Function('Notifications','WORKOUT_ALERT_PREFIX',helper+'\nreturn workoutReminderTap;')({DEFAULT_ACTION_IDENTIFIER:'default'},'beyondrep-workout-reminder:');
+ const id='beyondrep-workout-reminder:2026-12-11:123';
+ const valid={actionIdentifier:'default',notification:{request:{identifier:id,content:{data:{kind:'beyondrep-workout-reminder'}}}}};
+ assert.equal(tap(valid),id);
+ assert.equal(tap({...valid,actionIdentifier:'dismiss'}),null);
+ for(const request of [{identifier:'rest-alert',content:{data:{kind:'beyondrep-workout-reminder'}}},{identifier:id,content:{data:{kind:'other'}}},{identifier:id,content:{}},{identifier:id}])
+  assert.equal(tap({...valid,notification:{request}}),null);
+ assert.equal(tap(null),null);
+});
+test('opening workout reminder never interrupts an active session or acts before app load',()=>{
+ const fs=require('node:fs');
+ const web=fs.readFileSync(require.resolve('../public/app.js'),'utf8');
+ const start=web.indexOf('function openWorkoutReminderFromPhone()'),end=web.indexOf('window.addEventListener("rw-workout-reminder-open"',start);
+ assert.ok(start>=0&&end>start);
+ const events=[];
+ const fixture=new Function('go','toast','refreshWorkoutReminder','let appLoaded=true,ACTIVE=null;\n'+web.slice(start,end)+'\nreturn {open:openWorkoutReminderFromPhone,set:(loaded,active)=>{appLoaded=loaded;ACTIVE=active;}};')(x=>events.push(['go',x]),x=>events.push(['toast',x]),()=>events.push(['refresh']));
+ fixture.open();assert.deepEqual(events,[['go','today'],['refresh']]);
+ events.length=0;fixture.set(true,{id:'active'});fixture.open();
+ assert.equal(events.length,1);assert.equal(events[0][0],'toast');
+ events.length=0;fixture.set(false,null);fixture.open();assert.deepEqual(events,[]);
+});
