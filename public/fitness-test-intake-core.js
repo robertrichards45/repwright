@@ -50,11 +50,14 @@ function prepareIntake(snapshot,input={}) {
     if(review?.status!=='review'||!review.draft||!date(today)||typeof label!=='string'||!label.trim()||!Array.isArray(available))
       throw Error('Review the fitness training setup first.');
     const d=review.draft;
+    if(!integer(d.age,18,120))throw Error('Review the adult fitness training setup first.');
+    if(!Array.isArray(d.equipmentIds)||d.equipmentIds.length>100||d.equipmentIds.some(v=>typeof v!=='string'||! /^[A-Za-z0-9_-]{1,80}$/.test(v)))
+      throw Error('Review the saved equipment selection first.');
     if(!integer(d.daysPerWeek,1,7)||!integer(d.minutesPerSession,15,180)||!['beginner','intermediate','advanced'].includes(d.experience))
       throw Error('The program builder needs at least 15 minutes per session.');
-    if(d.asOf!==today||d.testDate&&(!date(d.testDate)||d.testDate<today))throw Error('Review the setup again for today.');
+    if(d.asOf!==today||d.testDate!==null&&(!date(d.testDate)||d.testDate<today))throw Error('Review the setup again for today.');
     const gear=(d.equipmentIds||[]).filter(k=>k!=='bw'&&available.includes(k));
-    const unsupported=(d.equipmentIds||[]).filter(k=>k!=='bw'&&!available.includes(k)).map(k=>gearLabels[k]||'other equipment');
+    const unsupported=(d.equipmentIds||[]).filter(k=>k!=='bw'&&!available.includes(k)).map(k=>own(gearLabels,k)?gearLabels[k]:'other equipment');
     return {days:Math.min(6,d.daysPerWeek),minutes:Math.min(120,Math.floor(d.minutesPerSession/5)*5),
       experience:d.experience==='beginner'?'new':d.experience,gear:[...new Set(gear)],unsupported:[...new Set(unsupported)],
       eventDate:d.testDate||'',outcome:'Prepare for '+label.trim().slice(0,160),
