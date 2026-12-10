@@ -1,6 +1,8 @@
 """Read-only microphone diagnostic and accurate platform capability labels."""
 import asyncio
+import io
 import os
+import wave
 from datetime import datetime, timedelta, timezone
 
 from playwright.async_api import async_playwright, expect
@@ -95,6 +97,98 @@ async def rearm_existing_rest(browser):
     await other.close()
     assert not provided
     await ctx.close()
+
+
+def diagnostic_wav():
+    clip=io.BytesIO()
+    with wave.open(clip,"wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(bytes(45*8000*2))
+    return clip.getvalue()
+
+
+async def interrupted_device_tone(browser):
+    """An abandoned Help speaker check must not play after returning."""
+    c=await browser.new_context(service_workers='block',viewport={'width':390,'height':844});bad=[]
+    async def guard(r):
+     if not r.request.url.startswith(BASE+'/') or r.request.method!='GET':bad.append(r.request.url);return await r.abort()
+     if r.request.url.endswith('/api/health'):return await r.fulfill(json={'ok':True,'ai':False})
+     return await r.continue_()
+    await c.route("**/*",guard)
+    await c.add_init_script("""window.RW_NATIVE={platform:'ios',guidedCoach:true};window.bridge=[];window.audioTrace=[];
+     window.ReactNativeWebView={postMessage:x=>bridge.push(JSON.parse(x))};
+     const NativeAudio=window.Audio; window.qaPlayers=[];
+     window.Audio=function(...args){const player=new NativeAudio(...args);qaPlayers.push(player);return player;};
+     window.AudioContext=class{
+       constructor(){this.state='suspended';this.currentTime=0;this.destination={};}
+       resume(){if(!window.holdTestTone){this.state='running';return Promise.resolve();}
+         return new Promise(done=>{window.releaseTestTone=()=>{if(this.state!=='closed')this.state='running';done();};});}
+       close(){this.state='closed';audioTrace.push('closed');return Promise.resolve();}
+       createOscillator(){return {frequency:{},connect(){},start(){audioTrace.push(this.frequency.value);},
+         stop(){queueMicrotask(()=>this.onended?.());}};}
+       createGain(){return {connect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}}};}
+     };
+    """)
+    page=await c.new_page(); await page.goto(BASE+'/#train')
+    await page.get_by_role('button',name='Blank workout',exact=True).wait_for()
+    await page.evaluate("""async()=>{const now=Date.now();
+      await RWDB.put('kv','active',{id:'diagnostic-workout',name:'Checkpoint',start:now-90000,restEnd:now+100000,restFor:'Bench',
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:8,rest:30},sets:[{id:'one',t:'n',w:'135',r:'8',done:true,at:now-10000},{id:'two',t:'n',done:false}]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    music=page.get_by_role("dialog",name="Workout music",exact=True)
+    await music.locator("#rwAudioFile").set_input_files({"name":"Diagnostic music.wav","mimeType":"audio/wav","buffer":diagnostic_wav()})
+    await music.get_by_role("button",name="Play",exact=True).click()
+    await expect(music.get_by_role("status")).to_have_text("Playing: Diagnostic music.wav")
+    await music.get_by_role("button",name="Done",exact=True).click()
+    await page.evaluate("""()=>{window.originalMusic=qaPlayers.find(a=>a.src.startsWith('blob:'));originalMusic.currentTime=7;
+      window.musicSrc=originalMusic.src; window.musicEvents=[];
+      for(const event of ['pause','play','ended'])originalMusic.addEventListener(event,()=>musicEvents.push(event));
+      location.hash='help';}""")
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    baseline=await read()
+    tone=page.get_by_role("button",name="Play a short audio test")
+    await tone.evaluate("button=>button.click()")
+    assert await page.evaluate("()=>audioTrace.filter(v=>v===660).length")==0
+    await tone.click()
+    await expect(page.locator("#deviceToneStatus")).to_contain_text("Test tone finished")
+    assert await page.evaluate("()=>audioTrace.filter(v=>v===660).length")==1
+    assert await page.evaluate("()=>!originalMusic.paused&&originalMusic.src===musicSrc&&originalMusic.currentTime>=7&&musicEvents.length===0")
+    assert await read()==baseline and not bad,bad
+    print("PASS one deliberate Help tone; same app-owned track continues and workout/rest/History unchanged")
+    await page.evaluate("()=>holdTestTone=true")
+    await tone.click()
+    await page.wait_for_function("()=>!!window.releaseTestTone")
+    await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));
+      window.finishedAbandonedTone=releaseTestTone;holdTestTone=false;}""")
+    await expect(tone).to_be_enabled()
+    await expect(page.locator("#deviceToneStatus")).to_have_text("")
+    assert await page.evaluate("()=>audioTrace.filter(v=>v===660).length")==1
+    await tone.click()
+    await expect(page.locator("#deviceToneStatus")).to_contain_text("Test tone finished")
+    await page.evaluate("()=>finishedAbandonedTone()")
+    await expect(tone).to_be_enabled()
+    assert await page.evaluate("()=>audioTrace.filter(v=>v===660).length")==2
+    assert await page.evaluate("()=>!originalMusic.paused&&originalMusic.src===musicSrc&&originalMusic.currentTime>=7&&musicEvents.length===0")
+    await page.evaluate("()=>{holdTestTone=true;releaseTestTone=null;}")
+    await tone.click()
+    await page.wait_for_function("()=>!!window.releaseTestTone")
+    await page.evaluate("()=>location.hash='train'")
+    await expect(tone).to_have_count(0)
+    await page.evaluate("()=>location.hash='help'")
+    await expect(tone).to_be_enabled()
+    await page.evaluate("()=>{holdTestTone=false;releaseTestTone();}")
+    await expect(page.locator("#deviceToneStatus")).to_have_text("")
+    assert await page.evaluate("()=>audioTrace.filter(v=>v===660).length")==2
+    assert await read()==baseline and not bad,bad
+    print("PASS abandoned Help tone isolated; fresh trusted retry works and workout/music are unchanged")
+    await c.close()
 
 
 async def main():
@@ -301,6 +395,7 @@ async def main():
         assert await page.evaluate("()=>window.bridge.filter(x=>x.type==='guidedStop').length")>=2
         assert not errors, errors
         await rearm_existing_rest(browser)
+        await interrupted_device_tone(browser)
         await browser.close()
     print("PASS Chromium: native microphone fixture isolated from workout/AI, browser capability labels, local timers and stale alarm cancellation")
 

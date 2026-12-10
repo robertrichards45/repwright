@@ -8411,25 +8411,41 @@ function startDeviceMicCheck(){
   native({type:"guidedListen",id});
   deviceMicCheckTimeout=setTimeout(()=>{if(deviceMicCheck===id)stopDeviceMicCheck("No phrase heard. Check iPhone microphone and speech-recognition permissions, then try again.");},15000);
 }
+let deviceToneCheck=null;
+function stopDeviceToneCheck(check=deviceToneCheck){
+  if(!check||deviceToneCheck!==check)return;
+  deviceToneCheck=null;
+  check.controller.abort();
+  const context=check.context;
+  try{void Promise.resolve(context?.close()).catch(()=>{});}catch{}
+  if(check.button.isConnected)check.button.disabled=false;
+}
+window.addEventListener("hashchange",()=>stopDeviceToneCheck());
+window.addEventListener("pagehide",()=>stopDeviceToneCheck());
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceToneCheck();});
 async function playDeviceToneCheck(){
   if(route()!=="help"||document.hidden)return;
   const out=$("#deviceToneStatus"),button=$('[data-act="deviceToneCheck"]'),Audio=window.AudioContext||window.webkitAudioContext;
   if(!out||!button||button.disabled)return;
   if(!Audio){out.textContent="This browser can’t play the local test tone.";return;}
+  if(deviceToneCheck)stopDeviceToneCheck();
+  const check=deviceToneCheck={button,controller:new AbortController(),context:null};
+  const owns=()=>deviceToneCheck===check&&route()==="help"&&!document.hidden&&out.isConnected&&button.isConnected;
+  const cancelled=new Promise(done=>check.controller.signal.addEventListener("abort",done,{once:true}));
   button.disabled=true;
-  let context=null;
+  out.textContent="";
   try{
-    context=new Audio();
-    await context.resume();
-    if(route()!=="help"||document.hidden||!out.isConnected)return;
+    const context=check.context=new Audio();
+    await Promise.race([context.resume(),cancelled]);
+    if(!owns())return;
     const tone=context.createOscillator(),gain=context.createGain(),now=context.currentTime;
     tone.frequency.value=660;gain.gain.setValueAtTime(.09,now);
     gain.gain.exponentialRampToValueAtTime(.001,now+.32);
     tone.connect(gain);gain.connect(context.destination);
-    await new Promise(resolve=>{tone.onended=resolve;tone.start(now);tone.stop(now+.34);});
-    if(out.isConnected)out.textContent="Test tone finished. If you didn’t hear it, check your media volume and headphone connection.";
-  }catch{if(out.isConnected)out.textContent="Couldn’t play the local test tone.";}
-  finally{try{await context?.close();}catch{}if(button.isConnected)button.disabled=false;}
+    await Promise.race([new Promise(resolve=>{tone.onended=resolve;tone.start(now);tone.stop(now+.34);}),cancelled]);
+    if(owns())out.textContent="Test tone finished. If you didn’t hear it, check your media volume and headphone connection.";
+  }catch{if(owns())out.textContent="Couldn’t play the local test tone.";}
+  finally{stopDeviceToneCheck(check);}
 }
 VIEWS.help = () => {
   const h = SERVER.health, online = navigator.onLine;
@@ -16750,7 +16766,7 @@ document.addEventListener("click", async e => {
     case "reportShare": shareReport(b.dataset.id); break;
     case "reportDelete": S.reportOutbox = (S.reportOutbox || []).filter(x => x.report.id !== b.dataset.id); await saveState(); render(); break;
     case "deviceMicCheck": startDeviceMicCheck();break;
-    case "deviceToneCheck": await playDeviceToneCheck();break;
+    case "deviceToneCheck": if(e.isTrusted)await playDeviceToneCheck();break;
     case "statusCheck": await refreshHealth(); render(); break;
     case "memDel": case "memEdit": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
     case "startDay": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startDay(+b.dataset.wk, +b.dataset.dow); break;
