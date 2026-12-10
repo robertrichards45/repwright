@@ -441,6 +441,7 @@ test("recognized wake opens one local command window without starting paid strea
   assert.equal(unusedAudioPauses,0,"unused player is not touched during microphone handoff");
   assert.equal(native.length,1,"one local microphone window");
   assert.equal(native[0].type,"guidedListen");
+  assert.equal(native[0].source,"wake","preserve the native music audio route");
   assert.equal(networkCalls,0);
   assert.deepEqual(commands,[],"the wake phrase itself is not a command");
   const receive = listeners.get("rw-guided-result");
