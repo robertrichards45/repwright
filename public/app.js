@@ -986,7 +986,8 @@ VIEWS.today = () => {
   </section>` : "";
   const ns = nx ? nx.day : null;
   const when = nx ? (nx.inDays === 0 ? "Today" : nx.inDays === 1 ? "Tomorrow" : DOWL[nx.date.getDay()]) : "";
-  const wkStart = RWDB.workoutDayBounds(mondayOf(workoutDate()).setHours(12),S).from;
+  const weekStartDate=mondayOf(workoutDate());weekStartDate.setHours(12);
+  const wkStart=RWDB.workoutDayBounds(weekStartDate,S).from;
   const done = SESS.filter(s => s.start >= wkStart).length;
   const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
   if (S.pause && !ACTIVE) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><button class="btn" data-act="liveCoach">Talk to Coach</button></div></section>${todayNutritionShortcut()}<div id="fitnessGoalToday"></div>`;
@@ -12603,7 +12604,7 @@ function coachCloudChange(text) {
   if (error) return {content:content + "\n\n(I suggested a plan change but it couldn’t be read. Ask me again.)"};
   if (!proposal) return {content};
   if (!p) return {content:content + "\n\nYou don’t have a saved program yet, so there’s nothing to change. Build one in Plan first."};
-  const tomorrow = addDays(new Date(), 1);
+  const tomorrow = addDays(workoutDate(), 1);
   const target = proposal.scope === "tomorrow" ? {week:coachWeekFor(tomorrow), dow:tomorrow.getDay()} : {week:curWeek(), dow:null};
   const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week, dow:target.dow}, coachKnownExercises());
   const skipped = plan.rejected.length ? ` I left out: ${plan.rejected.slice(0, 4).join("; ")}.` : "";
@@ -13383,7 +13384,7 @@ async function coachCardioSplit(q,request,ctx){
     return offerCoachChange(q,{title,cardioSection:true,scopeLabel:request.calendarToday?"This workout only · "+fmtDate(date):"This workout only",rows:[{label:name,before,after:note}],
       confirm:`Replace only ${name} with ${note}? Your other exercises and saved plan stay unchanged.`},
       async()=>{
-        if(request.calendarToday&&(ymd()!==request.calendarTodayDay||!coachCardioActiveIsToday(ACTIVE,new Date())))
+        if(request.calendarToday&&(workoutDayKey()!==request.calendarTodayDay||!coachCardioActiveIsToday(ACTIVE,new Date())))
           return {ok:false,reason:"review-invalid",message:"That review is no longer for today’s workout. Ask again for the exact split."};
         const r=await coachActiveWrite(plan);
         return r.ok?{...r,message:`Saved for this workout only: ${note}. Other exercises are unchanged.`}:r;
@@ -13458,7 +13459,7 @@ function recurringCardioGuard(scope,now=new Date()){
        !Number.isSafeInteger(row.index)||row.index<0||
        (row.parts===undefined?(typeof row.exId!=="string"||!row.exId):
          (!Array.isArray(row.parts)||row.parts.length<2||row.parts.length>4||row.parts.some(item=>item?.kind!=="cardio"||!item.exId)))))return null;
-  const tomorrow=addDays(now,1),earliest=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow,dayOrder=(dow+6)%7;
+  const tomorrow=addDays(workoutDate(now),1),earliest=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow,dayOrder=(dow+6)%7;
   const matchesOccurrence=(program,settings,history,active)=>{
     const overrides=settings.dayOverrides||{};
     if(requiredCardioIds){
@@ -13497,7 +13498,7 @@ function coachRecurringCardioTiming(q,request){
   const program=prog(),start=S.startDate,starts=parseYmd(start),now=new Date();
   if(!program||S.pause||!Number.isFinite(+starts)||ymd(starts)!==start)
     return futureCardioNoWrite(q,"An active scheduled plan is needed to change future cardio. Nothing changed.");
-  const tomorrow=addDays(now,1),firstDate=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow;
+  const tomorrow=addDays(workoutDate(now),1),firstDate=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow;
   const first=programWeekAt(firstDate,start)+Number((dow+6)%7<(firstDate.getDay()+6)%7),last=program.weeksTotal;
   if(first>last)return futureCardioNoWrite(q,"This program has no matching future workouts left. Nothing changed.");
   const groups=program.blocks.map(block=>({block,split:RWCoachActions.isolateWeeks({blocks:[block]},first,last)}));
@@ -13611,7 +13612,7 @@ async function coachCardioSection(q,request,selection=null){
     const day=ymd(date);
     if(request.calendarTodayDay!==undefined&&request.calendarTodayDay!==day)
       return scopedCardioTodayNoWrite(q,"The calendar day changed after that review. Ask for the split again. Nothing changed.");
-    if(active&&!coachCardioActiveIsToday(active,date))
+    if(active&&!coachCardioActiveIsToday(active,new Date()))
       return scopedCardioTodayNoWrite(q,"The workout in progress is not today’s workout, or I can’t verify its date. Say ‘this workout only’ if you mean that open workout. Nothing changed.");
     request={...request,calendarTodayDay:day};
   }
@@ -15867,7 +15868,7 @@ function resumeWorkoutTimers() {
 document.addEventListener("visibilitychange", () => {
   timerAudioVisit++;
   if(document.hidden){phaseGuideController?.stopAlarm();invalidateCardioChime();}
-  else resumeWorkoutTimers();
+  else {resumeWorkoutTimers();if(route()==="today"&&!ACTIVE)render();}
 });
 window.addEventListener("hashchange",()=>phaseGuideController?.tickTimer());
 window.addEventListener("rw-health-resume",resumeWorkoutTimers);
