@@ -351,7 +351,8 @@
     if(station&&pairedSetLead.test(pair.replace(/^(?:okay|ok|hey) coach[,.:]?\s+/i,"")))return {type:"invalid_set_effort"};
     // A plain numbered completion shares the exact set/load grammar.
     // Don't borrow an old load or interpret a question as a confirmed result.
-    const numbered=source.length<=160&&!/[?\r\n]/.test(source)?ordinalSetHeading.exec(withoutWakeLead(source)):null;
+    const numberedSource=withoutWakeLead(source).replace(/^i (?:just )?finished (?:my |the )?(first|second|third|fourth|fifth|sixth) set(?:\s*[:.,-]\s*|\s+)/i,"$1 set finished: ");
+    const numbered=source.length<=160&&!/[?\r\n]/.test(source)?ordinalSetHeading.exec(numberedSource):null;
     if(numbered){
       const ordinal=ordinalSetNumber(numbered),body=numbered[3].replace(/^i did\s+/i,""),logged=parse("I did "+body);
       if(ordinal>=1&&ordinal<=48&&logged.type==="set"&&(logged.bodyweight||logged.load!=null&&logged.unit))
