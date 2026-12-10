@@ -19,15 +19,15 @@ check(url.protocol === "https:" && url.pathname === "/" && !url.username && !url
   !url.search && !url.hash && cfg.ios.infoPlist.WKAppBoundDomains.includes(url.hostname), "HTTPS app URL and app-bound domain");
 for (const asset of [cfg.icon, cfg.plugins.find(x => x[0] === "expo-splash-screen")?.[1]?.image])
   check(typeof asset === "string" && fs.existsSync(path.join(root, "mobile", asset)), "configured icon/splash: " + asset);
-for (const cap of ["guidedCoach","heartRateImport","heartRateAuto","outdoorRun","textShare"])
+for (const cap of ["guidedCoach","heartRateImport","heartRateAuto","outdoorRun","textShare","workoutReminders"])
   has(app, cap + ": true", "native capability " + cap);
 for (const type of ["guidedReady","guidedListen","guidedCue","guidedStop","guidedStopCue","authorizeHeartRate","importHeartRate",
-  "runStart","runStatus","runStop","runClear","restStart","restCancel","shareText","share","haptic","keepAwake","openAlice"]) {
+  "runStart","runStatus","runStop","runClear","restStart","restCancel","shareText","share","haptic","keepAwake","openAlice","workoutReminderSync"]) {
   const literal = source => source.includes("'" + type + "'") || source.includes('"' + type + '"');
   check(literal(app), "native request " + type);
   check(literal(hosts), "web producer " + type);
 }
-for (const event of ["rw-native","rw-guided-wake","rw-guided-result","rw-health-resume","rw-heart-rate","rw-run-result"]) {
+for (const event of ["rw-native","rw-guided-wake","rw-guided-result","rw-health-resume","rw-heart-rate","rw-run-result","rw-workout-reminders","rw-workout-reminder-open"]) {
   has(app, event, "native event " + event);
   has(hosts, event, "web counterpart " + event);
 }
