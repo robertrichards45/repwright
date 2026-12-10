@@ -1,0 +1,30 @@
+name: TestFlight offline verification
+on:
+  pull_request:
+    paths:
+      - 'scripts/testflight-*'
+      - 'docs/codemagic-testflight.example.yaml'
+      - 'docs/testflight-*'
+      - 'mobile/app.json'
+      - 'codemagic.yaml'
+      - '.github/workflows/testflight-offline.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Exercise release gates without Apple credentials
+        run: |
+          node --test scripts/testflight-build-number.test.cjs scripts/testflight-release-gate.test.cjs
+          python3 scripts/testflight-verify-test.py
+          node scripts/testflight-release-gate.cjs config
+      - name: Verify dormant template and shell syntax
+        run: |
+          ruby -ryaml -e 'd=YAML.safe_load_file("docs/codemagic-testflight.example.yaml", aliases: false); abort "Unexpected workflows" unless d.fetch("workflows").keys == ["beyondrep-ios-internal-testflight"]; w=d.fetch("workflows").values.first; abort "Automatic trigger active" if w.key?("triggering"); p=w.fetch("publishing").fetch("app_store_connect"); abort "External review or public release enabled" unless p.fetch("submit_to_testflight") == false && p.fetch("submit_to_app_store") == false; w.fetch("scripts").each { |s| IO.popen(["bash","-n"],"w") { |io| io.write(s.fetch("script")) }; abort "Invalid shell syntax" unless $?.success? }; root=YAML.safe_load_file("codemagic.yaml", aliases: false); abort "Staged workflow is active" if root.fetch("workflows").key?("beyondrep-ios-internal-testflight")'
