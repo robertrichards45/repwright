@@ -4659,7 +4659,7 @@ async def guided_exact_assistance(browser, *, spoken=False):
     assert not blocked,blocked
     await ctx.close()
 
-async def guided_superset_set_order(browser):
+async def guided_superset_set_order(browser, voice_case=None):
     """Typed Guided reviews alternate two supported adjacent lifts, one rested pair at a time."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     unexpected=[]
@@ -4672,7 +4672,11 @@ async def guided_superset_set_order(browser):
             return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
         await route.continue_()
     await ctx.route("**/*",local)
-    await ctx.add_init_script("""window.supersetBridge=[];
+    await ctx.add_init_script("""window.supersetBridge=[];window.pairedSpeech=[];window.pairedVoice=true;window.pairedBusy=false;window.pairedCancels=0;window.pairedPlayers=[];
+      window.Audio=new Proxy(window.Audio,{construct(C,args){const a=new C(...args);pairedPlayers.push(a);return a;}});
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{get speaking(){return pairedBusy},getVoices(){return pairedVoice?[{name:'Fixture local',localService:true,lang:'en-US'}]:[]},cancel(){pairedCancels++},
+        speak(u){pairedSpeech.push(u.text);queueMicrotask(()=>u.onend?.())}}});
       window.RW_NATIVE={guidedCoach:true,platform:'ios'};
       window.ReactNativeWebView={postMessage:json=>supersetBridge.push(JSON.parse(json))};""")
     page=await ctx.new_page()
@@ -4682,10 +4686,10 @@ async def guided_superset_set_order(browser):
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     async def setup(out_of_order=False):
-        await page.evaluate("""async invalid=>{
+        await page.evaluate("""async ([invalid,voiceCase])=>{
           const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
           Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
-            guidedWarmupOffer:false,guideConfirmationMic:false});
+            guidedWarmupOffer:false,guideConfirmationMic:!!voiceCase,deviceRoutineReadback:voiceCase&&voiceCase!=="off",deviceVoiceFallback:voiceCase!=="off"});
           await RWDB.put('kv','state',s);
           const now=Date.now(),set=id=>({id,t:'n',done:false,r:'',w:'',u:'lb'});
           const a=[set('a1'),set('a2')];
@@ -4694,13 +4698,13 @@ async def guided_superset_set_order(browser):
             name:'Paired strength fixture',start:now-180000,swaps:[],exercises:[
               {uid:'A',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',role:'main',group:'paired',
                 target:{sets:2,reps:'8',rest:20},sets:a},
-              {uid:'B',exId:'barbell-bent-over-row',name:'Barbell bent-over row',kind:'strength',role:'main',group:'paired',
+              {uid:'B',exId:voiceCase==='custom'?'c-private-row':'barbell-bent-over-row',name:voiceCase==='custom'?'Private journal marker':'Barbell bent-over row',kind:'strength',role:'main',group:'paired',
                 target:{sets:2,reps:'8',rest:40},sets:[set('b1'),set('b2')]}
             ]});
-        }""",out_of_order)
+        }""",[out_of_order,voice_case])
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
-        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_label("Speak workout cues",exact=True).set_checked(bool(voice_case))
         await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
 
@@ -4734,6 +4738,118 @@ async def guided_superset_set_order(browser):
             assert made["target"]==old["target"]
         assert after[1]==before[1]
         return after[0]
+
+    if voice_case:
+        await setup()
+        await page.clock.run_for(400)
+        peer=None
+        if voice_case=="music":
+            import wave
+            buffer=io.BytesIO()
+            with wave.open(buffer,"wb") as wav:
+                wav.setparams((1,2,8000,0,"NONE","not compressed"))
+                wav.writeframes(bytes(2*8000*45))
+            await page.get_by_role("button",name="Workout music",exact=True).click()
+            music=page.get_by_role("dialog",name="Workout music",exact=True)
+            await music.locator("#rwAudioFile").set_input_files({"name":"Paired fixture.wav","mimeType":"audio/wav","buffer":buffer.getvalue()})
+            await music.get_by_role("button",name="Play",exact=True).click()
+            await expect(music.get_by_role("status")).to_have_text("Playing: Paired fixture.wav")
+            await music.get_by_role("button",name="Done",exact=True).click()
+        if voice_case=="peer":
+            peer=await ctx.new_page()
+            await peer.goto(BASE+"/#settings/coach")
+            await expect(peer.locator("#deviceRoutineReadback")).to_be_checked()
+            await page.bring_to_front()
+        ids=lambda:page.evaluate("()=>supersetBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
+        async def say(id,words):
+            await page.evaluate("([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))",[id,words])
+        async def go_pair(index):
+            before=await read()
+            count=len(await ids())
+            expected_captures=2
+            if voice_case=="typed-origin":
+                await input_set()
+                expected_captures=1
+            else:
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+                await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+1)
+                wake=(await ids())[-1]
+                await say(wake,"I did 8 reps at 95 pounds")
+            if voice_case=="off":
+                await expect(confirm).to_be_visible()
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+expected_captures)
+            confirm_id=(await ids())[-1]
+            await page.evaluate("()=>pairedSpeech.length=0")
+            if voice_case=="unavailable":
+                await page.evaluate("()=>pairedVoice=false")
+            if voice_case=="busy":
+                await page.evaluate("()=>pairedBusy=true")
+            if voice_case=="music":
+                await page.evaluate("""()=>{
+                  const audio=window.pairedPlayer=pairedPlayers.find(a=>a.src.startsWith('blob:'));
+                  audio.currentTime=7;
+                  window.pairedMedia={src:audio.src,events:[]};
+                  for(const event of ['pause','play','ended'])audio.addEventListener(event,()=>pairedMedia.events.push(event));
+                }""")
+                await page.wait_for_function("()=>!pairedPlayer.paused&&pairedPlayer.currentTime>=7")
+            cancel_count=await page.evaluate("()=>pairedCancels")
+            if peer:
+                # Hold only the actual post-commit durable next-row check.
+                await page.evaluate("""()=>{
+                  const get=RWDB.get;
+                  RWDB.get=(store,key)=>get(store,key).then(value=>{
+                    if(store==='kv'&&key==='active'&&value?.exercises[0].sets[0].done){
+                      RWDB.get=get;
+                      return new Promise(done=>window.releasePairedCheck=()=>done(value));
+                    }
+                    return value;
+                  });
+                }""")
+            assert await read()==before
+            await say(confirm_id,"confirm")
+            if peer:
+                await page.wait_for_function("()=>typeof window.releasePairedCheck==='function'")
+                await peer.locator("#deviceRoutineReadback").uncheck()
+                await peer.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.deviceRoutineReadback===false")
+                await page.evaluate("()=>releasePairedCheck()")
+            await page.wait_for_function("async i=>(await RWDB.get('kv','active')).exercises[0].sets[i].done",arg=index)
+            await page.clock.run_for(450)
+            actual=await read()
+            await expect(status).to_contain_text("Next up,")
+            heard=await page.evaluate("()=>pairedSpeech")
+            if voice_case=="normal":
+                assert heard==[f"Set logged. Next lifting set: Barbell bent-over row, set {index+1}."],heard
+            elif voice_case in ("busy","music","peer"):
+                assert heard==[] and await page.evaluate("()=>pairedCancels")==cancel_count,heard
+            else:
+                assert heard in ([],["Set logged."]),heard
+            if voice_case=="music":
+                assert await page.evaluate("()=>!pairedPlayer.paused&&pairedPlayer.src===pairedMedia.src&&pairedPlayer.currentTime>=7&&pairedMedia.events.length===0")
+            await say(confirm_id,"confirm")
+            assert len(await ids())==count+expected_captures and await read()==actual
+            assert actual[1]==before[1] and actual[0]["exercises"][1]==before[0]["exercises"][1]
+            assert not actual[0].get("restEnd") and not errors and not unexpected
+        await go_pair(0)
+        if voice_case=="normal":
+            n=len(await ids())
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=n+1)
+            await say((await ids())[-1],"I did 8 reps at 80 pounds")
+            await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=n+2)
+            await page.evaluate("()=>pairedSpeech.length=0")
+            await say((await ids())[-1],"confirm")
+            await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[1].sets[0].done")
+            await page.clock.run_for(400)
+            pair=await read()
+            assert pair[0]["restEnd"]>0 and pair[0]["restSource"]["set"]=="b1"
+            assert not any("Next lifting set" in x for x in await page.evaluate("()=>pairedSpeech"))
+            await page.clock.fast_forward(pair[0]["restEnd"]-await page.evaluate("()=>Date.now()")+450)
+            await page.wait_for_function("()=>!window.__rw.restEnd()")
+            await go_pair(1)
+        await ctx.close()
+        print(f"PASS exact no-rest superset voice handoff: {voice_case}")
+        return
 
     await setup()
     first=await log(0,0,"Barbell bench press")
@@ -4849,6 +4965,8 @@ async def main():
         await voiced_timed_hold_review(browser,mute_word="mute my microphone")
         await current_pain_is_not_retroactive_feedback(browser)
         await guided_superset_set_order(browser)
+        for voice_case in ("normal","off","custom","unavailable","busy","music","peer","typed-origin"):
+            await guided_superset_set_order(browser,voice_case)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         paid=[]
         async def route(r):
