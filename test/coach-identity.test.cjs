@@ -188,10 +188,12 @@ test('browser wake bounds failures, restores audio routing and serializes handof
   recognition.onstart();
   recognition.onresult({resultIndex:0,results:[null]});
   recognition.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:'hey coach',confidence:0.95}}]});
-  assert.equal(recognition.aborted,true);assert.equal(opens,0);
+  assert.equal(recognition.aborted,undefined,"do not abort in the result callback");assert.equal(opens,0);
   api.poll('Coach',0);assert.equal(starts.length,4);
-  for(const [id,t] of [...timers]){timers.delete(id);t.cb()}
-  assert.equal(opens,1);assert.equal(api.state().coachWakeOpening,false);
+  const flush=delay=>{for(const [id,t] of [...timers])if(t.delay===delay){timers.delete(id);t.cb()}};
+  flush(0);assert.equal(recognition.aborted,true);assert.equal(opens,0);
+  flush(800);assert.equal(opens,1);assert.equal(api.state().coachWakeOpening,false);
+  flush(2000);
 });
 
 test('native rapid terminal events back off without aborting a completed audio session',async()=>{
@@ -203,7 +205,7 @@ test('native rapid terminal events back off without aborting a completed audio s
   h.advance(60000);await listen();assert.equal(h.starts.length,4);
   h.api.stopCoachWake();assert.equal(h.aborts,1);
 });
-test('browser does not automatically rearm the mic after an unclean wake shutdown',async()=>{
+test('browser restores after one unexpected shutdown with delay and stops after repeated failure',async()=>{
   const src=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
   const body=src.slice(src.indexOf('let coachWakeEpoch='),src.indexOf('function coachWakeAllowed(){'));
   const values=new Map(), sessionStorage={setItem:(k,v)=>values.set(k,v),getItem:k=>values.get(k)??null,removeItem:k=>values.delete(k)};
@@ -214,8 +216,9 @@ test('browser does not automatically rearm the mic after an unclean wake shutdow
     toast:msg=>notices.push(msg),syncCoachWake:()=>{},setTimeout:()=>1,clearTimeout:()=>{},Date};
   const h=require('node:vm').runInNewContext(body+';({lease:browserWakeLease,interrupted:browserWakeWasInterrupted,restore:restoreBrowserWake,poll:pollBrowserWake,stop:stopBrowserWake,ready:()=>browserWakeReady})',env);
   h.lease(true);await h.restore();
-  assert.equal(h.ready(),false);assert.equal(S.settings.coachWakeEnabled,true);assert.equal(notices.length,1);
+  assert.equal(h.ready(),true);assert.equal(S.settings.coachWakeEnabled,true);assert.equal(notices.length,0);
+  h.poll('Coach',0);assert.equal(starts,0,"delayed recovery");
+  await h.restore();assert.equal(h.ready(),false);assert.equal(notices.length,1);
   h.lease(false);await h.restore();assert.equal(h.ready(),true);
-  h.poll('Coach',0);assert.equal(h.interrupted(),true);assert.equal(starts,1);
-  h.stop();assert.equal(h.interrupted(),false);
+  assert.equal(S.settings.coachWakeEnabled,true);
 });
