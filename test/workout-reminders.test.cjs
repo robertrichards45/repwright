@@ -222,3 +222,61 @@ test('phone alert planning follows the device zone and calendar rotations across
   assert.equal(alerts[1].at,Date.parse('2026-03-10T02:00:00Z'));
  }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous;}
 });
+
+
+test('DST clock gaps use the first existing eligible minute, and repeated hours do not replay alerts',()=>{
+ const previous=process.env.TZ;
+ process.env.TZ='America/New_York';
+ try{
+  const spring=selected({phoneAlerts:true,days:[0],start:'02:30',end:'03:15'});
+  const springNow=new Date('2026-03-08T05:00:00Z');
+  assert.equal(R.phoneAlertPlan(spring,springNow)[0].at,Date.parse('2026-03-08T07:00:00Z'));
+  const quiet=selected({...spring.settings,quietFrom:'00:00',quietUntil:'03:10'});
+  assert.equal(R.phoneAlertPlan(quiet,springNow)[0].at,Date.parse('2026-03-08T07:10:00Z'));
+  const nonexistent=selected({...spring.settings,start:'02:00',end:'02:45'});
+  assert.equal(R.phoneAlertPlan(nonexistent,springNow)[0].id,'2026-03-15');
+  const fall=selected({...spring.settings,start:'01:15',end:'01:45'});
+  assert.equal(R.phoneAlertPlan(fall,new Date('2026-11-01T04:00:00Z'))[0].at,Date.parse('2026-11-01T05:15:00Z'));
+  assert.equal(R.phoneAlertPlan(fall,new Date('2026-11-01T06:00:00Z'))[0].id,'2026-11-08');
+ }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous;}
+});
+
+test('mocked native reminder reconciliation verifies receipts, isolates rest alerts and rejects duplicate dates',async()=>{
+ const fs=require('node:fs');
+ const native=fs.readFileSync(require.resolve('../mobile/App.tsx'),'utf8');
+ const start=native.indexOf('const WORKOUT_ALERT_PREFIX'),end=native.indexOf("// react-native-webview's class typings");
+ assert.ok(start>=0&&end>start);
+ // Exercise the actual scheduling function with a notification API fixture.
+ // Only TypeScript annotations in this isolated function are removed.
+ const source=native.slice(start,end)
+  .replace('let workoutAlertQueue: Promise<unknown>','let workoutAlertQueue')
+  .replace('raw: unknown, requestPermission: boolean','raw, requestPermission')
+  .replace('new Map<string, number>()','new Map()')
+  .replaceAll('new Set<string>()','new Set()');
+ const rows=new Map([['rest-other',{identifier:'rest-other'}]]);
+ let granted=false,asks=0,scheduled=0,drop=false,cancels=0;
+ const notifications={
+  SchedulableTriggerInputTypes:{DATE:'date'},
+  getPermissionsAsync:async()=>({granted,canAskAgain:true}),
+  requestPermissionsAsync:async()=>{asks++;granted=true;return {granted,canAskAgain:false};},
+  getAllScheduledNotificationsAsync:async()=>[...rows.values()],
+  cancelScheduledNotificationAsync:async id=>{cancels++;rows.delete(id);},
+  scheduleNotificationAsync:async q=>{scheduled++;if(!drop)rows.set(q.identifier,q);return q.identifier;}
+ };
+ const sync=new Function('Notifications',source+'\nreturn syncWorkoutAlerts;')(notifications);
+ const now=Date.now(),first={id:'2026-12-11',at:now+86400000},second={id:'2026-12-12',at:now+172800000};
+ assert.equal((await sync([first],false)).status,'permission-required');assert.equal(asks,0);assert.equal(scheduled,0);
+ assert.deepEqual(await sync([first],true),{status:'scheduled',count:1});assert.equal(asks,1);
+ await sync([first],false);assert.equal(scheduled,1);
+ assert.equal((await sync([first,{...first,at:first.at+60000}],false)).status,'invalid');
+ assert.equal((await sync([{...first,id:'2026-02-30'}],false)).status,'invalid');
+ assert.equal(rows.size,2);
+ assert.deepEqual(await sync([second],false),{status:'scheduled',count:1});assert.equal(cancels,1);
+ assert.ok(rows.has('rest-other'));
+ drop=true;assert.equal((await sync([first],false)).status,'error');
+ drop=false;assert.deepEqual(await sync([first],false),{status:'scheduled',count:1});
+ assert.deepEqual(await sync([],false),{status:'scheduled',count:0});assert.ok(rows.has('rest-other'));
+ await Promise.all([sync([first],false),sync([second],false)]);
+ assert.equal(rows.size,2);assert.ok([...rows.keys()].some(k=>k.includes(second.id)));
+ granted=false;assert.deepEqual(await sync([first],false),{status:'permission-required',count:0});assert.equal(rows.size,1);
+});
