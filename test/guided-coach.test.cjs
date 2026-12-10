@@ -1767,3 +1767,16 @@ test("QA: all numbered strength set bundles enforce ordinal bounds", () => {
     }
   }
 });
+
+
+test("QA: question-marked ordinary set reports never become local set writes", () => {
+  for (const phrase of ["I did 6 at 135 pounds", "I did six at 135 pounds",
+    "I did six at one hundred thirty-five pounds", "6 reps at 135 pounds",
+    "log 135 for 6", "I did six reps", "I did six bodyweight",
+    "I did 6 at 135", "Hey Coach, I did six at 135 pounds"]) {
+    assert.equal(RWGuided.parse(phrase).type,"set",phrase);
+    for (const suffix of ["?","?!"])
+      assert.equal(RWGuided.parse(phrase+suffix).type,"question",phrase+suffix);
+  }
+  assert.equal(RWGuided.parse("What gym am I set up for today?").type,"get_workout_equipment");
+});
