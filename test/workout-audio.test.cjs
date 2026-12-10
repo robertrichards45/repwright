@@ -80,6 +80,7 @@ test('a timer-check chime never replaces an actual workout alarm, but an alarm c
 });
 
 const alarmSource=app.slice(app.indexOf("let timerMedia="),app.indexOf("function restBelongsToSet("));
+const peerPolicySource=app.slice(app.indexOf("let peerWorkoutChimeMuted="),app.indexOf("let cardioChime = null;"));
 function restAlarmFixture(mode){
   const tracks={oscillators:0,players:[],notifications:0};
   const document=Object.assign(new EventTarget(),{hidden:mode==="notification"});
@@ -92,8 +93,10 @@ function restAlarmFixture(mode){
   let resume, ready;
   const arm=()=>new Promise(resolve=>{resume=()=>{actx.state="running";resolve(actx);};});
   const navigator={serviceWorker:{ready:new Promise(resolve=>{ready=()=>resolve({showNotification(){tracks.notifications++;}});})}};
-  const fixture=runInNewContext(alarmSource+
-    "\n({end(inApp){restEnd=0;restDone(inApp);}, replace(next){ACTIVE=next;restoreSavedRestClock(ACTIVE);}})",{
+  let peerSound=true;
+  const fixture=runInNewContext(peerPolicySource+alarmSource+
+    "\n({end(inApp){restEnd=0;restDone(inApp);}, replace(next){ACTIVE=next;restoreSavedRestClock(ACTIVE);}, probe:refreshWorkoutChimePolicyFromPeer})",{
+    cardioChime:null,RWDB:{get:async()=>({settings:{sound:peerSound}})},
     ACTIVE:{id:"workout-1"},restEnd:0,restFor:"",restCompletion:null,$:()=>null,S:{settings:{sound:true,notify:true}},
     document,window:{Audio,Notification:{}},Notification:{permission:"granted"},navigator,
     actx,armWorkoutAudio:arm,localTimerWave:()=>null,URL:{createObjectURL:()=>"blob:test",revokeObjectURL(){}},
@@ -103,7 +106,8 @@ function restAlarmFixture(mode){
       tracks.oscillators++;return true;
     },guide:{enabled:()=>false}
   });
-  return {fixture,tracks,resume:()=>resume(),ready:()=>ready()};
+  return {fixture,tracks,resume:()=>resume(),ready:()=>ready(),
+    peerSound(value){peerSound=value;fixture.probe();}};
 }
 const flushAlarm=()=>new Promise(resolve=>setImmediate(resolve));
 test("rearming or leaving a workout invalidates its old pending oscillator",async()=>{
@@ -114,6 +118,18 @@ test("rearming or leaving a workout invalidates its old pending oscillator",asyn
   assert.equal(f.tracks.oscillators,0);
   f.fixture.end();await flushAlarm();
   assert.equal(f.tracks.oscillators,1,"a later valid alarm still plays");
+});
+test("a saved peer opt-out stops the queued rest chime and peer opt-in cannot start another",async()=>{
+  const f=restAlarmFixture("oscillator");
+  f.fixture.end();
+  f.peerSound(false);
+  await flushAlarm();
+  f.resume();await flushAlarm();
+  assert.equal(f.tracks.oscillators,0);
+  f.peerSound(true);
+  await flushAlarm();
+  f.fixture.end();await flushAlarm();
+  assert.equal(f.tracks.oscillators,0);
 });
 test("a pending backup media player is stopped when a new rest takes over",async()=>{
   const f=restAlarmFixture("media");

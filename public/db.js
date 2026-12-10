@@ -294,6 +294,23 @@ window.RWDB = (() => {
         write.onsuccess=()=>resolve(true);
       };
     })),
+    // Keep missing separate from either preference, especially for
+    // verifying that a completed write actually committed explicit On.
+    readTimerChimeSetting: async () => {
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        const tx=db.transaction("kv","readonly"), request=tx.objectStore("kv").get("state");
+        let finished=false,value;
+        request.onsuccess=()=>{
+          finished=true;
+          const stored=request.result?.settings?.sound;
+          value=typeof stored==="boolean"?stored:undefined;
+        };
+        tx.oncomplete=()=>finished?resolve(value):reject(new Error("Timer chime preference was not read"));
+        tx.onerror=()=>reject(tx.error);
+        tx.onabort=()=>reject(tx.error);
+      });
+    },
     compareAndPutCoachSetting: (key,expected,value,fallback) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const valid=key==="workoutDayStart"?v=>typeof v==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v):
         ["sound","intervalCountdown","announceRecords"].includes(key)?v=>typeof v==="boolean":null;

@@ -783,6 +783,8 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
     scopedFeedbackPeerProbe?.();
     phaseGuideController?.invalidate?.();
     if(appLoaded&&S.settings.coachWakeEnabled===true)void refreshCoachWakePolicyFromPeer();
+    if(appLoaded&&(ACTIVE?.interval||cardioChime||restEnd>0||restCompletion?.controller&&restCompletion.outcome===null))
+      refreshWorkoutChimePolicyFromPeer();
     privatePhysicalReadbackRevision++;
     closePrivatePhysicalReadback();
     window.dispatchEvent(new Event("rw-private-physical-readback-revoke"));
@@ -3644,6 +3646,39 @@ function intervalHtml(timer) {
         '<button data-act="steadyPause" aria-label="Pause steady cardio">Pause</button>'):""}
     <button data-act="stopIntervals" ${saving||hasSteadyPauseMarker(timer) ? "disabled" : ""}>${saving ? "Saving cardio…" : retry ? "Retry saving cardio" : hasSteadyPauseMarker(timer) ? "Resume before finishing" : timer.steady ? "Finish cardio" : "Stop"}</button></div>`;
 }
+// A peer can revoke in-app sound for the loaded cardio or rest, never grant it. Do
+// not replace the other settings or the active workout from this probe.
+let peerWorkoutChimeMuted=false, peerWorkoutChimeProbe=null, peerWorkoutChimeDirty=false, workoutChimePolicyRevision=0;
+function refreshWorkoutChimePolicyFromPeer(){
+  if(peerWorkoutChimeMuted||!S.settings.sound)return;
+  peerWorkoutChimeDirty=true;
+  if(peerWorkoutChimeProbe)return;
+  peerWorkoutChimeProbe=(async()=>{
+    do {
+      peerWorkoutChimeDirty=false;
+      const revision=workoutChimePolicyRevision;
+      const saved=await (typeof RWDB.readTimerChimeSetting==="function"?RWDB.readTimerChimeSetting():
+        RWDB.get("kv","state").then(state=>state?.settings?.sound)).catch(()=>undefined);
+      if(revision!==workoutChimePolicyRevision){peerWorkoutChimeDirty=S.settings.sound===true;continue;}
+      if(saved===false){
+        peerWorkoutChimeMuted=true;
+        cardioChime?.controller.abort();
+        const rest=restCompletion;
+        if(rest?.workout===ACTIVE&&rest.outcome===null)rest.controller?.abort();
+      }
+    }while(peerWorkoutChimeDirty&&!peerWorkoutChimeMuted);
+  })().finally(()=>{peerWorkoutChimeProbe=null;});
+}
+function workoutChimePeerPolicy(){
+  if(peerWorkoutChimeMuted)return "pausedPeer";
+  if(!peerWorkoutChimeProbe)return true;
+  const probe=peerWorkoutChimeProbe;
+  let deadline;
+  return Promise.race([
+    probe.then(()=>peerWorkoutChimeMuted?"pausedPeer":true),
+    new Promise(resolve=>{deadline=setTimeout(()=>resolve("unavailable"),160);})
+  ]).finally(()=>clearTimeout(deadline));
+}
 let cardioChime = null;
 function invalidateCardioChime() {
   invalidateIntervalCountdown();
@@ -3655,11 +3690,12 @@ function cardioTimerSignal(workout,timer,frequency,completing=false) {
   const controller=new AbortController();
   // A natural finish may remove its own timer while this short sound is
   // starting. An explicit stop cancels it; a replaced workout never owns it.
-  const owns=()=>cardioChime===receipt&&ACTIVE===workout&&!workout.phaseTimer&&!workout.outdoorRun&&
+  const owns=()=>cardioChime===receipt&&!peerWorkoutChimeMuted&&ACTIVE===workout&&!workout.phaseTimer&&!workout.outdoorRun&&
     !(workout.restEnd>Date.now())&&!hasIntervalPauseMarker(timer)&&intervalClockWrite!==timer&&
     (workout.interval===timer||completing&&!workout.interval);
   const receipt=cardioChime={controller,owns};
-  return timerSignal(frequency,controller.signal,false,owns);
+  return timerSignal(frequency,controller.signal,false,owns,undefined,workoutChimePeerPolicy)
+    .then(outcome=>peerWorkoutChimeMuted&&!["started","media"].includes(outcome)?"pausedPeer":outcome);
 }
 let cardioCompletion=null;
 const terminalCardioChimes=new WeakMap();
@@ -3686,6 +3722,7 @@ function cardioCompletionText(workout){
   if(!ownsCardioCompletion(receipt,workout))return "";
   const details={
     disabled:" Timer chimes are off in Settings.",
+    pausedPeer:" Timer chimes were turned off in another window. Reload when done training to use the current setting.",
     hidden:" The in-app chime didn’t play while BeyondRep was away or interrupted.",
     unavailable:" BeyondRep couldn’t start the chime.",
     busy:" BeyondRep couldn’t start the chime.",
@@ -4518,8 +4555,9 @@ function intervalCountdown(timer, now, stop) {
   const receipt=intervalCountdownCue={controller,owns};
   const cue=passiveWorkoutPhoneCue(String(left));
   if(cue){try{window.speechSynthesis.speak(cue);return;}catch{}}
-  if(S.settings.sound&&!playLocalTimerTone(actx,660,.2,.13,controller.signal))
-    void playTimerMedia(660,controller.signal,false,owns,true);
+  const ownsTick=()=>owns()&&!peerWorkoutChimeMuted&&!peerWorkoutChimeProbe;
+  if(S.settings.sound&&ownsTick()&&!playLocalTimerTone(actx,660,.2,.13,controller.signal))
+    void playTimerMedia(660,controller.signal,false,ownsTick,true);
 }
 // Same-device playback only: a short local PCM tone for browsers that can't
 // start the oscillator. No recording, external media request, or AI call.
@@ -4584,18 +4622,26 @@ function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=f
   });
 }
 let timerAudioVisit=0;
-async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwned,onComplete) {
+async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwned,onComplete,soundPolicy) {
   if(!S.settings.sound)return "disabled";
-  if(signal?.aborted||stillOwned?.()===false||document.hidden)return "hidden";
-  if(playLocalTimerTone(actx,frequency,undefined,undefined,signal,onComplete))return "started";
   const issued=performance.now(), visit=timerAudioVisit;
   const away=()=>signal?.aborted||stillOwned?.()===false||document.hidden||visit!==timerAudioVisit;
+  if(away())return "hidden";
+  const requested=soundPolicy?.()??true;
+  const permission=requested===true?true:await requested;
+  if(permission!==true)return permission;
+  if(away())return "hidden";
+  if(!S.settings.sound)return "disabled";
+  if(playLocalTimerTone(actx,frequency,undefined,undefined,signal,onComplete))return "started";
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
   if(actx && actx.state!=="running"){
     let timeout;
     const context=await Promise.race([armWorkoutAudio(),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),400);})]);
     clearTimeout(timeout);
+    const refreshed=soundPolicy?.()??true;
+    const resumedPermission=refreshed===true?true:await refreshed;
+    if(resumedPermission!==true)return resumedPermission;
     if(!S.settings.sound)return "disabled";
     if(away())return "hidden";
     if(performance.now()-issued>1250)return "unavailable";
@@ -4606,8 +4652,8 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
 }
-function timerSignal(frequency,signal,diagnostic=false,stillOwned,onComplete) {
-  const chime=playCountdownChime(frequency,signal,diagnostic,stillOwned,onComplete);
+function timerSignal(frequency,signal,diagnostic=false,stillOwned,onComplete,soundPolicy) {
+  const chime=playCountdownChime(frequency,signal,diagnostic,stillOwned,onComplete,soundPolicy);
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
   return chime;
 }
@@ -4641,6 +4687,7 @@ function restCompletionText(workout) {
   if (!workout || receipt?.workout !== workout || restEnd || workout.interval||pausedLiftingRestMs(workout)) return "";
   const details = {
     disabled:" Timer chimes are off in Settings.",
+    pausedPeer:" Timer chimes were turned off in another window. Reload when done training to use the current setting.",
     hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
     unavailable:" BeyondRep couldn’t start the chime.",
     elapsedSaved:" This saved timer had already ended. The app will not replay its chime."
@@ -4667,11 +4714,11 @@ function restDone(inApp=true,natural=false) {
     // cues must wait for the chime to finish (not just promise that it started).
     void guide.nextCue(true,natural);
   }
-  if(controller)void timerSignal(880,controller.signal,false,owns,afterSound).then(outcome=>{
+  if(controller)void timerSignal(880,controller.signal,false,owns,afterSound,workoutChimePeerPolicy).then(outcome=>{
     if (!owns()) return;
-    receipt.outcome = outcome;
+    receipt.outcome = peerWorkoutChimeMuted&&!["started","media"].includes(outcome)?"pausedPeer":outcome;
     drawRestCompletion();
-    if(outcome==="disabled")afterSound?.();
+    if(receipt.outcome==="disabled"||receipt.outcome==="pausedPeer")afterSound?.();
   });
   if (S.settings.notify && document.hidden && "Notification" in window && Notification.permission === "granted") {
     navigator.serviceWorker?.ready.then(r=>{
@@ -17305,6 +17352,31 @@ document.addEventListener("change", async e => {
     S.settings.autoHeartRateSince = t.checked ? Date.now() : 0;
     await saveState();
     return;
+  }
+  if(t.dataset.set==="sound"){
+    if(!e.isTrusted){render();return;}
+    const value=t.checked, prior=S.settings.sound, revision=++workoutChimePolicyRevision;
+    const failed=()=>toast(value?"Timer chimes weren’t enabled. Try again in Settings.":
+      "Timer chimes are off in this window, but the preference couldn’t be saved.");
+    if(!value)S.settings.sound=false;
+    try{
+      if(typeof RWDB.readTimerChimeSetting!=="function"||typeof RWDB.compareAndPutCoachSetting!=="function"){
+        failed();render();return;
+      }
+      const before=await RWDB.readTimerChimeSetting();
+      const expected=typeof before==="boolean"?before:typeof prior==="boolean"?prior:true;
+      if(revision!==workoutChimePolicyRevision)return;
+      const result=await RWDB.compareAndPutCoachSetting("sound",expected,value,S);
+      if(revision!==workoutChimePolicyRevision)return;
+      if(!result?.saved){failed();render();return;}
+      const saved=await RWDB.readTimerChimeSetting();
+      if(revision!==workoutChimePolicyRevision)return;
+      if(saved!==value){failed();render();return;}
+      ++workoutChimePolicyRevision; // An earlier policy read cannot undo this local choice.
+      S.settings.sound=value;
+      if(value)peerWorkoutChimeMuted=false;
+    }catch{if(revision===workoutChimePolicyRevision)failed();}
+    render();return;
   }
   if (t.dataset.set) { S.settings[t.dataset.set] = t.checked; if (t.dataset.set === "aiConsent") { S.settings.aiConsentProvider = t.checked ? SERVER.provider : null; if(!t.checked)S.settings.liveVoiceConsent=false; } if (t.dataset.set === "notify" && t.checked && "Notification" in window) { const p = await Notification.requestPermission(); if (p !== "granted") { S.settings.notify = false; t.checked = false; toast("Notifications not allowed"); } } await saveState(); render(); if (t.dataset.set === "aiConsent" && t.checked) resumeWorkoutReviews(); }
   if(t.id==="workoutDayStartSetting"){
