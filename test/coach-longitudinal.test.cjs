@@ -1,0 +1,11 @@
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const C=require("../public/coach-longitudinal.js");
+const now=Date.UTC(2026,11,10),day=86400000;
+const rows=Array.from({length:4},(_,i)=>({id:String(i),at:now-day,completed:true,exerciseId:"bench",load:165,unit:"lb",reps:8}));
+const options={exerciseId:"bench",reps:4,sets:3,unit:"lb",increment:5,now};
+test("returning athlete receives conservative baseline",()=>{const x=C.strength(rows,options);assert.ok(x.load>=140&&x.load<=185);assert.equal(x.requiresCalibration,true);assert.equal(x.evidenceIds.length,4);});
+test("restrictions, equipment caps, stale and planned records",()=>{assert.equal(C.strength(rows,{...options,restricted:true}),null);assert.ok(C.strength(rows,{...options,maximum:100}).load<=100);assert.equal(C.strength(rows,{...options,exerciseId:"squat"}),null);assert.equal(C.strength(rows,{...options,now:now+100*day}),null);assert.equal(C.strength(rows.map(r=>({...r,completed:false})),options),null);});
+test("units and duplicate evidence",()=>{const x=C.strength([...rows,...rows],{...options,unit:"kg",increment:2.5});assert.ok(x.load>=60&&x.load<=85);assert.equal(x.evidenceIds.length,4);});
+test("cardio modality and incomplete sessions",()=>{const r={id:"bike",at:now-day,completed:true,modality:"bike",minutes:45};assert.equal(C.cardio([r],{modality:"bike",now}).minutes,38);assert.equal(C.cardio([r],{modality:"run",now}),null);assert.equal(C.cardio([{...r,stoppedEarly:true}],{modality:"bike",now}),null);});
+test("nutrition is observed intake, not a prescription",()=>{const r=Array.from({length:7},(_,i)=>({id:String(i),day:new Date(now-i*day).toISOString().slice(0,10),at:now-i*day,completed:true,fullDay:true,calories:2200}));assert.equal(C.nutrition(r,{now}).observedAverageCalories,2200);assert.equal(C.nutrition(r,{now}).isPrescription,false);assert.equal(C.nutrition(r.slice(0,6),{now}),null);assert.equal(C.nutrition(r.map(x=>({...x,fullDay:false})),{now}),null);});
