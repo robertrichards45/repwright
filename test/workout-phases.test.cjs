@@ -619,3 +619,23 @@ test('exercise step clock rechecks live activity fit, phase eligibility, and pen
  delete exercise.exercisePhaseRoutines;
  assert.equal(read(w,{phase:'cooldown'}),null);
 });
+
+test('excluded, warm-up and malformed readings cannot advance the guided workout phase',()=>{
+ const invalid=[{done:true,excludeFromWorkout:true,min:'5',hr:'120',dist:'2 mi'},
+   {t:'w',done:true,min:'5'},{done:false,min:true},{done:false,min:Infinity},
+   {done:false,hr:'0x80'},{done:false,dist:'2 private text'},{done:false,dist:'1e9'}];
+ for(const row of invalid){
+   const e={kind:'cardio',sets:[{t:'n',...row}]};
+   const w={exercises:[e],phaseTargets:{version:1,warmup:5,cooldown:5}};
+   assert.equal(P.hasWork(w),false);
+   assert.equal(P.canChange(w,'cooldown'),false);
+   assert.equal(P.nextGuidedCue(w,{e,si:0},1000).phase,'warmup');
+ }
+ for(const row of [{done:true},{min:'3.5'},{hr:120},{dist:'.5 mi'},{dist:'1.25 km'},{dist:3}]){
+   const e={kind:'cardio',sets:[{t:'n',...row}]}, w={exercises:[e]};
+   assert.equal(P.hasWork(w),true);
+   assert.equal(P.canChange(w,'warmup'),false);
+   assert.equal(P.nextGuidedCue(w,null,1000).phase,'cooldown');
+ }
+ assert.equal(P.hasWork({exercises:[{kind:'strength',sets:[{t:'n',done:true,excludeFromWorkout:true}]}]}),false);
+});
