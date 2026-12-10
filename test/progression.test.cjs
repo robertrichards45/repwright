@@ -157,3 +157,49 @@ test("separate change in effort, incomplete entries, equipment and actual volume
  const logs=stallHistory();logs.push({completionOnly:true,programId:logs[0].programId,start:logs[4].start+864e5});
  assert.equal(strengthStallReview(logs,"row",stallNow).status,"incomplete");
 });
+
+test("newest measured session controls progression even when imported history is unordered",()=>{
+  const old=session("2026-01-04"), middle=session("2026-01-05"), newest=session("2026-01-07");
+  newest.exercises[0].feedback={effort:"pain"};
+  assert.equal(suggest([old,middle,newest],"row",target,"plan",NOW),null);
+  delete newest.exercises[0].feedback;
+  const history=[old,newest,middle], before=JSON.stringify(history);
+  assert.deepEqual(suggest(history,"row",target,"plan",NOW).map(e=>e.date),[newest.start,middle.start]);
+  assert.equal(JSON.stringify(history),before);
+});
+test("future, undated, completion-only and duplicate-ID entries cannot supply load evidence",()=>{
+  const measured=session("2026-01-04");
+  for(const invalid of [session("2026-01-09"),{...session("2026-01-07"),start:NaN},
+    {...session("2026-01-07"),completionOnly:true}]){
+    assert.equal(suggest([invalid,measured],"row",target,"plan",NOW),null);
+  }
+  const a={...session("2026-01-07"),id:"same-record"},b={...measured,id:"same-record"};
+  assert.equal(suggest([a,b],"row",target,"plan",NOW),null);
+});
+test("ambiguous exercise rows, mixed side conventions and malformed effort evidence fail closed",()=>{
+  const older=session("2026-01-04");
+  const duplicate=session("2026-01-07");
+  duplicate.exercises.push({...duplicate.exercises[0],feedback:{effort:"pain"}});
+  assert.equal(suggest([duplicate,older],"row",target,"plan",NOW),null);
+  for(const edit of [
+    e=>{e.sets=[{...e.sets[0],side:"L"},{...e.sets[0],side:"R"},...e.sets.slice(1)];},
+    e=>{e.sets.forEach(z=>z.done="false");}
+  ]){
+    const recent=session("2026-01-07");edit(recent.exercises[0]);
+    assert.equal(suggest([recent,older],"row",target,"plan",NOW),null);
+  }
+  const infinite=recent.map(d=>session(d,7,Infinity));
+  assert.equal(suggest(infinite,"row",target,"plan",NOW),null);
+});
+test("load advice and strength trends do not equate different gym contexts",()=>{
+  const a={...session("2026-01-07"),gymProfileId:"home",equipmentToday:{available:["db","bn"]}};
+  const b={...session("2026-01-04"),gymProfileId:"other",equipmentToday:{available:["bn","db"]}};
+  assert.equal(suggest([a,b],"row",target,"plan",NOW),null);
+  b.gymProfileId="home";
+  assert.ok(suggest([a,b],"row",target,"plan",NOW));
+  b.equipmentToday={available:["db"]};
+  assert.equal(suggest([a,b],"row",target,"plan",NOW),null);
+  const logs=sameLift([40,40,45,45]);
+  logs.forEach((s,i)=>s.gymProfileId=i<2?"home":"other");
+  assert.equal(strengthTrend(logs,"row",TREND_NOW).status,"setup");
+});
