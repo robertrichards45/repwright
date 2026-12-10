@@ -145,6 +145,18 @@ async def return_from_sleep(browser):
     assert not errors,errors
     await ctx.close()
 
+async def observe_peer_chime_off(page):
+    await page.evaluate("""()=>{
+      const read=RWDB.readTimerChimeSetting;
+      window.fixtureObservedChimeOff=false;
+      RWDB.readTimerChimeSetting=async()=>{
+        const result=await read();
+        if(result===false)window.fixtureObservedChimeOff=true;
+        return result;
+      };
+    }""")
+
+
 async def pending_cardio_chime_ownership(browser):
     """A valid cardio boundary sounds once; stopping or replacing it retires delayed audio."""
     ctx = await browser.new_context(viewport={"width":390,"height":844}, service_workers="block")
@@ -242,6 +254,18 @@ async def pending_cardio_chime_ownership(browser):
     await unlock()
     assert await page.evaluate("()=>cardioTones")==[880], "a naturally finished interval can chime after its own removal"
     await expect(page.locator("#cardioCompletion")).to_have_text("Cardio intervals complete and logged. BeyondRep started the in-app chime.")
+
+    await seed("natural-completion")
+    await observe_peer_chime_off(page)
+    settings=await ctx.new_page()
+    await settings.goto(BASE+"/#settings")
+    await settings.get_by_label("Timer chimes",exact=True).uncheck()
+    await settings.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===false")
+    await page.wait_for_function("()=>window.fixtureObservedChimeOff===true")
+    await unlock()
+    assert await page.evaluate("()=>cardioTones")==[], "persisted Off retires a held audio startup"
+    await expect(page.locator("#cardioCompletion")).to_contain_text("Timer chimes were turned off in another window.")
+    await settings.close()
 
     # An interrupted OS audio engine can recover after the shared
     # 400 ms boundary: only the already-selected media fallback may sound.
@@ -352,7 +376,7 @@ async def pending_cardio_chime_ownership(browser):
     assert not posts and not errors,(posts,errors)
     await ctx.close()
 
-async def wake_handoff_at_final_recovery(browser):
+async def wake_handoff_at_final_recovery(browser, *, peer_sound=None):
     """One foreground final-interval tone after exact local wake hand-back."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     posts=[]
@@ -413,8 +437,63 @@ async def wake_handoff_at_final_recovery(browser):
       dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:cardioCapture.id,text:'Workout music status'}}));
     }""")
     await expect(panel.locator("#liveCoachStatus")).to_contain_text("No workout music file is selected in BeyondRep.")
-    await panel.get_by_role("button",name="Close",exact=True).click()
-    await expect(panel).to_have_count(0)
+    if not peer_sound:
+        await panel.get_by_role("button",name="Close",exact=True).click()
+        await expect(panel).to_have_count(0)
+    else:
+        await observe_peer_chime_off(page)
+        settings=await ctx.new_page()
+        # Keep this document before the deadline so it cannot race the actual
+        # timer owner's write while we change the real persisted checkbox.
+        await settings.add_init_script(f"Date.now=()=>{deadline-9000};")
+        await settings.goto(BASE+"/#settings")
+        sound=settings.get_by_label("Timer chimes",exact=True)
+        await expect(sound).to_be_checked()
+        if peer_sound=="unrelated":
+            await settings.locator("#coachIntensitySetting").select_option("low")
+            await settings.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.coachIntensity==='low'")
+        else:
+            await sound.uncheck()
+            await settings.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===false")
+            if peer_sound in ("off-then-on","local-reenable","local-stale"):
+                await page.wait_for_function("()=>window.fixtureObservedChimeOff===true")
+            if peer_sound=="off-then-on":
+                await sound.check()
+                await settings.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===true")
+        assert await page.evaluate("()=>!document.hidden&&window.__rw.state.S.settings.sound===true")
+        await expect(panel).to_be_visible()
+        if peer_sound in ("local-reenable","local-stale"):
+            await panel.get_by_role("button",name="Close",exact=True).click()
+            await page.goto(BASE+"/#settings")
+            local_sound=page.get_by_label("Timer chimes",exact=True)
+            await local_sound.uncheck()
+            await page.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===false")
+            await settings.locator("#coachIntensitySetting").select_option("low")
+            await settings.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.coachIntensity==='low'")
+            assert await page.evaluate("()=>window.__rw.state.S.settings.coachIntensity!=='low'")
+            if peer_sound=="local-stale":
+                await page.evaluate("""()=>{
+                  const write=RWDB.compareAndPutCoachSetting;
+                  RWDB.compareAndPutCoachSetting=(...args)=>{
+                    RWDB.compareAndPutCoachSetting=write;
+                    return new Promise(resolve=>window.releaseLocalChime=()=>{
+                      const saving=write(...args);resolve(saving);return saving;
+                    });
+                  };
+                }""")
+            await local_sound.check()
+            if peer_sound=="local-stale":
+                await page.wait_for_function("()=>typeof window.releaseLocalChime==='function'")
+                await sound.check()
+                await settings.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===true")
+                stale=await page.evaluate("()=>releaseLocalChime()")
+                assert not stale["saved"] and stale["reason"]=="stale",stale
+                await expect(local_sound).not_to_be_checked()
+            else:
+                await expect(local_sound).to_be_checked()
+            await page.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===true")
+            assert await page.evaluate("async()=> (await RWDB.get('kv','state')).settings.coachIntensity==='low'")
+            await page.goto(BASE+"/#train")
     assert await page.evaluate("()=>RWDB.get('kv','active')")==before
     assert await page.evaluate("()=>[cardioTones,__said]")==[[],[]]
     await page.evaluate("""()=>{
@@ -425,16 +504,19 @@ async def wake_handoff_at_final_recovery(browser):
     assert remaining>0,"wake capture must end before the natural boundary"
     await page.clock.run_for(int(remaining+650))
     await expect(page.locator("#intervalTimer")).to_have_count(0)
-    await expect(page.locator("#cardioCompletion")).to_have_text("Cardio intervals complete and logged. BeyondRep started the in-app chime.")
+    muted=peer_sound in ("off","off-then-on","local-stale")
+    await expect(page.locator("#cardioCompletion")).to_have_text("Cardio intervals complete and logged. "+
+        ("Timer chimes were turned off in another window. Reload when done training to use the current setting." if muted else "BeyondRep started the in-app chime."))
     after=await page.evaluate("()=>RWDB.get('kv','active')")
     before.pop("interval")
     before["exercises"][0]["sets"][0].update(done=True,at=deadline,min="1.50",interval={"work":30,"recovery":60})
     assert after==before
     await page.clock.run_for(1500)
-    await expect(panel).to_have_count(0)
-    assert await page.evaluate("()=>[cardioTones,__said,cardioMic]")==[[880],[],0]
-    assert await page.evaluate("""()=>wakeCardio.filter(m=>m.type==='guidedListen').length===1&&
-      wakeCardio.some(m=>m.type==='coachWakePoll'&&m.epoch>cardioWake.epoch)&&!wakeCardio.some(m=>m.type==='guidedCue')""")
+    if peer_sound and peer_sound not in ("local-reenable","local-stale"):await expect(panel).to_be_visible()
+    else:await expect(panel).to_have_count(0)
+    assert await page.evaluate("()=>[cardioTones,__said,cardioMic]")==[[] if muted else [880],[],0]
+    assert await page.evaluate("""peer=>wakeCardio.filter(m=>m.type==='guidedListen').length===1&&
+      (peer||wakeCardio.some(m=>m.type==='coachWakePoll'&&m.epoch>cardioWake.epoch))&&!wakeCardio.some(m=>m.type==='guidedCue')""",bool(peer_sound))
     assert not posts and not errors,(posts,errors)
     await ctx.close()
     print("PASS: natural final cardio interval chimes once after mocked native wake hand-back, with exact saved round")
@@ -1654,6 +1736,8 @@ async def main():
         await return_from_sleep(browser)
         await pending_cardio_chime_ownership(browser)
         await wake_handoff_at_final_recovery(browser)
+        for peer_sound in ("off","off-then-on","unrelated","local-reenable","local-stale"):
+            await wake_handoff_at_final_recovery(browser,peer_sound=peer_sound)
         await quiet_countdown_modes(browser)
         await quiet_countdown_modes(browser,selected_ai=True)
         await local_countdown_tick_fallback(browser)

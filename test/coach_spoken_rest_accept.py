@@ -2,6 +2,7 @@
 import asyncio
 import os
 import re
+from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", os.environ.get("RW_BASE", "http://127.0.0.1:3187")).rstrip("/")
@@ -67,8 +68,16 @@ window.fetch=(url,opts)=>{if(typeof url==='string'&&url==='/api/guided-voice'){
 }return f(url,opts);};
 window.AudioContext=class {
   constructor(){this.currentTime=0;this.destination={}}
-  get state(){return __useRestMedia?'suspended':'running';}
-  resume(){return Promise.resolve();}
+  get state(){return __useRestMedia||window.__holdRestResume?'suspended':'running';}
+  resume(){
+    if(!window.__holdRestResume)return Promise.resolve();
+    return new Promise(resolve=>{
+      window.__finishRestResume=()=>{
+        window.__holdRestResume=false;
+        resolve();
+      };
+    });
+  }
   decodeAudioData(data){
     const buffer={duration:.2,voice:new Uint8Array(data)[0]===67?'coral':'unexpected'};
     if(window.__restCase==='held-change')return new Promise(resolve=>window.__heldRestDecode=()=>resolve(buffer));
@@ -140,6 +149,46 @@ async def natural_rest(browser, scenario='normal'):
     await page.locator("#guideStart").click()
     await expect(page.locator("#guidedStatus")).to_be_visible()
     await page.evaluate("kind=>{fixtureInstalled=true;__useRestMedia=['fallback','selected-fallback'].includes(kind);__restAudio.length=0;fixtureNative.length=0;}",scenario)
+    peer=scenario.startswith("peer-")
+    before_peer=await page.evaluate("()=>RWDB.get('kv','active')") if peer else None
+    if peer:
+        # The cross-window refresh may replace the natural completion receipt
+        # with the already-elapsed receipt after the local chime decision.
+        # Observe the actual local receipt instead of racing that redraw.
+        await page.evaluate("""()=>{
+          window.fixtureRestReceipts=[];
+          const mapped=()=>{
+            const text=document.querySelector('#restCompletion')?.textContent;
+            if(text&&fixtureRestReceipts.at(-1)!==text)fixtureRestReceipts.push(text);
+          };
+          new MutationObserver(mapped).observe(document.body,{childList:true,subtree:true,characterData:true});
+        }""")
+    async def change_from_peer():
+        second=await ctx.new_page()
+        # A Settings tab cannot itself expire this fixture's timer.
+        await second.add_init_script(f"Date.now=()=>{before_peer['restEnd']-9000};")
+        await second.goto(BASE+"/#settings")
+        if scenario=="peer-unrelated":
+            await second.locator("#coachIntensitySetting").select_option("low")
+            await second.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.coachIntensity==='low'")
+        else:
+            await second.get_by_label("Timer chimes",exact=True).uncheck()
+            await second.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===false")
+        assert await page.evaluate("()=>!document.hidden&&window.__rw.state.S.settings.sound===true")
+    if scenario in ("peer-off","peer-unrelated"):
+        await change_from_peer()
+    elif scenario=="peer-held":
+        pause_at=await page.evaluate("()=>Date.now()+1000")
+        await page.clock.pause_at(datetime.fromtimestamp(pause_at/1000,timezone.utc))
+        await page.evaluate("""()=>{
+          const original=RWDB.readTimerChimeSetting;
+          RWDB.readTimerChimeSetting=async()=>{
+            const value=await original();
+            if(value===false)window.fixtureRestSawOff=true;
+            return value;
+          };
+          window.__holdRestResume=true;
+        }""")
     if scenario=="hidden":
         await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'));}""")
     trace=lambda:page.evaluate("()=>__restAudio")
@@ -179,6 +228,18 @@ async def natural_rest(browser, scenario='normal'):
         assert remaining>0,"capture must hand back before natural expiry"
         await page.clock.run_for(int(remaining+300))
         await expect(panel).to_have_count(0)
+    elif scenario=="peer-held":
+        # Move wall time only, leaving audio's 400 ms recovery budget untouched.
+        await page.evaluate("""()=>{
+          const now=Date.now, offset=window.__rw.restEnd()-now()+1;
+          Date.now=()=>now()+offset;
+        }""")
+        await page.clock.run_for(250)
+        await page.wait_for_function("()=>typeof __finishRestResume==='function'")
+        await change_from_peer()
+        await page.wait_for_function("()=>window.fixtureRestSawOff===true")
+        await page.evaluate("()=>__finishRestResume()")
+        await page.clock.run_for(250)
     else:
         # Advance the actual timer rather than calling either production cue directly.
         await page.clock.run_for(25000)
@@ -189,7 +250,7 @@ async def natural_rest(browser, scenario='normal'):
     await page.clock.run_for(50)
     actual=await trace()
     assert not [x for x in actual if x[0]=='attempt'],actual
-    if scenario not in ("disabled","hidden"):
+    if scenario not in ("disabled","hidden","peer-off","peer-held"):
         assert actual==[['start']],actual
         await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press, set 2")
         if scenario=="left":
@@ -207,7 +268,7 @@ async def natural_rest(browser, scenario='normal'):
             await page.evaluate("()=>{window.__rw.state.S.voiceEngine='ash';__heldRestDecode();}")
         await page.clock.run_for(200)
     actual=await trace()
-    if scenario in ("normal","fallback"):
+    if scenario in ("normal","fallback","peer-unrelated"):
         assert actual==[['start'],['end'],['speech','Your next set is ready.']],actual
     elif scenario in ("selected","selected-fallback"):
         await page.wait_for_function("()=>__restAudio.some(x=>x[0]==='selected')")
@@ -215,8 +276,11 @@ async def natural_rest(browser, scenario='normal'):
         assert actual==[['start'],['end'],['attempt','Next up, Barbell bench press, set 2. Aim for 8 reps.','coral'],['selected','coral']],actual
     elif scenario in ("held-change","failed"):
         assert actual==[['start'],['end'],['attempt','Next up, Barbell bench press, set 2. Aim for 8 reps.','coral']],actual
-    elif scenario=="disabled":
+    elif scenario in ("disabled","peer-off","peer-held"):
         assert actual==[['speech','Your next set is ready.']],actual
+        if peer:
+            seen=await page.evaluate("()=>fixtureRestReceipts")
+            assert any("Timer chimes were turned off in another window." in text for text in seen),seen
     elif scenario=="hidden":
         assert actual==[],actual
     else:
@@ -228,6 +292,10 @@ async def natural_rest(browser, scenario='normal'):
         assert not await page.evaluate("()=>fixtureNative.some(m=>m.type==='guidedCue'||m.type==='restStart')")
     saved=await page.evaluate("()=>RWDB.get('kv','active')")
     assert saved.get("restEnd")==0 and saved['exercises'][0]['sets'][0]['done'] and not saved['exercises'][0]['sets'][1]['done']
+    if peer:
+        expected={key:value for key,value in before_peer.items() if key!="restSource"}
+        expected["restEnd"]=0
+        assert saved==expected,"peer Settings must not change any workout row or exact rest completion"
     if scenario=="wake-handoff":
         expected={key:value for key,value in before_wake.items() if key!="restSource"}
         expected["restEnd"]=0
@@ -758,7 +826,7 @@ async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
         print("PASS: offline spoken rest readback, reviewed early skip, stale deadline and timer isolation")
         await context.close()
         if not combined_only and voice_pair is None:
-            for scenario in ("normal","fallback","disabled","optout","left","hidden","selected","selected-fallback","cold","changed","style","consent","held-change","failed","wake-handoff"):
+            for scenario in ("normal","fallback","disabled","optout","left","hidden","selected","selected-fallback","cold","changed","style","consent","held-change","failed","wake-handoff","peer-off","peer-unrelated","peer-held"):
                 await natural_rest(browser,scenario)
         await browser.close()
 
