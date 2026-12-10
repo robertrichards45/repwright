@@ -21,7 +21,9 @@ module TestFlightActivation
       end
       (node.children || []).each { |child| walk.call(child) } if node.respond_to?(:children)
     end
-    walk.call(Psych.parse_stream(text))
+    stream = Psych.parse_stream(text)
+    check(stream.children.length == 1, "Expected exactly one YAML document")
+    walk.call(stream)
     YAML.safe_load(text, aliases: false)
   end
   def self.generate(active, template)
@@ -46,7 +48,12 @@ module TestFlightActivation
     check(index, "Missing template workflow header")
     candidate = active + (active.end_with?("\n") ? "\n" : "\n\n") + lines.drop(index + 1).join
     expected = root.merge("workflows" => root["workflows"].merge(KEY => w))
-    check(parse(candidate) == expected, "Cannot safely append workflow; manual review required")
+    begin
+      combined = parse(candidate)
+    rescue Psych::SyntaxError
+      raise ArgumentError, "Cannot safely append workflow; manual review required"
+    end
+    check(combined == expected, "Cannot safely append workflow; manual review required")
     candidate
   end
 end
