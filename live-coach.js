@@ -40,7 +40,7 @@ function recentTurns(recent) {
 // asks the athlete to confirm. The model gets no storage access; these two tools only pass words back to the app.
 const CHANGE_TOOLS = [
   {type:"function", name:"beyondrep_change",
-    description:"Pass the athlete's request to change a workout, the workout in progress, a past workout record, an equipment limit or their training plan to the BeyondRep app. The app checks it against their real records and returns what to say. Use the athlete's own words.",
+    description:"Pass the athlete's request to change a workout, the workout in progress, a past workout record, an equipment limit, their training plan or a supported app setting such as the workout-day start time to the BeyondRep app. The app checks it against their real records and returns what to say. Use the athlete's own words.",
     parameters:{type:"object", properties:{request:{type:"string", description:"The athlete's change request in their words, under 300 characters."}}, required:["request"], additionalProperties:false}},
   {type:"function", name:"beyondrep_confirm",
     description:"Pass the athlete's spoken answer to a change the app just proposed. Only call this right after the athlete answers; never answer for them.",
@@ -48,8 +48,8 @@ const CHANGE_TOOLS = [
 ];
 const CHANGE_RULES = [
   "# Changing workouts and plans",
-  "When the athlete asks you to change their workout, plan, a past workout record or an equipment limit, call beyondrep_change with their request. Speak the text it returns, in your own voice, without adding numbers it didn't give.",
-  "When they answer a proposed change (yes, do it, no, cancel), call beyondrep_confirm with their words. Only say something is saved when the tool result says it saved.",
+  "When the athlete asks you to change their workout, plan, a past workout record, equipment limit or supported app setting (including workout-day start time), call beyondrep_change with their request. Speak the text it returns, in your own voice, without adding numbers it didn't give.",
+  "When they answer a proposed workout change (yes, do it, no, cancel), call beyondrep_confirm with their words. App setting changes are different: use beyondrep_change to stage a review or read the workout-day start, then ask the athlete to end live voice and confirm the exact local review. Do not use beyondrep_confirm for settings. Only say something is saved when the tool result says it saved.",
 ];
 
 const SET_REVIEW_TOOL={type:"function",name:"beyondrep_review_set",
