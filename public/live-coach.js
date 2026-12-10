@@ -258,7 +258,7 @@ window.RWLiveCoach = (() => {
       if(previous?.url)URL.revokeObjectURL(previous.url);
       sound.hidden=true;
     }
-    async function speak(message, settings, deviceOnly = false, installedOnly = false, selectedOnly = false, cacheOnly = false, playedDevice = null) {
+    async function speak(message, settings, deviceOnly = false, installedOnly = false, selectedOnly = false, cacheOnly = false, playedDevice = null, selectedReceipt = null) {
       stopPlayback();
       const installedVoice = () => window.RWPersonalities?.pickDeviceVoice(
         (window.speechSynthesis?.getVoices?.() || []).filter(v => v.localService === true),navigator.language);
@@ -266,8 +266,16 @@ window.RWLiveCoach = (() => {
       if (installedOnly && !installed) return;
 
       const current = playback = {controller:new AbortController()};
+      const receiptCurrent=()=>playback===current&&!current.controller.signal.aborted&&
+        dialog.isConnected&&!document.hidden&&selectedReceipt?.current()===true&&!peerCloudRevoked;
+      const receiptPolicy=async()=>{
+        if(!receiptCurrent()||!await selectedReceipt.verify()||!receiptCurrent())return false;
+        const saved=await scopedFeedbackPeerMute?.livePolicy?.();
+        return saved?.openAIAllowed===true&&saved.micMuted===false&&receiptCurrent();
+      };
       if (!peerCloudRevoked && !deviceOnly && !installedOnly && (message ? replyAudioAvailable : previewAvailable)) {
         try {
+          if(selectedReceipt&&!await receiptPolicy()){if(playback===current)stopPlayback();return;}
           const response = await fetch(message ? "/api/guided-voice" : "/api/voice", {method:"POST",
             headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
             signal:AbortSignal.any([current.controller.signal,AbortSignal.timeout(15000)]),
@@ -276,12 +284,21 @@ window.RWLiveCoach = (() => {
           if (!response.ok) throw new Error(response.status === 401 ? "Enter your BeyondRep passcode in Settings → AI features." : "The AI voice could not play.");
           const blob = await response.blob();
           if (playback !== current || !dialog.isConnected || document.hidden) return;
+          if(selectedReceipt&&(!["audio/wav","audio/mpeg"].includes(blob.type)||
+             blob.size<1||blob.size>(blob.type==="audio/wav"?2200000:1000000)||!await receiptPolicy())){
+            if(playback===current)stopPlayback();return;
+          }
           current.url = URL.createObjectURL(blob);
           audio.src = current.url;
           audio.onended = () => {
             if (playback === current) { stopPlayback(); controls(); }
           };
-          try { await audio.play(); } catch { if (playback === current) sound.hidden = false; }
+          try { await audio.play(); } catch {
+            if (playback===current) {
+              if(selectedReceipt)stopPlayback();
+              else sound.hidden=false;
+            }
+          }
           return current;
         } catch (error) {
           if (playback !== current || current.controller.signal.aborted) return;
@@ -291,6 +308,7 @@ window.RWLiveCoach = (() => {
       // A selected voice failure is not consent to speak with the phone.
       // The optional fallback is installed audio only; explicit routine device
       // readback remains a separate choice, and cached-only misses stay quiet.
+      if(selectedReceipt){if(playback===current)stopPlayback();return;}
       const fallback = installed || (!deviceOnly && !selectedOnly && allowDeviceFallback && installedVoice());
       if (message && (deviceOnly || fallback) && playback === current && dialog.isConnected && !document.hidden &&
           !current.controller.signal.aborted && window.speechSynthesis && window.SpeechSynthesisUtterance) {
@@ -309,6 +327,23 @@ window.RWLiveCoach = (() => {
       } else if (playback === current) {
         playback = null;
       }
+    }
+    async function speakSelectedWakeReceipt(current,verify){
+      // One total budget for both durable checks, cache response and media
+      // startup. This optional acknowledgment must not hold the next turn.
+      const total=1600, deadline=performance.now()+total;
+      const speaking=speak("Set logged.",selection(),false,false,true,true,null,
+        {current:()=>performance.now()<deadline&&current(),verify});
+      const owner=playback;
+      let expiry;
+      try{
+        await Promise.race([speaking,new Promise(resolve=>{
+          expiry=setTimeout(()=>{
+            if(owner&&playback===owner)stopPlayback();
+            resolve();
+          },total);
+        })]);
+      }finally{clearTimeout(expiry);}
     }
     function stopSpeech(sendStop = native) {
       if (!speech) return;
@@ -398,11 +433,18 @@ window.RWLiveCoach = (() => {
         if(!visible())return;
         status.textContent=result.text;
         const passive=result.saved?result.offerFeedback?.():null;
-        const activeFeedback=feedback?.get?.();
-        if(result.saved&&result.receiptAllowed?.()&&(!activeFeedback||activeFeedback.key===passive)&&!playback&&
-           !window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending&&deviceRoutineReadback)
-          await speak(passive?"Set saved. Use the Workout Coach Check-in Shortcut to answer how that set felt.":"Set saved.",
-            selection(),true,true,true);
+        const receiptOwnsAudio=()=>{
+          const pending=feedback?.get?.();
+          return visible()&&(!pending||pending.key===passive)&&
+            !window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending;
+        };
+        if(result.saved&&!playback&&receiptOwnsAudio()){
+          if(deviceRoutineReadback&&result.receiptAllowed?.())
+            await speak(passive?"Set saved. Use the Workout Coach Check-in Shortcut to answer how that set felt.":"Set saved.",
+              selection(),true,true,true);
+          else if(!deviceRoutineReadback&&replyAudioAvailable&&result.selectedReceiptAllowed?.())
+            await speakSelectedWakeReceipt(()=>receiptOwnsAudio()&&result.selectedReceiptAllowed(),result.selectedReceiptVerify);
+        }
       }catch{
         if(visible())status.textContent="I couldn’t verify that the set saved. Check Train.";
       }finally{

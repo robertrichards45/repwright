@@ -1982,7 +1982,14 @@ window.RWGuidedSession = (() => {
       });
     }
     const canListenForPhaseGuide=()=>enabled()&&available()&&!session.conversation&&!session.listening&&!session.applying&&!currentPrompt()&&!document.hidden&&canListen()&&!micMuted();
-    function listenForPhaseGuide(){if(canListenForPhaseGuide())listen();}
+    function listenForPhaseGuide(){
+      if(!canListenForPhaseGuide())return;
+      const run=captureAuthoredPhaseStep?.(true), owner=session, visit=routeEpoch, epoch=privateReviewEpoch;
+      const path=window.location?.hash;
+      if(run)listen(false,false,null,false,{run,focused:true,authorized:()=>session===owner&&
+        visit===routeEpoch&&epoch===privateReviewEpoch&&enabled()&&available()&&window.location?.hash===path&&
+        !document.hidden&&!micMuted()&&!owner.conversation});
+    }
     function automaticRirLease(prompt){
       const scope=session, workout=state().ACTIVE, visit=routeEpoch;
       const exact=workoutTarget?.(workout), rest=state().restEnd, e=prompt?.exercise, z=prompt?.set;
@@ -2196,7 +2203,10 @@ window.RWGuidedSession = (() => {
           scope.applying=true;
           void authoredPhaseStep.run(text,authoredPhaseStep.authorized).catch(()=>null).then(line=>{
             scope.applying=false;
-            if(line&&authoredPhaseStep.authorized())void say(line,true,false,true);
+            if(line&&authoredPhaseStep.authorized()){
+              if(authoredPhaseStep.focused&&state().S.settings.deviceRoutineReadback!==true)status(line);
+              else void say(line,true,false,true);
+            }
           });
         }
         return;

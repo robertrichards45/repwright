@@ -8,7 +8,7 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 
-async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=False, private_steps=False, after_work=False, cooldown_bookmark=None):
+async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=False, private_steps=False, after_work=False, cooldown_bookmark=None, stale_guide_edit=None, focused=False):
     """The open authored routine owns each one-shot Shortcut without another screen tap."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
     blocked=[]
@@ -94,6 +94,27 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
         await wake(2,"start steps")
         await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
         await page.wait_for_function("()=>stepVoice.some(x=>x.includes('Step 1 of 2 is shown'))")
+        if private_steps=="focused-previous":
+            async def command(number,words):
+                await dialog.get_by_role("button",name="Speak a guide command",exact=True).click()
+                ids=await listen_ids()
+                assert len(ids)==number
+                await result(ids[-1],words)
+            await command(3,"Next step")
+            await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 2")
+            await page.wait_for_function("()=>stepVoice.some(x=>x.includes('Step 2 of 2 is shown'))")
+            await page.evaluate("()=>{stepVoice.length=0;}")
+            await command(4,"Previous step")
+            await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
+            await page.wait_for_function("()=>stepVoice.some(x=>x.includes('Step 1 of 2 is shown'))")
+            assert not await page.evaluate("()=>stepVoice.some(x=>/pangolin|heron|My private drill|Private mobility/i.test(x))")
+            await command(5,"Start step timer")
+            await expect(page.locator("#guidedStatus")).to_contain_text("Nothing was recorded.")
+            await expect(dialog.get_by_role("timer",name="Step time left")).to_have_count(0)
+            assert await read()==before and not blocked
+            await ctx.close()
+            print("PASS focused private Previous step speaks only the ordinal; no timer or write")
+            return
         if private_steps=="hidden":
             await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
             ids=await listen_ids()
@@ -188,6 +209,51 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
         assert len(await listen_ids())==1 and await read()==before and not blocked
         await ctx.close()
         print(f"PASS authored cool-down same-tab bookmark: {cooldown_bookmark}")
+        return
+    if stale_guide_edit:
+        async def request_step_capture():
+            if focused:
+                await dialog.get_by_role("button",name="Speak a guide command",exact=True).click()
+            else:
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await request_step_capture()
+        ids=await listen_ids()
+        assert len(ids)==3
+        clock=dialog.get_by_role("timer",name="Step time left")
+        start=dialog.get_by_role("button",name="Start step timer",exact=True)
+        if stale_guide_edit=="timer-canceled":
+            await start.click()
+            cancel=dialog.get_by_role("button",name="Cancel step timer",exact=True)
+            await expect(cancel).to_be_visible()
+            await cancel.click()
+        else:
+            await dialog.get_by_role("button",name="Next step",exact=True).click()
+            await dialog.get_by_role("button",name="Previous step",exact=True).click()
+        await expect(dialog.get_by_role("status").first).to_contain_text("Step 1 of")
+        await expect(clock).to_have_text("")
+        await page.evaluate("""()=>{
+          const read=RWDB.get;
+          window.staleStepReads=0;
+          window.restoreStepGet=()=>{RWDB.get=read;};
+          RWDB.get=(store,key)=>{
+            if(store==='kv'&&key==='active')window.staleStepReads++;
+            return read(store,key);
+          };
+        }""")
+        await result(ids[-1],"start the step timer")
+        assert await page.evaluate("()=>staleStepReads")==0, "The expired capture must not enter the step action"
+        await page.evaluate("()=>restoreStepGet()")
+        await expect(start).to_be_visible()
+        await expect(clock).to_have_text("")
+        assert await read()==before
+        await request_step_capture()
+        ids=await listen_ids()
+        assert len(ids)==4
+        await result(ids[-1],"Okay Coach, please start step timer." if focused else "start the step timer")
+        await expect(clock).to_have_text("2:00")
+        assert await read()==before and not blocked
+        await ctx.close()
+        print(f"PASS authored phase guide rejects stale {'focused speech' if focused else 'Shortcut'} after {stale_guide_edit}; fresh timer works")
         return
     start_id=await wake(3,"start the step timer")
     await result(start_id,"start the step timer")
@@ -1470,7 +1536,10 @@ async def main():
         await complete_shortcut_journey(browser,close_preflight=True)
         await authored_phase_shortcut_steps(browser)
         await authored_phase_shortcut_steps(browser,warmup=True)
-        for private_mode in ("navigation","hidden","stale"):
+        for stale_edit in ("timer-canceled","cursor-roundtrip"):
+            for focused in (False,True):
+                await authored_phase_shortcut_steps(browser,stale_guide_edit=stale_edit,focused=focused)
+        for private_mode in ("navigation","hidden","stale","focused-previous"):
             await authored_phase_shortcut_steps(browser,warmup=True,private_steps=private_mode)
         await authored_phase_shortcut_steps(browser,warmup=True,after_work=True)
         await authored_phase_shortcut_steps(browser,another_timer=True)

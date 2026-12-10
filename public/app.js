@@ -2219,8 +2219,17 @@ function editLiftPhase(workout,exercise,phase){
   $("#liftPhaseReview",dialog).onclick=()=>review(liftPhaseRows(dialog));
   const clear=$("#liftPhaseClear",dialog);if(clear)clear.onclick=()=>review(null);
 }
+const normalizePhaseGuideWords=words=>RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[.!]+$/,"");
+function phaseGuideControl(text){
+  return text==="start the phase guide"||text==="start steps"?"begin":
+    text==="next step"?"next":text==="skip this step"?"skip":text==="previous step"?"previous":
+    text==="repeat this step"?"repeat":text==="start the step timer"||text==="start step timer"?"startTimer":
+    text==="cancel the step timer"||text==="cancel step timer"?"cancelTimer":
+    text==="pause the step timer"||text==="pause step timer"?"pauseTimer":
+    text==="resume the step timer"||text==="resume step timer"?"resumeTimer":null;
+}
 function coachPhaseGuideTurn(words){
-  const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[.!]+$/,"");
+  const text=normalizePhaseGuideWords(words);
   const lift=/^(?:show|review) (?:my |the )?(warm[ -]?up|cool[ -]?down) steps for (.+)$/.exec(text);
   if(lift){
     if(!ACTIVE)return "Start your workout in Train to open the steps.";
@@ -2238,12 +2247,7 @@ function coachPhaseGuideTurn(words){
     return shown?(phaseGuideController?.privateWarmup?"The written warm-up steps are open. Details stay on screen. Nothing has been logged.":"Phase steps are open. Nothing has been logged."):
       "This phase isn’t available right now. Check Train.";
   }
-  const action=text==="start the phase guide"||text==="start steps"?"begin":
-    text==="next step"?"next":text==="skip this step"?"skip":text==="previous step"?"previous":
-    text==="repeat this step"?"repeat":text==="start the step timer"||text==="start step timer"?"startTimer":
-    text==="cancel the step timer"||text==="cancel step timer"?"cancelTimer":
-    text==="pause the step timer"||text==="pause step timer"?"pauseTimer":
-    text==="resume the step timer"||text==="resume step timer"?"resumeTimer":null;
+  const action=phaseGuideControl(text);
   if(!action)return null;
   if(!phaseGuideController?.dialog.isConnected)return ["pauseTimer","resumeTimer"].includes(action)?
     "Open the exact phase steps before controlling a step timer. Nothing was changed.":null;
@@ -2299,9 +2303,12 @@ function phaseWalkthrough(workout,phase,lift=null){
     if(!bookmark||(only!==undefined&&readBookmark()!==only))return;
     try{sessionStorage.removeItem(bookmarkKey);}catch{}
   };
-  let bookmarkVisit=0;
+  let guideRevision=0;
   let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null;
-  const clearStepTimer=()=>{stepAlarm?.controller?.abort();stepAlarm=null;stepTimer=null;};
+  const clearStepTimer=()=>{
+    if(stepTimer)guideRevision++;
+    stepAlarm?.controller?.abort();stepAlarm=null;stepTimer=null;
+  };
   const timerTarget=()=>{
     if(invalidated||authored||ACTIVE!==workout||location.hash!==ownerPath||!dialog.isConnected||
        restEnd>Date.now()||pausedLiftingRestMs(workout)||workoutPhaseWrite||finishingWorkout||workout.interval||workout.outdoorRun)return null;
@@ -2436,6 +2443,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       clearStepTimer();
       stepTimer=engine.startPhaseStepTimer(target);
       if(!stepTimer)return "The step timer didn’t start.";
+      guideRevision++;
       draw();
       return "Step timer started. Nothing will be recorded.";
     }
@@ -2452,7 +2460,7 @@ function phaseWalkthrough(workout,phase,lift=null){
     else if(action!=="repeat")return "You’re at the end of these steps.";
     if(cursor!==before){
       clearStepTimer();
-      bookmarkVisit++;
+      guideRevision++;
       if(bookmark){
         if(cursor<0||cursor>=order.length)clearBookmark();
         else if(!document.hidden)try{
@@ -2468,16 +2476,17 @@ function phaseWalkthrough(workout,phase,lift=null){
     if(authored)return `Step ${cursor+1} of ${order.length} is shown in the phase guide.`;
     return `Step ${cursor+1} of ${order.length}: ${current.steps[order[cursor]]}`;
   };
-  function captureShortcutStep(){
-    if(lift||(!privateWarmup&&(authored||!initial.routine)))return null;
-    const at=cursor, revision=bookmarkVisit;
-    const privateOwned=()=>!privateWarmup||revision===bookmarkVisit&&
+  function captureShortcutStep(focused=false){
+    if(!focused&&(lift||(!privateWarmup&&(authored||!initial.routine))))return null;
+    const at=cursor, revision=guideRevision;
+    const privateOwned=()=>!privateWarmup||
       !workout.interval&&!workout.outdoorRun&&!guidedWrite;
-    const exactWorkout=expected, originalTimer=stepTimer;
+    const exactWorkout=focused?guidedWorkoutKey(workout):expected, originalTimer=stepTimer;
     const capturedClock=originalTimer&&engine.phaseStepTimerView(originalTimer,timerTarget());
     const current=()=>phaseGuideController?.dialog===dialog&&document.querySelector("#sheet")===dialog&&
-      dialog.isConnected&&location.hash==="#train"&&!document.hidden&&!saving&&cursor===at&&stepTimer===originalTimer&&privateOwned()&&
-      !workout.phaseTimer&&restEnd<=Date.now()&&!pausedLiftingRestMs(workout)&&!finishingWorkout&&!workoutPhaseWrite&&
+      dialog.isConnected&&location.hash===(focused?ownerPath:"#train")&&!document.hidden&&!saving&&revision===guideRevision&&
+      cursor===at&&stepTimer===originalTimer&&(focused||privateOwned()&&
+        !workout.phaseTimer&&restEnd<=Date.now()&&!pausedLiftingRestMs(workout))&&!finishingWorkout&&!workoutPhaseWrite&&
       guidedWorkoutKey(workout)===exactWorkout&&sameGuide(read());
     if(!current())return null;
     return async (words,authorized)=>{
@@ -2486,10 +2495,11 @@ function phaseWalkthrough(workout,phase,lift=null){
         "skip this step":"skip","finish guide":"finish","close the guide":"close",
         "start the step timer":"startTimer","pause the step timer":"pauseTimer",
         "resume the step timer":"resumeTimer","cancel the step timer":"cancelTimer"};
-      const kind=Object.hasOwn(action,text)?action[text]:null;
+      const kind=focused?phaseGuideControl(normalizePhaseGuideWords(words)):Object.hasOwn(action,text)?action[text]:null;
       const unchanged=`No ${label.toLowerCase()} step changed. Nothing was recorded.`;
       if(!authorized()||!current())return null;
-      if(!kind||privateWarmup&&!["begin","next","repeat","skip","finish","close"].includes(kind))return unchanged;
+      if(!kind||privateWarmup&&!["begin","next","repeat","skip","finish","close"].includes(kind)&&
+         !(focused&&kind==="previous"))return unchanged;
       const saved=await RWDB.get("kv","active").catch(()=>null);
       if(!authorized()||!current())return null;
       if(guidedWorkoutKey(saved)!==exactWorkout)return unchanged;
@@ -2506,7 +2516,7 @@ function phaseWalkthrough(workout,phase,lift=null){
            clock?.reached!==capturedClock?.reached)return "The step timer changed or is unavailable. Nothing was recorded.";
         return advance(kind);
       }
-      if(clock&&!clock.reached&&kind!=="repeat")return "The step timer is active. No step changed.";
+      if(!focused&&clock&&!clock.reached&&kind!=="repeat")return "The step timer is active. No step changed.";
       return advance(kind==="finish"?"next":kind);
     };
   }
@@ -2520,6 +2530,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       const i=Number(target.dataset.stepIndex), shifted=i+Number(target.dataset.stepMove);
       if(!Number.isInteger(i)||!Number.isInteger(shifted)||i<1||shifted<1||i>=order.length||shifted>=order.length)return;
       [order[i],order[shifted]]=[order[shifted],order[i]];
+      guideRevision++;
       draw();host.querySelector(`[data-step-index="${shifted}"]:not([disabled])`)?.focus();return;
     }
     const action=target.dataset.stepGuide;
@@ -2561,12 +2572,13 @@ function phaseWalkthrough(workout,phase,lift=null){
         Number.isInteger(entry.index)&&entry.index>=0&&entry.index<order.length&&
         order.every((value,index)=>value===canonical[index]);
       if(!valid()){clearBookmark(savedBookmark);return;}
-      const version=bookmarkVisit;
+      const version=guideRevision;
       const durable=await RWDB.get("kv","active").catch(()=>null);
-      if(!dialog.isConnected||phaseGuideController?.dialog!==dialog||document.hidden||version!==bookmarkVisit||
+      if(!dialog.isConnected||phaseGuideController?.dialog!==dialog||document.hidden||version!==guideRevision||
          cursor!==-1||readBookmark()!==savedBookmark)return;
       if(!valid()||guidedWorkoutKey(durable)!==expected||!sameGuide(read())){clearBookmark(savedBookmark);return;}
       cursor=entry.index;
+      guideRevision++;
       draw(); // no activity credit, timer, cue or microphone side effect
     };
     void restore();
@@ -10627,7 +10639,13 @@ function liveCoachSetDraft(workout,words,wakeReview=false,releaseWakeFeedback) {
         if(ACTIVE!==workout||guidedWorkoutKey(saved)!==guidedWorkoutKey(workout)||actual?.id!==z.id||actual?.done!==true||
            z.at!==actual.at||actual.r!==values.r||actual.w!==values.w||actual.u!==values.u)
           return {text:"I couldn’t verify that the set saved. Check Train."};
+        const savedKey=guidedWorkoutKey(saved), deadline=restEnd;
         return {text:"Saved "+reviewed,saved:true,
+          selectedReceiptAllowed:()=>foreground()&&ACTIVE===workout&&guidedWorkoutKey(workout)===savedKey&&
+            !timerMedia&&!nativeGuidedCaptureId&&!workout.phaseTimer&&!workout.interval&&!workout.outdoorRun&&
+            !pausedLiftingRestMs(workout)&&restEnd===deadline&&(!deadline||deadline-Date.now()>=8000)&&
+            S.voiceEngine!=="device"&&S.settings.deviceRoutineReadback!==true&&hasAiConsent("openai"),
+          selectedReceiptVerify:async()=>guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))===savedKey,
           offerFeedback:shortcut?()=>releaseWakeFeedback?.(workout,e,z,foreground):undefined,
           receiptAllowed:()=>foreground()&&!timerMedia&&!nativeGuidedCaptureId&&
             S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false&&
@@ -16557,7 +16575,7 @@ document.addEventListener("click", async e => {
   switch (a) {
     case "editPhaseRoutine": editPhaseRoutine(A,b.dataset.phase); break;
     case "phaseWalkthrough": phaseWalkthrough(A,b.dataset.phase); break;
-    case "phaseGuideVoice": if(phaseGuideController?.dialog.isConnected)guide.listenForPhaseGuide(); break;
+    case "phaseGuideVoice": if(e.isTrusted&&b.closest("#sheet")===phaseGuideController?.dialog)guide.listenForPhaseGuide(); break;
     case "editPhaseOpening": editPhaseOpening(A,b.dataset.phase); break;
     case "phaseTimer": await changeWorkoutPhase(b.dataset.phase,"timer",b.dataset.mode); break;
     case "phaseLog": await changeWorkoutPhase(b.dataset.phase,"performed"); break;
@@ -17635,7 +17653,7 @@ window.addEventListener("pageshow",()=>{if(appLoaded)syncCoachWake();});
 const optionalWorkoutCueAudioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
   premiumBridge?.optionalCoachCueCanPlay?.()===true;
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,
   optionalWorkoutCueAudioReady,
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
   savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,prepareGuidedCooldownRoutine,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
