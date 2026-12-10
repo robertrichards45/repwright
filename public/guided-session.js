@@ -560,15 +560,15 @@ window.RWGuidedSession = (() => {
       lastHeard = {key, at:now};
       return repeat;
     }
-    function status(text) {
+    function status(text, privateOnly=false) {
       if (!enabled()) return;
-      rememberLine(text);
+      if(!privateOnly)rememberLine(text);
       session.status = text;
       if (session.localTurn) session.localTurn.text = text;
       const output = document.querySelector("#guidedStatus");
       if (output) output.textContent = text;
       const intervalOutput = document.querySelector("#intervalHeartStatus");
-      if (intervalOutput && prompted?.type === "heartRate") intervalOutput.textContent = text;
+      if (!privateOnly && intervalOutput && prompted?.type === "heartRate") intervalOutput.textContent = text;
     }
     // RW-VOICE.17: audio for lines already heard this session (and the preloaded recurring lines) replays from memory.
     const clipCache = new Map(), CLIP_LIMIT = 40;
@@ -2344,7 +2344,14 @@ window.RWGuidedSession = (() => {
       }
       listen(true,false,null,true);
     });
+    function clearPhysicalReadback(){
+      if(!session?.physicalReadback)return;
+      if(session.status===session.physicalReadback)status("Private profile readback closed.");
+      delete session.physicalReadback;
+    }
+    window.addEventListener("rw-private-physical-readback-revoke",clearPhysicalReadback);
     window.addEventListener("hashchange",event=>{
+      clearPhysicalReadback();
       routeEpoch++;
       revokeTypedPortionLease();
       if(session){
@@ -2358,12 +2365,14 @@ window.RWGuidedSession = (() => {
       }
     });
     window.addEventListener("pagehide",()=>{
+      clearPhysicalReadback();
       routeEpoch++;
       if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
       revokeTypedPortionLease();
       endNavigatedListen();
     });
     document.addEventListener("visibilitychange", () => {
+      if(document.hidden)clearPhysicalReadback();
       if (!document.hidden) return;
       routeEpoch++;
       if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
@@ -3766,12 +3775,15 @@ window.RWGuidedSession = (() => {
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restPaused?"The rest timer is paused. "+describeStep(n):
         state().restEnd?"You’re still resting. "+describeStep(n):describeStep(n),true);
-      if(command.type==="get_saved_training_restrictions"||command.type==="get_workout_equipment"&&command.privateRead){
+      if(command.type==="get_saved_physical_field"||command.type==="get_saved_training_restrictions"||command.type==="get_workout_equipment"&&command.privateRead){
         const owner=session, workout=state().ACTIVE, visit=routeEpoch, epoch=privateReviewEpoch;
         if(owner.localTurn)owner.localTurn.quiet=true;
         const result=await dispatchAction(command);
-        if(available()&&session===owner&&state().ACTIVE===workout&&routeEpoch===visit&&privateReviewEpoch===epoch&&!document.hidden)
-          status(result.message||"I couldn’t verify that saved information on this device.");
+        if(available()&&session===owner&&state().ACTIVE===workout&&routeEpoch===visit&&privateReviewEpoch===epoch&&!document.hidden){
+          const message=result.message||"I couldn’t verify that saved information on this device.";
+          if(command.type==="get_saved_physical_field")owner.physicalReadback=message;
+          status(message,command.type==="get_saved_physical_field");
+        }
         return;
       }
       if(command.type==="get_workout_equipment"){

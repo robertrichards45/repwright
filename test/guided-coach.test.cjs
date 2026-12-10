@@ -65,6 +65,14 @@ test("private profile readback is explicit and does not reinterpret advice or ch
   }
 });
 
+test("saved physical readback only recognizes explicit self questions",()=>{
+  assert.deepEqual(RWGuided.parse("Hey Coach, how old am I?"),{type:"get_saved_physical_field",field:"age"});
+  assert.deepEqual(RWGuided.parse("What’s my body fat percentage?"),{type:"get_saved_physical_field",field:"bodyFatPct"});
+  for(const text of ["What is my birthday?", "How old is my son?", "How old will I be?",
+    "What is my age and height?", "Update my weight", "How much do I weigh? Tell my Coach."])
+    assert.notEqual(RWGuided.parse(text).type,"get_saved_physical_field",text);
+});
+
 test("literal check-ins recognize a finished set without treating gym chatter as a log", () => {
   assert.deepEqual(RWGuided.parse("OK Coach, I finished my set. I did six"), {
     type:"set", reps:6, load:null, unit:null, bodyweight:false,
