@@ -740,11 +740,20 @@
     return {scope:"current",mode:ordinal===-1?"final":"ordinal",ordinal:ordinal===-1?null:ordinal,exercise:m[3]};
   }
 
+  // Neutralize explicit one-row intent before any all-open-row writer.
+  function singleSetTargetEdit(text){
+    if(typeof text!=="string"||text.length>240||/[\r\n]/.test(text))return null;
+    const t=normalize(text), scope=scopeOf(t);
+    const match=/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?(?:(?:can|could|would) you )?(?:change|make|set|drop|lower|raise|put) (?:only )?(?:my |the )?(?:only )?(next|last|final) (?:[^;]{1,85}? )?set(?: of [^;]{1,85}?)? (?:to|at|down to|up to) +\S/.exec(t)||
+      /^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?(?:set|change|lower|raise) (?:the |my )?(?:weight|load|reps) (?:on|for|of) (?:only )?(?:my |the )?(next|last|final) (?:working |open )?set(?: of [^;]{1,85}?)? to +\S/.exec(t);
+    return match&&(match[1]==="next"||!scope||scope==="current")?match[1]:null;
+  }
+
   // During a workout: "change my remaining bench sets to 185", "add a set", "drop the last set".
   function parseRemaining(text) {
-    if(parseSkipWorkingSet(text))return null;
+    if(parseSkipWorkingSet(text)||singleSetTargetEdit(text))return null;
     const t = normalize(text);
-    let m = /\b(?:change|make|set|drop|lower|raise|put) (?:my |the )?(?:remaining|rest of (?:my|the)|last|next) (?:(.+?) )?sets? (?:to|at|down to|up to) (\d+(?:\.\d+)?) ?(lb|kg)?(?: (?:for|x) (\d+|[a-z]+)(?: reps?)?)?\b/.exec(t);
+    let m = /\b(?:change|make|set|drop|lower|raise|put) (?:my |the )?(?:remaining|rest of (?:my|the)) (?:(.+?) )?sets? (?:to|at|down to|up to) (\d+(?:\.\d+)?) ?(lb|kg)?(?: (?:for|x) (\d+|[a-z]+)(?: reps?)?)?\b/.exec(t);
     if (m) return {exercise:m[1] || null, weight:Number(m[2]), unit:m[3] || null, reps:m[4] ? num(m[4]) : null};
     m = /\b(?:change|make|set) (?:my |the )?(?:remaining|rest of (?:my|the)) (?:(.+?) )?sets? (?:to )?(\d+|[a-z]+) reps?\b/.exec(t);
     if (m) return {exercise:m[1] || null, reps:num(m[2])};
@@ -1569,7 +1578,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

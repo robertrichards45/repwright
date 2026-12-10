@@ -703,6 +703,29 @@ test("skipping one explicit set cannot fall through to generic tail trimming",()
     assert.deepEqual(C.parseSkipWorkingSet(words),{scope:"unsupported"},words);
     assert.equal(C.parseRemaining(words),null,words);
   }
+  for(const words of ["Change my next Barbell bench press set to 125 lb",
+    "Set only the next working set of Barbell bench press to 125 pounds in this workout",
+    "Set the weight for my next set to 50 kg"]) {
+    assert.equal(C.singleSetTargetEdit(words),"next",words);
+    assert.equal(C.parseRemaining(words),null,words);
+  }
+  assert.equal(C.singleSetTargetEdit("What is the weight for my next set?"),null);
+  assert.equal(C.singleSetTargetEdit("Change my remaining bench sets to 125 lb"),null);
+  for(const words of ["Change only my last open Barbell bench press set to 125 lb in this workout",
+    "Change my last Barbell bench press set to 125 lb"]) {
+    assert.equal(C.singleSetTargetEdit(words),"last",words);
+    assert.equal(C.parseRemaining(words),null,words);
+  }
+  const history="Yesterday on my last bench press set, I did 125 pounds for 8 reps, not 135.";
+  assert.equal(C.singleSetTargetEdit(history),null);
+  assert.equal(C.parseHistoryCorrection(history).set,-1);
+  assert.equal(C.singleSetTargetEdit("What did I log for my last set?"),null);
+  for(const words of ["Change my last two bench sets to 125 lb",
+    "Change my last bench press set to 125 lb from my last workout",
+    "Change my next two bench sets to 125 lb"]) {
+    assert.equal(C.parseRemaining(words),null,words);
+  }
+  assert.equal(C.parseRemaining("Change my remaining bench sets to 125 lb").weight,125);
   assert.equal(C.parseRemaining("Skip the final set of bench press"),null);
   assert.equal(C.parseSkipWorkingSet("Skip this exercise"),null);
   assert.equal(C.parseSkipWorkingSet("Skip the rest timer"),null);

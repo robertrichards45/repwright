@@ -645,6 +645,93 @@ async def exact_same_gym_refresh(browser):
     print("  ok same named gym re-reviews exact saved cap or gear change, retaining every set and guarding stale approval/Undo")
 
 
+async def exact_single_next_set_refusal(browser, timer_words=None):
+    """A single-next-set request must not modify all remaining weights."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    traffic=[]
+    async def loopback(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            traffic.append((r.request.method,r.request.url));return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",loopback)
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async timer=>{
+      const n=Date.now(),s=window.__rw.state.S;
+      s.activeProgramId='delegated-plan';s.startDate='2026-12-07';
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('programs','delegated-plan',{id:'delegated-plan',name:'Plan',weeksTotal:1,blocks:[]});
+      await RWDB.put('kv','active',{id:'delegated-bench',programId:'delegated-plan',name:'Workout',start:n-120000,swaps:[],
+        ...(timer?{restEnd:n+90000,restFor:'Barbell bench press',restSource:{exercise:'bench',set:'saved',at:n-30000}}:{}),
+        equipmentToday:{version:1,available:['bb','db','bn','cb','mc','rk']},
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:3,reps:'8',rest:120},sets:[{id:'saved',t:'n',done:true,at:n-30000,r:'8',w:'135',u:'lb'},
+            {id:'open',t:'n',done:false,r:'',w:'135',u:'lb'},{id:'later',t:'n',done:false,w:'135',u:'lb'}]},
+          {uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',sets:[{id:'sibling',t:'n',done:false}]}]});
+    }""",timer_words)
+    await page.reload()
+    async def say(text):
+        await expect(field).to_be_visible()
+        answers=page.locator("#chat .msg.a")
+        i=await answers.count()
+        await field.fill(text)
+        await field.press("Enter")
+        await expect(answers.nth(i)).to_be_visible()
+        return answers.nth(i)
+    data=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
+    before=await data()
+    pending=await say("Change my remaining barbell bench press sets to 115 lb")
+    await expect(pending.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+    refused=await say("Change my next Barbell bench press set to 125 lb")
+    await expect(refused).to_contain_text("Edit that one row in Train. Nothing changed.")
+    await expect(refused.locator('[data-act="coachChangeConfirm"]')).to_have_count(0)
+    assert await data()==before
+    for direction in ("Yes","No","Yes"):
+        await expect(await say(direction)).to_contain_text("No single-set change is waiting")
+        assert await data()==before
+    await expect(pending.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+    natural=await say("Set only the next working set of Barbell bench press to 125 pounds in this workout")
+    await expect(natural).to_contain_text("Edit that one row in Train. Nothing changed.")
+    assert await data()==before
+    for command in ("Change my last Barbell bench press set to 125 lb",
+                    "Change only my last open Barbell bench press set to 125 lb in this workout"):
+        denied=await say(command)
+        await expect(denied).to_contain_text("only the last set here")
+        await expect(denied.locator('[data-act="coachChangeConfirm"]')).to_have_count(0)
+        for reply in ("Yes","No"):
+            await expect(await say(reply)).to_contain_text("No single-set change is waiting")
+            assert await data()==before
+    if timer_words:
+        await expect(await say("Yes, make that change")).to_contain_text("No single-set change is waiting")
+        assert await data()==before
+        timer=await say(timer_words)
+        await expect(timer).to_contain_text("This rest timer only")
+        await expect(timer).to_contain_text("Skip the current rest timer")
+        assert await data()==before
+        await timer.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Rest timer skipped")
+        after=await data()
+        assert not after[0].get("restEnd") and after[0]["exercises"]==before[0]["exercises"] and after[1:]==before[1:]
+        assert not traffic,traffic
+        await ctx.close()
+        return
+    fresh=await say("Change my remaining barbell bench press sets to 135 lb for 9")
+    await fresh.locator('[data-act="coachChangeConfirm"]').click()
+    await expect(page.locator("#chat .msg.a").last).to_contain_text("Done.")
+    committed=await data()
+    old=before[0]["exercises"][0]["sets"]
+    rows=committed[0]["exercises"][0]["sets"]
+    assert rows[0]==old[0] and rows[1:]==[{**item,"r":"9","w":"135"} for item in old[1:]]
+    assert committed[0]["exercises"][1:]==before[0]["exercises"][1:] and committed[1:]==before[1:]
+    assert not traffic,traffic
+    await ctx.close()
+
+
 async def exact_delegated_substitute(browser, mode="saved"):
     """Ranked local recommendation never grants approval to mutate the workout."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -2068,6 +2155,8 @@ async def main():
         await exact_same_gym_refresh(browser)
         for mode in ("saved","decline","stale","profile","program","other-topic"):
             await exact_delegated_substitute(browser,mode)
+        for timer_words in (None, "Stop the rest timer", "Cancel the rest timer"):
+            await exact_single_next_set_refusal(browser,timer_words)
         await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)
         await browser.close()

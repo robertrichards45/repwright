@@ -14367,7 +14367,33 @@ async function coachSettingTurn(q,request){
   return true;
 }
 
+const singleSetRefusal=position=>`Coach can’t safely change only the ${position} set here. Edit that one row in Train. Nothing changed.`;
+async function handleSingleSetRefusal(q,stage){
+  if(!ACTIVE)return false;
+  const C=window.RWCoachActions;
+  const position=C?.singleSetTargetEdit?.(q);
+  if(position){
+    await coachPost(q,singleSetRefusal(position),{singleSetRefused:true});
+    return true;
+  }
+  if(stage!=="requests"&&CHAT.findLast(row=>row.role==="assistant")?.singleSetRefused===true){
+    const parsed=RWGuided.parse(q);
+    // An anchored timer command opens its own review; a generic/reworded
+    // "yes" or "no" still cannot answer the earlier workout proposal.
+    if(restTimerEditIntent(parsed.type)){
+      await coachRestTimer(q,parsed.type);
+      return true;
+    }
+    if(coachApprovalDirection(C.normalize(q),parsed)){
+      await coachPost(q,"No single-set change is waiting. Use the button on a different review if that’s what you meant. Nothing changed.",
+        {singleSetRefused:true});
+      return true;
+    }
+  }
+  return false;
+}
 async function coachChangeTurn(q, stage = "all") {
+  if(await handleSingleSetRefusal(q,stage))return true;
   const settingRequest=parseCoachSettingRequest(q);
   if(settingRequest)return coachSettingTurn(q,settingRequest);
   const settingsPending=stage!=="requests"?pendingCoachChange():null;
@@ -15695,6 +15721,7 @@ async function coachFromFeedback(q, want) {
 async function ask(q,{typedHere=false}={}) {
   if (coachBusy) return;
   if(route()==="coach"){
+    if(await handleSingleSetRefusal(q,"answers"))return;
     const settingRequest=parseCoachSettingRequest(q);
     if(settingRequest){coachBusy=true;try{await coachSettingTurn(q,settingRequest);}finally{coachBusy=false;if(route()==="coach")render();}return;}
     if(pendingCoachChange()?.coachSetting){coachBusy=true;let handled;try{handled=await coachChangeTurn(q,"answers");}finally{coachBusy=false;if(route()==="coach")render();}if(handled)return;}
