@@ -2158,7 +2158,7 @@ function phaseWalkthrough(workout,phase,lift=null){
   const title=lift?`${esc(lift.name)} ${liftPhaseLabel(phase)} steps`:`${label} steps`;
   const intro=lift?"These are optional steps for this lift. Start each countdown yourself. Nothing is logged.":
     initial.routine?"Timed steps have optional countdowns. Start each countdown yourself; nothing is recorded.":"This guide doesn’t start a timer or record activity.";
-  const shortcutHelp=phase==="cooldown"&&!lift&&initial.routine&&guide.canListenForPhaseGuide()&&
+  const shortcutHelp=!lift&&!authored&&initial.routine&&guide.canListenForPhaseGuide()&&
     S.settings.guideSpoken===true&&S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false
       ?'<p class="small mute">Use your Guided Shortcut and say “start steps”, then “next step”. For a timed step, say “start the step timer”, “pause the step timer”, “resume the step timer”, or “cancel the step timer”. At the last step say “finish guide”.</p>':"";
   const dialog=sheet(`<h3>${title}</h3><p class="small mute">Go at an easy pace. ${intro}</p>${shortcutHelp}<div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">${lift?"Close steps":"Close guide"}</button></div>`);
@@ -2303,7 +2303,7 @@ function phaseWalkthrough(workout,phase,lift=null){
     return `Step ${cursor+1} of ${order.length}: ${current.steps[order[cursor]]}`;
   };
   function captureShortcutStep(){
-    if(phase!=="cooldown"||lift||!initial.routine)return null;
+    if(lift||authored||!initial.routine)return null;
     const at=cursor;
     const exactWorkout=expected, originalTimer=stepTimer;
     const capturedClock=originalTimer&&engine.phaseStepTimerView(originalTimer,timerTarget());
@@ -2319,7 +2319,7 @@ function phaseWalkthrough(workout,phase,lift=null){
         "start the step timer":"startTimer","pause the step timer":"pauseTimer",
         "resume the step timer":"resumeTimer","cancel the step timer":"cancelTimer"};
       const kind=Object.hasOwn(action,text)?action[text]:null;
-      const unchanged="No cool-down step changed. Nothing was recorded.";
+      const unchanged=`No ${label.toLowerCase()} step changed. Nothing was recorded.`;
       if(!authorized()||!current())return null;
       if(!kind)return unchanged;
       const saved=await RWDB.get("kv","active").catch(()=>null);
@@ -2328,7 +2328,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       if(kind==="close"){
         if(at<order.length)return unchanged;
         closeSheet();
-        return "Cool-down guide closed. Nothing was recorded.";
+        return `${label} guide closed. Nothing was recorded.`;
       }
       if(kind==="finish"&&at!==order.length-1)return unchanged;
       const target=timerTarget(), clock=stepTimer&&engine.phaseStepTimerView(stepTimer,target);
@@ -15529,7 +15529,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureCooldownStep:()=>phaseGuideController?.captureShortcutStep(),savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {
