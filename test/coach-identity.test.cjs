@@ -56,3 +56,23 @@ test('wake detector rejects low, missing or invalid confidence and interim trans
   assert.strictEqual(W.matchesCoachWake('Steve','Hey Steve',0.99,false),false);
   assert.strictEqual(W.matchesCoachWake('Steve','Hey Steve',0.85,true),true);
 });
+
+test('arbitrary names are not restricted to examples or filtered for profanity', () => {
+  for (const [name, spoken] of [
+    ['Hercules', 'Hey Hercules'], ['Jarvis', 'Hey Jarvis'],
+    ['Asshole', 'Hey asshole'], ['Big Mike', 'Hey Big Mike'],
+    ['Maverick', 'Hey Maverick'], ['Zorvani', 'Hey Zorvani'],
+    ['Jean-Luc', 'Hey Jean-Luc'], ['O’Malley', "Hey O'Malley"],
+    ['José', 'Hey José'], ['नमस्ते', 'Hey नमस्ते']
+  ]) {
+    assert.strictEqual(W.matchesCoachWake(name, spoken, 0.97, true), true, name);
+    assert.strictEqual(W.matchesCoachWake(name, name, 0.97, true), false, name);
+    assert.strictEqual(W.matchesCoachWake(name, 'Hey Coach', 0.97, true), false, name);
+  }
+});
+test('unusable placeholder names do not silently arm a wake phrase', () => {
+  for (const name of ['XXX', 'xxx', 'ZZZZ', '123', '🤖', '!!!', '<script>', 'a'.repeat(25)]) {
+    assert.strictEqual(W.coachWakePhrase(name), null, name);
+    assert.strictEqual(W.matchesCoachWake(name, 'Hey Coach', 0.99, true), false, name);
+  }
+});
