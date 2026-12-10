@@ -250,7 +250,7 @@ test('browser music priority pauses auto wake without changing stored wake prefe
   const gate=src.slice(src.indexOf('function coachWakeAllowed(){'),src.indexOf('function stopCoachWakeBridge(){'));
   const window={},values=new Map(),S={settings:{coachWakeEnabled:true,coachMicMuted:false}};
   const document={hidden:false,activeElement:null};
-  const env={window,localStorage:{getItem:key=>values.get(key)??null},S,document,appLoaded:true,
+  const env={window,localStorage:{getItem:key=>values.get(key)??null},S,document,appLoaded:true,peerWakeMuted:false,
     coachWakeSupported:()=>true,$:()=>null,nativeGuidedCaptureId:null,privateWorkoutDictation:null,
     completedRecapSpeech:null,timerMedia:null,deviceMicCheck:null,quickBodyListen:null};
   const run=require('node:vm').runInNewContext(helper+gate+';({priority:browserMusicPriority,allowed:coachWakeAllowed})',env);
@@ -261,5 +261,10 @@ test('browser music priority pauses auto wake without changing stored wake prefe
   assert.equal(run.allowed(),true);
   delete window.RW_NATIVE;values.set('br-browser-music-priority-v1','0');
   assert.equal(run.allowed(),true);
+  env.peerWakeMuted=true;
+  assert.equal(run.allowed(),false);
+  window.RW_NATIVE={coachWake:true};
+  assert.equal(run.allowed(),false);
+  assert.equal(S.settings.coachWakeEnabled,true);
   assert.match(src,/id="browserMusicPrioritySetting"/);
 });
