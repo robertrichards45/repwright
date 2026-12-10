@@ -13003,9 +13003,10 @@ function coachNextLoadTarget(p,settings,history,active,now,request){
     const o=coachCardioDay(p,date,settings,history,active);
     if(!o)continue;
     const key=o.week+":"+o.dow;
-    if(seen.has(key))continue;seen.add(key);
+    if(seen.has(key))continue;
     const moved=Object.entries(settings.dayOverrides||{}).filter(([day,v])=>v?.type==="moved"&&v.wk===o.week&&v.dow===o.dow&&day!==ymd(date));
     if(moved.length)continue;
+    seen.add(key);
     entries.push({...o,date});
     for(const item of o.day.items||[])if(item.kind==="main")ids.push(item.exId);
   }
