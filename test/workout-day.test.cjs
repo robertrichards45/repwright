@@ -115,3 +115,31 @@ test("3 AM and 4 AM boundaries work across US Eastern daylight saving transition
     assert.equal(key(D.workoutDate(late,st)),"2026-11-1");
   }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous;}
 });
+
+test("future phase and recurring cardio scopes use the configured training day, not calendar midnight",()=>{
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const st=state("03:00"), trainingDate=now=>D.workoutDate(now,st);
+  const addDays=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+  const calendarDay=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5;
+  const starts=new Date(2026,11,7), start="2026-12-07";
+  const programWeekAt=(d)=>Math.floor((calendarDay(d)-calendarDay(starts))/7)+1;
+  const mondayOrder=dow=>(dow+6)%7, request={weekday:4};
+  const a=app.indexOf("const earliestDate=now=>{");
+  const b=app.indexOf("const now=new Date(), firstWeek=firstFor(now);",a);
+  assert.ok(a>=0&&b>a);
+  const paired=new Function("trainingDate","addDays","calendarDay","starts","programWeekAt","start","mondayOrder","dow",app.slice(a,b)+";return firstFor;")(trainingDate,addDays,calendarDay,starts,programWeekAt,start,mondayOrder,4);
+  const c=app.indexOf("const firstFor=now=>{\n    const day=trainingDate(now);");
+  const d=app.indexOf("const now=new Date(),firstWeek=firstFor(now);",c);
+  assert.ok(c>=0&&d>c);
+  const single=new Function("trainingDate","programWeekAt","start","mondayOrder","request",app.slice(c,d)+";return firstFor;")(trainingDate,programWeekAt,start,mondayOrder,request);
+  const e=app.indexOf("const tomorrow=addDays(trainingDate(now),1),firstDate=");
+  const f=app.indexOf("const groups=",e);
+  assert.ok(e>=0&&f>e);
+  const cardio=new Function("trainingDate","addDays","calendarDay","starts","programWeekAt","start","dow","program","now",app.slice(e,f)+";return first;")(trainingDate,addDays,calendarDay,starts,programWeekAt,start,4,{weeksTotal:12},new Date(2026,11,10,2,59));
+  assert.equal(paired(new Date(2026,11,10,2,59)),1);
+  assert.equal(paired(new Date(2026,11,10,3,0)),2);
+  assert.equal(single(new Date(2026,11,10,2,59)),1);
+  assert.equal(single(new Date(2026,11,10,3,0)),2);
+  assert.equal(cardio,1);
+  assert.match(app,/const scheduleGuard=coachCardioScheduleGuard\(now\);\n  const plan=RWCoachActions\.planFuturePhaseTarget/);
+});
