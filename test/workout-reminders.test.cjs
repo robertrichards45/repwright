@@ -169,3 +169,15 @@ test('preset backup merges only valid named schedules and preserves local names 
  let full=local;for(let i=1;i<8;i++)full=R.savePreset(full,'Local '+i,schedule);
  assert.equal(R.mergePresetBackup(full,other).full,1);
 });
+
+test('backup restore never silently drops malformed or duplicate local reminder schedules',()=>{
+ const schedule=selected().settings, valid=R.savePreset(null,'Night shift',schedule), entry=valid.presets[0];
+ const incoming=R.savePreset(null,'Weekend',schedule);
+ for(const local of [{presets:[entry,{name:'Broken',schedule:{}}]},{presets:[entry,{...entry,name:'NIGHT SHIFT'}]},{presets:[entry,...Array.from({length:8},(_,i)=>({...entry,name:'Extra '+i}))]},{}]){
+   const before=JSON.stringify(local);
+   assert.throws(()=>R.mergePresetBackup(local,incoming),/Existing reminder presets need review/);
+   assert.equal(JSON.stringify(local),before);
+ }
+ assert.equal(R.mergePresetBackup(null,incoming).added,1);
+ assert.equal(R.mergePresetBackup({presets:[]},incoming).added,1);
+});
