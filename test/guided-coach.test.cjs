@@ -1720,3 +1720,17 @@ test("assisted set results accept exact digit and dictated word forms without un
   for(const unrelated of ["What is machine assistance?", "I did eight reps at forty pounds", "Start warm-up", "Set a reminder to ask about assistance"])
     assert.equal(p(unrelated),null,unrelated);
 });
+
+
+test("QA: natural numbered set report accepts I did without losing the explicit ordinal", () => {
+  assert.deepEqual(RWGuided.parse("First set done, I did six reps at 135 pounds"),
+    {type:"set",reps:6,load:135,unit:"lb",bodyweight:false,ordinal:1});
+  assert.deepEqual(RWGuided.parse("Hey Coach, set 2 complete: I did 8 reps at 50 kilograms"),
+    {type:"set",reps:8,load:50,unit:"kg",bodyweight:false,ordinal:2});
+  assert.deepEqual(RWGuided.parse("First set done, I did six reps"),
+    {type:"incomplete_numbered_set",ordinal:1});
+  assert.equal(RWGuided.parse("First set done, I did six reps at 135 pounds?").type,"question");
+  assert.equal(RWGuided.parse("First set done, I did six reps at 135 pounds, not really").type,"question");
+  assert.equal(RWGuided.parse("Set 48 done: 8 reps at 40 pounds").ordinal,48);
+  assert.notEqual(RWGuided.parse("Set 49 done: 8 reps at 40 pounds").type,"set");
+});
