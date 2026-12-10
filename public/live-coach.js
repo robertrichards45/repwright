@@ -139,7 +139,7 @@ window.RWLiveCoach = (() => {
     };
     const unsupported=!window.RTCPeerConnection||!navigator.mediaDevices?.getUserMedia
       ? "Live voice needs microphone and WebRTC support. Open BeyondRep on your iPhone or in Safari." : "";
-    let peerMutedMic=false, livePrivacyBlock="";
+    let peerMutedMic=false, livePrivacyBlock="", peerCloudRevoked=false;
     const liveStartBlocked=()=>livePrivacyBlock||(getLiveStartBlock?getLiveStartBlock():unavailable)||unsupported;
     let call = null, playback = null, speech = null;
     const peerMutedPassiveFeedback=new WeakSet();
@@ -266,7 +266,7 @@ window.RWLiveCoach = (() => {
       if (installedOnly && !installed) return;
 
       const current = playback = {controller:new AbortController()};
-      if (!deviceOnly && !installedOnly && (message ? replyAudioAvailable : previewAvailable)) {
+      if (!peerCloudRevoked && !deviceOnly && !installedOnly && (message ? replyAudioAvailable : previewAvailable)) {
         try {
           const response = await fetch(message ? "/api/guided-voice" : "/api/voice", {method:"POST",
             headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
@@ -660,7 +660,7 @@ window.RWLiveCoach = (() => {
             await speak(line,selection(),deviceRoutineReadback,local?.privateRead === true,!!key,!!key);
           return;
         }
-        if (!speechTurn) {
+        if (!speechTurn || peerCloudRevoked) {
           status.textContent = "General questions need an internet connection and AI permission. Workout commands still work here.";
           return;
         }
@@ -1001,7 +1001,8 @@ window.RWLiveCoach = (() => {
       stopPlayback();
       audio.muted = false;
       const selected = selection();
-      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set(),seenResponses:new Set(),interruption:0};
+      const current = {abort:new AbortController(), greet:!greeted, startedAt:Date.now(),toolCalls:new Set(),seenResponses:new Set(),
+        interruption:0,requiresRememberedLive:!explicitConsent};
       const online = () => restoreConnection(current);
       const offline = () => {
         if(call !== current) return;
@@ -1029,16 +1030,23 @@ window.RWLiveCoach = (() => {
         }catch{return null;}
         finally{clearTimeout(timeout);}
       };
+      const savedLivePolicy=()=>boundedStartCheck(scopedFeedbackPeerMute.livePolicy);
+      const applySavedPolicy=(policy,requireRemembered)=>{
+        if(policy?.micMuted===false&&policy.openAIAllowed&&(!requireRemembered||policy.rememberedLive))return true;
+        if(policy?.micMuted===true)peerMutedMic=true;
+        if(policy?.openAIAllowed===false)peerCloudRevoked=true;
+        livePrivacyBlock=!policy?"Coach couldn’t verify access to its microphone.":
+          policy.micMuted?"Coach’s microphone is muted.":
+          !policy.openAIAllowed?"OpenAI is off in Settings. Live voice isn’t available.":
+          "Live voice permission isn’t saved. Check Settings before starting another call.";
+        stop(livePrivacyBlock+" You can still type.", "user-end",{},"coach-settings");
+        return false;
+      };
       if(scopedFeedbackPeerMute){
-        status.textContent="Checking Coach’s microphone settings…";
-        const muted=typeof scopedFeedbackPeerMute.read==="function"?await boundedStartCheck(scopedFeedbackPeerMute.read):null;
-        if(!currentStart())return;
-        if(muted!==false){
-          if(muted===true)peerMutedMic=true;
-          livePrivacyBlock=muted===true?"Coach’s microphone is muted.":"Coach couldn’t verify access to its microphone.";
-          stop(livePrivacyBlock+" You can still type.", "user-end",{},"coach-settings");
-          return;
-        }
+        status.textContent="Checking Coach’s saved voice permissions…";
+        const policy=typeof scopedFeedbackPeerMute.livePolicy==="function"?await savedLivePolicy():null;
+        if(!currentStart()||!applySavedPolicy(policy,current.requiresRememberedLive))return;
+        current.requiresRememberedLive ||= policy.rememberedLive;
         if(!mayStart()||liveStartBlocked()){stop("Conversation ended.");return;}
       }
       if(explicitConsent&&onVoiceConsent){
@@ -1049,6 +1057,7 @@ window.RWLiveCoach = (() => {
           stop(livePrivacyBlock+" You can still type.", "user-end",{},"coach-settings");
           return;
         }
+        current.requiresRememberedLive=true;
         if(!mayStart()||liveStartBlocked()){stop("Conversation ended.");return;}
       }
       status.textContent = "Waiting for microphone access…";
@@ -1202,6 +1211,10 @@ window.RWLiveCoach = (() => {
         await peer.setLocalDescription(offer);
         if (call !== current) return;
         if (!mayStart() || liveStartBlocked() || !dialog.isConnected || document.hidden) { stop("Live voice is no longer allowed.", "paused"); return; }
+        if(scopedFeedbackPeerMute){
+          const policy=await savedLivePolicy();
+          if(!currentStart()||!applySavedPolicy(policy,true))return;
+        }
         const response = await fetch("/api/live-coach", {
           method:"POST",
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
@@ -1322,24 +1335,28 @@ window.RWLiveCoach = (() => {
     const usedFeedbackShortcuts=new WeakSet();
     async function revokeScopedVoiceOnPeerMute(){
       const originalCall=call, key=speech?.feedbackShortcut?speech.feedbackKey:feedback?.get?.()?.key;
+      const requiredLiveAtProbe=originalCall?.requiresRememberedLive===true;
       const visible=()=>dialog.isConnected&&!document.hidden&&location.hash===openerRoute;
       const ownsCall=()=>!!originalCall&&call===originalCall&&!originalCall.abort.signal.aborted&&visible();
       const current=()=>visible()&&openerRoute==="#train"&&key?.passiveShortcut===true&&
         (feedback?.get?.()?.key===key||speech?.feedbackShortcut&&speech.feedbackKey===key)&&!peerMutedPassiveFeedback.has(key);
       if(!ownsCall()&&!current())return;
-      const muted=typeof scopedFeedbackPeerMute.read==="function"?await scopedFeedbackPeerMute.read():
+      const policy=typeof scopedFeedbackPeerMute.livePolicy==="function"?await scopedFeedbackPeerMute.livePolicy():null;
+      const muted=policy?policy.micMuted:typeof scopedFeedbackPeerMute.read==="function"?await scopedFeedbackPeerMute.read():
         await scopedFeedbackPeerMute.muted?.();
-      if(muted!==true)return;
-      const endedCall=typeof scopedFeedbackPeerMute.read==="function"&&ownsCall();
+      const aiOff=policy?.openAIAllowed===false;
+      const liveOff=requiredLiveAtProbe&&policy?.rememberedLive===false;
+      const endedCall=(muted===true||aiOff||liveOff)&&ownsCall();
       if(endedCall){
-        // This panel cannot restart a call based on a peer's later unmute.
-        // Release the exact paused workout file for an explicit Resume only.
-        peerMutedMic=true;
-        livePrivacyBlock="Coach’s microphone was muted in another window.";
-        stop("Live voice ended. Coach’s microphone was muted in another window. You can still type.",
-          "user-end",{},"coach-settings");
+        // Only this connection is revoked. Peer opt-in cannot restart it.
+        // Keep its exact app-owned music available for a trusted Resume.
+        if(muted===true)peerMutedMic=true;
+        if(aiOff)peerCloudRevoked=true;
+        livePrivacyBlock=muted===true?"Coach’s microphone was muted in another window.":
+          aiOff?"OpenAI was turned off in another window.":"Live voice permission was removed in another window.";
+        stop("Live voice ended. "+livePrivacyBlock+" You can still type.", "user-end",{},"coach-settings");
       }
-      if(!current())return;
+      if(muted!==true||!current())return;
       // Do not turn peer unmute into a fresh authorization for this card.
       peerMutedPassiveFeedback.add(key);
       const capture=speech;

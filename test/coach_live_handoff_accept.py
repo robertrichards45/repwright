@@ -317,6 +317,64 @@ async def live_emergency_pause(browser,mode):
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     health_start=len(health)
     try:
+        if mode.startswith("consent-"):
+            settings_page=await ctx.new_page()
+            await settings_page.goto(BASE+"/#settings")
+            consent=settings_page.get_by_label("Allow AI features to send the needed data to OpenAI",exact=True)
+            await expect(consent).to_be_checked()
+            memory_only=mode=="consent-live-grant"
+            if memory_only:
+                # OpenAI remains allowed here. Only the durable Live setting changed.
+                await settings_page.evaluate("""async()=>{const state=await RWDB.get('kv','state');
+                  state.settings.liveVoiceConsent=false;await RWDB.put('kv','state',state);}""")
+            else:
+                await consent.uncheck()
+            await settings_page.wait_for_function("""async memoryOnly=>{const s=(await RWDB.get('kv','state')).settings;
+              return !s.coachMicMuted&&s.liveVoiceConsent===false&&s.aiConsent===memoryOnly&&
+                s.aiConsentProvider===(memoryOnly?'openai':null);}""",arg=memory_only)
+            assert not await page.evaluate("()=>document.hidden")
+            await expect(status).to_contain_text("Live voice permission was removed" if memory_only else "OpenAI was turned off")
+            await expect(start).to_be_disabled()
+            await expect(field).to_have_value("Keep my unsent workout question")
+            assert await page.evaluate("()=>fixturePeers.map(p=>[p.closed,p.events.closed])")==[[1,1]]
+            assert await page.evaluate("()=>fixtureTracks.map(t=>t.stops)")==[1]
+            await page.evaluate("()=>fixturePeers[0].emit('output_audio_buffer.started')")
+            await field.fill("Convert 135 lb to kg")
+            await panel.get_by_role("button",name="Send",exact=True).click()
+            await expect(status).to_contain_text("135 lb is about 61.235 kg.")
+            if mode=="consent-active":
+                await field.fill("Tell me a joke about blue elephants.")
+                await panel.get_by_role("button",name="Send",exact=True).click()
+                await expect(status).to_contain_text("AI permission")
+                await consent.check()
+                await settings_page.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.aiConsent===true")
+                await page.evaluate("()=>dispatchEvent(new Event('online'))")
+                await expect(start).to_be_disabled()
+            else:
+                await panel.get_by_role("button",name="Close",exact=True).click()
+                # A stale originating screen still claims both former grants.
+                await page.evaluate("""()=>Object.assign(window.__rw.state.S.settings,
+                  {aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:true,coachMicMuted:false})""")
+                await opener.click()
+                await expect(status).to_contain_text("Live voice permission isn’t saved" if memory_only else "OpenAI is off")
+                await expect(start).to_be_disabled()
+                assert len(calls)==1 and await page.evaluate("()=>fixtureTracks.map(t=>t.stops)")==[1]
+                assert await page.evaluate("async()=> (await RWDB.get('kv','state')).settings.liveVoiceConsent===false")
+                if memory_only:
+                    # An explicit fresh Start, unlike auto-start, can grant
+                    # only Live consent while OpenAI is still allowed.
+                    await panel.get_by_role("button",name="Close",exact=True).click()
+                    await page.evaluate("()=>window.__rw.state.S.settings.liveVoiceConsent=false")
+                    await opener.click()
+                    await start.click()
+                    await expect(status).to_contain_text("Connected")
+                    assert await page.evaluate("""async()=>{const s=(await RWDB.get('kv','state')).settings;
+                      return s.liveVoiceConsent===true&&s.aiConsent===true&&s.aiConsentProvider==='openai'&&!s.coachMicMuted;}""")
+            assert len(calls)==(2 if memory_only else 1)
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            assert not unexpected and not errors,(unexpected,errors)
+            print("PASS Live saved AI/Live permission:",mode)
+            return
         if peer_mode:
             if mode!="peer-connecting":
                 await panel.get_by_role("button",name="Mute mic",exact=True).click()
@@ -891,7 +949,8 @@ async def main():
         await direct_coach_entry_focus(browser)
         await delayed_health_enables_explicit_start(browser)
         for mode in ("observed","poll","stale","coalesced","failed","malformed","route",
-                     "peer-connected","peer-connecting","peer-music","peer-reopen","peer-unverified"):
+                     "peer-connected","peer-connecting","peer-music","peer-reopen","peer-unverified",
+                     "consent-active","consent-reopen","consent-live-grant"):
             await live_emergency_pause(browser,mode)
         await selected_reply_voice_outage(browser)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)

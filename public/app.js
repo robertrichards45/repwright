@@ -10758,6 +10758,14 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
   const openedWorkout = !previewOnly ? ACTIVE : null;
   const talkRoute=location.hash,talkVisit=exactSidedHistoryVisit,talkForeground=timerAudioVisit;
   const localLastSet = () => openedWorkout && ACTIVE === openedWorkout ? lastStrengthSet(openedWorkout) : null;
+  const readLivePolicy=async()=>{
+    const settings=(await RWDB.get("kv","state").catch(()=>null))?.settings;
+    if(!settings||typeof settings!=="object"||Array.isArray(settings)||
+       (settings.coachMicMuted!=null&&typeof settings.coachMicMuted!=="boolean"))return null;
+    return {micMuted:settings.coachMicMuted===true,
+      openAIAllowed:settings.aiConsent===true&&settings.aiConsentProvider==="openai",
+      rememberedLive:settings.liveVoiceConsent===true};
+  };
   window.RWLiveCoach.open({
     coachName: cnameOf(),
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
@@ -10782,12 +10790,8 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       },
       // Keep the old passive-only reader callable by a cached Coach panel.
       muted:async()=>(await RWDB.get("kv","state").catch(()=>null))?.settings?.coachMicMuted===true,
-      async read(){
-        const settings=(await RWDB.get("kv","state").catch(()=>null))?.settings;
-        if(!settings||typeof settings!=="object"||
-           (settings.coachMicMuted!=null&&typeof settings.coachMicMuted!=="boolean"))return null;
-        return settings.coachMicMuted===true;
-      },
+      read:async()=>(await readLivePolicy())?.micMuted??null,
+      livePolicy:readLivePolicy,
       stop(id){if(nativeGuidedCaptureId===id)native({type:"guidedStop"});}
     }:null,
     wakeOrdinarySet:openedWorkout&&wakeStart&&talkRoute==="#train"?
@@ -10803,7 +10807,6 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     mayStart:()=>!liveCoachStartBlock(passcode),
     onVoiceConsent:async()=>{
       if(!hasAiConsent("openai"))return false;
-      if(S.settings.liveVoiceConsent===true)return true;
       if(await RWDB.grantLiveVoiceConsent?.()!==true)return false;
       S.settings.liveVoiceConsent=true;
       return true;
