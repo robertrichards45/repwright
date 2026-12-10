@@ -219,6 +219,29 @@ test('boot guard and launch are preloaded and start before the ordered deferred 
   assert.equal((html.match(/<script src="forged-launch.js"/g)||[]).length,1);
 });
 
+test('Coach routes explicit named music requests without misreading workout commands',()=>{
+  const source=app.slice(app.indexOf('function coachMusicTurn(words,signal)'),app.indexOf('function legacyCoachVoice()'));
+  const commands=[];
+  const parse=runInNewContext(source+';coachMusicTurn',{
+    RWCoachActions:require('../public/coach-actions.js'),
+    premiumBridge:{musicCommand:(action,signal,options)=>{commands.push({action,options});return action;}}
+  });
+  assert.equal(parse('Play music by Metallica'),'apple');
+  assert.equal(commands.at(-1).options.kind,'artist');
+  assert.equal(commands.at(-1).options.term,'Metallica');
+  assert.equal(parse('Play my playlist Gym Mix on Apple Music'),'apple');
+  assert.equal(commands.at(-1).options.kind,'playlist');
+  assert.equal(commands.at(-1).options.term,'Gym Mix');
+  assert.equal(parse('Play Enter Sandman on Apple Music'),'apple');
+  assert.equal(commands.at(-1).options.term,'Enter Sandman');
+  assert.equal(parse('Pause Apple Music'),'apple');
+  assert.equal(commands.at(-1).options.action,'pause');
+  assert.equal(parse('Skip this song'),'next');
+  assert.equal(parse('Previous track'),'previous');
+  assert.equal(parse('Is my workout music playing?'),'status');
+  for(const words of ['Play a workout video','Start my workout','Play song X and then log 8 reps','Play song X?','Change bench press to 95 pounds'])assert.equal(parse(words),null,words);
+});
+
 test('Apple Music bridge correlates results, cleans up, and declines unavailable builds',async()=>{
   const premium=readFileSync(require.resolve('../public/premium.js'),'utf8');
   const code=premium.slice(premium.indexOf('    let appleMusicSequence='),premium.indexOf('    async function musicCommand('));
@@ -243,25 +266,3 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
   assert.equal(messages.length,3);
 });
 
-test('Coach routes explicit named music requests without misreading workout commands',()=>{
-  const source=app.slice(app.indexOf('function coachMusicTurn(words,signal)'),app.indexOf('function legacyCoachVoice()'));
-  const commands=[];
-  const parse=runInNewContext(source+';coachMusicTurn',{
-    RWCoachActions:require('../public/coach-actions.js'),
-    premiumBridge:{musicCommand:(action,signal,options)=>{commands.push({action,options});return action;}}
-  });
-  assert.equal(parse('Play music by Metallica'),'apple');
-  assert.equal(commands.at(-1).options.kind,'artist');
-  assert.equal(commands.at(-1).options.term,'Metallica');
-  assert.equal(parse('Play my playlist Gym Mix on Apple Music'),'apple');
-  assert.equal(commands.at(-1).options.kind,'playlist');
-  assert.equal(commands.at(-1).options.term,'Gym Mix');
-  assert.equal(parse('Play Enter Sandman on Apple Music'),'apple');
-  assert.equal(commands.at(-1).options.term,'Enter Sandman');
-  assert.equal(parse('Pause Apple Music'),'apple');
-  assert.equal(commands.at(-1).options.action,'pause');
-  assert.equal(parse('Skip this song'),'next');
-  assert.equal(parse('Previous track'),'previous');
-  assert.equal(parse('Is my workout music playing?'),'status');
-  for(const words of ['Play a workout video','Start my workout','Play song X and then log 8 reps','Play song X?','Change bench press to 95 pounds'])assert.equal(parse(words),null,words);
-});
