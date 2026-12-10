@@ -1169,3 +1169,33 @@ test('Finish preserves sparse cardio round labels without inferring an interveni
   const csv=app.exportSetsCsv().split('\n').slice(1).map(line=>line.split(',')[5]);
   assert.deepEqual(csv,['1','3']);
 });
+
+test('screenshot empty retry preserves partial workouts and unreadable warning',async()=>{
+  const partial={section:1,unreadable:true,workouts:[{name:'Strength',date:'2026-12-01',exercises:[{name:'Bench press',sets:[{w:100,r:8,u:'lb'}]}]}]};
+  for(const empty of [{section:1,workouts:[]},{section:1,unreadable:true,workouts:[]}]){
+    let calls=0;
+    const result=await RWWorkoutScreenshot.extract([{section:1}],async()=>({sections:[++calls===1?partial:empty]}));
+    assert.equal(calls,2);
+    assert.deepEqual(result.unreadable,[1]);
+    assert.equal(result.workouts[0].exercises[0].sets[0].w,100);
+  }
+  let calls=0;
+  const result=await RWWorkoutScreenshot.extract([{section:1}],async()=>({sections:[++calls===1?partial:{...partial,unreadable:false}]}));
+  assert.deepEqual(result.unreadable,[]);
+  assert.equal(result.workouts.length,1);
+});
+test('screenshot crops release image canvas and object URL on success and failed context',async()=>{
+  const source=fs.readFileSync(require.resolve('../public/workout-screenshot.js'),'utf8');
+  for(const fail of [false,true]){
+    const revoked=[],canvas={getContext:()=>fail?null:{fillRect(){},drawImage(){},getImageData:()=>({data:new Uint8Array(9*8*4)})},
+      toDataURL:()=> 'data:image/jpeg;base64,AA=='};
+    const module={exports:{}};
+    const Image=class {constructor(){this.naturalWidth=100;this.naturalHeight=200;}set src(value){this.onload();}};
+    vm.runInNewContext(source,{module,Image,URL:{createObjectURL:()=> 'blob:synthetic',revokeObjectURL:v=>revoked.push(v)},document:{createElement:()=>canvas}});
+    if(fail)await assert.rejects(module.exports.crops({}),/could not prepare/);
+    else assert.ok((await module.exports.crops({})).length>0);
+    assert.equal(canvas.width,0);
+    assert.equal(canvas.height,0);
+    assert.deepEqual(revoked,['blob:synthetic']);
+  }
+});
