@@ -1,0 +1,115 @@
+"""Synthetic fixtures: no real IPA, provisioning profile, or Apple credentials."""
+import copy
+import datetime as dt
+import pathlib
+import plistlib
+import tempfile
+import unittest
+import zipfile
+import importlib.util
+
+spec = importlib.util.spec_from_file_location("testflight_verify", pathlib.Path(__file__).with_name("testflight-verify.py"))
+v = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(v)
+CONFIG = {"name": "BeyondRep", "version": "1.5.1", "ios": {"bundleIdentifier": v.BUNDLE, "buildNumber": "1001"}}
+INFO = {"CFBundleIdentifier": v.BUNDLE, "CFBundleDisplayName": "BeyondRep", "CFBundleVersion": "1001",
+        "CFBundleShortVersionString": "1.5.1", "CFBundleURLTypes": [{"CFBundleURLSchemes": ["repwright"]}],
+        "WKAppBoundDomains": [v.DOMAIN], "CFBundleExecutable": "BeyondRep",
+        **{key: "Test fixture permission" for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription",
+            "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription")}}
+ROOT = "Payload/BeyondRep.app/"
+ENT = {"application-identifier": "TESTTEAM01." + v.BUNDLE, "com.apple.developer.team-identifier": "TESTTEAM01",
+       "get-task-allow": False, "com.apple.developer.healthkit": True}
+NOW = dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc)
+PROFILE = {"ExpirationDate": NOW + dt.timedelta(days=2), "TeamIdentifier": ["TESTTEAM01"], "Entitlements": ENT}
+EXPORT = {"testFlightInternalTestingOnly": True, "manageAppVersionAndBuildNumber": False, "method": "app-store-connect"}
+
+
+class TestIPA(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.file = pathlib.Path(self.temp.name) / "test.ipa"
+
+    def make(self, info=None, remove=None, extra=None):
+        files = {ROOT + "Info.plist": plistlib.dumps(INFO if info is None else info),
+                 ROOT + "BeyondRep": b"fixture executable", ROOT + "embedded.mobileprovision": b"fixture profile",
+                 ROOT + "_CodeSignature/CodeResources": b"fixture signature"}
+        if remove:
+            del files[ROOT + remove]
+        files.update(extra or {})
+        with zipfile.ZipFile(self.file, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+        return self.file
+
+    def test_valid_metadata(self):
+        self.assertEqual(v.inspect_ipa(self.make(), CONFIG)["CFBundleVersion"], "1001")
+
+    def test_wrong_metadata(self):
+        for key, value in (("CFBundleIdentifier", "wrong"), ("CFBundleVersion", "999"),
+                           ("CFBundleDisplayName", "Other"), ("CFBundleShortVersionString", "0.0.0"),
+                           ("WKAppBoundDomains", []), ("CFBundleURLTypes", []), ("CFBundleExecutable", "../bad"),
+                           ("NSMicrophoneUsageDescription", ""), ("NSHealthShareUsageDescription", None)):
+            with self.subTest(key=key):
+                info = copy.deepcopy(INFO)
+                if value is None:
+                    del info[key]
+                else:
+                    info[key] = value
+                with self.assertRaises(ValueError):
+                    v.inspect_ipa(self.make(info=info), CONFIG)
+
+    def test_missing_artifact_parts(self):
+        for name in ("BeyondRep", "embedded.mobileprovision", "_CodeSignature/CodeResources"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                v.inspect_ipa(self.make(remove=name), CONFIG)
+
+    def test_unsafe_paths(self):
+        for name in ("../evil", "/absolute", "Payload\\bad"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                v.inspect_ipa(self.make(extra={name: b"x"}), CONFIG)
+
+    def test_second_app(self):
+        with self.assertRaises(ValueError):
+            v.inspect_ipa(self.make(extra={"Payload/Other.app/Info.plist": plistlib.dumps(INFO)}), CONFIG)
+
+    def test_manifest(self):
+        import hashlib
+        import json
+        ipa = self.make()
+        out = pathlib.Path(self.temp.name) / "manifest.json"
+        v.write_manifest(ipa, v.inspect_ipa(ipa, CONFIG), "a" * 40, out)
+        manifest = json.loads(out.read_text())
+        self.assertEqual(manifest["ipaSha256"], hashlib.sha256(ipa.read_bytes()).hexdigest())
+        self.assertEqual(manifest["sourceCommit"], "a" * 40)
+        self.assertEqual(manifest["distribution"], "internal-testflight-only")
+        with self.assertRaises(ValueError):
+            v.write_manifest(ipa, v.inspect_ipa(ipa, CONFIG), "invalid", out)
+
+
+class TestSigning(unittest.TestCase):
+    def test_valid_policy(self):
+        v.verify_signing(PROFILE, ENT, EXPORT, NOW)
+
+    def test_wrong_profile(self):
+        for change in ({"ExpirationDate": NOW}, {"ProvisionedDevices": ["device"]}, {"ProvisionsAllDevices": True},
+                       {"TeamIdentifier": ["OTHER"]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                v.verify_signing({**PROFILE, **change}, ENT, EXPORT, NOW)
+
+    def test_wrong_entitlement(self):
+        for key, value in (("get-task-allow", True), ("application-identifier", "wrong"),
+                           ("com.apple.developer.healthkit", False)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                v.verify_signing(PROFILE, {**ENT, key: value}, EXPORT, NOW)
+
+    def test_wrong_export(self):
+        for key, value in (("testFlightInternalTestingOnly", False),
+                           ("manageAppVersionAndBuildNumber", True), ("method", "development")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                v.verify_signing(PROFILE, ENT, {**EXPORT, key: value}, NOW)
+
+
+if __name__ == "__main__":
+    unittest.main()
