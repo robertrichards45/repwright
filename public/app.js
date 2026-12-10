@@ -8051,7 +8051,7 @@ function exDetail(id,workoutContext=null) {
 }
 
 /* ================= TOOLS: plate & warm-up calculator ================= */
-let calc = {mode:"plates", target:"", w:"", r:"5", leftPlates:"", rightPlates:"", loadedEquipment:"barbell", machineBase:"", machineLeft:"", machineRight:"", machineHorn:"", machineTarget:""};
+let calc = {mode:"plates", target:"", w:"", r:"5", leftPlates:"", rightPlates:"", loadedEquipment:"barbell", machineBase:"", machineLeft:"", machineRight:"", machineHorn:"", machineTarget:"", plateStock:""};
 const PLATE_COL = {55:"#d2301f",45:"#d2301f",35:"#e2b04a",25:"#2f6fd6",15:"#2fbf86",10:"#c9ced6",5:"#6b7280",2.5:"#4b5563",1.25:"#374151"};
 function platesSvg(out) { const W = Math.max(300, 70 + out.length * 26); return `<svg viewBox="0 0 ${W} 170" style="width:100%;max-width:${W}px;height:auto" role="img" aria-label="Plates on one side: ${out.join(", ") || "none"}"><rect x="0" y="78" width="${W}" height="14" rx="4" fill="var(--mute)" opacity=".55"/><rect x="40" y="64" width="12" height="42" rx="3" fill="var(--mute)"/>${out.map((p, i) => { const h = 46 + (Math.min(p, 45) / 45) * 104; return `<rect x="${58 + i * 26}" y="${85 - h / 2}" width="22" height="${h}" rx="5" fill="${PLATE_COL[p] || "#888"}"/><text x="${69 + i * 26}" y="${Math.min(166, 85 + h / 2 + 13)}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">${p}</text>`; }).join("")}</svg>`; }
 VIEWS.tools = () => {
@@ -8098,6 +8098,61 @@ function plateEquipmentField() {
 }
 function machineResistanceField() { return `<label class="f">Starting resistance (lb, optional)<input id="cMachineBase" type="text" inputmode="decimal" maxlength="12" value="${esc(calc.machineBase)}"></label>
         <p class="small mute">Enter it only if the machine lists a starting resistance that can be added to the plate weight.</p>`; }
+function targetPlateStock() {
+  const value = calc.plateStock.trim();
+  if (!value) return [];
+  const seen = new Set();
+  const stock = [];
+  for (const entry of value.split(",")) {
+    const match = /^\s*(\d+(?:\.\d{1,2})?)\s*:\s*(\d{1,2})\s*$/.exec(entry);
+    if (!match) return null;
+    const size = Math.round(Number(match[1]) * 100);
+    const count = Number(match[2]);
+    if (size < 1 || size > 10000 || count > 64 || seen.has(size)) return null;
+    seen.add(size);
+    stock.push({size,count});
+  }
+  return stock;
+}
+function targetPlateStockField() {
+  return `<label class="f">Available plates (optional)<input id="cPlateStock" type="text" maxlength="256" value="${esc(calc.plateStock)}" placeholder="45:2, 25:4"></label>
+    <p class="small mute">Enter total plates by weight and count. For example, 45:2 means two 45 lb plates. Only listed plates are used when counts are entered.</p>`;
+}
+function targetPlatesWithStock(target, base, sizes, points, stock) {
+  if (!stock.length) return platesFor(target, base, sizes, points);
+  const perPoint = (target - base) / points;
+  const limit = Math.min(500000, Math.floor(perPoint * 100 + 1e-7));
+  const counts = new Uint8Array(limit + 1).fill(127);
+  const choices = [];
+  counts[0] = 0;
+  for (const {size,count} of stock.slice().sort((a,b) => b.size - a.size)) {
+    let available = Math.min(Math.floor(count / points), Math.floor(limit / size));
+    // Binary groups represent every possible quantity without processing each plate separately.
+    for (let group = 1; available > 0; group *= 2) {
+      const quantity = Math.min(group, available);
+      available -= quantity;
+      const mass = size * quantity;
+      const taken = new Uint8Array(Math.ceil((limit + 1) / 8));
+      for (let total = limit; total >= mass; total--) {
+        const next = counts[total - mass] + quantity;
+        if (next > 64 || next >= counts[total]) continue;
+        counts[total] = next;
+        taken[total >> 3] |= 1 << (total & 7);
+      }
+      choices.push({size,quantity,mass,taken});
+    }
+  }
+  let loaded = limit;
+  while (counts[loaded] === 127) loaded--;
+  let remaining = loaded;
+  const out = [];
+  for (const {size,quantity,mass,taken} of choices.reverse()) {
+    if (!(taken[remaining >> 3] & (1 << (remaining & 7)))) continue;
+    for (let i = 0; i < quantity; i++) out.push(size / 100);
+    remaining -= mass;
+  }
+  return {out:out.sort((a,b) => b - a), left:Math.max(0,perPoint - loaded / 100)};
+}
 function targetPlatesReviewButton(out) {
   const plates = out.join(", ");
   return `<button class="btn sm" type="button" id="cReviewTargetPlates" data-plates="${esc(plates)}">Use these plates in Loaded plates</button>`;
@@ -8108,7 +8163,9 @@ function reviewTargetPlates(shownPlates) {
   const target = plateTargetValue(machine ? calc.machineTarget : calc.target);
   const points = calc.loadedEquipment === "singleHorn" ? 1 : 2;
   if (target === null || target < (base ?? 0) || (base === null && (!machine || calc.machineBase.trim()))) return false;
-  const plates = platesFor(target, base ?? 0, S.settings.plates, points).out.join(", ");
+  const stock = targetPlateStock();
+  if (!stock) return false;
+  const plates = targetPlatesWithStock(target, base ?? 0, S.settings.plates, points, stock).out.join(", ");
   if (plates !== shownPlates) return false;
   if (points === 1) calc.machineHorn = plates;
   else if (machine) calc.machineLeft = calc.machineRight = plates;
@@ -8121,12 +8178,14 @@ function machineTargetBody(plateSizes) {
   const base = plateBarValue(calc.machineBase);
   const platesOnly = !calc.machineBase.trim();
   const points = calc.loadedEquipment === "singleHorn" ? 1 : 2;
+  const stock = targetPlateStock();
   let result = "";
-  if (base === null && !platesOnly) result = "Enter a valid starting resistance in pounds.";
+  if (!stock) result = "Check your available plates. Enter one weight and count per entry.";
+  else if (base === null && !platesOnly) result = "Enter a valid starting resistance in pounds.";
   else if (target === null && calc.machineTarget.trim()) result = "Enter a positive target in pounds.";
   else if (target !== null && target < (base ?? 0)) result = "That target is lighter than the machine’s starting resistance.";
   else if (target !== null) {
-    const {out, left} = platesFor(target, base ?? 0, plateSizes, points);
+    const {out, left} = targetPlatesWithStock(target, base ?? 0, plateSizes, points, stock);
     const plates = +(points * out.reduce((sum, weight) => sum + weight, 0)).toFixed(6);
     const total = +(plates + (base ?? 0)).toFixed(6);
     result = `<div class="kpi"><span class="v">${out.join(" + ") || "No plates"}</span><span class="l">${points === 1 ? "On the loading horn" : "On each side"}</span></div>
@@ -8137,6 +8196,7 @@ function machineTargetBody(plateSizes) {
   return `${plateEquipmentField()}${machineResistanceField()}
     <label class="f">${platesOnly ? "Target plate weight (lb)" : "Target total weight (lb)"}<input id="cMachineTarget" type="text" inputmode="decimal" maxlength="8" value="${esc(calc.machineTarget)}"></label>
     ${platesOnly ? '<p class="small mute">Starting resistance is unknown. The target and result apply to plates only.</p>' : ""}
+    ${targetPlateStockField()}
     <div aria-live="polite">${result}</div>`;
 }
 function calcBody() {
@@ -8179,17 +8239,20 @@ function calcBody() {
   if (calc.mode === "plates") {
     if (calc.loadedEquipment !== "barbell") return machineTargetBody(pl);
     const t=plateTargetValue(calc.target), barWeight=plateBarValue(bar);
+    const stock = targetPlateStock();
     let result;
-    if(t===null)result=calc.target.trim() ? '<p class="small mute">Enter a valid target weight in pounds.</p>' : '<p class="small mute">Enter a weight.</p>';
+    if(!stock)result='<p class="small mute">Check your available plates. Enter one weight and count per entry.</p>';
+    else if(t===null)result=calc.target.trim() ? '<p class="small mute">Enter a valid target weight in pounds.</p>' : '<p class="small mute">Enter a weight.</p>';
     else if(barWeight===null)result='<p class="small mute">Check the bar weight in Settings.</p>';
     else if(t<barWeight)result=`<p class="small" style="color:var(--warn)">That's lighter than the bar (${barWeight} lb). No plate load can reach it.</p>`;
     else{
-      const {out,left}=platesFor(t,barWeight,pl), loaded=plateShownLoad(barWeight,out);
+      const {out,left}=targetPlatesWithStock(t,barWeight,pl,2,stock), loaded=plateShownLoad(barWeight,out);
       result=`<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side · total loaded ${loaded} lb</span></div>${platesSvg(out)}
         ${left>1e-7 ? `<p class="small" style="color:var(--warn);margin:0">Can't make ${t} exactly — shown load is ${loaded} lb (${esc(String(plateShortfall(left)))} lb short per side).</p>` : ""}
         ${targetPlatesReviewButton(out)}`;
     }
     return `${plateEquipmentField()}<label class="f">Target weight (lb)<input type="text" inputmode="decimal" id="cTarget" value="${esc(calc.target)}" placeholder="e.g. 185"></label>
+    ${targetPlateStockField()}
     ${result}
     <div class="seg">${[-10,-5,5,10].map(d => `<button data-act="calcBump" data-d="${d}">${d > 0 ? "+" : ""}${d}</button>`).join("")}</div>`;
   }
@@ -8242,6 +8305,7 @@ VIEWS.tools.after = () => {
     if (t.id === "cRightPlates") calc.rightPlates = t.value;
     if (t.id === "cMachineBase") calc.machineBase = t.value;
     if (t.id === "cMachineTarget") calc.machineTarget = t.value;
+    if (t.id === "cPlateStock") calc.plateStock = t.value;
     if (t.id === "cMachineLeft") calc.machineLeft = t.value;
     if (t.id === "cMachineRight") calc.machineRight = t.value;
     if (t.id === "cMachineHorn") calc.machineHorn = t.value;
