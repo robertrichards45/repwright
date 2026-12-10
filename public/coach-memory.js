@@ -60,9 +60,11 @@
     const entries = normalize(list), q = words(query);
     const scored = entries.map((e, i) => {
       const overlap = q.size ? [...words(e.text)].filter(w => q.has(w)).length : 0;
-      return {e, i, score:q.size ? overlap * 2 + (e.kind === "dislike" ? 1 : 0) : 1};
+      return {e, i, avoid:e.kind === "dislike", score:q.size ? overlap * 2 + (e.kind === "dislike" ? 1 : 0) : 1};
     }).filter(x => x.score > 0);
-    return scored.sort((a, b) => b.score - a.score || b.e.updated - a.e.updated || b.i - a.i)
+    // Keep explicit avoid preferences ahead of ordinary notes within the existing
+    // outbound cap, including when there is no meaningful search query.
+    return scored.sort((a, b) => Number(b.avoid) - Number(a.avoid) || b.score - a.score || b.e.updated - a.e.updated || b.i - a.i)
       .slice(0, cap).sort((a, b) => a.i - b.i).map(x => x.e);
   }
   // Text block for AI context. Labeled as user-stated data so stored text cannot act as instructions.
