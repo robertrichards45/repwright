@@ -1751,3 +1751,19 @@ test("QA: explicit finished-my-numbered-set reports preserve the ordinal and que
   }
   assert.equal(RWGuided.parse("I finished my warm-up").type,"workout_phase_finished");
 });
+
+
+test("QA: all numbered strength set bundles enforce ordinal bounds", () => {
+  for (const ordinal of [0,1,48,49,99]) {
+    for (const tail of ["", " and it felt easy", ", this set felt hard, and I had two reps left", ", then rest for 90 seconds"]) {
+      const phrase = "Set " + ordinal + " done: 8 reps at 40 pounds" + tail;
+      const result = RWGuided.parse(phrase);
+      if (ordinal >= 1 && ordinal <= 48) {
+        assert.equal(result.ordinal, ordinal, phrase);
+        assert.ok(["set","log_set_with_rest"].includes(result.type), phrase);
+      } else {
+        assert.ok(!["set","log_set_with_rest","incomplete_numbered_set"].includes(result.type), phrase);
+      }
+    }
+  }
+});
