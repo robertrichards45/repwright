@@ -1204,7 +1204,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     assert len(await listens())==6 and not posted,posted
     await ctx.close()
 
-async def numbered_set_once_rest(browser,*,spoken=False):
+async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,retry_hint=None):
     """Review and commit a measured set and its one-time rest together."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
@@ -1280,6 +1280,112 @@ async def numbered_set_once_rest(browser,*,spoken=False):
               dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:start.id,text}}));
             }""",text)
         listens=lambda:page.evaluate("()=>atomicRestBridge.filter(x=>x.type==='guidedListen')")
+        if retry_hint:
+            async def native_reply(id,text):
+                await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+            quad="Second set done: seven reps at 135 pounds, this set felt hard, and I had zero reps left"
+            if retry_hint=="typed":
+                await tell(quad)
+            else:
+                await request(quad)
+                await page.wait_for_function("()=>privateSetSpeech.some(x=>x.includes('0 reps in reserve'))")
+            await expect(confirm).to_be_visible()
+            await page.evaluate("""uncertain=>{
+              const original=RWDB.compareAndPutActive;window.retryCalls=0;
+              RWDB.compareAndPutActive=async(...args)=>{
+                if(++retryCalls===1){
+                  if(uncertain)await original(...args);
+                  throw Error('fixture lost write acknowledgement');
+                }
+                return original(...args);
+              };
+            }""",retry_hint=="uncertain")
+            if retry_hint=="typed":
+                await confirm.click()
+            else:
+                await page.evaluate("()=>window.finishPrivateSummary()")
+                await page.wait_for_function("()=>atomicRestBridge.filter(x=>x.type==='guidedListen').length===2")
+                await native_reply((await listens())[-1]["id"],"confirm")
+            if retry_hint=="uncertain":
+                await expect(status).to_contain_text("I couldn’t verify the save")
+                await expect(page.get_by_role("button",name="Retry saving set",exact=True)).to_have_count(0)
+                assert await page.evaluate("()=>retryCalls")==1 and len(await listens())==2
+                assert (await read())[0]["exercises"][0]["sets"][1]["rir"]==0
+                assert not await page.evaluate("()=>privateSetSpeech.some(x=>x.includes('say confirm to retry')||x.includes('I couldn’t verify'))")
+                assert not posted,posted
+                await ctx.close()
+                return
+            await expect(page.get_by_role("button",name="Retry saving set",exact=True)).to_be_visible()
+            assert await read()==baseline and not await rest_events()
+            assert await page.evaluate("()=>retryCalls")==1
+            if retry_hint=="typed":
+                assert not await page.evaluate("()=>privateSetSpeech.some(x=>x.includes('say confirm to retry'))")
+                await page.get_by_role("button",name="Retry saving set",exact=True).click()
+            else:
+                await page.wait_for_function("()=>privateSetSpeech.some(x=>x.includes('say confirm to retry'))",timeout=2500)
+                assert await page.evaluate("()=>privateSetSpeech.find(x=>x.includes('say confirm to retry'))")==(
+                  "The set wasn’t saved. Use your Guided Shortcut and say confirm to retry.")
+                assert len(await listens())==2
+                await page.evaluate("()=>window.finishPrivateSummary()")
+                await request("yes")
+                await expect(status).to_contain_text("Nothing was saved.")
+                assert await read()==baseline and await page.evaluate("()=>retryCalls")==1
+                stale=(await listens())[-1]["id"]
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+                fresh=(await listens())[-1]["id"]
+                assert fresh!=stale
+                await native_reply(stale,"confirm")
+                assert await read()==baseline
+                await native_reply(fresh,"confirm")
+                await native_reply(fresh,"confirm")
+            await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1].rir===0")
+            stored=await read()
+            rows=stored[0]["exercises"][0]["sets"]
+            assert (rows[1]["r"],rows[1]["w"],rows[1]["feedback"]["effort"],rows[1]["rir"])==("7","135","hard",0)
+            assert rows[::2]==baseline[0]["exercises"][0]["sets"][::2] and stored[1]==baseline[1]
+            assert await page.evaluate("()=>retryCalls")==2 and [m["seconds"] for m in await rest_events()]==[30]
+            assert not posted,posted
+            await ctx.close()
+            return
+        if incomplete_flow:
+            if incomplete_flow=="opted-out":
+                await page.evaluate("()=>window.__rw.state.S.settings.deviceRoutineReadback=false")
+            await page.evaluate("""()=>dispatchEvent(new CustomEvent('rw-guided-result',
+              {detail:{id:'stale',text:'Second set done: seven reps'}}))""")
+            assert not await listens() and await read()==baseline
+            await request("Second set done: seven reps")
+            await expect(status).to_contain_text("Give the actual reps and weight")
+            assert await read()==baseline and len(await listens())==1
+            await expect(confirm).to_have_count(0)
+            if incomplete_flow=="opted-out":
+                assert not await page.evaluate("()=>privateSetSpeech.some(x=>x.includes('report the entire set again'))")
+                assert not posted and await rest_events()==[]
+                await ctx.close()
+                return
+            await page.wait_for_function("()=>privateSetSpeech.some(x=>x.includes('report the entire set again'))",timeout=2500)
+            clarification=await page.evaluate("()=>privateSetSpeech.find(x=>x.includes('report the entire set again'))")
+            assert "bench" not in clarification.lower() and "seven" not in clarification.lower() and "135" not in clarification
+            await page.evaluate("()=>window.finishPrivateSummary()")
+            assert len(await listens())==1 and await read()==baseline
+            await request(command)
+            await expect(confirm).to_be_visible()
+            await page.wait_for_function("()=>privateSetSpeech.some(x=>x.includes('90-second rest timer'))")
+            assert len(await listens())==2 and await read()==baseline
+            await page.evaluate("()=>window.finishPrivateSummary()")
+            await page.wait_for_function("()=>atomicRestBridge.filter(x=>x.type==='guidedListen').length===3")
+            await page.evaluate("""()=>{
+              const [old,,now]=atomicRestBridge.filter(x=>x.type==='guidedListen');
+              const reply=id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'confirm this set and rest'}}));
+              reply(old.id);reply(now.id);reply(now.id);
+            }""")
+            await expect(status).to_contain_text("Started one 90-second rest timer")
+            stored=await read()
+            rows=stored[0]["exercises"][0]["sets"]
+            assert (rows[1]["r"],rows[1]["w"],rows[1]["done"])==("7","135",True)
+            assert rows[::2]==baseline[0]["exercises"][0]["sets"][::2] and stored[1]==baseline[1]
+            assert [m["seconds"] for m in await rest_events()]==[90] and not posted,posted
+            await ctx.close()
+            return
         await request(command)
         await expect(confirm).to_be_visible()
         await page.wait_for_function("()=>privateSetSpeech.some(x=>x.includes('90-second rest timer'))")
@@ -2144,6 +2250,11 @@ async def main():
         await guided_exact_assistance(browser,spoken=True)
         await numbered_set_once_rest(browser)
         await numbered_set_once_rest(browser,spoken=True)
+        await numbered_set_once_rest(browser,spoken=True,incomplete_flow="opted-in")
+        await numbered_set_once_rest(browser,spoken=True,incomplete_flow="opted-out")
+        await numbered_set_once_rest(browser,spoken=True,retry_hint="native")
+        await numbered_set_once_rest(browser,spoken=True,retry_hint="typed")
+        await numbered_set_once_rest(browser,spoken=True,retry_hint="uncertain")
         await paired_cardio_metrics(browser)
         await same_weight_review(browser)
         await written_preview_is_not_spoken_echo(browser)

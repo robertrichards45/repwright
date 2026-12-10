@@ -901,7 +901,7 @@ window.RWGuidedSession = (() => {
       return true;
     }
     const skipFeedbackReply = text => /^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim());
-    async function answerPrompt(text, target = prompted, explicit = false, spokenSkip = false, nativeAnswer = false) {
+    async function answerPrompt(text, target = prompted, explicit = false, spokenSkip = false, nativeAnswer = false, nativeReview = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
       if(RWGuided.parse(text).separateActions)return rejectSeparateSetRest(session);
       if(target.type!=="effort"&&RWGuided.isUnscopedPresentPain?.(text))return showUnscopedPain();
@@ -925,7 +925,7 @@ window.RWGuidedSession = (() => {
       if (target.type === "confirmation") {
         const decision = RWGuided.parse(text).type;
         endPrompt(target);
-        if (decision === "confirm") return confirm();
+        if (decision === "confirm") return confirm(false,null,nativeReview&&/^confirm[.!]?$/i.test(text.trim()));
         if (decision === "cancel") { session.pending = null; render(); return say("Canceled.",true); }
         return status("I didn’t hear confirm or cancel. Use the buttons or check in again.");
       }
@@ -1764,6 +1764,7 @@ window.RWGuidedSession = (() => {
       const path=window.location?.hash;
       session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap};
       if(authoredPhaseStep)session.listening.authoredPhaseStep=authoredPhaseStep;
+      if(deliberateScopedReview)session.listening.deliberateNativeReview=true;
       if(automaticEffort&&prompt?.type==="effort")session.listening.automaticRir=automaticRirLease(prompt);
       if(deliberateScopedReview&&!prompt&&!session.pending&&path==="#train"&&!document.querySelector("#sheet"))
         session.listening.scopedReviewOrigin={scope:session,workout:state().ACTIVE,visit:routeEpoch,
@@ -1881,7 +1882,7 @@ window.RWGuidedSession = (() => {
       if (!enabled() || !session.listening || session.listening.id !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
       clearTimeout(listenTimer);
-      const {target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep} = session.listening;
+      const {target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep, deliberateNativeReview} = session.listening;
       session.listening = null;
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
@@ -1975,9 +1976,9 @@ window.RWGuidedSession = (() => {
           session.pending?.repeatSameLoad===true&&["confirm","cancel"].includes(kind)||cardioMetricPairIntent?.(kind)||
           privateMetric(session.pending?.command?.type)&&["confirm","cancel"].includes(kind)||RWGuided.restFollowingRead?.(text));
         if (prompt.type === "effort" || deliberateLocalCheckIn || localRestCommand(kind)||["pause_coach","resume_coach","mute_coach_mic"].includes(kind)) void submit(text, prompt, explicitFeedback);
-        else void answerPrompt(text, prompt, false, false, true);
+        else void answerPrompt(text, prompt, false, false, true,!notice);
       }
-      else if (!prompt && text && target === targetKey(currentSet())) void submit(text,undefined,false,notice?null:scopedReviewOrigin);
+      else if (!prompt && text && target === targetKey(currentSet())) void submit(text,undefined,false,notice?null:scopedReviewOrigin,!notice&&deliberateNativeReview===true);
       else {
         // RW-09.03: silence (no words) is not a set change; say so plainly and send nothing anywhere.
         status(notice || (!text ? "I didn’t hear anything. Mic off — check in again or type it."
@@ -2147,8 +2148,8 @@ window.RWGuidedSession = (() => {
       if(timerEdit(change.command?.type))return sayPrivateRest(text);
       return say(text,true,false,change.privateRead===true);
     }
-    async function confirm(fromButton=false,spokenApproval=null) {
-      const old = session.pending;
+    async function confirm(fromButton=false,spokenApproval=null,nativeReview=false) {
+      const old = session.pending, recognized=listenId, confirmationAt=Date.now();
       const approved=!!old&&spokenApproval?.pending===old&&spokenApproval.visible();
       if(old?.kind==="assisted"){
         if(!fromButton&&!approved)return status(assistanceTap+" "+old.description);
@@ -2280,14 +2281,24 @@ window.RWGuidedSession = (() => {
            !document.hidden&&window.location?.hash==="#train"&&Date.now()<old.expiry&&
            state().ACTIVE===ACTIVE&&workoutTarget(ACTIVE)===old.workoutTarget&&
            actionTarget(ACTIVE,currentSet())===old.target){
-          scope.pending={...old,retryOnly:true};
+          const retry=scope.pending={...old,retryOnly:true};
           if(scope.localTurn)scope.localTurn.quiet=true;
           render();
-          return status("The set wasn’t saved. Your review is still here. Tap Retry saving set. "+old.description);
+          const message="The set wasn’t saved. Your review is still here. Tap Retry saving set. "+old.description;
+          const origin=old.retryVoiceOrigin, now=Date.now();
+          if(nativeReview&&origin&&origin.scope===scope&&origin.workout===ACTIVE&&origin.visit===routeEpoch&&
+             origin.reviewEpoch===privateReviewEpoch&&retry===scope.pending&&recognized===listenId&&
+             now>=confirmationAt&&now-confirmationAt<18000&&scope.spoken&&!scope.quiet&&!scope.localTurn&&
+             !scope.conversation&&!scope.listening&&available()&&!micMuted()&&!document.querySelector("#sheet")&&
+             S.settings.guideSpoken===true&&restPhoneReadbackEnabled()){
+            return say(message,true,false,true,"The set wasn’t saved. Use your Guided Shortcut and say confirm to retry.");
+          }
+          return status(message);
         }
         render();
-        return say(result.message||(result.reason === "storage" ? "That set couldn’t be saved. Check in again to retry."
-          : "That set changed or its values are invalid. Check in again."),true,false,old.privateRead===true);
+        const message=result.message||(result.reason === "storage" ? "That set couldn’t be saved. Check in again to retry."
+          : "That set changed or its values are invalid. Check in again.");
+        return Object.hasOwn(old,"setRir")&&result.reason==="unverified"?status(message):say(message,true,false,old.privateRead===true);
       }
       if (!enabled()) return;
       if(Object.hasOwn(old,"setRir")&&recordCompleteSetReceipt(ACTIVE,n,old,result))return;
@@ -2356,7 +2367,7 @@ window.RWGuidedSession = (() => {
       const answer=await restFollowingTurn?.(request,visible);
       if(answer&&visible())return status(answer);
     }
-    async function submit(text, expectedPrompt, explicitFeedback = false, scopedReviewOrigin=null) {
+    async function submit(text, expectedPrompt, explicitFeedback = false, scopedReviewOrigin=null, nativeReview=false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       delete session.restFollowingLease;
       if(/^(?:confirm|cancel) these intervals[.!]?$/i.test(text.trim())){
@@ -2583,7 +2594,26 @@ window.RWGuidedSession = (() => {
         if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
         session.movementReadAt=Date.now();
         if(hadPending)render();
-        return status(writtenOnly||incompleteNumberedSetHelp||"Give the actual reps and weight with a unit, or say bodyweight. Nothing was logged.");
+        const message=writtenOnly||incompleteNumberedSetHelp||"Give the actual reps and weight with a unit, or say bodyweight. Nothing was logged.";
+        status(message);
+        const origin=scopedReviewOrigin, scope=session, n=currentSet(), target=n?.e.sets[n.si], recognition=listenId;
+        const fresh=()=>{
+          const {ACTIVE:active,S,restEnd,restPaused}=state(), now=Date.now();
+          return !!origin&&origin.scope===scope&&scope===session&&active===origin.workout&&origin.visit===routeEpoch&&
+            origin.reviewEpoch===privateReviewEpoch&&origin.workoutKey===workoutTarget(active)&&
+            now>=origin.started&&now-origin.started<18000&&listenId===recognition&&
+            window.location?.hash==="#train"&&!document.hidden&&available()&&!scope.pending&&!scope.conversation&&
+            !scope.listening&&!scope.localTurn&&scope.spoken&&!scope.quiet&&S.settings.guideSpoken===true&&
+            !restPaused&&restEnd<=now&&!active.interval&&!active.outdoorRun&&!active.phaseTimer&&!phaseCue(n)&&
+            restPhoneReadbackEnabled()&&!micMuted()&&!currentPrompt()&&!document.querySelector("#sheet");
+        };
+        if(writtenOnly||expectedPrompt||!n||n.e.kind!=="strength"||n.e.timed||n.e.sides||n.e.assisted||n.e.group||
+           !target||target.t!=="n"||target.side||target.done||
+           String(setNumber(n.e,n.si))!==String(command.ordinal)||!fresh())return;
+        const saved=await window.RWDB?.get("kv","active").catch(()=>null);
+        if(!fresh()||workoutTarget(saved)!==origin.workoutKey)return;
+        return say(message,true,false,true,
+          "On your next Guided Shortcut, report the entire set again: the set number, reps, and the actual weight and unit, or say bodyweight. Nothing was logged.");
       }
       if(privateSetStatusRequested?.(text)){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired.");
@@ -2782,7 +2812,7 @@ window.RWGuidedSession = (() => {
       if (currentPrompt() && !confirmingPrivate && (prompted.type !== "effort" || ["effort","question","skip","cancel"].includes(command.type))) return answerPrompt(text,prompted,explicitFeedback && command.type === "question" && !text.includes("?"));
       if (command.type === "confirm"){
         if(session.pending?.retryOnly&&command.casual)return status("Tap Retry saving set or say confirm. Nothing was saved.");
-        return confirm();
+        return confirm(false,null,nativeReview&&/^confirm[.!]?$/i.test(text.trim()));
       }
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restPaused?"The rest timer is paused. "+describeStep(n):
@@ -2986,7 +3016,9 @@ window.RWGuidedSession = (() => {
         const usingHistory = command.load === null && !command.bodyweight && z.w === "";
         return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE),
           values:{w:String(load), r:String(command.reps), u:unit},...(feedback?{privateRead:true,setEffort:feedback.note}:{}),
-          ...(withRir?{setRir:command.setRir}:{}),
+          ...(withRir?{setRir:command.setRir,
+            retryVoiceOrigin:scopedReviewOrigin&&scopedReviewOrigin.workoutKey===workoutTarget(ACTIVE)&&
+              Date.now()>=scopedReviewOrigin.started&&Date.now()-scopedReviewOrigin.started<18000?scopedReviewOrigin:null}:{}),
           ...(command.nextStationBusy===true?{nextStationBusy:true}:{})},
           `${n.e.name}, ${n.e.group?`set ${setNumber(n.e,n.si)}: `:""}${command.reps} reps${amount}${converted}${usingHistory ? ", using the last logged load" : ""}.${feedback?" Feedback for this set: "+feedback.note+".":""}${withRir?" "+command.setRir+" reps in reserve.":""}${feedback?.effort==="pain"?" Stop that movement if it hurts.":command.nextStationBusy?" Confirm only the set here; the station is a separate choice.":""} Confirm or cancel.`);
       }
