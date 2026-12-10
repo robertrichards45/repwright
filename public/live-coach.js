@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, initialHistory = [], commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -140,7 +140,11 @@ window.RWLiveCoach = (() => {
     const liveStartBlocked=()=>(getLiveStartBlock?getLiveStartBlock():unavailable)||unsupported;
     let call = null, playback = null, speech = null;
     let greeted = false, quietHandoff = false;
-    const history = [];
+    // Reuse only the already-approved cloud conversation context supplied by
+    // the app. Local-only workout actions never enter this history.
+    const history = Array.isArray(initialHistory) ? initialHistory.slice(-10).filter(m =>
+      m && ["user","assistant"].includes(m.role) && typeof m.content==="string" && m.content.trim()
+    ).map(m=>({role:m.role,content:m.content.trim().slice(0,600)})) : [];
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
       history.push({role, content:content.trim().slice(0,600)});
