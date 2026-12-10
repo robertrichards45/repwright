@@ -251,15 +251,16 @@
     const canvas=root.document.createElement("canvas");
     canvas.width=MEAL_COMPOSITE_EDGE;
     canvas.height=MEAL_COMPOSITE_EDGE;
-    const ctx=canvas.getContext("2d",{alpha:false});
-    if(!ctx)throw Error("Couldn’t create a combined meal preview.");
     try{
+      const ctx=canvas.getContext("2d",{alpha:false});
+      if(!ctx)throw Error("Couldn’t create a combined meal preview.");
       ctx.fillStyle="#fff";
       ctx.fillRect(0,0,canvas.width,canvas.height);
       const cells=mealPhotoCells(blobs.length);
       for(const [index,blob] of blobs.entries())await drawMealView(ctx,blob,cells[index]);
       const result=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",0.82));
-      if(!result?.size||result.type!=="image/jpeg")throw Error("Couldn’t create a combined meal preview.");
+      if(result?.type!=="image/jpeg"||!Number.isFinite(result.size)||result.size<1||result.size>1024*1024)
+        throw Error("Couldn’t create a combined meal preview.");
       return result;
     }finally{canvas.width=canvas.height=0;}
   }

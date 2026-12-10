@@ -256,3 +256,33 @@ test('invalid and stale meal frames fail closed even if a seek returns to the sa
    assert.equal(f.events.size,0);
  }
 });
+
+test('combined meal preview releases its canvas even when context creation fails',async()=>{
+ const {readFileSync}=require('node:fs'),{runInNewContext}=require('node:vm');
+ const source=readFileSync(require.resolve('../public/nutrition-review.js'),'utf8');
+ for(const getContext of [()=>null,()=>{throw Error('context unavailable');}]){
+   const canvas={getContext};
+   const context={Blob,document:{createElement:()=>canvas}};
+   runInNewContext(source,context);
+   const photos=[new Blob(['one'],{type:'image/jpeg'}),new Blob(['two'],{type:'image/jpeg'})];
+   await assert.rejects(context.RWNutritionReview.composeMealPhotoViews(photos),/combined meal preview|context unavailable/);
+   assert.equal(canvas.width,0);
+   assert.equal(canvas.height,0);
+ }
+});
+test('combined meal preview rejects oversized, missing and invalid encoded output locally',async()=>{
+ const {readFileSync}=require('node:fs'),{runInNewContext}=require('node:vm');
+ const source=readFileSync(require.resolve('../public/nutrition-review.js'),'utf8');
+ for(const encoded of [null,new Blob(['wrong'],{type:'text/plain'}),new Blob([],{type:'image/jpeg'}),
+   new Blob([new Uint8Array(1024*1024+1)],{type:'image/jpeg'})]){
+   const closed=[];
+   const canvas={getContext:()=>({fillRect(){},drawImage(){}}),toBlob:done=>done(encoded)};
+   const context={Blob,document:{createElement:()=>canvas},
+     createImageBitmap:async()=>({width:10,height:10,close:()=>closed.push(true)})};
+   runInNewContext(source,context);
+   const photos=[new Blob(['one'],{type:'image/jpeg'}),new Blob(['two'],{type:'image/jpeg'})];
+   await assert.rejects(context.RWNutritionReview.composeMealPhotoViews(photos),/combined meal preview/);
+   assert.deepEqual(closed,[true,true]);
+   assert.equal(canvas.width,0);assert.equal(canvas.height,0);
+ }
+});
