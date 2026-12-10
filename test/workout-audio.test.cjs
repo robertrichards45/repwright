@@ -198,7 +198,7 @@ test('intro is silent in all audio modes and ignores old sound preferences',asyn
   assert.equal(f.track.starts,0);
   assert.equal(f.track.fetched,undefined);
   assert.doesNotMatch(launch,/AudioContext|audioSession|thunder-impact|fetch\(/);
-  assert.match(app,/appLoaded && !window\.__brIntroPending && coachWakeSupported\(\)/);
+  assert.match(app,/appLoaded && !window\.__brIntroPending && !browserMusicPriority\(\) && coachWakeSupported\(\)/);
 });
 
 test('boot guard and launch are preloaded and start before the ordered deferred app modules',()=>{
@@ -261,6 +261,8 @@ test('Coach routes explicit named music requests without misreading workout comm
   assert.equal(commands.at(-1).options.term,'Gym Mix');
   assert.equal(parse('Play Enter Sandman on Apple Music'),'apple');
   assert.equal(commands.at(-1).options.term,'Enter Sandman');
+  assert.equal(parse('Play some music'),'play');
+  assert.equal(parse('Play me some music'),'play');
   assert.equal(parse('Pause Apple Music'),'apple');
   assert.equal(commands.at(-1).options.action,'pause');
   assert.equal(parse('Skip this song'),'next');
