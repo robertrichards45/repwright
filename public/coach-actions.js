@@ -1343,6 +1343,8 @@
     if(typeof question!=="string"||question.length>140||/[\u0000-\u001f\u007f-\u009f;]/.test(question))return null;
     const raw=question.normalize("NFKC").trim().toLowerCase().replace(/[‘’]/g,"'")
       .replace(/^(?:(?:hey|okay|ok) )?coach[:,]? +/,"").replace(/^please +/,"").replace(/[?!.]$/,"").replace(/ +/g," ");
+    if(/^(?:what(?:'s| is)|which is) (?:my |the )?next (?:lifting )?set(?: in this workout)?$/.test(raw))
+      return {metric:"identity"};
     const metrics=String.raw`(reps and rest(?: time)?|rest(?: time)? and reps|reps|rep(?:etition)? target|rest(?: time| duration)?)`;
     const next=String.raw`(?:(?:my|the) )?next (?:working |lifting )?set`;
     const prefix=new RegExp(String.raw`^what(?:'s| is| are) (?:(?:the|my) )?(?:prescribed|planned) ${metrics} (for|on|after) ${next}(?: in this workout)?$`);

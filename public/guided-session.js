@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,nextSetIdentityRequested,readNextSetIdentity,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice"||p?.kind==="warmup-set-voice"||p?.kind==="occupied-substitute-voice";
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
@@ -3355,6 +3355,33 @@ window.RWGuidedSession = (() => {
         if(!fresh()||workoutTarget(saved)!==origin.workoutKey)return;
         return say(message,true,false,true,
           "On your next Guided Shortcut, report the entire set again: the set number, reps, and the actual weight and unit, or say bodyweight. Nothing was logged.");
+      }
+      if(nextSetIdentityRequested?.(text)){
+        if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired.");
+        const scope=session,workout=state().ACTIVE,visit=routeEpoch,path=window.location?.hash;
+        const exact=workoutTarget(workout),origin=scopedReviewOrigin,id=listenId;
+        if(scope.localTurn)scope.localTurn.quiet=true;
+        const pending=!!scope.pending;
+        scope.pending=null;
+        if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+        if(pending)render();
+        scope.movementReadAt=Date.now();
+        const answer=await readNextSetIdentity?.();
+        const message=typeof answer==="string"?answer:answer?.text;
+        if(!message||scope!==session||!available()||scope.localTurn?.signal.aborted||document.hidden||
+           state().ACTIVE!==workout||window.location?.hash!==path||routeEpoch!==visit)return;
+        status(message);
+        const current=()=>origin?.shortcut===true&&nativeReview&&listenId===id&&origin.workoutKey===exact&&
+          workoutTarget(state().ACTIVE)===exact&&canSpeakPrivateGuidedReadback(origin)&&optionalWorkoutCueAudioReady?.()===true&&
+          Date.now()>=origin.started&&Date.now()-origin.started<18000;
+        if(!answer?.speech||!current())return;
+        const synth=window.speechSynthesis;
+        if(!synth||synth.speaking||synth.pending)return;
+        const controller=request=new AbortController();
+        const watchdog=setInterval(()=>{if(!current())controller.abort();},120);
+        try {await speakOnDevice(answer.speech,controller.signal,scope.style,true);}
+        finally{clearInterval(watchdog);if(request===controller)request=null;}
+        return;
       }
       if(privateSetStatusRequested?.(text)){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired.");

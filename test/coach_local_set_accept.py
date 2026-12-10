@@ -1392,6 +1392,95 @@ async def spoken_amrap(browser,mode):
     print(f"PASS exact spoken AMRAP: {mode}")
 
 
+async def spoken_next_lift_identity(browser,mode):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":mode=="online","provider":"openai","passcode":False})
+        if r.request.method!="GET":
+            posts.append((r.request.url,r.request.post_data_json));return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.sameMic=[];window.sameWords=[];
+      window.ReactNativeWebView={postMessage:raw=>sameMic.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){sameWords.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate("""async mode=>{const S=window.__rw.state.S,now=Date.now();
+      Object.assign(S.settings,{aiConsent:false,guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
+        guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout',sound:false});
+      if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
+      await RWDB.put('kv','state',S);
+      const realSide=['sided','left','rest','malformed','duplicate','optout'].includes(mode);
+      const row=(id,t,side)=>({id,t,...(side?{side}:{}),done:false,r:'',w:'',u:'lb'});
+      const previous={...row('left','n',realSide?'L':null),
+        ...(mode==='left'?{}:{done:true,at:now-15000,w:'135',r:'8'})};
+      const pending=realSide?row(mode==='duplicate'?'left':'right','n',mode==='malformed'?'L':'R'):row('amrap','a');
+      const lift={uid:'lift',exId:realSide?'half-kneeling-single-arm-cable-row':'barbell-bench-press',
+        name:realSide?'Half-kneeling single-arm cable row':'Barbell bench press',kind:'strength',
+        sides:realSide,target:{sets:2,reps:'8',rest:30},sets:[previous,pending]};
+      if(mode==='custom'){lift.exId='c-private';lift.name='Private fixture lift';}
+      if(mode==='warmup'||mode==='warmup-skipped')lift.sets.splice(1,0,{...row('warm-up','w'),
+        ...(mode==='warmup-skipped'?{done:true,excludeFromWorkout:true}:{})});
+      const workout={id:'next-lift-identity',name:'Workout',start:now-90000,swaps:[],restEnd:0,exercises:[lift]};
+      if(mode==='rest'){workout.restEnd=now+25000;workout.restFor=lift.name;
+        workout.restSource={exercise:'lift',set:'left',at:previous.at};}
+      if(mode==='timer')workout.outdoorRun={id:'other-gps',exercise:'other',set:'unrelated',unit:'mi'};
+      await RWDB.put('kv','active',workout);
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").uncheck()
+    await page.locator("#guideConfirmationMic").check()
+    await page.locator("#guideStart").click()
+    await expect(status).to_be_visible()
+    await page.clock.run_for(250)
+    await page.evaluate("()=>{sameWords.length=0;sameMic.length=0;}")
+    count=lambda:page.evaluate("()=>sameMic.filter(x=>x.type==='guidedListen').length")
+    words=lambda:page.evaluate("()=>sameWords")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    async def wake():
+        n=await count()
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>sameMic.filter(x=>x.type==='guidedListen').length===n+1",arg=n,timeout=3000)
+        return await page.evaluate("()=>sameMic.findLast(x=>x.type==='guidedListen').id")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    before=await read()
+    await reply(await wake(),"What’s my next set?")
+    if mode in ("sided","left","rest","optout","amrap","custom","warmup","warmup-skipped"):
+        label="Barbell bench press, AMRAP set 2" if mode=="amrap" else ("Half-kneeling single-arm cable row, set 1 "+("left" if mode=="left" else "right"))
+        if mode in ("custom","warmup","warmup-skipped"):
+            label={"custom":"Private fixture lift, AMRAP set 2","warmup":"Barbell bench press, warm-up set",
+                   "warmup-skipped":"Barbell bench press, AMRAP set 2"}[mode]
+        await expect(status).to_contain_text(label)
+        if mode=="rest":
+            await expect(status).to_contain_text("After your current rest")
+        await page.clock.run_for(200)
+        if mode in ("optout","custom"):
+            assert await words()==[]
+        else:
+            assert len(await words())==1 and label in (await words())[0]
+    else:
+        await expect(status).to_contain_text("Cardio is active" if mode=="timer" else "couldn’t verify the next planned set")
+        assert await words()==[]
+    assert await read()==before and await count()==1 and not posts and not errors,(posts,errors)
+    await ctx.close()
+    print(f"PASS exact next-lift identity: {mode}")
+
+
 async def same_weight_shortcut_receipt(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
     posts=[]
@@ -3317,6 +3406,8 @@ async def main():
             await spoken_numbered_side(browser,mode)
         for mode in ("saved","online","bare","hidden","duplicate"):
             await spoken_amrap(browser,mode)
+        for mode in ("sided","left","rest","optout","amrap","malformed","duplicate","timer","custom","warmup","warmup-skipped"):
+            await spoken_next_lift_identity(browser,mode)
         await same_weight_review(browser)
         for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):
             await same_weight_shortcut_receipt(browser,mode)

@@ -1293,3 +1293,11 @@ test("feedback progression rejects duplicate session IDs and malformed numeric e
  const warning=reviewSession("first",3,{feedback:{effort:"pain"}});
  assert.match(reviewOf([first,duplicate,warning]).plan.safety,/warning sign/);
 });
+
+
+test("the plain next lifting set question is a read-only identity request",()=>{
+  assert.deepEqual(C.parseNextSetTargets("What’s my next set?"),{metric:"identity"});
+  assert.deepEqual(C.parseNextSetTargets("Hey Coach, which is the next lifting set in this workout?"),{metric:"identity"});
+  assert.equal(C.parseNextSetTargets("What's my next set and log eight reps?"),null);
+  assert.equal(C.parseNextSetTargets("What's next in my last workout?"),null);
+});
