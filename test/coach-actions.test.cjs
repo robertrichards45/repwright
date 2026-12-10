@@ -1390,3 +1390,30 @@ test("mixed routine edits are atomic across selected future occurrences",()=>{
   assert.ok(C.routineBundlePlan(p,[{week:2,dow:1,day}],q.operations,lib,x=>x.id!=="leg-press-standard-stance").invalid);
   assert.ok(C.routineBundlePlan(p,[{week:2,dow:1,day}],[...q.operations,{op:"remove",exercise:"unknown thing"}],lib).invalid);
 });
+
+
+test("free-form cloud routine operations are validated as one complete scoped request",()=>{
+  const source=readFileSync(require.resolve("../public/app.js"),"utf8");
+  const start=source.indexOf("function cloudRoutineRequest("),end=source.indexOf("function coachCloudChange(",start);
+  assert.ok(start>=0&&end>start);
+  const validate=new Function(source.slice(start,end)+"\nreturn cloudRoutineRequest;")();
+  const valid={kind:"routine-edit",scope:"program",operations:[
+    {op:"replace",from:"Back squat",to:"Leg press standard stance"},
+    {op:"prescribe",exercise:"Dumbbell curl",sets:3,reps:"12",rest:90},
+    {op:"reorder",exercise:"Dumbbell curl",anchor:"Leg press standard stance",position:"before"}]};
+  assert.deepEqual(validate(valid),{scope:"program",operations:valid.operations});
+  for(const invalid of [{...valid,scope:"unknown"},{...valid,scope:null},
+    {...valid,operations:[...valid.operations,{op:"prescribe",exercise:"Back squat",load:"100 lb"}]},
+    {...valid,operations:[{op:"reorder",exercise:"Back squat",anchor:"Dumbbell curl",position:"between"}]},
+    {...valid,operations:[{op:"prescribe",exercise:"Back squat"}]},
+    {...valid,operations:Array(13).fill(valid.operations[0])}])assert.equal(validate(invalid),null);
+  const item=id=>({exId:id,ex:LIB.find(x=>x.id===id).n,kind:"acc",sets:3,reps:"8",rest:90,load:""});
+  const day={dow:1,name:"Lower",items:[item("back-squat"),item("dumbbell-curl")]};
+  const p={id:"p",weeksTotal:3,blocks:[{weeks:[1,2,3],name:"Build",days:[day]}]};
+  const result=C.routineBundlePlan(p,[{week:2,dow:1,day}],validate(valid).operations,LIB);
+  assert.equal(result.invalid,undefined,result.invalid);
+  assert.deepEqual(result.next.blocks.find(b=>b.weeks.includes(2)).days[0].items.map(x=>x.exId),
+    ["dumbbell-curl","leg-press-standard-stance"]);
+  assert.deepEqual(result.next.blocks.find(b=>b.weeks.includes(1)).days[0],day);
+  assert.ok(C.routineBundlePlan(p,[{week:2,dow:1,day}],validate(valid).operations,LIB,x=>x.id!=="leg-press-standard-stance").invalid);
+});
