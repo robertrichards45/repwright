@@ -386,6 +386,84 @@ async def delayed_native_wake_handoff(browser):
     print("PASS delayed native wake readiness, exclusive mic handoff, and preserved preference")
 
 
+async def native_wake_settings_status(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            blocked.append(r.request.url)
+            return await r.abort()
+        if r.request.url==BASE+"/api/health":
+            return await r.fulfill(json={"ok":True,"ai":False})
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.wakeTrace=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true};
+      window.ReactNativeWebView={postMessage:raw=>wakeTrace.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    settings=BASE+"/#settings/coach"
+    await page.goto(settings)
+    await page.wait_for_function("()=>wakeTrace.some(m=>m.type==='guidedReady')")
+    wake=page.locator("#coachWakeSetting")
+    indicator=page.locator("#coachWakeSettingsStatus")
+    wait_setting="async on=> (await RWDB.get('kv','state'))?.settings?.coachWakeEnabled===on"
+    request_count="()=>wakeTrace.filter(m=>m.type==='coachWakePermission').length"
+    read_epoch="()=>wakeTrace.findLast(m=>m.type==='coachWakePermission').epoch"
+    async def deliver(epoch,granted):
+        await page.evaluate("""([epoch,granted])=>dispatchEvent(new CustomEvent('rw-coach-wake-permission',
+          {detail:{epoch,granted}}))""",[epoch,granted])
+    async def unknown():
+        await expect(wake).to_be_checked()
+        await expect(indicator).to_be_visible()
+        await expect(indicator).to_have_attribute("role","status")
+        await expect(indicator).to_contain_text("Saved on. Listening hasn’t been confirmed on this iPhone.")
+    await wake.check()
+    await page.wait_for_function(wait_setting,arg=True)
+    old=await page.evaluate(read_epoch)
+    await deliver(old,False)
+    await expect(indicator).to_contain_text("Saved on. The last permission check couldn’t confirm microphone and on-device speech access.")
+    await page.goto(BASE+"/#today")
+    await page.goto(settings)
+    await expect(indicator).to_contain_text("last permission check couldn’t confirm")
+    assert await page.evaluate(request_count)==1
+    await page.reload()
+    await expect(wake).to_be_checked()
+    await expect(indicator).to_contain_text("last permission check couldn’t confirm")
+    assert await page.evaluate(request_count)==0
+    await wake.uncheck()
+    await page.wait_for_function(wait_setting,arg=False)
+    await expect(indicator).to_be_hidden()
+    await deliver(old,False)
+    await deliver(old,True)
+    await expect(wake).not_to_be_checked()
+    await expect(indicator).to_be_hidden()
+    # In a fresh document the first permission request must not reuse the ID
+    # of a pending response from the discarded document.
+    await page.reload()
+    await expect(wake).not_to_be_checked()
+    await wake.check()
+    await page.wait_for_function(wait_setting,arg=True)
+    await unknown()
+    new=await page.evaluate(read_epoch)
+    assert new!=old
+    await deliver(old,False)
+    await unknown()
+    await deliver(new,False)
+    await expect(indicator).to_contain_text("last permission check couldn’t confirm")
+    await deliver(old,True)
+    await page.goto(BASE+"/#today")
+    await page.goto(settings)
+    await expect(indicator).to_contain_text("last permission check couldn’t confirm")
+    await deliver(new,True)
+    await unknown()
+    await page.reload()
+    await unknown()
+    assert await page.evaluate(request_count)==0
+    assert not blocked,blocked
+    await ctx.close()
+    print("PASS iPhone wake Settings separates saved preference and last verified permission outcome")
+
+
 async def two_tab_wake_intent(browser):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     blocked=[]
@@ -440,12 +518,63 @@ async def two_tab_wake_intent(browser):
     print("PASS atomic saved wake preference across unrelated settings writes in two tabs")
 
 
+async def missing_atomic_wake_writer(browser):
+    """A mixed asset load cannot grant wake permission ahead of storage support."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[];errors=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            blocked.append(r.request.url)
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False})
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.wakeCapability=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true};
+      window.ReactNativeWebView={postMessage:raw=>wakeCapability.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#settings/coach")
+    setting=page.locator("#coachWakeSetting")
+    await expect(setting).not_to_be_checked()
+    await page.wait_for_function("()=>wakeCapability.some(m=>m.type==='guidedReady')")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','state')")
+    effects=lambda:page.evaluate("()=>wakeCapability.filter(m=>m.type.startsWith('coachWake'))")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S;s.settings.coachName='Fixture';
+      await RWDB.put('kv','state',s);
+      window.fixtureAtomicWriter=RWDB.putCoachWakeIntent;RWDB.putCoachWakeIntent=undefined;
+    }""")
+    before=await read()
+    await setting.click()
+    await expect(setting).not_to_be_checked()
+    assert await effects()==[],"missing writer must be checked before requesting permission or arming"
+    await expect(page.locator(".toast")).to_contain_text("Reload app update")
+    assert await read()==before
+    await page.evaluate("()=>{RWDB.putCoachWakeIntent=fixtureAtomicWriter;}")
+    await setting.check()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.coachWakeEnabled===true")
+    await page.wait_for_function("()=>wakeCapability.some(m=>m.type==='coachWakePoll')")
+    saved=await read()
+    await page.evaluate("()=>{RWDB.putCoachWakeIntent=undefined;wakeCapability.length=0;}")
+    await setting.uncheck()
+    await expect(page.locator(".toast")).to_contain_text("couldn’t save Off")
+    await expect(setting).not_to_be_checked()
+    assert [m["type"] for m in await effects()]==["coachWakeStop"]
+    assert await read()==saved and not blocked and not errors,(blocked,errors)
+    await ctx.close()
+    print("PASS missing atomic Wake writer: no permission on enable; explicit Off still stops locally")
+
+
 async def run():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await quiet_launch_and_music_controls(browser)
         await delayed_native_wake_handoff(browser)
         await two_tab_wake_intent(browser)
+        await missing_atomic_wake_writer(browser)
+        await native_wake_settings_status(browser)
         await wake_local_music_handoff(browser)
         await apple_music_stays_in_train(browser)
         for width in (320, 390):
