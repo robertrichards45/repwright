@@ -234,9 +234,10 @@ window.RWDB = (() => {
             for(const key of ["bodyWeightUnit","bodyLengthUnit"]) if(Object.hasOwn(latest.settings||{},key)) updated.settings[key]=latest.settings[key];
             if(stale&&!profileWeightEdited&&Object.hasOwn(latest.profile||{},"weightLb")) updated.profile={...next.profile,weightLb:latest.profile.weightLb};
           }
-          // Only compareAndPutCoachSetting changes the workout-day boundary.
-          // A stale unrelated profile or preference save must not undo it.
-          if(latest) updated.settings={...updated.settings,workoutDayStart:workoutDayStart(latest)};
+          // Ordinary saves cannot undo a newer explicit workout-day or wake setting.
+          // Backup restore and the narrow settings methods have their own write paths.
+          if(latest) updated.settings={...updated.settings,workoutDayStart:workoutDayStart(latest),
+            coachWakeEnabled:latest.settings?.coachWakeEnabled===true};
           const write=store.put(updated,"state");
           write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(updated);
         } catch(error){reject(error);store.transaction.abort();}
@@ -257,6 +258,21 @@ window.RWDB = (() => {
           write.onerror = () => reject(write.error);
           write.onsuccess = () => resolve({saved:true,weightChanged,weight:updated.profile?.weightLb});
         } catch (error) { reject(error); store.transaction.abort(); }
+      };
+    })),
+    // Explicit wake toggles only. No whole-state snapshot may overwrite this intent.
+    putCoachWakeIntent: (value,fallback,stillCurrent,expected) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get("state");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        try{
+          const latest=read.result||fallback, current=latest?.settings?.coachWakeEnabled===true;
+          if(!stillCurrent()||(typeof expected==="boolean"&&expected!==current))
+            return resolve({saved:false,current});
+          const write=store.put({...latest,settings:{...latest?.settings,coachWakeEnabled:value}},"state");
+          write.onerror=()=>reject(write.error);
+          write.onsuccess=()=>resolve({saved:true,current:value});
+        }catch(error){reject(error);store.transaction.abort();}
       };
     })),
     // Update only the reviewed setting, never a stale copy of the entire state.

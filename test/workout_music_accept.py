@@ -386,11 +386,66 @@ async def delayed_native_wake_handoff(browser):
     print("PASS delayed native wake readiness, exclusive mic handoff, and preserved preference")
 
 
+async def two_tab_wake_intent(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            blocked.append(r.request.url)
+            return await r.abort()
+        if r.request.url==BASE+"/api/health":
+            return await r.fulfill(json={"ok":True,"ai":False})
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.wakeTrace=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true};
+      window.ReactNativeWebView={postMessage:raw=>wakeTrace.push(JSON.parse(raw))};""")
+    first=await ctx.new_page()
+    second=await ctx.new_page()
+    for tab in (first,second):
+        await tab.goto(BASE+"/#settings/coach")
+        await expect(tab.locator("#coachWakeSetting")).not_to_be_checked()
+        await tab.wait_for_function("()=>wakeTrace.some(m=>m.type==='guidedReady')")
+    same_state="()=>RWDB.get('kv','state')"
+    await first.locator("#coachWakeSetting").check()
+    await first.wait_for_function("async()=>(await RWDB.get('kv','state'))?.settings?.coachWakeEnabled===true")
+    await expect(second.locator("#coachWakeSetting")).not_to_be_checked()
+    intensity=second.locator("#coachIntensitySetting")
+    value="low"
+    await expect(intensity).not_to_have_value(value)
+    await intensity.select_option(value)
+    await second.wait_for_function("async value=>(await RWDB.get('kv','state'))?.settings?.coachIntensity===value",arg=value)
+    saved=await second.evaluate(same_state)
+    assert saved["settings"]["coachWakeEnabled"] is True, saved["settings"]
+    await second.reload()
+    await expect(second.locator("#coachWakeSetting")).to_be_checked()
+    await expect(intensity).to_have_value(value)
+    epoch=await first.evaluate("()=>wakeTrace.find(m=>m.type==='coachWakePermission').epoch")
+    await second.locator("#coachWakeSetting").uncheck()
+    await second.wait_for_function("async()=>(await RWDB.get('kv','state'))?.settings?.coachWakeEnabled===false")
+    await first.evaluate("""epoch=>dispatchEvent(new CustomEvent('rw-coach-wake-permission',
+      {detail:{epoch,granted:true}}))""",epoch)
+    await expect(first.locator("#coachWakeSetting")).not_to_be_checked()
+    other=first.locator("#coachIntensitySetting")
+    changed="high"
+    await other.select_option(changed)
+    await first.wait_for_function("async value=>(await RWDB.get('kv','state'))?.settings?.coachIntensity===value",arg=changed)
+    assert (await first.evaluate(same_state))["settings"]["coachWakeEnabled"] is False
+    for tab in (first,second):
+        await tab.reload()
+        await expect(tab.locator("#coachWakeSetting")).not_to_be_checked()
+        await expect(tab.locator("#coachIntensitySetting")).to_have_value(changed)
+    assert not blocked,blocked
+    await ctx.close()
+    print("PASS atomic saved wake preference across unrelated settings writes in two tabs")
+
+
 async def run():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await quiet_launch_and_music_controls(browser)
         await delayed_native_wake_handoff(browser)
+        await two_tab_wake_intent(browser)
         await wake_local_music_handoff(browser)
         await apple_music_stays_in_train(browser)
         for width in (320, 390):
