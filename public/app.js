@@ -1665,7 +1665,7 @@ function publishNewWorkout(draft,view,requestedGuide=false) {
   return true;
 }
 let manualWorkoutStarting=false;
-async function persistManualWorkoutStart(draft,view=null) {
+async function persistManualWorkoutStart(draft,view=null,planGuard=null) {
   if(manualWorkoutStarting||ACTIVE||document.hidden||(view&&!view.isConnected))return false;
   const hash=location.hash;
   manualWorkoutStarting=true;
@@ -1673,6 +1673,13 @@ async function persistManualWorkoutStart(draft,view=null) {
   try{
     // Keep the established persisted shape, omitting transient undefined fields.
     const storedDraft=JSON.parse(JSON.stringify(draft));
+    if(planGuard){
+      const saved=await RWDB.get("programs",planGuard.id);
+      if(JSON.stringify(saved)!==planGuard.expected||JSON.stringify(prog())!==planGuard.expected){
+        if(view?.isConnected)closeSheet();
+        toast("Your plan changed during check-in. Reopen the workout to use the latest exercises.");queueOtherWindowRefresh();return false;
+      }
+    }
     // Do not overwrite a start from another tab while this check-in is open.
     const existing=await RWDB.get("kv","active");
     if(existing!=null||ACTIVE||document.hidden||location.hash!==hash||(view&&!view.isConnected)||
@@ -1689,9 +1696,15 @@ async function persistManualWorkoutStart(draft,view=null) {
 }
 async function startDay(wk, dow) {
   const p = prog(), d = p && dayFor(p, wk, dow); if (!d) return;
+  const expected=JSON.stringify(p);
+  const saved=await RWDB.get("programs",p.id).catch(()=>null);
+  if(!saved||JSON.stringify(saved)!==expected||JSON.stringify(prog())!==expected){
+    toast("Your saved plan changed. Refreshing it before you start.");queueOtherWindowRefresh();return false;
+  }
   const draft=buildScheduledWorkout(p,d,wk,dow);
-  if(S.settings.readinessCheckIn!==false)return readinessCheckIn(draft,{commit:view=>persistManualWorkoutStart(draft,view)});
-  return persistManualWorkoutStart(draft);
+  const commit=view=>persistManualWorkoutStart(draft,view,{id:p.id,expected});
+  if(S.settings.readinessCheckIn!==false)return readinessCheckIn(draft,{commit});
+  return commit(null);
 }
 function coachResumeActiveWorkout(words,acceptsInput){
   if(window.RWCoachActions?.parseResumeActiveWorkout?.(words)!==true)return null;
