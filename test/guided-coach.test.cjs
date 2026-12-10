@@ -1749,3 +1749,17 @@ test("an explicit past-round BPM phrase keeps its exact round and reading",()=>{
     assert.ok(!parsed||!parsed.bpm||!parsed.round,text);
   }
 });
+
+
+test("spoken numbered unilateral set accepts explicit side, actual data and units only",()=>{
+  assert.deepEqual(RWGuided.parseSpokenNumberedSide("Log set one left, eight reps at thirty-five pounds"),
+    {side:"left",canonical:"log set 1 left: 8 reps at 35 lb"});
+  assert.deepEqual(RWGuided.parseSpokenNumberedSide("Log set 2 right: 7 reps at 12.5 kilograms each."),
+    {side:"right",canonical:"log set 2 right: 7 reps at 12.5 kg each"});
+  for(const text of ["Log set 2 right: 7 reps at 12.555 kilograms",
+    "Log set 2 right: 7 reps at 12","Log set 2 right: 7 reps at 12 pounds and finish",
+    "Log set one both sides, eight reps at thirty-five pounds","Should I log set 2 right?"]){
+    const parsed=RWGuided.parseSpokenNumberedSide(text);
+    assert.ok(!parsed||parsed.invalid,text);
+  }
+});

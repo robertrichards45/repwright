@@ -1162,6 +1162,121 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
     assert not paid and not errors,(paid,errors)
     await ctx.close()
 
+async def spoken_numbered_side(browser,mode):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        if r.request.method!="GET":
+            posts.append(r.request.url);return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.sameMic=[];window.sameWords=[];
+      window.ReactNativeWebView={postMessage:raw=>sameMic.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){sameWords.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate("""async()=>{const S=window.__rw.state.S,now=Date.now();
+      S.voiceEngine='coral';S.voiceStyle='calm';
+      Object.assign(S.settings,{aiConsent:false,guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
+        guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:true,deviceVoiceFallback:true,sound:false});
+      await RWDB.put('kv','state',S);
+      const row=(id,side)=>({id,side,t:'n',done:false,r:'',w:'',u:'lb'});
+      await RWDB.put('kv','active',{id:'spoken-side',name:'Workout',start:now-90000,swaps:[],restEnd:0,
+        exercises:[{uid:'sides',exId:'half-kneeling-single-arm-cable-row',name:'Half-kneeling single-arm cable row',kind:'strength',
+        sides:true,target:{sets:2,reps:'8',rest:30},sets:[row('left','L'),row('right','R'),row('left2','L'),row('right2','R')]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").uncheck()
+    await page.locator("#guideConfirmationMic").check()
+    await page.locator("#guideStart").click()
+    await expect(status).to_be_visible()
+    await page.clock.run_for(150)
+    await page.evaluate("()=>{sameWords.length=0;sameMic.length=0;}")
+    count=lambda:page.evaluate("()=>sameMic.filter(x=>x.type==='guidedListen').length")
+    words=lambda:page.evaluate("()=>sameWords")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    async def wake():
+        n=await count()
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>sameMic.filter(x=>x.type==='guidedListen').length===n+1",arg=n,timeout=3000)
+        return await page.evaluate("()=>sameMic.findLast(x=>x.type==='guidedListen').id")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    before=await read()
+    wrong=await wake()
+    await reply(wrong,"Log set one right, eight reps at thirty-five pounds")
+    await expect(status).to_contain_text("don’t match the next unfinished left/right strength set")
+    assert await read()==before
+    first=await wake()
+    await reply(first,"Log set one left, eight reps at thirty-five pounds")
+    await expect(status).to_contain_text("Review Half-kneeling single-arm cable row, set 1 left: 8 reps at 35 lb")
+    await page.wait_for_function("()=>sameWords.some(x=>x.startsWith('Set 1 left: 8 reps at 35 pounds'))")
+    await page.clock.run_for(100)
+    assert await count()==2 and await read()==before
+    await reply(wrong,"Confirm this left set")
+    await reply(first,"Confirm this left set")
+    assert await read()==before
+    if mode=="hidden":
+        await page.evaluate("""()=>{const write=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=(expected,draft,opts)=>opts?.lease?new Promise(resolve=>{
+            window.releaseSide=()=>resolve(write(expected,draft,opts));
+          }):write(expected,draft,opts);
+        }""")
+    if mode=="handoff":
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        panel=page.get_by_role("dialog")
+        await expect(panel.locator("#liveCoachPending")).to_be_hidden()
+        await panel.get_by_role("button",name="Close",exact=True).click()
+    confirmation=await wake()
+    await reply(confirmation,"Confirm this right set" if mode=="cross" else "Confirm this left set")
+    if mode=="hidden":
+        await page.wait_for_function("()=>!!window.releaseSide")
+        await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+          document.dispatchEvent(new Event('visibilitychange'));releaseSide();}""")
+    if mode=="saved":
+        await expect(status).to_contain_text("Logged Half-kneeling single-arm cable row, set 1 left: 8 reps at 35 lb")
+        left=await read()
+        assert left["exercises"][0]["sets"][0]["done"] is True and left["restSource"]["set"]=="left"
+        assert left["exercises"][0]["sets"][1:]==before["exercises"][0]["sets"][1:]
+        remaining=await page.evaluate("()=>window.__rw.state.ACTIVE.restEnd-Date.now()")
+        assert remaining>0
+        await page.clock.fast_forward(remaining+300)
+        await page.wait_for_function("async()=>!(await RWDB.get('kv','active')).restEnd")
+        await page.clock.run_for(1500)
+        await reply(await wake(),"Log set one right, nine reps at forty pounds")
+        await expect(status).to_contain_text("set 1 right: 9 reps at 40 lb")
+        await page.wait_for_function("()=>sameWords.some(x=>x.startsWith('Set 1 right: 9 reps at 40 pounds'))")
+        await page.clock.run_for(100)
+        confirm_right=await wake()
+        await reply(confirm_right,"Confirm this right set")
+        await expect(status).to_contain_text("Logged Half-kneeling single-arm cable row, set 1 right: 9 reps at 40 lb")
+        after=await read()
+        assert after["exercises"][0]["sets"][0]==left["exercises"][0]["sets"][0]
+        assert after["exercises"][0]["sets"][1]["done"] is True and after["restSource"]["set"]=="right"
+        assert after["exercises"][0]["sets"][2:]==before["exercises"][0]["sets"][2:]
+        assert len([w for w in await words() if w=="Set logged."])==2 and await count()==5
+    else:
+        await page.wait_for_timeout(300)
+        assert await read()==before and "Set logged." not in await words() and await count()==3
+    assert not posts and not errors,(posts,errors)
+    await ctx.close()
+    print(f"PASS isolated spoken numbered side: {mode}")
+
+
 async def same_weight_shortcut_receipt(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
     posts=[]
@@ -3083,6 +3198,8 @@ async def main():
         await paired_cardio_metrics(browser)
         await paired_cardio_metrics(browser,voice_cue="saved")
         await paired_cardio_metrics(browser,voice_cue="failure")
+        for mode in ("saved","cross","hidden","handoff"):
+            await spoken_numbered_side(browser,mode)
         await same_weight_review(browser)
         for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):
             await same_weight_shortcut_receipt(browser,mode)
