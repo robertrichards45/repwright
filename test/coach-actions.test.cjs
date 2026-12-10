@@ -1032,6 +1032,23 @@ test("equipment cap requires an exact, nonconflicting scope when qualified",()=>
   assert.equal(C.parseEquipmentCap("How do I set a machine limit for future workouts?"),null);
 });
 
+test("named cap words require one exact unit-bound measurement and one explicit scope",()=>{
+  const lead="My home leg press only goes up to ";
+  const today="; use slower reps for this workout only";
+  const base={exercise:"leg press",cap:250,unit:"lb",home:true};
+  for(const amount of ["250 pounds","two hundred fifty pounds","two hundred and fifty pounds","two hundred fifty lbs"])
+    assert.deepEqual(C.parseEquipmentCap(lead+amount+today),{...base,capScope:"active",capStrategy:"reps"},amount);
+  assert.deepEqual(C.parseEquipmentCap(lead+"one hundred ten kilograms; remember the limit at Home for future workouts only"),
+    {...base,cap:110,unit:"kg",capScope:"gym",gymName:"home"});
+  for(const amount of [
+    "two hundred fifty","about two hundred fifty pounds","two hundred, fifty pounds","zero pounds",
+    "two hundred fifty or three hundred pounds","200 and fifty pounds","200 or 250 pounds",
+    "two hundred fifty pounds or three hundred pounds","250 pounds or 300 pounds","two hundred fifty ounces",
+  ])assert.equal(C.parseEquipmentCap(lead+amount+today)?.invalidAmount,true,amount);
+  assert.equal(C.parseEquipmentCap(lead+"two hundred fifty pounds")?.invalidAmount,true);
+  assert.equal(C.parseEquipmentCap(lead+"two hundred fifty pounds; this workout only and remember it at Home for future workouts only")?.capScope,"invalid");
+});
+
 test("a much lower gym cap never promises unilateral equivalence or exceeding half the old load",()=>{
   const standard=LIB.find(row=>row.id==="leg-press-standard-stance"), single=LIB.find(row=>row.id==="single-leg-leg-press");
   const result=C.planEquipmentCap({exercise:standard,weight:350,reps:6,sets:2,unit:"lb",cap:130,goal:"strength"},[single]);

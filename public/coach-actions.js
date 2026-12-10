@@ -920,11 +920,35 @@
   }
   function parseEquipmentCap(text) {
     const t = normalize(text);
-    const m = /\b(?:my |the |this |our )?([a-z][a-z -]*?) (?:only goes up to|only goes to|maxes out at|max(?:es)? at|tops out at|only holds|only loads|can only (?:hold|take|load|go up to)|only has|is capped at|limit is) (\d+(?:\.\d+)?) ?(lb|kg)?\b/.exec(t)
-      || /\b(?:the )?max (?:on|for) (?:the |my )?([a-z][a-z -]*?) is (\d+(?:\.\d+)?) ?(lb|kg)?\b/.exec(t);
-    if (!m) return null;
-    const cap = Number(m[2]);
-    if (!(cap > 0 && cap <= 2000)) return {invalid:true};
+    const leadPattern=String.raw`\b(?:my |the |this |our )?([a-z][a-z -]*?) (?:only goes up to|only goes to|maxes out at|max(?:es)? at|tops out at|only holds|only loads|can only (?:hold|take|load|go up to)|only has|is capped at|limit is) `;
+    const maxPattern=String.raw`\b(?:the )?max (?:on|for) (?:the |my )?([a-z][a-z -]*?) is `;
+    const value=String.raw`(\d+(?:\.\d+)?) ?(lb|kg)?\b`;
+    let m=new RegExp(leadPattern+value).exec(t)||new RegExp(maxPattern+value).exec(t);
+    const leadMatch=new RegExp(leadPattern).exec(t)||new RegExp(maxPattern).exec(t);
+    let spokenAmount=false;
+    const invalidAmount={capScope:"invalid",invalidAmount:true};
+    if(!m||!m[3]&&leadMatch&&/\b(?:lb|kg)\b/.test(t.slice(leadMatch.index+leadMatch[0].length))){
+      // Keep the legacy unqualified numeric path, but never truncate a
+      // mixed or malformed explicit measurement to its first numeric token.
+      if(!leadMatch)return null;
+      const amount=String.raw`([a-z]+(?:[ -][a-z]+){0,4}) (lb|kg)\b`;
+      const remainder=t.slice(leadMatch.index+leadMatch[0].length);
+      m=new RegExp(leadPattern+amount).exec(t)||new RegExp(maxPattern+amount).exec(t);
+      if(!m){
+        const first=/^[a-z]+/.exec(remainder)?.[0];
+        const resemblesAmount=/^[-+\d]|\b(?:lb|kg)\b/.test(remainder)||
+          !!first&&(Object.hasOwn(NUM,first)||Object.hasOwn(cardioTens,first)||first==="hundred"||first==="thousand");
+        return resemblesAmount?invalidAmount:null;
+      }
+      const numericLexeme=new RegExp(String.raw`\b`+m[2].replace(/ /g,String.raw` +`)+String.raw` +(?:lb|lbs|pounds?|kg|kgs|kilos?|kilograms?)\b`,"i");
+      const name=m[1].replace(/^(?:(?:hey|ok|okay) )?coach :? */,"").replace(/^(?:my|the|this|our) /,"");
+      if(!numericLexeme.test(String(text).normalize("NFKC"))||
+         /\b(?:and|or|then|also|my|the|this|our|yes|no)\b/.test(name))return invalidAmount;
+      spokenAmount=true;
+    }
+    if(!m)return null;
+    const cap = spokenAmount?exactSetMeasurementNumber(m[2]):Number(m[2]);
+    if (!(cap > 0 && cap <= 2000)) return spokenAmount?invalidAmount:{invalid:true};
     const result={exercise:m[1].replace(/^.*\b(?:my|the|this|our) /, "").replace(/^(?:home|gym's?|hotel) /, "").trim(), cap, unit:m[3] || null, home:/\bhome\b/.test(t)};
     const activeScope=String.raw`(?:only for (?:today|(?:today's|this) workout)|(?:for )?(?:today|(?:today's|this) workout) only|just (?:for )?(?:today|(?:today's|this) workout))`;
     const activeImperative=String.raw`(?:adjust (?:this|today's) workout|use it for today)`;
@@ -932,11 +956,13 @@
     const cappedUnilateral=String.raw`(?:(?:the )?(?:single[ -]leg|one[ -]sided|unilateral) option)`;
     const capStrategy=new RegExp(String.raw`^(?:and )?use (?:(${cappedReps})|(${cappedUnilateral})) ${activeScope}(?: please)?$`);
     const scopeSignal=new RegExp(activeScope+String.raw`|\b(?:${activeImperative}|${cappedReps}|${cappedUnilateral})\b|\b(?:remember|going forward|from now on|next time|future|permanent(?:ly)?|always|tomorrow|yesterday|next workout|all workouts|every workout)\b`);
-    if(!scopeSignal.test(t))return result;
+    const tail=t.slice(m.index+m[0].length).trim();
+    if(/\b(?:lb|kg)\b/.test(tail))return invalidAmount;
+    if(!scopeSignal.test(t))return spokenAmount?invalidAmount:result;
     // Scope must be attached to this exact measurement rather than inferred
     // from multiple settings or a future-looking aside elsewhere in the turn.
-    const invalid={...result,capScope:"invalid"};
-    const lead=t.slice(0,m.index), tail=t.slice(m.index+m[0].length).trim();
+    const invalid={...result,capScope:"invalid",...(spokenAmount?{invalidAmount:true}:{})};
+    const lead=t.slice(0,m.index);
     const negative=/\b(?:if|unless|maybe|hypothetically|don't|do not|not|never)\b/;
     if(typeof text!=="string"||text.length>240||/[?\u0000-\u001f\u007f-\u009f]/.test(text)||
        ADVICE.test(t)||scopeSignal.test(lead)||negative.test(t.slice(0,m.index+m[0].length)))return invalid;
