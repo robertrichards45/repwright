@@ -68,3 +68,19 @@ jobs:
             node scripts/testflight-dependency-audit.cjs "$report" "$status"
             rm -f "$report"
           done
+      - name: Trial scoped minimatch security override in disposable checkout
+        working-directory: mobile
+        env:
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: |
+          node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));p.overrides={...p.overrides,"@expo/fingerprint":{...p.overrides?.["@expo/fingerprint"],minimatch:"11.0.11"}};fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          npm install --package-lock-only --ignore-scripts --no-audit
+          git diff -- package.json package-lock.json
+          npm ci
+          npm ls minimatch
+          ./node_modules/.bin/tsc --noEmit
+          ./node_modules/.bin/expo config --type introspect --json > "$RUNNER_TEMP/beyondrep-trial.json"
+          node ../scripts/testflight-native-preflight.cjs app.json "$RUNNER_TEMP/beyondrep-trial.json"
+          node -e 'const {createFingerprintAsync}=require("@expo/fingerprint");createFingerprintAsync(process.cwd(),{platforms:["ios"]}).then(r=>{if(typeof r.hash!=="string"||!r.hash||!Array.isArray(r.sources)||!r.sources.length)throw Error("Missing fingerprint");console.log("iOS fingerprint smoke test passed")}).catch(e=>{console.error(e);process.exitCode=1})'
+          npm audit --audit-level=info
