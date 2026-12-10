@@ -120,6 +120,23 @@ async def wake_local_music_handoff(browser):
     await page.wait_for_timeout(1200)
     await expect(page.get_by_role("dialog",name="Talk to Steve",exact=True)).to_have_count(0)
     assert await page.evaluate("()=>!wakeMessages.some(m=>m.type==='guidedListen')")
+    # The 800 ms native-to-dictation handoff can straddle an interruption.
+    # Returning to the same screen before the delay ends must not open its mic.
+    cancelled_wake=await page.evaluate("""()=>{
+      const wake=wakeMessages.findLast(m=>m.type==='coachWakePoll');
+      dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:wake.name,epoch:wake.epoch}}));
+      setTimeout(()=>{
+        Object.defineProperty(document,'hidden',{configurable:true,value:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      },100);
+      return wake.epoch;
+    }""")
+    await page.wait_for_timeout(1100)
+    await expect(page.get_by_role("dialog",name="Talk to Steve",exact=True)).to_have_count(0)
+    assert await page.evaluate("()=>!wakeMessages.some(m=>m.type==='guidedListen')")
+    await page.wait_for_function("e=>wakeMessages.some(m=>m.type==='coachWakePoll'&&m.epoch>e)",arg=cancelled_wake)
     assert await page.evaluate("()=>wakePlayers.length===0&&webMic===0&&synthHits===0")
     await page.get_by_role("button",name="Workout music",exact=True).click()
     music=page.get_by_role("dialog",name="Workout music",exact=True)

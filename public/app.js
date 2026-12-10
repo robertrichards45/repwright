@@ -17238,6 +17238,7 @@ const coachWakeDocumentBase=Math.floor(Math.random()*2**52);
 let coachWakeEpoch=0, coachWakePermissionEpoch=0, coachWakeArmed=null, nativeWakePermission=null;
 const nativeCoachWakeEpoch=()=>coachWakeDocumentBase+coachWakeEpoch;
 let coachWakeBackendId=null,nativeCoachWakeSeen=false,coachWakePollTimer=null,guidedReadyPosted=false;
+let coachWakeVisit=0;
 let browserWake=null, browserWakeReady=false, browserWakeLocal=false, browserWakeRetryAt=0, browserWakeFailures=0, browserWakeAudioType=null, browserWakeStartTimer=null, coachWakeOpening=false;
 const browserWakeClass=()=>window.SpeechRecognition||window.webkitSpeechRecognition;
 // Tab-scoped, no transcript or personal data. A renderer crash may leave
@@ -17391,11 +17392,11 @@ function browserWakeFailed(message,permanent=false){
 }
 function openCoachAfterWake(){
   if(coachWakeOpening||!coachWakeAllowed())return;
-  const permissionEpoch=coachWakePermissionEpoch,name=coachWakeName(),page=location.hash,backend=coachWakeBackend();
+  const permissionEpoch=coachWakePermissionEpoch,visit=coachWakeVisit,name=coachWakeName(),page=location.hash,backend=coachWakeBackend();
   coachWakeOpening=true;
   // Never abort an iOS Web Speech session inside its own result callback.
   // First leave that callback, then release the recognizer, then open the UI.
-  const valid=()=>permissionEpoch===coachWakePermissionEpoch&&page===location.hash&&name===coachWakeName()&&
+  const valid=()=>permissionEpoch===coachWakePermissionEpoch&&visit===coachWakeVisit&&page===location.hash&&name===coachWakeName()&&
     backend===coachWakeBackend()&&coachWakeAllowed();
   setTimeout(()=>{
     if(!valid()){coachWakeOpening=false;return;}
@@ -17503,10 +17504,13 @@ window.addEventListener("rw-coach-wake",event=>{
   if(coachWakeBackend()!=="native"||!coachWakeAllowed()||event.detail?.epoch!==nativeCoachWakeEpoch()||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
   openCoachAfterWake();
 });
-document.addEventListener("visibilitychange",()=>{if(document.hidden)stopCoachWakeBridge();else syncCoachWake();});
+// Returning before the microphone handoff delay has elapsed is still a new
+// visit. A wake captured before navigation or backgrounding is no longer fresh.
+function leaveCoachWakeVisit(){++coachWakeVisit;stopCoachWakeBridge();}
+document.addEventListener("visibilitychange",()=>{if(document.hidden)leaveCoachWakeVisit();else syncCoachWake();});
 document.addEventListener("focusin",()=>{if(appLoaded&&!coachWakeAllowed())stopCoachWakeBridge();});
-window.addEventListener("hashchange",()=>{if(appLoaded)syncCoachWake();});
-window.addEventListener("pagehide",stopCoachWakeBridge);
+window.addEventListener("hashchange",()=>{++coachWakeVisit;if(appLoaded)syncCoachWake();});
+window.addEventListener("pagehide",leaveCoachWakeVisit);
 window.addEventListener("pageshow",()=>{if(appLoaded)syncCoachWake();});
 
 const optionalWorkoutCueAudioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
