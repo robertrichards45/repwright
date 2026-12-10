@@ -47,9 +47,14 @@ function syncWorkoutAlerts(raw: unknown, requestPermission: boolean) {
     if (!Array.isArray(raw) || raw.length > 14) return { status: 'invalid', count: 0 };
     const now = Date.now();
     const wanted = new Map<string, number>();
+    const logicalDays = new Set<string>();
     for (const item of raw) {
       if (!item || typeof item.id !== 'string' || !/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(item.id) ||
           !Number.isSafeInteger(item.at) || item.at > now + 15 * DAY_MS) return { status: 'invalid', count: 0 };
+      const parsed = new Date(item.id + 'T00:00:00Z');
+      if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== item.id ||
+          logicalDays.has(item.id)) return { status: 'invalid', count: 0 };
+      logicalDays.add(item.id);
       if (item.at <= now) continue;
       wanted.set(WORKOUT_ALERT_PREFIX + item.id + ':' + item.at, item.at);
     }
@@ -73,7 +78,13 @@ function syncWorkoutAlerts(raw: unknown, requestPermission: boolean) {
       });
       retained.add(identifier);
     }
-    return { status: permission.granted ? 'scheduled' : 'permission-required', count: retained.size };
+    // Do not claim delivery is scheduled merely because a request resolved.
+    const verified = (await Notifications.getAllScheduledNotificationsAsync())
+      .filter(entry => entry.identifier.startsWith(WORKOUT_ALERT_PREFIX));
+    if (verified.some(entry => !wanted.has(entry.identifier)) ||
+        [...wanted].some(([id, at]) => at > Date.now() && !verified.some(entry => entry.identifier === id)))
+      return { status: 'error', count: 0 };
+    return { status: permission.granted ? 'scheduled' : 'permission-required', count: verified.length };
   };
   const next = workoutAlertQueue.catch(() => {}).then(task);
   workoutAlertQueue = next;
