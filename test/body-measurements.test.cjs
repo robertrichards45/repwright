@@ -37,3 +37,34 @@ test('quick body entry requires named units, rejects guesses, and returns only r
   for(const text of ["weight 210","body fat 24 kilograms","I want to get down to 210 pounds","weight 210 pounds yesterday","weight 210 lb and weight 200 lb","weight 210 lb and body fat 240 percent"])
     assert.throws(()=>p(text),/measurement/);
 });
+
+test('legacy measurement backups enforce the same base-unit ranges as manual input',()=>{
+  const local=[{date:today,weight:207,waist:42}];
+  const before=JSON.stringify(local);
+  for(const [key,value] of [['weight',-5],['weight',1501],['bodyFatPct',150],['waist',0],['leftArm',251]]){
+    assert.throws(()=>B.mergeBackup(local,[{date:'2026-12-01',[key]:value}]),/Invalid measurement in backup/);
+    assert.equal(JSON.stringify(local),before);
+  }
+  const valid=B.mergeBackup(local,[{date:'2026-12-01',weight:210,bodyFatPct:23,waist:41,leftArm:null}]);
+  assert.equal(valid.added,3);
+  assert.equal(valid.records[1].weight,210);
+  assert.equal(valid.records[1].leftArm,undefined);
+});
+test('equivalent reordered metadata does not report a false backup conflict',()=>{
+  const local=B.mergeDay([],today,{weight:e(94,'kg','scale')},today);
+  const row=local[0],m=row.measurementMeta.weight;
+  const incoming=[{...row,measurementMeta:{weight:{source:m.source,method:m.method,unit:m.unit,original:m.original}}}];
+  const report=B.mergeBackup(local,incoming);
+  assert.equal(report.conflicts,0);
+  assert.equal(report.added,0);
+  assert.deepEqual(report.records,local);
+});
+test('restoring a missing legacy value cannot inherit unrelated stale measurement metadata',()=>{
+  const local=[{date:today,weight:null,measurementMeta:{weight:{original:94,unit:'kg',method:'scale',source:'manual'}}}];
+  const result=B.mergeBackup(local,[{date:today,weight:210}]);
+  assert.equal(result.records[0].weight,210);
+  assert.equal(result.records[0].measurementMeta.weight,undefined);
+  assert.equal(result.added,1);
+  assert.equal(local[0].measurementMeta.weight.original,94);
+  assert.equal(B.mergeBackup([],result.records).records[0].weight,210);
+});
