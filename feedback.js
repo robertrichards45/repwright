@@ -12,15 +12,19 @@ function createFeedbackStore(file, {publicDir, warn = () => {}, now = () => new 
   async function submit(body) {
     const report = validate(body);
     if (!report) return {ok:false, status:400};
-    if (seen.has(report.id)) return {ok:true, duplicate:true};       // retries never create a second record
-    const entry = {version:1, receivedId:randomUUID(), received:now().toISOString(), ...report};
-    const write = queue.then(() => append(entry));
+    // Serialize the duplicate check with the append and receipt; simultaneous retries
+    // must not both pass the check before either write has completed.
+    const write = queue.then(async () => {
+      if (seen.has(report.id)) return {ok:true, duplicate:true};
+      const entry = {version:1, receivedId:randomUUID(), received:now().toISOString(), ...report};
+      await append(entry);
+      seen.add(report.id);
+      if (seen.size > 5000) seen.delete(seen.values().next().value);
+      return {ok:true, duplicate:false};
+    });
     queue = write.catch(() => {});
-    try { await write; }
+    try { return await write; }
     catch { warn("Problem report could not be written."); return {ok:false, status:500}; }
-    seen.add(report.id);
-    if (seen.size > 5000) seen.delete(seen.values().next().value);
-    return {ok:true, duplicate:false};
   }
   return {enabled:true, submit};
 }
