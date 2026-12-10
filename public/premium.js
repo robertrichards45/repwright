@@ -1889,7 +1889,7 @@ window.RWPremium = (() => {
         return {text,quiet:true};
       }
       if(action==="external")return {text:"BeyondRep can open Spotify or Apple Music, but can’t control their playback here.",quiet:true};
-      if(!musicPlayer||!musicSource)return {text:"Choose an audio file in Workout music first.",quiet:true};
+      if(!musicPlayer||!musicSource)return {text:"No workout audio file is selected. Open Workout music and choose audio files. In-app Apple Music library access requires the native iPhone build.",quiet:true};
       if(action==="next"){
         const outcome=await nextWorkoutTrack(signal,false,true);
         if(outcome==="cancelled")return null;
