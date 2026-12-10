@@ -1775,3 +1775,16 @@ test("exact spoken AMRAP accepts an optional ordinal but requires measured reps 
     assert.equal(RWGuided.parseSpokenAmrap(text)?.invalid,true,text);
   }
 });
+
+
+test("exact unnumbered wake reports require actual reps, load and explicit unit",()=>{
+  const G=require("../public/guided-coach.js");
+  const expected={type:"set",reps:8,load:135,unit:"lb",bodyweight:false};
+  for(const phrase of ["I did 8 reps at 135 pounds","8 reps at 135 pounds","eight reps at one hundred and thirty-five pounds"])
+    assert.deepEqual(G.parseExactUnnumberedWakeSet(phrase),expected,phrase);
+  assert.deepEqual(G.parseExactUnnumberedWakeSet("I did eight reps at 62.5 kilograms."),{...expected,load:62.5,unit:"kg"});
+  for(const phrase of ["8 reps at 135 pounds?","I plan to do 8 reps at 135 pounds","I did 8 reps at 135 pounds last week",
+    "8 reps at the same weight","8 reps at 135 pounds and it was hard","8 reps at 135","8 reps at bodyweight",
+    "0 reps at 135 pounds","8 reps at 0 pounds","8 reps at 135 pounds each","8 reps at 135 pounds then rest"])
+    assert.equal(G.parseExactUnnumberedWakeSet(phrase),null,phrase);
+});

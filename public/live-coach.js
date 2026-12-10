@@ -394,9 +394,12 @@ window.RWLiveCoach = (() => {
         const result=await draft.commit(visible,{shortcut:owner?.shortcutDraft===draft});
         if(!visible())return;
         status.textContent=result.text;
-        if(result.saved&&result.receiptAllowed?.()&&!feedback?.get?.()&&!playback&&
+        const passive=result.saved?result.offerFeedback?.():null;
+        const activeFeedback=feedback?.get?.();
+        if(result.saved&&result.receiptAllowed?.()&&(!activeFeedback||activeFeedback.key===passive)&&!playback&&
            !window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending&&deviceRoutineReadback)
-          await speak("Set saved.",selection(),true,true,true);
+          await speak(passive?"Set saved. Use the Workout Coach Check-in Shortcut to answer how that set felt.":"Set saved.",
+            selection(),true,true,true);
       }catch{
         if(visible())status.textContent="I couldn’t verify that the set saved. Check Train.";
       }finally{

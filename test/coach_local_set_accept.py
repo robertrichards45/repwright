@@ -1607,6 +1607,8 @@ async def wake_ordinary_set_receipt(browser,mode):
       const row=(id,t,side)=>({id,t,...(side?{side}:{}),done:false,r:'',w:'',u:'lb'});
       const previous={...row('left','n',realSide?'L':null),
         ...{}};
+      if(mode==='natural-prefix')Object.assign(previous,{done:true,at:now-15000,w:'125',r:'7'});
+      if(mode==='natural-warmup')previous.t='w';
       const pending=realSide?row(mode==='duplicate'?'left':'right','n',mode==='malformed'?'L':'R'):row('regular','n');
       const lift={uid:'lift',exId:realSide?'half-kneeling-single-arm-cable-row':'barbell-bench-press',
         name:realSide?'Half-kneeling single-arm cable row':'Barbell bench press',kind:'strength',
@@ -1614,6 +1616,9 @@ async def wake_ordinary_set_receipt(browser,mode):
       if(mode==='custom'){lift.exId='c-private';lift.name='Private fixture lift';}
       if(mode==='warmup'||mode==='warmup-skipped')lift.sets.splice(1,0,{...row('warm-up','w'),
         ...(mode==='warmup-skipped'?{done:true,excludeFromWorkout:true}:{})});
+      if(mode==='natural-superset')lift.group='G';
+      if(mode==='natural-assisted')lift.assisted=true;
+      if(mode==='natural-duplicate')pending.id=previous.id;
       const workout={id:'next-lift-identity',name:'Workout',start:now-90000,swaps:[],restEnd:0,exercises:[lift]};
       if(mode==='rest'){workout.restEnd=now+25000;workout.restFor=lift.name;
         workout.restSource={exercise:'lift',set:'left',at:previous.at};}
@@ -1657,11 +1662,51 @@ async def wake_ordinary_set_receipt(browser,mode):
     await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen'&&m.source==='wake').length===1")
     token=lambda:page.evaluate("()=>sameMic.findLast(m=>m.type==='guidedListen').id")
     ident=await token()
-    await reply(ident,"First set done: 8 reps at 135 pounds")
+    phrase={"natural-full":"I did 8 reps at 135 pounds","natural-bare":"8 reps at 135 pounds",
+            "natural-spoken":"I did eight reps at one hundred and thirty-five pounds",
+            "natural-question":"8 reps at 135 pounds?","natural-same":"8 reps at the same weight",
+            "natural-compound":"8 reps at 135 pounds and it was hard","natural-previous":"I did 8 reps at 135 pounds last week",
+            "natural-legacy-got":"I got 8 reps at 135 pounds","natural-legacy-bodyweight":"I did 8 reps bodyweight"}.get(
+                mode,"I did 8 reps at 135 pounds" if mode.startswith("natural-") else "First set done: 8 reps at 135 pounds")
+    await reply(ident,phrase)
+    if mode.startswith("natural-legacy-"):
+        status=panel.locator("#liveCoachStatus")
+        await expect(status).to_contain_text("Confirm or cancel")
+        assert not await panel.get_by_role("button",name="Confirm set",exact=True).is_visible()
+        await page.clock.run_for(350)
+        await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+        await page.clock.run_for(300)
+        assert await count()==1 and await read()==before
+        await panel.get_by_role("button",name="Tap to speak",exact=True).click()
+        await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
+        assert await token()!=ident
+        await reply(await token(),"Confirm")
+        await expect(status).to_contain_text("Take 30 seconds")
+        after=await read()
+        first,second=after['exercises'][0]['sets']
+        assert first['done'] and first['r']=='8' and first['w']==('' if mode.endswith('bodyweight') else '135')
+        assert second==before['exercises'][0]['sets'][1] and after['restSource']['set']==first['id']
+        assert await count()==2 and not posts and not errors
+        await ctx.close()
+        print(f"PASS wake-origin ordinary set receipt: {mode}")
+        return
+    if mode in ("natural-question","natural-same","natural-compound","natural-previous","natural-superset","natural-assisted","natural-warmup","natural-duplicate"):
+        status=panel.locator("#liveCoachStatus")
+        await expect(status).to_contain_text("Nothing was logged" if mode not in ("natural-same","natural-superset","natural-assisted","natural-warmup") else
+            "Nothing was logged" if mode=="natural-same" else "regular strength working sets")
+        assert not await panel.get_by_role("button",name="Confirm set",exact=True).is_visible()
+        await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+        await page.clock.run_for(250)
+        assert await count()==1 and await read()==before and not posts and not errors
+        await ctx.close()
+        print(f"PASS wake-origin ordinary set receipt: {mode}")
+        return
     status=panel.locator("#liveCoachStatus")
     save=panel.get_by_role("button",name="Confirm set",exact=True)
     await expect(save).to_be_visible()
     await expect(status).to_contain_text("Tap to speak again")
+    if mode.startswith("natural-"):
+        await expect(status).to_contain_text("set 2: 8 reps" if mode=="natural-prefix" else "set 1: 8 reps")
     if mode=="optout":
         assert await words()==[]
     else:
@@ -1681,7 +1726,29 @@ async def wake_ordinary_set_receipt(browser,mode):
         await page.evaluate("""async()=>{const workout=await RWDB.get('kv','active');
           workout.exercises[0].sets[1].w='20';await RWDB.put('kv','active',workout);}""")
         before=await read()
-    if mode.startswith("shortcut"):
+    if mode.startswith("natural-"):
+        shortcut=lambda:page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+        if mode=="natural-stale":
+            await page.evaluate("""async()=>{const workout=await RWDB.get('kv','active'),z=workout.exercises[0].sets[0];
+              Object.assign(z,{done:true,at:Date.now(),r:'10',w:'120',u:'lb'});await RWDB.put('kv','active',workout);}""")
+            corrected=await read()
+            await shortcut()
+            await page.clock.run_for(450)
+            assert await count()==1 and await read()==corrected and not posts and not errors
+            await ctx.close()
+            print(f"PASS wake-origin ordinary set receipt: {mode}")
+            return
+        await shortcut()
+        await page.wait_for_function("()=>sameMic.filter(x=>x.type==='guidedListen').length===2")
+        await reply(await token(),"yes" if mode=="natural-yes" else "Confirm this set")
+        if mode=="natural-yes":
+            await expect(status).to_contain_text("Nothing was logged")
+            assert await read()==before and await count()==2 and not posts and not errors
+            await ctx.close()
+            print(f"PASS wake-origin ordinary set receipt: {mode}")
+            return
+        n=2
+    elif mode.startswith("shortcut"):
         shortcut=lambda:page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
         if mode=="shortcut-expired":
             await page.clock.run_for(45100)
@@ -1730,15 +1797,16 @@ async def wake_ordinary_set_receipt(browser,mode):
         assert await token()!=ident
         await reply(await token(),"yes" if mode=="bare" else "Confirm" if mode=="legacy" else "Confirm this set")
         n=2
-    if mode in ("voice","legacy","button","optout","shortcut","shortcut-effort"):
-        await expect(status).to_contain_text("Saved Barbell bench press, set 1: 8 reps at 135 lb")
+    if mode.startswith("natural-") or mode in ("voice","legacy","button","optout","shortcut","shortcut-effort"):
+        await expect(status).to_contain_text("Saved Barbell bench press, set "+("2" if mode=="natural-prefix" else "1")+": 8 reps at 135 lb")
         after=await read()
         set1,set2=after["exercises"][0]["sets"]
+        if mode=="natural-prefix":set1,set2=set2,set1
         assert set1["done"] and (set1["r"],set1["w"],set1["u"])==("8","135","lb")
-        assert set2==before["exercises"][0]["sets"][1]
+        assert set2==before["exercises"][0]["sets"][0 if mode=="natural-prefix" else 1]
         assert after["restSource"]["set"]==set1["id"] and after["restEnd"]-set1["at"]==30000
         await page.clock.run_for(200)
-        assert (await words()).count("Set saved.")==(0 if mode=="optout" else 1)
+        assert sum(word.startswith("Set saved.") for word in await words())==(0 if mode=="optout" else 1)
     else:
         if mode=="hidden":
             await page.wait_for_function("()=>window.wakeWriteAttempted&&window.wakeWriteResult===false")
@@ -1801,10 +1869,10 @@ async def talk_feedback_shortcut(browser,mode):
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     status=page.locator("#guidedStatus")
     await page.locator("#guideSpoken").check()
-    if True:
-        await page.locator("#guideEffort").check()
-    else:
+    if mode=="passive-optout":
         await page.locator("#guideEffort").uncheck()
+    else:
+        await page.locator("#guideEffort").check()
     if mode=="mic-off":
         await page.locator("#guideConfirmationMic").uncheck()
     else:
@@ -1851,15 +1919,56 @@ async def talk_feedback_shortcut(browser,mode):
     assert await count()==1 and await read()==before
 
     shortcut=lambda:page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
-    if mode=="no-auto-prompt":
+    if mode.startswith("passive-"):
         await shortcut()
         await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
-        await reply(await token(),"Confirm this set")
+        set_token=await token()
+        await reply(set_token,"Confirm this set")
         await expect(status).to_contain_text("Saved Barbell bench press")
-        assert not await panel.get_by_role("button",name="Tap to answer",exact=True).is_visible()
-        await shortcut()
-        await page.clock.run_for(400)
-        assert await count()==2 and not posts and not errors
+        if mode=="passive-optout":
+            assert not await panel.get_by_role("button",name="Tap to answer",exact=True).is_visible()
+            await shortcut()
+            await page.clock.run_for(300)
+            assert await count()==2 and not posts and not errors
+            await ctx.close()
+            print(f"PASS exact Talk feedback Shortcut: {mode}")
+            return
+        await expect(panel.locator("#liveCoachFeedbackQuestion")).to_contain_text("Set 1 feedback")
+        await page.wait_for_function("()=>sameWords.some(t=>t.startsWith('Set saved.')&&t.includes('Workout Coach Check-in'))")
+        await page.clock.run_for(220)
+        exact=await read()
+        assert await count()==2 and not exact['exercises'][0]['sets'][0].get('feedback')
+        assert sum(t.startswith("Set saved.") for t in await words())==1
+        if mode=="passive-close":
+            lines=await words()
+            await panel.get_by_role("button",name="Close",exact=True).click()
+            await expect(panel).to_have_count(0)
+            await page.clock.run_for(250)
+            assert await words()==lines and await count()==2 and await read()==exact
+        elif mode=="passive-timer":
+            length=await page.evaluate("()=>window.__rw.restEnd()-Date.now()")
+            assert length>0
+            await page.clock.run_for(length+350)
+            await shortcut()
+            await page.clock.run_for(300)
+            assert await count()==2 and not (await read())['exercises'][0]['sets'][0].get('feedback')
+        else:
+            await shortcut()
+            await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===3")
+            feedback_token=await token()
+            assert feedback_token not in (ident,set_token)
+            await reply(set_token,"Too hard")
+            await shortcut()
+            assert await count()==3 and await read()==exact
+            await reply(feedback_token,"This set felt about right")
+            await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+            after=await read()
+            assert after['exercises'][0]['sets'][0]['feedback']=={'effort':'right','note':'About right','stoppedEarly':False}
+            assert after['restEnd']==exact['restEnd'] and after['restSource']==exact['restSource']
+            assert after['exercises'][0]['sets'][1:]==exact['exercises'][0]['sets'][1:]
+            await page.wait_for_function("()=>sameWords.includes('Feedback saved.')")
+            assert await count()==3
+        assert not posts and not errors,(posts,errors)
         await ctx.close()
         print(f"PASS exact Talk feedback Shortcut: {mode}")
         return
@@ -4086,7 +4195,11 @@ async def main():
         for mode in ("voice","legacy","button","optout","bare","stale","hidden","shortcut","shortcut-bare",
                      "shortcut-expired","shortcut-audio-error","shortcut-muted","shortcut-mic-off","shortcut-background","shortcut-stale","shortcut-effort"):
             await wake_ordinary_set_receipt(browser,mode)
-        for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","no-auto-prompt","delay"):
+        for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale",
+                     "natural-question","natural-same","natural-compound","natural-previous",
+                     "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-legacy-got","natural-legacy-bodyweight"):
+            await wake_ordinary_set_receipt(browser,mode)
+        for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout"):
             await talk_feedback_shortcut(browser,mode)
         for mode in ("sided","left","rest","optout","amrap","malformed","duplicate","timer","custom","warmup","warmup-skipped"):
             await spoken_next_lift_identity(browser,mode)
