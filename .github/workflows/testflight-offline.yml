@@ -22,7 +22,7 @@ jobs:
           node-version: '24'
       - name: Exercise release gates without Apple credentials
         run: |
-          node --test scripts/testflight-build-number.test.cjs scripts/testflight-release-gate.test.cjs scripts/testflight-change-review.test.cjs
+          node --test scripts/testflight-build-number.test.cjs scripts/testflight-release-gate.test.cjs scripts/testflight-change-review.test.cjs scripts/testflight-acceptance-evidence.test.cjs
           python3 scripts/testflight-verify-test.py
           node scripts/testflight-release-gate.cjs config
       - name: Exercise review-only activation preview
