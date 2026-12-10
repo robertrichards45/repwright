@@ -106,14 +106,20 @@
     return "Saved reminder presets on this device: "+shown.join("; ")+". "+(list.length>shown.length?"See Settings → Workout reminders for the rest. ":"")+"Listing presets doesn’t change your current reminder.";
   }
   function findPreset(state,name){return presets(state).find(entry=>entry.name===name)||null;}
+  function editablePresets(state){
+    const rows=presets(state);
+    if(state!=null&&(!Array.isArray(state.presets)||rows.length!==state.presets.length))
+      throw Error('Existing reminder presets need review before editing. No presets changed.');
+    return rows;
+  }
   function savePreset(state,value,draft){
-    const name=presetName(value),list=presets(state);
+    const name=presetName(value),list=editablePresets(state);
     if(list.some(x=>x.name.toLowerCase()===name.toLowerCase()))throw Error('That schedule name is already saved. Choose a different name.');
     if(list.length>=MAX_PRESETS)throw Error('Delete an unused preset before saving another.');
     return {presets:[...list,{name,schedule:presetSchedule(draft)}]};
   }
   function removePreset(state,name){
-    const list=presets(state);
+    const list=editablePresets(state);
     if(!list.some(x=>x.name===name))throw Error('The saved schedule was not found.');
     return {presets:list.filter(x=>x.name!==name)};
   }
