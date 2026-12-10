@@ -286,3 +286,41 @@ test('combined meal preview rejects oversized, missing and invalid encoded outpu
    assert.equal(canvas.width,0);assert.equal(canvas.height,0);
  }
 });
+
+
+test('review includes explicitly reviewed numeric zero but never assumes legacy or copied zeros',()=>{
+ const i=input();i.completeDates=dates.slice(0,4);
+ i.food[dates[0]]=[{cal:0,protein:0,src:'Photo estimate (reviewed)'}];
+ i.food[dates[1]]=[{cal:1800,protein:100,src:'manual'}];
+ i.food[dates[2]]=[{cal:2100,protein:140,src:'manual'}];
+ i.food[dates[3]]=[{cal:0,protein:0,src:'Open Food Facts (reviewed)',coachIntake:{version:1,meal:'lunch',quantity:1}}];
+ const r=N.review(i);
+ assert.equal(r.comparisons.cal.days,3);
+ assert.equal(r.comparisons.cal.average,1300);
+ assert.equal(r.comparisons.protein.average,80);
+ assert.equal(r.comparisons.protein.excludedDays,1);
+ assert.match(N.renderResult(r),/3 of 4 marked-complete days/);
+ assert.match(N.renderResult(r),/1 excluded/);
+});
+test('review rejects overflowing daily totals and preserves independent nutrient coverage',()=>{
+ const i=input();i.completeDates=dates.slice(0,4);
+ for(const d of dates.slice(0,3))i.food[d]=[{cal:2000,protein:150}];
+ i.food[dates[3]]=[{cal:Number.MAX_VALUE,protein:75},{cal:Number.MAX_VALUE,protein:75}];
+ const r=N.review(i);
+ assert.equal(r.comparisons.cal.days,3);
+ assert.equal(r.comparisons.cal.average,2000);
+ assert.equal(r.comparisons.cal.excludedDays,1);
+ assert.equal(r.comparisons.protein.days,4);
+ assert.equal(r.comparisons.protein.average,150);
+ assert.doesNotMatch(N.renderResult(r),/Infinity|NaN/);
+});
+test('review averaging cannot overflow across individually finite days and exposes insufficient evidence',()=>{
+ const i=input();i.completeDates=dates.slice(0,3);
+ for(const d of i.completeDates)i.food[d]=[{cal:Number.MAX_VALUE,protein:0}];
+ const r=N.review(i);
+ assert.equal(r.comparisons.cal.average,Number.MAX_VALUE);
+ assert.equal(r.comparisons.protein.average,null);
+ assert.equal(r.comparisons.protein.excludedDays,3);
+ assert.match(N.renderResult(r),/at least 3 required/);
+ assert.doesNotMatch(N.renderResult(r),/Infinity|NaN/);
+});
