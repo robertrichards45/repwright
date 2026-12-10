@@ -5655,7 +5655,37 @@ function warmupSets(work, unit) {
   return out;
 }
 const smallestStep = unit => { const pl = S.settings.plates.filter(Boolean); const m = pl.length ? Math.min(...pl) * 2 : 5; return unit === "kg" ? rnd(m * KG, .5) || 1 : m; };
-function platesFor(target, bar, avail) { let side = (target - bar) / 2; const out = []; if (side < 0) return {out, left:side}; for (const p of avail.slice().sort((a, b) => b - a)) while (side >= p - 1e-9) { out.push(p); side -= p; } return {out, left:Math.round(side * 100) / 100}; }
+function platesFor(target, bar, avail) {
+  const side = (target - bar) / 2;
+  const out = [];
+  if (!Number.isFinite(side) || side < 0) return {out, left:side};
+
+  // Work in hundredths of a pound to avoid floating-point plate combinations.
+  const sizes = [...new Set((Array.isArray(avail) ? avail : []).map(Number)
+    .filter(size => Number.isFinite(size) && size >= 0.01 && size <= 100 &&
+      Math.abs(size * 100 - Math.round(size * 100)) < 1e-7)
+    .map(size => Math.round(size * 100)))].sort((a, b) => b - a);
+  if (!sizes.length || sizes.length > 64) return {out, left:side};
+  const limit = Math.min(500000, Math.floor(side * 100 + 1e-7));
+  const counts = new Int32Array(limit + 1).fill(-1);
+  const lastPlate = new Int32Array(limit + 1);
+  counts[0] = 0;
+  for (let total = 1; total <= limit; total++) {
+    for (const size of sizes) {
+      if (size > total || counts[total - size] < 0) continue;
+      const count = counts[total - size] + 1;
+      if (count > 64 || (counts[total] >= 0 && count >= counts[total])) continue;
+      counts[total] = count;
+      lastPlate[total] = size;
+    }
+  }
+  let loaded = limit;
+  while (counts[loaded] < 0) loaded--;
+  for (let remaining = loaded; remaining > 0; remaining -= lastPlate[remaining]) {
+    out.push(lastPlate[remaining] / 100);
+  }
+  return {out, left:Math.max(0,side-loaded/100)};
+}
 function guidedExerciseRamp(workout){
   if(!workout||workout!==ACTIVE||route()!=="train"||!guide.canOfferExerciseRamp?.()||
      workout.interval||workout.outdoorRun||workout.phaseTimer!=null||restEnd>Date.now()||
@@ -7786,28 +7816,69 @@ function exDetail(id,workoutContext=null) {
 }
 
 /* ================= TOOLS: plate & warm-up calculator ================= */
-let calc = {mode:"plates", target:"", w:"", r:"5"};
+let calc = {mode:"plates", target:"", w:"", r:"5", leftPlates:"", rightPlates:""};
 const PLATE_COL = {55:"#d2301f",45:"#d2301f",35:"#e2b04a",25:"#2f6fd6",15:"#2fbf86",10:"#c9ced6",5:"#6b7280",2.5:"#4b5563",1.25:"#374151"};
 function platesSvg(out) { const W = Math.max(300, 70 + out.length * 26); return `<svg viewBox="0 0 ${W} 170" style="width:100%;max-width:${W}px;height:auto" role="img" aria-label="Plates on one side: ${out.join(", ") || "none"}"><rect x="0" y="78" width="${W}" height="14" rx="4" fill="var(--mute)" opacity=".55"/><rect x="40" y="64" width="12" height="42" rx="3" fill="var(--mute)"/>${out.map((p, i) => { const h = 46 + (Math.min(p, 45) / 45) * 104; return `<rect x="${58 + i * 26}" y="${85 - h / 2}" width="22" height="${h}" rx="5" fill="${PLATE_COL[p] || "#888"}"/><text x="${69 + i * 26}" y="${Math.min(166, 85 + h / 2 + 13)}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">${p}</text>`; }).join("")}</svg>`; }
 VIEWS.tools = () => {
-  const modes = [["plates","Plate loader"],["warm","Warm-ups"],["max","1RM & %"],["conv","lb ⇄ kg"]];
+  const modes = [["plates","Target weight"],["loaded","Loaded plates"],["warm","Warm-ups"],["max","1RM & %"],["conv","lb ⇄ kg"]];
   return `<div class="stack"><div><h1>Plates & warm-ups</h1><p class="mute" style="margin:4px 0 0">Bar: ${S.settings.bar} lb · plates you own: ${S.settings.plates.join(", ")} · smallest jump: ${smallestStep("lb")} lb. <a href="#settings">Change</a></p></div>
   <div class="seg">${modes.map(([k, l]) => `<button class="${calc.mode === k ? "on" : ""}" data-act="calcMode" data-m="${k}">${l}</button>`).join("")}</div>
   <div class="card stack" id="calcBody">${calcBody()}</div></div>`;
 };
+const plateTargetValue = raw => /^(?:\d{1,5}(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw.trim()) && Number(raw) > 0 ? Number(raw) : null;
+const plateBarValue = value => (typeof value==="number" || typeof value==="string"&&value.trim()) &&
+  Number.isFinite(Number(value)) && Number(value)>=0 ? Number(value) : null;
+const plateShownLoad = (bar,out) => +(bar + 2 * out.reduce((sum,weight)=>sum+weight,0)).toFixed(6);
+const plateShortfall = left => left>=0.001 ? Number(left.toFixed(3)) : "<0.001";
+function plateApproximation(weight, bar, plateSizes) {
+  if(bar==null)return "Check the bar weight in Settings.";
+  if(weight<bar)return `Lighter than your ${bar} lb bar; no plate load.`;
+  const {out,left}=platesFor(weight,bar,plateSizes);
+  return `${out.length ? out.join(" + ")+" per side" : "Empty bar"}${left>1e-7 ? " · "+plateShownLoad(bar,out)+" lb loaded, below target" : ""}`;
+}
+function loadedPlateWeight(input) {
+  if(input.length>256)return null;
+  if (!input.trim()) return 0;
+  const entries = input.split(/[, +]+/).filter(Boolean);
+  if (!/^\s*\d+(?:\.\d{1,2})?(?:\s*[, +]\s*\d+(?:\.\d{1,2})?)*\s*$/.test(input)) return null;
+  const weights = entries.map(Number);
+  if (weights.some(weight => !Number.isFinite(weight) || weight <= 0)) return null;
+  const total = weights.reduce((sum, weight) => sum + Math.round(weight * 100), 0);
+  return Number.isSafeInteger(total) ? total / 100 : null;
+}
 function calcBody() {
   const bar = S.settings.bar, pl = S.settings.plates;
+  if (calc.mode === "loaded") {
+    const left = loadedPlateWeight(calc.leftPlates), right = loadedPlateWeight(calc.rightPlates);
+    const barWeight = plateBarValue(bar);
+    const cents = Math.round((barWeight + left + right) * 100);
+    const valid = left !== null && right !== null && barWeight !== null && Number.isSafeInteger(cents);
+    const total = cents / 100;
+    return `<p class="small mute">Enter each plate’s weight in lb, separated by commas. Leave a side blank if it’s empty.</p>
+      <label class="f">Left side (lb)<input id="cLeftPlates" type="text" maxlength="256" value="${esc(calc.leftPlates)}" placeholder="e.g. 45, 25"></label>
+      <label class="f">Right side (lb)<input id="cRightPlates" type="text" maxlength="256" value="${esc(calc.rightPlates)}" placeholder="e.g. 45, 25"></label>
+      <div aria-live="polite">${valid ? `<div class="kpi"><span class="v">${total} lb</span><span class="l">Total loaded weight</span></div><p class="small mute">Bar ${barWeight} lb · left ${left} lb · right ${right} lb</p>${left !== right ? `<p class="small" style="color:var(--warn)">The sides have different weights.</p>` : ""}` : `<p class="small" style="color:var(--warn)">Enter positive plate weights and check your bar weight in Settings.</p>`}</div>`;
+  }
   if (calc.mode === "plates") {
-    const t = +calc.target || 0; const {out, left} = platesFor(t, bar, pl);
+    const t=plateTargetValue(calc.target), barWeight=plateBarValue(bar);
+    let result;
+    if(t===null)result=calc.target.trim() ? '<p class="small mute">Enter a valid target weight in pounds.</p>' : '<p class="small mute">Enter a weight.</p>';
+    else if(barWeight===null)result='<p class="small mute">Check the bar weight in Settings.</p>';
+    else if(t<barWeight)result=`<p class="small" style="color:var(--warn)">That's lighter than the bar (${barWeight} lb). No plate load can reach it.</p>`;
+    else{
+      const {out,left}=platesFor(t,barWeight,pl), loaded=plateShownLoad(barWeight,out);
+      result=`<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side · total loaded ${loaded} lb</span></div>${platesSvg(out)}
+        ${left>1e-7 ? `<p class="small" style="color:var(--warn);margin:0">Can't make ${t} exactly — shown load is ${loaded} lb (${esc(String(plateShortfall(left)))} lb short per side).</p>` : ""}`;
+    }
     return `<label class="f">Target weight (lb)<input type="text" inputmode="decimal" id="cTarget" value="${esc(calc.target)}" placeholder="e.g. 185"></label>
-    ${t ? `<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side · total loaded ${bar + 2 * out.reduce((a, b) => a + b, 0)} lb</span></div>${platesSvg(out)}${left > 0 ? `<p class="small" style="color:var(--warn);margin:0">Can't make ${t} exactly — closest is ${t - left * 2} lb (${left} lb short per side).</p>` : left < 0 ? `<p class="small" style="color:var(--warn);margin:0">That's lighter than the bar.</p>` : ""}` : `<p class="mute small">Enter a weight.</p>`}
+    ${result}
     <div class="seg">${[-10,-5,5,10].map(d => `<button data-act="calcBump" data-d="${d}">${d > 0 ? "+" : ""}${d}</button>`).join("")}</div>
     <p class="small mute" style="margin:0">Leg press: set your bar weight to 0 in Settings, or just read the plates per side. The sled's own weight isn't included.</p>`;
   }
   if (calc.mode === "warm") {
-    const w = +calc.target || 0; const ws = warmupSets(w, "lb");
+    const w = plateTargetValue(calc.target), barWeight=plateBarValue(bar); const ws = warmupSets(w, "lb");
     return `<label class="f">Today's working weight (lb)<input type="text" inputmode="decimal" id="cTarget" value="${esc(calc.target)}" placeholder="e.g. 185"></label>
-    ${w ? `<div class="list">${ws.map(s => `<div class="li"><span class="tag warn">W</span><span class="grow"><b>${s.w} × ${s.r}</b><span class="small mute">${platesFor(s.w, bar, pl).out.join(" + ") || "bar only"} per side</span></span></div>`).join("")}<div class="li"><span class="tag ok">Work</span><span class="grow"><b>${w}</b><span class="small mute">${platesFor(w, bar, pl).out.join(" + ") || "bar only"} per side</span></span></div></div><p class="small mute" style="margin:0">Warm-up sets are logged as W sets: they never count toward volume or personal records.</p>` : `<p class="mute small">Enter your working weight.</p>`}`;
+    ${w ? `<div class="list">${ws.map(s => `<div class="li"><span class="tag warn">W</span><span class="grow"><b>${s.w} × ${s.r}</b><span class="small mute">${plateApproximation(s.w,barWeight,pl)}</span></span></div>`).join("")}<div class="li"><span class="tag ok">Work</span><span class="grow"><b>${w}</b><span class="small mute">${plateApproximation(w,barWeight,pl)}</span></span></div></div><p class="small mute" style="margin:0">Warm-up sets are logged as W sets: they never count toward volume or personal records.</p>` : `<p class="mute small">Enter your working weight.</p>`}`;
   }
   if (calc.mode === "max") {
     const w = +calc.w, r = +calc.r; const est = w && r ? (r === 1 ? w : (w * (1 + r / 30) + w * 36 / (37 - Math.min(r, 36))) / 2) : 0;
@@ -7821,6 +7892,8 @@ VIEWS.tools.after = () => {
   b.addEventListener("input", e => { const t = e.target;
     if (t.id === "cLb") { calc.w = t.value; $("#cKg").value = t.value ? (+t.value * KG).toFixed(1) : ""; return; }
     if (t.id === "cKg") { calc.w = t.value ? (+t.value / KG).toFixed(1) : ""; $("#cLb").value = calc.w; return; }
+    if (t.id === "cLeftPlates") calc.leftPlates = t.value;
+    if (t.id === "cRightPlates") calc.rightPlates = t.value;
     if (t.id === "cTarget") calc.target = t.value; if (t.id === "cW") calc.w = t.value; if (t.id === "cR") calc.r = t.value;
     clearTimeout(b._t); b._t = setTimeout(() => { const id = t.id, pos = t.selectionStart; b.innerHTML = calcBody(); const n = $("#" + id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } }, 400);
   });
@@ -16574,7 +16647,21 @@ document.addEventListener("click", async e => {
       else toast("The workout changed. Review the current lift in Train.");
       break;
     }
-    case "platesFor": { const e2 = A.exercises[ei]; const z = e2.sets.find(s => !s.done && s.w !== "") || e2.sets.find(s => s.w !== ""); const w = z ? toLb(+z.w, z.u) : 0; if (!w) { toast("Enter a weight first"); break; } const {out, left} = platesFor(w, S.settings.bar, S.settings.plates); sheet(`<h3>${esc(e2.name)} · ${rnd(w, .5)} lb</h3><div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side on a ${S.settings.bar} lb bar</span></div>${platesSvg(out)}${left > 0 ? `<p class="small" style="color:var(--warn)">Not exact with your plates — ${left} lb short per side.</p>` : ""}<button class="btn" data-act="close">Close</button>`); break; }
+    case "platesFor": {
+      const exercise=A.exercises[ei], z=exercise.sets.find(s=>!s.done&&s.w!=="")||exercise.sets.find(s=>s.w!=="");
+      const weight=z?toLb(+z.w,z.u):0, bar=plateBarValue(S.settings.bar);
+      if(!Number.isFinite(weight)||weight<=0){toast("Enter a valid weight first.");break;}
+      const title=`<h3>${esc(exercise.name)} · ${Number(weight.toFixed(2))} lb</h3>`;
+      const close='<button class="btn" data-act="close">Close</button>';
+      if(bar==null||weight<bar){
+        sheet(title+`<p class="small" style="color:var(--warn)">${bar==null?"Check the bar weight in Settings.":`That weight is lighter than your ${bar} lb bar. No plate load can reach it.`}</p>`+close);
+        break;
+      }
+      const {out,left}=platesFor(weight,bar,S.settings.plates);
+      sheet(title+`<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side on a ${bar} lb bar · total loaded ${plateShownLoad(bar,out)} lb</span></div>${platesSvg(out)}
+        ${left>1e-7 ? `<p class="small" style="color:var(--warn)">Not exact with your plates — ${esc(String(plateShortfall(left)))} lb short per side.</p>` : ""}`+close);
+      break;
+    }
     case "busy": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}: equipment busy</h3><p class="small mute">Your saved routine won't change.</p><div class="list"><button class="li" data-act="busyLater" data-ei="${ei}"><span class="grow"><b>Do it later</b><span class="small mute">Move to the end of today's session</span></span></button><button class="li" data-act="busySwap" data-ei="${ei}"><span class="grow"><b>Swap for an equivalent</b><span class="small mute">Same movement pattern, fits your equipment & rules. Keeps the target sets/reps/effort; weight starts blank.</span></span></button><button class="li" data-act="busySkip" data-ei="${ei}"><span class="grow"><b>Skip it today</b></span></button></div>`); break; }
     case "busyLater": { const e2 = A.exercises[ei], moved = RWAdjust.deferExercise(A, e2.uid, {allowStarted:true, limit:Infinity}); if (moved.ok) { A.exercises = moved.workout.exercises; await saveActive(); } closeSheet(); render(); toast(`${e2.name} moved to the end`); break; }
     case "busySkip": case "skip": A.exercises[ei].skipped = "busy"; await saveActive(); closeSheet(); render(); break;

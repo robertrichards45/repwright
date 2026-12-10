@@ -613,6 +613,123 @@ async def spoken_occupied_substitute(browser, *, mode="saved"):
     await ctx.close()
 
 
+async def plate_calculator_both_modes(browser,*,train_below_only=False):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    unexpected=[]; errors=[]
+    async def route(r):
+        url=r.request.url.split("?")[0]
+        if not url.startswith(BASE+"/") or r.request.method!="GET":
+            unexpected.append(url)
+            return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    page.on("pageerror",lambda err:errors.append(str(err)))
+    await page.goto(BASE+"/#tools")
+    await expect(page.get_by_role("heading",name="Plates & warm-ups")).to_be_visible()
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S,now=Date.now();
+      Object.assign(s.settings,{units:'lb',bar:45,plates:[45,35,25,1.25],
+        aiConsent:false,guideAutoStart:false,guideEffort:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'plate-workout',name:'Keep workout',start:now-30000,swaps:[],exercises:[
+        {uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:2,reps:'8',rest:90},
+        sets:[{id:'work1',t:'n',done:false,w:'165',u:'lb'},{id:'work2',t:'n',done:false,w:'165',u:'lb'}]},
+        {uid:'lighter',exId:'barbell-bench-press',name:'Below-bar bench practice',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'light',t:'n',done:false,w:'40',u:'lb'}]},
+        {uid:'metric',exId:'barbell-bench-press',name:'Metric bench practice',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'metric-work',t:'n',done:false,w:'75',u:'kg'}]}]});
+    }""")
+    await page.reload()
+    await expect(page.get_by_text("Bar: 45 lb",exact=False)).to_contain_text("45, 35, 25, 1.25")
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','state'),RWDB.all('sessions'),RWDB.all('programs')])")
+    before=await read()
+    async def check_train_below():
+        await page.goto(BASE+"/#train")
+        await page.locator('[data-act="platesFor"][data-ei="1"]').click()
+        dialog=page.get_by_role("dialog")
+        await expect(dialog).to_contain_text("lighter than your 45 lb bar")
+        await expect(dialog.locator(".kpi")).to_have_count(0)
+    if train_below_only:
+        await check_train_below()
+        return
+    # Public Settings uses known sizes; a malformed legacy custom size may
+    # not be rounded down into a technically overweight real plate.
+    solved=await page.evaluate("""()=>{
+      const invalid=platesFor(47.5,45,[1.251]);
+      const valid=platesFor(47.5,45,[0,-1,Infinity,1.25]);
+      const bounded=platesFor(20000,45,[45]);
+      return [invalid,valid,bounded.out.length,45+2*bounded.out.reduce((s,w)=>s+w,0)];
+    }""")
+    assert solved[0]=={"out":[],"left":1.25} and solved[1]=={"out":[1.25],"left":0},solved
+    assert solved[2]==64 and solved[3]==5805,solved
+    body=page.locator("#calcBody")
+    target=body.get_by_role("textbox",name="Target weight (lb)",exact=True)
+    await target.fill("165")
+    await expect(body.locator(".kpi")).to_contain_text("35 + 25")
+    await expect(body.locator(".kpi")).to_contain_text("total loaded 165 lb")
+    await target.fill("164")
+    await expect(body.locator(".kpi")).to_contain_text("total loaded 162.5 lb")
+    await expect(body).to_contain_text("0.75 lb short per side")
+    await target.fill("47.5")
+    await expect(body.locator(".kpi")).to_contain_text("total loaded 47.5 lb")
+    await expect(body.get_by_role("img",name="Plates on one side: 1.25")).to_be_visible()
+    for invalid in ("Infinity","1e999"):
+        await target.fill(invalid)
+        await expect(body).to_contain_text("Enter a valid target weight")
+        await expect(body.locator(".kpi")).to_have_count(0)
+    await target.fill("44")
+    await expect(body).to_contain_text("lighter than the bar")
+    await expect(body.locator(".kpi")).to_have_count(0)
+    await target.fill("165")
+    await expect(body.locator(".kpi")).to_contain_text("35 + 25")
+
+    loaded=page.get_by_role("button",name="Loaded plates",exact=True)
+    await loaded.click()
+    left=body.get_by_role("textbox",name="Left side (lb)",exact=True)
+    right=body.get_by_role("textbox",name="Right side (lb)",exact=True)
+    await expect(body.locator(".kpi")).to_contain_text("45 lb")
+    await left.fill("45, 25")
+    await expect(body.locator(".kpi")).to_contain_text("115 lb")
+    await expect(body).to_contain_text("The sides have different weights")
+    await right.fill("45, 25")
+    await expect(body.locator(".kpi")).to_contain_text("185 lb")
+    await expect(body).not_to_contain_text("different weights")
+    await right.fill("25 + 1.25")
+    await expect(body.locator(".kpi")).to_contain_text("141.25 lb")
+    await expect(body).to_contain_text("right 26.25 lb")
+    await left.fill("45, -5")
+    await expect(body).to_contain_text("Enter positive plate weights")
+    await expect(body.locator(".kpi")).to_have_count(0)
+    await left.fill("45")
+    await expect(body.locator(".kpi")).to_contain_text("116.25 lb")
+    await page.get_by_role("button",name="Target weight",exact=True).click()
+    await expect(target).to_have_value("165")
+    await loaded.click()
+    await expect(left).to_have_value("45")
+    await expect(right).to_have_value("25 + 1.25")
+    await page.get_by_role("button",name="Warm-ups",exact=True).click()
+    await expect(body.locator(".li").filter(has_text="Work")).to_contain_text("35 + 25 per side")
+    await body.get_by_role("textbox",name="Today's working weight (lb)",exact=True).fill("164")
+    await expect(body.locator(".li").filter(has_text="Work")).to_contain_text("162.5 lb loaded, below target")
+    await page.goto(BASE+"/#train")
+    await page.locator('[data-act="platesFor"][data-ei="0"]').click()
+    await expect(page.get_by_role("dialog")).to_contain_text("35 + 25")
+    await expect(page.get_by_role("dialog")).not_to_contain_text("Not exact")
+    await page.get_by_role("dialog").get_by_role("button",name="Close",exact=True).click()
+    await check_train_below()
+    await page.get_by_role("dialog").get_by_role("button",name="Close",exact=True).click()
+    await page.locator('[data-act="platesFor"][data-ei="2"]').click()
+    metric=page.get_by_role("dialog",name="Metric bench practice · 165.35 lb",exact=True)
+    await expect(metric).to_contain_text("total loaded 165 lb")
+    await expect(metric).to_contain_text("Not exact")
+    assert await read()==before and not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+    print("PASS exact target and reverse plate loading across Tools, Warm-ups, and Train")
+
+
 async def warmup_ramp_shortcut(browser, *, mode="saved"):
     """An explicit numbered ramp report saves only after fresh exact spoken approval."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
@@ -4373,6 +4490,7 @@ async def main():
             await named_earlier_set_shortcut(browser,mode=mode)
         for mode in ("saved","bare","stale","hidden","rest","pain","phase","custom","unverified"):
             await spoken_occupied_substitute(browser,mode=mode)
+        await plate_calculator_both_modes(browser)
         for mode in ("saved","final","music","ordinal","rest","bare","stale","hidden","pain","phase","missing","extra","typed"):
             await warmup_ramp_shortcut(browser,mode=mode)
         for mode in ("saved","bare","stale","hidden","rest","last","custom","written","ordinal","ordinal-wrong",
