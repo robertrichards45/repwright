@@ -38,7 +38,7 @@ function validateManifest(manifest, cfg, sha, bytes) {
   return validateManifestDigest(manifest, cfg, sha, crypto.createHash("sha256").update(bytes).digest("hex"));
 }
 function fileDigest(file) {
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
     const before = fs.fstatSync(fd);
     if (!before.isFile() || before.size === 0 || before.nlink !== 1) throw Error("Expected nonempty standalone regular IPA");
