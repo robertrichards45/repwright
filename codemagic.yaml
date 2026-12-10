@@ -1,5 +1,5 @@
-# Manual compile validation only. Intentionally no webhooks/triggers, signing,
-# installable artifact, or publishing. The GitHub iOS workflow is unchanged.
+# The first workflow remains manual unsigned validation. The staged signed
+# workflow below has no active triggers and requires owner opt-in.
 workflows:
   beyondrep-ios-unsigned-validation:
     name: BeyondRep iOS unsigned compile validation
@@ -64,3 +64,128 @@ workflows:
           PYTHON
     artifacts:
       - mobile/build-ios.log
+
+  # Intentionally manual until owner activates the Apple account, signing,
+  # release gate and webhook. Preserve the existing unsigned workflow.
+  beyondrep-ios-internal-testflight:
+    name: BeyondRep internal TestFlight (staged)
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    integrations:
+      app_store_connect: beyondrep-testflight
+    environment:
+      xcode: '27.1'
+      node: '24.22.0'
+      cocoapods: '1.17.0'
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.robert.repwright
+      groups:
+        - beyondrep_testflight
+      vars:
+        CI: '1'
+        CM_CLONE_DEPTH: 50
+    # Enable only after the manual signed build and device smoke test pass.
+    # triggering:
+    #   events: [push]
+    #   branch_patterns:
+    #     - pattern: main
+    #       include: true
+    #   cancel_previous_builds: true
+    # when:
+    #   changeset:
+    #     includes:
+    #       - 'mobile/'
+    #       - 'scripts/testflight-build-number.cjs'
+    #       - 'scripts/testflight-build-number.test.cjs'
+    #       - 'scripts/check-ios-bridge.cjs'
+    scripts:
+      - name: Enforce owner opt-in and main-only distribution
+        script: |
+          set -euo pipefail
+          test "$CM_BRANCH" = main
+          test "$(printenv BEYONDREP_TESTFLIGHT_ENABLED || true)" = 1
+          APP_ID="$(printenv APP_STORE_APPLE_ID || true)"
+          [[ "$APP_ID" =~ ^[0-9]+$ ]]
+      - name: Validate shared app and distribution checks
+        script: |
+          set -euo pipefail
+          npm ci
+          npm test
+          node scripts/check-ios-bridge.cjs
+          node --test scripts/testflight-build-number.test.cjs
+          cd mobile
+          npm ci
+          npx tsc --noEmit
+      - name: Assign unique build number and generate Expo iOS project
+        script: |
+          set -euo pipefail
+          latest="$(app-store-connect get-latest-build-number "$APP_STORE_APPLE_ID" --all-versions --platform IOS)"
+          node scripts/testflight-build-number.cjs mobile/app.json "$latest" "$PROJECT_BUILD_NUMBER"
+          cd mobile
+          npx expo prebuild --platform ios --clean
+      - name: Sign and archive the existing native shell
+        script: |
+          set -euo pipefail
+          cd mobile/ios
+          workspace=$(find . -maxdepth 1 -name '*.xcworkspace' -print -quit)
+          test -n "$workspace"
+          scheme=$(basename "$workspace" .xcworkspace)
+          xcode-project use-profiles --custom-export-options='{"testFlightInternalTestingOnly": true,"manageAppVersionAndBuildNumber": false}'
+          xcode-project build-ipa --workspace "$workspace" --scheme "$scheme" \
+            --config Release --ipa-directory "$CM_BUILD_DIR/build/testflight"
+      - name: Verify signed IPA identity, version and HealthKit
+        script: |
+          set -euo pipefail
+          test -f "$CM_BUILD_DIR/mobile/app.json"
+          python3 - "$CM_BUILD_DIR" <<'PYTHON'
+          import glob, json, pathlib, plistlib, sys, zipfile
+          root = pathlib.Path(sys.argv[1])
+          files = glob.glob(str(root / "build/testflight/*.ipa"))
+          assert len(files) == 1, "Expected exactly one signed IPA"
+          cfg = json.loads((root / "mobile/app.json").read_text())["expo"]
+          with zipfile.ZipFile(files[0]) as archive:
+              assert archive.testzip() is None, "Corrupt IPA"
+              names = [n for n in archive.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist") and n.count("/") == 2]
+              assert len(names) == 1, "Expected one top-level app"
+              info = plistlib.loads(archive.read(names[0]))
+              assert info["CFBundleIdentifier"] == "com.robert.repwright"
+              assert info["CFBundleDisplayName"] == "BeyondRep"
+              assert info["CFBundleVersion"] == cfg["ios"]["buildNumber"]
+              assert info["CFBundleShortVersionString"] == cfg["version"]
+              assert names[0].replace("Info.plist", "embedded.mobileprovision") in archive.namelist(), "Missing distribution profile"
+          PYTHON
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          unzip -q "$CM_BUILD_DIR"/build/testflight/*.ipa -d "$tmp"
+          app=$(find "$tmp/Payload" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          xcrun lipo "$app/$exe" -verify_arch arm64
+          codesign --verify --deep --strict "$app"
+          codesign -d --entitlements :- "$app" > "$tmp/entitlements.plist"
+          /usr/libexec/PlistBuddy -c 'Print com.apple.developer.healthkit' "$tmp/entitlements.plist" | grep -Fx true
+      - name: Generate internal What to Test notes
+        script: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import json, re, subprocess
+          from pathlib import Path
+          sha = subprocess.check_output(["git","rev-parse","--short","HEAD"], text=True).strip()
+          recent = subprocess.check_output(["git","log","-8","--no-merges","--format=%s","--","mobile/"], text=True).splitlines()
+          clean = lambda s: re.sub(r"[<>\x00-\x1f]", " ", s)[:160]
+          lines = ["BeyondRep internal build " + sha + ".",
+                   "Recent native changes (not an exact diff from your last installed build):"]
+          lines += ["- " + clean(s) for s in recent] or ["- No native commit subjects available in this checkout."]
+          lines += ["Please test sign-in, saved workout and nutrition history, guided Coach, warm-up, voice logging, rest chimes, Bluetooth audio, interruptions, and screen-lock behavior."]
+          Path("release_notes.json").write_text(json.dumps([{"language":"en-US","text":"\n".join(lines)}]))
+          PYTHON
+    artifacts:
+      - build/testflight/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - release_notes.json
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
