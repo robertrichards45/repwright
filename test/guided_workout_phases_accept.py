@@ -225,7 +225,7 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
     await ctx.close()
     print(f"PASS natural Guided interval handoff: {mode}; no unsolicited mic, clock or phase write.")
 
-async def steady_start_shortcut(browser):
+async def steady_start_shortcut(browser, *, natural=False, direct_stop=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     blocked=[]
     async def local_only(route):
@@ -314,25 +314,89 @@ async def steady_start_shortcut(browser):
     await command("start the planned steady cardio")
     await expect(status).to_contain_text("No steady cardio timer started",timeout=2500)
     assert await active()==latest and len(await ids())==7
-    # No reload between the two actions: the in-memory workout must match
-    # the original persisted snapshot even when restEnd was absent at start.
-    await page.clock.fast_forward(12000)
-    old=await command("stop the current cardio timer")
-    await expect(status).to_contain_text(re.compile(r"Stop the cardio timer for|Listening for confirm or cancel"),timeout=2500)
-    await page.clock.run_for(250)
-    fresh=await await_listen(9)
-    assert await active()==latest
-    await reply(old,"confirm this cardio stop")
-    assert await active()==latest
-    await reply(fresh,"confirm this cardio stop")
-    await expect(status).to_contain_text("Cardio stopped and logged",timeout=2500)
-    stopped=await active()
-    row=stopped["exercises"][0]["sets"][0]
-    seconds=int(timer["work"]+(row["at"]-timer["end"])/1000)
-    assert 10<=seconds<=30 and row["id"]=="steady" and row["done"] and row["min"]==f"{seconds/60:.2f}"
-    assert not any(key in row for key in ("hr","dist")) and "interval" not in stopped
-    assert stopped["exercises"][0]["feedback"]["stoppedEarly"] is True
-    assert len(stopped["exercises"][0]["sets"])==1 and not await page.evaluate("()=>RWDB.all('sessions')")
+    if direct_stop:
+        # No reload between the two actions: the in-memory workout must match
+        # the original persisted snapshot even when restEnd was absent at start.
+        await page.clock.fast_forward(12000)
+        old=await command("stop the current cardio timer")
+        await expect(status).to_contain_text(re.compile(r"Stop the cardio timer for|Listening for confirm or cancel"),timeout=2500)
+        await page.clock.run_for(250)
+        fresh=await await_listen(9)
+        assert await active()==latest
+        await reply(old,"confirm this cardio stop")
+        assert await active()==latest
+        await reply(fresh,"confirm this cardio stop")
+        await expect(status).to_contain_text("Cardio stopped and logged",timeout=2500)
+        stopped=await active()
+        row=stopped["exercises"][0]["sets"][0]
+        seconds=int(timer["work"]+(row["at"]-timer["end"])/1000)
+        assert 10<=seconds<=30 and row["id"]=="steady" and row["done"] and row["min"]==f"{seconds/60:.2f}"
+        assert not any(key in row for key in ("hr","dist")) and "interval" not in stopped
+        assert stopped["exercises"][0]["feedback"]["stoppedEarly"] is True
+        assert len(stopped["exercises"][0]["sets"])==1 and not await page.evaluate("()=>RWDB.all('sessions')")
+    else:
+        await page.evaluate("""async()=>{
+          const workout=window.__rw.state.ACTIVE;
+          Object.assign(workout.exercises[0].sets[0],{hr:'133',dist:'0.28 mi'});
+          await RWDB.put('kv','active',workout);
+        }""")
+        latest=await active()
+        await page.clock.fast_forward(20000)
+        await command("pause the steady cardio timer")
+        await expect(status).to_contain_text("Pause steady cardio",timeout=2500)
+        assert len(await ids())==8 and await active()==latest
+        await command("yes")
+        await expect(status).to_contain_text("Steady cardio timer unchanged",timeout=2500)
+        assert await active()==latest
+        await page.clock.fast_forward(2100)
+        await command("pause the steady cardio timer")
+        await expect(status).to_contain_text("Pause steady cardio",timeout=2500)
+        if natural:
+            await page.clock.fast_forward(31000)
+            await command("confirm this steady cardio pause")
+            assert await active()==latest
+            await command("pause the steady cardio timer")
+            await expect(status).to_contain_text("Pause steady cardio",timeout=2500)
+        await command("confirm this steady cardio pause")
+        await expect(status).to_contain_text("Steady cardio paused",timeout=2500)
+        frozen=await active()
+        remaining=frozen["interval"]["steadyPausedMs"]
+        assert frozen["interval"]["end"]==0 and (340000 if natural else 380000) < remaining < 410000
+        assert frozen["exercises"]==latest["exercises"]
+        await page.clock.fast_forward(500000)
+        await page.reload()
+        await expect(page.locator("#intervalTimer")).to_contain_text("Paused")
+        assert await active()==frozen and not await ids()
+        await command("resume the steady cardio timer")
+        await expect(status).to_contain_text("Resume steady cardio",timeout=2500)
+        assert await active()==frozen and len(await ids())==1
+        await command("confirm this steady cardio resume")
+        await expect(status).to_contain_text("Steady cardio resumed",timeout=2500)
+        resumed=await active()
+        assert resumed["interval"]["end"]>latest["interval"]["end"]
+        assert "steadyPausedMs" not in resumed["interval"] and resumed["exercises"]==frozen["exercises"]
+        if natural:
+            # The same transition is available without a working microphone.
+            await page.evaluate("()=>{window.__rw.state.S.settings.coachMicMuted=true;}")
+            native_count=len(await ids())
+            await page.get_by_role("button",name="Pause steady cardio",exact=True).click()
+            await expect(page.locator("#intervalTimer")).to_contain_text("Paused")
+            await page.get_by_role("button",name="Resume steady cardio",exact=True).click()
+            await expect(page.get_by_role("button",name="Pause steady cardio",exact=True)).to_be_visible()
+            assert len(await ids())==native_count
+            await page.clock.fast_forward(remaining+250)
+            await expect(page.locator("#cardioCompletion")).to_contain_text("Cardio complete",timeout=2500)
+        else:
+            await page.clock.fast_forward(12000)
+            opening=len(await ids())
+            await command("stop the current cardio timer")
+            await reply(await await_listen(opening+2),"confirm this cardio stop")
+            await expect(status).to_contain_text("Cardio stopped and logged",timeout=2500)
+        stopped=await active()
+        row=stopped["exercises"][0]["sets"][0]
+        assert row["id"]=="steady" and row["done"],row
+        assert (float(row["min"])==7 if natural else 0.5 < float(row["min"]) < 0.85),row
+        assert row["hr"]=="133" and row["dist"]=="0.28 mi" and not stopped.get("interval")
     assert not blocked and not errors,(blocked,errors)
     await ctx.close()
     print("PASS Chromium mock native: deliberate steady-cardio start and early stop, exact clock and records, no stale/ambient write")
@@ -1155,7 +1219,9 @@ async def main():
 
         for mode in ("cooldown","panel","feedback","feedback-skip","remaining"):
             await natural_interval_offers_optional_cooldown(browser,mode)
+        await steady_start_shortcut(browser,direct_stop=True)
         await steady_start_shortcut(browser)
+        await steady_start_shortcut(browser,natural=True)
         await complete_shortcut_journey(browser)
         await authored_phase_shortcut_steps(browser)
         await authored_phase_shortcut_steps(browser,warmup=True)

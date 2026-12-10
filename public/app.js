@@ -3286,9 +3286,78 @@ async function changeIntervalClock(workout,type,target,coach=false){
     }
   }
 }
+const hasSteadyPauseMarker=timer=>timer?.steady===true&&(timer.end===0||Object.hasOwn(timer,"steadyPausedMs"));
+function pausedSteadyMs(timer){
+  return timer?.steady===true&&timer.end===0&&Number.isSafeInteger(timer.work)&&
+    Number.isSafeInteger(timer.steadyPausedMs)&&timer.steadyPausedMs>0&&timer.steadyPausedMs<=timer.work*1000?timer.steadyPausedMs:0;
+}
+function exactSteadyClock(workout,pause,allowGuidanceOff=false){
+  const t=workout?.interval, now=Date.now();
+  if(!visibleTrainWorkout(workout)||!allowGuidanceOff&&workout.guidanceOff||workout.phaseTimer||workout.outdoorRun||
+     restEnd>now||workout.restEnd>now||pausedLiftingRestMs(workout)||t?.steady!==true||t.phase!=="work"||
+     t.index!==0||t.recovery!==0||t.pausedMs!=null||!Number.isSafeInteger(t.work)||t.work<5||t.work>3600||
+     !Array.isArray(t.sets)||t.sets.length!==1||typeof t.sets[0]!=="string"||!t.sets[0]||
+     (pause?(hasSteadyPauseMarker(t)||!Number.isSafeInteger(t.end)||t.end<=now||t.end-now>t.work*1000):!pausedSteadyMs(t)))return null;
+  const list=workout.exercises.filter(row=>row.uid===t.exercise), exercise=list[0], row=exercise?.sets?.[0];
+  if(list.length!==1||exercise.kind!=="cardio"||exercise.group||exercise.skipped||exercise.exId!==t.exId||
+     exercise.sets.length!==1||row?.id!==t.sets[0]||row.done||row.side||row.t!=="n"||row.run||row.excludeFromWorkout)return null;
+  return {t,exercise};
+}
+async function dispatchSteadyClock(workout,action){
+  const pause=action.type.includes("_pause_"), preview=action.type.startsWith("review_");
+  const verb=pause?"Pause":"Resume";
+  const fail=(message="Steady cardio timer unchanged. Check Train.")=>({ok:false,message});
+  const visible=()=>typeof action.guidedReviewVisible==="function"&&action.guidedReviewVisible()===true&&visibleTrainWorkout(workout);
+  const blocked=()=>guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout||intervalClockWrite||
+    pendingSteadySave||steadySaveIssue;
+  await waitForLocalActiveWrites();
+  if(!visible()||blocked())return fail();
+  const ready=exactSteadyClock(workout,pause,action.manual===true), expected=guidedWorkoutKey(workout), timer=ready?.t;
+  if(!ready)return fail();
+  if(preview){
+    if(action.target!==expected||guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))!==expected||
+      !visible()||blocked()||guidedWorkoutKey(workout)!==expected||exactSteadyClock(workout,pause,action.manual===true)?.t!==timer)return fail();
+    return {ok:true,workoutTarget:expected,message:`${verb} steady cardio for ${ready.exercise.name}?`};
+  }
+  if(action.workoutTarget!==expected)return fail();
+  intervalClockWrite=timer;
+  invalidateCardioChime();
+  guidedWrite=true;
+  let committed=false;
+  try{
+    const draft=JSON.parse(expected);
+    committed=await RWDB.compareAndPutActive(expected,draft,{lease:()=>{
+      if(!visible()||guidedWorkoutKey(workout)!==expected||exactSteadyClock(workout,pause,action.manual===true)?.t!==timer)return false;
+      const now=Date.now();
+      if(pause){
+        const left=timer.end-now;
+        if(!Number.isSafeInteger(left)||left<=0)return false;
+        draft.interval.end=0;draft.interval.steadyPausedMs=left;
+      }else{
+        draft.interval.end=now+timer.steadyPausedMs;delete draft.interval.steadyPausedMs;
+      }
+      return true;
+    }});
+    const verified=committed&&guidedWorkoutKey(await RWDB.get("kv","active"))===guidedWorkoutKey(draft);
+    if(!verified||ACTIVE!==workout||guidedWorkoutKey(workout)!==expected){
+      if(committed&&ACTIVE===workout)activeSyncBase??=expected;
+      queueOtherWindowRefresh();
+      return fail(committed?"Check Train to verify whether the steady cardio timer changed.":undefined);
+    }
+    Object.assign(timer,draft.interval);
+    if(!pause)delete timer.steadyPausedMs;
+    return {ok:true,message:pause?"Steady cardio paused. No activity was logged.":"Steady cardio resumed. The paused time isn’t counted."};
+  }catch{
+    if(committed){if(ACTIVE===workout)activeSyncBase??=expected;queueOtherWindowRefresh();}
+    return fail(committed?"Check Train to verify whether the steady cardio timer changed.":undefined);
+  }finally{
+    intervalClockWrite=null;guidedWrite=false;
+    if(ACTIVE===workout&&route()==="train"&&!document.hidden)render();
+  }
+}
 function intervalHtml(timer) {
   const exercise = ACTIVE.exercises.find(e => e.uid === timer.exercise);
-  const paused=hasIntervalPauseMarker(timer), frozen=pausedIntervalMs(timer);
+  const paused=hasIntervalPauseMarker(timer)||hasSteadyPauseMarker(timer), frozen=timer.steady?pausedSteadyMs(timer):pausedIntervalMs(timer);
   const left = Math.max(0,Math.ceil((paused?frozen:timer.end-Date.now())/1000));
   const saving = pendingSteadySave?.timer === timer || pendingIntervalSave?.timer === timer||intervalClockWrite===timer;
   const steadyRetry = steadySaveIssue?.timer === timer;
@@ -3304,7 +3373,10 @@ function intervalHtml(timer) {
     ${!saving&&!retry&&exactIntervalRound(ACTIVE)&&(!paused||frozen)?
       (paused?'<button data-act="intervalResume" aria-label="Resume cardio intervals">Resume</button>':
         '<button data-act="intervalPause" aria-label="Pause cardio intervals">Pause</button>'):""}
-    <button data-act="stopIntervals" ${saving ? "disabled" : ""}>${saving ? "Saving cardio…" : retry ? "Retry saving cardio" : timer.steady ? "Finish cardio" : "Stop"}</button></div>`;
+    ${!saving&&!retry&&exactSteadyClock(ACTIVE,!paused,true)?
+      (paused?'<button data-act="steadyResume" aria-label="Resume steady cardio">Resume</button>':
+        '<button data-act="steadyPause" aria-label="Pause steady cardio">Pause</button>'):""}
+    <button data-act="stopIntervals" ${saving||hasSteadyPauseMarker(timer) ? "disabled" : ""}>${saving ? "Saving cardio…" : retry ? "Retry saving cardio" : hasSteadyPauseMarker(timer) ? "Resume before finishing" : timer.steady ? "Finish cardio" : "Stop"}</button></div>`;
 }
 let cardioChime = null;
 function invalidateCardioChime() {
@@ -3497,7 +3569,7 @@ function exactSteadyStop(workout,timer){
      timer?.steady!==true||timer.phase!=="work"||timer.index!==0||timer.recovery!==0||
      !Number.isSafeInteger(timer.work)||timer.work<2||timer.work>3600||
      !Number.isSafeInteger(timer.end)||timer.end<=Date.now()||Date.now()<timer.end-(timer.work-1)*1000||
-     timer.pausedMs!=null||workout.outdoorRun||workout.phaseTimer||restEnd>Date.now()||pausedLiftingRestMs(workout)||
+     (timer.pausedMs!=null||hasSteadyPauseMarker(timer))||workout.outdoorRun||workout.phaseTimer||restEnd>Date.now()||pausedLiftingRestMs(workout)||
      !Array.isArray(timer.sets)||timer.sets.length!==1||typeof timer.sets[0]!=="string"||!timer.sets[0])return null;
   const matches=workout.exercises.filter(e=>e.uid===timer.exercise), e=matches[0];
   if(matches.length!==1||e.kind!=="cardio"||e.exId!==timer.exId||e.skipped||e.sets.length!==1||
@@ -3597,6 +3669,7 @@ function tickIntervals(now, stop = false) {
   if (!timer||intervalClockWrite===timer) return;
   const exercise = workout.exercises.find(e => e.uid === timer.exercise);
   if (timer.steady) {
+    if(hasSteadyPauseMarker(timer))return;
     if(pendingSteadySave?.timer===timer)return pendingSteadySave.promise;
     if(steadySaveIssue?.timer===timer)return stop?commitSteadyFinish(workout,timer,exercise,steadySaveIssue.now,steadySaveIssue.stop):undefined;
     const set = exercise?.sets.find(z => z.id === timer.sets[0]);
@@ -4870,6 +4943,8 @@ async function dispatchGuidedAction(action) {
   }
   if(action?.type==="review_stop_interval_block"||action?.type==="stop_reviewed_interval_block")
     return dispatchIntervalStop(workout,action);
+  if(["review_pause_steady_cardio","review_resume_steady_cardio","apply_pause_steady_cardio","apply_resume_steady_cardio"].includes(action?.type))
+    return dispatchSteadyClock(workout,action);
   if(action?.type==="review_stop_steady_cardio"||action?.type==="stop_reviewed_steady_cardio")
     return dispatchSteadyStop(workout,action);
   if(action?.type==="review_start_planned_intervals"||action?.type==="start_reviewed_planned_intervals"||
@@ -15306,6 +15381,17 @@ document.addEventListener("click", async e => {
     case "startIntervals": startIntervals(A?.exercises[ei]); break;
     case "intervalPause": await changeIntervalClock(A,"pause_cardio_interval",guidedWorkoutKey(A)); break;
     case "intervalResume": await changeIntervalClock(A,"resume_cardio_interval",guidedWorkoutKey(A)); break;
+    case "steadyPause": case "steadyResume": {
+      if(!e.isTrusted||!b.isConnected||!visibleTrainWorkout(A))break;
+      const result=await dispatchSteadyClock(A,{type:a==="steadyPause"?"apply_pause_steady_cardio":"apply_resume_steady_cardio",
+        manual:true,workoutTarget:guidedWorkoutKey(A),guidedReviewVisible:()=>b.isConnected&&visibleTrainWorkout(A)});
+      toast(result.message);
+      if(ACTIVE===A&&route()==="train"){
+        const next=A?.interval;
+        if(next)$('[data-act="'+(pausedSteadyMs(next)?"steadyResume":"steadyPause")+'"]')?.focus();
+      }
+      break;
+    }
     case "stopIntervals": await tickIntervals(Date.now(), true); break;
     case "doneSet": await completeManualSet(ei, si); break;
     case "addSet": { const e2 = A.exercises[ei], ss = e2.sets; const l = ss[ss.length - 1] || {}; if (e2.sides) { ss.push(blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"L"}), blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"R"})); } else ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
