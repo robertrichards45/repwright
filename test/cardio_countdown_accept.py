@@ -716,6 +716,11 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
     await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
+    if finished_review:
+        # Freeze before creating and starting this clock. Work/recovery phase
+        # advances below are driven only by explicit time steps, not host load.
+        future=await page.evaluate("()=>Date.now()+60000")
+        await page.clock.pause_at(datetime.fromtimestamp(future/1000,tz=timezone.utc))
     await page.evaluate("""async prior=>{
       const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
       Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,guideSpoken:false,guideCardio:false,guideEffort:false,
@@ -767,9 +772,16 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
     async def result(id,bpm):
         await page.evaluate("""([id,bpm])=>dispatchEvent(new CustomEvent('rw-guided-result',
           {detail:{id,text:'My heart rate was '+bpm+' BPM'}}))""",[id,bpm])
-    async def reach_boundary():
-        left=await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
-        await page.clock.fast_forward(left+250)
+    async def reach_boundary(phase=None,index=None):
+        if finished_review:
+            actual=await page.evaluate("""()=>{const t=window.__rw.state.ACTIVE.interval;
+              return t&&{phase:t.phase,index:t.index,left:t.end-Date.now()};
+            }""")
+            assert actual and actual["phase"]==phase and actual["index"]==index and actual["left"]>0,actual
+            await page.clock.fast_forward(actual["left"]+250)
+        else:
+            left=await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
+            await page.clock.fast_forward(left+250)
     if finished_review:
         async def say(id,text):
             await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
@@ -780,11 +792,14 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
             return (await calls())[-1]["id"]
         total=3 if finished_review=="stopped" else 2
         for index in (1,2):
-            await reach_boundary()
+            # Let the prior boundary's real IndexedDB write and render settle
+            # without advancing the frozen clock into another timer phase.
+            await expect(page.get_by_text(f"Go hard · Round {index} of {total}",exact=True)).to_be_visible()
+            await reach_boundary("work",index-1)
             await expect(page.get_by_text(f"Recover · Round {index} of {total}",exact=True)).to_be_visible()
             await page.clock.run_for(450)
             await say((await calls())[-1]["id"],"skip")
-            await reach_boundary()
+            await reach_boundary("recovery",index-1)
         if finished_review=="stopped":
             await expect(page.get_by_text("Go hard · Round 3 of 3",exact=True)).to_be_visible()
             await page.locator("#intervalTimer [data-act=stopIntervals]").click()
