@@ -10619,7 +10619,7 @@ async function coachFuturePhaseBundle(q,request){
   const mondayOrder=day=>(day+6)%7;
   const targetDate=week=>addDays(mondayOf(starts),(week-1)*7+mondayOrder(dow));
   const earliestDate=now=>{
-    const tomorrow=addDays(now,1);
+    const tomorrow=addDays(trainingDate(now),1);
     return calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow;
   };
   const firstFor=now=>{
@@ -10676,9 +10676,12 @@ async function coachFuturePhaseTarget(q,request){
   const fits=()=>steps?routine?.every(({id})=>plannedPhaseActivityFits(id,program)):!movement||plannedPhaseActivityFits(request.activity,program);
   if(!fits())return coachPost(q,"That activity doesn’t fit your saved plan’s equipment or activity rules. Nothing changed.");
   const mondayOrder=dow=>(dow+6)%7;
-  const firstFor=now=>Math.max(1,programWeekAt(now,start)+Number(mondayOrder(request.weekday)<=mondayOrder(now.getDay())));
+  const firstFor=now=>{
+    const day=trainingDate(now);
+    return Math.max(1,programWeekAt(day,start)+Number(mondayOrder(request.weekday)<=mondayOrder(day.getDay())));
+  };
   const now=new Date(),firstWeek=firstFor(now);
-  const scheduleGuard={startDate:start,validUntil:+new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)};
+  const scheduleGuard=coachCardioScheduleGuard(now);
   const plan=RWCoachActions.planFuturePhaseTarget(program,{...request,firstWeek,activityLabel,readRoutine:engine?.readRoutine,routineText:engine?.routineText});
   if(plan.invalid)return coachPost(q,plan.invalid);
   const phase=request.phase==="warmup"?"Warm-up":"Cool-down", weekday=DOWL[request.weekday];
@@ -13732,7 +13735,7 @@ function coachRecurringCardioTiming(q,request){
   const program=prog(),start=S.startDate,starts=parseYmd(start),now=new Date();
   if(!program||S.pause||!Number.isFinite(+starts)||ymd(starts)!==start)
     return futureCardioNoWrite(q,"An active scheduled plan is needed to change future cardio. Nothing changed.");
-  const tomorrow=addDays(now,1),firstDate=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow;
+  const tomorrow=addDays(trainingDate(now),1),firstDate=calendarDay(starts)>calendarDay(tomorrow)?starts:tomorrow;
   const first=programWeekAt(firstDate,start)+Number((dow+6)%7<(firstDate.getDay()+6)%7),last=program.weeksTotal;
   if(first>last)return futureCardioNoWrite(q,"This program has no matching future workouts left. Nothing changed.");
   const groups=program.blocks.map(block=>({block,split:RWCoachActions.isolateWeeks({blocks:[block]},first,last)}));
