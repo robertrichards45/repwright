@@ -4501,11 +4501,15 @@ function numberedTimedSetReview(workout,next,action) {
   if(labels[next.si]!==label||labels.filter(value=>value===label).length!==1)
     return {ok:false,reason:"changed",message:"That set number doesn’t match the next unfinished timed set. Nothing was logged."};
   const exercise=e.name;
-  return {ok:true,target:guidedSetKey(workout,next),workoutTarget:guidedWorkoutKey(workout),exercise,ordinal,seconds,
+  return {ok:true,target:guidedSetKey(workout,next),workoutTarget:guidedWorkoutKey(workout),exercise,ordinal,seconds,builtInHold:builtInTimedHold(e,z),
     message:`${exercise}, set ${ordinal}: ${seconds} second${seconds===1?"":"s"}. Confirm or cancel.`};
 }
 async function dispatchNumberedTimedSet(workout,action) {
+  const writeLease=typeof action.guidedReviewVisible==="function"
+    ? ()=>visibleTrainWorkout(workout)&&action.guidedReviewVisible()
+    : undefined;
   await waitForLocalActiveWrites();
+  if(writeLease&&!writeLease())return {ok:false,reason:"changed",message:timedSetChanged};
   if(ACTIVE!==workout||(action.talkVisible&&!action.talkVisible()))return {ok:false,reason:"changed",message:timedSetChanged};
   if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)
     return {ok:false,reason:"busy",message:"Another workout change is saving. Check Train and try again."};
@@ -4518,7 +4522,7 @@ async function dispatchNumberedTimedSet(workout,action) {
       return {ok:false,reason:"changed",message:timedSetChanged};
     return review;
   }
-  if(action.target!==review.target||action.workoutTarget!==review.workoutTarget)
+  if(action.target!==review.target||action.workoutTarget!==review.workoutTarget||(writeLease&&!review.builtInHold))
     return {ok:false,reason:"changed",message:timedSetChanged};
   if(action.talkVisible){
     const saved=await RWDB.get("kv","active").catch(()=>null);
@@ -4531,7 +4535,7 @@ async function dispatchNumberedTimedSet(workout,action) {
   const {id,start}=workout, exerciseId=e.uid, setId=set.id;
   guidedWrite=true;
   try {
-    await completeSet(ei,si,{usePlaceholders:false,strict:true,values:{sec},expected:review.workoutTarget,notifyGuide:false});
+    await completeSet(ei,si,{usePlaceholders:false,strict:true,values:{sec},expected:review.workoutTarget,notifyGuide:false,writeLease});
     const saved=await RWDB.get("kv","active");
     const exercise=saved?.exercises?.[ei], row=exercise?.sets?.[si];
     if(ACTIVE!==workout||saved?.id!==id||saved.start!==start||exercise?.uid!==exerciseId||
@@ -4749,7 +4753,13 @@ async function dispatchGuidedAction(action) {
         return {ok:false,reason:"changed",message:pairedSetUnverified};
       if (!set || set.done || restEnd > Date.now() || pausedLiftingRestMs(workout)||action.target !== guidedSetKey(workout,next) ||
           (action.workoutTarget != null && action.workoutTarget !== expected)) return {ok:false, reason:"changed"};
-      const values = action.values;
+      const values = action.values, assistanceLease=action.guidedAssistanceLease;
+      const writeLease=typeof assistanceLease==="function"?()=>visibleTrainWorkout(workout)&&
+        values?.u===S.settings.units&&assistanceLease():undefined;
+      if(assistanceLease!==undefined&&(!writeLease||!writeLease()||action.fromGuided!==true||
+        action.workoutTarget!==expected||next.e.assisted!==true||next.e.kind!=="strength"||next.e.timed||next.e.skipped||
+        next.e.sides||next.e.group||workout.phaseTimer||set.t!=="n"||set.side!=null||!guidedNumber(values?.w,.01,2000)))
+        return {ok:false,reason:"changed",message:"The assisted set review changed. Nothing was logged."};
       if(action.repeatSameLoad===true){
         const review=exactRepeatSameLoad(workout,next,{type:"repeat_same_load",reps:Number(values?.r)});
         if(!review.ok)return review;
@@ -4774,7 +4784,7 @@ async function dispatchGuidedAction(action) {
         return {ok:false,reason:"invalid"};
       const savedValues=feedback?{...values,feedback,...(withRir?{rir:action.setRir}:{})}:values;
       await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values:savedValues,expected,
-        notifyGuide:!(action.typedAssistance===true&&next.e.assisted===true)});
+        notifyGuide:!writeLease&&!(action.typedAssistance===true&&next.e.assisted===true),writeLease});
       if(!feedback)return {ok:ACTIVE === workout, reason:"changed"};
       const committed=await RWDB.get("kv","active").catch(()=>null), row=committed?.exercises?.[next.ei]?.sets?.[next.si];
       if(committed?.id!==workout.id||committed?.start!==workout.start||committed?.exercises?.[next.ei]?.uid!==next.e.uid||
