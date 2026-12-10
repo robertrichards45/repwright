@@ -1104,7 +1104,6 @@ VIEWS.today = () => {
   const wkStart = +RWDB.workoutBoundary(mondayOf(trainingDate()),S);
   const done = SESS.filter(s => s.start >= wkStart).length;
   const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
-  if (S.pause && !ACTIVE) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><button class="btn" data-act="liveCoach">Talk to Coach</button></div></section>${todayNutritionShortcut()}<div id="fitnessGoalToday"></div>`;
   const missed = missedThisWeek() || [];
   const missedHtml = missed.length ? `<section class="fp-card fp-missed" aria-label="Missed workouts"><div class="fp-card-hd"><h3>${ic("cal",18)} ${missed.length} missed this week</h3></div>
     <ul class="fp-missed-list">${missed.map(r => `<li><b>${esc(r.d.name)}</b><span>${DOW[r.d.dow]}</span></li>`).join("")}</ul>
@@ -1119,46 +1118,53 @@ VIEWS.today = () => {
   const pct = planned ? Math.min(100, Math.round(done / planned * 1000) / 10) : 0;
   const cname = (S.settings.coachName || "").trim() || "Coach";
   const photo = c => c && FP_PHOTOS[c] && !fpLowData() ? ` style="--photo:${FP_PHOTOS[c]}"` : "";
-  const dash = `<section class="fp-hero" aria-label="BeyondRep"><img class="fp-emb" src="brand/fp/shield-144.webp" srcset="brand/fp/shield-72.webp 1x, brand/fp/shield-144.webp 2x, brand/fp/shield-216.webp 3x" alt="" width="63" height="72"><img class="fp-word dk" loading="lazy" src="brand/fp/wordmark-slogan-900.webp" srcset="brand/fp/wordmark-slogan-900.webp 900w, brand/fp/wordmark-slogan-1350.webp 1350w" sizes="250px" alt="BeyondRep — Beyond the Workout." width="250" height="51"><img class="fp-word lt" loading="lazy" src="brand/fp/wordmark-light-slogan-900.webp" srcset="brand/fp/wordmark-light-slogan-900.webp 900w, brand/fp/wordmark-light-slogan-1350.webp 1350w" sizes="250px" alt="BeyondRep — Beyond the Workout." width="250" height="50"></section>
-  <div class="fp-greet"><div><h2>Good ${part}${firstName ? ", " + esc(firstName) : ""}.</h2><p>${ACTIVE ? "Pick up where you left off." : done && planned && done >= planned ? "Week complete. Recover well." : "Push further today."}</p></div><a class="fp-avatar" href="#settings" aria-label="Profile and settings">${firstName ? esc(firstName[0].toUpperCase()) : ic("you", 22)}</a></div>`;
+  const dash = `<div class="fp-greet today-heading"><div><h1>Today</h1><p>${esc(fmtDate(Date.now()))} · Good ${part}${firstName ? ", " + esc(firstName) : ""}</p></div><a class="fp-avatar" href="#settings" aria-label="Profile and settings">${firstName ? esc(firstName[0].toUpperCase()) : ic("you",22)}</a></div>`;
   const pctTxt = pct % 1 ? pct.toFixed(1) : String(pct);
   const progress = `<section class="fp-card fp-prog" aria-label="Your progress this week"><div class="fp-card-hd"><h3>Your Progress</h3><a class="fp-link" href="#checkin">This week ${ic("chev",14)}</a></div>
     ${planned ? `<div class="fp-prog-row"><div class="fp-ring" style="--p:${pct}" role="img" aria-label="${done} of ${planned} workouts, ${pctTxt}%"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pct} 100${pct ? "" : ";opacity:0"}"/></svg><b>${pctTxt}%</b></div>
     <div class="fp-prog-txt"><b>Workout Goal</b><span>${done} of ${planned} workouts</span><div class="fp-bar"><i style="width:${pct}%"></i></div></div></div>`
       : `<p class="fp-sub">${done} workout${done === 1 ? "" : "s"} logged this week. Choose a program to track a weekly goal.</p>`}</section>
   <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${done}</b><span>Workouts</span></div><div class="fp-tile">${ic("sets",20)}<b>${weekSets}</b><span>Sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${weekVol.toLocaleString()}${weekVol ? `<small> ${esc(S.settings.units)}</small>` : ""}</b><span>Total Volume</span></div></div>`;
-  const lbl = ACTIVE ? `In progress · ${fmtDur(Date.now() - ACTIVE.start)}` : ns ? (when === "Today" ? `Today's Workout · Week ${nx.wk}` : `${when} · Week ${nx.wk}`) : p ? "No session scheduled" : "No program yet";
-  const cat = ACTIVE ? workoutCategory({items:ACTIVE.exercises.map(e => ({ex:e.id || e.name, kind:e.kind}))}) : ns ? workoutCategory(ns) : p ? "recovery" : null;
-  const work = `<section class="hero fp-work" data-cat="${cat || "none"}"${photo(cat)} aria-label="Next session">
+  const lbl = S.pause && !ACTIVE ? "Program paused" : ACTIVE ? `In progress · ${fmtDur(Date.now() - ACTIVE.start)}` : ns ? (when === "Today" ? `Today's Workout · Week ${nx.wk}` : `${when} · Week ${nx.wk}`) : p ? "No session scheduled" : "No program yet";
+  const cat = S.pause && !ACTIVE ? "recovery" : ACTIVE ? workoutCategory({items:ACTIVE.exercises.map(e => ({ex:e.id || e.name, kind:e.kind}))}) : ns ? workoutCategory(ns) : p ? "recovery" : null;
+  const work = `<section class="hero fp-work today-work" data-cat="${cat || "none"}"${photo(cat)} aria-label="Next session">
     <div class="fp-work-main"><span class="fp-kicker">${ic("train",18)} ${esc(lbl.toUpperCase())}</span>
-    ${ACTIVE ? `<h1 class="fp-work-title">${esc(ACTIVE.name)}</h1><p class="fp-work-meta">${ACTIVE.exercises.reduce((a, e) => a + e.sets.filter(s => s.done).length, 0)} sets logged</p></div>
-      <a class="fp-play" href="#train" aria-label="Resume workout">${ic("play",26)}</a>
-      <div class="fp-work-acts"><a class="fp-act" href="#train">Resume workout</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button></div>`
-    : ns ? `<h1 class="fp-work-title">${esc(ns.name)}</h1><p class="fp-work-meta">${estMinutes(ns)} min <span aria-hidden="true">•</span> ${(n => `${n} exercise${n === 1 ? "" : "s"}`)(ns.items.filter(i => i.kind !== "warmup").length)}</p><p class="fp-work-phase">${esc(blockFor(p, nx.wk).name)}</p></div>
-      <button class="fp-play" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}" aria-label="Start workout: ${esc(ns.name)}">${ic("play",26)}</button>
-      <div class="fp-work-acts"><a class="fp-act" href="#plan">Preview</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button>${nx.inDays === 0 ? '<button class="fp-act" data-act="notToday">Not today?</button>' : ""}${nx.moved ? `<span class="fp-note">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</span>` : ""}${S.dayOverrides?.[trainingDay()]?.type === "rest" && nx.inDays > 0 ? `<span class="fp-note">${S.dayOverrides[trainingDay()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."}</span><button class="fp-act" data-act="undoToday">Undo</button>` : ""}</div>`
-    : `<h1 class="fp-work-title">${p ? "Rest day" : "Ready when you are"}</h1><p class="fp-work-meta">${p ? "Walk 8,000–10,000 steps, or start a blank workout." : "Import your program or log a blank workout."}</p></div>
-      <button class="fp-play" data-act="startEmpty" tabindex="-1" aria-hidden="true">${ic("plus",26)}</button>
-      <div class="fp-work-acts"><button class="fp-act" data-act="startEmpty">Start blank workout</button></div>`}
+    ${S.pause && !ACTIVE ? `<h2 class="fp-work-title">Plan paused</h2><p class="fp-work-meta">Since ${esc(fmtDate(S.pause.from))}${S.pause.why ? " · " + esc(S.pause.why) : ""}</p></div>
+      <a class="fp-btn pri today-start" href="#pause">${ic("play",20)} Resume plan</a>
+      <div class="fp-work-acts"><button class="fp-act" data-act="startEmpty">Start blank workout</button><a class="fp-act" href="#plan">View plans</a></div>`
+    : ACTIVE ? `<h2 class="fp-work-title">${esc(ACTIVE.name)}</h2><p class="fp-work-meta">${ACTIVE.exercises.reduce((total,e) => total + e.sets.filter(set => set.done).length,0)} sets logged</p></div>
+      <a class="fp-btn pri today-start" href="#train">${ic("play",20)} Resume workout</a>
+      <div class="fp-work-acts"><a class="fp-act" href="#plan">View plan</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button></div>`
+    : ns ? `<h2 class="fp-work-title">${esc(ns.name)}</h2><p class="fp-work-meta">${estMinutes(ns)} min <span aria-hidden="true">·</span> ${(n => `${n} exercise${n === 1 ? "" : "s"}`)(ns.items.filter(i => i.kind !== "warmup").length)}</p><p class="fp-work-phase">${esc(blockFor(p,nx.wk).name)}</p></div>
+      <button class="fp-btn pri today-start" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}">${ic("play",20)} Start workout</button>
+      <div class="fp-work-acts"><a class="fp-act" href="#plan">Preview plan</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button>${nx.inDays === 0 ? '<button class="fp-act" data-act="notToday">Not today?</button>' : ""}${nx.moved ? `<span class="fp-note">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</span>` : ""}${S.dayOverrides?.[trainingDay()]?.type === "rest" && nx.inDays > 0 ? `<span class="fp-note">${S.dayOverrides[trainingDay()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."}</span><button class="fp-act" data-act="undoToday">Undo</button>` : ""}</div>`
+    : `<h2 class="fp-work-title">${p ? "Rest day" : "Ready when you are"}</h2><p class="fp-work-meta">${p ? "There’s no workout scheduled." : "Log a workout or choose a plan."}</p></div>
+      <button class="fp-btn pri today-start" data-act="startEmpty">${ic("plus",20)} Start blank workout</button>
+      <div class="fp-work-acts"><a class="fp-act" href="#plan">View plans</a></div>`}
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
-  const coachLine = ACTIVE ? "I'm with you. Tell me how that last set felt." : ns && nx.inDays === 0 ? `${esc(ns.name)} is on deck. Want a quick warm-up plan?` : missed.length ? "Missed a session? I'll help you fit it in without overdoing it." : "Ask me anything about your plan, form or recovery.";
-  const coach = `<section class="fp-card fp-coach" aria-label="${esc(cname)}">
-    <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${esc(RWGuided.styleLabels[S.voiceStyle] || "Motivational")} · ${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
-    <p class="fp-coach-msg">“${coachLine}”</p>
-    <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${esc(cname)}</button>
-    <div class="fp-chips"><a href="#coach">Chat with ${esc(cname)}</a><a href="#review">Weekly review</a>${p ? "" : `<a href="#build">Build a program</a><a href="#build/manual">Build my own</a>`}</div>
+  const coach = `<section class="fp-card fp-coach today-coach" aria-label="${esc(cname)}">
+    <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
+    <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
   </section>`;
-  return `${dash}
-  ${imp}
-  <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
-  ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
-  ${work}
-  ${todayNutritionShortcut()}
-  ${ACTIVE?"":'<div id="fitnessGoalToday"></div>'}
-  ${!ACTIVE&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general',id=>plannedPhaseActivityFits(id)) : ""}
-  ${progress}
-  ${coach}
+  return `<div class="today-dashboard">${dash}
+  <div class="today-primary">
+    ${imp && !ACTIVE && !S.pause ? imp : work}
+    ${coach}
+    <nav class="today-shortcuts" aria-label="Workout shortcuts">
+      <a href="#plan">${ic("cal",18)} Plans</a>
+      <a href="#history">${ic("progress",18)} History</a>
+      <a href="#review">${ic("trend",18)} Weekly review</a>
+    </nav>
+  </div>
+  <div class="today-secondary">
+    <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
+    ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
+    ${todayNutritionShortcut()}
+    ${ACTIVE?"":'<div id="fitnessGoalToday"></div>'}
+    ${!ACTIVE&&!S.pause&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general',id=>plannedPhaseActivityFits(id)) : ""}
+    ${progress}
+  </div>
   ${releaseNoticeCard()}
   ${missedHtml}
 
@@ -1171,7 +1177,7 @@ VIEWS.today = () => {
   </div>
   ${SESS[0] ? `<div class="fp-section-hd"><h3>Last session</h3><a class="fp-link" href="#history">All history ${ic("chev",14)}</a></div><a class="fp-card fp-last li" href="#session/${SESS[0].id}"><span class="grow"><b>${esc(SESS[0].name)}</b><span class="small mute">${esc(fmtDate(SESS[0].start))} · ${SESS[0].setCount || 0} sets${(SESS[0].prs || []).length ? ` · ${SESS[0].prs.length} PR` : ""}</span></span>›</a>` : ""}
   ${p && !ACTIVE && p.revisions && p.revisions.length ? `<p class="fp-foot"><a href="#revisions" style="color:inherit">Last plan edit: ${esc(p.revisions[0].label)}.</a></p>` : ""}
-  ${!SERVER.online ? `<p class="fp-foot">Offline — logging works normally and everything saves on this phone.</p>` : ""}`;
+  ${!SERVER.online ? `<p class="fp-foot">Offline — logging works normally and everything saves on this phone.</p>` : ""}</div>`;
 };
 
 VIEWS.today.after=()=>{

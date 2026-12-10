@@ -362,6 +362,34 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .fp-work-acts{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding-top:4px;border-top:1px solid rgba(201,205,211,.12)}
 .fp-act{background:none;border:0;padding:6px 0;min-height:36px;color:#dfe2e6;font:600 calc(13.5px * var(--ts,1))/1 var(--ft);text-decoration:none;cursor:pointer}
 .fp-act:hover{color:#fff}.fp-note{color:#9aa0a8;font-size:calc(12.5px * var(--ts,1))}
+/* Today: put the workout and coach ahead of dashboard detail. */
+.today-dashboard{display:grid;gap:14px}
+.today-dashboard .today-heading{margin:0 2px}
+.today-heading h1{font:700 calc(31px * var(--ts,1))/1.1 var(--ft);margin:0}
+.today-primary,.today-secondary{display:grid;gap:12px;min-width:0;align-content:start}
+.today-secondary>#workoutReminderHost:empty,.today-secondary>#fitnessGoalToday:empty{display:none}
+.today-primary>.fp-card,.today-secondary>.fp-card{margin:0}
+.hero.today-work{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;gap:13px;min-height:0;padding:20px 18px 10px;background-position:center,center,center 32%,center}
+.today-work .fp-kicker{line-height:1.25;color:#ff7182;margin-bottom:4px}
+.today-work .fp-work-title{font-size:calc(30px * var(--ts,1));overflow-wrap:anywhere}
+.today-work .fp-work-phase{color:#c3c8ce}
+.today-start{justify-content:center;min-height:52px;width:100%;text-align:center}
+.today-work .fp-work-acts{gap:4px 16px;padding-top:0}
+.today-work .fp-act{min-height:44px;display:inline-flex;align-items:center}
+.today-coach-actions,.today-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.today-coach-actions>.fp-btn{min-height:44px;justify-content:center;text-align:center;line-height:1.2;padding-inline:8px;gap:6px;overflow-wrap:anywhere}
+.today-shortcuts{grid-template-columns:repeat(3,minmax(0,1fr))}
+.today-shortcuts a{display:flex;align-items:center;justify-content:center;gap:6px;text-align:center;min-height:48px;padding:8px 4px;border:1px solid var(--line);border-radius:12px;background:var(--surf);color:var(--ink);text-decoration:none;font-size:calc(12px * var(--ts,1));font-weight:600}
+.today-shortcuts svg{flex-shrink:0;color:var(--acc)}
+@media(max-width:375px){.today-shortcuts a{flex-direction:column;gap:3px}}
+:root[data-ts-large] .today-coach-actions{grid-template-columns:1fr}
+:root[data-ts-large] .today-shortcuts a{flex-direction:column;gap:3px}
+@media(min-width:900px){
+  .today-dashboard{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;gap:16px}
+  .today-dashboard>*{grid-column:1/-1}
+  .today-dashboard>.today-primary{grid-column:1}
+  .today-dashboard>.today-secondary{grid-column:2}
+}
 /* progress */
 .fp-card-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
 .fp-card-hd h3{display:flex;align-items:center;gap:8px;margin:0;font:600 calc(16px * var(--ts,1))/1.2 var(--ft)}.fp-card-hd h3 svg{color:var(--acc)}
