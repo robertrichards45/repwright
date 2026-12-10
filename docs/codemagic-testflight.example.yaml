@@ -39,6 +39,8 @@ workflows:
     #       - 'scripts/testflight-verify-test.py'
     #       - 'scripts/testflight-release-gate.cjs'
     #       - 'scripts/testflight-release-gate.test.cjs'
+    #       - 'scripts/testflight-native-preflight.cjs'
+    #       - 'scripts/testflight-native-preflight.test.cjs'
     scripts:
       - name: Enforce owner opt-in and main-only distribution
         script: |
@@ -53,11 +55,15 @@ workflows:
           npm ci
           npm test
           node scripts/check-ios-bridge.cjs
-          node --test scripts/testflight-build-number.test.cjs scripts/testflight-release-gate.test.cjs
+          node --test scripts/testflight-*.test.cjs
           python3 scripts/testflight-verify-test.py
           cd mobile
           npm ci
-          npx tsc --noEmit
+          ./node_modules/.bin/tsc --noEmit
+          config_tmp=$(mktemp)
+          trap 'rm -f "$config_tmp"' EXIT
+          EXPO_NO_TELEMETRY=1 ./node_modules/.bin/expo config --type introspect --json > "$config_tmp"
+          node ../scripts/testflight-native-preflight.cjs app.json "$config_tmp"
       - name: Assign unique build number and generate Expo iOS project
         script: |
           set -euo pipefail
