@@ -627,8 +627,9 @@ async def main():
                 old_ready.set()
                 await release_old.wait()
             try:
+                nutrition={"cal":200,"carbs":20,"fat":0} if code=="98765431" else {"cal":200,"protein":10,"carbs":20,"fat":8}
                 return await r.fulfill(json={"name":"Old product" if code=="12345678" else "Verified label fixture","serving":"100 g",
-                    "nutrition":{"cal":200,"protein":10,"carbs":20,"fat":8}})
+                    "nutrition":nutrition})
             except Exception:
                 # The first request is deliberately cancelled by editing the code.
                 if code!="12345678":raise
@@ -753,10 +754,14 @@ async def main():
         # A different tab can append between review and confirmation; preserve both entries.
         await page.evaluate("""async d=>{await RWDB.put('meals',d,[{id:'elsewhere',name:'Already logged',cal:45,protein:0,carbs:10,fat:0}]);}""",target_day)
         await dialog.get_by_label("Amount eaten (grams)").fill("50")
+        await expect(dialog.locator("#rwBarcode_protein")).to_have_value("")
+        await expect(dialog.locator("#rwBarcode_protein")).to_have_attribute("placeholder","Not listed")
+        await expect(dialog.locator("#rwBarcode_fat")).to_have_value("0")
         await dialog.get_by_role("button",name="Log reviewed serving").click()
         await expect(dialog).to_have_count(0)
         logged=await page.evaluate("d=>RWDB.get('meals',d)",target_day)
         assert [(x["name"],x["cal"]) for x in logged]==[("Already logged",45),("Verified label fixture (50 g)",100)]
+        assert logged[1]["fat"]==0 and "protein" not in logged[1]
         assert looked_up==["12345678","98765432","98765431"]
         await page.get_by_role("button",name="Scan barcode").click()
         await code.fill("87654321")
