@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -1185,7 +1185,11 @@ window.RWLiveCoach = (() => {
       const heading=dialog.querySelector("h3");
       if(heading){heading.setAttribute("tabindex","-1");heading.focus?.({preventScroll:true});}
     }
-    if(autoStart&&!explicitStartOnly)void connect();
+    // A recognized wake phrase opens a single local command capture, not a
+    // paid streaming session. It never grants a private write lease.
+    if(wakeStart&&!previewOnly&&!document.hidden&&dialog.isConnected&&onDeviceCheckIn&&!locallyMuted){
+      if(!speech&&!feedback?.get())listenOnce(undefined,false,false);
+    }else if(autoStart&&!explicitStartOnly)void connect();
   }
   return {open};
 })();
