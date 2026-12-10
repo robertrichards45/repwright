@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { validateConfig, validateManifest, promote } = require("./testflight-release-gate.cjs");
+const { validateConfig, validateManifest, fileDigest, promote } = require("./testflight-release-gate.cjs");
 const cfg = {
   name:"BeyondRep", scheme:"repwright", version:"1.5.1",
   ios:{bundleIdentifier:"com.robert.repwright",buildNumber:"1001",infoPlist:{
@@ -45,3 +45,15 @@ test("verified directory promoted atomically",t=>{const f=fixture(t);promote(f.r
 test("wrong SHA leaves artifact quarantined",t=>{const f=fixture(t);assert.throws(()=>promote(f.root,"b".repeat(40)));assert.ok(!fs.existsSync(f.ready));assert.ok(fs.existsSync(f.pending));});
 test("duplicate IPA leaves artifact quarantined",t=>{const f=fixture(t);fs.writeFileSync(path.join(f.pending,"Other.ipa"),bytes);assert.throws(()=>promote(f.root,sha));assert.ok(!fs.existsSync(f.ready));});
 test("existing publishing directory not overwritten",t=>{const f=fixture(t);fs.mkdirSync(f.ready);assert.throws(()=>promote(f.root,sha));assert.ok(fs.existsSync(f.pending));});
+
+test("reject additional trusted domain",()=>{const x=structuredClone(cfg);x.ios.infoPlist.WKAppBoundDomains.push("example.com");assert.throws(()=>validateConfig(x));});
+test("reject non-string domain list",()=>{const x=structuredClone(cfg);x.ios.infoPlist.WKAppBoundDomains="repwright-production.up.railway.app";assert.throws(()=>validateConfig(x));});
+test("reject duplicate plugin declarations",()=>{const x=structuredClone(cfg);x.plugins.push("expo-audio");assert.throws(()=>validateConfig(x));});
+test("reject numeric or unsafe build numbers",()=>{for(const build of [1001,"9007199254740992"]){const x=structuredClone(cfg);x.ios.buildNumber=build;assert.throws(()=>validateConfig(x));}});
+test("stream hash across multiple chunks",t=>{const f=fixture(t);const p=path.join(f.pending,"BeyondRep.ipa");const data=Buffer.alloc(2*1024*1024+17,42);fs.writeFileSync(p,data);assert.equal(fileDigest(p),crypto.createHash("sha256").update(data).digest("hex"));});
+test("reject empty artifact",t=>{const f=fixture(t);fs.truncateSync(path.join(f.pending,"BeyondRep.ipa"),0);assert.throws(()=>promote(f.root,sha));assert.ok(!fs.existsSync(f.ready));});
+test("reject symlink IPA",t=>{const f=fixture(t);const p=path.join(f.pending,"BeyondRep.ipa");fs.renameSync(p,path.join(f.root,"target"));fs.symlinkSync(path.join(f.root,"target"),p);assert.throws(()=>promote(f.root,sha));assert.ok(!fs.existsSync(f.ready));});
+test("reject hardlinked IPA",t=>{const f=fixture(t);fs.linkSync(path.join(f.pending,"BeyondRep.ipa"),path.join(f.root,"target"));assert.throws(()=>promote(f.root,sha));assert.ok(!fs.existsSync(f.ready));});
+test("reject symlink manifest",t=>{const f=fixture(t);const p=path.join(f.pending,"manifest.json");fs.renameSync(p,path.join(f.root,"target"));fs.symlinkSync(path.join(f.root,"target"),p);assert.throws(()=>promote(f.root,sha));});
+test("reject symlink quarantine directory",t=>{const f=fixture(t);const target=path.join(f.root,"target");fs.renameSync(f.pending,target);fs.symlinkSync(target,f.pending);assert.throws(()=>promote(f.root,sha));});
+test("reject dangling destination symlink",t=>{const f=fixture(t);fs.symlinkSync(path.join(f.root,"missing"),f.ready);assert.throws(()=>promote(f.root,sha));assert.ok(fs.lstatSync(f.ready).isSymbolicLink());});
