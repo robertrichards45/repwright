@@ -139,7 +139,14 @@
       `Use the ${label} at a comfortable pace and gradually ease down if it is safe to continue gently.`;
   }
   const validCategory=c=>['upper','lower','full','cardio','recovery','general'].includes(c);
-  const recorded=(e,z)=>z.done===true||(e.kind==='cardio'&&!z.excludeFromWorkout&&(Number(z.min)>0||Number(z.hr)>0||parseFloat(z.dist)>0));
+  const positiveMeasurement=(value,distance=false)=>{
+    if(typeof value==='number')return Number.isFinite(value)&&value>0;
+    if(typeof value!=='string')return false;
+    const pattern=distance?/^(\d+(?:\.\d*)?|\.\d+)\s*(?:mi|km|m|yd|ft|miles?|kilometers?|kilometres?|meters?|metres?|yards?|feet)?$/i:/^(\d+(?:\.\d*)?|\.\d+)$/;
+    const match=pattern.exec(value.trim());
+    return !!match&&Number.isFinite(Number(match[1]))&&Number(match[1])>0;
+  };
+  const recorded=(e,z)=>!!z&&z.t!=='w'&&!z.excludeFromWorkout&&(z.done===true||(e.kind==='cardio'&&(positiveMeasurement(z.min)||positiveMeasurement(z.hr)||positiveMeasurement(z.dist,true))));
   function hasWork(workout){return (workout?.exercises||[]).some(e=>(e.sets||[]).some(z=>z.t!=='w'&&recorded(e,z)));}
   function safety(workout){
     if(workout?.readiness?.level==='urgent')return 'Stop exercising and seek appropriate urgent medical care. A cool-down is not treatment.';
