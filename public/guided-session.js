@@ -220,7 +220,7 @@ window.RWGuidedSession = (() => {
     function offersManualResume(workout){
       return window.location?.hash==="#train"&&!enabled()&&matchesManualGuidance(workout)&&!autoStartEnabled();
     }
-    const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
+    const heartQuestion = RWGuided.heartRateCue;
     const enabled = () => session && state().ACTIVE?.id === session.workout && state().ACTIVE?.start === session.workoutStart;
     const available = () => enabled() && (!session.conversation || !!session.localTurn);
     const canListen = () => !!window.RW_NATIVE?.guidedCoach;
@@ -378,6 +378,8 @@ window.RWGuidedSession = (() => {
           return speakChainedEffort(target,scope,signal,()=>feedback()===target&&
             !target.textOnly&&!target.quietHandoff);
         }
+        if(target.type==="heartRate")return speakHeartRate(target,scope,signal,()=>feedback()===target&&
+          !target.textOnly&&!target.quietHandoff);
         const stable=routineEffortVoice(target);
         return speakPrompt([target.exercise?.name,target.question].filter(Boolean).join(". "),scope,signal,
           stable?()=>feedback()===target&&!micMuted():undefined,stable);
@@ -850,6 +852,33 @@ window.RWGuidedSession = (() => {
       if(!owned()||!effortPhoneReadbackAllowed())return false;
       return await speakOnDevice(target.question,signal,scope.style,true) && owned() && effortPhoneReadbackAllowed();
     }
+    async function speakHeartRate(target,scope,signal,stillValid=()=>currentPrompt(target)){
+      const owned=()=>session===scope&&stillValid()&&!signal.aborted&&!document.hidden&&!scope.quiet&&!micMuted();
+      if(target.question!==heartQuestion||!owned())return false;
+      const key=clipKey(heartQuestion,scope);
+      const selected=()=>owned()&&selectedEffortCacheAllowed(scope)&&clipKey(heartQuestion,scope)===key;
+      let clip=cachedSelectedEffort(heartQuestion,scope);
+      // Preserve the existing budget-gated foreground request. Do not send a
+      // second cache lookup, issue a background request, or retry a denial.
+      if(!clip&&selected()&&audioReady()&&globalThis.navigator?.onLine!==false&&
+         !foregroundVoice.has(key)&&!(missedPreloads.get(key)>Date.now())){
+        foregroundVoice.set(key,1);
+        try{
+          clip=await fetchVoice(heartQuestion,scope,AbortSignal.any([signal,AbortSignal.timeout(2500)]));
+          if(selected()&&clip)rememberClip(key,clip);
+        }catch{}
+        finally{
+          foregroundVoice.delete(key);
+          if(!clip&&selected()){
+            missedPreloads.set(key,Date.now()+PRELOAD_MISS_MS);
+            while(missedPreloads.size>CLIP_LIMIT)missedPreloads.delete(missedPreloads.keys().next().value);
+          }
+        }
+      }
+      if(clip&&selected()&&await playWorkoutPrompt(clip,signal,selected))return selected();
+      return owned()&&effortPhoneReadbackAllowed() &&
+        await speakOnDevice(heartQuestion,signal,scope.style,true) && owned() && effortPhoneReadbackAllowed();
+    }
     async function askPrompt(options) {
       if (!enabled() || session.quiet || document.hidden || !options.valid() || options.exercise?.skipped) return false;
       if (session.conversation) {
@@ -875,7 +904,8 @@ window.RWGuidedSession = (() => {
       let spoken;
       target.awaitingAudio=true;
       try{
-        spoken = chained ? await speakChainedEffort(target,scope,signal) : target.privateRead
+        spoken = chained ? await speakChainedEffort(target,scope,signal) : target.type==="heartRate"
+          ? await speakHeartRate(target,scope,signal) : target.privateRead
           ? await speakOnDevice(target.spokenQuestion||target.question,signal,scope.style,true)
           : await speakPrompt(target.question, scope, signal, () => currentPrompt(target),routineEffortVoice(target));
       }finally{target.awaitingAudio=false;}
@@ -898,9 +928,11 @@ window.RWGuidedSession = (() => {
         } else if (routineEffortVoice(target)) {
           target.quietHandoff=true;
           status("Tap Voice check-in or type how this set or exercise felt.");
+        } else if (target.type==="heartRate") {
+          target.quietHandoff=true;
+          status(target.question+" Tap Heart rate or Voice check-in and say your BPM, or skip.");
         } else if (target.followUp) endPrompt(target);
-        else status(target.type === "heartRate" ? "Tap Heart rate or Voice check-in and say your BPM."
-          : target.type === "confirmation" ? target.question : "Tap Voice check-in or log how it felt on the exercise card.");
+        else status(target.type === "confirmation" ? target.question : "Tap Voice check-in or log how it felt on the exercise card.");
       }
       return true;
     }
