@@ -161,7 +161,7 @@
     return {name,weight:+amount,unit,basis:basis?(/each|per hand/.test(basis)?"each":"total"):null};
   }
   function nextLoadExercise(name,library,ids){
-    const t=normalize(name).replace(/\blat raises?\b/g,"lateral raise");
+    const t=normalize(name).replace(/\blat raises?\b/g,"lateral raise").replace(/\braises\b/g,"raise");
     const wanted=tokens(t);
     if(!wanted.length)return null;
     const planned=new Set(ids);
