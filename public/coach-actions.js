@@ -905,6 +905,295 @@
     return {hold:`Your ${name} feedback and numbers don’t point to a change yet.`};
   }
 
+  // Keep both independently expressed constraints; do not mistake a preference
+  // about uninterrupted duration for a request to reduce total training time.
+  function parseCombinedCardioPreferences(raw){
+    if(typeof raw!=="string"||raw.length>400||/[\r\n?]/.test(raw))return null;
+    const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?/,"");
+    const outdoor=/\b(?:i (?:don't|dont|do not) (?:want to do|wanna do|want|like doing|like)|i (?:would rather not|prefer not to) do|(?:no more|avoid|remove)) (?:any |all |the )?(?:outdoor (?:exercises?|workouts?|cardio|walks?|activities)|(?:exercises?|cardio|walks?) outdoors)\b/;
+    const duration=/\b(?:i (?:don't|dont|do not) (?:want to do|wanna do|want|like doing|like)|i (?:would rather not|prefer not to) do|no more) (\d{1,3}|[a-z]+(?: [a-z]+)?) (?:minutes?|mins?) (?:straight|continuously|in a row) (?:on (?:a |one |the |any |the same )?machine|on (?:a |one |the )?piece of equipment)\b/;
+    const a=outdoor.exec(t),b=duration.exec(t);
+    if(!a||!b)return null;
+    const minutes=num(b[1]);
+    const current=/\b(?:today|this workout|this session)\b/.test(t),future=/\b(?:future workouts?|going forward|from now on|permanently|every workout)\b/.test(t);
+    const scope=current&&future?null:current?"current":future?"program":null;
+    const first=a.index<b.index?a:b,second=first===a?b:a;
+    const lead=t.slice(0,first.index).trim(),middle=t.slice(first.index+first[0].length,second.index).trim(),tail=t.slice(second.index+second[0].length).trim();
+    const connector=/^(?:and(?: also)?|also|plus|as well as)$/;
+    const ending=/^(?:(?:for |just )?(?:today(?: only)?|this workout(?: only)?|future workouts?|all future workouts?|going forward|from now on|permanently|every workout)(?: too)?|please)?$/;
+    if(!Number.isInteger(minutes)||minutes<2||minutes>180||lead||!connector.test(middle)||!ending.test(tail))return {invalid:true};
+    return {avoidOutdoor:true,continuousLimitSeconds:minutes*60,scope};
+  }
+  // Exact duration + category is an explicit selector, not a missing machine.
+  function parseBulkCardioSplit(raw){
+    if(typeof raw!=="string"||raw.length>400||/[\r\n;?]/.test(raw))return null;
+    let t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[-–—](?=minutes?\b|mins?\b)/g," ");
+    const current=/\b(?:today|this workout|this session)\b/.test(t);
+    const future=/\b(?:future workouts?|going forward|from now on|permanently|every workout|anytime|any time|whenever)\b/.test(t);
+    if(current&&future)return null;
+    const scope=current?"current":future?"program":null;
+    t=t.replace(/ (?:just for today|for today only|today only|today|this workout only|this workout|for (?:all |my )?future workouts|all future workouts|future workouts|going forward|from now on|permanently|in every workout)(?: please)?$/,"");
+    const mins="(\\d{1,3}|[a-z]+) (?:minutes?|mins?)";
+    const cardio="(?:cardio(?: machine)?(?: blocks?| events?| sessions?| stretches?| exercises?| workouts?| segments?)?|(?:blocks?|stretches?|sessions?) (?:on|of) (?:a |any )?cardio machines?)";
+    const end="(?: (?:into|to) shorter (?:segments|blocks|sessions|stretches|intervals|parts))?";
+    const a=new RegExp("^(?:(?:i (?:want to|wanna|would like to)|can you|could you) )?(?:split|break up|divide) (?:all|every|any) (?:of (?:my|the) )?"+mins+" "+cardio+end+"$").exec(t);
+    const b=new RegExp("^(?:all|every|any) "+cardio+" (?:that (?:are|is) |lasting |of )?"+mins+"(?: long)? (?:i (?:want to|wanna|would like to) )?(?:split|break up|divide)(?: them)?"+end+"$").exec(t);
+    const c=new RegExp("^(?:anytime|any time|whenever) i (?:have|do) (?:a |an )?"+mins+" (?:stretch|block|session) on (?:a |any |one )?cardio machine i (?:want to|wanna|would like to) (?:(?:split|break up|divide) (?:it|that)|break (?:it|that) up)"+end+"$").exec(t);
+    const d=new RegExp("^i (?:don't|dont|do not) (?:want to do|wanna do|want) "+mins+" (?:straight|continuously|in a row) on (?:any|a|one) (?:cardio )?machine$").exec(t);
+    const m=a||b||c||d;if(!m)return null;
+    const minutes=num(m[1]);if(!Number.isInteger(minutes)||minutes<2||minutes>180)return {invalid:true};
+    return {avoidOutdoor:false,continuousLimitSeconds:minutes*60,exactDuration:true,scope};
+  }
+  function bulkCardioDay(items,library,ranked,limit,canChange=()=>true){
+    if(!Array.isArray(items)||!Array.isArray(ranked)||!Number.isSafeInteger(limit)||limit<120)return {invalid:"I couldn’t read that cardio duration."};
+    const get=id=>library.find(x=>x.id===id),candidates=ranked.filter(steadyMachine);
+    const output=[],edits=[];
+    let previous=null;
+    for(let index=0;index<items.length;index++){
+      const row=items[index],exercise=get(row.exId),target=row.target||row,family=machineFamily(exercise);
+      const match=!row.skipped&&row.kind==="cardio"&&!!family&&combinedDuration(target.reps)===limit&&Number(target.rest||0)===0&&Number(target.sets)===1&&!row.group&&!/interval|sprint/i.test(exercise.n);
+      if(!match){output.push({index});previous=family;continue;}
+      if(!canChange(row,index))return {invalid:"A matching cardio block has already started or contains logged data. I won’t overwrite it."};
+      // Prefer a permitted source machine; then rank alternative combinations.
+      const preferred=candidates.find(x=>x.id===exercise.id&&machineFamily(x)!==previous);
+      const firsts=[...(preferred?[preferred]:[]),...candidates.filter(x=>x!==preferred&&machineFamily(x)!==previous)];
+      const following=items[index+1],followingFamily=following?machineFamily(get(following.exId)):null;
+      let first,second;
+      for(const candidate of firsts){
+        const alternate=candidates.find(x=>machineFamily(x)!==machineFamily(candidate)&&machineFamily(x)!==followingFamily);
+        if(alternate){first=candidate;second=alternate;break;}
+      }
+      if(!first||!second)return {invalid:"Your saved equipment and restrictions do not provide two compatible machine segments without an uninterrupted repeat."};
+      const allocation=allocateCardioSplit(limit,[{exId:first.id},{exId:second.id}]);
+      if(!allocation)return {invalid:"I couldn’t preserve the original cardio time."};
+      const segments=[first,second].map((x,i)=>{
+        const seconds=allocation[i].seconds;
+        return {exId:x.id,ex:x.n,kind:"cardio",sets:1,reps:seconds%60===0?seconds/60+" min":Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0"),rest:0,load:""};
+      });
+      previous=machineFamily(second);
+      edits.push({index,before:exercise.n+" · "+target.reps,after:segments.map(x=>x.ex+" "+x.reps).join(" + "),segments,seconds:limit});
+      output.push({index,segments});
+    }
+    return {edits,output};
+  }
+
+  // Whole-command parser: never consume one clause and silently discard another.
+  function parseRoutineEditBundle(raw){
+    if(typeof raw!=="string"||raw.length>500||/[\r\n?]/.test(raw))return null;
+    let t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"");
+    const suffix=/ (?:just for today|for today only|today only|today|this workout only|for this workout only|for (?:all |my )?future workouts|all future workouts|going forward|from now on|in my (?:whole |entire )?(?:program|plan|routine))$/.exec(t);
+    const scope=suffix?(/future|forward|from now|program|plan|routine/.test(suffix[0])?"program":"current"):null;
+    if(suffix)t=t.slice(0,suffix.index);
+    const clauses=t.split(/ (?:and(?: then| also)?|also|then) (?=(?:remove|drop|add|replace|swap|set|change|move|make)\b)/);
+    if(!/^(?:remove|drop|add|replace|swap|set|change|move|make)\b/.test(t)||clauses.length>12)return null;
+    const operations=[],name=s=>s.trim().replace(/^(?:the |my )/,"");
+    for(const clause of clauses){
+      let m,op;
+      if((m=/^(?:replace|swap) (.+?) (?:with|for) (.+)$/.exec(clause)))op={op:"replace",from:name(m[1]),to:name(m[2])};
+      else if((m=/^(?:remove|drop) (.+?)(?: from (.+))?$/.exec(clause))&&!/\bsets?\b/.test(m[1]))op={op:"remove",exercise:name(m[1]),...(m[2]?{day:name(m[2])}:{})};
+      else if((m=/^add (.+?) (?:for |with )?(\d{1,2}) sets? (?:of |at |x )?(\d{1,3}(?:[-–]\d{1,3})?)(?: reps?)?(?: to (.+))?$/.exec(clause)))op={op:"add",exercise:name(m[1]),sets:Number(m[2]),reps:m[3],...(m[4]?{day:name(m[4])}:{})};
+      else if((m=/^(?:set|change|make) (.+?) (?:to |at )?(\d{1,2}) sets? (?:of |at |x )?(\d{1,3}(?:[-–]\d{1,3})?)(?: reps?)?$/.exec(clause)))op={op:"prescribe",exercise:name(m[1]),sets:Number(m[2]),reps:m[3]};
+      else if((m=/^(?:set|change|make) (.+?) (?:to |at )?(\d{1,3}) (sets?|reps?)$/.exec(clause)))op={op:"prescribe",exercise:name(m[1]),[/sets?/.test(m[3])?"sets":"reps"]:/sets?/.test(m[3])?Number(m[2]):m[2]};
+      else if((m=/^(?:set|change) (?:the )?rest (?:for|on) (.+?) to (\d{1,3}) (seconds?|minutes?)$/.exec(clause)))op={op:"prescribe",exercise:name(m[1]),rest:Number(m[2])*(m[3].startsWith("min")?60:1)};
+      else if((m=/^move (.+?) (before|after) (.+)$/.exec(clause)))op={op:"reorder",exercise:name(m[1]),position:m[2],anchor:name(m[3])};
+      if(!op||[op.exercise,op.from,op.to,op.anchor,op.day].some(v=>v!==undefined&&(!v||v.length>80||/\b(?:and|or|if|unless|because|today|tomorrow|future|always|never)\b/.test(v))))return clauses.length>1?{invalid:true,scope}:null;
+      operations.push(op);
+    }
+    if(operations.length===1&&operations[0].op==="replace")return null;
+    return {scope,operations};
+  }
+  function routineBundlePlan(program,occurrences,operations,library,compatible=()=>true){
+    const fail=invalid=>({invalid});
+    if(!program||!Array.isArray(occurrences)||!occurrences.length||!Array.isArray(operations)||!operations.length||operations.length>12)return fail("No exact routine edit to review.");
+    const catalog=new Map(library.map(x=>[x.id,x])),context=[...new Set(occurrences.flatMap(o=>o.day.items.map(i=>i.exId)))];
+    const resolve=(n,ids)=>resolveAvoidanceExercise(n,library,ids)||null;
+    const byOccurrence=new Map(),rows=[],counts=operations.map(()=>0);
+    const summary=i=>i.ex+" · "+i.sets+" × "+i.reps+(i.rest?" · "+i.rest+"s rest":"");
+    const repOK=r=>/^[1-9]\d?(?:[-–][1-9]\d?)?$/.test(r);
+    const mode=x=>["cardio","mobility"].includes(x.p)?x.p:"strength";
+    for(const o of occurrences){
+      if(!Number.isInteger(o.week)||!Number.isInteger(o.dow)||!o.day||!Array.isArray(o.day.items))return fail("The workout selection changed.");
+      const day=clone(o.day),items=day.items;
+      for(let j=0;j<operations.length;j++){
+        const op=operations[j];if(op.day&&normalize(op.day)!==normalize(day.name)&&normalize(op.day)!==DAYS[day.dow])continue;
+        const pool=[...new Set([...context,...items.map(i=>i.exId)])];
+        const src=op.op==="add"?null:resolve(op.from||op.exercise,pool);
+        const dest=op.op==="replace"||op.op==="add"?resolve(op.to||op.exercise,[...catalog.keys()]):null;
+        if((op.op!=="add"&&!src)||(["replace","add"].includes(op.op)&&(!dest||!compatible(dest))))return fail("An exercise could not be resolved or does not fit your saved equipment and restrictions.");
+        const index=src?items.findIndex(i=>i.exId===src.id):-1;
+        if(src&&index<0)continue;
+        if(src&&items.filter(i=>i.exId===src.id).length!==1)return fail("A matching workout contains duplicate exercise names.");
+        const item=items[index],before=item?summary(item):"",label=day.name+" · week "+o.week;
+        if(item&&(item.kind==="warmup"||item.group))return fail("A grouped or phase movement needs its dedicated review.");
+        let after;
+        if(op.op==="remove"){items.splice(index,1);after="Removed";}
+        else if(op.op==="add"){
+          if(!op.day&&occurrences.length!==1)return fail("Tell me which workout day should receive the new exercise.");
+          if(items.some(i=>i.exId===dest.id))continue;
+          if(mode(dest)!=="strength"||!Number.isInteger(op.sets)||op.sets<1||op.sets>10||!repOK(op.reps)||items.length>=14)return fail("The new lifting exercise needs a valid set and rep target.");
+          const added={exId:dest.id,ex:dest.n,kind:"acc",sets:op.sets,reps:op.reps,rest:90,load:""};
+          items.push(added);after=summary(added);
+        }else if(op.op==="replace"){
+          if(mode(src)!==mode(dest)||items.some(i=>i.exId===dest.id))return fail("That substitution changes the exercise mode or duplicates a movement.");
+          // Explicitly requested replacements may use different movement patterns,
+          // but must satisfy equipment, restriction and set-mode validation.
+          if(mode(src)==="strength"&&/\b(?:sec|min|each side)\b/i.test(item.reps))return fail("This set mode needs its dedicated replacement review.");
+          items[index]={exId:dest.id,ex:dest.n,kind:item.kind,sets:item.sets,reps:item.reps,rest:item.rest,load:""};
+          after=summary(items[index]);
+        }else if(op.op==="prescribe"){
+          if(!compatible(src)||mode(src)!=="strength"||item.kind==="cardio")return fail("That movement needs its dedicated review or is excluded by your saved restrictions.");
+          if(op.sets!==undefined&&(!Number.isInteger(op.sets)||op.sets<1||op.sets>10)||op.reps!==undefined&&!repOK(op.reps)||op.rest!==undefined&&(!Number.isInteger(op.rest)||op.rest<0||op.rest>600))return fail("One set, rep or rest target is outside the supported range.");
+          for(const k of ["sets","reps","rest"])if(op[k]!==undefined)item[k]=op[k];
+          after=summary(item);if(after===before)continue;
+        }else if(op.op==="reorder"){
+          const anchor=resolve(op.anchor,items.map(i=>i.exId));
+          if(!anchor||anchor.id===src.id||items.filter(i=>i.exId===anchor.id).length!==1||items.some(i=>i.group))return fail("I couldn’t verify the requested exercise order.");
+          items.splice(index,1);const at=items.findIndex(i=>i.exId===anchor.id);
+          if(items[at].kind==="warmup")return fail("Warm-up order needs its own review.");
+          items.splice(at+(op.position==="after"?1:0),0,item);after=item.ex+" "+op.position+" "+anchor.n;
+        }else return fail("An unsupported edit was included.");
+        rows.push({label,before,after});counts[j]++;
+      }
+      if(!items.some(i=>i.kind!=="warmup"&&i.kind!=="rest"))return fail("This would leave a workout empty. Confirm a rest-day change separately.");
+      if(JSON.stringify(day)!==JSON.stringify(o.day))byOccurrence.set(o.week+":"+o.dow,day);
+    }
+    if(counts.some(n=>n===0)||!byOccurrence.size)return fail("At least one requested change did not match an uncompleted workout or was already applied. No part of the bundle was saved.");
+    const grouped=new Map();
+    for(const row of rows){const k=JSON.stringify([row.before,row.after]);if(!grouped.has(k))grouped.set(k,{...row,count:0});grouped.get(k).count++;}
+    if(grouped.size>8)return fail("There are too many different changes to review at once. Choose a smaller scope.");
+    const blocks=program.blocks.flatMap(b=>b.weeks.some(w=>b.days.some(d=>byOccurrence.has(w+":"+d.dow)))?b.weeks.map(w=>({...clone(b),weeks:[w],days:b.days.map(d=>byOccurrence.get(w+":"+d.dow)||clone(d))})): [clone(b)]);
+    return {next:{...clone(program),blocks},rows:[...grouped.values()].map(r=>({label:r.count+" matching workout"+(r.count===1?"":"s"),before:r.before,after:r.after})),count:byOccurrence.size,counts};
+  }
+
+  const outdoorMovement=x=>/\b(?:outdoors?|outside)\b/i.test(String(x?.n||x?.name||x?.ex||""))||String(x?.e||"").split(/[+|]/).includes("cy");
+  const machineFamily=x=>String(x?.e||"").split(/[+|]/).find(k=>["tm","bk","el","rw","ab","sk","st"].includes(k))||null;
+  const steadyMachine=x=>x?.p==="cardio"&&!!machineFamily(x)&&!outdoorMovement(x)&&!/interval|sprint|run/i.test(x.n);
+  function combinedDuration(reps){
+    const s=String(reps??"").trim(),m=/^(\d+(?:\.\d+)?)\s*(min(?:ute)?s?|sec(?:ond)?s?)$/i.exec(s),c=/^(\d+):([0-5]\d)$/.exec(s);
+    const seconds=m?Number(m[1])*(/^m/i.test(m[2])?60:1):c?Number(c[1])*60+Number(c[2]):0;
+    return Number.isSafeInteger(seconds)&&seconds>0?seconds:0;
+  }
+  function combinedCardioDay(items,library,ranked,limit,canChange=()=>true){
+    if(!Array.isArray(items)||!Number.isSafeInteger(limit)||limit<120||!Array.isArray(ranked))return {invalid:"Couldn’t read both cardio preferences."};
+    const get=id=>library.find(x=>x.id===id);
+    const candidates=ranked.filter(steadyMachine),used=new Set(items.map(row=>machineFamily(get(row.exId))).filter(Boolean));
+    const output=[],edits=[];
+    let previous=null;
+    for(let index=0;index<items.length;index++){
+      const row=items[index],exercise=get(row.exId),target=row.target||row;
+      if(row.skipped){output.push({index});continue;}
+      const outside=outdoorMovement(exercise||row),family=machineFamily(exercise),seconds=combinedDuration(target.reps);
+      const long=!!family&&seconds>=limit;
+      if(!outside&&!long){output.push({index});previous=family;continue;}
+      if(!exercise||exercise.p!=="cardio"||row.kind!=="cardio"||row.group||Number(target.sets)!==1||Number(target.rest||0)!==0||!seconds||!canChange(row,index)||/interval|sprint/i.test(exercise.n))
+        return {invalid:"A matching exercise is already logged or is not an unstarted timed steady-cardio block. I need to review that block separately."};
+      // Prefer balanced segments, each strictly below the requested ceiling;
+      // for 20 minutes, two 10-minute machines are the natural default.
+      const n=seconds>=limit?Math.max(2,Math.ceil(seconds/Math.floor(limit/2))):1;
+      if(n>4||Math.floor(seconds/n)<60)return {invalid:"That duration needs a more specific split. No changes were made."};
+      const segments=[],families=new Set();
+      for(let i=0;i<n;i++){
+        const choice=candidates.find(x=>!families.has(machineFamily(x))&&machineFamily(x)!==previous&&
+          (!used.has(machineFamily(x))||machineFamily(x)===family));
+        if(!choice)return {invalid:"There aren’t enough different compatible indoor machines in the saved equipment list to satisfy both preferences."};
+        const f=machineFamily(choice);families.add(f);previous=f;
+        segments.push({exId:choice.id,ex:choice.n,kind:"cardio",sets:1,reps:"",rest:0,load:""});
+      }
+      const allocation=segments.length===1?[{seconds}]:allocateCardioSplit(seconds,segments.map(x=>({exId:x.exId,seconds:null})));
+      if(!allocation||allocation.some(x=>x.seconds>=limit))return {invalid:"I couldn’t divide the cardio time without reaching your limit."};
+      segments.forEach((x,i)=>{const sec=allocation[i].seconds;x.reps=sec%60===0?sec/60+" min":Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0");used.add(machineFamily(get(x.exId)));});
+      edits.push({index,before:exercise.n+" · "+target.reps,after:segments.map(x=>x.ex+" "+x.reps).join(" + "),segments,seconds});
+      output.push({index,segments});
+    }
+    return {edits,output};
+  }
+
+  // Natural-language exercise avoidance opens a scoped review, never a write.
+  function parseNamedAvoidance(raw){
+    if(typeof raw!=="string"||raw.length>200||/[\r\n;?]/.test(raw))return null;
+    let t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/ please$/,"");
+    let scope=null;
+    const suffix=/ (?:just for today|for today only|today only|today|this workout only|for this workout only|just this workout|for (?:all |my )?future workouts|all future workouts|going forward|from now on|permanently)$/.exec(t);
+    if(suffix){scope=/future|forward|from now|permanent/.test(suffix[0])?"program":"current";t=t.slice(0,suffix.index);}
+    const m=/^(?:i (?:don't|do not|dont|didn't|did not) (?:want to do|wanna do|want to keep doing|like doing|like|want)|i (?:would rather not|prefer not to) do|(?:remove|get rid of|take out|drop)) (?:the |my )?(.+)$/.exec(t);
+    if(!m)return null;
+    const name=m[1].trim();
+    if(!/^[a-z0-9][a-z0-9 '()&/-]{1,79}$/.test(name)||/\b(?:and|or|then|if|unless|because|today|tomorrow|future|never|always|workout|program|plan|warmup|warm up|cooldown|cool down|sets?|reps?|pain|hurt)\b/.test(name))return null;
+    return {name,scope};
+  }
+  function avoidanceKey(name){
+    const t=normalize(name).replace(/[^a-z0-9]+/g," ").trim();
+    return /^(?:(?:brisk )?(?:outdoor walks?|outdoor walking|walks? outdoors|walking outdoors|walks? outside|walking outside)|brisk walk outdoors)$/.test(t)?"brisk walk outdoors":t;
+  }
+  function resolveAvoidanceExercise(name,library,ids){
+    const key=avoidanceKey(name),eligible=new Set(ids||[]),rows=library.filter(x=>eligible.has(x.id));
+    const exact=rows.filter(x=>avoidanceKey(x.n)===key);
+    if(exact.length)return exact.length===1?exact[0]:null;
+    const words=key.split(" ").map(w=>w.replace(/s$/,""));
+    const matches=rows.filter(x=>words.every(w=>avoidanceKey(x.n).split(" ").includes(w)));
+    return matches.length===1?matches[0]:null;
+  }
+  function avoidanceScopeReply(raw){
+    const t=normalize(raw).replace(/^(?:yes |yeah |okay |ok )/,"");
+    if(/^(?:(?:just |only |for )?today(?: only)?|just (?:this|for this) workout|this workout(?: only)?|for this workout only)$/.test(t))return "current";
+    if(/^(?:(?:for )?(?:all |my )?future workouts?(?: too| only)?|future|going forward|from now on|permanently|all of them|every workout)$/.test(t))return "program";
+    return null;
+  }
+  function avoidanceChoice(raw,options){
+    const t=normalize(raw).replace(/^(?:i(?:'d| would) (?:like|prefer) |let's (?:do|use) |use |do |the )/,"").replace(/ please$/,"");
+    if(/^(?:(?:i don't know|i dont know|not sure) )?(?:whatever you (?:think|recommend|suggest|choose)(?: is best)?|you (?:choose|decide|pick)|your (?:choice|recommendation)|pick (?:one|the best(?: one)?)|what(?:'s| is) (?:best|your recommendation)|recommend one)$/.test(t)||/^(?:i don't know|i dont know|not sure|recommend)$/.test(t))return "recommend";
+    const key=avoidanceKey(t),exact=options.filter(x=>x.id===t||avoidanceKey(x.n)===key);
+    if(exact.length)return exact.length===1?exact[0].id:null;
+    const prefix=options.filter(x=>avoidanceKey(x.n).startsWith(key+" "));
+    return prefix.length===1?prefix[0].id:null;
+  }
+  function avoidanceApproval(raw){
+    const t=normalize(raw);
+    if(/^(?:yes|yeah|yep|sure|ok|okay|that's fine|sounds good|go ahead|do it|apply it|save it|yes please|that's okay)$/.test(t))return "confirm";
+    if(/^(?:no|nope|not that one|try another|next option|something else|no thanks)$/.test(t))return "next";
+    if(/^(?:cancel|never mind|nevermind|leave it|stop)$/.test(t))return "cancel";
+    return null;
+  }
+  function planAvoidanceReplace(program,occurrences,from,to){
+    if(!program||!Array.isArray(program.blocks)||!Array.isArray(occurrences)||!occurrences.length||!from||!to||from.id===to.id||from.p!==to.p)return {invalid:"No compatible workout change."};
+    const keys=new Set(),selected=new Map(),rows=[];
+    for(const o of occurrences){
+      if(!Number.isInteger(o.week)||o.week<1||o.week>program.weeksTotal||!Number.isInteger(o.dow)||o.dow<0||o.dow>6)return {invalid:"That scheduled workout is ambiguous."};
+      const key=o.week+":"+o.dow;if(keys.has(key))continue;keys.add(key);
+      const blocks=program.blocks.filter(b=>b.weeks.includes(o.week)),days=blocks.length===1?blocks[0].days.filter(d=>d.dow===o.dow):[];
+      if(days.length!==1)return {invalid:"That scheduled workout is ambiguous."};
+      const day=days[0],items=day.items.filter(i=>i.exId===from.id);
+      if(items.length!==1||day.items.some(i=>i.exId===to.id))return {invalid:"The replacement would duplicate or ambiguously change a workout."};
+      if(!selected.has(o.week))selected.set(o.week,new Set());selected.get(o.week).add(o.dow);
+      if(rows.length<8)rows.push({label:day.name+" · week "+o.week,before:from.n+" · "+items[0].reps,after:to.n+" · "+items[0].reps});
+    }
+    const blocks=program.blocks.flatMap(block=>{
+      if(!block.weeks.some(w=>selected.has(w)))return [clone(block)];
+      const groups=[];
+      for(const week of block.weeks){
+        const signature=JSON.stringify([...(selected.get(week)||[])].sort()),last=groups[groups.length-1];
+        if(last&&last.signature===signature)last.weeks.push(week);else groups.push({signature,weeks:[week]});
+      }
+      return groups.map(({signature,weeks})=>{
+        const next={...clone(block),weeks},days=new Set(JSON.parse(signature));
+        for(const day of next.days)if(days.has(day.dow)){
+          const item=day.items.find(i=>i.exId===from.id);item.exId=to.id;item.ex=to.n;item.load="";
+          delete item.exercisePhaseRoutines;delete item.loadBasis;delete item.note;
+        }
+        return next;
+      });
+    });
+    return {next:{...clone(program),blocks},rows,count:keys.size};
+  }
+
+  // Model text is never a verified write receipt.
+  function unverifiedWorkoutChangeClaim(text){
+    const t=String(text||"").normalize("NFKC").replace(/[‘’]/g,"'").toLowerCase();
+    const object="(?:your|the|today's|tomorrow's|my|this) (?:workout(?: routine| plan)?|routine|training (?:plan|program)|exercise (?:plan|routine)|plan|program|schedule|cardio|warm[ -]?up|cool[ -]?down|exercises?|sets|reps|rest)";
+    const action="(?:changed|updated|modified|adjusted|revised|redesigned|saved|edited|replaced|removed|added|swapped)";
+    return new RegExp("\\b(?:i(?:'ve| have)?|we(?:'ve| have)?) (?:already |successfully |now )?"+action+" (?:\\w+ ){0,3}"+object+"\\b|\\b"+object+" (?:has been|have been|is now|are now|was|were) (?:successfully )?"+action+"\\b|^(?:done|all set|changes saved)[!.,:—-]*(?:\\s|$)", "i").test(t.trim());
+  }
+
   // -------- request parsers for program edits --------
   function parseReplace(text) {
     const t = normalize(text);
@@ -1534,7 +1823,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {normalize, scopeOf, intent, parseRoutineEditBundle, routineBundlePlan, parseBulkCardioSplit, bulkCardioDay, unverifiedWorkoutChangeClaim, parseCombinedCardioPreferences, outdoorMovement, machineFamily, steadyMachine, combinedCardioDay, parseNamedAvoidance, resolveAvoidanceExercise, avoidanceScopeReply, avoidanceChoice, avoidanceApproval, planAvoidanceReplace, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;

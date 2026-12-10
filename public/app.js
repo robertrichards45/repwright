@@ -9801,7 +9801,7 @@ function coachChangeProtocol(question) {
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 \`\`\`
-Use only those operations and exercise names from their plan or common gym exercises; use at most 12 operations. Don't copy a load to a different exercise. For corrections to past workouts, during-workout swaps or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
+Use only those operations and exercise names from their plan or common gym exercises; use at most 12 operations. Don't copy a load to a different exercise. For corrections to past workouts, during-workout swaps or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved. Never say a workout or plan was changed, saved or updated merely because you generated advice. Only an actual verified app save can establish that.";
 }
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
@@ -10189,7 +10189,7 @@ function liveCoach(previewOnly = false) {
       if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,quiet:true};
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||RWCoachActions.parseEquipmentCap(words)?.capScope||actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
+      if(cardio||RWCoachActions.parseRoutineEditBundle(words)||routineBundleQuestion()||RWCoachActions.parseBulkCardioSplit(words)||RWCoachActions.parseCombinedCardioPreferences(words)||combinedCardioQuestion()||RWCoachActions.parseNamedAvoidance(words)||namedAvoidanceQuestion()||pending?.avoidanceReview||RWCoachActions.parseEquipmentCap(words)?.capScope||actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
          coachUnscopedPhaseRequest(words)||pairedPhaseQuestion()||pending?.equipmentCapScope||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
@@ -11930,13 +11930,13 @@ function coachAsk(q, question, state, choices = null, extra = null) {
 }
 function offerCoachChange(q, proposal, apply, say = null) {
   const id = coachChangeId();
-  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q});
+  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q,onDecline:proposal.onDecline});
   coachChangeQuestion = null;
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
-    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{})};
+    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.avoidanceReview?{avoidanceReview:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change});
 }
 async function confirmCoachChange(id) {
@@ -11987,11 +11987,13 @@ async function confirmCoachChange(id) {
   }
   return result || {ok:false};
 }
-async function cancelCoachChange(id) {
+async function cancelCoachChange(id,tryNext=false) {
   const message = CHAT.find(m => m.change?.id === id);
   if (!message || message.change.status !== "pending") return;
   message.change.status = "cancelled";
+  const next=coachChangeHandlers.get(id)?.onDecline;
   coachChangeHandlers.delete(id);
+  if(tryNext&&next)return next();
   if(message.change.singleWorkingSetSkip)await workingSetSkipNoWrite(null,"The set-skip review was canceled. Nothing was skipped.");
   else if(message.change.namedSetCorrection)await namedSetCorrectionNoWrite(null,"The correction review was canceled. No set changed.");
   else await coachPost(null, "OK, I didn’t change anything.");
@@ -12603,7 +12605,10 @@ function coachResumeGuided() {
 // The cloud reply may carry one structured proposal. It's validated here against the saved plan and the library,
 // shown as an ordinary change card, and saved only after the athlete confirms. The text is never trusted to save.
 function coachCloudChange(text) {
-  const {text:content, proposal, error} = RWCoachActions.extractProposal(text);
+  const parsed = RWCoachActions.extractProposal(text), {proposal,error}=parsed;
+  const content=RWCoachActions.unverifiedWorkoutChangeClaim(parsed.text)
+    ? (proposal&&!error?"I prepared a proposed change. Nothing has been saved yet. Review it before confirming.":"I haven’t saved a workout change. No valid change was submitted for review. Tell me what you want to change so I can prepare it.")
+    : parsed.text;
   const p = prog();
   if (error) return {content:content + "\n\n(I suggested a plan change but it couldn’t be read. Ask me again.)"};
   if (!proposal) return {content};
@@ -12969,6 +12974,279 @@ async function coachIntervalTimer(q,type) {
 }
 function timedSetCheckInKind(type){return type==="numbered_timed_set"||type==="invalid_numbered_timed_set";}
 const timedSetCheckInHint="In Train, open Guided Coach and say or type an exact set number and seconds, then review the entry. Nothing was logged.";
+// One review, one transaction: both outdoor avoidance and uninterrupted cardio duration.
+const combinedCardioQuestion=()=>coachChangeQuestion?.kind==="combinedCardioScope"?coachChangeQuestion:null;
+function combinedCardioProfile(p,active=null,settings=S){
+  const profile=trainingProfile(p,settings.profile??{});
+  // No inference from the exercises in a workout: use a current confirmed
+  // equipment list, otherwise the saved profile/plan equipment as such.
+  const equipment=active?.equipmentToday?.version===1&&Array.isArray(active.equipmentToday.available)
+    ?confirmedEquipment(active.equipmentToday.available):confirmedEquipment(profile.equipment);
+  return {...profile,equipment};
+}
+function combinedCardioRank(profile){
+  const C=RWCoachActions,goal=String(profile.goals?.[0]||"");
+  const priority=x=>(activityPriority(x,profile)||0)*4-(x.r||0)*3+
+    (C.machineFamily(x)==="el"?2:C.machineFamily(x)==="bk"?1:0)+(/endurance/i.test(goal)&&C.machineFamily(x)==="tm"?1:0);
+  return coachKnownExercises().filter(x=>C.steadyMachine(x)&&allowed(x,profile))
+    .sort((a,b)=>priority(b)-priority(a)||a.n.localeCompare(b.n));
+}
+function combinedCardioOccurrences(p,scope,settings=S,history=SESS,active=ACTIVE,now=new Date()){
+  if(!p||settings.pause||!settings.startDate||!Number.isInteger(p.weeksTotal)||p.weeksTotal>104)return null;
+  const start=parseYmd(settings.startDate);
+  if(!Number.isFinite(+start)||ymd(start)!==settings.startDate)return null;
+  const occurrences=[],seen=new Set();
+  for(let i=scope==="current"?0:1;i<=(scope==="current"?0:735);i++){
+    const date=addDays(now,i);
+    if(ymd(date)<settings.startDate)continue;
+    if(programWeekAt(date,settings.startDate)>p.weeksTotal)break;
+    const o=coachCardioDay(p,date,settings,history,active);
+    if(!o)continue;
+    const key=o.week+":"+o.dow;
+    if(!seen.has(key)){seen.add(key);occurrences.push({week:o.week,dow:o.dow,date:ymd(date),day:o.day});}
+  }
+  return occurrences;
+}
+function combinedCardioBuild(request,scope,rotation=0,settings=S,history=SESS,activeWorkout=ACTIVE,now=new Date(),program=prog()){
+  const C=RWCoachActions,active=scope==="current"?activeWorkout:null;
+  if(active&&(!coachCardioActiveIsToday(active,now)||active.interval||active.outdoorRun||active.phaseTimer||phaseGuideController?.dialog?.isConnected))
+    return {error:"I need today’s workout without a running cardio or phase timer before changing both items."};
+  const profile=combinedCardioProfile(active?PROGS[active.programId]||program:program,active,settings);
+  const ranked=combinedCardioRank(profile);
+  if(!ranked.length)return {error:"Your saved equipment and restrictions do not identify a compatible indoor cardio machine."};
+  const ordered=ranked.slice(rotation).concat(ranked.slice(0,rotation)),lib=coachKnownExercises();
+  const planDay=(items,canChange)=>(request.exactDuration?C.bulkCardioDay:C.combinedCardioDay)(items,lib,ordered,request.continuousLimitSeconds,canChange);
+  const rows=[],changes=[];
+  const collect=(result,label)=>{for(const e of result.edits){const key=JSON.stringify([e.before,e.after]);if(!changes.some(x=>x.key===key))changes.push({key,before:e.before,after:e.after});if(rows.length<8)rows.push({label,before:e.before,after:e.after});}};
+  if(active){
+    const result=planDay(active.exercises,e=>Array.isArray(e.sets)&&e.sets.length===1&&e.sets.every(z=>!recordedSet(e,z)&&!z.feedback&&!z.note));
+    if(result.invalid)return {error:result.invalid};
+    if(!result.edits.length)return {error:"No uncompleted cardio blocks match the requested change today."};
+    collect(result,"Today’s workout");
+    const after=result.output.flatMap(({index,segments})=>segments?segments.map(makeExercise):[cloneEx([active.exercises[index]])[0]]);
+    return {active,after,rows,changes,count:result.edits.length,profile,rankedCount:ranked.length,key:avoidanceStateKey()};
+  }
+  const occurrences=combinedCardioOccurrences(program,scope,settings,history,activeWorkout,now);
+  if(!occurrences?.length)return {error:"I couldn’t identify the scheduled workout(s) for that scope."};
+  const edits=new Map();let count=0;
+  for(const o of occurrences){
+    const result=planDay(o.day.items);
+    if(result.invalid)return {error:result.invalid};
+    if(!result.edits.length)continue;
+    collect(result,o.day.name+" · "+o.date);
+    edits.set(o.week+":"+o.dow,result.output.flatMap(({index,segments})=>segments||[o.day.items[index]]));
+    count+=result.edits.length;
+  }
+  if(!count)return {error:"No uncompleted scheduled cardio blocks match the requested change."};
+  // Refuse a proposal whose actual variants cannot all be presented.
+  if(changes.length>8)return {error:"There are more distinct changes than one review can show. Choose a smaller date range."};
+  const blocks=program.blocks.flatMap(block=>{
+    if(!block.weeks.some(w=>block.days.some(d=>edits.has(w+":"+d.dow))))return [block];
+    return block.weeks.map(week=>({...block,weeks:[week],days:block.days.map(day=>edits.has(week+":"+day.dow)?{...day,items:edits.get(week+":"+day.dow)}:day)}));
+  });
+  return {program,blocks,rows,changes,count,profile,rankedCount:ranked.length,key:avoidanceStateKey(),occurrences:occurrences.map(({week,dow,date})=>({week,dow,date}))};
+}
+async function offerCombinedCardio(q,request,scope,rotation=0,prior=[]){
+  const plan=combinedCardioBuild(request,scope,rotation);
+  if(plan.error)return coachPost(q,plan.error+" Nothing changed.");
+  const recipes=JSON.stringify(plan.changes.map(x=>x.after));
+  if(prior.includes(recipes)){
+    if(rotation+1>=plan.rankedCount)return coachPost(q,"I’ve reviewed the available compatible combinations. Nothing changed.");
+    return offerCombinedCardio(q,request,scope,rotation+1,prior);
+  }
+  const label=scope==="current"?"Today only":"Future scheduled workouts only (not today)";
+  const title=request.exactDuration?"Split all matching "+request.continuousLimitSeconds/60+"-minute cardio blocks":"Indoor cardio with shorter machine blocks",reason=(request.exactDuration?plan.count+" matching steady cardio block"+(plan.count===1?"":"s")+" will be split. ":"Both preferences applied together. ")+"Total planned cardio time is preserved; other exercises are unchanged.";
+  const detail=plan.changes.map(x=>x.before+" becomes "+x.after).join("; ");
+  const confirm="I recommend "+detail+". "+reason+" "+label+". Is that okay?";
+  const reviewRows=plan.changes.map(x=>({label:"Cardio change",before:x.before,after:x.after}));
+  const next=()=>rotation+1<plan.rankedCount?offerCombinedCardio(null,request,scope,rotation+1,[...prior,recipes]):coachPost(null,"There aren’t any more compatible combinations. Nothing changed.");
+  const props={title,rows:reviewRows,reason,scopeLabel:label,major:scope==="program",avoidanceReview:true,onDecline:next,confirm};
+  const valid=()=>avoidanceStateKey()===plan.key;
+  if(plan.active){
+    const expected=guidedWorkoutKey(plan.active),P={title,after:plan.after,diff:plan.changes.map(x=>x.before+" → "+x.after),expectedWorkout:expected};
+    return offerCoachChange(q,props,async()=>{
+      if(!valid())return {ok:false,reason:"review-invalid",message:"The workout or saved restrictions changed. Ask again."};
+      const r=await coachActiveWrite(P,{lease:valid});
+      return r.ok?{...r,message:request.exactDuration?"Saved all "+plan.count+" matching cardio splits in today’s workout. The planned cardio time is unchanged.":"Saved both cardio changes for today. The planned cardio time is unchanged.",after:()=>coachResumeGuided()}:r;
+    });
+  }
+  const expected=JSON.stringify(plan.program),now=new Date(),guard=coachCardioScheduleGuard(now),profileKey=JSON.stringify(plan.profile);
+  guard.matchesOccurrence=(program,settings,history,active)=>{
+    const current=combinedCardioOccurrences(program,scope,settings,history,active,now);
+    return JSON.stringify(current?.map(({week,dow,date})=>({week,dow,date})))===JSON.stringify(plan.occurrences)&&
+      JSON.stringify(combinedCardioProfile(program,null,settings))===profileKey;
+  };
+  return offerCoachChange(q,props,async()=>{
+    if(!valid())return {ok:false,reason:"review-invalid",message:"The plan or saved restrictions changed. Ask again."};
+    const r=await coachProgramWrite(plan.program.id,expected,plan.blocks,"Coach: "+title,guard);
+    return r.ok?{ok:true,message:(request.exactDuration?"Saved all "+plan.count+" matching cardio splits. ":"Saved both cardio changes in "+plan.count+" scheduled cardio blocks. ")+label+".",undo:{type:"program",programId:plan.program.id,after:JSON.stringify(r.stored),at:r.stored.revisions[0].at}}:r;
+  });
+}
+async function coachCombinedCardio(q,request){
+  coachChangeQuestion=null;
+  for(const {change} of CHAT)if(change?.status==="pending"){change.status="stale";coachChangeHandlers.delete(change.id);}
+  if(request.invalid)return coachPost(q,"I heard both cardio preferences. Please tell me which scope applies to both and the uninterrupted duration you want to avoid. Nothing changed.");
+  if(request.scope)return offerCombinedCardio(q,request,request.scope);
+  return coachAsk(q,(request.exactDuration?"I’ll find every steady cardio machine block lasting exactly "+request.continuousLimitSeconds/60+" minutes and split it into shorter segments.":"Got it: no outdoor exercises and no "+request.continuousLimitSeconds/60+" minutes straight on one machine.")+" Should I change today only or future workouts?",
+    {kind:"combinedCardioScope",request,key:avoidanceStateKey()},[["current","Today only"],["program","Future workouts"]]);
+}
+async function answerCombinedCardio(q,asked){
+  if(Date.now()-asked.at>=15*60000||asked.key!==avoidanceStateKey()){coachChangeQuestion=null;return coachPost(q,"The review expired or your workout changed. Ask again. Nothing changed.");}
+  if(["cancel","next"].includes(RWCoachActions.avoidanceApproval(q))){coachChangeQuestion=null;return coachPost(q,"Okay. Nothing changed.");}
+  const scope=RWCoachActions.avoidanceScopeReply(q);
+  if(!scope)return coachPost(q,asked.request.exactDuration?"Today only, or future workouts? I’ll include every matching cardio machine block.":"Today only, or future workouts? I will apply both preferences together.");
+  coachChangeQuestion=null;return offerCombinedCardio(q,asked.request,scope);
+}
+
+// A single reviewed transaction for scheduled mixed edits.
+const routineBundleQuestion=()=>coachChangeQuestion?.kind==="routineBundleScope"?coachChangeQuestion:null;
+async function coachRoutineBundle(q,request,scope=request.scope){
+  if(request.invalid)return coachPost(q,"I heard several changes but couldn’t resolve every part. Nothing changed. Clarify the unresolved exercise or target.");
+  if(!scope){
+    for(const {change} of CHAT)if(change?.status==="pending"){change.status="stale";coachChangeHandlers.delete(change.id);}
+    return coachAsk(q,"Should I make all of these changes just for today’s workout, or in future workouts?",
+      {kind:"routineBundleScope",request,key:avoidanceStateKey()},[["current","Today only"],["program","Future workouts"]]);
+  }
+  coachChangeQuestion=null;
+  if(scope==="current"&&ACTIVE)return coachPost(q,"This workout is in progress. I won’t overwrite logged sets with a scheduled plan edit. I can review the remaining exercises separately.");
+  const p=prog(),now=new Date(),occurrences=combinedCardioOccurrences(p,scope);
+  if(!occurrences?.length)return coachPost(q,"I couldn’t identify uncompleted scheduled workouts for that scope. Nothing changed.");
+  const profile=combinedCardioProfile(p),lib=coachKnownExercises();
+  const plan=RWCoachActions.routineBundlePlan(p,occurrences,request.operations,lib,x=>allowed(x,profile)&&!setModesFor(x).timed&&!setModesFor(x).assisted&&!setModesFor(x).sides);
+  if(plan.invalid)return coachPost(q,plan.invalid+" Nothing changed.");
+  const key=avoidanceStateKey(),expected=JSON.stringify(p),guard=coachCardioScheduleGuard(now),signature=JSON.stringify(occurrences.map(({week,dow,date})=>({week,dow,date})));
+  guard.matchesOccurrence=(program,settings,history,active)=>{
+    const fresh=combinedCardioOccurrences(program,scope,settings,history,active,now);
+    return JSON.stringify(fresh?.map(({week,dow,date})=>({week,dow,date})))===signature&&
+      JSON.stringify(combinedCardioProfile(program,null,settings))===JSON.stringify(profile);
+  };
+  const title="Update "+plan.count+" scheduled workout"+(plan.count===1?"":"s"),label=scope==="current"?"Today only":"Future scheduled workouts only (not today)";
+  return offerCoachChange(q,{title,rows:plan.rows,reason:"All requested edits are reviewed together. Unrelated exercises and completed workouts stay unchanged.",scopeLabel:label,major:scope==="program",avoidanceReview:true,
+    confirm:plan.rows.map(r=>r.before+" → "+r.after).join("; ")+". "+label+". Save all these changes?"},async()=>{
+    if(key!==avoidanceStateKey())return {ok:false,reason:"review-invalid",message:"The workout, plan or restrictions changed. Ask again."};
+    const result=await coachProgramWrite(p.id,expected,plan.next.blocks,"Coach: "+title,guard);
+    return result.ok?{ok:true,message:"Saved and verified all "+request.operations.length+" requested changes in "+plan.count+" scheduled workout"+(plan.count===1?"":"s")+". "+label+".",undo:{type:"program",programId:p.id,after:JSON.stringify(result.stored),at:result.stored.revisions[0].at}}:result;
+  });
+}
+async function answerRoutineBundle(q,asked){
+  const C=RWCoachActions;
+  if(Date.now()-asked.at>=15*60000||asked.key!==avoidanceStateKey()){coachChangeQuestion=null;return coachPost(q,"The review expired or the workout changed. Ask again. Nothing changed.");}
+  if(["cancel","next"].includes(C.avoidanceApproval(q))){coachChangeQuestion=null;return coachPost(q,"Okay, nothing changed.");}
+  const scope=C.avoidanceScopeReply(q);
+  if(!scope)return coachPost(q,"Today only, or future workouts?");
+  coachChangeQuestion=null;return coachRoutineBundle(q,asked.request,scope);
+}
+
+// Scoped natural exercise substitutions with ranked recommendations.
+const namedAvoidanceQuestion=()=>["avoidScope","avoidChoice"].includes(coachChangeQuestion?.kind)?coachChangeQuestion:null;
+function avoidanceStateKey(){
+  return JSON.stringify([prog(),S.startDate,S.pause,S.dayOverrides,S.profile,ACTIVE?guidedWorkoutKey(ACTIVE):null,ymd(),SESS.map(s=>[s.id,s.programId,s.wk,s.dow])]);
+}
+function avoidanceSource(request){
+  const p=prog(),ids=[...(ACTIVE?.exercises||[]).filter(e=>!e.skipped).map(e=>e.exId),...(p?.blocks||[]).flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)))];
+  return RWCoachActions.resolveAvoidanceExercise(request.name,coachKnownExercises(),ids);
+}
+function avoidanceOccurrences(p,source,scope,settings=S,history=SESS,active=ACTIVE,now=new Date()){
+  if(!p||settings.pause||!settings.startDate||!Number.isInteger(p.weeksTotal)||p.weeksTotal>104)return null;
+  const start=parseYmd(settings.startDate);
+  if(!Number.isFinite(+start)||ymd(start)!==settings.startDate)return null;
+  const out=[],seen=new Set();
+  for(let i=scope==="current"?0:1;i<=(scope==="current"?0:735);i++){
+    const date=addDays(now,i);
+    if(ymd(date)<settings.startDate)continue;
+    if(programWeekAt(date,settings.startDate)>p.weeksTotal)break;
+    const occurrence=coachCardioDay(p,date,settings,history,active);
+    if(!occurrence)continue;
+    const {week,dow,day}=occurrence,key=week+":"+dow,matches=day.items.filter(item=>item.exId===source.id);
+    if(matches.length>1)return null;
+    if(matches.length&&!seen.has(key)){seen.add(key);out.push({week,dow,date:ymd(date)});}
+  }
+  return out;
+}
+function avoidanceContext(source,scope){
+  const p=prog(),now=new Date(),active=scope==="current"?ACTIVE:null;
+  if(active){
+    if(!coachCardioActiveIsToday(active,now))return {error:"The open workout is not verified as today’s workout. No change was made."};
+    const matches=active.exercises.filter(e=>!e.skipped&&e.exId===source.id);
+    if(matches.length!==1)return {error:"I couldn’t find one exact matching exercise in today’s active workout."};
+    const exercise=matches[0],profile=combinedCardioProfile(PROGS[active.programId]||p,active),eq=profile.equipment;
+    const ranked=rankSwaps(exercise,eq,active.exercises,profile).filter(({x})=>equipmentModeFit(exercise,x)&&!namedActiveSwapIssue(active,exercise,x));
+    return {active,exercise,ranked,key:avoidanceStateKey(),scope,source};
+  }
+  const occurrences=avoidanceOccurrences(p,source,scope);
+  if(!occurrences?.length)return {error:"I couldn’t identify an uncompleted scheduled workout containing that exercise for this scope."};
+  const profile=combinedCardioProfile(p),eq=profile.equipment,fake={exId:source.id,uid:"avoidance-source",kind:kindOf(source),...setModesFor(source)};
+  const ranked=rankSwaps(fake,eq,[fake],profile).filter(({x})=>equipmentModeFit(fake,x)&&!RWCoachActions.planAvoidanceReplace(p,occurrences,source,x).invalid);
+  return {p,occurrences,ranked,key:avoidanceStateKey(),scope,source};
+}
+function avoidanceOptions(ctx){
+  const isWalk=/\bwalk\b/i.test(ctx.source.n);
+  return ctx.ranked.filter(({x})=>!isWalk||!/outdoor|run|sprint|interval/i.test(x.n))
+    .filter(({x})=>!/\bdeadlift\b/i.test(x.n)||!(trainingProfile(ctx.p).limits||[]).includes("spine")).slice(0,3);
+}
+function avoidanceRecheck(ctx,to){
+  if(avoidanceStateKey()!==ctx.key)return false;
+  const fresh=avoidanceContext(ctx.source,ctx.scope);
+  return !fresh.error&&avoidanceOptions(fresh).some(({x})=>x.id===to.id);
+}
+async function coachNamedAvoidance(q,request,source,scope=request.scope){
+  for(const {change} of CHAT)if(change?.status==="pending"){change.status="stale";coachChangeHandlers.delete(change.id);}
+  if(!scope)return coachAsk(q,"No problem. Should I replace "+source.n+" just for today, or in future workouts too?",
+    {kind:"avoidScope",request,sourceId:source.id,key:avoidanceStateKey()},[["current","Today only"],["program","Future workouts"]]);
+  const ctx=avoidanceContext(source,scope);
+  if(ctx.error)return coachPost(q,ctx.error+" Nothing changed.");
+  const options=avoidanceOptions(ctx);
+  if(!options.length)return coachPost(q,"I don’t have a compatible replacement for "+source.n+" with your equipment and restrictions. Your saved equipment and restrictions leave no compatible option. We can review another change. Nothing changed.");
+  return coachAsk(q,"I can offer "+options.map(({x})=>x.n).join(", ")+". Which would you prefer? You can also ask me to choose.",
+    {kind:"avoidChoice",ctx,options},[...options.map(({x})=>[x.id,x.n]),["recommend","You choose"]]);
+}
+async function offerAvoidanceChoice(q,ctx,options,index,recommended){
+  const choice=options[index],to=choice?.x;
+  if(!to)return coachPost(q,"I’ve gone through the compatible options I found. Nothing changed.");
+  if(!avoidanceRecheck(ctx,to))return coachPost(q,"The workout, schedule or restrictions changed. Ask again before changing anything.");
+  const name=ctx.source.n,label=ctx.scope==="current"?"Today only":"Future workouts only (not today)";
+  const reason="It keeps the same training pattern and fits your saved equipment and restrictions. "+(choice.reasons||[]).join("; ")+".";
+  const onDecline=recommended?()=>offerAvoidanceChoice(null,ctx,options,index+1,true):null;
+  const confirm=(recommended?"My recommendation is ":"I’ll use ")+to.n+" instead of "+name+" ("+label.toLowerCase()+"). "+reason+" Is that okay?";
+  if(ctx.active){
+    const result=prepareActiveSwap(ctx.active,ctx.exercise,to);
+    if(result.error)return coachPost(q,result.error+" Nothing changed.");
+    return offerCoachChange(q,{title:"Replace "+name+" with "+to.n,rows:[{label:"Remaining sets",before:name+" × "+result.open,after:to.n+" × "+result.open}],reason,scopeLabel:label,avoidanceReview:true,onDecline,confirm},async()=>{
+      if(!avoidanceRecheck(ctx,to))return {ok:false,reason:"review-invalid",message:"The workout or restrictions changed. Ask again."};
+      const saved=await RWDB.get("kv","active").catch(()=>null);
+      if(guidedWorkoutKey(saved)!==result.expected||!avoidanceRecheck(ctx,to))return {ok:false,reason:"review-invalid",message:"The workout changed. Ask again."};
+      const r=await coachActiveWrite(result.P,{lease:()=>avoidanceRecheck(ctx,to)});
+      return r.ok?{...r,message:"Swapped the remaining work to "+to.n+". Completed records are unchanged.",after:()=>coachResumeGuided()}:r;
+    });
+  }
+  const plan=RWCoachActions.planAvoidanceReplace(ctx.p,ctx.occurrences,ctx.source,to);
+  if(plan.invalid)return coachPost(q,plan.invalid+" Nothing changed.");
+  const expected=JSON.stringify(ctx.p),now=new Date(),guard=coachCardioScheduleGuard(now);
+  guard.matchesOccurrence=(p,settings,history,active)=>JSON.stringify(avoidanceOccurrences(p,ctx.source,ctx.scope,settings,history,active,now))===JSON.stringify(ctx.occurrences)&&JSON.stringify(settings.profile)===JSON.stringify(S.profile);
+  return offerCoachChange(q,{title:"Replace "+name+" with "+to.n,rows:plan.rows,reason,scopeLabel:label,major:ctx.scope==="program",avoidanceReview:true,onDecline,confirm},async()=>{
+    if(!avoidanceRecheck(ctx,to))return {ok:false,reason:"review-invalid",message:"The plan, schedule or restrictions changed. Ask again."};
+    const r=await coachProgramWrite(ctx.p.id,expected,plan.next.blocks,"Coach: replace "+name+" with "+to.n,guard);
+    return r.ok?{ok:true,message:"Saved "+to.n+" in "+plan.count+" scheduled workout"+(plan.count===1?"":"s")+". "+label+".",undo:{type:"program",programId:ctx.p.id,after:JSON.stringify(r.stored),at:r.stored.revisions[0].at}}:r;
+  });
+}
+async function answerNamedAvoidance(q,asked){
+  const C=RWCoachActions;
+  if(Date.now()-asked.at>=15*60000){coachChangeQuestion=null;return coachPost(q,"That review expired. Ask again. Nothing changed.");}
+  if(["cancel","next"].includes(C.avoidanceApproval(q))){coachChangeQuestion=null;return coachPost(q,"Okay, nothing changed.");}
+  if(asked.kind==="avoidScope"){
+    const scope=C.avoidanceScopeReply(q);
+    if(!scope)return coachPost(q,"Should I change it today only, or for future workouts? Nothing changed.");
+    coachChangeQuestion=null;
+    const source=EXI.get(asked.sourceId);
+    if(!source||asked.key!==avoidanceStateKey())return coachPost(q,"The workout or plan changed. Ask again. Nothing changed.");
+    return coachNamedAvoidance(q,asked.request,source,scope);
+  }
+  const choice=C.avoidanceChoice(q,asked.options.map(({x})=>x));
+  if(!choice)return coachPost(q,"Choose one of the listed exercises, or ask me to recommend one. Nothing changed.");
+  coachChangeQuestion=null;
+  return offerAvoidanceChoice(q,asked.ctx,asked.options,choice==="recommend"?0:asked.options.findIndex(({x})=>x.id===choice),choice==="recommend");
+}
+
 async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
@@ -12976,6 +13254,27 @@ async function coachChangeTurn(q, stage = "all") {
   if(RWGuided.isUnscopedPresentPain?.(q)){
     await coachPost(q,presentPainReadOnly,{movementNoWriteAt:Date.now()});
     return true;
+  }
+  const combined=C.parseCombinedCardioPreferences(q)||C.parseBulkCardioSplit(q);
+  if(combined){await coachCombinedCardio(q,combined);return true;}
+  if(stage!=="requests"&&combinedCardioQuestion()){await answerCombinedCardio(q,combinedCardioQuestion());return true;}
+  if(stage!=="requests"&&routineBundleQuestion()){await answerRoutineBundle(q,routineBundleQuestion());return true;}
+  const mixed=C.parseRoutineEditBundle(q);
+  if(mixed&&(mixed.invalid||mixed.operations?.length>1)){await coachRoutineBundle(q,mixed);return true;}
+  const avoidance=C.parseNamedAvoidance(q),source=avoidance&&avoidanceSource(avoidance);
+  if(source){await coachNamedAvoidance(q,avoidance,source);return true;}
+  if(stage!=="requests"&&namedAvoidanceQuestion()){await answerNamedAvoidance(q,namedAvoidanceQuestion());return true;}
+  const avoidancePending=stage!=="requests"&&pendingCoachChange();
+  if(avoidancePending?.avoidanceReview){
+    const direction=C.avoidanceApproval(q);
+    if(direction){
+      await chatAppend({role:"user",content:q,local:true});
+      if(direction==="confirm")await confirmCoachChange(avoidancePending.id);
+      else if(direction==="next")await cancelCoachChange(avoidancePending.id,true);
+      else await cancelCoachChange(avoidancePending.id);
+      return true;
+    }
+    if(coachApprovalDirection(text,parsed)){await coachPost(q,"Say yes to approve, no for another option, or cancel. Nothing changed.");return true;}
   }
   const namedCorrection=coachNamedSetCorrectionRequest(q);
   if(namedCorrection){await coachNamedSetCorrection(q,namedCorrection);return true;}
@@ -13109,6 +13408,8 @@ async function coachChangeTurn(q, stage = "all") {
   if (food) { await coachNutrition(q, food); return true; }
   const cardio = C.parseCardioSplit(q)||C.parseCardioSection(q);
   if (cardio) { await coachCardioSection(q, cardio); return true; }
+  const bundle=C.parseRoutineEditBundle(q);
+  if(bundle&&!(ACTIVE&&bundle.operations?.length===1)){await coachRoutineBundle(q,bundle);return true;}
   const replace = C.parseReplace(q);
   if (replace) { await coachReplace(q, replace, replace.scope); return true; }
   const remaining = ACTIVE && C.parseRemaining(q);
@@ -13131,7 +13432,8 @@ async function coachChangeTurn(q, stage = "all") {
     await coachAsk(q, C.scopeQuestion("general").question, {kind:"general"}, C.scopeQuestion("general").choices);
     return true;
   }
-  if (want.general || (want.scope && !want.goal)) { await coachResume(q, {kind:"general"}, want.scope || "program"); return true; }
+  if (want.general&&!/\b(?:redesign|rebuild|redo|rework|rearrange|reorganize)\b/.test(text)) { await coachResume(q, {kind:"general"}, want.scope || "program"); return true; }
+  if(want.scope&&!want.goal&&!/\b(?:redesign|rebuild|redo|rework|rearrange|reorganize|add|remove|change|modify|adjust|replace|reorder|set)\b/.test(text)){await coachResume(q,{kind:"general"},want.scope);return true;}
   return false; // goal changes and redesigns go to the cloud Coach, which can return a structured proposal.
 }
 async function coachResume(q, asked, scope) {

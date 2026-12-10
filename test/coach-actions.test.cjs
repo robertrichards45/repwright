@@ -1278,3 +1278,115 @@ test("sparse bilateral History corrections select verified original labels inste
   assert.equal(plan(req).proposal.rows[0].label,"Set 2");
   assert.equal(C.planHistoryCorrection(SESSIONS,{...req,set:2},LIB,NOW).proposal.rows[0].label,"Set 2");
 });
+
+test("named avoidance handles natural speech and asks scope without guessing",()=>{
+  for(const words of ["I don't want to do outdoor walks","I didn’t wanna do outdoor walks","Coach, I don't like doing outdoor walking","get rid of outdoor walks"])
+    assert.deepEqual(C.parseNamedAvoidance(words),{name:words.includes("walking")?"outdoor walking":"outdoor walks",scope:null});
+  assert.deepEqual(C.parseNamedAvoidance("I don't want to do squats today"),{name:"squats",scope:"current"});
+  assert.deepEqual(C.parseNamedAvoidance("I don't want to do squats going forward"),{name:"squats",scope:"program"});
+  for(const words of ["Should I stop squats?","I don't want to do squats and deadlifts","I don't want to do squats if my back hurts","drop the last set of rows"])
+    assert.equal(C.parseNamedAvoidance(words),null,words);
+  assert.equal(C.resolveAvoidanceExercise("outdoor walks",LIB,["brisk-walk-outdoors","treadmill-run"]).id,"brisk-walk-outdoors");
+  assert.equal(C.resolveAvoidanceExercise("squats",LIB,["back-squat"]).id,"back-squat");
+  assert.equal(C.resolveAvoidanceExercise("squats",LIB,["back-squat","front-squat"]),null);
+  assert.equal(C.resolveAvoidanceExercise("outdoor walks",LIB,["back-squat"]),null);
+  assert.equal(C.avoidanceScopeReply("all future workouts"),"program");
+  assert.equal(C.avoidanceScopeReply("just today"),"current");
+  assert.equal(C.avoidanceScopeReply("today and future workouts"),null);
+});
+test("Coach recommendation requires exact approval and supports next choice",()=>{
+  const options=[{id:"el",n:"Elliptical — steady"},{id:"bk",n:"Spin bike — steady"}];
+  for(const words of ["I don't know, whatever you think","whatever you think is best","you choose","not sure","pick the best one"])
+    assert.equal(C.avoidanceChoice(words,options),"recommend",words);
+  assert.equal(C.avoidanceChoice("elliptical",options),"el");
+  assert.equal(C.avoidanceApproval("yes"),"confirm");
+  assert.equal(C.avoidanceApproval("no"),"next");
+  assert.equal(C.avoidanceApproval("cancel"),"cancel");
+  assert.equal(C.avoidanceApproval("yes but not that"),null);
+});
+test("named replacement changes only selected future occurrences, not today or completed templates",()=>{
+  const from=LIB.find(x=>x.id==="brisk-walk-outdoors"),to=LIB.find(x=>x.id==="elliptical-steady");
+  const item={exId:from.id,ex:from.n,kind:"cardio",sets:1,reps:"20 min",rest:0,load:"",note:"outdoors"};
+  const p={id:"p",weeksTotal:3,blocks:[{name:"phase",weeks:[1,2,3],days:[{dow:1,name:"Monday",items:[{...item}]},{dow:3,name:"Wednesday",items:[{...item}]}]}]};
+  const original=JSON.stringify(p),r=C.planAvoidanceReplace(p,[{week:1,dow:3},{week:2,dow:1},{week:2,dow:3}],from,to);
+  assert.equal(r.count,3);assert.equal(JSON.stringify(p),original);
+  const day=(w,d)=>r.next.blocks.find(b=>b.weeks.includes(w)).days.find(x=>x.dow===d).items[0];
+  assert.equal(day(1,1).exId,from.id);assert.equal(day(1,3).exId,to.id);assert.equal(day(2,1).reps,"20 min");assert.equal(day(3,3).exId,from.id);
+  assert.equal(day(1,3).note,undefined);
+  p.blocks[0].days[0].items.push({...item,exId:to.id});
+  assert.ok(C.planAvoidanceReplace(p,[{week:2,dow:1}],from,to).invalid);
+});
+
+test("combined cardio preferences recognize both clauses and preserve scope",()=>{
+  const phrase="I don’t wanna do any outdoor exercises, and also I don’t wanna do 20 minutes straight on a machine";
+  assert.deepEqual(C.parseCombinedCardioPreferences(phrase),{avoidOutdoor:true,continuousLimitSeconds:1200,scope:null});
+  assert.equal(C.parseCombinedCardioPreferences(phrase+" today only").scope,"current");
+  assert.equal(C.parseCombinedCardioPreferences(phrase+" going forward").scope,"program");
+  assert.equal(C.parseCombinedCardioPreferences("I don't want to do outdoor walks"),null);
+  assert.equal(C.parseCombinedCardioPreferences(phrase+" and remove all squats").invalid,true);
+});
+test("combined cardio planner preserves total time and unrelated exercises while enforcing both constraints",()=>{
+  const ids=["elliptical-steady","spin-bike-steady","incline-treadmill-walk"];
+  const candidates=ids.map(id=>LIB.find(x=>x.id===id));
+  const outdoor={exId:"brisk-walk-outdoors",kind:"cardio",sets:1,reps:"20 min",rest:0};
+  const long={exId:"incline-treadmill-walk",kind:"cardio",sets:1,reps:"20 min",rest:0};
+  const lift={exId:"back-squat",kind:"main",sets:3,reps:"5",rest:180};
+  const r=C.combinedCardioDay([lift,outdoor],LIB,candidates,1200);
+  assert.equal(r.edits.length,1);assert.deepEqual(r.output[0],{index:0});
+  assert.equal(r.edits[0].seconds,1200);
+  assert.deepEqual(r.edits[0].segments.map(x=>[x.exId,x.reps]),[["elliptical-steady","10 min"],["spin-bike-steady","10 min"]]);
+  const second=C.combinedCardioDay([lift,long],LIB,candidates,1200);
+  assert.equal(second.edits[0].seconds,1200);
+  assert.ok(second.edits[0].segments.every(x=>x.reps==="10 min"));
+  assert.ok(C.combinedCardioDay([outdoor],LIB,candidates.slice(0,1),1200).invalid);
+  assert.ok(C.combinedCardioDay([outdoor],LIB,candidates,1200,()=>false).invalid);
+  assert.ok(C.combinedCardioDay([{...outdoor,rest:30}],LIB,candidates,1200).invalid);
+  assert.equal(C.combinedCardioDay([lift],LIB,candidates,1200).edits.length,0);
+});
+
+test("cloud workout-change claims cannot be treated as verified saves",()=>{
+  for(const s of ["I've changed your workout routine.","I have updated your plan.","Your workout has been updated.","Done!","Changes saved."])
+    assert.equal(C.unverifiedWorkoutChangeClaim(s),true,s);
+  for(const s of ["I recommend changing your workout.","I can update your plan.","Would you like me to change your workout?","Your workout can be updated."])
+    assert.equal(C.unverifiedWorkoutChangeClaim(s),false,s);
+});
+
+test("bulk cardio duration requests do not require a named machine",()=>{
+  for(const q of ["Break up all 20-minute cardio blocks into shorter segments","All cardio events that are 20 minute long I wanna break up into shorter segments","I don't want to do 20 minutes straight on any cardio machine","Split every twenty minute cardio session into shorter segments"])
+    assert.deepEqual(C.parseBulkCardioSplit(q),{avoidOutdoor:false,continuousLimitSeconds:1200,exactDuration:true,scope:null},q);
+  assert.equal(C.parseBulkCardioSplit("Anytime I have a 20-minute stretch on a cardio machine, I want to break it up into shorter segments").scope,"program");
+  assert.equal(C.parseBulkCardioSplit("Split all 20 minute cardio blocks today only").scope,"current");
+  assert.equal(C.parseBulkCardioSplit("Split all 20 minute cardio blocks going forward").scope,"program");
+  for(const q of ["Split my 20 minute elliptical into 10 minutes on the bike","Should I split all 20 minute cardio blocks?","Split all 20 minute cardio blocks and delete all squats"])assert.equal(C.parseBulkCardioSplit(q),null,q);
+});
+test("bulk cardio splits every exact-duration steady block and leaves other times and lifting unchanged",()=>{
+  const lib=LIB,candidates=["elliptical-steady","spin-bike-steady","incline-treadmill-walk"].map(id=>lib.find(x=>x.id===id));
+  const cardio=(exId,reps,rest=0)=>({exId,kind:"cardio",sets:1,reps,rest});
+  const items=[cardio("elliptical-steady","20 min"),{exId:"back-squat",kind:"main",sets:3,reps:"5",rest:180},cardio("spin-bike-steady","20:00"),cardio("incline-treadmill-walk","30 min"),cardio("spin-bike-intervals","20 min",60),cardio("brisk-walk-outdoors","20 min")];
+  const before=JSON.stringify(items),r=C.bulkCardioDay(items,lib,candidates,1200);
+  assert.equal(r.edits.length,2);assert.equal(JSON.stringify(items),before);
+  assert.deepEqual(r.edits.map(e=>e.index),[0,2]);
+  for(const e of r.edits){assert.equal(e.seconds,1200);assert.equal(e.segments.length,2);assert.ok(e.segments.every(x=>x.reps==="10 min"));assert.notEqual(e.segments[0].exId,e.segments[1].exId);}
+  assert.ok(C.bulkCardioDay(items,lib,candidates,1200,()=>false).invalid);
+  assert.ok(C.bulkCardioDay(items,lib,candidates.slice(0,1),1200).invalid);
+});
+
+test("mixed routine commands preserve all clauses and scope",()=>{
+  const r=C.parseRoutineEditBundle("Replace back squat with leg press and change dumbbell curl to 3 sets of 12 and move dumbbell curl before leg press going forward");
+  assert.equal(r.scope,"program");assert.deepEqual(r.operations.map(x=>x.op),["replace","prescribe","reorder"]);
+  assert.equal(C.parseRoutineEditBundle("Remove back squat and do something confusing today"),null);
+  assert.equal(C.parseRoutineEditBundle("Set dumbbell curl to 12 reps today").scope,"current");
+});
+test("mixed routine edits are atomic across selected future occurrences",()=>{
+  const lib=LIB, item=(id)=>({exId:id,ex:lib.find(x=>x.id===id).n,kind:"acc",sets:3,reps:"8",rest:90,load:""});
+  const day={dow:1,name:"Lower",items:[item("back-squat"),item("dumbbell-curl")]};
+  const p={id:"p",weeksTotal:3,blocks:[{weeks:[1,2,3],name:"Build",days:[day]}]};
+  const q=C.parseRoutineEditBundle("Replace back squat with leg press standard stance and change dumbbell curl to 3 sets of 12 and move dumbbell curl before leg press standard stance going forward");
+  const before=JSON.stringify(p),r=C.routineBundlePlan(p,[{week:2,dow:1,day},{week:3,dow:1,day}],q.operations,lib);
+  assert.equal(r.invalid,undefined,r.invalid);assert.equal(r.count,2);assert.equal(JSON.stringify(p),before);
+  assert.deepEqual(r.next.blocks.find(b=>b.weeks.includes(1)).days[0],day);
+  const updated=r.next.blocks.find(b=>b.weeks.includes(2)).days[0].items;
+  assert.deepEqual(updated.map(x=>x.exId),["dumbbell-curl","leg-press-standard-stance"]);assert.equal(updated[0].reps,"12");
+  assert.ok(C.routineBundlePlan(p,[{week:2,dow:1,day}],q.operations,lib,x=>x.id!=="leg-press-standard-stance").invalid);
+  assert.ok(C.routineBundlePlan(p,[{week:2,dow:1,day}],[...q.operations,{op:"remove",exercise:"unknown thing"}],lib).invalid);
+});
