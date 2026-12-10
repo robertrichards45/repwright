@@ -76,3 +76,17 @@ test('unusable placeholder names do not silently arm a wake phrase', () => {
     assert.strictEqual(W.matchesCoachWake(name, 'Hey Coach', 0.99, true), false, name);
   }
 });
+
+test('settings and native wake matching agree, including the explicit fallback', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const helper = src.match(/function coachWakeName\(name=cnameOf\(\)\)\{[\s\S]*?\n\}/);
+  assert.ok(helper, 'wake name helper exists');
+  const pick = require('node:vm').runInNewContext(helper[0]+';coachWakeName');
+  for (const name of ['Coach','Asshole','Big Mike','Zorvani','O’Malley','José','नमस्ते','XXX','123','🤖','!!!','<script>','']) {
+    const expected = W.coachWakePhrase(name) || 'hey coach';
+    assert.strictEqual(W.coachWakePhrase(pick(name)), expected, name);
+    assert.strictEqual(W.matchesCoachWake(pick(name), expected, 0.97, true), true, name);
+  }
+  assert.match(src, /Hands-free wake phrase: “Hey \$\{esc\(coachWakeName\(\)\)\}”/);
+  assert.match(src, /const name=coachWakeName\(\);\s*if\(coachWakeArmed!==name\)/);
+});
