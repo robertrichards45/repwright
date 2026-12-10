@@ -65,3 +65,16 @@ test('backup restore never silently drops malformed or duplicate local workout t
  assert.equal(G.mergeBackup(null,incoming).added,1);
  assert.equal(G.mergeBackup({targets:[]},incoming).added,1);
 });
+
+test('adding or removing workout targets never silently drops damaged existing records',()=>{
+ const now=at(12,7), valid=G.add(null,raw,[],now), entry=valid.targets[0];
+ for(const local of [{targets:[entry,{id:'broken'}]},{targets:[entry,entry]},
+   {targets:[entry,...Array.from({length:8},(_,i)=>({...entry,id:'more-'+i}))]},{}]){
+   const before=JSON.stringify(local);
+   assert.throws(()=>G.add(local,{...raw,id:'new-target'},[],now),/Existing workout targets need review/);
+   assert.throws(()=>G.remove(local,entry.id),/Existing workout targets need review/);
+   assert.equal(JSON.stringify(local),before);
+ }
+ assert.equal(G.add({targets:[]},raw,[],now).targets.length,1);
+ assert.deepEqual(G.remove(valid,entry.id),{targets:[]});
+});
