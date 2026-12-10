@@ -415,7 +415,7 @@
     if (spoken || logFor) {
       const reps = readNumber(spoken ? spoken[1] : logFor[3]), load = Number(spoken ? spoken[2] : logFor[1]);
       const unitWord = spoken ? (/(kg|kilograms?)$/.test(text) ? "kg" : /(pounds?|lbs?)$/.test(text) ? "lb" : null) : logFor[2] ? (/^k/.test(logFor[2]) ? "kg" : "lb") : null;
-      if (Number.isInteger(reps) && reps > 0 && reps <= 100 && load >= 0 && load <= 2000) return {type:"set", reps, load, unit:unitWord, bodyweight:false};
+      if (Number.isInteger(reps) && reps > 0 && reps <= 100 && load >= 0 && load <= 2000) { if (/\?/.test(input)) return {type:"question", text:input.trim()}; return {type:"set", reps, load, unit:unitWord, bodyweight:false}; }
     }
     const edit=/^(?:edit|open the editor for) (?:(?:my|the) )?(?:(current|active|today's|this|past|completed|last logged|last|latest|next scheduled|next|future|saved) )?(workout|session|plan|program)$/.exec(text);
     if(edit){
@@ -538,6 +538,7 @@
       if (Number.isInteger(reps) && reps > 0 && reps <= 100 && (load === null || (load >= 0 && load <= 2000))) {
         // basis: "each" or "total" only when said; otherwise the exercise's own basis applies (RW-P54.03).
         const basis = set[4] ? (/total|combined|altogether|both/.test(set[4]) ? "total" : "each") : null;
+        if (/\?/.test(input)) return {type:"question", text:input.trim()};
         return {type:"set", reps, load, unit:set[3] ? (/^k/.test(set[3]) ? "kg" : "lb") : null, bodyweight:!!set[5], ...(basis ? {basis} : {})};
       }
     }
@@ -549,7 +550,8 @@
       if (!Number.isInteger(reps) || reps < 1 || reps > 100 || !Number.isFinite(load) || load < 0 || load > 2000)
         return {type:"invalid_workout_number"};
       const basis = wordSet[4] ? (/total|combined|altogether|both/.test(wordSet[4]) ? "total" : "each") : null;
-      return {type:"set", reps, load, unit:/^k/.test(wordSet[3]) ? "kg" : "lb", bodyweight:false, ...(basis ? {basis} : {})};
+      if (/\?/.test(input)) return {type:"question", text:input.trim()};
+        return {type:"set", reps, load, unit:/^k/.test(wordSet[3]) ? "kg" : "lb", bodyweight:false, ...(basis ? {basis} : {})};
     }
     const wordCorrection = spokenLoadWithUnits.exec(text);
     if (wordCorrection) {
