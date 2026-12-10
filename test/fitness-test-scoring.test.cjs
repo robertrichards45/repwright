@@ -38,3 +38,28 @@ test('mass and distance conversion, no implicit default units',()=>{
   assert.equal(scoreCustomTest(s,{dist:{value:1,unit:'mi'},load:{value:100,unit:'lb'}}).status,'pass');
   assert.equal(scoreCustomTest(s,{dist:{value:1609.344},load:{value:100,unit:'lb'}}).status,'incomplete');
 });
+
+test('exact same-unit measurements retain inclusive boundaries in either direction',()=>{
+  for(const [unit,value] of [['lb',31],['mi',7],['ft',7],['lb',13.1],['kg',20.2],['min',7.3]]){
+    for(const direction of ['at-least','at-most']){
+      const s={...spec(),events:[{id:'e',label:'Synthetic boundary',unit,direction,minimum:value}]};
+      const result=scoreCustomTest(s,{e:{value,unit}});
+      assert.equal(result.events[0].value,value);
+      assert.equal(result.status,'pass');
+      const below=value-0.001,above=value+0.001;
+      assert.equal(scoreCustomTest(s,{e:{value:below,unit}}).status,direction==='at-least'?'fail':'pass');
+      assert.equal(scoreCustomTest(s,{e:{value:above,unit}}).status,direction==='at-most'?'fail':'pass');
+    }
+  }
+});
+test('exact same-unit score bands and preparation gaps do not lose earned credit',()=>{
+  const s={...spec(),mode:'points',events:[{id:'load',label:'Synthetic load',unit:'lb',direction:'at-least',minimum:30,defaultPoints:0,bands:[{threshold:30,points:10},{threshold:31,points:20}]}],passPoints:10,tiers:[{id:'high',points:20}]};
+  const result=scoreCustomTest(s,{load:{value:31,unit:'lb'}});
+  assert.equal(result.total,20);
+  assert.equal(result.tier,'high');
+  const {analyzeVerifiedPreparation}=require('../fitness-test-scoring');
+  const prep=analyzeVerifiedPreparation({spec:{...s,events:[{...s.events[0],minimum:31}]},fingerprint:'synthetic-v1'},{asOf:'2026-12-09',baseline:{load:{value:31,unit:'lb',date:'2026-12-09',fingerprint:'synthetic-v1',protocolConfirmed:true,kind:'test'}},goal:{kind:'tier',id:'high'}});
+  assert.equal(prep.events[0].minimumGap,0);
+  assert.equal(prep.goalMet,true);
+  assert.equal(prep.predictsPass,false);
+});
