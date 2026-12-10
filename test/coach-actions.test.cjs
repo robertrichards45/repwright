@@ -1278,3 +1278,41 @@ test("sparse bilateral History corrections select verified original labels inste
   assert.equal(plan(req).proposal.rows[0].label,"Set 2");
   assert.equal(C.planHistoryCorrection(SESSIONS,{...req,set:2},LIB,NOW).proposal.rows[0].label,"Set 2");
 });
+
+test("named avoidance handles natural speech and asks scope without guessing",()=>{
+  for(const words of ["I don't want to do outdoor walks","I didn’t wanna do outdoor walks","Coach, I don't like doing outdoor walking","get rid of outdoor walks"])
+    assert.deepEqual(C.parseNamedAvoidance(words),{name:words.includes("walking")?"outdoor walking":"outdoor walks",scope:null});
+  assert.deepEqual(C.parseNamedAvoidance("I don't want to do squats today"),{name:"squats",scope:"current"});
+  assert.deepEqual(C.parseNamedAvoidance("I don't want to do squats going forward"),{name:"squats",scope:"program"});
+  for(const words of ["Should I stop squats?","I don't want to do squats and deadlifts","I don't want to do squats if my back hurts","drop the last set of rows"])
+    assert.equal(C.parseNamedAvoidance(words),null,words);
+  assert.equal(C.resolveAvoidanceExercise("outdoor walks",LIB,["brisk-walk-outdoors","treadmill-run"]).id,"brisk-walk-outdoors");
+  assert.equal(C.resolveAvoidanceExercise("squats",LIB,["back-squat"]).id,"back-squat");
+  assert.equal(C.resolveAvoidanceExercise("squats",LIB,["back-squat","front-squat"]),null);
+  assert.equal(C.resolveAvoidanceExercise("outdoor walks",LIB,["back-squat"]),null);
+  assert.equal(C.avoidanceScopeReply("all future workouts"),"program");
+  assert.equal(C.avoidanceScopeReply("just today"),"current");
+  assert.equal(C.avoidanceScopeReply("today and future workouts"),null);
+});
+test("Coach recommendation requires exact approval and supports next choice",()=>{
+  const options=[{id:"el",n:"Elliptical — steady"},{id:"bk",n:"Spin bike — steady"}];
+  for(const words of ["I don't know, whatever you think","whatever you think is best","you choose","not sure","pick the best one"])
+    assert.equal(C.avoidanceChoice(words,options),"recommend",words);
+  assert.equal(C.avoidanceChoice("elliptical",options),"el");
+  assert.equal(C.avoidanceApproval("yes"),"confirm");
+  assert.equal(C.avoidanceApproval("no"),"next");
+  assert.equal(C.avoidanceApproval("cancel"),"cancel");
+  assert.equal(C.avoidanceApproval("yes but not that"),null);
+});
+test("named replacement changes only selected future occurrences, not today or completed templates",()=>{
+  const from=LIB.find(x=>x.id==="brisk-walk-outdoors"),to=LIB.find(x=>x.id==="elliptical-steady");
+  const item={exId:from.id,ex:from.n,kind:"cardio",sets:1,reps:"20 min",rest:0,load:"",note:"outdoors"};
+  const p={id:"p",weeksTotal:3,blocks:[{name:"phase",weeks:[1,2,3],days:[{dow:1,name:"Monday",items:[{...item}]},{dow:3,name:"Wednesday",items:[{...item}]}]}]};
+  const original=JSON.stringify(p),r=C.planAvoidanceReplace(p,[{week:1,dow:3},{week:2,dow:1},{week:2,dow:3}],from,to);
+  assert.equal(r.count,3);assert.equal(JSON.stringify(p),original);
+  const day=(w,d)=>r.next.blocks.find(b=>b.weeks.includes(w)).days.find(x=>x.dow===d).items[0];
+  assert.equal(day(1,1).exId,from.id);assert.equal(day(1,3).exId,to.id);assert.equal(day(2,1).reps,"20 min");assert.equal(day(3,3).exId,from.id);
+  assert.equal(day(1,3).note,undefined);
+  p.blocks[0].days[0].items.push({...item,exId:to.id});
+  assert.ok(C.planAvoidanceReplace(p,[{week:2,dow:1}],from,to).invalid);
+});

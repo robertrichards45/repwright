@@ -10097,7 +10097,7 @@ function liveCoach(previewOnly = false) {
       if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,quiet:true};
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||RWCoachActions.parseEquipmentCap(words)?.capScope||actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
+      if(cardio||RWCoachActions.parseNamedAvoidance(words)||namedAvoidanceQuestion()||pending?.avoidanceReview||RWCoachActions.parseEquipmentCap(words)?.capScope||actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
          coachUnscopedPhaseRequest(words)||pairedPhaseQuestion()||pending?.equipmentCapScope||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
@@ -11838,13 +11838,13 @@ function coachAsk(q, question, state, choices = null, extra = null) {
 }
 function offerCoachChange(q, proposal, apply, say = null) {
   const id = coachChangeId();
-  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q});
+  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q,onDecline:proposal.onDecline});
   coachChangeQuestion = null;
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
-    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{})};
+    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.avoidanceReview?{avoidanceReview:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change});
 }
 async function confirmCoachChange(id) {
@@ -11895,11 +11895,13 @@ async function confirmCoachChange(id) {
   }
   return result || {ok:false};
 }
-async function cancelCoachChange(id) {
+async function cancelCoachChange(id,tryNext=false) {
   const message = CHAT.find(m => m.change?.id === id);
   if (!message || message.change.status !== "pending") return;
   message.change.status = "cancelled";
+  const next=coachChangeHandlers.get(id)?.onDecline;
   coachChangeHandlers.delete(id);
+  if(tryNext&&next)return next();
   if(message.change.singleWorkingSetSkip)await workingSetSkipNoWrite(null,"The set-skip review was canceled. Nothing was skipped.");
   else if(message.change.namedSetCorrection)await namedSetCorrectionNoWrite(null,"The correction review was canceled. No set changed.");
   else await coachPost(null, "OK, I didn’t change anything.");
@@ -12853,6 +12855,116 @@ async function coachIntervalTimer(q,type) {
 }
 function timedSetCheckInKind(type){return type==="numbered_timed_set"||type==="invalid_numbered_timed_set";}
 const timedSetCheckInHint="In Train, open Guided Coach and say or type an exact set number and seconds, then review the entry. Nothing was logged.";
+// Scoped natural exercise substitutions with ranked recommendations.
+const namedAvoidanceQuestion=()=>["avoidScope","avoidChoice"].includes(coachChangeQuestion?.kind)?coachChangeQuestion:null;
+function avoidanceStateKey(){
+  return JSON.stringify([prog(),S.startDate,S.pause,S.dayOverrides,S.profile,ACTIVE?guidedWorkoutKey(ACTIVE):null,ymd(),SESS.map(s=>[s.id,s.programId,s.wk,s.dow])]);
+}
+function avoidanceSource(request){
+  const p=prog(),ids=[...(ACTIVE?.exercises||[]).filter(e=>!e.skipped).map(e=>e.exId),...(p?.blocks||[]).flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)))];
+  return RWCoachActions.resolveAvoidanceExercise(request.name,coachKnownExercises(),ids);
+}
+function avoidanceOccurrences(p,source,scope,settings=S,history=SESS,active=ACTIVE,now=new Date()){
+  if(!p||settings.pause||!settings.startDate||!Number.isInteger(p.weeksTotal)||p.weeksTotal>104)return null;
+  const start=parseYmd(settings.startDate);
+  if(!Number.isFinite(+start)||ymd(start)!==settings.startDate)return null;
+  const out=[],seen=new Set();
+  for(let i=scope==="current"?0:1;i<=(scope==="current"?0:735);i++){
+    const date=addDays(now,i);
+    if(ymd(date)<settings.startDate)continue;
+    if(programWeekAt(date,settings.startDate)>p.weeksTotal)break;
+    const occurrence=coachCardioDay(p,date,settings,history,active);
+    if(!occurrence)continue;
+    const {week,dow,day}=occurrence,key=week+":"+dow,matches=day.items.filter(item=>item.exId===source.id);
+    if(matches.length>1)return null;
+    if(matches.length&&!seen.has(key)){seen.add(key);out.push({week,dow,date:ymd(date)});}
+  }
+  return out;
+}
+function avoidanceContext(source,scope){
+  const p=prog(),now=new Date(),active=scope==="current"?ACTIVE:null;
+  if(active){
+    if(!coachCardioActiveIsToday(active,now))return {error:"The open workout is not verified as today’s workout. No change was made."};
+    const matches=active.exercises.filter(e=>!e.skipped&&e.exId===source.id);
+    if(matches.length!==1)return {error:"I couldn’t find one exact matching exercise in today’s active workout."};
+    const exercise=matches[0],eq=workoutEquipment(active.exercises),profile={...trainingProfile(),equipment:eq};
+    const ranked=rankSwaps(exercise,eq,active.exercises,profile).filter(({x})=>equipmentModeFit(exercise,x)&&!namedActiveSwapIssue(active,exercise,x));
+    return {active,exercise,ranked,key:avoidanceStateKey(),scope,source};
+  }
+  const occurrences=avoidanceOccurrences(p,source,scope);
+  if(!occurrences?.length)return {error:"I couldn’t identify an uncompleted scheduled workout containing that exercise for this scope."};
+  const profile=trainingProfile(p),eq=profile.equipment||[],fake={exId:source.id,uid:"avoidance-source",kind:kindOf(source),...setModesFor(source)};
+  const ranked=rankSwaps(fake,eq,[fake],profile).filter(({x})=>equipmentModeFit(fake,x)&&!RWCoachActions.planAvoidanceReplace(p,occurrences,source,x).invalid);
+  return {p,occurrences,ranked,key:avoidanceStateKey(),scope,source};
+}
+function avoidanceOptions(ctx){
+  const isWalk=/\bwalk\b/i.test(ctx.source.n);
+  return ctx.ranked.filter(({x})=>!isWalk||!/outdoor|run|sprint|interval/i.test(x.n))
+    .filter(({x})=>!/\bdeadlift\b/i.test(x.n)||!(trainingProfile(ctx.p).limits||[]).includes("spine")).slice(0,3);
+}
+function avoidanceRecheck(ctx,to){
+  if(avoidanceStateKey()!==ctx.key)return false;
+  const fresh=avoidanceContext(ctx.source,ctx.scope);
+  return !fresh.error&&avoidanceOptions(fresh).some(({x})=>x.id===to.id);
+}
+async function coachNamedAvoidance(q,request,source,scope=request.scope){
+  for(const {change} of CHAT)if(change?.status==="pending"){change.status="stale";coachChangeHandlers.delete(change.id);}
+  if(!scope)return coachAsk(q,"No problem. Should I replace "+source.n+" just for today, or in future workouts too?",
+    {kind:"avoidScope",request,sourceId:source.id,key:avoidanceStateKey()},[["current","Today only"],["program","Future workouts"]]);
+  const ctx=avoidanceContext(source,scope);
+  if(ctx.error)return coachPost(q,ctx.error+" Nothing changed.");
+  const options=avoidanceOptions(ctx);
+  if(!options.length)return coachPost(q,"I don’t have a compatible replacement for "+source.n+" with your equipment and restrictions. Tell me what equipment is available, or we can review another change. Nothing changed.");
+  return coachAsk(q,"I can offer "+options.map(({x})=>x.n).join(", ")+". Which would you prefer? You can also ask me to choose.",
+    {kind:"avoidChoice",ctx,options},[...options.map(({x})=>[x.id,x.n]),["recommend","You choose"]]);
+}
+async function offerAvoidanceChoice(q,ctx,options,index,recommended){
+  const choice=options[index],to=choice?.x;
+  if(!to)return coachPost(q,"I’ve gone through the compatible options I found. Nothing changed.");
+  if(!avoidanceRecheck(ctx,to))return coachPost(q,"The workout, schedule or restrictions changed. Ask again before changing anything.");
+  const name=ctx.source.n,label=ctx.scope==="current"?"Today only":"Future workouts only (not today)";
+  const reason="It keeps the same training pattern and fits your saved equipment and restrictions. "+(choice.reasons||[]).join("; ")+".";
+  const onDecline=recommended?()=>offerAvoidanceChoice(null,ctx,options,index+1,true):null;
+  const confirm=(recommended?"My recommendation is ":"I’ll use ")+to.n+" instead of "+name+" ("+label.toLowerCase()+"). "+reason+" Is that okay?";
+  if(ctx.active){
+    const result=prepareActiveSwap(ctx.active,ctx.exercise,to);
+    if(result.error)return coachPost(q,result.error+" Nothing changed.");
+    return offerCoachChange(q,{title:"Replace "+name+" with "+to.n,rows:[{label:"Remaining sets",before:name+" × "+result.open,after:to.n+" × "+result.open}],reason,scopeLabel:label,avoidanceReview:true,onDecline,confirm},async()=>{
+      if(!avoidanceRecheck(ctx,to))return {ok:false,reason:"review-invalid",message:"The workout or restrictions changed. Ask again."};
+      const saved=await RWDB.get("kv","active").catch(()=>null);
+      if(guidedWorkoutKey(saved)!==result.expected||!avoidanceRecheck(ctx,to))return {ok:false,reason:"review-invalid",message:"The workout changed. Ask again."};
+      const r=await coachActiveWrite(result.P,{lease:()=>avoidanceRecheck(ctx,to)});
+      return r.ok?{...r,message:"Swapped the remaining work to "+to.n+". Completed records are unchanged.",after:()=>coachResumeGuided()}:r;
+    });
+  }
+  const plan=RWCoachActions.planAvoidanceReplace(ctx.p,ctx.occurrences,ctx.source,to);
+  if(plan.invalid)return coachPost(q,plan.invalid+" Nothing changed.");
+  const expected=JSON.stringify(ctx.p),now=new Date(),guard=coachCardioScheduleGuard(now);
+  guard.matchesOccurrence=(p,settings,history,active)=>JSON.stringify(avoidanceOccurrences(p,ctx.source,ctx.scope,settings,history,active,now))===JSON.stringify(ctx.occurrences)&&JSON.stringify(settings.profile)===JSON.stringify(S.profile);
+  return offerCoachChange(q,{title:"Replace "+name+" with "+to.n,rows:plan.rows,reason,scopeLabel:label,major:ctx.scope==="program",avoidanceReview:true,onDecline,confirm},async()=>{
+    if(!avoidanceRecheck(ctx,to))return {ok:false,reason:"review-invalid",message:"The plan, schedule or restrictions changed. Ask again."};
+    const r=await coachProgramWrite(ctx.p.id,expected,plan.next.blocks,"Coach: replace "+name+" with "+to.n,guard);
+    return r.ok?{ok:true,message:"Saved "+to.n+" in "+plan.count+" scheduled workout"+(plan.count===1?"":"s")+". "+label+".",undo:{type:"program",programId:ctx.p.id,after:JSON.stringify(r.stored),at:r.stored.revisions[0].at}}:r;
+  });
+}
+async function answerNamedAvoidance(q,asked){
+  const C=RWCoachActions;
+  if(Date.now()-asked.at>=15*60000){coachChangeQuestion=null;return coachPost(q,"That review expired. Ask again. Nothing changed.");}
+  if(["cancel","next"].includes(C.avoidanceApproval(q))){coachChangeQuestion=null;return coachPost(q,"Okay, nothing changed.");}
+  if(asked.kind==="avoidScope"){
+    const scope=C.avoidanceScopeReply(q);
+    if(!scope)return coachPost(q,"Should I change it today only, or for future workouts? Nothing changed.");
+    coachChangeQuestion=null;
+    const source=EXI.get(asked.sourceId);
+    if(!source||asked.key!==avoidanceStateKey())return coachPost(q,"The workout or plan changed. Ask again. Nothing changed.");
+    return coachNamedAvoidance(q,asked.request,source,scope);
+  }
+  const choice=C.avoidanceChoice(q,asked.options.map(({x})=>x));
+  if(!choice)return coachPost(q,"Choose one of the listed exercises, or ask me to recommend one. Nothing changed.");
+  coachChangeQuestion=null;
+  return offerAvoidanceChoice(q,asked.ctx,asked.options,choice==="recommend"?0:asked.options.findIndex(({x})=>x.id===choice),choice==="recommend");
+}
+
 async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
@@ -12860,6 +12972,21 @@ async function coachChangeTurn(q, stage = "all") {
   if(RWGuided.isUnscopedPresentPain?.(q)){
     await coachPost(q,presentPainReadOnly,{movementNoWriteAt:Date.now()});
     return true;
+  }
+  const avoidance=C.parseNamedAvoidance(q),source=avoidance&&avoidanceSource(avoidance);
+  if(source){await coachNamedAvoidance(q,avoidance,source);return true;}
+  if(stage!=="requests"&&namedAvoidanceQuestion()){await answerNamedAvoidance(q,namedAvoidanceQuestion());return true;}
+  const avoidancePending=stage!=="requests"&&pendingCoachChange();
+  if(avoidancePending?.avoidanceReview){
+    const direction=C.avoidanceApproval(q);
+    if(direction){
+      await chatAppend({role:"user",content:q,local:true});
+      if(direction==="confirm")await confirmCoachChange(avoidancePending.id);
+      else if(direction==="next")await cancelCoachChange(avoidancePending.id,true);
+      else await cancelCoachChange(avoidancePending.id);
+      return true;
+    }
+    if(coachApprovalDirection(text,parsed)){await coachPost(q,"Say yes to approve, no for another option, or cancel. Nothing changed.");return true;}
   }
   const namedCorrection=coachNamedSetCorrectionRequest(q);
   if(namedCorrection){await coachNamedSetCorrection(q,namedCorrection);return true;}

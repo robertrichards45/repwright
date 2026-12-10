@@ -905,6 +905,84 @@
     return {hold:`Your ${name} feedback and numbers don’t point to a change yet.`};
   }
 
+  // Natural-language exercise avoidance opens a scoped review, never a write.
+  function parseNamedAvoidance(raw){
+    if(typeof raw!=="string"||raw.length>200||/[\r\n;?]/.test(raw))return null;
+    let t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/ please$/,"");
+    let scope=null;
+    const suffix=/ (?:just for today|for today only|today only|today|this workout only|for this workout only|just this workout|for (?:all |my )?future workouts|all future workouts|going forward|from now on|permanently)$/.exec(t);
+    if(suffix){scope=/future|forward|from now|permanent/.test(suffix[0])?"program":"current";t=t.slice(0,suffix.index);}
+    const m=/^(?:i (?:don't|do not|dont|didn't|did not) (?:want to do|wanna do|want to keep doing|like doing|like|want)|i (?:would rather not|prefer not to) do|(?:remove|get rid of|take out|drop)) (?:the |my )?(.+)$/.exec(t);
+    if(!m)return null;
+    const name=m[1].trim();
+    if(!/^[a-z0-9][a-z0-9 '()&/-]{1,79}$/.test(name)||/\b(?:and|or|then|if|unless|because|today|tomorrow|future|never|always|workout|program|plan|warmup|warm up|cooldown|cool down|sets?|reps?|pain|hurt)\b/.test(name))return null;
+    return {name,scope};
+  }
+  function avoidanceKey(name){
+    const t=normalize(name).replace(/[^a-z0-9]+/g," ").trim();
+    return /^(?:(?:brisk )?(?:outdoor walks?|outdoor walking|walks? outdoors|walking outdoors|walks? outside|walking outside)|brisk walk outdoors)$/.test(t)?"brisk walk outdoors":t;
+  }
+  function resolveAvoidanceExercise(name,library,ids){
+    const key=avoidanceKey(name),eligible=new Set(ids||[]),rows=library.filter(x=>eligible.has(x.id));
+    const exact=rows.filter(x=>avoidanceKey(x.n)===key);
+    if(exact.length)return exact.length===1?exact[0]:null;
+    const words=key.split(" ").map(w=>w.replace(/s$/,""));
+    const matches=rows.filter(x=>words.every(w=>avoidanceKey(x.n).split(" ").includes(w)));
+    return matches.length===1?matches[0]:null;
+  }
+  function avoidanceScopeReply(raw){
+    const t=normalize(raw).replace(/^(?:yes |yeah |okay |ok )/,"");
+    if(/^(?:(?:just |only |for )?today(?: only)?|just (?:this|for this) workout|this workout(?: only)?|for this workout only)$/.test(t))return "current";
+    if(/^(?:(?:for )?(?:all |my )?future workouts?(?: too| only)?|future|going forward|from now on|permanently|all of them|every workout)$/.test(t))return "program";
+    return null;
+  }
+  function avoidanceChoice(raw,options){
+    const t=normalize(raw).replace(/^(?:i(?:'d| would) (?:like|prefer) |let's (?:do|use) |use |do |the )/,"").replace(/ please$/,"");
+    if(/^(?:(?:i don't know|i dont know|not sure) )?(?:whatever you (?:think|recommend|suggest|choose)(?: is best)?|you (?:choose|decide|pick)|your (?:choice|recommendation)|pick (?:one|the best(?: one)?)|what(?:'s| is) (?:best|your recommendation)|recommend one)$/.test(t)||/^(?:i don't know|i dont know|not sure|recommend)$/.test(t))return "recommend";
+    const key=avoidanceKey(t),exact=options.filter(x=>x.id===t||avoidanceKey(x.n)===key);
+    if(exact.length)return exact.length===1?exact[0].id:null;
+    const prefix=options.filter(x=>avoidanceKey(x.n).startsWith(key+" "));
+    return prefix.length===1?prefix[0].id:null;
+  }
+  function avoidanceApproval(raw){
+    const t=normalize(raw);
+    if(/^(?:yes|yeah|yep|sure|ok|okay|that's fine|sounds good|go ahead|do it|apply it|save it|yes please|that's okay)$/.test(t))return "confirm";
+    if(/^(?:no|nope|not that one|try another|next option|something else|no thanks)$/.test(t))return "next";
+    if(/^(?:cancel|never mind|nevermind|leave it|stop)$/.test(t))return "cancel";
+    return null;
+  }
+  function planAvoidanceReplace(program,occurrences,from,to){
+    if(!program||!Array.isArray(program.blocks)||!Array.isArray(occurrences)||!occurrences.length||!from||!to||from.id===to.id||from.p!==to.p)return {invalid:"No compatible workout change."};
+    const keys=new Set(),selected=new Map(),rows=[];
+    for(const o of occurrences){
+      if(!Number.isInteger(o.week)||o.week<1||o.week>program.weeksTotal||!Number.isInteger(o.dow)||o.dow<0||o.dow>6)return {invalid:"That scheduled workout is ambiguous."};
+      const key=o.week+":"+o.dow;if(keys.has(key))continue;keys.add(key);
+      const blocks=program.blocks.filter(b=>b.weeks.includes(o.week)),days=blocks.length===1?blocks[0].days.filter(d=>d.dow===o.dow):[];
+      if(days.length!==1)return {invalid:"That scheduled workout is ambiguous."};
+      const day=days[0],items=day.items.filter(i=>i.exId===from.id);
+      if(items.length!==1||day.items.some(i=>i.exId===to.id))return {invalid:"The replacement would duplicate or ambiguously change a workout."};
+      if(!selected.has(o.week))selected.set(o.week,new Set());selected.get(o.week).add(o.dow);
+      if(rows.length<8)rows.push({label:day.name+" · week "+o.week,before:from.n+" · "+items[0].reps,after:to.n+" · "+items[0].reps});
+    }
+    const blocks=program.blocks.flatMap(block=>{
+      if(!block.weeks.some(w=>selected.has(w)))return [clone(block)];
+      const groups=[];
+      for(const week of block.weeks){
+        const signature=JSON.stringify([...(selected.get(week)||[])].sort()),last=groups[groups.length-1];
+        if(last&&last.signature===signature)last.weeks.push(week);else groups.push({signature,weeks:[week]});
+      }
+      return groups.map(({signature,weeks})=>{
+        const next={...clone(block),weeks},days=new Set(JSON.parse(signature));
+        for(const day of next.days)if(days.has(day.dow)){
+          const item=day.items.find(i=>i.exId===from.id);item.exId=to.id;item.ex=to.n;item.load="";
+          delete item.exercisePhaseRoutines;delete item.loadBasis;delete item.note;
+        }
+        return next;
+      });
+    });
+    return {next:{...clone(program),blocks},rows,count:keys.size};
+  }
+
   // -------- request parsers for program edits --------
   function parseReplace(text) {
     const t = normalize(text);
@@ -1534,7 +1612,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {normalize, scopeOf, intent, parseNamedAvoidance, resolveAvoidanceExercise, avoidanceScopeReply, avoidanceChoice, avoidanceApproval, planAvoidanceReplace, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
