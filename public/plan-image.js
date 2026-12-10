@@ -51,8 +51,11 @@
     for(const asset of assets){
       if(signal?.aborted)throw Error("Image reading cancelled.");
       const path=base+asset;
-      if(!await cache.match(path))await cache.add(new Request(path,{signal}));
+      const cached=await cache.match(path);
+      if(signal?.aborted)throw Error("Image reading cancelled.");
+      if(!cached)await cache.add(new Request(path,{signal}));
     }
+    if(signal?.aborted)throw Error("Image reading cancelled.");
   }
   async function ready(){
     try{
@@ -78,7 +81,9 @@
   async function recognize(file,signal){
     await inspect(file);
     if(signal?.aborted)throw Error("Image reading cancelled.");
-    if(!await ready())throw Error(needed);
+    const available=await ready();
+    if(signal?.aborted)throw Error("Image reading cancelled.");
+    if(!available)throw Error(needed);
     let worker,finished=false,timeout;
     async function close(w){try{await w?.terminate();}catch{}}
     let cancel;
