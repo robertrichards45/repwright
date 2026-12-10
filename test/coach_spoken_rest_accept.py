@@ -114,7 +114,7 @@ async def natural_rest(browser, scenario='normal'):
         if r.request.method!="GET": posts.append(r.request.url);return await r.abort()
         return await r.continue_()
     await ctx.route("**/*",route)
-    await ctx.add_init_script(SPEECH + REST_AUDIO)
+    await ctx.add_init_script(SPEECH + REST_AUDIO + ("window.RW_NATIVE.coachWake=true;" if scenario=="wake-handoff" else ""))
     page=await ctx.new_page()
     page.set_default_timeout(6000)
     errors=[]
@@ -126,7 +126,8 @@ async def natural_rest(browser, scenario='normal'):
     await page.evaluate("""async ([kind,selected])=>{
       const s=await RWDB.get('kv','state');const w=await RWDB.get('kv','active');
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',deviceVoiceFallback:true,
-        deviceRoutineReadback:!selected&&kind!=='optout',sound:kind!=='disabled',guideQuiet:false});
+        deviceRoutineReadback:!selected&&!['optout','wake-handoff'].includes(kind),sound:kind!=='disabled',guideQuiet:false});
+      if(kind==='wake-handoff')Object.assign(s.settings,{coachWakeEnabled:true,coachName:'Steve'});
       if(selected){s.settings.deviceVoiceFallback=false;s.voiceEngine='coral';s.voiceStyle='calm';}
       await RWDB.put('kv','state',s);w.restEnd=Date.now()+25000;await RWDB.put('kv','active',w);
     }""",[scenario,selected])
@@ -145,9 +146,42 @@ async def natural_rest(browser, scenario='normal'):
     if scenario=="cold":
         await ctx.set_offline(True)
         await page.evaluate("()=>dispatchEvent(new Event('offline'))")
-    # Avoid leaping over the bounded media fallback while still advancing the
-    # real timer loop rather than calling either production cue directly.
-    await page.clock.run_for(25000)
+    if scenario=="wake-handoff":
+        # Keep the original verified deadline, then hand back the exact
+        # wake-tagged local capture immediately before a *natural* expiry.
+        before_wake=await page.evaluate("()=>RWDB.get('kv','active')")
+        deadline=await page.evaluate("()=>window.__rw.restEnd()")
+        now=await page.evaluate("()=>Date.now()")
+        await page.clock.run_for(max(0,int(deadline-now-3500)))
+        await page.wait_for_function("()=>fixtureNative.some(m=>m.type==='coachWakePoll'&&m.name==='Steve')")
+        await page.evaluate("""()=>{
+          window.restWake=fixtureNative.findLast(m=>m.type==='coachWakePoll');
+          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:restWake.name,epoch:restWake.epoch}}));
+        }""")
+        await page.clock.run_for(900)
+        panel=page.get_by_role("dialog",name="Talk to Steve",exact=True)
+        await expect(panel).to_be_visible()
+        await page.wait_for_function("()=>fixtureNative.filter(m=>m.type==='guidedListen'&&m.source==='wake').length===1")
+        await page.evaluate("""()=>{
+          window.restCapture=fixtureNative.find(m=>m.type==='guidedListen');
+          fixtureSpeak(restCapture.id,'How much rest is left?');
+        }""")
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("Rest timer:")
+        await panel.get_by_role("button",name="Close",exact=True).click()
+        await expect(panel).to_have_count(0)
+        assert await page.evaluate("()=>window.__rw.restEnd()")==deadline
+        assert await trace()==[]
+        await page.evaluate("""()=>{
+          fixtureSpeak(restCapture.id,'Skip the rest timer');
+          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:restWake.name,epoch:restWake.epoch}}));
+        }""")
+        remaining=await page.evaluate("deadline=>deadline-Date.now()",deadline)
+        assert remaining>0,"capture must hand back before natural expiry"
+        await page.clock.run_for(int(remaining+300))
+        await expect(panel).to_have_count(0)
+    else:
+        # Advance the actual timer rather than calling either production cue directly.
+        await page.clock.run_for(25000)
     for _ in range(15):
         if await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd===0"):
             break
@@ -187,9 +221,18 @@ async def natural_rest(browser, scenario='normal'):
         assert actual==[],actual
     else:
         assert actual==[['start'],['end']],actual
-    assert not await page.evaluate("()=>fixtureNative.some(x=>x.type==='guidedListen')")
+    captures=await page.evaluate("()=>fixtureNative.filter(x=>x.type==='guidedListen').map(m=>m.source)")
+    assert captures==(["wake"] if scenario=="wake-handoff" else []),captures
+    if scenario=="wake-handoff":
+        assert await page.evaluate("()=>fixtureNative.some(m=>m.type==='coachWakePoll'&&m.epoch>restWake.epoch)")
+        assert not await page.evaluate("()=>fixtureNative.some(m=>m.type==='guidedCue'||m.type==='restStart')")
     saved=await page.evaluate("()=>RWDB.get('kv','active')")
     assert saved.get("restEnd")==0 and saved['exercises'][0]['sets'][0]['done'] and not saved['exercises'][0]['sets'][1]['done']
+    if scenario=="wake-handoff":
+        expected={key:value for key,value in before_wake.items() if key!="restSource"}
+        expected["restEnd"]=0
+        assert saved==expected,"wake readback and stale callback must not alter anything beyond natural rest expiry"
+        await expect(page.locator("#restCompletion")).to_have_text("Rest is over.")
     assert not posts and not errors,(posts,errors)
     await ctx.close()
     print(f"PASS natural-rest chime sequencing: {scenario}")
@@ -648,7 +691,7 @@ async def main(combined_only=False, voice_pair=None):
         print("PASS: offline spoken rest readback, reviewed early skip, stale deadline and timer isolation")
         await context.close()
         if not combined_only and voice_pair is None:
-            for scenario in ("normal","fallback","disabled","optout","left","hidden","selected","selected-fallback","cold","changed","style","consent","held-change","failed"):
+            for scenario in ("normal","fallback","disabled","optout","left","hidden","selected","selected-fallback","cold","changed","style","consent","held-change","failed","wake-handoff"):
                 await natural_rest(browser,scenario)
         await browser.close()
 

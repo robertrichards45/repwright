@@ -11530,7 +11530,7 @@ function coachLocalSetFeedbackStatus(question){
   const request=coachSetStatusRequest(question);
   return request?readCommittedSetStatus(request.mode,request.history):null;
 }
-async function readNextSetTarget(metric) {
+async function readNextSetTarget(metric,{withSpeech=false}={}) {
   const active=ACTIVE, expected=guidedWorkoutKey(active);
   if(!active)return "There isn’t an active workout. Open Train to see a next-set target.";
   const saved=await RWDB.get("kv","active").catch(()=>null), rows=saved?.exercises;
@@ -11542,12 +11542,13 @@ async function readNextSetTarget(metric) {
   if(saved.phaseTimer)return "A warm-up or cool-down timer needs your attention first. The next set target is in Train.";
   if(saved.interval||saved.outdoorRun)return "Cardio is active. Finish it or check Train before looking up the next lifting set.";
   const paused=pausedLiftingRestMs(saved)>0, resting=paused||saved.restEnd>Date.now();
+  if(metric==="identity"&&resting&&!saved.restSource)return uncertain;
   if(resting&&saved.restSource){
     const owner=rows.find(e=>e.uid===saved.restSource.exercise);
     const origin=owner?.sets.filter(z=>z.id===saved.restSource.set)??[];
     if(owner?.skipped||origin.length!==1||origin[0].done!==true||!restBelongsToSet(saved,owner,origin[0]))return uncertain;
   }
-  const pending=z=>z.t!=="w"&&z.done!==true&&!z.excludeFromWorkout;
+  const pending=z=>(metric==="identity"||z.t!=="w")&&z.done!==true&&!z.excludeFromWorkout;
   let ei=rows.findIndex(e=>!e.skipped&&e.sets.some(pending));
   if(ei<0)return "There are no unfinished working sets in this workout.";
   let e=rows[ei],si=e.sets.findIndex(pending),betweenPair=false;
@@ -11563,6 +11564,45 @@ async function readNextSetTarget(metric) {
   }
   const z=e.sets[si];
   if(e.kind==="cardio")return "The next scheduled movement is cardio, not a lifting set. Check Train for its duration or rounds.";
+  if(metric==="identity"){
+    if(e.kind!=="strength"||!z||z.done!==false||z.at!=null||typeof z.id!=="string"||!z.id||
+       rows.flatMap(item=>item.sets).filter(item=>item.id===z.id).length!==1)return uncertain;
+    const name=typeof e.name==="string"?e.name.replace(/\s+/g," ").trim().slice(0,75):"";
+    if(!name)return uncertain;
+    // The durable snapshot already matches ACTIVE; don't name a different row than Guided uses.
+    const pointer=guidedNextOpenSet();
+    if(pointer?.ei!==ei||pointer.si!==si)return uncertain;
+    const entry=EXI.get(e.exId);
+    const safeName=entry&&!entry.custom&&!String(e.exId).startsWith("c-")?entry.n:null;
+    let label;
+    if(z.t==="w")label="warm-up set";
+    else {
+      const order=deriveSetPositions(e), number=order[si]?.working;
+      if(!Number.isSafeInteger(number)||number<1||number>99)return uncertain;
+      if(e.sides===true){
+        const regular=e.sets.filter(set=>set.t!=="w");
+        const allIds=rows.flatMap(item=>item.sets.map(set=>set.id));
+        if(e.group||e.assisted||e.timed||z.t!=="n"||!["L","R"].includes(z.side)||regular.length%2||
+           regular.some((set,i)=>{
+             if(set.t!=="n"||set.side!==(i%2===0?"L":"R")||typeof set.id!=="string"||!set.id||
+                allIds.filter(id=>id===set.id).length!==1||typeof set.done!=="boolean"||set.excludeFromWorkout)return true;
+             return i%2===1&&set.done&&!regular[i-1].done;
+           }))return uncertain;
+        const iz=regular.indexOf(z), peer=regular[z.side==="L"?iz+1:iz-1];
+        if(!peer||(z.side==="L"?peer.done||peer.at!=null:peer.done!==true||!Number.isFinite(peer.at)||peer.at<saved.start||peer.at>Date.now()))return uncertain;
+        label=`set ${number} ${z.side==="L"?"left":"right"}`;
+      }else if(z.side||e.sets.some(set=>set.side))return uncertain;
+      else if(z.t==="a"){
+        if(e.group||e.assisted||e.timed||e.sets.filter(set=>set.t==="a").length!==1)return uncertain;
+        label=`AMRAP set ${number}`;
+      }else if(z.t==="n")label=`set ${number}`;
+      else return uncertain;
+    }
+    const lead=paused?"After your paused rest, the next lifting set is ":resting?"After your current rest, the next lifting set is ":"Next lifting set: ";
+    const text=`${lead}${name}, ${label}.`;
+    const speech=typeof safeName==="string"&&safeName.length<=75?`${lead}${safeName}, ${label}.`:null;
+    return withSpeech?{text,speech}:text;
+  }
   if(e.kind!=="strength"||!z||z.t!=="n"||z.side||e.sides||z.at!=null||typeof z.id!=="string"||!z.id||
      rows.flatMap(item=>item.sets).filter(item=>item.id===z.id).length!==1)return uncertain;
   const label=setLabelSeq(e)[si], name=typeof e.name==="string"?e.name.trim().slice(0,75):"";
@@ -16773,7 +16813,7 @@ window.addEventListener("pageshow",()=>{if(appLoaded)syncCoachWake();});
 const optionalWorkoutCueAudioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
   premiumBridge?.optionalCoachCueCanPlay?.()===true;
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
   optionalWorkoutCueAudioReady,
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
   savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
