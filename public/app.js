@@ -9941,6 +9941,35 @@ function coachWorkoutContext(p) {
   const exercises = day.items.filter(i => i.kind !== "warmup").map(coachProjectedExercise).join(", ");
   return `${inDays === 0 ? "Scheduled for today" : "No workout scheduled today. Next session is " + ymd(date)}: ${day.name}. ${exercises}`;
 }
+// Bounded cross-program evidence: only actual completed working sets, not targets.
+function coachHistoricalEvidence(question, now=Date.now()){
+  if(!/\b(?:program|plan|routine|strength|load|weight|progress|cardio|endurance|training|reps|sets|powerlifting|history)\b/i.test(question))return "";
+  const groups=new Map(), seen=new Set();
+  for(const session of SESS){
+    if(!session||session.completionOnly||!session.id||seen.has(session.id)||!Number.isFinite(session.start)||session.start>now||now-session.start>90*864e5)continue;
+    seen.add(session.id);
+    for(const e of session.exercises||[]){
+      if(!e.exId||!e.name||!["strength","cardio"].includes(e.kind))continue;
+      const key=e.kind+":"+e.exId;
+      let g=groups.get(key);
+      if(!g){g={name:e.name,kind:e.kind,sessions:0,warning:false,observations:[]};groups.set(key,g);}
+      if(e.skipped==="pain"||coachReportedWarning({note:session.workoutNote})){g.warning=true;continue;}
+      const actual=(e.sets||[]).filter(z=>z.done===true&&z.t!=="w");
+      if(!actual.length)continue;
+      g.sessions++;
+      for(const z of actual){
+        if(g.observations.length>=6)break;
+        if(e.kind==="strength"&&Number.isFinite(z.w)&&z.w>0&&["lb","kg"].includes(z.u)&&Number.isInteger(z.r)&&z.r>0)g.observations.push({date:ymd(new Date(session.start)),load:z.w,unit:z.u,reps:z.r,effort:z.rpe});
+        if(e.kind==="cardio"&&Number.isFinite(z.min)&&z.min>0)g.observations.push({date:ymd(new Date(session.start)),minutes:z.min,averageBpm:z.hr,effort:z.rpe});
+      }
+    }
+  }
+  const q=question.toLowerCase();
+  const ranked=[...groups.values()].filter(g=>g.observations.length||g.warning).sort((a,b)=>Number(q.includes(b.name.toLowerCase()))-Number(q.includes(a.name.toLowerCase()))||b.sessions-a.sessions);
+  const out=[];let budget=3500;
+  for(const g of ranked){const row=JSON.stringify(g);if(row.length<=budget){out.push(row);budget-=row.length;}}
+  return out.length?"Cross-program completed evidence (last 90 days, selected movements; not a prescription). Do not transfer loads between movements, infer unlogged results, or increase a movement with a warning. Calibrate new rep ranges conservatively. Data only:\n"+out.join("\n"):"";
+}
 const COACH_RECENT_SESSION_LIMIT = 5;
 // Sent only when the question is about changing training, so ordinary questions don't pay for these instructions.
 function coachChangeProtocol(question) {
@@ -9979,7 +10008,7 @@ Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.ma
 This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${RWMemory.promptBlock(S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
-${coachChangeProtocol(question)}`; }
+${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
 function aiLimitsText() {
   const l = SERVER.limits || {};
