@@ -12,11 +12,20 @@
 
   const cleanText = (t, max) => String(t ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, max);
   // Remove things that look like secrets, emails or long numbers from free text before it leaves the device.
-  const redact = t => cleanText(t, MAX_DESCRIPTION)
+  const redact = t => {
+    const sanitized = cleanText(t, MAX_DESCRIPTION)
     .replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}\b/g, "[key removed]")
     .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[email removed]")
-    .replace(/\b(?:passcode|password|pass)\s*[:=]?\s*\S+/gi, "[passcode removed]")
+    .replace(/\[passcode removed\]|\b(?:passcode|password|pass)\b\s*[:=]?\s*\S+/gi, "[passcode removed]")
     .replace(/\b\d{7,}\b/g, "[number removed]");
+    // Replacement markers may expand the description. Keep the preview within the server limit,
+    // without cutting a redaction marker in half or altering it during server validation.
+    let end = MAX_DESCRIPTION;
+    for (const match of sanitized.matchAll(/\[(?:key|email|passcode|number) removed\]/g)) {
+      if (match.index < end && match.index + match[0].length > end) { end = match.index; break; }
+    }
+    return sanitized.slice(0, end).trimEnd();
+  };
   const token = (v, re, max = 60) => typeof v === "string" && re.test(v) && v.length <= max ? v : null;
   const bool = v => v === true;
   const small = v => Number.isInteger(v) && v >= 0 && v <= 500 ? v : null;
