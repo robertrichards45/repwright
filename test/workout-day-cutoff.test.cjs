@@ -23,3 +23,16 @@ test("workout bounds use local calendar days including week/year changes",()=>{
     const b=workoutDayBounds(d,st);assert.ok(b.from<=+d&&+d<b.until);
   }
 });
+
+test("changing cutoff at Thursday 00:04 recomputes logical day without advancing clock",()=>{
+  const now=new Date(2026,11,10,0,4);
+  const state={settings:{workoutDayCutoff:"0"}};
+  assert.equal(workoutDayKey(now,state),"2026-12-10");
+  state.settings.workoutDayCutoff="4";
+  assert.equal(workoutDayKey(now,state),"2026-12-09");
+  assert.equal(workoutDayBounds(now,state).until,+new Date(2026,11,10,4));
+  assert.equal(workoutDayKey(new Date(2026,11,10,3,59,59),state),"2026-12-09");
+  assert.equal(workoutDayKey(new Date(2026,11,10,4),state),"2026-12-10");
+  state.settings.workoutDayCutoff="0";
+  assert.equal(workoutDayKey(now,state),"2026-12-10");
+});
