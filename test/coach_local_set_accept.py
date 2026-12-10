@@ -497,6 +497,155 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
     await ctx.close()
 
 
+async def warmup_ramp_shortcut(browser, *, mode="saved"):
+    """An explicit numbered ramp report saves only after fresh exact spoken approval."""
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+    unexpected=[]
+    async def local(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            unexpected.append(url)
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.correctionBridge=[];window.correctionSpeech=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>correctionBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
+        speak(u){correctionSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}}});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async mode=>{
+      const s=window.__rw.state.S,n=Date.now();
+      Object.assign(s.settings,{units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
+        guideConfirmationMic:false,guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
+      await RWDB.put('kv','state',s);
+      const done={id:'logged',t:'n',done:true,at:n-30000,r:'7',w:'125',u:'lb',feedback:{note:'keep this note'}};
+      const bench={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',
+        kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'ramp-1',t:'w',done:false,w:'35',u:'lb'},{id:'ramp-2',t:'w',done:false},{id:'first-work',t:'n',done:false}]};
+      const curl={uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'keep-curl',t:'n',done:false}]};
+      const w={id:'exact-warmup-ramp',name:'Warm-up ramp',start:n-60000,
+        exercises:[bench,curl],swaps:[]};
+      if(mode==='final')Object.assign(bench.sets[0],{done:true,at:n-10000,r:'10'});
+      if(mode==='pain')bench.feedback={effort:'pain'};
+      if(mode==='phase')w.phaseTimer={phase:'warmup',end:n+90000};
+      if(mode==='rest')Object.assign(w,{restEnd:n+90000,restFor:bench.name,restSource:{exercise:bench.uid,set:done.id,at:done.at}});
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+    ids=lambda:page.evaluate("()=>correctionBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    async def wake(n):
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>correctionBridge.filter(m=>m.type==='guidedListen').length===n",arg=n,timeout=2500)
+        return (await ids())[-1]
+
+    before=await read()
+    target_index=int(mode=="final")
+    ordinal=target_index+1
+    status=page.locator("#guidedStatus")
+    first=await wake(1)
+    await reply(first,{"final":"Warm-up set two done: eight reps at 45 pounds",
+                       "ordinal":"Warm-up set two done: eight reps at 45 pounds",
+                       "missing":"Warm-up set one done: eight reps at 45",
+                       "extra":"Warm-up set one done: eight reps at 45 pounds and finish my workout"}.get(
+        mode,"Warm-up set one done: eight reps at 45 pounds"))
+    if mode in ("ordinal","rest","pain","phase","missing","extra"):
+        await expect(status).to_contain_text("Nothing was logged.")
+        assert await read()==before and len(await ids())==1 and not unexpected
+        await ctx.close()
+        return
+    await expect(status).to_contain_text(f"Warm-up set {ordinal}")
+    await expect(page.locator('[data-act="guideConfirm"]')).to_have_count(0)
+    await page.wait_for_function("()=>correctionSpeech.some(t=>t.includes('this warm-up set'))",timeout=2500)
+    assert len(await ids())==1 and await read()==before
+    if mode=="typed":
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("confirm this warm-up set")
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(status).to_contain_text("Nothing was logged.")
+        assert await read()==before and len(await ids())==1 and not unexpected
+        await ctx.close()
+        return
+    if mode=="bare":
+        await reply(await wake(2),"yes")
+        await expect(status).to_contain_text("Nothing was logged.")
+        await reply(await wake(3),"confirm this warm-up set")
+        await expect(status).to_contain_text("Nothing was logged.")
+        assert await read()==before and not unexpected
+        await ctx.close()
+        return
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+          w.exercises[0].sets[0].w='40'; await RWDB.put('kv','active',w);}""")
+        before=await read()
+    if mode=="hidden":
+        await page.evaluate("""()=>{const cas=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=(...args)=>new Promise(resolve=>window.releaseRamp=()=>resolve(cas(...args)));}""")
+    if mode=="music":
+        import io, wave
+        wav=io.BytesIO()
+        with wave.open(wav,"wb") as tone:
+            tone.setparams((1,2,8000,0,"NONE","not compressed"))
+            tone.writeframes(b"\0\0"*8000*30)
+        await page.get_by_role("button",name="Workout music",exact=True).click()
+        music=page.get_by_role("dialog",name="Workout music")
+        await music.locator("#rwAudioFile").set_input_files(
+            {"name":"Ramp fixture.wav","mimeType":"audio/wav","buffer":wav.getvalue()})
+        await music.get_by_role("button",name="Play",exact=True).click()
+        await expect(music.get_by_role("status")).to_have_text("Playing: Ramp fixture.wav")
+        await music.get_by_role("button",name="Done",exact=True).click()
+    final=await wake(2)
+    await reply(final+1000,"confirm this warm-up set")
+    assert await read()==before
+    await reply(final,"confirm this warm-up set")
+    if mode=="hidden":
+        await page.wait_for_function("()=>!!window.releaseRamp")
+        await page.evaluate("""async()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+          document.dispatchEvent(new Event('visibilitychange')); await window.releaseRamp();}""")
+        assert await read()==before
+    elif mode=="stale":
+        await expect(status).to_contain_text("Nothing was logged.")
+        assert await read()==before
+    else:
+        saved_notice=f"Warm-up set {ordinal} saved."
+        await expect(status).to_contain_text(saved_notice)
+        hint="Your first working set is ready." if mode=="final" else "Your next warm-up set is ready."
+        if mode!="music":
+            await page.wait_for_function("line=>correctionSpeech.includes(line)",arg=f"{saved_notice} {hint}",timeout=2500)
+        audio=await page.evaluate("prefix=>correctionSpeech.filter(line=>line.startsWith(prefix))",saved_notice)
+        assert audio==([] if mode=="music" else [f"{saved_notice} {hint}"]),audio
+        after=await read()
+        row=after[0]['exercises'][0]['sets'][target_index]
+        assert row['done'] is True and row['t']=='w' and (row['r'],row['w'],row['u'])==('8','45','lb')
+        assert after[0].get('restEnd')==before[0].get('restEnd')
+        after[0]['exercises'][0]['sets'][target_index]=before[0]['exercises'][0]['sets'][target_index]
+        assert after==before
+        committed=await read()
+        await reply(final,"confirm this warm-up set")
+        assert await read()==committed
+        if mode=="music":
+            await page.get_by_role("button",name="Workout music",exact=True).click()
+            await expect(music.get_by_role("status")).to_have_text("Playing: Ramp fixture.wav")
+    if mode in ("hidden","stale"):
+        assert not await page.evaluate("()=>correctionSpeech.some(t=>/saved\\.|working set is ready|next warm-up set is ready/.test(t))")
+    assert len(await ids())==2 and not unexpected
+    assert not await page.evaluate("()=>correctionBridge.some(m=>m.type==='restStart')" ) or mode=="rest"
+    await ctx.close()
+
+
 async def inferred_next_set_skip_shortcut(browser, *, mode="saved"):
     """A deliberate Shortcut can skip one verified open working set, without logging it."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
@@ -2675,6 +2824,8 @@ async def main():
         await numbered_set_once_rest(browser,spoken=True,retry_hint="uncertain")
         for mode in ("saved","bare","changed","hidden","typed","overlap","typed-review","spoken-undo","undo-stale","undo-rest","undo-typed","undo-unverified","undo-rest-expiry"):
             await named_earlier_set_shortcut(browser,mode=mode)
+        for mode in ("saved","final","music","ordinal","rest","bare","stale","hidden","pain","phase","missing","extra","typed"):
+            await warmup_ramp_shortcut(browser,mode=mode)
         for mode in ("saved","bare","stale","hidden","rest","last","custom","written","ordinal","ordinal-wrong",
                      "ordinal-ambiguous","ordinal-cross-confirm","ordinal-stale","ordinal-hidden",
                      "ordinal-undo","ordinal-undo-stale","ordinal-undo-cross","ordinal-undo-delay","ordinal-undo-expiry"):

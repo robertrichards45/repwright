@@ -1,7 +1,7 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, startCompletedRecapVoice, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
-    const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice";
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedWarmupSet, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice"||p?.kind==="warmup-set-voice";
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -892,6 +892,29 @@ window.RWGuidedSession = (() => {
       const watchdog=setInterval(()=>{if(!current())controller.abort();},120);
       try { await speakOnDevice(cue,controller.signal,scope.style,true); }
       finally{clearInterval(watchdog);if(steadyHandoffAudio===controller)steadyHandoffAudio=null;}
+    }
+    async function warmupSetReceipt(result,valid){
+      const scope=session, next=currentSet(), row=next?.e?.sets[next.si], synth=window.speechSynthesis;
+      const sameLift=next?.e===result.exercise&&row?.id&&row.done===false&&!row.side&&!row.excludeFromWorkout&&
+        result.exercise.sets[next.si-1]===result.logged&&result.exercise.sets.filter(set=>set.id===row.id).length===1;
+      let following="";
+      if(sameLift&&row.t==="w")following="Your next warm-up set is ready.";
+      if(sameLift&&row.t==="n"&&result.exercise.sets.slice(0,next.si).every(set=>set.t==="w"&&set.done===true))
+        following="Your first working set is ready.";
+      const current=()=>valid()&&scope===session&&workoutTarget(state().ACTIVE)===result.appliedTarget&&
+        !scope.pending&&!scope.applying&&!resting()&&
+        !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
+        (!audio||audio.paused)&&optionalWorkoutCueAudioReady?.()===true;
+      if(!valid()||workoutTarget(state().ACTIVE)!==result.appliedTarget)return;
+      const message=result.message+(following?" "+following:"");
+      status(message);
+      if(!synth||synth.speaking||synth.pending||!current())return;
+      // Don't request or take ownership of playback. This one installed cue
+      // combines the receipt and the verified transition without reopening mic.
+      const controller=new AbortController();
+      const watchdog=setInterval(()=>{if(!current())controller.abort();},120);
+      try{await speakOnDevice(message,controller.signal,scope.style,true);}
+      finally{clearInterval(watchdog);}
     }
     function captureSteadyVisit(){
       const scope=session, visit=routeEpoch;
@@ -2253,6 +2276,7 @@ window.RWGuidedSession = (() => {
     }
     async function confirm(fromButton=false,spokenApproval=null,nativeReview=false) {
       const old = session.pending, recognized=listenId, confirmationAt=Date.now();
+      if(old?.kind==="warmup-set-voice")return status("Use a fresh Guided Shortcut for the exact warm-up set. Nothing was logged.");
       if(privateSetVoiceReview(old))return status(old.kind==="planned-set-skip-voice"?
         "Use a fresh Guided Shortcut for the exact set skip. Nothing was skipped.":
         "Use a fresh Guided Shortcut for the exact set correction. Nothing changed.");
@@ -2545,6 +2569,59 @@ window.RWGuidedSession = (() => {
            listenId!==recognized||Date.now()>=now+5000)return;
         const message=`The exact set ${undoKind} was undone.`;
         return say(message,true,false,true,message);
+      }
+      const warmupReply=/^(confirm|cancel) this warm[- ]up set[.!]?$/i.exec(text.trim());
+      if(warmupReply){
+        const scope=session,pending=scope.pending,recognition=listenId;
+        const noChange="Request a fresh exact warm-up set review. Nothing was logged.";
+        if(pending?.kind!=="warmup-set-voice")return status(noChange);
+        const valid=()=>canSpeakPrivateGuidedReadback(pending.origin)&&!phaseCue(currentSet())&&
+          listenId===recognition&&Date.now()<pending.review.expiry;
+        scope.pending=null;
+        render();
+        if(!nativeReview||expectedPrompt||!pending.spokenReady||!valid()||warmupReply[1].toLowerCase()==="cancel")
+          return status(noChange);
+        scope.applying=true;
+        let result;
+        try{result=await pending.review.apply(valid);}catch{}
+        finally{scope.applying=false;}
+        if(valid()){
+          const message=result?.message||"I couldn’t verify whether the warm-up set was saved. Check Train.";
+          if(result?.ok===true)return warmupSetReceipt(result,valid);
+          return status(message);
+        }
+        return;
+      }
+      if(session.pending?.kind==="warmup-set-voice"){
+        invalidateUnscopedPainReview(session);
+        if(separateSetRestReply(text))return status("Request a fresh exact warm-up set review. Nothing was logged.");
+      }
+      const warmupWords=text.trim().replace(/^hey coach[,.:]? +/i,"");
+      if(/^warm[- ]up set\b/i.test(warmupWords)){
+        const scope=session,origin=scopedReviewOrigin,recognized=listenId,now=Date.now();
+        invalidateUnscopedPainReview(scope);
+        const match=warmupWords.length<=140&&!/[?\r\n]/.test(warmupWords)&&
+          /^warm[- ]up set ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten) done: +(.+?) *[.!]?$/i.exec(warmupWords);
+        const words=["","one","two","three","four","five","six","seven","eight","nine","ten"];
+        const ordinal=match&&(Number(match[1])||words.indexOf(match[1].toLowerCase()));
+        const report=match&&/ reps? at /i.test(match[2])?RWGuided.parse("I did "+match[2]):null;
+        const visible=()=>canSpeakPrivateGuidedReadback(origin)&&!phaseCue(currentSet())&&listenId===recognized;
+        if(!nativeReview||expectedPrompt||!origin||origin.workoutKey!==workoutTarget(state().ACTIVE)||
+           now<origin.started||now-origin.started>=18000||!visible()||report?.type!=="set"||report.basis!=null||
+           report.bodyweight!==false||report.setEffort||!report.unit||!Number.isFinite(report.load)||!ordinal)
+          return status("Use Train or say the exact warm-up set number, actual reps, weight and unit with a fresh Guided Shortcut. Nothing was logged.");
+        scope.applying=true;
+        try{
+          const review=await prepareGuidedWarmupSet?.({...report,ordinal},visible);
+          if(!visible())return;
+          if(!review?.ok)return status(review?.message||"I couldn’t review that warm-up set. Nothing was logged.");
+          const pending=scope.pending={kind:"warmup-set-voice",origin,review,spokenReady:false};
+          const spoken=await say(review.detail,true,false,true,review.detail+
+            " Use a fresh Guided Shortcut. Say confirm, followed by the words this warm-up set, or say cancel with the same ending.");
+          if(visible()&&scope.pending===pending&&spoken){pending.spokenReady=true;return;}
+          if(scope.pending===pending){scope.pending=null;return status("The spoken review wasn’t completed. Nothing was logged.");}
+        }finally{scope.applying=false;}
+        return;
       }
       const namedReply=/^(confirm|cancel) this set (correction|skip)[.!]?$/i.exec(text.trim());
       if(namedReply){

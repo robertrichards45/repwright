@@ -12826,6 +12826,50 @@ function workingSetSkipClockClear(workout){
   return !workout?.interval&&!workout?.outdoorRun&&!workout?.phaseTimer&&!phaseGuideController?.dialog?.isConnected&&
     !pausedLiftingRestMs(workout)&&!(restEnd>Date.now())&&!(workout?.restEnd>Date.now());
 }
+// A saved warm-up row is not a working set or a whole-workout phase. Do
+// not run completeSet here: that path starts a rest and advances feedback.
+async function prepareGuidedWarmupSet({ordinal,reps,load,unit},visible){
+  const stale={ok:false,message:"The workout, warm-up set or timer changed. Nothing was logged."};
+  const workout=ACTIVE, next=nextOpenSet(), e=next?.e, z=e?.sets[next.si],units=S.settings.units;
+  const equipment=EXI.get(e?.exId)?.e;
+  const eligible=()=>visibleTrainWorkout(workout)&&workingSetSkipClockClear(workout)&&
+    workout.readiness?.level!=="urgent"&&!workout.exercises.some(row=>row.skipped==="pain"||exerciseReportedPain(row))&&S.settings.units===units;
+  if(!workout||!visible()||!eligible()||!e?.uid||!z?.id||e.kind!=="strength"||e.timed||builtInTimedHold(e,z)||
+     e.skipped||e.group||e.assisted||e.sides||z.side||z.t!=="w"||z.done!==false||z.excludeFromWorkout||
+     z.feedback||z.recordedPosition!=null||z.at!=null||e.sets.some(row=>row.t!=="w"&&row.done)||
+     !e.sets.slice(0,next.si).every(row=>row.t==="w"&&row.done===true)||
+     EXI.get(e.exId)?.n!==e.name||!equipment||equipment.includes("|")||!equipment.split("+").includes("bb")||
+     e.loadBasis==="each"||loadBasisFor(exOf(e.exId))==="each"||
+     workout.exercises.filter(row=>row.uid===e.uid).length!==1||e.sets.filter(row=>row.id===z.id).length!==1||
+     !Number.isInteger(ordinal)||ordinal<1||ordinal>48||deriveSetPositions(e)[next.si]?.shared!==ordinal||unit!==units||
+     !Number.isInteger(reps)||reps<1||reps>100||typeof load!=="number"||!guidedNumber(String(load),.01,2000)||
+     RWGuided.exceedsEquipmentLoadLimit(e,load,unit))
+    return {ok:false,message:"Use Train if the next saved barbell warm-up set, workout unit, or actual load can’t be verified. Nothing was logged."};
+  const expected=guidedWorkoutKey(workout),expiry=Date.now()+30000;
+  const saved=await RWDB.get("kv","active").catch(()=>null);
+  if(!visible()||!eligible()||guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(saved)!==expected)return stale;
+  const detail=`Warm-up set ${ordinal} of ${e.name}: ${reps} reps at ${load} ${unit==="kg"?"kilograms":"pounds"}.`;
+  return {ok:true,expiry,detail,apply:async lease=>{
+    const current=()=>lease()&&eligible()&&Date.now()<expiry&&guidedWorkoutKey(workout)===expected;
+    await waitForLocalActiveWrites();
+    if(!current()||guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)return stale;
+    const draft=JSON.parse(expected),row=draft.exercises[next.ei].sets[next.si],at=Date.now();
+    Object.assign(row,{r:String(reps),w:String(load),u:unit,done:true,at});
+    delete row.rir;
+    const applied=guidedWorkoutKey(draft),unknown={ok:false,message:"I couldn’t verify whether the warm-up set was saved. Check Train."};
+    guidedWrite=true;
+    try{
+      if(!await RWDB.compareAndPutActive(expected,draft,{lease:current}))return stale;
+      const verified=await RWDB.get("kv","active");
+      if(!current()||guidedWorkoutKey(verified)!==applied){queueOtherWindowRefresh();return unknown;}
+      for(const key of Object.keys(z))if(!Object.hasOwn(row,key))delete z[key];
+      Object.assign(z,row);
+      render();
+      return {ok:true,message:`Warm-up set ${ordinal} saved.`,appliedTarget:applied,exercise:e,logged:z};
+    }catch{queueOtherWindowRefresh();return unknown;}
+    finally{guidedWrite=false;}
+  }};
+}
 async function prepareWorkingSetSkip(request,visible){
   const noChange=message=>({ok:false,message:message+" Nothing was skipped."});
   const workout=ACTIVE;
@@ -15897,11 +15941,13 @@ window.addEventListener("rw-guided-result",event=>{
 window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
+const optionalWorkoutCueAudioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
+  premiumBridge?.optionalCoachCueCanPlay?.()===true;
 const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
-  steadyHandoffAudioReady:()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
-    cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&premiumBridge?.optionalCoachCueCanPlay?.()===true,
-  savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
+  optionalWorkoutCueAudioReady,
+  steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
+  savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedWarmupSet,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {
