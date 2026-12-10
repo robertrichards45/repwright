@@ -2133,6 +2133,14 @@ window.RWGuidedSession = (() => {
         plannedIntervalWrite(change.command?.type)?"these intervals":
           steadyStopWrite(change.command?.type)?"this cardio stop":
             intervalStopWrite(change.command?.type)?"this interval stop":"this set and rest";
+    function canSpeakPairedCardioMetric(origin){
+      const {ACTIVE,S}=state(), scope=session;
+      return !!origin&&origin.scope===scope&&origin.workout===ACTIVE&&origin.visit===routeEpoch&&
+        origin.reviewEpoch===privateReviewEpoch&&window.location?.hash==="#train"&&!document.hidden&&
+        available()&&!scope.conversation&&!scope.quiet&&!scope.localTurn&&!scope.listening&&
+        scope.spoken&&S.settings.guideSpoken===true&&restPhoneReadbackEnabled()&&!micMuted()&&
+        !currentPrompt()&&!document.querySelector("#sheet");
+    }
     function propose(change, text) {
       revokeTypedPortionLease();
       const createdAt=Date.now();
@@ -2150,6 +2158,8 @@ window.RWGuidedSession = (() => {
             workoutTarget(state().ACTIVE)===(pending.command?.workoutTarget??pending.workoutTarget)&&
             (!interval||!phaseCue(currentSet()))});
       }
+      if(change.command?.type==="record_cardio_metric_pair"&&canSpeakPairedCardioMetric(change.cardioMetricVoiceOrigin))
+        return say(text,true,false,true,"Both cardio readings are ready for review. Use your Guided Shortcut and say confirm or cancel.");
       if(change.kind==="assisted"||change.repeatSameLoad||privateMetric(change.command?.type)||scopedWrite(change.command?.type))return status(text);
       // Private set details cannot use cloud speech. If the athlete has
       // neither phone-voice permission, keep the exact review on screen.
@@ -2233,8 +2243,12 @@ window.RWGuidedSession = (() => {
           const cardio=old.command.type==="record_cardio_metric_pair";
           if(result.ok&&prompted?.type===(cardio?"heartRate":"effort")&&prompted.exercise?.uid===old.command.exercise&&prompted.set?.id===old.command.set)
             endPrompt(prompted);
-          return status(result.message||(cardio?"The cardio round changed or couldn’t save. Check Train before trying again.":
-            "The set changed or couldn’t save. Check Train before trying again."));
+          const message=result.message||(cardio?"The cardio round changed or couldn’t save. Check Train before trying again.":
+            "The set changed or couldn’t save. Check Train before trying again.");
+          if(cardio&&result.ok===true&&nativeReview&&recognized===listenId&&
+             Date.now()>=confirmationAt&&Date.now()-confirmationAt<18000&&canSpeakPairedCardioMetric(old.cardioMetricVoiceOrigin))
+            return say(message,true,false,true,"Both cardio readings were saved.");
+          return status(message);
         }
         if(timerEdit(old.command.type))return sayPrivateRest(result.message||failure);
         if (!result.ok) return say(result.message || failure,true,false,old.privateRead===true);
@@ -2717,7 +2731,10 @@ window.RWGuidedSession = (() => {
         if(currentPrompt()&&(prompted.type!=="heartRate"||prompted.exercise?.uid!==review.exerciseId||prompted.set?.id!==review.set))
           return status("Finish or skip the current check-in first, then ask to record both cardio readings. Nothing changed.");
         delete scope.movementReadAt;
-        return propose({kind:"action",privateRead:true,command:{...command,target,exercise:review.exerciseId,set:review.set}},
+        const origin=scopedReviewOrigin, now=Date.now();
+        const cardioMetricVoiceOrigin=origin&&origin.workoutKey===target&&
+          now>=origin.started&&now-origin.started<18000&&canSpeakPairedCardioMetric(origin)?origin:null;
+        return propose({kind:"action",privateRead:true,cardioMetricVoiceOrigin,command:{...command,target,exercise:review.exerciseId,set:review.set}},
           `Record ${review.after} on the last completed cardio round of ${review.exercise}? Confirm or cancel.`);
       }
       if (command.type==="cancel"&&privateMetric(session.pending?.command?.type)){
