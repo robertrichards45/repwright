@@ -835,6 +835,9 @@
     }));
     const relevant = recent.filter(({s}) => !scoped || (s.programId ?? null) === (options.programId ?? null)).slice(0, cap);
     const rows = [], easyDays = new Set(), hardDays = new Set();
+    const idCounts = new Map();
+    for (const {s} of recent) idCounts.set(s.id, (idCounts.get(s.id) || 0) + 1);
+    const decimal = value => typeof value === "number" ? Number.isFinite(value) : typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim()) && Number.isFinite(Number(value));
     for (const {s, matches} of relevant) {
       const e = matches[0], sets = Array.isArray(e.sets) ? e.sets.filter(Boolean) : [];
       const work = sets.filter(workSetForReview), done = work.filter(z => z.done === true);
@@ -844,7 +847,7 @@
       const setNotes = done.map(z => notes([z.feedback?.note, z.feedback?.text, z.note]));
       const texts = [...exerciseNotes, ...setNotes.flat()];
       out.comments.push(...texts.slice(0, 2));
-      const rpes = done.map(z => Number(z.rpe)).filter(v => Number.isFinite(v) && v >= 1 && v <= 10);
+      const rpes = done.filter(z => decimal(z.rpe)).map(z => Number(z.rpe)).filter(v => v >= 1 && v <= 10);
       out.rpe.push(...rpes);
       const hard = !!done.length && (allRated.some(f => f.stoppedEarly || ["hard","pain"].includes(f.effort)) ||
         texts.some(x => HARD.test(x)) || rpes.some(v => v >= 9));
@@ -858,17 +861,17 @@
       const floor = Number(range?.[1]), ceiling = Number(range?.[2] || range?.[1]);
       const required = Number(e.target?.sets);
       const repsHit = range && floor > 0 && ceiling >= floor && ceiling <= 30 && !!done.length &&
-        done.every(z => Number.isInteger(Number(z.r)) && Number(z.r) >= ceiling);
+        done.every(z => decimal(z.r) && Number.isSafeInteger(Number(z.r)) && Number(z.r) >= ceiling);
       if (done.length && !repsHit) out.allRepsHit = false;
       const weight = Number(done[0]?.w), unit = done[0]?.u;
       const basis = e.loadBasis ?? "";
-      const complete = matches.length === 1 && !e.skipped && e.kind === "strength" && !e.assisted && !e.timed &&
+      const complete = typeof s.id === "string" && !!s.id.trim() && idCounts.get(s.id) === 1 && matches.length === 1 && !e.skipped && e.kind === "strength" && !e.assisted && !e.timed &&
         !(s.readiness?.applied && s.readiness.level !== "keep") && (!e.feedback?.stoppedEarly && !done.some(z => z.feedback?.stoppedEarly)) &&
         work.length === done.length && Number.isInteger(required) && required >= 2 && required <= 10 && done.length >= required &&
         !done.some(z => z.side) && ["lb","kg"].includes(unit) && ["","each","total"].includes(basis) &&
         Number.isFinite(weight) && weight > 0 && weight <= 2000 &&
-        done.every(z => z.u === unit && Number(z.w) === weight) &&
-        done.every(z => z.rpe == null || z.rpe === "" || Number.isFinite(Number(z.rpe)) && Number(z.rpe) >= 1 && Number(z.rpe) <= 7.5);
+        done.every(z => z.u === unit && decimal(z.w) && Number(z.w) === weight) &&
+        done.every(z => z.rpe == null || z.rpe === "" || decimal(z.rpe) && Number(z.rpe) >= 1 && Number(z.rpe) <= 7.5);
       if (done.length) out.sessions++;
       if (easy && complete && repsHit) easyDays.add(day);
       // Named gym selection is persisted in equipmentToday. Also accept the
