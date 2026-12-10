@@ -143,3 +143,21 @@ test("future phase and recurring cardio scopes use the configured training day, 
   assert.equal(cardio,1);
   assert.match(app,/const scheduleGuard=coachCardioScheduleGuard\(now\);\n  const plan=RWCoachActions\.planFuturePhaseTarget/);
 });
+
+test("an unrelated save from another tab cannot reset the configured workout-day boundary",async()=>{
+  const src=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
+  let disk={settings:{workoutDayStart:"04:00",sound:true},profile:{age:42},body:[]};
+  const request=value=>{const r={result:value};queueMicrotask(()=>r.onsuccess?.());return r;};
+  const store={get:()=>request(structuredClone(disk)),put:value=>{disk=structuredClone(value);return request("state");},transaction:{abort(){throw Error("unexpected abort");}}};
+  const tx=(table,mode,callback)=>callback(store);
+  const fragment=src.slice(src.indexOf("    putStatePreservingBody:"),src.indexOf("    compareAndPutBody:"));
+  const write=new Function("tx","workoutDayStart","return ({"+fragment+"}).putStatePreservingBody;")(tx,D.workoutDayStart);
+  const saved=await write({settings:{workoutDayStart:"03:00",sound:false},profile:{age:43},body:[]});
+  assert.equal(saved.settings.workoutDayStart,"04:00");
+  assert.equal(disk.settings.workoutDayStart,"04:00");
+  assert.equal(disk.settings.sound,false);
+  assert.equal(disk.profile.age,43);
+  disk=undefined;
+  const initial=await write({settings:{workoutDayStart:"03:00"},body:[]});
+  assert.equal(initial.settings.workoutDayStart,"03:00");
+});
