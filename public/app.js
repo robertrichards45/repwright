@@ -13018,7 +13018,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
-    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.rankedSubstitute?{rankedSubstitute:true}:{}),...(proposal.coachSetting?{coachSetting:true}:{})};
+    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.equipmentCapReview?{equipmentCapReview:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.rankedSubstitute?{rankedSubstitute:true}:{}),...(proposal.coachSetting?{coachSetting:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change,...(proposal.rankedSubstitute?{rankedReviewId:id}:{})});
 }
 async function confirmCoachChange(id, trusted=false) {
@@ -14186,8 +14186,25 @@ async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
-  if(RWGuided.isUnscopedPresentPain?.(q)){
+  const equipmentCap=C.parseEquipmentCap(q);
+  if(equipmentCap?.invalidAmount){
+    // A rejected named measurement must not leave an old cap review
+    // applicable, even through its original on-screen button.
+    const previous=pendingCoachChange();
+    if(previous?.equipmentCapReview||previous?.equipmentCapScope){
+      previous.status="cancelled";
+      coachChangeHandlers.delete(previous.id);
+    }
+  }
+  // Reuse the existing exact present-pain grammar for a clearly separate
+  // clause only when rejecting a malformed cap; never offer an adjustment.
+  const capPain=equipmentCap?.invalidAmount&&q.split(/[;,]|[.!] +/).some(clause=>RWGuided.isUnscopedPresentPain?.(clause));
+  if(RWGuided.isUnscopedPresentPain?.(q)||capPain){
     await coachPost(q,presentPainReadOnly,{movementNoWriteAt:Date.now()});
+    return true;
+  }
+  if(equipmentCap?.invalidAmount){
+    await coachPost(q,"Give one exact equipment limit in pounds or kilograms. Choose this workout only, or name one saved gym for future workouts only. Nothing changed.",{movementNoWriteAt:Date.now()});
     return true;
   }
   const namedCorrection=coachNamedSetCorrectionRequest(q);
@@ -14330,8 +14347,7 @@ async function coachChangeTurn(q, stage = "all") {
   if(paired){await askPairedPhaseScope(q,paired);return true;}
   const history = C.scopeOf(q) === "history" && C.parseHistoryCorrection(q);
   if (history) { await coachHistory(q, history); return true; }
-  const cap = C.parseEquipmentCap(q);
-  if (cap) { await coachEquipmentCap(q, cap); return true; }
+  if (equipmentCap) { await coachEquipmentCap(q, equipmentCap); return true; }
   if (/\b(?:i'?m|i am|we'?re|training|working out|lifting|switch\w*|moving|back|use|using|change) (?:at|to|in)\b|\b(?:equipment|gear|setup)\b/.test(text)) {
     const workout=ACTIVE, expectedWorkout=guidedWorkoutKey(workout);
     let gyms = [], expectedGymProfiles;
@@ -15268,7 +15284,7 @@ async function coachEquipmentCap(q, cap) {
   const priorLimit=rememberGym&&RWNamedGyms.loadLimit(rememberGym,movement.id,"");
   return offerCoachChange(q,{title:P.title,rows:[{label:movement.n,before:`${sets}×${reps} at ${weightLabel} ${unit}`,after:best.summary},
     ...(rememberGym?[{label:`${rememberGym.label} limit`,before:priorLimit?`${priorLimit.weight} ${priorLimit.unit}`:"not saved",after:`${cap.cap} ${unit}`}]:[])],
-    reason:best.why,scopeLabel:rememberGym?"This workout and this gym":"This workout only",major:false,equipmentCapScope:onlyWorkout},save,say);
+    reason:best.why,scopeLabel:rememberGym?"This workout and this gym":"This workout only",major:false,equipmentCapReview:true,equipmentCapScope:onlyWorkout},save,say);
 }
 function releaseNamedWorkoutLimit(exercise){
   if(!exercise.workoutLoadLimit?.fromGym)return;
@@ -15372,7 +15388,7 @@ function offerGymLimit(q, gym, raw, movement, weight, unit, say, futureOnly=fals
   const previous=RWNamedGyms.loadLimit(gym,movement.id,"");
   return offerCoachChange(q, {title:`Remember ${gym.label}’s ${movement.n} limit`, rows:[{label:`${gym.label} · ${movement.n}`, before:previous?`${previous.weight} ${previous.unit}`:"no limit saved", after:`${weight} ${unit}`}],
     reason:futureOnly?"Only future workouts at this gym use the limit. Today’s workout and your plan stay unchanged.":"Only this gym. Other gyms keep your normal targets.",
-    scopeLabel:futureOnly?`Future workouts at ${gym.label} only`:`${gym.label} only`,major:false,equipmentCapScope:futureOnly}, async () => {
+    scopeLabel:futureOnly?`Future workouts at ${gym.label} only`:`${gym.label} only`,major:false,equipmentCapReview:true,equipmentCapScope:futureOnly}, async () => {
     const fresh = (await RWDB.get("kv", "gymProfiles")) ?? null;
     if (JSON.stringify(fresh) !== JSON.stringify(raw)) return {ok:false, stale:true, message:"Your saved gyms changed. Ask me again."};
     const next = RWNamedGyms.rememberLoadLimit(fresh, gym.id, {exerciseId:movement.id, basis:"", weight, unit}, Object.keys(RW.EQUIP));
