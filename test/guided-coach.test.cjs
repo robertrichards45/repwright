@@ -978,7 +978,7 @@ test("only the exact screened final result from the on-screen Guided Voice check
     sets:[{id:"one",t:"n",u:"lb",w:"135"},{id:"two",t:"n",u:"lb",w:"135"}]};
   const state={S:{settings:{units:"lb"}},ACTIVE:{id:"workout",start:time-60000,exercises:[exercise]},SERVER:{online:false},restEnd:time+60000};
   const RWCoachActions=require("../public/coach-actions");
-  const window={RWCoachActions,RW_NATIVE:{guidedCoach:true},location:{hash:"#train"},addEventListener:(name,fn)=>events.set(name,fn),
+  const window={RWCoachActions,RW_NATIVE:{guidedCoach:true},ReactNativeWebView:{postMessage(){}},location:{hash:"#train"},addEventListener:(name,fn)=>events.set(name,fn),
     SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
     speechSynthesis:{getVoices:()=>[{lang:"en-US",localService:true}],speak(utterance){utterance.onend?.();},cancel(){}}};
   const document={hidden:false,addEventListener(){},querySelector:name=>name==="#sheet"&&current?.isConnected?current:null};

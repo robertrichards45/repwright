@@ -63,6 +63,51 @@ async def say(page, words):
 status = lambda page: page.evaluate("() => document.querySelector('#guidedStatus')?.textContent || ''")
 active = lambda page: page.evaluate("async () => await RWDB.get('kv','active')")
 
+async def active_shortcut_foreground(browser):
+    posts=[]
+    ctx,page,errors=await start(browser,"legacy",posts=posts)
+    initial=await active(page)
+    wake="() => dispatchEvent(new CustomEvent('rw-guided-wake'))"
+    listens="() => __authoredBridge.filter(x=>x.type==='guidedListen').map(x=>x.id)"
+    await expect(page.locator("#guidedStatus")).to_be_visible()
+    await page.evaluate("() => {location.hash='#today';}")
+    await expect(page.locator("#guidedStatus")).to_have_count(0)
+    await page.evaluate(wake)
+    assert await page.evaluate(listens)==[], "The Shortcut opened its mic outside Train"
+    await page.evaluate("() => {location.hash='#train';}")
+    await expect(page.locator("#guidedStatus")).to_be_visible()
+    await page.get_by_role("button",name="Type check-in",exact=True).click()
+    await expect(page.locator("#sheet")).to_be_visible()
+    await page.evaluate(wake)
+    assert await page.evaluate(listens)==[], "The Shortcut opened a mic behind a written check-in"
+    await page.keyboard.press("Escape")
+    await expect(page.locator("#sheet")).to_have_count(0)
+    await page.evaluate("""() => {window.__savedBridge=ReactNativeWebView; delete window.ReactNativeWebView;}""")
+    await page.evaluate(wake)
+    await page.evaluate("() => {window.ReactNativeWebView=__savedBridge;}")
+    await expect(page.locator("#guidedStatus")).not_to_contain_text("Listening")
+    await page.evaluate("""() => {
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      dispatchEvent(new CustomEvent('rw-guided-wake'));
+      delete document.hidden;
+    }""")
+    assert await page.evaluate(listens)==[], "The Shortcut opened its mic while backgrounded"
+    await page.get_by_role("button",name="Mute microphone",exact=True).click()
+    await page.evaluate(wake)
+    assert await page.evaluate(listens)==[]
+    await page.get_by_role("button",name="Unmute microphone",exact=True).click()
+    await page.evaluate(wake)
+    first=await page.evaluate(listens)
+    assert len(first)==1,first
+    await page.evaluate(wake)
+    assert await page.evaluate(listens)==first
+    await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:"what’s next?"}}))""",first[0])
+    await expect(page.locator("#guidedStatus")).not_to_contain_text("Listening")
+    assert await active(page)==initial
+    assert not posts and not errors,(posts,errors)
+    await ctx.close()
+    print("PASS active Guided Shortcut: only one foreground Train listen, never behind a sheet, muted, missing the bridge, or hidden")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -204,6 +249,7 @@ async def main():
         assert await page.evaluate(count)==0
         assert not posts and not errors,(posts,errors)
         await ctx.close()
+        await active_shortcut_foreground(browser)
         await browser.close()
     print("PASS Chromium 390px: no plan warm-up -> optional general warm-up offered first (not set 1); skip (confirmed with 'yes') records a skip and logs no work, then set 1; 'I already warmed up' asks for actual minutes; 'start warm-up' starts a timer; offer can be turned off; planned warm-up first, ordered imported prescriptions never start a timer or log work; deliberate Shortcut alone resumes the exact loaded Guide, and navigation and changed durable identity keep the mic off")
 
