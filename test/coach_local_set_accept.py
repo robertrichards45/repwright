@@ -1781,12 +1781,13 @@ async def guided_remaining_counts_voice(browser,mode):
         return await route.continue_()
     await ctx.route("**/*",offline)
     await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
-      window.remainingMic=[];window.remainingWords=[];
+      window.remainingMic=[];window.remainingWords=[];window.remainingCancels=0;
       window.ReactNativeWebView={postMessage:raw=>remainingMic.push(JSON.parse(raw))};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
       Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return window.withoutRemainingVoice?[]:
         [{name:'Fixture local',lang:'en-US',localService:true}]},
-        cancel(){},speak(u){remainingWords.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+        cancel(){remainingCancels++;},speak(u){remainingWords.push(u.text);
+          if(!window.holdRemainingVoice)setTimeout(()=>u.onend?.(),0);}}});""")
     page=await ctx.new_page()
     page.set_default_timeout(6000)
     errors=[]
@@ -1810,10 +1811,18 @@ async def guided_remaining_counts_voice(browser,mode):
             target:{sets:2,reps:'30 s hard',rest:60},sets:[row('b1'),row(mode==='duplicate'?'b1':'b2')]},
           {uid:'skipped',exId:'dumbbell-curl',kind:'strength',name:'Dumbbell curl',skipped:true,sets:[row('skip')]}
         ]};
-      if(mode==='rest'||mode==='short-rest'){
-        workout.restEnd=now+(mode==='rest'?25000:6300);
+      if(mode==='rest'||mode==='short-rest'||mode==='paused-rest'){
+        workout.restEnd=mode==='paused-rest'?0:now+(mode==='rest'?25000:6300);
+        if(mode==='paused-rest')workout.restPausedMs=25000;
         workout.restFor='Private fixture lift';
         workout.restSource={exercise:'lift',set:'one',at:now-10000};
+      }
+      if(['active-interval','near-interval','paused-interval','legacy-clock','changed-interval','interval-cutoff'].includes(mode)){
+        const paused=mode==='paused-interval';
+        workout.interval={exercise:'bike',exId:'spin-bike-intervals',
+          ...(mode==='legacy-clock'?{}:{clockId:'remaining-active-clock'}),
+          index:0,phase:'work',work:30,recovery:60,
+          end:paused?0:now+(mode==='near-interval'?6800:25000),sets:['b1','b2'],...(paused?{pausedMs:25000}:{})};
       }
       await RWDB.put('kv','active',workout);
     }""",mode)
@@ -1846,8 +1855,17 @@ async def guided_remaining_counts_voice(browser,mode):
         await expect(confirm).to_be_visible()
         await page.clock.run_for(250)
     await page.evaluate("()=>{remainingWords.length=0;remainingMic.length=0;}")
+    peer=None
+    if mode=="peer-off-after":
+        peer=await ctx.new_page()
+        await peer.goto(BASE+"/#settings")
+        await peer.wait_for_function("()=>!!window.__rw?.state.S")
+        await page.bring_to_front()
+        assert await page.evaluate("()=>!document.hidden")
+    if mode in ("interval-cutoff","peer-off-after"):
+        await page.evaluate("()=>window.holdRemainingVoice=true")
     before=await read()
-    if mode in ("peer-off","changed","hidden"):
+    if mode in ("peer-off","changed","hidden","changed-interval"):
         await page.evaluate("""()=>{const read=RWDB.readPhaseGuideOwner;
           RWDB.readPhaseGuideOwner=async(...args)=>{
             RWDB.readPhaseGuideOwner=read;
@@ -1855,16 +1873,17 @@ async def guided_remaining_counts_voice(browser,mode):
             return await new Promise(resolve=>window.releaseRemainingOwner=()=>resolve(snapshot));
           };}""")
     await reply("What’s left in my workout?",button=mode=="unarmed")
-    if mode in ("peer-off","changed","hidden"):
+    if mode in ("peer-off","changed","hidden","changed-interval"):
         await page.wait_for_function("()=>typeof releaseRemainingOwner==='function'")
         if mode=="peer-off":
             peer=await ctx.new_page()
             await peer.goto(BASE+"/#settings")
             await peer.evaluate("""async()=>{const s=await RWDB.get('kv','state');
               s.settings.deviceRoutineReadback=false; await RWDB.put('kv','state',s);}""")
-        elif mode=="changed":
-            await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
-              w.exercises[1].sets[1].done=true; await RWDB.put('kv','active',w);}""")
+        elif mode in ("changed","changed-interval"):
+            await page.evaluate("""async mode=>{const w=await RWDB.get('kv','active');
+              if(mode==='changed-interval')w.interval.end-=1000;else w.exercises[1].sets[1].done=true;
+              await RWDB.put('kv','active',w);}""",mode)
             before=await read()
         else:
             await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});
@@ -1873,17 +1892,28 @@ async def guided_remaining_counts_voice(browser,mode):
     expected="Not marked complete: 1 working set and 2 cardio rounds."
     if mode=="hidden":
         await expect(status).to_contain_text("Mic off")
-    elif mode=="changed":
+    elif mode in ("changed","changed-interval"):
         await expect(status).to_contain_text("workout changed before I could verify what’s left")
     else:
         await expect(status).to_contain_text(expected)
         await expect(status).to_contain_text("Private fixture lift")
     await page.clock.run_for(250)
-    if mode in ("saved","rest"):
+    if mode in ("saved","rest","paused-rest","active-interval","paused-interval","interval-cutoff","peer-off-after"):
         assert await words()==[expected],await words()
     else:
         assert await words()==[],(mode,await words())
     assert await read()==before and await count()==1 and not unexpected and not errors,(mode,unexpected,errors)
+    if mode in ("interval-cutoff","peer-off-after"):
+        cancels=await page.evaluate("()=>remainingCancels")
+        if mode=="interval-cutoff":
+            await page.clock.run_for(14000)
+            assert await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end>Date.now()")
+        else:
+            await peer.evaluate("""async()=>{const s=await RWDB.get('kv','state');
+              s.settings.deviceRoutineReadback=false; await RWDB.put('kv','state',s);}""")
+            assert await page.evaluate("()=>!document.hidden")
+        await page.wait_for_function("n=>remainingCancels===n+1",arg=cancels)
+        assert await words()==[expected] and await read()==before and await count()==1
     if mode=="pending":
         await expect(confirm).to_be_visible()
         await reply("yes")
@@ -5112,7 +5142,9 @@ async def main():
             await spoken_future_cardio_split(browser,mode)
         for mode in ("set","feedback","missing","sided","empty","tied","custom","optout","changed"):
             await spoken_last_set_receipt(browser,mode)
-        for mode in ("saved","rest","short-rest","optout","no-voice","unarmed","peer-off","changed","hidden","pending","duplicate"):
+        for mode in ("saved","rest","short-rest","optout","no-voice","unarmed","peer-off","changed","hidden","pending","duplicate",
+                     "paused-rest","active-interval","near-interval","paused-interval","legacy-clock","changed-interval",
+                     "interval-cutoff","peer-off-after"):
             await guided_remaining_counts_voice(browser,mode)
         for mode in ("voice","legacy","button","optout","phone-wake-revoke","phone-wake-revoke-held","phone-wake-peer-on","bare","stale","hidden","shortcut","shortcut-bare",
                      "shortcut-expired","shortcut-audio-error","shortcut-muted","shortcut-mic-off","shortcut-background","shortcut-stale","shortcut-effort","shortcut-food"):
