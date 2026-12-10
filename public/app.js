@@ -11133,7 +11133,7 @@ function exactCoachNumberedSide(workout,number,side){
      labels.filter(label=>label===number+"L"||label===number+"R").length!==2)return null;
   return {next,exercise,row,left,right};
 }
-function draftCoachNumberedSide(question,workout,visible){
+function draftCoachNumberedSide(question,workout,visible,voiceLease=false){
   const parsed=/^log\s+set\s+([1-9]\d?)\s+(left|right)\s*:\s*(\d{1,3})\s+reps?\s+at\s+(\d{1,4}(?:\.\d{1,2})?)\s*(lbs?|pounds?|kgs?|kilograms?)(?:\s+(each|total))?[.!]?$/i.exec(question.trim());
   const no=message=>({text:message+" Nothing was logged."});
   if(!parsed)return no("Give one numbered side, actual reps and weight in pounds or kilograms.");
@@ -11160,14 +11160,18 @@ function draftCoachNumberedSide(question,workout,visible){
   };
   const editing=()=>guidedWrite||finishingWorkout||equipmentTodayWrite||workoutPhaseWrite;
   const summary=`${label}: ${values.r} reps at ${amount}.`;
-  return {kind:"typed-side",summary,text:"Confirm the exact side to save it. Nothing was logged.",commit:async()=>{
+  const spoken=`Set ${number} ${sideWord}: ${values.r} reps at ${values.w} ${values.u==="kg"?"kilograms":"pounds"}${basis==="each"?" each":basis==="total"?" total":""}.`;
+  return {kind:"typed-side",summary,spoken,text:"Confirm the exact side to save it. Nothing was logged.",commit:async(approval)=>{
     const stale=()=>({text:"The workout changed. No set was logged."});
-    if(!current())return stale();
+    const lease=voiceLease?()=>typeof approval==="function"&&approval()===true&&visibleTrainWorkout(workout)&&
+      values.u===S.settings.units&&Date.now()<expires:undefined;
+    const valid=()=>current()&&(!lease||lease());
+    if(!valid())return stale();
     try{
       await waitForLocalActiveWrites();
-      if(editing()||!current()||guidedWorkoutKey(await RWDB.get("kv","active"))!==expected||editing()||!current())return stale();
+      if(editing()||!valid()||guidedWorkoutKey(await RWDB.get("kv","active"))!==expected||editing()||!valid())return stale();
       guidedWrite=true;
-      try{await completeSet(next.ei,next.si,{strict:true,usePlaceholders:false,notifyGuide:false,values,expected});}
+      try{await completeSet(next.ei,next.si,{strict:true,usePlaceholders:false,notifyGuide:false,values,expected,writeLease:lease});}
       finally{guidedWrite=false;}
       const saved=await RWDB.get("kv","active"), lift=saved?.exercises?.[next.ei], savedRow=lift?.sets?.[next.si];
       if(saved?.id!==workout.id||saved?.start!==workout.start||lift?.uid!==exercise.uid||savedRow?.id!==row.id||
@@ -16725,7 +16729,7 @@ window.addEventListener("pageshow",()=>{if(appLoaded)syncCoachWake();});
 const optionalWorkoutCueAudioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
   premiumBridge?.optionalCoachCueCanPlay?.()===true;
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
   optionalWorkoutCueAudioReady,
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
   savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,

@@ -70,10 +70,132 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
+async def wake_local_music_handoff(browser):
+    """Only the mocked native bridge can hear the phrase; playback is local."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url==BASE+"/api/health":
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+        if r.request.method not in ("GET","HEAD"):
+            posts.append(r.request.url)
+            return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""(()=>{
+      window.wakeMessages=[];window.wakePlayers=[];window.webMic=0;window.synthHits=0;
+      window.RW_NATIVE={platform:'ios',coachWake:true,guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>wakeMessages.push(JSON.parse(raw))};
+      const AudioCtor=window.Audio;
+      window.Audio=function(...args){const a=new AudioCtor(...args);wakePlayers.push(a);return a;};
+      Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:()=>{
+        webMic++;return Promise.reject(new Error('No real microphone in this test'));
+      }});
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[],speak(){synthHits++;},cancel(){}},configurable:true});
+    })()""")
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>Boolean(window.RWDB&&window.__rw?.state.S)")
+    await page.evaluate("""async()=>{
+      const state=window.__rw.state.S,t=Date.now();
+      Object.assign(state.settings,{guideAutoStart:false,aiConsent:true,aiConsentProvider:'openai',
+        liveVoiceConsent:false,coachWakeEnabled:true,coachMicMuted:false,coachName:'Steve'});
+      await RWDB.put('kv','state',state);
+      await RWDB.put('kv','active',{id:'wake-music',name:'Wake music fixture',start:t-5000,
+        restEnd:t+185000,restFor:'Bench',swaps:[],exercises:[{uid:'bench',exId:'barbell-bench-press',
+          name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'8',rest:60},sets:[{id:'set',t:'n'}]}]});
+    }""")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.reload()
+    await page.wait_for_function("()=>wakeMessages.some(m=>m.type==='coachWakePoll'&&m.name==='Steve')")
+    assert await page.evaluate("()=>wakePlayers.length===0&&webMic===0&&synthHits===0")
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    music=page.get_by_role("dialog",name="Workout music",exact=True)
+    await music.locator("#rwAudioFile").set_input_files({"name":"Wake music.wav","mimeType":"audio/wav","buffer":wav_fixture()})
+    await music.get_by_role("button",name="Play",exact=True).click()
+    await expect(music.get_by_role("status")).to_have_text("Playing: Wake music.wav")
+    await music.get_by_role("button",name="Done",exact=True).click()
+    await page.wait_for_function("()=>wakeMessages.findLastIndex(m=>m.type==='coachWakePoll')>wakeMessages.findLastIndex(m=>m.type==='coachWakeStop')")
+    await page.evaluate("""()=>{
+      const player=window.ownedWakePlayer=wakePlayers.find(a=>a.src.startsWith('blob:'));
+      player.currentTime=7;
+      window.ownedWakeSource=player.src;
+      window.ownedWakeMediaEvents=[];
+      for(const type of ['pause','play','ended'])player.addEventListener(type,()=>ownedWakeMediaEvents.push(type));
+      window.acceptedWake=wakeMessages.findLast(v=>v.type==='coachWakePoll');
+      dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:acceptedWake.name,epoch:acceptedWake.epoch}}));
+    }""")
+    panel=page.get_by_role("dialog",name="Talk to Steve",exact=True)
+    await expect(panel).to_be_visible()
+    await page.wait_for_function("()=>wakeMessages.some(m=>m.type==='guidedListen'&&m.source==='wake')")
+    assert await page.evaluate("()=>wakeMessages.filter(m=>m.type==='guidedListen').length===1")
+    assert await page.evaluate("()=>!ownedWakePlayer.paused&&ownedWakePlayer.src===ownedWakeSource&&ownedWakePlayer.currentTime>=7&&ownedWakeMediaEvents.length===0")
+    await page.evaluate("""()=>{
+      window.acceptedCapture=wakeMessages.find(m=>m.type==='guidedListen');
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:acceptedCapture.id,text:'Workout music status'}}));
+    }""")
+    await expect(panel.locator("#liveCoachStatus")).to_contain_text("Workout music is playing")
+    await panel.get_by_role("button",name="Close",exact=True).click()
+    await expect(panel).to_have_count(0)
+    await page.wait_for_function("()=>wakeMessages.some(m=>m.type==='coachWakePoll'&&m.name==='Steve'&&m.epoch>acceptedWake.epoch)")
+    await page.evaluate("""()=>{
+      dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:acceptedWake.name,epoch:acceptedWake.epoch}}));
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:acceptedCapture.id,text:'Pause my workout music'}}));
+    }""")
+    await page.wait_for_timeout(1000)
+    await expect(panel).to_have_count(0)
+    assert await page.evaluate("()=>wakeMessages.filter(m=>m.type==='guidedListen').length===1")
+    assert await page.evaluate("()=>webMic===0&&synthHits===0&&!ownedWakePlayer.paused&&ownedWakePlayer.src===ownedWakeSource&&ownedWakePlayer.currentTime>7&&ownedWakeMediaEvents.length===0")
+
+    async def another_wake():
+        return await page.evaluate("""()=>{
+          const wake=wakeMessages.findLast(m=>m.type==='coachWakePoll');
+          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:wake.name,epoch:wake.epoch}}));
+          return wake.epoch;
+        }""")
+
+    async def wait_new_capture(count):
+        await expect(panel).to_be_visible()
+        await page.wait_for_function("n=>wakeMessages.filter(m=>m.type==='guidedListen').length===n",arg=count)
+        capture=await page.evaluate("()=>wakeMessages.findLast(m=>m.type==='guidedListen')")
+        assert capture["source"]=="wake" and capture["id"]!=await page.evaluate("acceptedCapture.id")
+        return capture["id"]
+
+    async def recognize(capture, words):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[capture,words])
+
+    # A stale callback must not consume the next genuine wake's microphone turn.
+    second_epoch=await another_wake()
+    second_capture=await wait_new_capture(2)
+    stale_capture=await page.evaluate("acceptedCapture.id")
+    await recognize(stale_capture,"Stop workout music")
+    await expect(panel.locator("#liveCoachStatus")).to_contain_text("Listening for one check-in")
+    assert await page.evaluate("()=>!ownedWakePlayer.paused&&ownedWakeMediaEvents.length===0")
+    await recognize(second_capture,"Pause my workout music")
+    await expect(panel.locator("#liveCoachStatus")).to_have_text("Workout music is paused.")
+    await page.wait_for_function("()=>ownedWakePlayer.paused&&ownedWakeMediaEvents.join(',')==='pause'")
+    pause_at=await page.evaluate("ownedWakePlayer.currentTime")
+    await panel.get_by_role("button",name="Close",exact=True).click()
+    await page.wait_for_function("e=>wakeMessages.some(m=>m.type==='coachWakePoll'&&m.name==='Steve'&&m.epoch>e)",arg=second_epoch)
+    await another_wake()
+    third_capture=await wait_new_capture(3)
+    assert third_capture!=second_capture
+    await recognize(third_capture,"Resume my workout music")
+    await expect(panel.locator("#liveCoachStatus")).to_have_text("Workout music is playing.")
+    await page.wait_for_function("time=>!ownedWakePlayer.paused&&ownedWakePlayer.currentTime>=time&&ownedWakeMediaEvents.join(',')==='pause,play'",arg=pause_at)
+    assert await page.evaluate("()=>ownedWakePlayer.src===ownedWakeSource&&webMic===0&&synthHits===0")
+    assert not posts and await page.evaluate("()=>RWDB.get('kv','active')")==before
+    await ctx.close()
+    print("PASS: mocked native named wakes preserve local music until fresh pause/resume commands and reject stale callbacks")
+
+
 async def run():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await quiet_launch_and_music_controls(browser)
+        await wake_local_music_handoff(browser)
         for width in (320, 390):
             context = await browser.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
                                                 service_workers="block")
