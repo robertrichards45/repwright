@@ -1897,8 +1897,30 @@ window.RWGuidedSession = (() => {
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
       }
     });
+    const shortcutLaunchPath=window.location?.hash;
+    let checkingShortcutResume=false;
+    async function resumeFromShortcut(){
+      if(checkingShortcutResume)return;
+      const workout=state().ACTIVE, started=Date.now();
+      const eligible=()=>!session&&shortcutLaunchPath==="#train"&&routeEpoch===0&&
+        state().ACTIVE===workout&&offersManualResume(workout)&&!document.hidden&&
+        !state().S.settings.guideQuiet&&!micMuted()&&canListen()&&
+        typeof window.ReactNativeWebView?.postMessage==="function"&&!document.querySelector("#sheet");
+      if(!eligible()){toast("Turn on Guided Coach inside a workout first.");return;}
+      const exact=workoutTarget?.(workout);
+      if(!exact)return;
+      checkingShortcutResume=true;
+      try{
+        const saved=await window.RWDB?.get("kv","active");
+        if(!eligible()||Date.now()-started>=18000||workoutTarget(workout)!==exact||workoutTarget(saved)!==exact)return;
+        // Restore only the session this tab explicitly enabled. The resume
+        // itself neither speaks nor listens; this one Shortcut owns the mic.
+        if(resume(workout)&&!document.querySelector("#sheet"))listen(true,false,null,true);
+      }catch{/* No verified active workout; no mic. */}
+      finally{checkingShortcutResume=false;}
+    }
     window.addEventListener("rw-guided-wake", () => {
-      if (!enabled()) { toast("Turn on Guided Coach inside a workout first."); return; }
+      if(!enabled()){void resumeFromShortcut();return;}
       listen(true,false,null,true);
     });
     window.addEventListener("hashchange",event=>{
