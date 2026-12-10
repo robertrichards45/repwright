@@ -1589,7 +1589,8 @@ async def wake_ordinary_set_receipt(browser,mode):
       window.ReactNativeWebView={postMessage:raw=>sameMic.push(JSON.parse(raw))};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
       Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
-        cancel(){},speak(u){sameWords.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+        cancel(){},speak(u){sameWords.push(u.text);
+          setTimeout(()=>window.shortcutCueError&&u.text.includes('Workout Coach Check-in')?u.onerror?.():u.onend?.(),0); }}});""")
     page=await ctx.new_page()
     page.set_default_timeout(6000)
     errors=[]
@@ -1623,12 +1624,18 @@ async def wake_ordinary_set_receipt(browser,mode):
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     status=page.locator("#guidedStatus")
     await page.locator("#guideSpoken").check()
-    await page.locator("#guideEffort").uncheck()
-    await page.locator("#guideConfirmationMic").check()
+    if mode=="shortcut-effort":
+        await page.locator("#guideEffort").check()
+    else:
+        await page.locator("#guideEffort").uncheck()
+    if mode=="shortcut-mic-off":
+        await page.locator("#guideConfirmationMic").uncheck()
+    else:
+        await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
     await expect(status).to_be_visible()
     await page.clock.run_for(250)
-    await page.evaluate("()=>{sameWords.length=0;sameMic.length=0;}")
+    await page.evaluate("mode=>{sameWords.length=0;sameMic.length=0;window.shortcutCueError=mode==='shortcut-audio-error';}",mode)
     count=lambda:page.evaluate("()=>sameMic.filter(x=>x.type==='guidedListen').length")
     words=lambda:page.evaluate("()=>sameWords")
     read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
@@ -1658,7 +1665,7 @@ async def wake_ordinary_set_receipt(browser,mode):
     if mode=="optout":
         assert await words()==[]
     else:
-        await page.wait_for_function("()=>sameWords.some(w=>w.includes('135')&&w.includes('Tap to speak again'))")
+        await page.wait_for_function("()=>sameWords.some(w=>w.includes('135')&&w.toLowerCase().includes('tap to speak again'))")
     assert await read()==before
     await reply(ident,"Confirm this set")
     await page.evaluate("""()=>{const w=wakeLease;dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:w.name,epoch:w.epoch}}));
@@ -1674,7 +1681,47 @@ async def wake_ordinary_set_receipt(browser,mode):
         await page.evaluate("""async()=>{const workout=await RWDB.get('kv','active');
           workout.exercises[0].sets[1].w='20';await RWDB.put('kv','active',workout);}""")
         before=await read()
-    if mode=="button":
+    if mode.startswith("shortcut"):
+        shortcut=lambda:page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+        if mode=="shortcut-expired":
+            await page.clock.run_for(45100)
+        if mode=="shortcut-stale":
+            await page.evaluate("""async()=>{const workout=await RWDB.get('kv','active');
+              workout.exercises[0].sets[1].w='20';await RWDB.put('kv','active',workout);}""")
+            before=await read()
+        if mode=="shortcut-muted":
+            await page.evaluate("()=>window.__rw.state.S.settings.coachMicMuted=true")
+        if mode=="shortcut-background":
+            await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+              document.dispatchEvent(new Event('visibilitychange'));}""")
+        await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:{unexpected:true}}))")
+        assert await count()==1
+        await shortcut()
+        if mode in ("shortcut-expired","shortcut-audio-error","shortcut-muted","shortcut-mic-off","shortcut-background","shortcut-stale"):
+            await page.clock.run_for(250)
+            assert await count()==1 and await read()==before and "Set saved." not in await words() and not posts and not errors
+            await ctx.close()
+            print(f"PASS wake-origin ordinary set receipt: {mode}")
+            return
+        await page.wait_for_function("()=>sameMic.filter(x=>x.type==='guidedListen').length===2")
+        new=await token()
+        assert new!=ident
+        await shortcut()
+        await reply(ident,"Confirm this set")
+        await page.clock.run_for(150)
+        assert await count()==2 and await read()==before
+        await reply(new,"yes" if mode=="shortcut-bare" else "Confirm this set")
+        if mode=="shortcut-bare":
+            await expect(status).to_contain_text("Nothing was logged")
+            await shortcut()
+            await reply(new,"Confirm this set")
+            await page.clock.run_for(250)
+            assert await count()==2 and await read()==before and "Set saved." not in await words() and not posts and not errors
+            await ctx.close()
+            print(f"PASS wake-origin ordinary set receipt: {mode}")
+            return
+        n=2
+    elif mode=="button":
         await save.click()
         n=1
     else:
@@ -1683,7 +1730,7 @@ async def wake_ordinary_set_receipt(browser,mode):
         assert await token()!=ident
         await reply(await token(),"yes" if mode=="bare" else "Confirm" if mode=="legacy" else "Confirm this set")
         n=2
-    if mode in ("voice","legacy","button","optout"):
+    if mode in ("voice","legacy","button","optout","shortcut","shortcut-effort"):
         await expect(status).to_contain_text("Saved Barbell bench press, set 1: 8 reps at 135 lb")
         after=await read()
         set1,set2=after["exercises"][0]["sets"]
@@ -1701,6 +1748,206 @@ async def wake_ordinary_set_receipt(browser,mode):
     assert await count()==n and not posts and not errors,(posts,errors)
     await ctx.close()
     print(f"PASS wake-origin ordinary set receipt: {mode}")
+
+
+async def talk_feedback_shortcut(browser,mode):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":mode=="online","provider":"openai","passcode":False})
+        if r.request.method!="GET":
+            posts.append((r.request.url,r.request.post_data_json));return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios',coachWake:true};
+      window.sameMic=[];window.sameWords=[];
+      window.ReactNativeWebView={postMessage:raw=>sameMic.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){sameWords.push(u.text);
+          setTimeout(()=>/how did/i.test(u.text)?u.onerror?.():u.onend?.(),0); }}});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate("""async mode=>{const S=window.__rw.state.S,now=Date.now();
+      Object.assign(S.settings,{aiConsent:false,guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
+        guidedWarmupOffer:false,coachMicMuted:false,coachWakeEnabled:true,coachName:'Steve',deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout',sound:false});
+      if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
+      await RWDB.put('kv','state',S);
+      const realSide=false;
+      const row=(id,t,side)=>({id,t,...(side?{side}:{}),done:false,r:'',w:'',u:'lb'});
+      const previous={...row('left','n',realSide?'L':null),
+        ...{}};
+      const pending=realSide?row(mode==='duplicate'?'left':'right','n',mode==='malformed'?'L':'R'):row('regular','n');
+      const lift={uid:'lift',exId:realSide?'half-kneeling-single-arm-cable-row':'barbell-bench-press',
+        name:realSide?'Half-kneeling single-arm cable row':'Barbell bench press',kind:'strength',
+        sides:realSide,target:{sets:2,reps:'8',rest:30},sets:[previous,pending]};
+      if(mode==='custom'){lift.exId='c-private';lift.name='Private fixture lift';}
+      if(mode==='warmup'||mode==='warmup-skipped')lift.sets.splice(1,0,{...row('warm-up','w'),
+        ...(mode==='warmup-skipped'?{done:true,excludeFromWorkout:true}:{})});
+      const workout={id:'next-lift-identity',name:'Workout',start:now-90000,swaps:[],restEnd:0,exercises:[lift]};
+      if(mode==='rest'){workout.restEnd=now+25000;workout.restFor=lift.name;
+        workout.restSource={exercise:'lift',set:'left',at:previous.at};}
+      if(mode==='timer')workout.outdoorRun={id:'other-gps',exercise:'other',set:'unrelated',unit:'mi'};
+      await RWDB.put('kv','active',workout);
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await page.locator("#guideSpoken").check()
+    if True:
+        await page.locator("#guideEffort").check()
+    else:
+        await page.locator("#guideEffort").uncheck()
+    if mode=="mic-off":
+        await page.locator("#guideConfirmationMic").uncheck()
+    else:
+        await page.locator("#guideConfirmationMic").check()
+    await page.locator("#guideStart").click()
+    await expect(status).to_be_visible()
+    await page.clock.run_for(250)
+    await page.evaluate("mode=>{sameWords.length=0;sameMic.length=0;window.shortcutCueError=mode==='shortcut-audio-error';}",mode)
+    count=lambda:page.evaluate("()=>sameMic.filter(x=>x.type==='guidedListen').length")
+    words=lambda:page.evaluate("()=>sameWords")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    async def wake():
+        n=await count()
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>sameMic.filter(x=>x.type==='guidedListen').length===n+1",arg=n,timeout=3000)
+        return await page.evaluate("()=>sameMic.findLast(x=>x.type==='guidedListen').id")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+
+    before=await read()
+    await page.wait_for_function("()=>sameMic.some(m=>m.type==='coachWakePoll'&&m.name==='Steve')")
+    await page.evaluate("""()=>{window.wakeLease=sameMic.findLast(m=>m.type==='coachWakePoll');
+      dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:wakeLease.name,epoch:wakeLease.epoch}}));}""")
+    await page.clock.run_for(900)
+    panel=page.get_by_role("dialog",name="Talk to Steve",exact=True)
+    await expect(panel).to_be_visible()
+    await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen'&&m.source==='wake').length===1")
+    token=lambda:page.evaluate("()=>sameMic.findLast(m=>m.type==='guidedListen').id")
+    ident=await token()
+    await reply(ident,"First set done: 8 reps at 135 pounds")
+    status=panel.locator("#liveCoachStatus")
+    save=panel.get_by_role("button",name="Confirm set",exact=True)
+    await expect(save).to_be_visible()
+    await expect(status).to_contain_text("Tap to speak again")
+    if mode=="optout":
+        assert await words()==[]
+    else:
+        await page.wait_for_function("()=>sameWords.some(w=>w.includes('135')&&w.toLowerCase().includes('tap to speak again'))")
+    assert await read()==before
+    await reply(ident,"Confirm this set")
+    await page.evaluate("""()=>{const w=wakeLease;dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:w.name,epoch:w.epoch}}));
+      document.querySelector('#liveCoachSetSave').click();}""")
+    await page.clock.run_for(700)
+    assert await count()==1 and await read()==before
+
+    shortcut=lambda:page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+    if mode=="no-auto-prompt":
+        await shortcut()
+        await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
+        await reply(await token(),"Confirm this set")
+        await expect(status).to_contain_text("Saved Barbell bench press")
+        assert not await panel.get_by_role("button",name="Tap to answer",exact=True).is_visible()
+        await shortcut()
+        await page.clock.run_for(400)
+        assert await count()==2 and not posts and not errors
+        await ctx.close()
+        print(f"PASS exact Talk feedback Shortcut: {mode}")
+        return
+    await save.click()
+    await expect(panel.locator("#liveCoachFeedbackQuestion")).to_contain_text("Set 1 feedback")
+    exact=await read()
+    assert exact['exercises'][0]['sets'][0]['done'] and exact['restEnd']>0
+    if mode=="muted":
+        await page.evaluate("()=>window.__rw.state.S.settings.coachMicMuted=true")
+    if mode=="closed":
+        await panel.get_by_role("button",name="Close",exact=True).click()
+        await expect(panel).to_have_count(0)
+        await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+          document.dispatchEvent(new Event('visibilitychange'));}""")
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+          w.exercises[0].sets[1].w='20';await RWDB.put('kv','active',w);}""")
+        exact=await read()
+    if mode=="delay":
+        await page.evaluate("""()=>{
+          const original=RWDB.get;
+          RWDB.get=(store,id,...args)=>{
+            if(store!=='kv'||id!=='active')return original(store,id,...args);
+            RWDB.get=original;
+            return new Promise(resolve=>{window.releaseFeedbackPreflight=()=>original(store,id,...args).then(resolve);});
+          };
+        }""")
+        await shortcut()
+        await page.wait_for_function("()=>typeof window.releaseFeedbackPreflight==='function'")
+        await page.clock.run_for(2700)
+        await page.evaluate("()=>releaseFeedbackPreflight()")
+        await page.clock.run_for(250)
+        await shortcut()
+        assert await count()==1 and await read()==exact
+        await panel.get_by_role("button",name="Tap to answer",exact=True).click()
+        await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
+        await reply(await token(),"About right")
+        await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+        assert (await read())['restEnd']==exact['restEnd'] and await count()==2 and not posts and not errors
+        await ctx.close()
+        print(f"PASS exact Talk feedback Shortcut: {mode}")
+        return
+    await shortcut()
+    if mode in ("muted","closed","mic-off","stale"):
+        await page.clock.run_for(450)
+        assert await count()==1 and await read()==exact and not posts and not errors
+        await ctx.close()
+        print(f"PASS exact Talk feedback Shortcut: {mode}")
+        return
+    await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
+    current=await token()
+    await shortcut()
+    await reply(ident,"Too hard")
+    assert await read()==exact
+    if mode=="hidden-cas":
+        await page.evaluate("""()=>{
+          const put=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=(expected,next,guard)=>{
+            if(guard?.lease){Object.defineProperty(document,'hidden',{configurable:true,value:true});window.feedbackCAS=true;}
+            return put(expected,next,guard).then(saved=>{window.feedbackResult=saved;return saved;});
+          };
+        }""")
+    await reply(current,"Too hard, and skip my rest" if mode=="compound" else "This set felt about right")
+    if mode=="confirmed":
+        await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+        after=await read()
+        assert after['exercises'][0]['sets'][0]['feedback']=={'effort':'right','note':'About right','stoppedEarly':False}
+        assert after['restEnd']==exact['restEnd'] and after['restSource']==exact['restSource']
+        assert after['exercises'][0]['sets'][1:]==exact['exercises'][0]['sets'][1:]
+        await page.wait_for_function("()=>sameWords.includes('Feedback saved.')")
+    elif mode=="hidden-cas":
+        await page.wait_for_function("()=>window.feedbackCAS&&window.feedbackResult===false")
+        assert await read()==exact and "Feedback saved." not in await words()
+    else:
+        await expect(status).to_contain_text("Nothing was saved")
+        assert await read()==exact and "Feedback saved." not in await words()
+        if mode=="compound":
+            await shortcut()
+            await reply(current,"Too hard")
+            await page.clock.run_for(200)
+            assert await count()==2 and await read()==exact
+            await panel.get_by_role("button",name="Tap to answer",exact=True).click()
+            await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===3")
+            await reply(await token(),"About right")
+            await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+    assert await count()==(3 if mode=="compound" else 2) and not posts and not errors,(posts,errors)
+    await ctx.close()
+    print(f"PASS exact Talk feedback Shortcut: {mode}")
 
 
 async def spoken_exact_cardio_split(browser,mode):
@@ -3836,8 +4083,11 @@ async def main():
             await spoken_future_cardio_split(browser,mode)
         for mode in ("set","feedback","missing","sided","empty","tied","custom","optout","changed"):
             await spoken_last_set_receipt(browser,mode)
-        for mode in ("voice","legacy","button","optout","bare","stale","hidden"):
+        for mode in ("voice","legacy","button","optout","bare","stale","hidden","shortcut","shortcut-bare",
+                     "shortcut-expired","shortcut-audio-error","shortcut-muted","shortcut-mic-off","shortcut-background","shortcut-stale","shortcut-effort"):
             await wake_ordinary_set_receipt(browser,mode)
+        for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","no-auto-prompt","delay"):
+            await talk_feedback_shortcut(browser,mode)
         for mode in ("sided","left","rest","optout","amrap","malformed","duplicate","timer","custom","warmup","warmup-skipped"):
             await spoken_next_lift_identity(browser,mode)
         await same_weight_review(browser)
