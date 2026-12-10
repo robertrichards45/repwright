@@ -71,8 +71,32 @@ window.RWDB = (() => {
     const date=new Date(day+"T12:00:00Z");
     return Number.isFinite(+date)&&date.toISOString().slice(0,10)===day;
   }
+  // Workout dates use a user-selected local-clock boundary. Actual timestamps
+  // and nutrition/body/medical calendar dates are never rewritten.
+  function workoutCutoff(state){
+    const value=state?.settings?.workoutDayCutoff;
+    return typeof value==="string"&&/^[0-6]$/.test(value)?Number(value):0;
+  }
+  function workoutDate(now=new Date(),state){
+    const d=new Date(now),hour=workoutCutoff(state);
+    if(!Number.isFinite(+d))return d;
+    if(d.getHours()<hour)d.setDate(d.getDate()-1);
+    d.setHours(0,0,0,0);return d;
+  }
+  function workoutDayKey(now,state){
+    const d=workoutDate(now,state);
+    return [d.getFullYear(),d.getMonth()+1,d.getDate()].map((part,i)=>String(part).padStart(i?2:4,"0")).join("-");
+  }
+  function workoutDayBounds(now,state){
+    const from=workoutDate(now,state),until=new Date(from);
+    until.setDate(until.getDate()+1);
+    from.setHours(workoutCutoff(state),0,0,0);
+    until.setHours(workoutCutoff(state),0,0,0);
+    return {from:+from,until:+until};
+  }
+
   const scheduleStamp=state=>JSON.stringify({program:state?.activeProgramId??null,start:state?.startDate??null,
-    pause:!!state?.pause,overrides:state?.dayOverrides||{},dismissed:state?.missedDismissed||{}});
+    pause:!!state?.pause,overrides:state?.dayOverrides||{},dismissed:state?.missedDismissed||{},workoutDayCutoff:workoutCutoff(state)});
   function applyingIntervalClock(current,next,transition,now){
     if(!["pause","resume"].includes(transition)||!current?.interval||!next?.interval||
        current.phaseTimer!=null||current.outdoorRun!=null||current.restPausedMs!=null||
@@ -106,10 +130,10 @@ window.RWDB = (() => {
   return {
     // Messages from other windows only: a BroadcastChannel never delivers to the instance that posted.
     onOtherWindowWrite: fn => { if (channel) channel.onmessage = event => fn(event.data); },
-    scheduleStamp,
+    scheduleStamp,workoutCutoff,workoutDate,workoutDayKey,workoutDayBounds,
     compareAndStartScheduledWorkout: async (guard,draft,stillCurrent) => {
       const no=reason=>({saved:false,reason});
-      const {programId,programExpected,scheduleExpected,localDay,validUntil,wk,dow}=guard||{};
+      const {programId,programExpected,scheduleExpected,localDay,validUntil,wk,dow,workoutDayCutoff="0"}=guard||{};
       if(typeof programId!=="string"||!programId||typeof programExpected!=="string"||!programExpected||
         typeof scheduleExpected!=="string"||!scheduleExpected||typeof localDay!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(localDay)||
         !Number.isFinite(validUntil)||!Number.isSafeInteger(wk)||wk<1||!Number.isInteger(dow)||dow<0||dow>6||
@@ -119,7 +143,7 @@ window.RWDB = (() => {
       try{workout=structuredClone(draft);}catch{return no("invalid");}
       const currentTime=()=>{
         const now=Date.now(), date=new Date(now);
-        const today=[date.getFullYear(),date.getMonth()+1,date.getDate()].map((part,i)=>String(part).padStart(i?2:4,"0")).join("-");
+        const today=workoutDayKey(date,{settings:{workoutDayCutoff}});
         return now<validUntil&&today===localDay;
       };
       if(!currentTime())return no("expired");
@@ -314,7 +338,7 @@ window.RWDB = (() => {
         };
       });
     },
-    compareAndPutScheduledProgram: async (id,expected,next,{startDate,validFrom=0,validUntil,dayOverridesKey,matchesOccurrence})=>{
+    compareAndPutScheduledProgram: async (id,expected,next,{startDate,validFrom=0,validUntil,dayOverridesKey,matchesOccurrence,workoutDayCutoff:cutoff})=>{
       const db=await open();
       return new Promise((resolve,reject)=>{
         const exact=typeof matchesOccurrence==="function";
@@ -329,7 +353,7 @@ window.RWDB = (() => {
           const s=settings.result;
           const inWindow=()=>{const now=Date.now();return now>=validFrom&&now<validUntil;};
           if(!s||s.activeProgramId!==id||s.startDate!==startDate||s.pause||!inWindow()||
-             (dayOverridesKey!==undefined&&JSON.stringify(s.dayOverrides??null)!==dayOverridesKey))return;
+             (dayOverridesKey!==undefined&&JSON.stringify(s.dayOverrides??null)!==dayOverridesKey)||(cutoff!==undefined&&workoutCutoff(s)!==cutoff))return;
           const program=programs.get(id);
           program.onsuccess=()=>{
             if(JSON.stringify(program.result)!==expected||next?.id!==id||!inWindow())return;
