@@ -7,6 +7,91 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
+async def paired_automatic_feedback(browser):
+    ctx=await browser.new_context(service_workers="block")
+    unexpected=[]
+    async def local_only(route):
+        request=route.request
+        if not request.url.startswith(BASE+"/") or request.method!="GET":
+            unexpected.append(request.url)
+            return await route.abort()
+        if request.url.split("?")[0].endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        return await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.__bridge=[];window.__utterances=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>__bridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices(){return [{name:'Fixture local',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){__utterances.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page()
+    await page.goto(BASE)
+    await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S;
+      Object.assign(s.settings,{restDefault:90,guideAutoStart:false,guideQuiet:false,
+        guideSpoken:true,guideEffort:true,deviceRoutineReadback:true,deviceVoiceFallback:true,
+        automaticWorkoutReviews:false,coachMicMuted:false,aiConsent:false});
+      await RWDB.put('kv','state',s);
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    await page.get_by_role("button",name="Add exercise",exact=True).click()
+    await page.locator("#pickSafe").uncheck()
+    await page.locator("#pickQ").fill("Barbell bench press")
+    await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideEffort").check()
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideStart").click()
+    active=lambda: page.evaluate("()=>RWDB.get('kv','active')")
+    await page.evaluate("""()=>{
+      const write=RWDB.compareAndPutActive;
+      window.__pairWrites=[];
+      RWDB.compareAndPutActive=async(expected,draft,options)=>{
+        if(typeof options?.lease==='function'){
+          __pairWrites.push(draft);
+          await new Promise(resolve=>{window.releasePairedFeedback=resolve;});
+        }
+        return write(expected,draft,options);
+      };
+    }""")
+    for index,words in enumerate(["This set felt hard, and I had eleven reps left",
+                                  "This set felt hard, and I had zero reps left"]):
+        for col,value in [("w","135"),("r","8")]:
+            await page.locator(f'input[data-in="{col}"][data-ei="0"][data-si="{index}"]').fill(value)
+        await page.locator(f'[data-act=doneSet][data-ei="0"][data-si="{index}"]').click()
+        await page.wait_for_function("n=>__bridge.filter(m=>m.type==='guidedListen').length===n",arg=index+1,timeout=3000)
+        assert "How did that set feel" in await page.evaluate("()=>__utterances.at(-1)")
+        previous=await active()
+        await page.evaluate("""text=>{
+          const id=__bridge.findLast(m=>m.type==='guidedListen').id;
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))
+        }""",words)
+        status=page.locator("#guidedStatus")
+        if index==0:
+            await expect(status).to_contain_text("Nothing was saved",timeout=2000)
+            assert await active()==previous
+        else:
+            await page.wait_for_function("()=>typeof window.releasePairedFeedback==='function'")
+            assert await active()==previous
+            assert not await page.evaluate("()=>__utterances.some(line=>/feedback saved/i.test(line))")
+            await page.evaluate("()=>releasePairedFeedback()")
+            await expect(status).to_contain_text("0 reps in reserve",timeout=2000)
+            await page.wait_for_function("()=>__utterances.filter(line=>line.toLowerCase()==='feedback saved.').length===1",timeout=3000)
+            saved=await active()
+            assert saved["restEnd"]==previous["restEnd"] and saved["restSource"]==previous["restSource"]
+            row=saved["exercises"][0]["sets"][index]
+            assert row["feedback"]["effort"]=="hard" and row["rir"]==0 and not row["feedback"]["note"],row
+            assert await page.evaluate("()=>__pairWrites.length")==1
+            assert saved["exercises"][0]["sets"][0]==previous["exercises"][0]["sets"][0]
+            assert await page.evaluate("()=>__bridge.filter(m=>m.type==='guidedListen').length")==2
+    assert not unexpected,unexpected
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -410,6 +495,7 @@ async def main():
         await passive.close()
         assert not errors, errors
         assert not requests, requests
+        await paired_automatic_feedback(browser)
         await browser.close()
     print("PASS Coach: interrupted local voice, late feedback after rest, failed save and retry, reload and workout History, and a muted mic preserves an exact typed set check-in; unrelated notes also leave an active check-in intact; no AI requests.")
 

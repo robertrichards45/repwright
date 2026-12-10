@@ -779,9 +779,13 @@ window.RWGuidedSession = (() => {
       if (options.textOnly || !scope.spoken || !canListen() || scope.listening || micMuted()) return true;
       silence();
       const chained=!!(target.finalSetFollowUp||target.finalSetOverall);
-      const spoken = chained ? await speakChainedEffort(target,scope,signal) : target.privateRead
-        ? await speakOnDevice(target.spokenQuestion||target.question,signal,scope.style,true)
-        : await speakPrompt(target.question, scope, signal, () => currentPrompt(target),routineEffortVoice(target));
+      let spoken;
+      target.awaitingAudio=true;
+      try{
+        spoken = chained ? await speakChainedEffort(target,scope,signal) : target.privateRead
+          ? await speakOnDevice(target.spokenQuestion||target.question,signal,scope.style,true)
+          : await speakPrompt(target.question, scope, signal, () => currentPrompt(target),routineEffortVoice(target));
+      }finally{target.awaitingAudio=false;}
       if (currentPrompt(target) && !signal.aborted) {
         if (spoken) listen(target.explicitFeedback === true, target.type === "effort" && !target.explicitFeedback,
           target.scopedSetRest ? scopedRestPlaybackProof : null);
@@ -1696,6 +1700,46 @@ window.RWGuidedSession = (() => {
     }
     const canListenForPhaseGuide=()=>enabled()&&available()&&!session.conversation&&!session.listening&&!session.applying&&!currentPrompt()&&!document.hidden&&canListen()&&!micMuted();
     function listenForPhaseGuide(){if(canListenForPhaseGuide())listen();}
+    function automaticRirLease(prompt){
+      const scope=session, workout=state().ACTIVE, visit=routeEpoch;
+      const exact=workoutTarget?.(workout), rest=state().restEnd, e=prompt?.exercise, z=prompt?.set;
+      if(!exact||workout.interval||workout.outdoorRun||workout.phaseTimer||window.location?.hash!=="#train"||
+         !e?.uid||!z?.id||!Number.isFinite(z.at)||
+         e.kind!=="strength"||e.skipped||e.assisted||e.timed||e.sides||e.group||
+         z.t!=="n"||z.side||z.rir!=null||e.sets.filter(row=>row.id===z.id).length!==1||
+         workout.exercises.filter(row=>row.uid===e.uid).length!==1)return null;
+      const ownsRest=()=>{
+        const source=workout.restSource;
+        return state().restEnd===rest&&workout.restEnd===rest&&!state().restPaused&&rest>Date.now()&&
+          source?.exercise===e.uid&&source?.set===z.id&&source?.at===z.at;
+      };
+      const visible=()=>session===scope&&routeEpoch===visit&&window.location?.hash==="#train"&&
+        !document.hidden&&!scope.quiet&&!micMuted()&&!document.querySelector("#sheet")&&
+        state().S.settings.guideSpoken===true&&state().S.settings.guideEffort===true;
+      return ownsRest()&&visible()?{visible, valid:()=>visible()&&!scope.listening&&!scope.pending&&!scope.applying&&currentPrompt(prompt)&&
+        workoutTarget(workout)===exact&&ownsRest()}:null;
+    }
+    async function saveAutomaticRir(prompt,text,pair,lease){
+      if(!lease.valid())return status("The set or rest timer changed. Nothing was saved.");
+      let result;
+      try{result=await savePromptAnswer(prompt,text,{automaticSetRir:true,lease:lease.valid});}
+      catch{result={ok:false,reason:"storage"};}
+      if(!lease.visible()||prompted!==prompt)return;
+      if(!result?.ok)return status(result?.reason==="unverified"?
+        "I couldn’t verify the set feedback and reps in reserve. Check Train before trying again.":
+        "Set feedback and reps in reserve weren’t saved. Check Train before trying again.");
+      const receipt=`Saved set feedback and ${pair.rir} ${pair.rir===1?"rep":"reps"} in reserve.`;
+      const advance=prompt.finalSetFollowUp;
+      endPrompt(prompt,!advance);
+      render();
+      if(advance)void advance({textOnly:true});
+      status(receipt+(prompted?.finalSetOverall?" "+prompted.question:""));
+      // An optional, brief receipt is read only by the installed device
+      // voice, after both fields were verified. Never compete with the
+      // overall check-in or the end of the current rest.
+      if(!advance&&!currentPrompt()&&lease.visible()&&restPhoneReadbackEnabled()&&state().restEnd-Date.now()>=10000)
+        void say(receipt,false,false,true,"Feedback saved.");
+    }
     function listen(explicitFeedback = false, automaticEffort = false, source = null, deliberateSetRest = false) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       const prompt = currentPrompt() ? prompted : null;
@@ -1706,6 +1750,7 @@ window.RWGuidedSession = (() => {
       const id = ++listenId;
       const path=window.location?.hash;
       session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap};
+      if(automaticEffort&&prompt?.type==="effort")session.listening.automaticRir=automaticRirLease(prompt);
       if(deliberateSetRest&&!prompt&&!session.pending&&path==="#train"&&!document.querySelector("#sheet"))
         session.listening.setRestOrigin={scope:session,workout:state().ACTIVE,visit:routeEpoch,
           workoutKey:workoutTarget?.(state().ACTIVE),started:Date.now()};
@@ -1821,7 +1866,7 @@ window.RWGuidedSession = (() => {
       if (!enabled() || !session.listening || session.listening.id !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
       clearTimeout(listenTimer);
-      const {target, prompt, explicitFeedback, automaticEffort, foodTap, manualCheckIn, setRestOrigin} = session.listening;
+      const {target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, setRestOrigin} = session.listening;
       session.listening = null;
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
@@ -1842,6 +1887,9 @@ window.RWGuidedSession = (() => {
       }
       // A prompt-opened microphone is for a direct effort answer, not a general
       // command channel. Reject other speech before parsers, storage, or AI.
+      const rirPair=automaticRir&&!notice&&/^this set (?:felt|was) /i.test(text)
+        ? RWGuided.parseSetEffortRir?.(text):null;
+      const validRirPair=rirPair&&!rirPair.invalid;
       if(automaticEffort && prompt?.type === "effort"){
         // A fully matched mic opt-out is handled directly, never sent to the
         // general command parser. The original feedback question stays open.
@@ -1849,7 +1897,7 @@ window.RWGuidedSession = (() => {
           setMicMuted(true);
           return;
         }
-        if(!text || !skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text,effortScope(prompt))){
+        if(!text || !validRirPair&&!skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text,effortScope(prompt))){
           native({type:"guidedStop"});
           if(currentPrompt(prompt)) status(!text&&notice ? "Mic off. " + notice + " Nothing was saved."
             : "Mic off. I didn’t hear set or exercise feedback. Tap Voice check-in or type it. Nothing was saved.");
@@ -1871,6 +1919,7 @@ window.RWGuidedSession = (() => {
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
         return;
       }
+      if(validRirPair){void saveAutomaticRir(prompt,text,rirPair,automaticRir);return;}
       if(foodTap&&!prompt&&!notice&&text&&text.length<=160&&target===targetKey(currentSet())&&
          foodTap.scope===session&&foodTap.workout===state().ACTIVE&&foodTap.path===window.location?.hash&&
          available()&&!session.localTurn&&!session.pending&&!session.applying&&!currentPrompt()&&!document.hidden&&!micMuted()&&
@@ -1921,6 +1970,12 @@ window.RWGuidedSession = (() => {
     }
     window.addEventListener("rw-guided-wake", () => {
       if(!enabled()){void resumeFromShortcut();return;}
+      // An enabled Guide survives navigation. The one-shot native link does
+      // not authorize listening from another screen or over another owner.
+      if(window.location?.hash!=="#train"||document.hidden||state().ACTIVE.guidanceOff||
+         micMuted()||!canListen()||typeof window.ReactNativeWebView?.postMessage!=="function"||
+         session.localTurn||session.conversation||session.listening||session.applying||prompted?.awaitingAudio||
+         document.querySelector('#sheet, dialog[open], [role="dialog"][aria-modal="true"]'))return;
       listen(true,false,null,true);
     });
     window.addEventListener("hashchange",event=>{
