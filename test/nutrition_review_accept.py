@@ -467,6 +467,123 @@ async def meal_clip_local_frame(browser):
     assert not unexpected and not errors,(unexpected,errors)
     await ctx.close()
 
+async def guided_rest_shortcut_portion(browser,mode):
+    """Only the opted-in deliberate Shortcut during exact rest can stage this silent review."""
+    context=await browser.new_context(viewport={"width":390,"height":844},timezone_id="UTC",service_workers="block")
+    posts=[]
+    async def offline(route):
+        url=route.request.url.split("?")[0]
+        if not url.startswith(BASE+"/"):
+            return await route.abort()
+        if route.request.method=="POST":
+            posts.append(url)
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await context.route("**/*",offline)
+    await context.add_init_script("""window.portionPanelBridge=[]; window.portionPanelSpeech=[]; window.portionPanelMedia=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>portionPanelBridge.push(JSON.parse(raw))};
+      if(window.speechSynthesis) speechSynthesis.speak=utterance=>portionPanelSpeech.push(utterance.text);
+      const play=HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play=function(){portionPanelMedia.push(this.src);return play.call(this);};
+    """)
+    page=await context.new_page()
+    page.set_default_timeout(6000)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    today="2026-12-09"
+    question="I ate 1 saved portion of Turkey wrap for lunch today"
+    await page.clock.install(time=today+"T12:00:00Z")
+    await page.goto(BASE+"/#coach")
+    await expect(page.locator("#coachIn")).to_be_visible()
+    await page.evaluate("""async ([day,mode])=>{
+      const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      Object.assign(s.settings,{nutritionOn:true,aiConsent:false,liveVoiceConsent:false,coachMicMuted:false,guideAutoStart:false,deviceRoutineReadback:true,deviceVoiceFallback:true});
+      const now=Date.now(), at=now-1000;
+      await RWDB.put('kv','state',s);
+      await RWDB.put('meals','2026-12-08',[{id:'exact-portion',name:'Turkey wrap',cal:360,protein:24,fat:0,src:'manual'}]);
+      if(mode==='ambiguous')await RWDB.put('meals','2026-12-07',[{id:'second-copy',name:'Turkey wrap',cal:410,protein:24,src:'manual'}]);
+      await RWDB.put('meals',day,[{id:'neighbor-meal',name:'Fruit',cal:80,src:'manual'}]);
+      await RWDB.put('kv','active',{id:'direct-food-workout',name:'Direct local panel workout',
+        start:now-120000,restEnd:at+600000,restFor:'Bench press',...(mode==='unowned'?{}:{restSource:{exercise:'bench',set:'first',at}}),swaps:[],exercises:[
+          {uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:2,reps:'8',rest:120},
+          sets:[{id:'first',t:'n',w:'125',r:'8',u:'lb',done:true,at},{id:'second',t:'n',w:'',r:'',u:'lb',done:false}]}]});
+    }""",[today,mode])
+    await page.goto(BASE+"/#train")
+    await page.reload()
+    await page.wait_for_function("()=>window.__rw?.state.ACTIVE?.id==='direct-food-workout' && window.__rw.restEnd()>Date.now()")
+    food=page.get_by_role("region",name="Review saved food portion",exact=True)
+    log=food.get_by_role("button",name="Log this portion",exact=True)
+    read=lambda:page.evaluate("""day=>Promise.all([RWDB.get('meals',day),RWDB.get('meals','2026-12-08'),
+      RWDB.get('kv','active'),RWDB.get('kv','chat')])""",today)
+    before=await read()
+
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").uncheck()
+    if mode=="optout":
+        await page.locator("#guideConfirmationMic").uncheck()
+    else:
+        await page.locator("#guideConfirmationMic").check()
+    await page.locator("#guideStart").click()
+    await page.clock.run_for(400)
+    await page.evaluate("()=>{portionPanelSpeech.length=0;portionPanelBridge.length=0;}")
+    count=lambda:page.evaluate("()=>portionPanelBridge.filter(m=>m.type==='guidedListen').length")
+    await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+    await page.wait_for_function("()=>portionPanelBridge.some(m=>m.type==='guidedListen')")
+    token=await page.evaluate("()=>portionPanelBridge.findLast(m=>m.type==='guidedListen').id")
+    async def reply(words):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[token,words])
+    await reply(question.replace(" today"," yesterday") if mode=="other-day" else question)
+    if mode in ("optout","unowned","other-day"):
+        await expect(page.locator("#guidedStatus")).to_contain_text("Your diary hasn’t changed")
+        assert await food.count()==0 and await read()==before
+    elif mode=="ambiguous":
+        await expect(page.locator("[data-guide-portion-status]")).to_contain_text("More than one",ignore_case=True)
+        assert await food.count()==0 and await read()==before
+    else:
+        await expect(food).to_contain_text("Turkey wrap")
+        await expect(food).to_contain_text("Lunch")
+        assert await read()==before
+        await reply("yes")
+        await log.evaluate("button=>button.click()")
+        assert await read()==before
+        if mode=="late-rest":
+            await page.evaluate("""()=>{
+              const append=RWDB.appendReviewedFoodEntry;
+              RWDB.appendReviewedFoodEntry=async args=>{
+                RWDB.appendReviewedFoodEntry=append;
+                // Same workout id/start; only the durable clock changes.
+                const active=await RWDB.get('kv','active');
+                active.restEnd+=1000;
+                await RWDB.put('kv','active',active);
+                return append(args);
+              };
+            }""")
+        if mode=="cancel":
+            await food.get_by_role("button",name="Cancel food review",exact=True).click()
+            await expect(food).to_have_count(0)
+            assert await read()==before
+        else:
+            await log.click()
+            if mode=="late-rest":
+                await expect(page.locator("[data-guide-portion-status]")).to_contain_text("Nothing was logged")
+                after=await read()
+                assert after[:2]==before[:2] and after[2]["restEnd"]==before[2]["restEnd"]+1000 and after[3]==before[3]
+            else:
+                await expect(page.get_by_role("button",name="Undo food entry",exact=True)).to_be_visible()
+                after=await read()
+                assert after[0][:-1]==before[0] and after[1:]==before[1:]
+                assert after[0][-1]["coachIntake"]=={"version":1,"meal":"lunch","quantity":1}
+                assert after[0][-1]["name"]=="Turkey wrap" and "carbs" not in after[0][-1]
+    assert await count()==1 and not await page.evaluate("()=>portionPanelSpeech.length||portionPanelMedia.length")
+    assert not posts and not errors,(posts,errors)
+    await context.close()
+    print(f"PASS private authored-rest Guided food review: {mode}")
+
+
 async def main():
     async with async_playwright() as p:
         b=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -933,6 +1050,8 @@ async def main():
         assert not errors,errors
         await picker_survives_same_day_refresh(b)
         await photo_review_item_controls(b)
+        for mode in ("saved","cancel","late-rest","ambiguous","optout","unowned","other-day"):
+            await guided_rest_shortcut_portion(b,mode)
         await photo_review_extra_views(b)
         await meal_clip_local_frame(b)
         await b.close()

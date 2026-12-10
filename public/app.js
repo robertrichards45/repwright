@@ -13118,12 +13118,12 @@ async function coachSavedPortionIntake(question, request) {
     return result.ok?{...result,message:result.message+" You can undo this entry here."}:result;
   },`Log ${portion} of ${item.name} for ${meal.toLowerCase()} on ${dateLabel}? Nothing is logged until you confirm.`);
 }
-async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,release,workoutSnapshot=false}) {
+async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,release,workoutSnapshot=false,restScope=null}) {
   const detached="The workout or check-in changed. Nothing was logged.";
   const id=workout?.id,start=workout?.start;
   const sameWorkout=record=>typeof id==="string"&&!!id&&Number.isFinite(start)&&record?.id===id&&record?.start===start;
   const visible=()=>route()==="train"&&!document.hidden&&view?.isConnected&&$("#sheet")===view;
-  const current=()=>visible()&&sameWorkout(ACTIVE)&&valid();
+  const current=()=>visible()&&sameWorkout(ACTIVE)&&valid()&&(!restScope||restScope.valid());
   const status=view?.querySelector("[data-guide-portion-status]");
   const note=message=>{if(visible()&&status){status.hidden=false;status.textContent=message;}};
   if(!current()||!status){release();note(detached);return true;}
@@ -13161,8 +13161,8 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
   const log=panel.querySelector("[data-guided-portion-log]"), cancel=panel.querySelector("[data-guided-portion-cancel]");
   let writing=false;
   cancel.onclick=()=>{if(!writing){release();panel.remove();snapshot?.remove();note("Food review canceled. Nothing was logged.");}};
-  log.onclick=async()=>{
-    if(writing)return;
+  log.onclick=async event=>{
+    if(writing||restScope&&event?.isTrusted!==true)return;
     if(!current()){release();panel.remove();snapshot?.remove();note(detached);return;}
     writing=true;log.disabled=cancel.disabled=true;
     let result;
@@ -13170,9 +13170,9 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
       // Another tab can replace the workout before our in-memory Train view
       // refreshes. Check that durable identity before taking the guide lease.
       const stored=await RWDB.get("kv","active");
-      result=sameWorkout(stored)?
+      result=sameWorkout(stored)&&(!restScope||guidedWorkoutKey(stored)===restScope.expected)?
         await saveReviewedFoodPortion(review,{claim:()=>current()&&take(),
-          workoutOwner:{id,start,stillCurrent:current}}):{ok:false,message:detached};
+          workoutOwner:{id,start,stillCurrent:current,...(restScope?{expected:restScope.expected,deadline:restScope.deadline}:{})}}):{ok:false,message:detached};
     } catch {result={ok:false,message:"I couldn’t verify this food save. Check Nutrition before trying again."};}
     if(!current()){panel.remove();snapshot?.remove();release();return;}
     panel.remove();
