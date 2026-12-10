@@ -905,6 +905,68 @@
     return {hold:`Your ${name} feedback and numbers don’t point to a change yet.`};
   }
 
+  // Keep both independently expressed constraints; do not mistake a preference
+  // about uninterrupted duration for a request to reduce total training time.
+  function parseCombinedCardioPreferences(raw){
+    if(typeof raw!=="string"||raw.length>400||/[\r\n?]/.test(raw))return null;
+    const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?/,"");
+    const outdoor=/\b(?:i (?:don't|dont|do not) (?:want to do|wanna do|want|like doing|like)|i (?:would rather not|prefer not to) do|(?:no more|avoid|remove)) (?:any |all |the )?(?:outdoor (?:exercises?|workouts?|cardio|walks?|activities)|(?:exercises?|cardio|walks?) outdoors)\b/;
+    const duration=/\b(?:i (?:don't|dont|do not) (?:want to do|wanna do|want|like doing|like)|i (?:would rather not|prefer not to) do|no more) (\d{1,3}|[a-z]+(?: [a-z]+)?) (?:minutes?|mins?) (?:straight|continuously|in a row) (?:on (?:a |one |the |any |the same )?machine|on (?:a |one |the )?piece of equipment)\b/;
+    const a=outdoor.exec(t),b=duration.exec(t);
+    if(!a||!b)return null;
+    const minutes=num(b[1]);
+    const current=/\b(?:today|this workout|this session)\b/.test(t),future=/\b(?:future workouts?|going forward|from now on|permanently|every workout)\b/.test(t);
+    const scope=current&&future?null:current?"current":future?"program":null;
+    const first=a.index<b.index?a:b,second=first===a?b:a;
+    const lead=t.slice(0,first.index).trim(),middle=t.slice(first.index+first[0].length,second.index).trim(),tail=t.slice(second.index+second[0].length).trim();
+    const connector=/^(?:and(?: also)?|also|plus|as well as)$/;
+    const ending=/^(?:(?:for |just )?(?:today(?: only)?|this workout(?: only)?|future workouts?|all future workouts?|going forward|from now on|permanently|every workout)(?: too)?|please)?$/;
+    if(!Number.isInteger(minutes)||minutes<2||minutes>180||lead||!connector.test(middle)||!ending.test(tail))return {invalid:true};
+    return {avoidOutdoor:true,continuousLimitSeconds:minutes*60,scope};
+  }
+  const outdoorMovement=x=>/\b(?:outdoors?|outside)\b/i.test(String(x?.n||x?.name||x?.ex||""))||String(x?.e||"").split(/[+|]/).includes("cy");
+  const machineFamily=x=>String(x?.e||"").split(/[+|]/).find(k=>["tm","bk","el","rw","ab","sk","st"].includes(k))||null;
+  const steadyMachine=x=>x?.p==="cardio"&&!!machineFamily(x)&&!outdoorMovement(x)&&!/interval|sprint|run/i.test(x.n);
+  function combinedDuration(reps){
+    const s=String(reps??"").trim(),m=/^(\d+(?:\.\d+)?)\s*(min(?:ute)?s?|sec(?:ond)?s?)$/i.exec(s),c=/^(\d+):([0-5]\d)$/.exec(s);
+    const seconds=m?Number(m[1])*(/^m/i.test(m[2])?60:1):c?Number(c[1])*60+Number(c[2]):0;
+    return Number.isSafeInteger(seconds)&&seconds>0?seconds:0;
+  }
+  function combinedCardioDay(items,library,ranked,limit,canChange=()=>true){
+    if(!Array.isArray(items)||!Number.isSafeInteger(limit)||limit<120||!Array.isArray(ranked))return {invalid:"Couldn’t read both cardio preferences."};
+    const get=id=>library.find(x=>x.id===id);
+    const candidates=ranked.filter(steadyMachine),used=new Set(items.map(row=>machineFamily(get(row.exId))).filter(Boolean));
+    const output=[],edits=[];
+    let previous=null;
+    for(let index=0;index<items.length;index++){
+      const row=items[index],exercise=get(row.exId),target=row.target||row;
+      if(row.skipped){output.push({index});continue;}
+      const outside=outdoorMovement(exercise||row),family=machineFamily(exercise),seconds=combinedDuration(target.reps);
+      const long=!!family&&seconds>=limit;
+      if(!outside&&!long){output.push({index});previous=family;continue;}
+      if(!exercise||exercise.p!=="cardio"||row.kind!=="cardio"||row.group||Number(target.sets)!==1||Number(target.rest||0)!==0||!seconds||!canChange(row,index)||/interval|sprint/i.test(exercise.n))
+        return {invalid:"A matching exercise is already logged or is not an unstarted timed steady-cardio block. I need to review that block separately."};
+      // Prefer balanced segments, each strictly below the requested ceiling;
+      // for 20 minutes, two 10-minute machines are the natural default.
+      const n=seconds>=limit?Math.max(2,Math.ceil(seconds/Math.floor(limit/2))):1;
+      if(n>4||Math.floor(seconds/n)<60)return {invalid:"That duration needs a more specific split. No changes were made."};
+      const segments=[],families=new Set();
+      for(let i=0;i<n;i++){
+        const choice=candidates.find(x=>!families.has(machineFamily(x))&&machineFamily(x)!==previous&&
+          (!used.has(machineFamily(x))||machineFamily(x)===family));
+        if(!choice)return {invalid:"There aren’t enough different compatible indoor machines in the saved equipment list to satisfy both preferences."};
+        const f=machineFamily(choice);families.add(f);previous=f;
+        segments.push({exId:choice.id,ex:choice.n,kind:"cardio",sets:1,reps:"",rest:0,load:""});
+      }
+      const allocation=segments.length===1?[{seconds}]:allocateCardioSplit(seconds,segments.map(x=>({exId:x.exId,seconds:null})));
+      if(!allocation||allocation.some(x=>x.seconds>=limit))return {invalid:"I couldn’t divide the cardio time without reaching your limit."};
+      segments.forEach((x,i)=>{const sec=allocation[i].seconds;x.reps=sec%60===0?sec/60+" min":Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0");used.add(machineFamily(get(x.exId)));});
+      edits.push({index,before:exercise.n+" · "+target.reps,after:segments.map(x=>x.ex+" "+x.reps).join(" + "),segments,seconds});
+      output.push({index,segments});
+    }
+    return {edits,output};
+  }
+
   // Natural-language exercise avoidance opens a scoped review, never a write.
   function parseNamedAvoidance(raw){
     if(typeof raw!=="string"||raw.length>200||/[\r\n;?]/.test(raw))return null;
@@ -1612,7 +1674,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, parseNamedAvoidance, resolveAvoidanceExercise, avoidanceScopeReply, avoidanceChoice, avoidanceApproval, planAvoidanceReplace, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {normalize, scopeOf, intent, parseCombinedCardioPreferences, outdoorMovement, machineFamily, steadyMachine, combinedCardioDay, parseNamedAvoidance, resolveAvoidanceExercise, avoidanceScopeReply, avoidanceChoice, avoidanceApproval, planAvoidanceReplace, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;

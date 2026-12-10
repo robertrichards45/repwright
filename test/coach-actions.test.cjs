@@ -1316,3 +1316,30 @@ test("named replacement changes only selected future occurrences, not today or c
   p.blocks[0].days[0].items.push({...item,exId:to.id});
   assert.ok(C.planAvoidanceReplace(p,[{week:2,dow:1}],from,to).invalid);
 });
+
+test("combined cardio preferences recognize both clauses and preserve scope",()=>{
+  const phrase="I don’t wanna do any outdoor exercises, and also I don’t wanna do 20 minutes straight on a machine";
+  assert.deepEqual(C.parseCombinedCardioPreferences(phrase),{avoidOutdoor:true,continuousLimitSeconds:1200,scope:null});
+  assert.equal(C.parseCombinedCardioPreferences(phrase+" today only").scope,"current");
+  assert.equal(C.parseCombinedCardioPreferences(phrase+" going forward").scope,"program");
+  assert.equal(C.parseCombinedCardioPreferences("I don't want to do outdoor walks"),null);
+  assert.equal(C.parseCombinedCardioPreferences(phrase+" and remove all squats").invalid,true);
+});
+test("combined cardio planner preserves total time and unrelated exercises while enforcing both constraints",()=>{
+  const ids=["elliptical-steady","spin-bike-steady","incline-treadmill-walk"];
+  const candidates=ids.map(id=>LIB.find(x=>x.id===id));
+  const outdoor={exId:"brisk-walk-outdoors",kind:"cardio",sets:1,reps:"20 min",rest:0};
+  const long={exId:"incline-treadmill-walk",kind:"cardio",sets:1,reps:"20 min",rest:0};
+  const lift={exId:"back-squat",kind:"main",sets:3,reps:"5",rest:180};
+  const r=C.combinedCardioDay([lift,outdoor],LIB,candidates,1200);
+  assert.equal(r.edits.length,1);assert.deepEqual(r.output[0],{index:0});
+  assert.equal(r.edits[0].seconds,1200);
+  assert.deepEqual(r.edits[0].segments.map(x=>[x.exId,x.reps]),[["elliptical-steady","10 min"],["spin-bike-steady","10 min"]]);
+  const second=C.combinedCardioDay([lift,long],LIB,candidates,1200);
+  assert.equal(second.edits[0].seconds,1200);
+  assert.ok(second.edits[0].segments.every(x=>x.reps==="10 min"));
+  assert.ok(C.combinedCardioDay([outdoor],LIB,candidates.slice(0,1),1200).invalid);
+  assert.ok(C.combinedCardioDay([outdoor],LIB,candidates,1200,()=>false).invalid);
+  assert.ok(C.combinedCardioDay([{...outdoor,rest:30}],LIB,candidates,1200).invalid);
+  assert.equal(C.combinedCardioDay([lift],LIB,candidates,1200).edits.length,0);
+});
