@@ -54,6 +54,7 @@ async def main():
         await expect(results).to_contain_text("91.25 lb")
         assert not errors, errors
         await browser.close()
+        print("Plate calculator browser acceptance passed.")
 
 
 if __name__ == "__main__":
