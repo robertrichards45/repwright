@@ -545,6 +545,111 @@ async def two_tab_wake_intent(browser):
     print("PASS atomic saved wake preference across unrelated settings writes in two tabs")
 
 
+async def passive_wake_peer_mute(b, native, queued=False):
+    ctx=await b.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            blocked.append(r.request.url);return await r.abort()
+        if r.request.url==BASE+"/api/health":return await r.fulfill(json={"ok":True,"ai":False})
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.wakeTrace=[];window.activeRecognition=false;""" + ("""
+    window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true};
+    window.ReactNativeWebView={postMessage:raw=>{
+            const m=JSON.parse(raw);wakeTrace.push(m);
+            if(m.type==='coachWakePoll')activeRecognition=true;
+            if(m.type==='coachWakeStop')activeRecognition=false;
+    }};
+    """ if native else """
+    class Recognition {
+        static async available(){return 'available';}
+        get processLocally(){return this.local;}
+        set processLocally(v){this.local=v;}
+        start(){activeRecognition=true;window.qaRecognition=this;wakeTrace.push({type:'start'});queueMicrotask(()=>this.onstart?.());}
+        abort(){activeRecognition=false;wakeTrace.push({type:'abort'});}
+    }
+    Object.defineProperty(window,'SpeechRecognition',{value:Recognition,configurable:true});
+    Object.defineProperty(window,'webkitSpeechRecognition',{value:Recognition,configurable:true});
+    """))
+    first=await ctx.new_page()
+    await first.goto(BASE+"/#settings/coach")
+    toggle=first.locator("#coachWakeSetting")
+    await expect(toggle).not_to_be_checked()
+    await toggle.check()
+    if native:
+        await first.evaluate("""()=>{
+            const {epoch}=wakeTrace.findLast(m=>m.type==='coachWakePermission');
+            dispatchEvent(new CustomEvent('rw-coach-wake-permission',{detail:{epoch,granted:true}}));
+        }""")
+    await first.wait_for_function("()=>activeRecognition")
+    await first.goto(BASE+"/#today")
+    await first.wait_for_function("()=>activeRecognition")
+    assert await first.locator("#sheet").count()==0
+    assert await first.evaluate("()=>RWDB.get('kv','active')")==None
+    second=await ctx.new_page()
+    await second.goto(BASE+"/#settings/coach")
+    mute=second.get_by_label("Mute Coach microphone",exact=True)
+    await expect(mute).not_to_be_checked()
+    # A normal peer settings save does not stop/restart this listener.
+    intensity=second.locator("#coachIntensitySetting")
+    await intensity.select_option("low")
+    await second.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.coachIntensity==='low'")
+    await first.wait_for_timeout(250)
+    assert await first.evaluate("()=>activeRecognition&&!document.hidden")
+    await first.evaluate("""native=>{
+        const bridgeEvent=()=>{const {name,epoch}=wakeTrace.findLast(m=>m.type==='coachWakePoll');
+                return new CustomEvent('rw-coach-wake',{detail:{epoch,name}});};
+        const current=qa=>()=>{const row=[{transcript:'Hey Coach',confidence:1}];row.isFinal=true;
+                qa({resultIndex:0,results:[row]});};
+        window.deliverStaleWake=native?(()=>{const event=bridgeEvent();return ()=>dispatchEvent(event);})():current(qaRecognition.onresult);
+    }""",native)
+    old_starts=await first.evaluate("()=>wakeTrace.filter(m=>['start','coachWakePermission'].includes(m.type)).length")
+    # Hold the 800 ms handoff while the actual peer mute persists.
+    await first.clock.install()
+    await first.clock.pause_at(await first.evaluate("()=>Date.now()+5"))
+    if queued:
+        await first.evaluate("()=>deliverStaleWake()")
+        await first.clock.run_for(50)
+    else:
+        assert await first.evaluate("()=>activeRecognition")
+        await first.evaluate("""()=>{
+            const original=RWDB.get;
+            RWDB.get=(store,key)=>{
+                if(store!=="kv"||key!=="state")return original(store,key);
+                RWDB.get=original;
+                return new Promise(resolve=>window.qaReleaseWakePolicy=()=>resolve(original(store,key)));
+            };
+        }""")
+    await mute.check()
+    await second.wait_for_function("async()=>{const s=await RWDB.get('kv','state'); return s.settings.coachMicMuted===true&&s.settings.coachWakeEnabled===true;}")
+    if not queued:
+        await first.wait_for_function("()=>typeof qaReleaseWakePolicy==='function'")
+        await first.evaluate("()=>deliverStaleWake()")
+        await first.clock.run_for(1200)
+        await expect(first.get_by_role("dialog",name="Talk to Coach",exact=True)).to_have_count(0)
+        assert await first.evaluate("()=>activeRecognition"), "Don't churn the listener while reading policy"
+        await first.evaluate("()=>qaReleaseWakePolicy()")
+    await first.wait_for_function("()=>!activeRecognition")
+    await first.clock.run_for(1200)
+    await expect(first.get_by_role("dialog",name="Talk to Coach",exact=True)).to_have_count(0)
+    await first.evaluate("()=>deliverStaleWake()")
+    await first.clock.run_for(1200)
+    await expect(first.get_by_role("dialog",name="Talk to Coach",exact=True)).to_have_count(0)
+    assert not await first.evaluate("()=>activeRecognition||document.hidden")
+    await mute.uncheck()
+    await second.wait_for_function("async()=>{const s=await RWDB.get('kv','state'); return s.settings.coachMicMuted===false&&s.settings.coachWakeEnabled===true;}")
+    await first.clock.run_for(1500)
+    assert not await first.evaluate("()=>activeRecognition")
+    assert await first.evaluate("()=>wakeTrace.filter(m=>['start','coachWakePermission'].includes(m.type)).length")==old_starts
+    assert await first.evaluate("()=>RWDB.get('kv','active')")==None
+    await first.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+    await expect(first.get_by_role("dialog",name="Talk to Coach",exact=True)).to_be_visible()
+    assert not blocked,blocked
+    print(("native" if native else "browser"),"queued" if queued else "passive","peer mute veto keeps manual Talk",flush=True)
+    await ctx.close()
+
+
 async def missing_atomic_wake_writer(browser):
     """A mixed asset load cannot grant wake permission ahead of storage support."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -600,6 +705,9 @@ async def run():
         await quiet_launch_and_music_controls(browser)
         await delayed_native_wake_handoff(browser)
         await two_tab_wake_intent(browser)
+        for native in (True,False):
+            for queued in (False,True):
+                await passive_wake_peer_mute(browser,native,queued)
         await missing_atomic_wake_writer(browser)
         await native_wake_settings_status(browser)
         await wake_local_music_handoff(browser)

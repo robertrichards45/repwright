@@ -281,6 +281,19 @@ window.RWDB = (() => {
       };
     })),
     // Update only the reviewed setting, never a stale copy of the entire state.
+    grantLiveVoiceConsent: () => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const read=store.get("state");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        const current=read.result, settings=current?.settings;
+        if(!settings||settings.coachMicMuted||settings.aiConsent!==true||settings.aiConsentProvider!=="openai")
+          return resolve(false);
+        if(settings.liveVoiceConsent===true)return resolve(true);
+        const write=store.put({...current,settings:{...settings,liveVoiceConsent:true}},"state");
+        write.onerror=()=>reject(write.error);
+        write.onsuccess=()=>resolve(true);
+      };
+    })),
     compareAndPutCoachSetting: (key,expected,value,fallback) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const valid=key==="workoutDayStart"?v=>typeof v==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v):
         ["sound","intervalCountdown","announceRecords"].includes(key)?v=>typeof v==="boolean":null;

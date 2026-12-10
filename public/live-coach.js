@@ -139,7 +139,8 @@ window.RWLiveCoach = (() => {
     };
     const unsupported=!window.RTCPeerConnection||!navigator.mediaDevices?.getUserMedia
       ? "Live voice needs microphone and WebRTC support. Open BeyondRep on your iPhone or in Safari." : "";
-    const liveStartBlocked=()=>(getLiveStartBlock?getLiveStartBlock():unavailable)||unsupported;
+    let peerMutedMic=false, livePrivacyBlock="";
+    const liveStartBlocked=()=>livePrivacyBlock||(getLiveStartBlock?getLiveStartBlock():unavailable)||unsupported;
     let call = null, playback = null, speech = null;
     const peerMutedPassiveFeedback=new WeakSet();
     let greeted = false, quietHandoff = false;
@@ -177,7 +178,7 @@ window.RWLiveCoach = (() => {
         shownNotice = notice;
       }
       start.hidden = previewOnly || !!call;
-      turn.hidden = previewOnly || !onDeviceCheckIn || locallyMuted || !!call;
+      turn.hidden = previewOnly || !onDeviceCheckIn || locallyMuted || peerMutedMic || !!call;
       turn.disabled = !!speech;
       start.disabled = !!liveStartBlocked() || locallyMuted;
       if (textInput && sendButton) textInput.disabled = sendButton.disabled = busy;
@@ -199,11 +200,11 @@ window.RWLiveCoach = (() => {
         feedbackText.inputMode = target?.kind === "heartRate" ? "numeric" : "text";
         feedbackText.disabled = feedbackSave.disabled = feedbackSkip.disabled = !!speech || !target;
         feedbackSpeak.disabled = busy || !target;
-        feedbackSpeak.hidden = !!call || !onDeviceCheckIn || locallyMuted || peerMutedPassiveFeedback.has(target?.key);
+        feedbackSpeak.hidden = !!call || !onDeviceCheckIn || locallyMuted || peerMutedMic || peerMutedPassiveFeedback.has(target?.key);
         feedbackStop.hidden = !readingFeedback && !(speech?.automatic && speech.listening);
         feedbackStop.textContent = readingFeedback ? "Stop feedback prompt" : "Stop feedback mic";
         if (onDeviceCheckIn && target?.handsFree && !target.draft && feedback.speak && target.key !== attemptedFeedback && !busy &&
-            !playback && !readingFeedback && !locallyMuted && !pendingCommand?.()) {
+            !playback && !readingFeedback && !locallyMuted && !peerMutedMic && !pendingCommand?.()) {
           void Promise.resolve().then(() => promptForFeedback(target.key));
         }
       }
@@ -317,7 +318,7 @@ window.RWLiveCoach = (() => {
       speech = null;
     }
     function listenOnce(feedbackKey, automatic = false, deliberate = false, fromWake = false, shortcutDraft = null, feedbackShortcut = null) {
-      if (!onDeviceCheckIn || locallyMuted || speech || call || document.hidden) return;
+      if (!onDeviceCheckIn || locallyMuted || peerMutedMic || speech || call || document.hidden) return;
       if (feedbackKey) attemptedFeedback = feedbackKey;
       stopPlayback();
       const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, fromWake, deliberate, shortcutDraft, feedbackShortcut, id:`voice-${Date.now()}-${Math.random()}`};
@@ -986,7 +987,7 @@ window.RWLiveCoach = (() => {
       }
     }
 
-    async function connect() {
+    async function connect(explicitConsent=false) {
       if (call || speech || liveStartBlocked() || locallyMuted || previewOnly || !mayStart() || document.hidden || !dialog.isConnected) return;
       if(navigator.onLine === false) {
         status.textContent = "You’re offline. Use the local workout controls, or tap Start when you’re back online.";
@@ -1019,6 +1020,37 @@ window.RWLiveCoach = (() => {
       }, 30000);
       controls();
       end.hidden = false;
+      const currentStart=()=>call===current&&!current.abort.signal.aborted&&dialog.isConnected&&
+        !document.hidden&&location.hash===openerRoute;
+      const boundedStartCheck=async probe=>{
+        let timeout;
+        try{
+          return await Promise.race([probe(),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),2500);})]);
+        }catch{return null;}
+        finally{clearTimeout(timeout);}
+      };
+      if(scopedFeedbackPeerMute){
+        status.textContent="Checking Coach’s microphone settings…";
+        const muted=typeof scopedFeedbackPeerMute.read==="function"?await boundedStartCheck(scopedFeedbackPeerMute.read):null;
+        if(!currentStart())return;
+        if(muted!==false){
+          if(muted===true)peerMutedMic=true;
+          livePrivacyBlock=muted===true?"Coach’s microphone is muted.":"Coach couldn’t verify access to its microphone.";
+          stop(livePrivacyBlock+" You can still type.", "user-end",{},"coach-settings");
+          return;
+        }
+        if(!mayStart()||liveStartBlocked()){stop("Conversation ended.");return;}
+      }
+      if(explicitConsent&&onVoiceConsent){
+        const granted=await boundedStartCheck(onVoiceConsent);
+        if(!currentStart())return;
+        if(granted===false||granted===null){
+          livePrivacyBlock="Coach couldn’t verify access to its microphone.";
+          stop(livePrivacyBlock+" You can still type.", "user-end",{},"coach-settings");
+          return;
+        }
+        if(!mayStart()||liveStartBlocked()){stop("Conversation ended.");return;}
+      }
       status.textContent = "Waiting for microphone access…";
       try{current.releaseLocalMusic=onVoiceStarting?.();}catch{}
       try {
@@ -1230,7 +1262,7 @@ window.RWLiveCoach = (() => {
     start.onclick=event=>{
       if(explicitStartOnly&&!event?.isTrusted)return;
       if(liveStartBlocked()||!mayStart()||document.hidden||!dialog.isConnected||locallyMuted||call||speech)return;
-      onVoiceConsent?.();return connect();
+      return connect(true);
     };
     turn.onclick = event => { if(event?.isTrusted===true)listenOnce(undefined,false,true); };
     // RW-VOICE.22: context samples use the exact style, voice and intensity selected.
@@ -1288,27 +1320,42 @@ window.RWLiveCoach = (() => {
         stop("Conversation ended.","user-end",{},"coach-settings");
     });
     const usedFeedbackShortcuts=new WeakSet();
-    async function revokePassiveFeedbackOnPeerMute(){
-      const key=speech?.feedbackShortcut?speech.feedbackKey:feedback?.get?.()?.key;
-      const current=()=>dialog.isConnected&&!document.hidden&&location.hash===openerRoute&&key?.passiveShortcut===true&&
+    async function revokeScopedVoiceOnPeerMute(){
+      const originalCall=call, key=speech?.feedbackShortcut?speech.feedbackKey:feedback?.get?.()?.key;
+      const visible=()=>dialog.isConnected&&!document.hidden&&location.hash===openerRoute;
+      const ownsCall=()=>!!originalCall&&call===originalCall&&!originalCall.abort.signal.aborted&&visible();
+      const current=()=>visible()&&openerRoute==="#train"&&key?.passiveShortcut===true&&
         (feedback?.get?.()?.key===key||speech?.feedbackShortcut&&speech.feedbackKey===key)&&!peerMutedPassiveFeedback.has(key);
-      if(!current()||!await scopedFeedbackPeerMute.muted()||!current())return;
+      if(!ownsCall()&&!current())return;
+      const muted=typeof scopedFeedbackPeerMute.read==="function"?await scopedFeedbackPeerMute.read():
+        await scopedFeedbackPeerMute.muted?.();
+      if(muted!==true)return;
+      const endedCall=typeof scopedFeedbackPeerMute.read==="function"&&ownsCall();
+      if(endedCall){
+        // This panel cannot restart a call based on a peer's later unmute.
+        // Release the exact paused workout file for an explicit Resume only.
+        peerMutedMic=true;
+        livePrivacyBlock="Coach’s microphone was muted in another window.";
+        stop("Live voice ended. Coach’s microphone was muted in another window. You can still type.",
+          "user-end",{},"coach-settings");
+      }
+      if(!current())return;
       // Do not turn peer unmute into a fresh authorization for this card.
       peerMutedPassiveFeedback.add(key);
       const capture=speech;
       if(capture?.feedbackShortcut&&capture.feedbackKey===key)
         stopSpeech(()=>scopedFeedbackPeerMute.stop(capture.id));
       // Leave the exact manual answer, draft and unrelated talk session alone.
-      if(!speech&&!call)status.textContent="Coach’s microphone was muted in another window. You can still type your feedback.";
+      if(!endedCall&&!speech&&!call)status.textContent="Coach’s microphone was muted in another window. You can still type your feedback.";
       controls();
     }
-    const unsubscribeScopedFeedbackMute=scopedFeedbackPeerMute?.subscribe?.(revokePassiveFeedbackOnPeerMute);
+    const unsubscribeScopedFeedbackMute=scopedFeedbackPeerMute?.subscribe?.(revokeScopedVoiceOnPeerMute);
     async function feedbackCheckInShortcut(){
       const target=feedback?.get?.(), key=target?.key;
       if(!key||typeof key!=="object"||usedFeedbackShortcuts.has(key)||!feedback.prepareShortcut)return;
       let capture;
       const visible=()=>openerRoute==="#train"&&location.hash===openerRoute&&dialog.isConnected&&!document.hidden&&
-        onDeviceCheckIn&&!locallyMuted&&!call&&!playback&&!readingFeedback&&!setSaving&&!setDraft&&
+        onDeviceCheckIn&&!locallyMuted&&!peerMutedMic&&!call&&!playback&&!readingFeedback&&!setSaving&&!setDraft&&
         (!speech||speech.feedbackShortcut===capture&&!speech.controller.signal.aborted)&&
         feedback.get()?.key===key&&!peerMutedPassiveFeedback.has(key)&&wakeShortcutAllowed?.()===true;
       if(!visible()||target.draft||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)return;

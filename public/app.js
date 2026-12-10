@@ -782,7 +782,7 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
   if(event?.store==="kv"){
     scopedFeedbackPeerProbe?.();
     phaseGuideController?.invalidate?.();
-    if(appLoaded&&S.settings.coachWakeEnabled===true)void refreshCoachWakeOffFromPeer();
+    if(appLoaded&&S.settings.coachWakeEnabled===true)void refreshCoachWakePolicyFromPeer();
     privatePhysicalReadbackRevision++;
     closePrivatePhysicalReadback();
     window.dispatchEvent(new Event("rw-private-physical-readback-revoke"));
@@ -10775,12 +10775,19 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       typeof window.ReactNativeWebView?.postMessage==="function"&&!nativeGuidedCaptureId&&
       !privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&!deviceMicCheck&&ACTIVE===openedWorkout&&
       location.hash===talkRoute&&timerAudioVisit===talkForeground&&!S.settings.coachMicMuted,
-    scopedFeedbackPeerMute:openedWorkout&&talkRoute==="#train"?{
+    scopedFeedbackPeerMute:!previewOnly?{
       subscribe(probe){
         scopedFeedbackPeerProbe=probe;
         return ()=>{if(scopedFeedbackPeerProbe===probe)scopedFeedbackPeerProbe=null;};
       },
+      // Keep the old passive-only reader callable by a cached Coach panel.
       muted:async()=>(await RWDB.get("kv","state").catch(()=>null))?.settings?.coachMicMuted===true,
+      async read(){
+        const settings=(await RWDB.get("kv","state").catch(()=>null))?.settings;
+        if(!settings||typeof settings!=="object"||
+           (settings.coachMicMuted!=null&&typeof settings.coachMicMuted!=="boolean"))return null;
+        return settings.coachMicMuted===true;
+      },
       stop(id){if(nativeGuidedCaptureId===id)native({type:"guidedStop"});}
     }:null,
     wakeOrdinarySet:openedWorkout&&wakeStart&&talkRoute==="#train"?
@@ -10794,7 +10801,13 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       if (last) feedbackEditor(openedWorkout,last.exercise,last.set);
     }} : undefined,
     mayStart:()=>!liveCoachStartBlock(passcode),
-    onVoiceConsent:()=>{ if(hasAiConsent("openai")&&S.settings.liveVoiceConsent!==true){S.settings.liveVoiceConsent=true;void saveState();} },
+    onVoiceConsent:async()=>{
+      if(!hasAiConsent("openai"))return false;
+      if(S.settings.liveVoiceConsent===true)return true;
+      if(await RWDB.grantLiveVoiceConsent?.()!==true)return false;
+      S.settings.liveVoiceConsent=true;
+      return true;
+    },
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
     commandTurn:!previewOnly ? async (words,signal,options) => {
       if(signal.aborted)return null;
@@ -17396,18 +17409,36 @@ async function saveCoachWakeIntent(value,toggle,epoch,expected){
     return false;
   }
 }
-async function refreshCoachWakeOffFromPeer(){
-  const epoch=coachWakePermissionEpoch;
-  const saved=await RWDB.get("kv","state").catch(()=>null);
-  if(epoch!==coachWakePermissionEpoch||!saved?.settings||saved.settings.coachWakeEnabled===true)return;
-  // Never arm another window from a peer write; opt-out may revoke an active lease.
-  ++coachWakePermissionEpoch;
-  S.settings.coachWakeEnabled=false;
-  browserWakeReady=false;
-  syncCoachWake();
-  const toggle=$("#coachWakeSetting");
-  if(toggle)toggle.checked=false;
-  updateNativeWakeSettingsStatus();
+let peerWakeMuted=false, peerWakePolicyReading=false, peerWakePolicyDirty=false;
+async function refreshCoachWakePolicyFromPeer(){
+  peerWakePolicyDirty=true;
+  if(peerWakePolicyReading)return;
+  peerWakePolicyReading=true;
+  try{
+    do {
+      peerWakePolicyDirty=false;
+      const epoch=coachWakePermissionEpoch;
+      const saved=await RWDB.get("kv","state").catch(()=>null);
+      if(epoch!==coachWakePermissionEpoch||!saved?.settings)continue;
+      const muted=saved.settings.coachMicMuted===true;
+      const disabled=saved.settings.coachWakeEnabled!==true;
+      if(muted&&!peerWakeMuted){
+        // This window never grants wake from a peer setting. Keep the saved
+        // wake switch on, but end this document's automatic listening.
+        peerWakeMuted=true;
+        ++coachWakeVisit;
+        stopCoachWakeBridge();
+      }
+      if(!disabled)continue;
+      ++coachWakePermissionEpoch;
+      S.settings.coachWakeEnabled=false;
+      browserWakeReady=false;
+      stopCoachWakeBridge();
+      const toggle=$("#coachWakeSetting");
+      if(toggle)toggle.checked=false;
+      updateNativeWakeSettingsStatus();
+    }while(peerWakePolicyDirty&&S.settings.coachWakeEnabled===true);
+  }finally{peerWakePolicyReading=false;}
 }
 async function enableBrowserCoachWake(toggle,epoch){
   const C=browserWakeClass(), before=S.settings.coachWakeEnabled===true;
@@ -17476,13 +17507,13 @@ function browserWakeFailed(message,permanent=false){
   }
 }
 function openCoachAfterWake(){
-  if(coachWakeOpening||!coachWakeAllowed())return;
+  if(coachWakeOpening||peerWakePolicyReading||!coachWakeAllowed())return;
   const permissionEpoch=coachWakePermissionEpoch,visit=coachWakeVisit,name=coachWakeName(),page=location.hash,backend=coachWakeBackend();
   coachWakeOpening=true;
   // Never abort an iOS Web Speech session inside its own result callback.
   // First leave that callback, then release the recognizer, then open the UI.
   const valid=()=>permissionEpoch===coachWakePermissionEpoch&&visit===coachWakeVisit&&page===location.hash&&name===coachWakeName()&&
-    backend===coachWakeBackend()&&coachWakeAllowed();
+    backend===coachWakeBackend()&&!peerWakePolicyReading&&coachWakeAllowed();
   setTimeout(()=>{
     if(!valid()){coachWakeOpening=false;return;}
     const hadBrowserWake=!!browserWake;
@@ -17509,7 +17540,7 @@ function pollBrowserWake(name,epoch){
   const norm=t=>String(t).normalize("NFKC").toLocaleLowerCase("en-US").replace(/\u2019/g,"'").trim().replace(/[.!?,]+$/,"").trim().replace(/\s+/g," ");
   r.onstart=()=>{if(browserWake!==r)return;startedAt=Date.now();clearTimeout(browserWakeStartTimer);browserWakeStartTimer=null;browserWakeStableTimer=setTimeout(()=>{if(browserWake===r)browserWakeRecoveryUsed(true);},20000);};
   r.onresult=e=>{
-    if(browserWake!==r||epoch!==coachWakeEpoch||coachWakeOpening||!coachWakeAllowed())return;
+    if(browserWake!==r||epoch!==coachWakeEpoch||coachWakeOpening||peerWakePolicyReading||!coachWakeAllowed())return;
     browserWakeFailures=0;
     const rows=e?.results;
     if(!rows||!Number.isSafeInteger(e.resultIndex)||e.resultIndex<0)return;
@@ -17546,7 +17577,7 @@ function pollBrowserWake(name,epoch){
 }
 function coachWakeAllowed(){
   return appLoaded && !window.__brIntroPending && !browserMusicPriority() && coachWakeSupported() && S.settings.coachWakeEnabled===true &&
-    !S.settings.coachMicMuted && !document.hidden && !$("#sheet") && !nativeGuidedCaptureId &&
+    !peerWakeMuted && !S.settings.coachMicMuted && !document.hidden && !$("#sheet") && !nativeGuidedCaptureId &&
     !privateWorkoutDictation && !completedRecapSpeech && !timerMedia && !deviceMicCheck && !quickBodyListen &&
     !window.speechSynthesis?.speaking &&
     !document.activeElement?.matches?.("textarea,input:not([type=checkbox]):not([type=button]):not([type=submit]),[contenteditable=true]");
@@ -17565,7 +17596,7 @@ function syncCoachWake(){
     coachWakeBackendId=backend;
   }
   if(!coachWakeAllowed()){stopCoachWakeBridge();return;}
-  if(coachWakeOpening||backend==="native"&&!postGuidedReady())return;
+  if(coachWakeOpening||peerWakePolicyReading||backend==="native"&&!postGuidedReady())return;
   const name=coachWakeName();
   if(coachWakeArmed!==name){stopCoachWakeBridge();coachWakeArmed=name;++coachWakeEpoch;}
   if(backend==="native")native({type:"coachWakePoll",name,epoch:nativeCoachWakeEpoch()});
@@ -17586,7 +17617,7 @@ window.addEventListener("rw-coach-wake-permission",async event=>{
   syncCoachWake();
 });
 window.addEventListener("rw-coach-wake",event=>{
-  if(coachWakeBackend()!=="native"||!coachWakeAllowed()||event.detail?.epoch!==nativeCoachWakeEpoch()||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
+  if(coachWakeBackend()!=="native"||peerWakePolicyReading||!coachWakeAllowed()||event.detail?.epoch!==nativeCoachWakeEpoch()||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
   openCoachAfterWake();
 });
 // Returning before the microphone handoff delay has elapsed is still a new
