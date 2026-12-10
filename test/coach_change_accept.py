@@ -1061,6 +1061,69 @@ async def combined_cardio_preferences(browser):
     check(not posts and not errors,f"combined review uses no provider or browser errors: {posts}, {errors}")
     await ctx.close()
 
+
+async def bulk_cardio_duration_preferences(browser):
+    """A category and duration selects all matches, with persistence and no paid requests."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    posts=[]
+    async def local_only(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        if r.request.method!="GET":
+            posts.append(r.request.url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",local_only)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#coach")
+    await expect(page.locator("#coachIn")).to_be_visible()
+    await page.evaluate("""async()=>{
+      const now=new Date(),mon=new Date(now);mon.setDate(mon.getDate()-((mon.getDay()+6)%7));
+      const st=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
+      Object.assign(st,{welcomeDismissed:true,activeProgramId:'bulk-cardio',startDate:new Date(mon-mon.getTimezoneOffset()*60000).toISOString().slice(0,10),pause:false,dayOverrides:{}});
+      st.profile={...st.profile,goals:['endurance'],equipment:['tm','el','bk','rw'],limits:['spine'],avoid:'',activities:[],excludedActivities:[],onlyActivities:false};
+      const row=(exId,ex,reps)=>({exId,ex,kind:'cardio',sets:1,reps,rest:0,load:''});
+      const days=[{dow:1,name:'Cardio A',items:[row('elliptical-steady','Elliptical — steady','20 min'),row('incline-treadmill-walk','Incline treadmill walk','30 min')]},
+        {dow:3,name:'Cardio B',items:[row('spin-bike-steady','Spin bike — steady','20 min')]},
+        {dow:5,name:'Cardio C',items:[row('elliptical-steady','Elliptical — steady','15 min')]}];
+      await RWDB.put('programs','bulk-cardio',{id:'bulk-cardio',name:'Bulk cardio test',weeksTotal:3,blocks:[{name:'Build',weeks:[1,2,3],days}]});
+      await RWDB.put('kv','state',st);
+    }""")
+    await page.reload()
+    await expect(page.locator("#coachIn")).to_be_visible()
+    read=lambda:page.evaluate("()=>RWDB.get('programs','bulk-cardio')")
+    async def voice(words):
+        return await page.evaluate("words=>window.__rw.coachVoiceChange(words)",words)
+    initial=await read()
+    ask=await voice("Break up all 20-minute cardio blocks into shorter segments")
+    check(ask and "today" in ask["text"].lower() and "future" in ask["text"].lower(),"bulk request asks scope, not machine name")
+    proposal=await voice("Future workouts")
+    check(proposal and proposal["pending"] and "10 min" in proposal["text"] and "rowing machine" not in proposal["text"].lower(),"all matching machine durations reviewed")
+    check(await read()==initial,"preview does not write")
+    saved=await voice("Yes")
+    check(saved and saved["saved"],"approval persists all matching future splits")
+    after=await read()
+    for week in (2,3):
+        days=next(b["days"] for b in after["blocks"] if week in b["weeks"])
+        a=next(d for d in days if d["dow"]==1)["items"]
+        b=next(d for d in days if d["dow"]==3)["items"]
+        c=next(d for d in days if d["dow"]==5)["items"]
+        check([x["reps"] for x in a]==["10 min","10 min","30 min"] and [x["reps"] for x in b]==["10 min","10 min"] and c[0]["reps"]=="15 min","only matching durations replaced across days and weeks")
+    await page.goto(BASE+"/#plan")
+    await page.get_by_role("tab",name="Wk 3",exact=True).click()
+    await expect(page.locator(".li").filter(has_text="10 min")).to_have_count(4)
+    await page.reload()
+    await page.get_by_role("tab",name="Wk 3",exact=True).click()
+    await expect(page.locator(".li").filter(has_text="10 min")).to_have_count(4)
+    check(await read()==after and not posts and not errors,"bulk changes persist in Plan after reload without provider calls")
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -2048,6 +2111,7 @@ async def main():
         await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)
         await combined_cardio_preferences(browser)
+        await bulk_cardio_duration_preferences(browser)
         await browser.close()
     print("coach_change_accept: PASS")
 

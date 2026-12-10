@@ -1350,3 +1350,23 @@ test("cloud workout-change claims cannot be treated as verified saves",()=>{
   for(const s of ["I recommend changing your workout.","I can update your plan.","Would you like me to change your workout?","Your workout can be updated."])
     assert.equal(C.unverifiedWorkoutChangeClaim(s),false,s);
 });
+
+test("bulk cardio duration requests do not require a named machine",()=>{
+  for(const q of ["Break up all 20-minute cardio blocks into shorter segments","All cardio events that are 20 minute long I wanna break up into shorter segments","I don't want to do 20 minutes straight on any cardio machine","Split every twenty minute cardio session into shorter segments"])
+    assert.deepEqual(C.parseBulkCardioSplit(q),{avoidOutdoor:false,continuousLimitSeconds:1200,exactDuration:true,scope:null},q);
+  assert.equal(C.parseBulkCardioSplit("Anytime I have a 20-minute stretch on a cardio machine, I want to break it up into shorter segments").scope,"program");
+  assert.equal(C.parseBulkCardioSplit("Split all 20 minute cardio blocks today only").scope,"current");
+  assert.equal(C.parseBulkCardioSplit("Split all 20 minute cardio blocks going forward").scope,"program");
+  for(const q of ["Split my 20 minute elliptical into 10 minutes on the bike","Should I split all 20 minute cardio blocks?","Split all 20 minute cardio blocks and delete all squats"])assert.equal(C.parseBulkCardioSplit(q),null,q);
+});
+test("bulk cardio splits every exact-duration steady block and leaves other times and lifting unchanged",()=>{
+  const lib=LIB,candidates=["elliptical-steady","spin-bike-steady","incline-treadmill-walk"].map(id=>lib.find(x=>x.id===id));
+  const cardio=(exId,reps,rest=0)=>({exId,kind:"cardio",sets:1,reps,rest});
+  const items=[cardio("elliptical-steady","20 min"),{exId:"back-squat",kind:"main",sets:3,reps:"5",rest:180},cardio("spin-bike-steady","20:00"),cardio("incline-treadmill-walk","30 min"),cardio("spin-bike-intervals","20 min",60),cardio("brisk-walk-outdoors","20 min")];
+  const before=JSON.stringify(items),r=C.bulkCardioDay(items,lib,candidates,1200);
+  assert.equal(r.edits.length,2);assert.equal(JSON.stringify(items),before);
+  assert.deepEqual(r.edits.map(e=>e.index),[0,2]);
+  for(const e of r.edits){assert.equal(e.seconds,1200);assert.equal(e.segments.length,2);assert.ok(e.segments.every(x=>x.reps==="10 min"));assert.notEqual(e.segments[0].exId,e.segments[1].exId);}
+  assert.ok(C.bulkCardioDay(items,lib,candidates,1200,()=>false).invalid);
+  assert.ok(C.bulkCardioDay(items,lib,candidates.slice(0,1),1200).invalid);
+});

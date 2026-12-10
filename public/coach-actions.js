@@ -924,6 +924,59 @@
     if(!Number.isInteger(minutes)||minutes<2||minutes>180||lead||!connector.test(middle)||!ending.test(tail))return {invalid:true};
     return {avoidOutdoor:true,continuousLimitSeconds:minutes*60,scope};
   }
+  // Exact duration + category is an explicit selector, not a missing machine.
+  function parseBulkCardioSplit(raw){
+    if(typeof raw!=="string"||raw.length>400||/[\r\n;?]/.test(raw))return null;
+    let t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[-–—](?=minutes?\b|mins?\b)/g," ");
+    const current=/\b(?:today|this workout|this session)\b/.test(t);
+    const future=/\b(?:future workouts?|going forward|from now on|permanently|every workout|anytime|any time|whenever)\b/.test(t);
+    if(current&&future)return null;
+    const scope=current?"current":future?"program":null;
+    t=t.replace(/ (?:just for today|for today only|today only|today|this workout only|this workout|for (?:all |my )?future workouts|all future workouts|future workouts|going forward|from now on|permanently|in every workout)(?: please)?$/,"");
+    const mins="(\\d{1,3}|[a-z]+) (?:minutes?|mins?)";
+    const cardio="(?:cardio(?: machine)?(?: blocks?| events?| sessions?| stretches?| exercises?| workouts?| segments?)?|(?:blocks?|stretches?|sessions?) (?:on|of) (?:a |any )?cardio machines?)";
+    const end="(?: (?:into|to) shorter (?:segments|blocks|sessions|stretches|intervals|parts))?";
+    const a=new RegExp("^(?:(?:i (?:want to|wanna|would like to)|can you|could you) )?(?:split|break up|divide) (?:all|every|any) (?:of (?:my|the) )?"+mins+" "+cardio+end+"$").exec(t);
+    const b=new RegExp("^(?:all|every|any) "+cardio+" (?:that (?:are|is) |lasting |of )?"+mins+"(?: long)? (?:i (?:want to|wanna|would like to) )?(?:split|break up|divide)(?: them)?"+end+"$").exec(t);
+    const c=new RegExp("^(?:anytime|any time|whenever) i (?:have|do) (?:a |an )?"+mins+" (?:stretch|block|session) on (?:a |any |one )?cardio machine i (?:want to|wanna|would like to) (?:(?:split|break up|divide) (?:it|that)|break (?:it|that) up)"+end+"$").exec(t);
+    const d=new RegExp("^i (?:don't|dont|do not) (?:want to do|wanna do|want) "+mins+" (?:straight|continuously|in a row) on (?:any|a|one) (?:cardio )?machine$").exec(t);
+    const m=a||b||c||d;if(!m)return null;
+    const minutes=num(m[1]);if(!Number.isInteger(minutes)||minutes<2||minutes>180)return {invalid:true};
+    return {avoidOutdoor:false,continuousLimitSeconds:minutes*60,exactDuration:true,scope};
+  }
+  function bulkCardioDay(items,library,ranked,limit,canChange=()=>true){
+    if(!Array.isArray(items)||!Array.isArray(ranked)||!Number.isSafeInteger(limit)||limit<120)return {invalid:"I couldn’t read that cardio duration."};
+    const get=id=>library.find(x=>x.id===id),candidates=ranked.filter(steadyMachine);
+    const output=[],edits=[];
+    let previous=null;
+    for(let index=0;index<items.length;index++){
+      const row=items[index],exercise=get(row.exId),target=row.target||row,family=machineFamily(exercise);
+      const match=!row.skipped&&row.kind==="cardio"&&!!family&&combinedDuration(target.reps)===limit&&Number(target.rest||0)===0&&Number(target.sets)===1&&!row.group&&!/interval|sprint/i.test(exercise.n);
+      if(!match){output.push({index});previous=family;continue;}
+      if(!canChange(row,index))return {invalid:"A matching cardio block has already started or contains logged data. I won’t overwrite it."};
+      // Prefer a permitted source machine; then rank alternative combinations.
+      const preferred=candidates.find(x=>x.id===exercise.id&&machineFamily(x)!==previous);
+      const firsts=[...(preferred?[preferred]:[]),...candidates.filter(x=>x!==preferred&&machineFamily(x)!==previous)];
+      const following=items[index+1],followingFamily=following?machineFamily(get(following.exId)):null;
+      let first,second;
+      for(const candidate of firsts){
+        const alternate=candidates.find(x=>machineFamily(x)!==machineFamily(candidate)&&machineFamily(x)!==followingFamily);
+        if(alternate){first=candidate;second=alternate;break;}
+      }
+      if(!first||!second)return {invalid:"Your saved equipment and restrictions do not provide two compatible machine segments without an uninterrupted repeat."};
+      const allocation=allocateCardioSplit(limit,[{exId:first.id},{exId:second.id}]);
+      if(!allocation)return {invalid:"I couldn’t preserve the original cardio time."};
+      const segments=[first,second].map((x,i)=>{
+        const seconds=allocation[i].seconds;
+        return {exId:x.id,ex:x.n,kind:"cardio",sets:1,reps:seconds%60===0?seconds/60+" min":Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0"),rest:0,load:""};
+      });
+      previous=machineFamily(second);
+      edits.push({index,before:exercise.n+" · "+target.reps,after:segments.map(x=>x.ex+" "+x.reps).join(" + "),segments,seconds:limit});
+      output.push({index,segments});
+    }
+    return {edits,output};
+  }
+
   const outdoorMovement=x=>/\b(?:outdoors?|outside)\b/i.test(String(x?.n||x?.name||x?.ex||""))||String(x?.e||"").split(/[+|]/).includes("cy");
   const machineFamily=x=>String(x?.e||"").split(/[+|]/).find(k=>["tm","bk","el","rw","ab","sk","st"].includes(k))||null;
   const steadyMachine=x=>x?.p==="cardio"&&!!machineFamily(x)&&!outdoorMovement(x)&&!/interval|sprint|run/i.test(x.n);
@@ -1682,7 +1735,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, unverifiedWorkoutChangeClaim, parseCombinedCardioPreferences, outdoorMovement, machineFamily, steadyMachine, combinedCardioDay, parseNamedAvoidance, resolveAvoidanceExercise, avoidanceScopeReply, avoidanceChoice, avoidanceApproval, planAvoidanceReplace, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {normalize, scopeOf, intent, parseBulkCardioSplit, bulkCardioDay, unverifiedWorkoutChangeClaim, parseCombinedCardioPreferences, outdoorMovement, machineFamily, steadyMachine, combinedCardioDay, parseNamedAvoidance, resolveAvoidanceExercise, avoidanceScopeReply, avoidanceChoice, avoidanceApproval, planAvoidanceReplace, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
