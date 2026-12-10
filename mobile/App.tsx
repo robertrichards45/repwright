@@ -44,17 +44,22 @@ const DAY_MS = 86400000;
 let workoutAlertQueue: Promise<unknown> = Promise.resolve();
 function syncWorkoutAlerts(raw: unknown, requestPermission: boolean) {
   const task = async () => {
-    if (!Array.isArray(raw) || raw.length > 14) return { status: 'invalid', count: 0 };
+    if (!Array.isArray(raw) || raw.length > 56) return { status: 'invalid', count: 0 };
     const now = Date.now();
     const wanted = new Map<string, number>();
-    const logicalDays = new Set<string>();
+    const logicalSlots = new Set<string>();
+    const instants = new Set<string>();
     for (const item of raw) {
       if (!item || typeof item.id !== 'string' || !/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(item.id) ||
           !Number.isSafeInteger(item.at) || item.at > now + 15 * DAY_MS) return { status: 'invalid', count: 0 };
       const parsed = new Date(item.id + 'T00:00:00Z');
+      const slot = item.slot === undefined ? 0 : item.slot;
+      const slotKey = item.id + ':' + slot;
       if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== item.id ||
-          logicalDays.has(item.id)) return { status: 'invalid', count: 0 };
-      logicalDays.add(item.id);
+          !Number.isInteger(slot) || slot < 0 || slot > 3 ||
+          logicalSlots.has(slotKey) || instants.has(String(item.at))) return { status: 'invalid', count: 0 };
+      logicalSlots.add(slotKey);
+      instants.add(String(item.at));
       if (item.at <= now) continue;
       wanted.set(WORKOUT_ALERT_PREFIX + item.id + ':' + item.at, item.at);
     }
