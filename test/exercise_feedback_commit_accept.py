@@ -7,7 +7,7 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
-async def anchored_automatic_effort(browser, assisted_only=False):
+async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=False):
     """Recognized native replies are accepted only in the exact open effort prompt."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
     posts=[]
@@ -40,7 +40,8 @@ async def anchored_automatic_effort(browser, assisted_only=False):
     status=page.locator("#guidedStatus")
     read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
     assisted_case=[("assisted-final","This exercise felt good",True)]
-    for mode, phrase, should_save in assisted_case if assisted_only else assisted_case+[
+    recovery_case=[(f"exercise-draft-shortcut{suffix}","This exercise felt hard",True) for suffix in ("","-stale")]
+    for mode, phrase, should_save in recovery_case if recovery_only else assisted_case if assisted_only else assisted_case+recovery_case+[
         ("set","I left my keys in the locker",False),
         ("exercise","This exercise felt good, but my boss called",False),
         ("set","This exercise felt good",False),
@@ -64,7 +65,8 @@ async def anchored_automatic_effort(browser, assisted_only=False):
         await page.evaluate("""async mode=>{
           const state=(await RWDB.get('kv','state'))??window.__rw.state.S;
           Object.assign(state.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,
-            guidedWarmupOffer:false,deviceVoiceFallback:true,coachMicMuted:false,aiConsent:false});
+            guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:mode.startsWith("exercise-draft-shortcut"),
+            guideConfirmationMic:mode.startsWith("exercise-draft-shortcut"),coachMicMuted:false,aiConsent:false});
           await RWDB.put('kv','state',state);
           const row=(id)=>({id,t:'n',w:'125',r:'8',u:'lb'});
           const lift=(uid,exId,name,sets)=>({uid,exId,name,kind:'strength',
@@ -235,6 +237,46 @@ async def anchored_automatic_effort(browser, assisted_only=False):
             await page.reload()
             await expect(banner).to_be_visible()
             await expect(page.locator("body")).not_to_contain_text(phrase)
+            if mode.startswith("exercise-draft-shortcut"):
+                async def command(text):
+                    count=await page.evaluate("()=>effortMic.filter(m=>m.type==='guidedListen').length")
+                    await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake'))")
+                    await page.wait_for_function("n=>effortMic.filter(m=>m.type==='guidedListen').length===n+1",arg=count,timeout=2500)
+                    return await page.evaluate("""text=>{
+                      const id=effortMic.findLast(m=>m.type==='guidedListen').id;
+                      effortReply(id,text);
+                      return id;
+                    }""",text)
+                retired=await command("Review unsaved exercise feedback")
+                await expect(status).to_contain_text("Review the unsaved exercise rating",timeout=2500)
+                assert await read()==before
+                await page.evaluate("([id,text])=>effortReply(id,text)",[retired,"Save this exercise feedback"])
+                assert await read()==before
+                await command("yes")
+                await expect(status).to_contain_text("Nothing was saved")
+                assert await read()==before
+                await page.wait_for_timeout(2100)
+                await command("Review unsaved exercise feedback")
+                await expect(status).to_contain_text("Review the unsaved exercise rating",timeout=2500)
+                if mode.endswith("-stale"):
+                    reopened=await page.evaluate("""async()=>{
+                      const w=await RWDB.get('kv','active');
+                      w.exercises[0].sets[0].done=false;
+                      await RWDB.put('kv','active',w);
+                      return w;
+                    }""")
+                    await command("Save this exercise feedback")
+                    await expect(status).to_contain_text("Nothing was saved")
+                    assert await read()==reopened and not reopened["exercises"][0].get("feedback")
+                    continue
+                await command("Save this exercise feedback")
+                await expect(status).to_contain_text("Exercise feedback saved")
+                await expect(banner).not_to_be_visible()
+                target["feedback"]={"note":phrase,"effort":"hard","stoppedEarly":False}
+                assert await read()==before and await page.evaluate("()=>RWDB.all('sessions')")==history
+                assert not await page.evaluate("phrase=>effortSpoken.some(text=>text.includes(phrase))",phrase)
+                assert await page.evaluate("()=>effortMic.filter(m=>m.type==='guidedListen').length")==4
+                continue
             await page.locator('[data-act=finishW]').first.click()
             editor=page.locator("#exerciseFeedbackForm")
             await expect(editor).to_be_visible()

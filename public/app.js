@@ -5577,10 +5577,10 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   }
   guidedWrite = true;
   try {
-    const exactSteady=typeof target.steadyHandoff==="function";
-    const lease=automaticRir?options.lease:exactSteady?()=>target.valid():undefined;
+    const scopedAnswer=typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function";
+    const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid():undefined;
     if (!await RWDB.compareAndPutActive(expected,draft,lease?{lease}:undefined)) {
-      if(exactSteady)return {ok:false,reason:"changed"};
+      if(scopedAnswer)return {ok:false,reason:"changed"};
       if(automaticRir)return {ok:false,reason:"changed"};
       // A concurrent workout-wide edit (for example, a workout note) need
       // not lose a recognized set answer. Retry once, against the saved
