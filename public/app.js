@@ -7736,17 +7736,36 @@ function exDetail(id,workoutContext=null) {
 }
 
 /* ================= TOOLS: plate & warm-up calculator ================= */
-let calc = {mode:"plates", target:"", w:"", r:"5"};
+let calc = {mode:"plates", target:"", w:"", r:"5", leftPlates:"", rightPlates:""};
 const PLATE_COL = {55:"#d2301f",45:"#d2301f",35:"#e2b04a",25:"#2f6fd6",15:"#2fbf86",10:"#c9ced6",5:"#6b7280",2.5:"#4b5563",1.25:"#374151"};
 function platesSvg(out) { const W = Math.max(300, 70 + out.length * 26); return `<svg viewBox="0 0 ${W} 170" style="width:100%;max-width:${W}px;height:auto" role="img" aria-label="Plates on one side: ${out.join(", ") || "none"}"><rect x="0" y="78" width="${W}" height="14" rx="4" fill="var(--mute)" opacity=".55"/><rect x="40" y="64" width="12" height="42" rx="3" fill="var(--mute)"/>${out.map((p, i) => { const h = 46 + (Math.min(p, 45) / 45) * 104; return `<rect x="${58 + i * 26}" y="${85 - h / 2}" width="22" height="${h}" rx="5" fill="${PLATE_COL[p] || "#888"}"/><text x="${69 + i * 26}" y="${Math.min(166, 85 + h / 2 + 13)}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">${p}</text>`; }).join("")}</svg>`; }
 VIEWS.tools = () => {
-  const modes = [["plates","Plate loader"],["warm","Warm-ups"],["max","1RM & %"],["conv","lb ⇄ kg"]];
+  const modes = [["plates","Target weight"],["loaded","Loaded plates"],["warm","Warm-ups"],["max","1RM & %"],["conv","lb ⇄ kg"]];
   return `<div class="stack"><div><h1>Plates & warm-ups</h1><p class="mute" style="margin:4px 0 0">Bar: ${S.settings.bar} lb · plates you own: ${S.settings.plates.join(", ")} · smallest jump: ${smallestStep("lb")} lb. <a href="#settings">Change</a></p></div>
   <div class="seg">${modes.map(([k, l]) => `<button class="${calc.mode === k ? "on" : ""}" data-act="calcMode" data-m="${k}">${l}</button>`).join("")}</div>
   <div class="card stack" id="calcBody">${calcBody()}</div></div>`;
 };
+function loadedPlateWeight(input) {
+  if (!input.trim()) return 0;
+  const entries = input.split(/[, +]+/).filter(Boolean);
+  if (!/^\s*\d+(?:\.\d{1,2})?(?:\s*[, +]\s*\d+(?:\.\d{1,2})?)*\s*$/.test(input)) return null;
+  const weights = entries.map(Number);
+  if (weights.some(weight => !Number.isFinite(weight) || weight <= 0)) return null;
+  const total = weights.reduce((sum, weight) => sum + Math.round(weight * 100), 0);
+  return Number.isSafeInteger(total) ? total / 100 : null;
+}
 function calcBody() {
   const bar = S.settings.bar, pl = S.settings.plates;
+  if (calc.mode === "loaded") {
+    const left = loadedPlateWeight(calc.leftPlates), right = loadedPlateWeight(calc.rightPlates);
+    const barWeight = Number(bar);
+    const valid = left !== null && right !== null && Number.isFinite(barWeight) && barWeight >= 0;
+    const total = Math.round((barWeight + left + right) * 100) / 100;
+    return `<p class="small mute">Enter each plate’s weight in lb, separated by commas. Leave a side blank if it’s empty.</p>
+      <label class="f">Left side (lb)<input id="cLeftPlates" type="text" value="${esc(calc.leftPlates)}" placeholder="e.g. 45, 25"></label>
+      <label class="f">Right side (lb)<input id="cRightPlates" type="text" value="${esc(calc.rightPlates)}" placeholder="e.g. 45, 25"></label>
+      <div aria-live="polite">${valid ? `<div class="kpi"><span class="v">${total} lb</span><span class="l">Total loaded weight</span></div><p class="small mute">Bar ${barWeight} lb · left ${left} lb · right ${right} lb</p>${left !== right ? `<p class="small" style="color:var(--warn)">The sides have different weights.</p>` : ""}` : `<p class="small" style="color:var(--warn)">Enter positive plate weights and check your bar weight in Settings.</p>`}</div>`;
+  }
   if (calc.mode === "plates") {
     const t = +calc.target || 0; const {out, left} = platesFor(t, bar, pl);
     return `<label class="f">Target weight (lb)<input type="text" inputmode="decimal" id="cTarget" value="${esc(calc.target)}" placeholder="e.g. 185"></label>
@@ -7771,6 +7790,8 @@ VIEWS.tools.after = () => {
   b.addEventListener("input", e => { const t = e.target;
     if (t.id === "cLb") { calc.w = t.value; $("#cKg").value = t.value ? (+t.value * KG).toFixed(1) : ""; return; }
     if (t.id === "cKg") { calc.w = t.value ? (+t.value / KG).toFixed(1) : ""; $("#cLb").value = calc.w; return; }
+    if (t.id === "cLeftPlates") calc.leftPlates = t.value;
+    if (t.id === "cRightPlates") calc.rightPlates = t.value;
     if (t.id === "cTarget") calc.target = t.value; if (t.id === "cW") calc.w = t.value; if (t.id === "cR") calc.r = t.value;
     clearTimeout(b._t); b._t = setTimeout(() => { const id = t.id, pos = t.selectionStart; b.innerHTML = calcBody(); const n = $("#" + id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } }, 400);
   });
