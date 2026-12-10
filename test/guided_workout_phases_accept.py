@@ -858,10 +858,40 @@ async def complete_shortcut_journey(browser, *, close_preflight=False):
     await command("log cool-down for two minutes")
     await reply(await await_listen(opening+2),"confirm")
     await expect(phase).to_contain_text("Cool-down: 2 min",timeout=2500)
+    pre_finish=await active()
+    history=lambda:page.evaluate("()=>RWDB.all('sessions')")
+    for phrase in ("Done", "I’m done with this set", "I’m done with this exercise", "I’m done for today?",
+                   "I’m done with my workout and skip my next set"):
+        opening=len(await ids())
+        await command(phrase)
+        await page.clock.run_for(300)
+        assert len(await ids())==opening+1
+        assert await page.locator('[data-act="guideConfirm"]').count()==0
+        assert await active()==pre_finish and not await history()
     opening=len(await ids())
-    await command("finish workout")
+    cancelled_capture=await command("I'm done for today")
+    await expect(status).to_contain_text("Listening for confirm or cancel",timeout=2500)
     await page.wait_for_function("()=>journeySpeech.some(t=>t.includes('Finish the workout and save'))",timeout=2500)
-    await reply(await await_listen(opening+2),"confirm")
+    assert await active()==pre_finish and not await history()
+    first_review=await await_listen(opening+2)
+    prior_button=await page.locator('[data-act="guideConfirm"]').element_handle()
+    await reply(first_review,"cancel")
+    await expect(status).to_contain_text("Workout finish canceled. Nothing was saved.",timeout=2500)
+    assert await page.locator('[data-act="guideConfirm"]').count()==0
+    await prior_button.evaluate("button=>button.click()")
+    await command("yes")
+    await page.clock.run_for(250)
+    assert await active()==pre_finish and not await history()
+    assert await page.locator('[data-act="guideConfirm"]').count()==0
+    opening=len(await ids())
+    await command("I’m done with my workout")
+    await expect(status).to_contain_text("Listening for confirm or cancel",timeout=2500)
+    assert await active()==pre_finish and not await history()
+    final_approval=await await_listen(opening+2)
+    await reply(cancelled_capture,"confirm")
+    await reply(first_review,"confirm")
+    assert await active()==pre_finish and not await history()
+    await reply(final_approval,"confirm")
     await expect(page.locator("#sheet")).to_contain_text("Workout complete",timeout=2500)
     rows=await page.evaluate("()=>RWDB.all('sessions')")
     assert len(rows)==1 and rows[0][0]=="whole-shortcut",rows

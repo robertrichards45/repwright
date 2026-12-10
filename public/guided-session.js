@@ -437,7 +437,7 @@ window.RWGuidedSession = (() => {
             if(!valid())return {text:"That check-in expired. Nothing was saved."};
             const noWrite={text:"Nothing was saved. Give one exact set rating with optional reps in reserve, or use Tap to answer."};
             const text=typeof words==="string"?words.trim():"";
-            const reply=/^(?:(?:this set|the set) (?:felt|was) )?(too easy|about right|too hard)[.!]?$/i.exec(text);
+            const reply=/^(?:(?:this set|the set|that(?: set)?) (?:felt|was) )?(too easy|about right|too hard)[.!]?$/i.exec(text);
             // Only single, unambiguous verdicts in this exact owned prompt.
             // Never retain the utterance or interpret other commands as ratings.
             const rating=reply?{"too easy":"Too easy","about right":"About right","too hard":"Too hard"}[reply[1].toLowerCase()]:
@@ -1115,6 +1115,21 @@ window.RWGuidedSession = (() => {
       const explicitScope=/^this (set|exercise)\b/i.exec(text.trim())?.[1]?.toLowerCase();
       if(explicitScope&&(target.finalSetFollowUp||target.finalSetOverall)&&explicitScope!==effortScope(target))
         return status(target.set?"This check-in is for the last set. Give set feedback or say skip.":"This check-in is for the overall exercise. Give exercise feedback or say skip.");
+      const pending=session.pending;
+      if(target.type==="confirmation"&&pending&&RWGuided.parse(text).type==="cancel"){
+        const timer=target.timerConfirmation===pending&&timerEdit(pending.command?.type);
+        const finish=target.finishConfirmation===pending;
+        if(timer||finish){
+          const message=finish?"Workout finish canceled. Nothing was saved.":
+            pending.timerReviewVisible?.()===true?"Timer change canceled. The timer is unchanged.":
+              "That timer review expired. No timer was changed.";
+          session.pending=null;
+          endPrompt(target,false);
+          status(message);
+          render();
+          return;
+        }
+      }
       if (skipFeedbackReply(text)) {
         if(!target.set&&unsavedExerciseFeedback(target.exercise))
           return status("Open the exercise feedback editor in Train to review or explicitly discard your unsaved answer.");
@@ -2641,6 +2656,7 @@ window.RWGuidedSession = (() => {
         const scope = session;
         return askPrompt({type:"confirmation", question:text, privateRead:change.privateRead===true,
           ...(timerEdit(change.command?.type)?{timerConfirmation:pending}:{}),
+          ...(change.command?.type==="finish_workout"?{finishConfirmation:pending}:{}),
           valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry});
       }
       if(timerEdit(change.command?.type))return sayPrivateRest(text);

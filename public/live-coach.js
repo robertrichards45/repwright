@@ -439,10 +439,19 @@ window.RWLiveCoach = (() => {
             !window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending;
         };
         if(result.saved&&!playback&&receiptOwnsAudio()){
-          if(deviceRoutineReadback&&result.receiptAllowed?.())
-            await speak(passive?"Set saved. Use the Workout Coach Check-in Shortcut to answer how that set felt.":"Set saved.",
-              selection(),true,true,true);
-          else if(!deviceRoutineReadback&&replyAudioAvailable&&result.selectedReceiptAllowed?.())
+          if(deviceRoutineReadback&&result.receiptAllowed?.()&&typeof result.verifyPhoneReceipt==="function"){
+            // This optional installed-voice receipt must not outlive a
+            // durable opt-out in another window or a changed workout.
+            let expiry, permitted=false;
+            try{
+              permitted=await Promise.race([result.verifyPhoneReceipt(),
+                new Promise(resolve=>{expiry=setTimeout(()=>resolve(false),1600);})]);
+            }catch{}
+            finally{clearTimeout(expiry);}
+            if(permitted===true&&!playback&&receiptOwnsAudio()&&result.receiptAllowed())
+              await speak(passive?"Set saved. Use the Workout Coach Check-in Shortcut to answer how that set felt.":"Set saved.",
+                selection(),true,true,true);
+          }else if(!deviceRoutineReadback&&replyAudioAvailable&&result.selectedReceiptAllowed?.())
             await speakSelectedWakeReceipt(()=>receiptOwnsAudio()&&result.selectedReceiptAllowed(),result.selectedReceiptVerify);
         }
       }catch{

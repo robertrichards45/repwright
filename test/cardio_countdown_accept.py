@@ -844,10 +844,15 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycl
         assert await page.evaluate("()=>JSON.parse(sessionStorage.getItem('beyondrep.interval-heart-rate-retry.v1'))[0].bpm")==145
         await ctx.close()
         return
-    await expect(status).to_contain_text("Pause the current cardio interval" if clock_cycle else "Stop the interval block")
+    # Fast installed speech can already have handed status to the microphone.
+    # Verify the exact offered question and the still-actionable review instead.
+    question="Pause the current cardio interval?" if clock_cycle else "Stop the interval block for Spin bike?"
+    await page.wait_for_function("q=>__said.some(line=>line.startsWith(q))",arg=question)
+    await expect(page.locator('[data-act="guideCancel"]')).to_be_visible()
     await page.clock.run_for(250)
     await page.wait_for_function("()=>cardioBridge.filter(m=>m.type==='guidedListen').length===2")
     confirm=(await ids())[-1]
+    assert confirm!=old
     await reply(old,approval)
     assert await read()==before
     if refusal=="mixed-db":
@@ -916,11 +921,15 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycl
         assert paused["interval"]["end"]==0 and paused["interval"]["pausedMs"]>0
         assert paused["exercises"]==before["exercises"]
         await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
-        await reply((await ids())[-1],"Resume the cardio intervals")
-        await expect(status).to_contain_text("Resume the paused cardio interval")
+        resume_request=(await ids())[-1]
+        await reply(resume_request,"Resume the cardio intervals")
+        await page.wait_for_function("()=>__said.some(line=>line.startsWith('Resume the paused cardio interval?'))")
+        await expect(page.locator('[data-act="guideCancel"]')).to_be_visible()
         await page.clock.run_for(250)
         await page.wait_for_function("()=>cardioBridge.filter(m=>m.type==='guidedListen').length===4")
-        await reply((await ids())[-1],"confirm")
+        resume_confirmation=(await ids())[-1]
+        assert resume_confirmation!=resume_request and await read()==paused
+        await reply(resume_confirmation,"confirm")
         await expect(status).to_contain_text("Cardio interval resumed")
         resumed=await read()
         assert resumed["interval"]["clockId"]==before["interval"]["clockId"]
@@ -1289,7 +1298,10 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
                   document.dispatchEvent(new Event('visibilitychange'));
                 }}""")
             else:
-                # Run past the original recovery deadline without timer catch-up.
+                # Freeze timer callbacks first: the lease should see the expired
+                # wall clock, but the ordinary interval tick is independent.
+                pause_at=await page.evaluate("()=>Date.now()+1000")
+                await page.clock.pause_at(datetime.fromtimestamp(pause_at/1000,timezone.utc))
                 await page.evaluate("""()=>{const now=Date.now;
                   Date.now=()=>now()+70000;}""")
             assert await page.evaluate("()=>releaseCurrentBpm()") is False

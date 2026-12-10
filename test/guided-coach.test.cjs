@@ -88,6 +88,11 @@ test("literal check-ins recognize a finished set without treating gym chatter as
   assert.equal(RWGuided.parse("I told him to skip this exercise").type,"question");
   assert.equal(RWGuided.parse("Add another set").type,"add_set");
   assert.equal(RWGuided.parse("finish workout").type,"finish_workout");
+  for(const phrase of ["I'm done for today", "I’m done with my workout.", "I am done with my workout"])
+    assert.equal(RWGuided.parse(phrase).type,"finish_workout",phrase);
+  for(const phrase of ["Done", "I’m done with this set", "I’m done with this exercise",
+      "I'm done with my warm-up", "I'm done for today?", "I'm done with my workout and skip the next set"])
+    assert.notEqual(RWGuided.parse(phrase).type,"finish_workout",phrase);
 });
 
 test("workout coach honors the saved voice ahead of the legacy Live Coach choice", () => {
