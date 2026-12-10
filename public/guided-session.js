@@ -382,6 +382,39 @@ window.RWGuidedSession = (() => {
         return speakPrompt([target.exercise?.name,target.question].filter(Boolean).join(". "),scope,signal,
           stable?()=>feedback()===target&&!micMuted():undefined,stable);
       };
+      release.prepareFeedbackShortcut = (key, visible) => {
+        const target=feedback(), workout=state().ACTIVE, set=target?.set, exercise=target?.exercise;
+        const deadline=state().restEnd, since=Date.now(), visit=routeEpoch, expected=workoutTarget(workout);
+        const ownsRest=()=>state().restEnd===deadline&&workout?.restEnd===deadline&&deadline>Date.now()&&
+          workout?.restSource?.exercise===exercise?.uid&&workout?.restSource?.set===set?.id&&
+          workout?.restSource?.at===set?.at&&!state().restPaused;
+        const valid=()=>visible()&&feedback()===target&&ownsPanel()&&state().ACTIVE===workout&&
+          workoutTarget(workout)===expected&&routeEpoch===visit&&window.location?.hash==="#train"&&
+          !document.hidden&&!micMuted()&&!scope.applying&&!scope.localTurn&&scope.spoken&&
+          state().S.settings.guideConfirmationMic===true&&restPhoneReadbackEnabled()&&
+          Date.now()>=since&&Date.now()-since<18000&&ownsRest();
+        if(!target||key!==target||target.type!=="effort"||!set?.id||!exercise?.uid||exercise.kind!=="strength"||
+           exercise.assisted||exercise.timed||exercise.sides||exercise.group||set.t!=="n"||set.side||
+           set.done!==true||!Number.isFinite(set.at)||set.feedback||set.excludeFromWorkout||target.finalSetFollowUp||
+           workout.exercises.filter(row=>row.uid===exercise.uid).length!==1||
+           workout.exercises.flatMap(row=>row.sets).filter(row=>row.id===set.id).length!==1||!valid())return null;
+        return {verify:async()=>valid()&&workoutTarget(await window.RWDB.get("kv","active").catch(()=>null))===expected&&valid(),
+          apply:async words=>{
+            const noWrite={text:"Nothing was saved. Give one exact set rating, or use Tap to answer."};
+            const reply=/^(?:(?:this set|the set) (?:felt|was) )?(too easy|about right|too hard)[.!]?$/i.exec(
+              typeof words==="string"?words.trim():"");
+            if(!reply||!valid())return noWrite;
+            const rating={"too easy":"Too easy","about right":"About right","too hard":"Too hard"}[reply[1].toLowerCase()];
+            const result=await savePromptAnswer(target,rating,{verifyReviewedSet:true,exactTalkFeedbackLease:valid});
+            if(!result?.ok)return {text:result?.reason==="unverified"?
+              "I couldn’t verify whether the feedback saved. Check Train before trying again.":noWrite.text};
+            if(scope.deferredPrompt===target)delete scope.deferredPrompt;
+            token.refreshFeedback?.();
+            return {text:`Saved feedback for ${exercise.name}, set ${setNumber(exercise,exercise.sets.indexOf(set))}.`,
+              saved:true,receiptAllowed:()=>ownsPanel()&&!document.hidden&&!micMuted()&&state().ACTIVE===workout&&
+                routeEpoch===visit&&ownsRest()&&deadline-Date.now()>=8000&&restPhoneReadbackEnabled()};
+          }};
+      };
       release.observeFeedback = listener => { token.refreshFeedback = listener; };
       release.answerFeedback = async (key,text,signal,entry) => {
         const deferred = feedback();

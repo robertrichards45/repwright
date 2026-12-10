@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -255,7 +255,7 @@ window.RWLiveCoach = (() => {
       if(previous?.url)URL.revokeObjectURL(previous.url);
       sound.hidden=true;
     }
-    async function speak(message, settings, deviceOnly = false, installedOnly = false, selectedOnly = false, cacheOnly = false) {
+    async function speak(message, settings, deviceOnly = false, installedOnly = false, selectedOnly = false, cacheOnly = false, playedDevice = null) {
       stopPlayback();
       const installedVoice = () => window.RWPersonalities?.pickDeviceVoice(
         (window.speechSynthesis?.getVoices?.() || []).filter(v => v.localService === true),navigator.language);
@@ -294,9 +294,14 @@ window.RWLiveCoach = (() => {
         const cue = window.RWPersonalities?.deviceCue(message, settings.style, intensity, window) || new window.SpeechSynthesisUtterance(message);
         if (fallback) { cue.voice = fallback; cue.lang = fallback.lang; }
         current.device = true;
-        cue.onend = cue.onerror = () => {
-          if (playback === current) { playback = null; controls(); }
+        const finishDevice = completed => {
+          if (playback !== current) return;
+          playback = null;
+          if(completed&&!current.controller.signal.aborted&&dialog.isConnected&&!document.hidden)playedDevice?.();
+          controls();
         };
+        cue.onend=()=>finishDevice(true);
+        cue.onerror=()=>finishDevice(false);
         window.speechSynthesis.speak(cue);
       } else if (playback === current) {
         playback = null;
@@ -309,11 +314,11 @@ window.RWLiveCoach = (() => {
       speech.controller.abort();
       speech = null;
     }
-    function listenOnce(feedbackKey, automatic = false, deliberate = false, fromWake = false) {
+    function listenOnce(feedbackKey, automatic = false, deliberate = false, fromWake = false, shortcutDraft = null, feedbackShortcut = null) {
       if (!onDeviceCheckIn || locallyMuted || speech || call || document.hidden) return;
       if (feedbackKey) attemptedFeedback = feedbackKey;
       stopPlayback();
-      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, fromWake, deliberate, id:`voice-${Date.now()}-${Math.random()}`};
+      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, fromWake, deliberate, shortcutDraft, feedbackShortcut, id:`voice-${Date.now()}-${Math.random()}`};
       // Only the trusted general Tap to speak can authorize one private
       // exact set preview. Auto prompts and scoped feedback never carry it.
       if(deliberate&&!automatic&&!feedbackKey&&!current.feedbackCandidate&&!setDraft&&!setSaving&&
@@ -379,14 +384,14 @@ window.RWLiveCoach = (() => {
       controls();
       return result;
     }
-    async function saveWakeOrdinary(draft,owner,authorized){
-      const visible=()=>authorized&&freshReview(draft)&&draft===setDraft&&dialog.isConnected&&!document.hidden&&
+    async function saveWakeOrdinary(draft,owner,authorized,approval=()=>true){
+      const visible=()=>authorized&&approval()&&freshReview(draft)&&draft===setDraft&&dialog.isConnected&&!document.hidden&&
         location.hash===openerRoute&&!locallyMuted&&!call&&(owner?speech===owner&&!owner.controller.signal.aborted:!speech);
       if(setSaving||!visible())return;
       setSaving=true;
       controls();
       try{
-        const result=await draft.commit(visible);
+        const result=await draft.commit(visible,{shortcut:owner?.shortcutDraft===draft});
         if(!visible())return;
         status.textContent=result.text;
         if(result.saved&&result.receiptAllowed?.()&&!feedback?.get?.()&&!playback&&
@@ -483,6 +488,16 @@ window.RWLiveCoach = (() => {
         const isCurrent = () => current === speech && !document.hidden && dialog.isConnected;
         if(spoken&&(!isCurrent()||current.controller.signal.aborted||call))return;
         if (!words) { status.textContent = "No check-in heard. Tap to try again."; return; }
+        if(spoken&&current.feedbackShortcut){
+          const result=await current.feedbackShortcut.apply(words);
+          if(!isCurrent()||locallyMuted||current.controller.signal.aborted)return;
+          status.textContent=result.text;
+          if(result.saved&&result.receiptAllowed?.()&&wakeShortcutAllowed?.()===true&&
+             !feedback?.get?.()&&!playback&&!readingFeedback&&deviceRoutineReadback&&
+             !window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending)
+            await speak("Feedback saved.",selection(),true,true,true);
+          return;
+        }
         if (current.automatic) {
           if (!isCurrent() || current.controller.signal.aborted) return;
           // A short, automatic check-in is permission to hear a bounded answer
@@ -507,6 +522,24 @@ window.RWLiveCoach = (() => {
         if(spoken&&setDraft?.kind==="wake-ordinary"&&["mute_coach_mic","pause_coach"].includes(catalog?.parse?.(words)?.type)){
           clearSetDraft();controls();
         }
+        if(spoken&&current.shortcutDraft){
+          const draft=current.shortcutDraft, valid=()=>draft===setDraft&&freshReview(draft)&&
+            draft.shortcutReady?.()===true&&wakeShortcutAllowed?.()===true&&!locallyMuted&&
+            !current.feedbackKey&&!current.feedbackCandidate&&!feedback?.get?.();
+          if(!valid()){
+            status.textContent="That spoken set review changed. Nothing was logged.";
+            return;
+          }
+          const answer=/^(confirm|cancel) this set[.!]?$/i.exec(String(words).trim());
+          if(answer?.[1].toLowerCase()==="confirm")
+            return await saveWakeOrdinary(draft,current,true,()=>wakeShortcutAllowed?.()===true&&
+              draft.shortcutAllowedNow?.()===true);
+          if(answer?.[1].toLowerCase()==="cancel"){
+            clearSetDraft();controls();status.textContent="Canceled. Nothing was logged.";return;
+          }
+          status.textContent="Nothing was logged. Tap Confirm set or tap to speak again.";
+          return;
+        }
         if(spoken&&setDraft?.kind==="wake-ordinary"){
           const exact=/^(?:confirm this set|confirm)[.!]?$/i.test(String(words).trim());
           if(current.deliberate&&exact&&!current.feedbackKey&&!current.feedbackCandidate)
@@ -521,7 +554,14 @@ window.RWLiveCoach = (() => {
           const review=wakeOrdinarySet(words);
           if(review){
             ownSetDraft(review);
-            if(review.spoken&&deviceRoutineReadback&&!locallyMuted)await speak(review.spoken,selection(),true,true,true);
+            const draft=setDraft, canUseShortcut=draft?.shortcutReady?.()===true;
+            const spoken=canUseShortcut?review.shortcutSpoken:review.spoken;
+            if(spoken&&deviceRoutineReadback&&!locallyMuted)await speak(spoken,selection(),true,true,true,false,()=>{
+              if(canUseShortcut&&setDraft===draft&&freshReview(draft)&&draft.shortcutReady?.()===true){
+                draft.shortcutHeard=true;
+                status.textContent+=" Or use the Workout Coach Check-in Shortcut and say ‘Confirm this set’.";
+              }
+            });
             return;
           }
         }
@@ -1193,6 +1233,50 @@ window.RWLiveCoach = (() => {
          event.button===0&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey)
         stop("Conversation ended.","user-end",{},"coach-settings");
     });
+    const usedFeedbackShortcuts=new WeakSet();
+    async function feedbackCheckInShortcut(){
+      const target=feedback?.get?.(), key=target?.key;
+      if(!key||typeof key!=="object"||usedFeedbackShortcuts.has(key)||!feedback.prepareShortcut)return;
+      let capture;
+      const visible=()=>openerRoute==="#train"&&location.hash===openerRoute&&dialog.isConnected&&!document.hidden&&
+        onDeviceCheckIn&&!locallyMuted&&!call&&!playback&&!readingFeedback&&!setSaving&&!setDraft&&
+        (!speech||speech.feedbackShortcut===capture&&!speech.controller.signal.aborted)&&
+        feedback.get()?.key===key&&wakeShortcutAllowed?.()===true;
+      if(!visible()||target.draft||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)return;
+      capture=feedback.prepareShortcut(key,visible);
+      if(!capture)return;
+      usedFeedbackShortcuts.add(key);
+      attemptedFeedback=key;
+      const arrived=Date.now(), limit=2500;
+      let expiry;
+      try{
+        const verified=await Promise.race([
+          capture.verify(),
+          new Promise(resolve=>{expiry=setTimeout(()=>resolve(false),limit);})
+        ]);
+        const elapsed=Date.now()-arrived;
+        if(verified===true&&elapsed>=0&&elapsed<limit&&visible())listenOnce(key,false,false,false,null,capture);
+      }catch{/* The pending feedback card remains available for a trusted tap. */}
+      finally{clearTimeout(expiry);}
+    }
+    const wakeConfirmShortcut = async event => {
+      const draft=setDraft;
+      // The old native bridge injects a null-detail event and has no launch
+      // nonce. Only an already-heard exact review can spend this one local
+      // capture, once, and only while this foreground panel still owns it.
+      const eligible=()=>draft===setDraft&&draft?.kind==="wake-ordinary"&&draft.shortcutHeard&&
+        freshReview(draft)&&draft.shortcutReady?.()===true&&wakeShortcutAllowed?.()===true&&
+        openerRoute==="#train"&&location.hash===openerRoute&&dialog.isConnected&&!document.hidden&&
+        onDeviceCheckIn&&!locallyMuted&&!speech&&!call&&!playback&&!readingFeedback&&!setSaving&&!feedback?.get?.()&&
+        !window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending;
+      if(!(event instanceof window.CustomEvent)||event.detail!==null)return;
+      if(!draft){void feedbackCheckInShortcut();return;}
+      if(!eligible()||draft.shortcutTried)return;
+      draft.shortcutTried=true;
+      const arrived=Date.now();
+      if(await draft.verifyShortcutDraft?.()===true&&Date.now()>=arrived&&Date.now()-arrived<2500&&eligible())
+        listenOnce(undefined,false,false,false,draft);
+    };
     const background = () => {
       if (document.hidden && (call || speech || playback || readingFeedback || setDraft)) stop("Voice stopped when BeyondRep left the foreground.", "background", {hidden:true});
       else if (!document.hidden&&getLiveStartBlock) refreshLiveAvailability();
@@ -1213,6 +1297,7 @@ window.RWLiveCoach = (() => {
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("rw-guided-result", receiveSpeech);
+      window.removeEventListener("rw-guided-wake", wakeConfirmShortcut);
       window.removeEventListener("rw-coach-readiness", refreshLiveAvailability);
       document.removeEventListener("visibilitychange", background);
       feedback?.observe(undefined);
@@ -1227,6 +1312,7 @@ window.RWLiveCoach = (() => {
     window.addEventListener("hashchange", leave);
     window.addEventListener("pagehide", leave);
     window.addEventListener("rw-guided-result", receiveSpeech);
+    if(wakeOrdinarySet||feedback?.prepareShortcut)window.addEventListener("rw-guided-wake", wakeConfirmShortcut);
     if(getLiveStartBlock)window.addEventListener("rw-coach-readiness",refreshLiveAvailability);
     document.addEventListener("visibilitychange", background);
     if(!previewOnly&&!document.hidden){

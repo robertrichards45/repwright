@@ -5330,7 +5330,7 @@ async function dispatchGuidedAction(action) {
         return {ok:false,reason:"invalid"};
       const savedValues=feedback?{...values,feedback,...(withRir?{rir:action.setRir}:{})}:values;
       await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values:savedValues,expected,
-        notifyGuide:!assistanceLease&&!(action.typedAssistance===true&&next.e.assisted===true),
+        notifyGuide:!assistanceLease&&!(wakeLease&&action.wakeShortcutApproval===true)&&!(action.typedAssistance===true&&next.e.assisted===true),
         suppressFallbackCue:!!(sameLoadLease||wakeLease),writeLease});
       if(!feedback)return {ok:ACTIVE === workout, reason:"changed"};
       const committed=await RWDB.get("kv","active").catch(()=>null), row=committed?.exercises?.[next.ei]?.sets?.[next.si];
@@ -5815,8 +5815,9 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   }
   guidedWrite = true;
   try {
-    const scopedAnswer=typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function"||typeof target.priorIntervalBpmLease==="function";
-    const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid():undefined;
+    const exactTalkLease=options.exactTalkFeedbackLease;
+    const scopedAnswer=typeof exactTalkLease==="function"||typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function"||typeof target.priorIntervalBpmLease==="function";
+    const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid()&&(!exactTalkLease||exactTalkLease()===true):undefined;
     if (!await RWDB.compareAndPutActive(expected,draft,lease?{lease}:undefined)) {
       if(scopedAnswer)return {ok:false,reason:"changed"};
       if(automaticRir)return {ok:false,reason:"changed"};
@@ -10276,13 +10277,18 @@ function liveCoachSetDraft(workout,words,wakeReview=false) {
     const entry=EXI.get(e.exId), known=entry&&!entry.custom&&!String(e.exId).startsWith("c-");
     const reviewed=`${e.name}, set ${number}: ${command.reps} reps at ${amount}.`;
     const step="Tap to speak again and say confirm this set, or tap Confirm set. Nothing is saved yet.";
-    return {kind:"wake-ordinary",text:`${reviewed} ${step}`,summary:reviewed,
+    const shortcutAllowedNow=()=>S.settings.guideConfirmationMic===true&&S.settings.deviceRoutineReadback===true&&
+      S.settings.deviceVoiceFallback!==false&&!S.settings.coachMicMuted;
+    return {kind:"wake-ordinary",shortcutAllowedNow,shortcutReady:()=>canRetry()&&shortcutAllowedNow(),
+      verifyShortcutDraft:async()=>guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))===workoutTarget,
+      shortcutSpoken:known?`${entry.n}, set ${number}: ${command.reps} reps at ${amount}. Use the Workout Coach Check-in shortcut or tap to speak again. Then say confirm, followed by this set. Nothing is saved yet.`:null,
+      text:`${reviewed} ${step}`,summary:reviewed,
       spoken:known?`${entry.n}, set ${number}: ${command.reps} reps at ${amount}. Tap to speak again. Then say confirm, followed by this set. Nothing is saved yet.`:"Tap to speak again. Then say confirm, followed by this set. Nothing is saved yet.",
-      commit:async lease=>{
+      commit:async (lease,{shortcut=false}={})=>{
         const foreground=()=>typeof lease==="function"&&lease()&&route()==="train"&&!S.settings.coachMicMuted;
         if(!foreground()||!canRetry())return {text:"That set review expired or changed. Nothing was logged."};
         const values={w:command.bodyweight?"":String(command.load),r:String(command.reps),u:units};
-        const result=await dispatchGuidedAction({type:"log_set",target,workoutTarget,values,wakeOrdinarySetLease:foreground});
+        const result=await dispatchGuidedAction({type:"log_set",target,workoutTarget,values,wakeOrdinarySetLease:foreground,wakeShortcutApproval:shortcut});
         if(!result.ok)return {text:result.message||"I couldn’t verify that the set saved. Check Train."};
         const saved=await RWDB.get("kv","active").catch(()=>null), actual=saved?.exercises?.[next.ei]?.sets?.[next.si];
         if(ACTIVE!==workout||guidedWorkoutKey(saved)!==guidedWorkoutKey(workout)||actual?.id!==z.id||actual?.done!==true||
@@ -10415,6 +10421,10 @@ function liveCoach(previewOnly = false, wakeStart = false) {
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
     wakeStart:!previewOnly && wakeStart,
+    wakeShortcutAllowed:()=>window.RW_NATIVE?.guidedCoach===true&&window.RW_NATIVE?.platform==="ios"&&
+      typeof window.ReactNativeWebView?.postMessage==="function"&&!nativeGuidedCaptureId&&
+      !privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&!deviceMicCheck&&ACTIVE===openedWorkout&&
+      location.hash===talkRoute&&timerAudioVisit===talkForeground&&!S.settings.coachMicMuted,
     wakeOrdinarySet:openedWorkout&&wakeStart&&talkRoute==="#train"?
       words=>liveCoachSetDraft(openedWorkout,words,true):null,
 
@@ -10659,6 +10669,7 @@ function liveCoach(previewOnly = false, wakeStart = false) {
       return pending?.coachSetting||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer?pending.title:releaseGuidance.pending?.();
     } : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
+      prepareShortcut:releaseGuidance.prepareFeedbackShortcut,
       observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback,notice:releaseGuidance.notice} : undefined,
     onDeviceCheckIn:canDictate,native,
     onSelection:(style,voice) => { S.voiceStyle = style; S.voiceEngine = voice; void saveState(); },
