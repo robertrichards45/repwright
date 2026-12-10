@@ -160,7 +160,7 @@ function launchFixture({stored=null,preview=false,ambient=true,audioType=null,au
     atob, setTimeout(fn,ms){timers.push({fn,ms});return timers.length;},clearTimeout(){},requestAnimationFrame(fn){fn();},
     fetch:async url=>{track.fetched=url;return {ok:true,arrayBuffer:async()=>new ArrayBuffer(36972)};}};
   runInNewContext(launch,ctx);
-  return {body,replay,track,timers,listeners};
+  return {body,replay,track,timers,listeners,window};
 }
 const settle=()=>new Promise(r=>setImmediate(r));
 async function started(opts){                    // start the sequence (art wait elapsed) and let the sound decode
@@ -200,8 +200,13 @@ test('the pre-rendered crash is fetched, decoded and scheduled on the impact; no
   muted.replay.click();assert.equal(muted.track.starts,0);
 });
 
-test('default audio mode permits safe launch audio without changing its mode; active and interrupted sessions are protected',async()=>{
-  assert.equal((await started({audioType:'auto'})).track.starts,1);
+test('automatic intro requires explicit ambient mixing; unknown and active sessions are protected',async()=>{
+  const unknown=await started({audioType:'auto'});
+  assert.equal(unknown.track.starts,0);
+  assert.equal(unknown.track.fetched,undefined);
+  assert.equal((await started({audioType:'ambient',audioState:'active'})).track.starts,0);
+  assert.equal((await started({audioType:'ambient',audioState:'interrupted'})).track.starts,0);
+  assert.match(app,/appLoaded && !window\.__brIntroAudioPending && coachWakeSupported\(\)/);
   assert.equal((await started({audioType:'auto',audioState:'active'})).track.starts,0);
   assert.equal((await started({audioType:'auto',audioState:'interrupted'})).track.starts,0);
   assert.equal((await started({audioType:'play-and-record'})).track.starts,0);
@@ -241,4 +246,14 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
   assert.equal((await timeout).reason,'timeout');assert.equal(listeners.size,0);
   window.RW_NATIVE.appleMusic=false;assert.equal((await h.request('play')).ok,false);
   assert.equal(messages.length,3);
+});
+
+test('startup marks audio ownership until intro is dismissed',async()=>{
+  const f=await started({audioType:'auto'});
+  assert.equal(f.window.__brIntroAudioPending,true);
+  const overlay=f.body.children[0];
+  const controls=overlay.children.find(c=>c.className==='br-launch-controls');
+  controls.children[0].click();
+  assert.equal(f.window.__brIntroAudioPending,false);
+  assert.equal(f.track.starts,0);
 });
