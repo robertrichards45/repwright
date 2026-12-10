@@ -16375,7 +16375,7 @@ function coachWakeName(name=cnameOf()){
   return /^[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[ '-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*$/u.test(clean)&&/\p{L}/u.test(clean)&&! /^(\p{L})\1{2,}$/u.test(clean)?name:"Coach";
 }
 let coachWakeEpoch=0, coachWakePermissionEpoch=0, coachWakeArmed=null;
-let browserWake=null, browserWakeReady=false, browserWakeLocal=false, browserWakeRetryAt=0;
+let browserWake=null, browserWakeReady=false, browserWakeLocal=false, browserWakeRetryAt=0, browserWakeFailures=0, browserWakeAudioType=null;
 const browserWakeClass=()=>window.SpeechRecognition||window.webkitSpeechRecognition;
 function coachWakeSupported(){
   const C=browserWakeClass();
@@ -16392,7 +16392,7 @@ async function enableBrowserCoachWake(toggle,epoch){
     if(!browserWakeLocal&&!window.confirm("Your browser may send microphone speech to its speech recognition provider while wake listening is enabled. BeyondRep does not send waiting audio to OpenAI. Continue?"))throw Error("consent declined");
     if(epoch!==coachWakePermissionEpoch||!toggle.checked)return;
     try{localStorage.setItem("br-wake-consent-v1",browserWakeLocal?"local":"provider");}catch{}
-    browserWakeReady=true;S.settings.coachWakeEnabled=true;await saveState();syncCoachWake();
+    browserWakeFailures=0;browserWakeReady=true;S.settings.coachWakeEnabled=true;await saveState();syncCoachWake();
   }catch{
     if(epoch!==coachWakePermissionEpoch)return;
     toggle.checked=false;S.settings.coachWakeEnabled=false;void saveState();
@@ -16415,23 +16415,25 @@ async function restoreBrowserWake(){
 function stopBrowserWake(){
   const r=browserWake;browserWake=null;
   if(r){r.onresult=null;r.onend=null;r.onerror=null;try{r.abort();}catch{}}
+  if(browserWakeAudioType!==null){try{navigator.audioSession.type=browserWakeAudioType;}catch{}browserWakeAudioType=null;}
 }
 function pollBrowserWake(name,epoch){
   if(browserWake||!browserWakeReady||Date.now()<browserWakeRetryAt)return;
   const C=browserWakeClass();if(!C)return;
-  const r=new C();if("processLocally" in r)r.processLocally=browserWakeLocal;r.lang="en-US";r.continuous=true;r.interimResults=false;
+  let r;try{r=new C();if("processLocally" in r)r.processLocally=browserWakeLocal;r.lang="en-US";r.continuous=true;r.interimResults=false;}catch{browserWakeReady=false;toast("Wake recognition could not start. Talk to Coach is still available.");return;}
   browserWake=r;
   const norm=t=>String(t).normalize("NFKC").toLocaleLowerCase("en-US").replace(/\u2019/g,"'").trim().replace(/[.!?,]+$/,"").trim().replace(/\s+/g," ");
   r.onresult=e=>{
     if(browserWake!==r||epoch!==coachWakeEpoch||!coachWakeAllowed())return;
+    browserWakeFailures=0;
     for(let i=e.resultIndex;i<e.results.length;i++){
       const row=e.results[i],v=row[0];
       if(row.isFinal&&v&&v.confidence>=0.85&&v.confidence<=1&&norm(v.transcript)===norm("hey "+name)){
-        stopCoachWakeBridge();liveCoach(false,true);return;
+        stopCoachWakeBridge();browserWakeRetryAt=Date.now()+3000;Promise.resolve().then(()=>liveCoach(false,true)).catch(()=>toast("Coach could not open. Try Talk to Coach."));return;
       }
     }
   };
-  r.onend=()=>{if(browserWake===r){browserWake=null;browserWakeRetryAt=Date.now()+1500;}};
+  r.onend=()=>{if(browserWake===r){stopBrowserWake();browserWakeRetryAt=Date.now()+5000;if(++browserWakeFailures>=3){browserWakeReady=false;toast("Wake listening paused after repeated interruptions. Talk to Coach is available.");}}};
   r.onerror=e=>{
     if(browserWake!==r)return;
     stopBrowserWake();browserWakeRetryAt=Date.now()+5000;
@@ -16440,7 +16442,7 @@ function pollBrowserWake(name,epoch){
       if(route()==="settings")render();toast("Wake listening stopped: microphone or browser speech recognition unavailable.");
     }
   };
-  try{r.start();}catch{stopBrowserWake();browserWakeRetryAt=Date.now()+5000;}
+  try{if(navigator.audioSession){browserWakeAudioType=navigator.audioSession.type;navigator.audioSession.type="play-and-record";}r.start();}catch{stopBrowserWake();browserWakeRetryAt=Date.now()+5000;if(++browserWakeFailures>=3)browserWakeReady=false;}
 }
 function coachWakeAllowed(){
   return appLoaded && coachWakeSupported() && S.settings.coachWakeEnabled===true &&
