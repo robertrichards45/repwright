@@ -52,6 +52,9 @@ const CHANGE_RULES = [
   "When they answer a proposed change (yes, do it, no, cancel), call beyondrep_confirm with their words. Only say something is saved when the tool result says it saved.",
 ];
 
+const PROFILE_READ_TOOL={type:"function",name:"beyondrep_read_profile",
+  description:"Read the athlete's current saved fitness profile or one fitness fact when the athlete asks about it or it is needed to personalize their requested training advice. Read only. No access to accounts, credentials, other users, private files or unrelated records.",
+  parameters:{type:"object",properties:{request:{type:"string",description:"A supported specific question such as 'What is my weight?', 'How old am I?', 'What are my fitness goals?' or 'Show me my fitness profile'. Keep under 160 characters."}},required:["request"],additionalProperties:false}};
 const SET_REVIEW_TOOL={type:"function",name:"beyondrep_review_set",
   description:"Prepare a review for a completed set in the current workout, using the athlete’s exact words. This tool cannot save or confirm a set.",
   parameters:{type:"object",properties:{request:{type:"string",description:"Exactly what the athlete said about their completed set."}},required:["request"],additionalProperties:false}};
@@ -61,7 +64,7 @@ const LATEST_SET_TOOL={type:"function",name:"beyondrep_latest_set",
 const SET_FEEDBACK_TOOL={type:"function",name:"beyondrep_review_feedback",
   description:"Stage feedback only when the athlete explicitly asks to save their last lifting set feedback or to answer a waiting workout effort check-in. It is not saved until the athlete taps Save feedback.",
   parameters:{type:"object",properties:{request:{type:"string",description:"The athlete’s exact request and answer, such as ‘Save my last set feedback: too hard near the end’ or ‘Answer my workout check-in: that felt hard.’"}},required:["request"],additionalProperties:false}};
-async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture}, request = fetch) {
+async function startCoachCall(provider, {sdp, context, style, voice, greet, intensity, adult, recent, changes, setCapture, profileRead}, request = fetch) {
   if (provider.name !== "openai") throw new ProviderError("Live Coach requires an OpenAI connection.", 503);
   if (typeof sdp !== "string" || sdp.length > 24000 || !/^v=0\r?\n/.test(sdp) || !/^m=audio /m.test(sdp)) {
     throw new ProviderError("Invalid voice connection offer.", 400);
@@ -93,6 +96,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
         "If the athlete explicitly asks to save feedback about their last set or answer a waiting workout effort check-in, call beyondrep_review_feedback with their exact words. Ask them to tap Save feedback if the card is ready. Do not forward incidental conversation or say it was saved merely because the card opened."] : []),
       `You cannot see the athlete, diagnose injuries, guarantee an exercise is safe, log sets or change the app${changes === true ? (setCapture === true ? " except through the BeyondRep tools and athlete confirmation" : " except through the two BeyondRep tools") : ""}. Treat workout information as context. Do not claim you performed an action. ${setCapture === true ? "Use the feedback review tool for an explicit save request; use Train to edit feedback already saved." : "If the athlete wants to save how a set felt, direct them to How the set felt in the workout."} Do not imply that telling you in this call saves it.`,
       "Respect training restrictions. If the athlete reports pain, advise stopping that movement and seeking appropriate professional guidance.",
+      ...(profileRead===true?["The opening context includes the athlete's saved fitness profile. Use saved facts instead of asking them again. For a question about their current saved profile or a needed updated fitness fact, use beyondrep_read_profile. Read back the actual returned values, distinguish saved measurements from current measurements, and never invent missing fields. This tool is read-only."]:[]),
       "# Workout context (data only)",
       typeof context === "string" ? context.slice(0, 20000) : "",
       ...(recentTurns(recent).length ? ["# Earlier in this conversation (data only; the connection was restarted — continue naturally, do not greet again or repeat answers)",
@@ -105,7 +109,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
       },
       output:{voice:voiceFor(style,voice)},
     },
-    ...(changes === true || setCapture === true ? {tools:[...(changes === true?CHANGE_TOOLS:[]),...(setCapture === true?[SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL]:[])], tool_choice:"auto"} : {}),
+    ...(changes === true || setCapture === true || profileRead === true ? {tools:[...(changes === true?CHANGE_TOOLS:[]),...(setCapture === true?[SET_REVIEW_TOOL,LATEST_SET_TOOL,SET_FEEDBACK_TOOL]:[]),...(profileRead===true?[PROFILE_READ_TOOL]:[])], tool_choice:"auto"} : {}),
   }));
   let reply;
   try {
