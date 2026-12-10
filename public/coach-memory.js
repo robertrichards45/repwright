@@ -95,14 +95,20 @@
   // the marker on the answer only, so skip its immediately preceding user question too.
   function outboundChat(messages) {
     if(!Array.isArray(messages))return [];
-    const recent=messages.slice(-12);
-    return recent.flatMap((item,i)=>{
+    // Select eligible cloud turns before imposing the token-window limit.
+    // On-device exercise logs and feedback must not crowd out the last
+    // actual conversation or be sent to a generative provider.
+    const recent=messages.slice(-200);
+    const eligible=recent.flatMap((item,i)=>{
       if(!item||item.local===true||typeof item.content!=="string"||!["user","assistant"].includes(item.role))return [];
       if(item.role==="assistant"&&(recent[i-1]?.role!=="user"||recent[i-1].local===true))return [];
       const following=recent[i+1];
       if(item.role==="user"&&following?.role==="assistant"&&following.local===true)return [];
       return [{role:item.role,content:item.content}];
     });
+    const bounded=eligible.slice(-12);
+    if(bounded[0]?.role==="assistant")bounded.shift();
+    return bounded;
   }
   // Cloud context can carry validated training facts, never the workout's
   // free-form target/feedback notes. Return fresh records with no shared fields.
