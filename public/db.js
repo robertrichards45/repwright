@@ -518,11 +518,14 @@ window.RWDB = (() => {
       await Promise.all(next.map(entry=>req(store.put(entry,entry.id))));
       return {saved:true,changes:next.map(entry=>({entry,expected:prior.get(entry.id)}))};
     }),
-    compareAndPutCardioSession: (id, expected, next) => tx("sessions","readwrite",async store=>{
+    compareAndPutCardioSession: (id, expected, next, {emptyActiveLease}={}) => tx("sessions","readwrite",async (store,kv)=>{
       const current=await req(store.get(id));
       if(JSON.stringify(current)!==expected)return false;
+      if(emptyActiveLease!==undefined){
+        if(typeof emptyActiveLease!=="function"||await req(kv.get("active"))!=null||!emptyActiveLease())return false;
+      }
       await req(store.put(next,id));return true;
-    }),
+    },emptyActiveLease!==undefined?"kv":undefined),
     compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);

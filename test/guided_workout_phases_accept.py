@@ -401,6 +401,51 @@ async def complete_shortcut_journey(browser):
     assert await page.evaluate("()=>RWDB.all('sessions')")==rows
     assert await page.evaluate("()=>journeyBridge.filter(x=>x.type==='restStart').map(x=>x.seconds)")==[45]
     assert await page.evaluate("()=>journeySpeech.filter(t=>t.includes('average heart rate')).length")==2
+    recap=page.get_by_role("dialog",name="Workout complete")
+    feedback=recap.get_by_role("region",name="Private workout feedback")
+    assert not saved.get("overallFeedback")
+    assert "Workout Coach Check-in" in await feedback.inner_text()
+    after_finish=len(await ids())
+    await page.evaluate("""()=>{
+      window.__rw.state.S.settings.guideConfirmationMic=false;
+      dispatchEvent(new CustomEvent('rw-guided-wake'));
+      window.__rw.state.S.settings.guideConfirmationMic=true;
+    }""")
+    assert len(await ids())==after_finish
+    await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake'))")
+    review_id=await await_listen(after_finish+1)
+    await reply(confirmation,"Workout felt hard")
+    assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+    await reply(review_id,"Workout felt hard and here is a private note")
+    await expect(feedback.get_by_role("status")).to_contain_text("Nothing was saved",timeout=2500)
+    assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+    await page.evaluate("""()=>{
+      const write=RWDB.compareAndPutCardioSession;
+      RWDB.compareAndPutCardioSession=async(...args)=>{
+        await new Promise(resolve=>{window.continueRecapWrite=resolve;});
+        RWDB.compareAndPutCardioSession=write;
+        return write(...args);
+      };
+    }""")
+    await command("Workout felt about right")
+    await page.wait_for_function("()=>!!window.continueRecapWrite",timeout=2500)
+    # A new workout persisted after preflight revokes the queued transaction
+    # even before this old view has reloaded its in-memory state.
+    await page.evaluate("""async()=>{
+      await RWDB.put('kv','active',{id:'new-workout',start:Date.now(),exercises:[]});
+      continueRecapWrite();
+    }""")
+    await expect(feedback.get_by_role("status")).to_contain_text("Nothing was saved",timeout=2500)
+    assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+    assert (await active())["id"]=="new-workout"
+    await page.evaluate("()=>RWDB.del('kv','active')")
+    await command("Workout felt hard")
+    await expect(feedback.get_by_role("status")).to_contain_text("Workout feedback saved",timeout=2500)
+    saved["overallFeedback"]={"version":1,"effort":None,"note":"Workout felt hard."}
+    assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+    await reply(review_id,"Workout felt easy")
+    assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+    assert not await page.evaluate("()=>journeySpeech.some(t=>t==='Workout felt hard.')")
     # Inspection after the spoken workout has ended, not a tap required to finish it.
     await page.goto(BASE+"/#session/whole-shortcut")
     await page.reload()
