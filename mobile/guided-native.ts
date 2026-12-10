@@ -13,7 +13,7 @@ let cuePreparing = false;
 
 // One microphone owner: foreground wake recognition yields to explicit
 // dictation and workout audio. Never send ambient transcripts to the web app.
-type WakeConfig = { name: string; id: string; dispatch: (event: { id: string; status?: string }) => void };
+type WakeConfig = { name: string; id: string; failures: number; dispatch: (event: { id: string; status?: string }) => void };
 let wakeConfig: WakeConfig | undefined;
 let wakeStop: (() => void) | undefined;
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -72,7 +72,10 @@ async function startWake(target: WakeConfig) {
         // Abort local recognition before handing the microphone to Live Coach.
         // Clear configuration so this event cannot repeatedly open a panel.
         wakeConfig = undefined;
-        target.dispatch({ id: target.id });
+        setTimeout(() => {
+          if (AppState.currentState === 'active' && !stopListening && !stopPlayer && !cuePreparing && !wakeConfig)
+            target.dispatch({ id: target.id });
+        }, 350);
       }),
       recognition.addListener('end', () => {
         if (stopped) return;
@@ -82,7 +85,11 @@ async function startWake(target: WakeConfig) {
       recognition.addListener('error', () => {
         if (stopped) return;
         finish();
-        if (wakeConfig === target) scheduleWake(10000);
+        if (wakeConfig !== target) return;
+        if (++target.failures >= 3) {
+          disableCoachWake();
+          target.dispatch({ id: target.id, status: 'Wake recognition was interrupted repeatedly. Re-enable hands-free wake in Coach settings to retry.' });
+        } else scheduleWake(10000);
       }),
     );
     recognition.start({
@@ -100,7 +107,7 @@ export async function configureCoachWake(name: unknown, id: unknown, requestPerm
   disableCoachWake();
   const normalized = coachWakeName(name);
   if (!normalized || typeof id !== 'string' || !id || id.length > 80 || AppState.currentState !== 'active') return;
-  const target: WakeConfig = { name: normalized, id, dispatch };
+  const target: WakeConfig = { name: normalized, id, failures: 0, dispatch };
   wakeConfig = target;
   if (requestPermission) {
     try {
