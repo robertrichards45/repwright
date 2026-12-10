@@ -114,6 +114,7 @@ async function startWake(target: WakeConfig) {
       }),
       recognition.addListener('end', () => {
         if (stopped) return;
+        if (confirmedAt === undefined) { failed(); return; }
         finish(false);
         if (wakeConfig === target) {
           if (confirmedAt !== undefined && Date.now() - confirmedAt >= 30000) target.failures = 0;
