@@ -8,7 +8,12 @@ function productDetails(code, payload) {
   const nutrition = {};
   for (const [key, field] of Object.entries({cal:"energy-kcal_100g", protein:"proteins_100g", carbs:"carbohydrates_100g", fat:"fat_100g"})) {
     const raw = n[field];
-    if (raw !== null && raw !== "" && raw !== undefined && Number.isFinite(Number(raw)) && Number(raw) >= 0) nutrition[key] = Number(raw);
+    // Keep a missing/invalid label value absent, rather than coercing it to
+    // a measured zero (e.g. Number(" "), Number(false) or Number([])).
+    const text = typeof raw === "string" ? raw.trim() : "";
+    const value = typeof raw === "number" ? raw
+      : /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text) ? Number(text) : NaN;
+    if (Number.isFinite(value) && value >= 0) nutrition[key] = value;
   }
   if (nutrition.cal == null) return null;
   return {

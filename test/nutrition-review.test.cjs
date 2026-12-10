@@ -324,3 +324,19 @@ test('review averaging cannot overflow across individually finite days and expos
  assert.match(N.renderResult(r),/at least 3 required/);
  assert.doesNotMatch(N.renderResult(r),/Infinity|NaN/);
 });
+
+test("barcode nutrition preserves real zero without treating malformed values as measured", () => {
+  const {productDetails} = require("../barcode");
+  const code = "9876543210128";
+  const project = (calories, protein, carbs, fat) => productDetails(code,{status:1,product:{
+    product_name:"Synthetic label",serving_size:"25 g",nutriments:{
+      "energy-kcal_100g":calories,proteins_100g:protein,carbohydrates_100g:carbs,fat_100g:fat
+    }
+  }});
+  for (const value of [undefined,null,"","   ",false,true,[],["0"],{},Infinity,NaN,-1,"-1","0x10","2e2","12g","1,5",".","9".repeat(400)]) {
+    assert.deepEqual(project(120,value,value,value)?.nutrition,{cal:120},String(value));
+    assert.equal(project(value,5,8,1),null,String(value));
+  }
+  assert.deepEqual(project(0,"  0  ",0," 2.50 ")?.nutrition,{cal:0,protein:0,carbs:0,fat:2.5});
+  assert.deepEqual(project(" 0 ",".5","1",1.125)?.nutrition,{cal:0,protein:0.5,carbs:1,fat:1.125});
+});
