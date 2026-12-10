@@ -6,8 +6,6 @@ import json
 import pathlib
 import plistlib
 import stat
-import tempfile
-import unittest
 import zipfile
 
 BUNDLE = "com.robert.repwright"
@@ -66,7 +64,7 @@ def verify_signing(profile, signed, export_options, now=None):
     require(isinstance(team, str) and team and team in profile.get("TeamIdentifier", []), "Signing team mismatch")
     for entitlements in (permitted, signed):
         require(entitlements.get("application-identifier") == team + "." + BUNDLE, "App identifier mismatch")
-        require(entitlements.get("get-task-allow") is False, "Debug signing is not allowed")
+        require(entitlements.get("get-task-allow", False) is False, "Debug signing is not allowed")
         require(entitlements.get("com.apple.developer.healthkit") is True, "Missing HealthKit entitlement")
 
 
