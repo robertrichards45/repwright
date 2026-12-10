@@ -777,10 +777,10 @@ window.RWLiveCoach = (() => {
       review.wake?.();
       if(disable)settingTranscription(current,false);
     }
-    function armVoiceSettingReview(current,id){
+    function armVoiceSettingReview(current,id,promptText,originResponse){
       clearVoiceSettingReview(current);
       if(call!==current||document.hidden||current.muted||current.reconnectTimer!=null||typeof id!=="string"||!id)return false;
-      const review={id,interruption:current.interruption,priorItem:current.lastInputItem,expires:Date.now()+45000,ack:false,prompt:null,ready:false,item:null,stopped:false,committed:false,transcript:null,used:false};
+      const review={id,interruption:current.interruption,priorItem:current.lastInputItem,expires:Date.now()+45000,ack:false,prompt:null,promptStarted:false,originResponse,promptText,ready:false,item:null,stopped:false,committed:false,transcript:null,used:false};
       current.settingVoiceReview=review;
       review.expiryTimer=setTimeout(()=>{if(current.settingVoiceReview===review)clearVoiceSettingReview(current);},45000);
       if(!settingTranscription(current,true)){clearVoiceSettingReview(current,false);return false;}
@@ -798,18 +798,26 @@ window.RWLiveCoach = (() => {
         case "session.updated":
           review.ack=data.session?.audio?.input?.transcription?.model==="gpt-live-transcribe";
           break;
+        case "response.created":
+          if(!review.ready&&!review.prompt&&typeof data.response?.id==="string"&&data.response.id!==review.originResponse)
+            review.prompt=data.response.id;
+          break;
         case "output_audio_buffer.started":
-          if(!review.ready&&!review.prompt&&typeof data.response_id==="string")review.prompt=data.response_id;
+          if(!review.ready&&review.prompt&&data.response_id===review.prompt)review.promptStarted=true;
           break;
         case "output_audio_buffer.stopped":
-          if(review.prompt&&data.response_id===review.prompt)review.ready=true;
+          if(review.promptStarted&&data.response_id===review.prompt)review.ready=true;
           break;
         case "output_audio_buffer.cleared":
-          if(!review.ready&&review.prompt===data.response_id)review.prompt=null;
+          if(!review.ready&&review.prompt===data.response_id){clearVoiceSettingReview(current);return;}
           break;
         case "input_audio_buffer.speech_started":
-          review.wake?.();
-          review.item=review.ready&&review.ack&&typeof id==="string"&&id!==review.priorItem?id:null;
+          // The immediately following utterance is the only eligible answer.
+          // A second utterance or an interruption cannot reuse the old review.
+          if(review.item||!review.ready||!review.ack||typeof id!=="string"||id===review.priorItem){
+            clearVoiceSettingReview(current);return;
+          }
+          review.item=id;
           review.stopped=false;review.committed=false;review.transcript=null;
           break;
         case "input_audio_buffer.speech_stopped":
@@ -865,10 +873,12 @@ window.RWLiveCoach = (() => {
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
           const confirming=data.name==="beyondrep_confirm";
           if(confirming&&current.settingVoiceReview){
+            const review=current.settingVoiceReview;
             const proof=await verifiedSettingAnswer(current);
             if(call!==current||current.interruption!==interruption)return;
             result=proof?await changeTurn(words,{confirm:true,...proof}):
-              {text:"I couldn’t verify that answer. Say yes or no again after I finish speaking, or ask me to review the setting again.",saved:false,pending:true};
+              {text:"I couldn’t verify that answer. Nothing was saved. "+review.promptText+" Say yes or no after I finish speaking.",saved:false,pending:true,
+                ...(currentVoiceSettingReview(current,review)?{voiceSettingReview:review.id}:{})};
           }else{
             if(!confirming)clearVoiceSettingReview(current);
             result=await changeTurn(words,{confirm:confirming});
@@ -877,7 +887,7 @@ window.RWLiveCoach = (() => {
       } catch { result = null; }
       if (call !== current || current.interruption!==interruption) return;
       if(result?.voiceSettingReview){
-        if(!armVoiceSettingReview(current,result.voiceSettingReview))
+        if(!armVoiceSettingReview(current,result.voiceSettingReview,result.text,data.response_id))
           result={...result,text:result.text+" Voice confirmation is unavailable; use the local review if needed."};
       }
       const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
