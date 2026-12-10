@@ -779,6 +779,7 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
   // possibly replaced workout; the other-window event identifies only its store.
   if(event?.store==="kv"){
     phaseGuideController?.invalidate?.();
+    if(appLoaded&&S.settings.coachWakeEnabled===true)void refreshCoachWakeOffFromPeer();
     privatePhysicalReadbackRevision++;
     closePrivatePhysicalReadback();
     window.dispatchEvent(new Event("rw-private-physical-readback-revoke"));
@@ -8638,11 +8639,17 @@ VIEWS.settings.after = () => {
   };
   $("#coachWakeSetting").onchange = e => {
     const epoch = ++coachWakePermissionEpoch;
-    if (!e.target.checked) { try{localStorage.removeItem("br-wake-consent-v1");}catch{} browserWakeLease(false); browserWakeRecoveryUsed(true); browserWakeReady=false; S.settings.coachWakeEnabled=false; syncCoachWake(); void saveState(); return; }
-    if (!window.RW_NATIVE?.coachWake) { void enableBrowserCoachWake(e.target,epoch); return; }
-    if (!native({type:"coachWakePermission",epoch})) { e.target.checked=S.settings.coachWakeEnabled===true; toast("Hey Coach is waiting for the iPhone connection. Try again in a moment."); return; }
-    S.settings.coachWakeEnabled=true;
-    void saveState();
+    const toggle=e.target;
+    if (!toggle.checked) {
+      try{localStorage.removeItem("br-wake-consent-v1");}catch{}
+      browserWakeLease(false); browserWakeRecoveryUsed(true); browserWakeReady=false;
+      S.settings.coachWakeEnabled=false; syncCoachWake();
+      void saveCoachWakeIntent(false,toggle,epoch);
+      return;
+    }
+    if (!window.RW_NATIVE?.coachWake) { void enableBrowserCoachWake(toggle,epoch); return; }
+    if (!native({type:"coachWakePermission",epoch})) { toggle.checked=S.settings.coachWakeEnabled===true; toast("Hey Coach is waiting for the iPhone connection. Try again in a moment."); return; }
+    nativeWakeSave=saveCoachWakeIntent(true,toggle,epoch);
   };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
@@ -17214,7 +17221,7 @@ function coachWakeName(name=cnameOf()){
   const clean=name.normalize("NFKC").toLocaleLowerCase("en-US").replace(/\u2019/g,"'").trim().replace(/[.!?,]+$/,"").trim().replace(/\s+/g," ");
   return /^[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[ '-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*$/u.test(clean)&&/\p{L}/u.test(clean)&&! /^(\p{L})\1{2,}$/u.test(clean)?name:"Coach";
 }
-let coachWakeEpoch=0, coachWakePermissionEpoch=0, coachWakeArmed=null;
+let coachWakeEpoch=0, coachWakePermissionEpoch=0, coachWakeArmed=null, nativeWakeSave=null;
 let coachWakeBackendId=null,nativeCoachWakeSeen=false,coachWakePollTimer=null,guidedReadyPosted=false;
 let browserWake=null, browserWakeReady=false, browserWakeLocal=false, browserWakeRetryAt=0, browserWakeFailures=0, browserWakeAudioType=null, browserWakeStartTimer=null, coachWakeOpening=false;
 const browserWakeClass=()=>window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -17254,21 +17261,49 @@ function postGuidedReady(){
 function startCoachWakePolling(){
   if(coachWakePollTimer===null&&coachWakeSupported())coachWakePollTimer=setInterval(syncCoachWake,1000);
 }
-async function enableBrowserCoachWake(toggle,epoch){
-  const C=browserWakeClass();
+async function saveCoachWakeIntent(value,toggle,epoch,expected){
+  const valid=()=>epoch===coachWakePermissionEpoch;
   try{
-    if(!coachWakeSupported()||!C)throw Error("unsupported");
-    browserWakeLocal=false;
+    const result=await RWDB.putCoachWakeIntent(value,S,valid,expected);
+    if(!valid())return false;
+    S.settings.coachWakeEnabled=result.current;
+    toggle.checked=result.current;
+    syncCoachWake();
+    return result.saved;
+  }catch(error){
+    if(valid()){toggle.checked=S.settings.coachWakeEnabled===true;warnSave(error);}
+    return false;
+  }
+}
+async function refreshCoachWakeOffFromPeer(){
+  const epoch=coachWakePermissionEpoch;
+  const saved=await RWDB.get("kv","state").catch(()=>null);
+  if(epoch!==coachWakePermissionEpoch||!saved?.settings||saved.settings.coachWakeEnabled===true)return;
+  // Never arm another window from a peer write; opt-out may revoke an active lease.
+  ++coachWakePermissionEpoch;
+  S.settings.coachWakeEnabled=false;
+  browserWakeReady=false;
+  syncCoachWake();
+  const toggle=$("#coachWakeSetting");
+  if(toggle)toggle.checked=false;
+}
+async function enableBrowserCoachWake(toggle,epoch){
+  const C=browserWakeClass(), before=S.settings.coachWakeEnabled===true;
+  try{
+    if(coachWakeBackend()!=="browser"||!C)throw Error("unsupported");
+    let local=false;
     if("processLocally" in C.prototype&&typeof C.available==="function"){
-      try{browserWakeLocal=(await C.available({langs:["en-US"],processLocally:true}))==="available";}catch{}
+      try{local=(await C.available({langs:["en-US"],processLocally:true}))==="available";}catch{}
     }
-    if(!browserWakeLocal&&!window.confirm("Your browser may send microphone speech to its speech recognition provider while wake listening is enabled. BeyondRep does not send waiting audio to OpenAI. Continue?"))throw Error("consent declined");
-    if(epoch!==coachWakePermissionEpoch||!toggle.checked)return;
-    try{localStorage.setItem("br-wake-consent-v1",browserWakeLocal?"local":"provider");}catch{}
-    browserWakeLease(false);browserWakeRecoveryUsed(true);browserWakeFailures=0;browserWakeRetryAt=0;browserWakeReady=true;S.settings.coachWakeEnabled=true;await saveState();syncCoachWake();
+    if(epoch!==coachWakePermissionEpoch||!toggle.checked||coachWakeBackend()!=="browser")return;
+    if(!local&&!window.confirm("Your browser may send microphone speech to its speech recognition provider while wake listening is enabled. BeyondRep does not send waiting audio to OpenAI. Continue?"))throw Error("consent declined");
+    if(!await saveCoachWakeIntent(true,toggle,epoch,before)||epoch!==coachWakePermissionEpoch||coachWakeBackend()!=="browser")return;
+    try{localStorage.setItem("br-wake-consent-v1",local?"local":"provider");}catch{}
+    browserWakeLocal=local;
+    browserWakeLease(false);browserWakeRecoveryUsed(true);browserWakeFailures=0;browserWakeRetryAt=0;browserWakeReady=true;syncCoachWake();
   }catch{
     if(epoch!==coachWakePermissionEpoch)return;
-    toggle.checked=false;S.settings.coachWakeEnabled=false;void saveState();
+    toggle.checked=S.settings.coachWakeEnabled===true;
     toast("Wake listening was not enabled. Use Talk to Coach or try enabling it again.");
   }
 }
@@ -17414,9 +17449,13 @@ function syncCoachWake(){
   if(backend==="native")native({type:"coachWakePoll",name,epoch:coachWakeEpoch});
   else pollBrowserWake(name,coachWakeEpoch);
 }
-window.addEventListener("rw-coach-wake-permission",event=>{
-  if(event.detail?.epoch!==coachWakePermissionEpoch||!window.RW_NATIVE?.coachWake)return;
-  if (!S.settings.coachWakeEnabled) return;
+window.addEventListener("rw-coach-wake-permission",async event=>{
+  const valid=()=>event.detail?.epoch===coachWakePermissionEpoch&&!!window.RW_NATIVE?.coachWake;
+  if(!valid())return;
+  await nativeWakeSave;
+  if(!valid())return;
+  const saved=await RWDB.get("kv","state").catch(()=>null);
+  if(!valid()||saved?.settings?.coachWakeEnabled!==true||S.settings.coachWakeEnabled!==true)return;
   if(route()==="settings")render();
   if(event.detail.granted!==true)toast("Hey Coach is enabled. Listening is paused until microphone and on-device speech are available.");
   syncCoachWake();
