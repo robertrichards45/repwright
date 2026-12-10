@@ -45,10 +45,10 @@ SEED = """async mode=>{
   await RWDB.put('kv','active',workout);
 }"""
 
-async def main(combined_only=False):
+async def main(combined_only=False, voice_pair=None):
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
-        context = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True)
+        context = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True, service_workers="block" if voice_pair else "allow")
         blocked = []
         async def no_provider(route):
             request = route.request
@@ -97,6 +97,57 @@ async def main(combined_only=False):
             await page.get_by_role("button", name="Voice check-in", exact=True).click()
             await page.wait_for_function("n=>fixtureNative.filter(x=>x.type==='guidedListen').length>n", arg=n)
             await page.evaluate("text=>fixtureSpeak(fixtureNative.findLast(x=>x.type==='guidedListen').id,text)", text)
+
+        if voice_pair:
+            await guide("combined",spoken=True,routine_phone=voice_pair!="opted-out")
+            await page.evaluate("()=>window.fixtureInstalled=true")
+            if voice_pair=="private":
+                await page.evaluate("""async()=>{
+                  const w=window.__rw.state.ACTIVE;
+                  w.exercises[1].name='Dumbbell curl (private marker pangolin)';
+                  await RWDB.put('kv','active',w);
+                }""")
+            before=await read()
+            listens=lambda:page.evaluate("()=>fixtureNative.filter(x=>x.type==='guidedListen').map(x=>x.id)")
+            if voice_pair=="changed":
+                await page.evaluate("""()=>{
+                  const original=RWDB.get;
+                  RWDB.get=(store,key)=>{
+                    if(store!=='kv'||key!=='active')return original(store,key);
+                    RWDB.get=original;
+                    return new Promise(resolve=>window.releaseRestRead=()=>resolve(original(store,key)));
+                  };
+                }""")
+            n=len(await listens())
+            await page.evaluate("""()=>{
+              dispatchEvent(new Event('rw-guided-wake'));
+              fixtureSpeak(fixtureNative.findLast(x=>x.type==='guidedListen').id,
+                'How much rest is left, and what exercise follows this exercise?');
+            }""")
+            assert len(await listens())==n+1
+            if voice_pair=="changed":
+                await page.wait_for_function("()=>typeof window.releaseRestRead==='function'")
+                await page.evaluate("""async()=>{
+                  const w=await RWDB.get('kv','active');
+                  w.restEnd+=10000;w.exercises[1].name='Different later movement';
+                  await RWDB.put('kv','active',w);
+                }""")
+                before=await read()
+                await page.evaluate("()=>window.releaseRestRead()")
+                await expect(status).to_contain_text("couldn’t verify the current lifting rest")
+            else:
+                await expect(status).to_contain_text("Dumbbell curl")
+                if voice_pair=="private":
+                    await expect(status).to_contain_text("private marker pangolin")
+                    assert not await page.evaluate("()=>fixturePhoneReadbacks.some(x=>x.text.includes('pangolin'))")
+            spoken="fixturePhoneReadbacks.some(x=>x.text.includes('remaining')&&x.text.includes('Following exercise: Dumbbell curl.')&&x.voice==='Fixture local')"
+            if voice_pair=="saved":
+                await page.wait_for_function("()=>"+spoken,timeout=2500)
+            else:
+                assert not await page.evaluate("()=>"+spoken)
+            assert len(await listens())==n+1 and await read()==before and not blocked and not errors
+            await browser.close()
+            return
 
         await guide("combined")
         initial_pair=await read()
