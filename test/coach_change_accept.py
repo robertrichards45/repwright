@@ -993,6 +993,63 @@ async def exact_cardio_split_source_duration(browser):
     await ctx.close()
     print("  ok named split resolves the stated 20 minutes, refuses 30, and never partially edits mismatched Mondays")
 
+async def combined_cardio_preferences(browser):
+    """Owner regression: apply both preferences in one review using confirmed equipment, no provider."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    posts=[]
+    async def local_only(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        if r.request.method!="GET":
+            posts.append(r.request.url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",local_only)
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#coach")
+    await expect(page.locator("#coachIn")).to_be_visible()
+    await page.evaluate("""async()=>{
+      const st=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
+      st.welcomeDismissed=true;
+      st.profile={...st.profile,goals:['endurance'],equipment:['tm','el','bk','rw'],limits:['spine'],avoid:'',activities:[],excludedActivities:[],onlyActivities:false};
+      await RWDB.put('kv','state',st);
+      const lift={uid:'keep',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'8',rest:60},
+        sets:[{id:'completed',t:'n',done:true,r:'8',w:'20',u:'lb',at:Date.now()-60000}]};
+      const cardio={uid:'outside',exId:'brisk-walk-outdoors',name:'Brisk walk (outdoors)',kind:'cardio',
+        target:{sets:1,reps:'20 min',rest:0},sets:[{id:'unstarted',t:'n',done:false,w:'',r:'',min:'',dist:'',u:'lb'}]};
+      await RWDB.put('kv','active',{id:'combined-cardio',name:'Combined preferences',start:Date.now()-90000,swaps:[],
+        equipmentToday:{version:1,available:['tm','el','bk','rw']},exercises:[lift,cardio]});
+    }""")
+    await page.reload()
+    await expect(page.locator("#coachIn")).to_be_visible()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
+    async def voice(words):
+        return await page.evaluate("words=>window.__rw.coachVoiceChange(words)",words)
+    initial=await read()
+    asked=await voice("I don't wanna do any outdoor exercises, and also I don't wanna do 20 minutes straight on a machine")
+    check(asked and "today" in asked["text"].lower() and "future" in asked["text"].lower(),"combined request asks scope")
+    check(await read()==initial,"scope question makes no changes")
+    offered=await voice("Just today")
+    check(offered and offered["pending"] and "10 min" in offered["text"] and "rowing machine" not in offered["text"].lower(),"compatible shorter indoor combination")
+    check(await read()==initial,"recommendation does not write")
+    alternative=await voice("No")
+    check(alternative and alternative["pending"] and alternative["text"]!=offered["text"],"decline presents a different compatible recommendation")
+    check(await read()==initial,"decline does not write")
+    saved=await voice("Yes")
+    check(saved and saved["saved"],"spoken approval writes both preferences")
+    after=await read()
+    rows=after[0]["exercises"]
+    check(after[1:]==initial[1:] and rows[0]==initial[0]["exercises"][0],"other exercise, History and program untouched")
+    check(len(rows)==3 and all(e["kind"]=="cardio" and e["target"]["reps"]=="10 min" for e in rows[1:]),"two shorter blocks preserve the planned 20 minutes")
+    check(len({e["exId"] for e in rows[1:]})==2 and all(e["exId"] in {"incline-treadmill-walk","elliptical-steady","spin-bike-steady"} for e in rows[1:]),"only distinct, compatible, confirmed indoor machines")
+    check(not posts and not errors,f"combined review uses no provider or browser errors: {posts}, {errors}")
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -1965,6 +2022,7 @@ async def main():
         await exact_same_gym_refresh(browser)
         await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)
+        await combined_cardio_preferences(browser)
         await browser.close()
     print("coach_change_accept: PASS")
 
