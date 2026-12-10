@@ -1699,6 +1699,13 @@ async def wake_ordinary_set_receipt(browser,mode):
             return await r.fulfill(json={"ok":True,"ai":mode=="online","provider":"openai","passcode":False})
         if r.request.method!="GET":
             posts.append((r.request.url,r.request.post_data_json));return await r.abort()
+        if mode.endswith("-older-guided-mute-queued") and r.request.url.split("?",1)[0].endswith("/guided-session.js"):
+            response=await r.fetch()
+            # Model the old Guided call shape while leaving the actual capture path intact.
+            source=await response.text()
+            old=source.replace("exactTalkFeedbackLease:valid,requireRestFeedbackShortcutPolicy:true,","exactTalkFeedbackLease:valid,",1)
+            assert source!=old
+            return await r.fulfill(response=response,body=old)
         return await r.continue_()
     await ctx.route("**/*",route)
     await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios',coachWake:true};
@@ -1899,7 +1906,7 @@ async def wake_ordinary_set_receipt(browser,mode):
                                     };}""")
                                 await reply(recovery_id,"review feedback for my current rest set"+
                                     (" and record that it was hard" if mode=="reuse-feedback-reopen-compound" else ""))
-                                if mode!="reuse-feedback-reopen":
+                                if mode not in ("reuse-feedback-reopen","reuse-feedback-reopen-mute-before","reuse-feedback-reopen-mute-captured","reuse-feedback-reopen-mute-queued","reuse-feedback-reopen-older-guided-mute-queued","reuse-feedback-reopen-old-db"):
                                     if mode=="reuse-feedback-reopen-expired":
                                         await page.wait_for_function("()=>typeof window.releaseRestCheck==='function'")
                                         await page.clock.run_for(2600)
@@ -1913,9 +1920,95 @@ async def wake_ordinary_set_receipt(browser,mode):
                                     assert not await words(), "Recovery must not synthesize speech or rearm the mic"
                                     await reply(recovery_id,"This set felt hard, and I had zero reps left")
                                     assert await read()==saved
+                                    cross_tab = "-mute-" in mode
+                                    old_db = mode.endswith("-old-db")
+                                    if cross_tab:
+                                        settings_page=await ctx.new_page()
+                                        await settings_page.goto(BASE+"/#settings")
+                                        mute=settings_page.get_by_label("Mute Coach microphone",exact=True)
+                                        await expect(mute).to_be_visible()
+                                        assert not await mute.is_checked()
+                                        async def set_peer_mute(value):
+                                            await mute.set_checked(value)
+                                            for _ in range(80):
+                                                if await settings_page.evaluate("""async value=>
+                                                    ((await RWDB.get('kv','state'))?.settings.coachMicMuted===true)===value""",value):
+                                                    break
+                                                await asyncio.sleep(.05)
+                                            else:
+                                                raise AssertionError("The other window did not save Coach mute")
+                                        async def mute_other_window():
+                                            await set_peer_mute(True)
+                                            await expect(status).to_contain_text("microphone was muted in another window")
+                                            assert not await page.evaluate("()=>document.hidden")
+                                        if mode.endswith("-before"):
+                                            await mute_other_window()
+                                    if old_db:
+                                        await page.evaluate("""()=>{
+                                          delete RWDB.guardsRestFeedbackShortcutPolicy;
+                                          window.qaUngatedWrites=0;
+                                          const original=RWDB.compareAndPutActive;
+                                          RWDB.compareAndPutActive=(expected,draft,{requireRestFeedbackShortcutPolicy,...options}={})=>{
+                                            qaUngatedWrites++;return original(expected,draft,options);
+                                          };
+                                        }""")
+                                    stop_count=lambda:page.evaluate("()=>sameMic.filter(m=>m.type==='guidedStop').length")
+                                    stopped_before=await stop_count()
                                     await launch()
+                                    if old_db or mode.endswith("-before"):
+                                        if old_db:
+                                            await expect(status).to_contain_text("Nothing was saved.")
+                                            await expect(status).to_contain_text("Settings → Reload app update")
+                                            assert await page.evaluate("()=>qaUngatedWrites")==0
+                                        else:
+                                            await expect(status).to_contain_text("microphone was muted in another window")
+                                            await set_peer_mute(False)
+                                            await launch()
+                                        assert await stop_count()==stopped_before
+                                        assert await count()==1 and await read()==saved and not await words()
+                                        await panel.get_by_label("Workout feedback").fill("Too hard")
+                                        await panel.get_by_role("button",name="Save feedback",exact=True).click()
+                                        await page.wait_for_function("""async()=>
+                                          (await RWDB.get('kv','active')).exercises[0].sets[1].feedback?.effort==='hard'""")
+                                        actual=await read()
+                                        assert actual["restEnd"]==saved["restEnd"] and actual["restSource"]==saved["restSource"]
+                                        assert actual["exercises"][0]["sets"][0]==saved["exercises"][0]["sets"][0]
+                                        assert await count()==1 and not posts and not errors,(posts,errors)
+                                        await ctx.close()
+                                        print(f"PASS blocked Shortcut with manual feedback retained: {mode}")
+                                        return
                                     await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
                                     answer_id=await token()
+                                    if cross_tab:
+                                        answer="This set felt hard, and I had zero reps left"
+                                        if mode.endswith("-queued"):
+                                            await page.evaluate("""()=>{
+                                              const original=RWDB.compareAndPutActive;
+                                              RWDB.compareAndPutActive=(...args)=>{
+                                                RWDB.compareAndPutActive=original;
+                                                return new Promise(resolve=>window.releaseFeedbackCAS=()=>{
+                                                  const write=original(...args);resolve(write);return write;
+                                                });
+                                              };
+                                            }""")
+                                            await reply(answer_id,answer)
+                                            await page.wait_for_function("()=>typeof releaseFeedbackCAS==='function'")
+                                        stopped_before_mute=await stop_count()
+                                        await mute_other_window()
+                                        if mode.endswith("-queued"):
+                                            assert await page.evaluate("()=>releaseFeedbackCAS()") is False
+                                            assert await stop_count()==stopped_before_mute
+                                        else:
+                                            assert await stop_count()==stopped_before_mute+1
+                                        await reply(answer_id,answer)
+                                        await set_peer_mute(False)
+                                        await launch()
+                                        assert await read()==saved and await count()==2 and not await words()
+                                        await expect(status).not_to_contain_text("Saved feedback")
+                                        assert not posts and not errors,(posts,errors)
+                                        await ctx.close()
+                                        print(f"PASS durable cross-tab revoke: {mode}")
+                                        return
                                     assert answer_id not in (ident,fresh,recovery_id)
                                     await reply(answer_id,"This set felt hard, and I had zero reps left")
                                     await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 2.")
@@ -4701,7 +4794,9 @@ async def main():
                      "reuse-invalid","reuse-ambiguous","reuse-unit","reuse-mixed-client","reuse-mixed-db",
                      "reuse-feedback-answer","reuse-feedback-off","reuse-feedback-short","reuse-feedback-changed","reuse-feedback-muted",
                      "reuse-feedback-reopen","reuse-feedback-reopen-stale","reuse-feedback-reopen-hidden",
-                     "reuse-feedback-reopen-compound","reuse-feedback-reopen-off","reuse-feedback-reopen-expired"):
+                     "reuse-feedback-reopen-compound","reuse-feedback-reopen-off","reuse-feedback-reopen-expired",
+                     "reuse-feedback-reopen-mute-before","reuse-feedback-reopen-mute-captured","reuse-feedback-reopen-mute-queued",
+                     "reuse-feedback-reopen-old-db","reuse-feedback-reopen-older-guided-mute-queued"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout",
                      "passive-natural-answer","passive-final-natural-answer","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",

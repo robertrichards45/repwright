@@ -8,7 +8,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -141,6 +141,7 @@ window.RWLiveCoach = (() => {
       ? "Live voice needs microphone and WebRTC support. Open BeyondRep on your iPhone or in Safari." : "";
     const liveStartBlocked=()=>(getLiveStartBlock?getLiveStartBlock():unavailable)||unsupported;
     let call = null, playback = null, speech = null;
+    const peerMutedPassiveFeedback=new WeakSet();
     let greeted = false, quietHandoff = false;
     const history = [];
     function remember(role, content) {
@@ -198,7 +199,7 @@ window.RWLiveCoach = (() => {
         feedbackText.inputMode = target?.kind === "heartRate" ? "numeric" : "text";
         feedbackText.disabled = feedbackSave.disabled = feedbackSkip.disabled = !!speech || !target;
         feedbackSpeak.disabled = busy || !target;
-        feedbackSpeak.hidden = !!call || !onDeviceCheckIn || locallyMuted;
+        feedbackSpeak.hidden = !!call || !onDeviceCheckIn || locallyMuted || peerMutedPassiveFeedback.has(target?.key);
         feedbackStop.hidden = !readingFeedback && !(speech?.automatic && speech.listening);
         feedbackStop.textContent = readingFeedback ? "Stop feedback prompt" : "Stop feedback mic";
         if (onDeviceCheckIn && target?.handsFree && !target.draft && feedback.speak && target.key !== attemptedFeedback && !busy &&
@@ -308,9 +309,9 @@ window.RWLiveCoach = (() => {
         playback = null;
       }
     }
-    function stopSpeech() {
+    function stopSpeech(sendStop = native) {
       if (!speech) return;
-      if (speech.listening) native({type:"guidedStop"});
+      if (speech.listening) sendStop({type:"guidedStop"});
       clearTimeout(speech.timeout);
       speech.controller.abort();
       speech = null;
@@ -811,7 +812,7 @@ window.RWLiveCoach = (() => {
         event.preventDefault();
         if (shownFeedback) void sendTyped(feedbackText.value.trim(),shownFeedback.key);
       };
-      feedbackSpeak.onclick = () => { if (shownFeedback) listenOnce(shownFeedback.key); };
+      feedbackSpeak.onclick = () => { if (shownFeedback&&!peerMutedPassiveFeedback.has(shownFeedback.key)) listenOnce(shownFeedback.key); };
       feedbackSkip.onclick = () => { if (shownFeedback) void sendTyped("skip",shownFeedback.key); };
       feedbackStop.onclick = () => {
         cancelFeedbackReading();
@@ -1287,6 +1288,21 @@ window.RWLiveCoach = (() => {
         stop("Conversation ended.","user-end",{},"coach-settings");
     });
     const usedFeedbackShortcuts=new WeakSet();
+    async function revokePassiveFeedbackOnPeerMute(){
+      const key=speech?.feedbackShortcut?speech.feedbackKey:feedback?.get?.()?.key;
+      const current=()=>dialog.isConnected&&!document.hidden&&location.hash===openerRoute&&key?.passiveShortcut===true&&
+        (feedback?.get?.()?.key===key||speech?.feedbackShortcut&&speech.feedbackKey===key)&&!peerMutedPassiveFeedback.has(key);
+      if(!current()||!await scopedFeedbackPeerMute.muted()||!current())return;
+      // Do not turn peer unmute into a fresh authorization for this card.
+      peerMutedPassiveFeedback.add(key);
+      const capture=speech;
+      if(capture?.feedbackShortcut&&capture.feedbackKey===key)
+        stopSpeech(()=>scopedFeedbackPeerMute.stop(capture.id));
+      // Leave the exact manual answer, draft and unrelated talk session alone.
+      if(!speech&&!call)status.textContent="Coach’s microphone was muted in another window. You can still type your feedback.";
+      controls();
+    }
+    const unsubscribeScopedFeedbackMute=scopedFeedbackPeerMute?.subscribe?.(revokePassiveFeedbackOnPeerMute);
     async function feedbackCheckInShortcut(){
       const target=feedback?.get?.(), key=target?.key;
       if(!key||typeof key!=="object"||usedFeedbackShortcuts.has(key)||!feedback.prepareShortcut)return;
@@ -1294,7 +1310,7 @@ window.RWLiveCoach = (() => {
       const visible=()=>openerRoute==="#train"&&location.hash===openerRoute&&dialog.isConnected&&!document.hidden&&
         onDeviceCheckIn&&!locallyMuted&&!call&&!playback&&!readingFeedback&&!setSaving&&!setDraft&&
         (!speech||speech.feedbackShortcut===capture&&!speech.controller.signal.aborted)&&
-        feedback.get()?.key===key&&wakeShortcutAllowed?.()===true;
+        feedback.get()?.key===key&&!peerMutedPassiveFeedback.has(key)&&wakeShortcutAllowed?.()===true;
       if(!visible()||target.draft||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)return;
       capture=feedback.prepareShortcut(key,visible);
       if(!capture)return;
@@ -1308,7 +1324,10 @@ window.RWLiveCoach = (() => {
           new Promise(resolve=>{expiry=setTimeout(()=>resolve(false),limit);})
         ]);
         const elapsed=Date.now()-arrived;
-        if(verified===true&&elapsed>=0&&elapsed<limit&&visible())listenOnce(key,false,false,false,null,capture);
+        if(elapsed>=0&&elapsed<limit&&visible()){
+          if(verified===true)listenOnce(key,false,false,false,null,capture);
+          else if(typeof capture.unavailable==="function")status.textContent=capture.unavailable();
+        }
       }catch{/* The pending feedback card remains available for a trusted tap. */}
       finally{clearTimeout(expiry);}
     }
@@ -1356,6 +1375,7 @@ window.RWLiveCoach = (() => {
       window.removeEventListener("rw-coach-readiness", refreshLiveAvailability);
       document.removeEventListener("visibilitychange", background);
       feedback?.observe(undefined);
+      unsubscribeScopedFeedbackMute?.();
       onDispose?.({quietHandoff});
       // Closing on the same screen should return a keyboard user to the
       // opener. Never steal focus from a replacement sheet or new view.
