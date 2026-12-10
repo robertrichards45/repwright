@@ -232,10 +232,14 @@ async def live_emergency_pause(browser,mode):
             return await r.abort()
         return await r.continue_()
     await ctx.route("**/*",route)
-    await ctx.add_init_script("""window.fixturePeers=[];window.fixtureTracks=[];
+    await ctx.add_init_script("""window.fixturePeers=[];window.fixtureTracks=[];window.fixtureMusic=[];
+      const AudioBase=window.Audio;
+      window.Audio=function(...args){const player=new AudioBase(...args);fixtureMusic.push(player);return player;};
       Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
         const t={enabled:true,stops:0, stop(){this.stops++;}};
-        fixtureTracks.push(t);return {getTracks:()=>[t],getAudioTracks:()=>[t]};}});
+        fixtureTracks.push(t);
+        if(window.holdFixtureMic)await new Promise(resolve=>{window.giveFixtureMic=resolve;});
+        return {getTracks:()=>[t],getAudioTracks:()=>[t]};}});
       window.RTCPeerConnection=class{
         constructor(){this.closed=0;fixturePeers.push(this);}
         addTrack(){}
@@ -262,6 +266,27 @@ async def live_emergency_pause(browser,mode):
           sets:[{id:'one',t:'n',done:true,at:now-1000,r:'8',w:'135',u:'lb'},{id:'two',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
     }""")
     await page.reload()
+    peer_mode=mode.startswith("peer-")
+    if mode in ("peer-music","peer-unverified"):
+        await page.get_by_role("button",name="Workout music",exact=True).first.click()
+        music=page.get_by_role("dialog",name="Workout music",exact=True)
+        clip=io.BytesIO()
+        with wave.open(clip,"wb") as fp:
+            fp.setnchannels(1);fp.setsampwidth(2);fp.setframerate(8000)
+            fp.writeframes(b"\x00\x00"*8000*12)
+        await music.locator("#rwAudioFile").set_input_files({"name":"Peer mute track.wav","mimeType":"audio/wav","buffer":clip.getvalue()})
+        await music.get_by_role("button",name="Play",exact=True).click()
+        await expect(music.get_by_role("status")).to_have_text("Playing: Peer mute track.wav")
+        await music.get_by_role("button",name="Done",exact=True).click()
+        await page.evaluate("""()=>{const a=window.ownedMusic=fixtureMusic.find(a=>a.src.startsWith('blob:'));
+          window.ownedMusicSrc=a.src; a.currentTime=3;window.ownedMusicPlays=0;
+          const play=a.play.bind(a);a.play=(...args)=>{ownedMusicPlays++;return play(...args);};}""")
+        await page.wait_for_function("()=>ownedMusic.currentTime>=3")
+    if mode=="peer-connecting":
+        await page.evaluate("()=>window.holdFixtureMic=true")
+    if mode=="peer-connected":
+        await page.evaluate("""()=>{window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+          window.peerNativeCommands=[];window.ReactNativeWebView={postMessage:raw=>peerNativeCommands.push(JSON.parse(raw))};}""")
     opener=page.get_by_role("button",name="Talk to Coach",exact=True).first
     await opener.click()
     panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
@@ -269,11 +294,102 @@ async def live_emergency_pause(browser,mode):
     status=panel.locator("#liveCoachStatus")
     field=panel.get_by_role("textbox",name="Command or question",exact=True)
     await field.fill("Keep my unsent workout question")
+    if mode=="peer-unverified":
+        await page.evaluate("""()=>{const get=RWDB.get;RWDB.get=(store,key)=>store==='kv'&&key==='state'?
+          Promise.reject(new Error('fixture unavailable consent settings')):get(store,key); }""")
     await start.click()
-    await expect(status).to_contain_text("Connected")
+    if mode!="peer-unverified":
+        await page.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.liveVoiceConsent===true")
+    if mode=="peer-unverified":
+        await expect(status).to_contain_text("couldn’t verify access to its microphone")
+        await expect(start).to_be_disabled()
+        await expect(field).to_have_value("Keep my unsent workout question")
+        assert await page.evaluate("()=>!ownedMusic.paused&&ownedMusicPlays===0&&fixtureTracks.length===0&&fixturePeers.length===0")
+        assert not calls and not unexpected and not errors,(calls,unexpected,errors)
+        await ctx.close()
+        print("PASS Live peer mute:",mode)
+        return
+    if mode=="peer-connecting":
+        await expect(status).to_contain_text("Waiting for microphone access")
+        await page.wait_for_function("()=>typeof window.giveFixtureMic==='function'")
+    else:
+        await expect(status).to_contain_text("Connected")
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     health_start=len(health)
     try:
+        if peer_mode:
+            if mode!="peer-connecting":
+                await panel.get_by_role("button",name="Mute mic",exact=True).click()
+                assert await page.evaluate("()=>!fixtureTracks[0].enabled&&!fixtureTracks[0].stops&&!fixturePeers[0].closed")
+                assert not await page.evaluate("async()=> (await RWDB.get('kv','state')).settings.coachMicMuted")
+                await panel.get_by_role("button",name="Unmute mic",exact=True).click()
+                assert await page.evaluate("()=>fixtureTracks[0].enabled")
+            settings_page=await ctx.new_page()
+            await settings_page.goto(BASE+"/#settings")
+            switch=settings_page.get_by_label("Mute Coach microphone",exact=True)
+            await expect(switch).to_be_visible()
+            await settings_page.evaluate("()=>RWDB.put('kv','fixture-unrelated','no privacy setting changed')")
+            await page.clock.run_for(200)
+            assert await page.evaluate("()=>fixtureTracks[0].stops===0")
+            if mode=="peer-music":
+                held=await page.evaluate("()=>ownedMusic.currentTime")
+                assert await page.evaluate("()=>ownedMusic.paused&&ownedMusicPlays===0")
+            await switch.check()
+            await settings_page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.coachMicMuted===true")
+            assert not await page.evaluate("()=>document.hidden")
+            await expect(status).to_contain_text("Coach’s microphone was muted in another window")
+            await expect(start).to_be_disabled()
+            if mode=="peer-connected":
+                await expect(panel.get_by_role("button",name="Tap to speak",exact=True)).not_to_be_visible()
+                assert not await page.evaluate("()=>peerNativeCommands.some(m=>m.type==='guidedStop'||m.type==='guidedListen')")
+            await expect(field).to_be_enabled()
+            await expect(field).to_have_value("Keep my unsent workout question")
+            if mode=="peer-connecting":
+                await page.evaluate("()=>giveFixtureMic()")
+                await page.wait_for_function("()=>fixtureTracks[0].stops===1")
+                assert await page.evaluate("()=>fixturePeers.length===0")
+            else:
+                assert await page.evaluate("()=>fixturePeers.map(p=>[p.closed,p.events.closed])")==[[1,1]]
+                assert await page.evaluate("()=>fixtureTracks.map(t=>t.stops)")==[1]
+                await page.evaluate("()=>fixturePeers[0].emit('output_audio_buffer.started')")
+            if mode=="peer-reopen":
+                await panel.get_by_role("button",name="Close",exact=True).click()
+                # Exercise a stale originating tab rather than relying on a
+                # redraw to import the second tab’s newer settings in time.
+                await page.evaluate("""()=>{const st=window.__rw.state.S.settings;
+                  st.coachMicMuted=false;st.liveVoiceConsent=false;}""")
+                await opener.click()
+                await expect(start).to_be_enabled()
+                await start.click()
+                await expect(status).to_contain_text("Coach’s microphone is muted.")
+                await expect(start).to_be_disabled()
+                assert await page.evaluate("async()=> (await RWDB.get('kv','state')).settings.coachMicMuted===true")
+                assert len(calls)==1 and await page.evaluate("()=>fixtureTracks.map(t=>t.stops)")==[1]
+                assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+                assert not unexpected and not errors,(unexpected,errors)
+                print("PASS Live peer mute:",mode)
+                return
+            await switch.uncheck()
+            await settings_page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.coachMicMuted===false")
+            await page.evaluate("()=>dispatchEvent(new Event('online'))")
+            await start.evaluate("el=>el.click()")
+            await page.clock.run_for(350)
+            await expect(start).to_be_disabled()
+            await expect(status).to_contain_text("Coach’s microphone was muted in another window")
+            assert len(calls)==(0 if mode=="peer-connecting" else 1)
+            assert await page.evaluate("()=>fixtureTracks.map(t=>t.stops)") == [1]
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            if mode=="peer-music":
+                assert await page.evaluate("at=>ownedMusic.src===ownedMusicSrc&&ownedMusic.paused&&ownedMusic.currentTime===at&&ownedMusicPlays===0",held)
+                await panel.get_by_role("button",name="Close",exact=True).click()
+                resume=page.get_by_role("button",name="Resume workout music",exact=True).first
+                await expect(resume).to_be_visible()
+                await resume.click()
+                await page.wait_for_function("()=>!ownedMusic.paused&&ownedMusic.src===ownedMusicSrc&&ownedMusicPlays===1")
+                assert await page.evaluate("()=>ownedMusic.currentTime")>=held
+            assert not unexpected and not errors,(unexpected,errors)
+            print("PASS Live peer mute:",mode)
+            return
         if mode=="observed":
             policy.update(paused=True)
             await page.evaluate("()=>dispatchEvent(new Event('online'))")
@@ -774,7 +890,8 @@ async def main():
         await exact_named_swap_in_talk(browser,another_first=True)
         await direct_coach_entry_focus(browser)
         await delayed_health_enables_explicit_start(browser)
-        for mode in ("observed","poll","stale","coalesced","failed","malformed","route"):
+        for mode in ("observed","poll","stale","coalesced","failed","malformed","route",
+                     "peer-connected","peer-connecting","peer-music","peer-reopen","peer-unverified"):
             await live_emergency_pause(browser,mode)
         await selected_reply_voice_outage(browser)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
