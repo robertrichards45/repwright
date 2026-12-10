@@ -8009,7 +8009,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
-  <div class="card stack"><h3>Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
+  <div class="card stack"><h3>Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -10161,6 +10161,11 @@ function liveCoach(previewOnly = false) {
       if(localReadback){const text=await localReadback;return signal.aborted?null:{text,quiet:true};}
       // The same exact conversions, glossary and clocks as typed Coach.
       // They are read-only local answers, not a reason to open AI or audio.
+      if(parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting&&coachApprovalDirection(RWCoachActions.normalize(words),localIntent)){
+        releaseGuidance.revokeUnrelatedReview?.();
+        const result=await coachVoiceChange(words);
+        return signal.aborted?null:{text:result?.text,privateRead:true};
+      }
       const localReference=coachLocalMath(words)??coachLocalReference(words);
       if(localReference!==null){
         releaseGuidance.revokeUnrelatedReview?.();
@@ -10313,7 +10318,7 @@ function liveCoach(previewOnly = false) {
     onEnd:previewOnly ? null : noteVoiceEnd,
     pendingCommand:!previewOnly ? () => {
       const pending=pendingCoachChange();
-      return pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer?pending.title:releaseGuidance.pending?.();
+      return pending?.coachSetting||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer?pending.title:releaseGuidance.pending?.();
     } : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
       observe:releaseGuidance.observeFeedback,speak:releaseGuidance.speakFeedback,notice:releaseGuidance.notice} : undefined,
@@ -11933,7 +11938,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
-    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{})};
+    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.coachSetting?{coachSetting:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change});
 }
 async function confirmCoachChange(id) {
@@ -12966,7 +12971,70 @@ async function coachIntervalTimer(q,type) {
 }
 function timedSetCheckInKind(type){return type==="numbered_timed_set"||type==="invalid_numbered_timed_set";}
 const timedSetCheckInHint="In Train, open Guided Coach and say or type an exact set number and seconds, then review the entry. Nothing was logged.";
+// Low-risk preferences use the same validated writer from Settings and Coach.
+// No arbitrary property writes: account, consent, privacy, persona and billing
+// controls are intentionally outside this registry.
+function parseCoachSettingRequest(words){
+  if(typeof words!=="string"||words.length>160)return null;
+  const q=words.trim().toLowerCase().replace(/[’‘]/g,"'").replace(/[.!?]+$/,"").replace(/\s+/g," ").replace(/^(?:hey coach[, ]+|coach[, ]+)?(?:please )?/,"");
+  const day=/(?:new )?(?:workout|training) day(?:'s)?(?: start time| rollover| cutoff)?/;
+  if(day.test(q)){
+    if(/^(?:what(?:'s| is)|when (?:does|will)|show me|tell me)\b/.test(q)&&!/\b(?:change|set|move)\b/.test(q))return {key:"workoutDayStart",read:true};
+    const m=/^(?:(?:i (?:want to|wanna|would like to|need to) )?(?:change|set|move|make) (?:my |the )?(?:new )?(?:workout|training) day(?:'s)?(?: start time| rollover| cutoff)?(?: (?:to )?(?:start|begin))? (?:at |to )?|(?:start|begin) (?:my |the )?(?:new )?(?:workout|training) day at |(?:my |the )?(?:new )?(?:workout|training) day (?:should start|should begin|starts|begins) at )(.+)$/.exec(q);
+    if(!m)return /\b(?:change|set|move|start|begin)\b/.test(q)?{invalid:true}:null;
+    const raw=m[1].trim();
+    if(raw==="midnight")return {key:"workoutDayStart",value:"00:00"};
+    if(raw==="noon")return {key:"workoutDayStart",value:"12:00"};
+    const numbers={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12};
+    const t=/^(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?$/.exec(raw);
+    if(!t)return {invalid:true};
+    let h=Object.hasOwn(numbers,t[1])?numbers[t[1]]:Number(t[1]);const min=Number(t[2]||0);
+    if(min>59||h>23||t[3]&&(h<1||h>12))return {invalid:true};
+    if(t[3])h=h%12+(t[3][0]==="p"?12:0);
+    else if(!t[2]&&h>=1&&h<=12)return {invalid:true};
+    return {key:"workoutDayStart",value:String(h).padStart(2,"0")+":"+String(min).padStart(2,"0")};
+  }
+  const m=/^(?:turn|switch) (on|off) (?:my |the )?(timer chimes|cardio interval countdown|record announcements)$|^(?:turn|switch) (?:my |the )?(timer chimes|cardio interval countdown|record announcements) (on|off)$|^(enable|disable) (?:my |the )?(timer chimes|cardio interval countdown|record announcements)$/.exec(q);
+  if(m){const label=m[2]||m[3]||m[6],verb=m[1]||m[4]||m[5];return {key:{"timer chimes":"sound","cardio interval countdown":"intervalCountdown","record announcements":"announceRecords"}[label],value:verb==="on"||verb==="enable"};}
+  if(/^(?:change|set|switch|make) (?:your|my coach'?s?|the coach'?s?) (?:voice|personality|coaching style|style)\b/.test(q))return {manual:true};
+  return null;
+}
+function coachSettingValue(key){
+  return key==="workoutDayStart"?RWDB.workoutDayStart(S):typeof S.settings[key]==="boolean"?S.settings[key]:key!=="announceRecords";
+}
+function coachSettingLabel(key,value){
+  if(key==="workoutDayStart"){const [h,m]=value.split(":").map(Number);return (h%12||12)+":"+String(m).padStart(2,"0")+" "+(h<12?"AM":"PM")+" local time";}
+  return ({"sound":"Timer chimes","intervalCountdown":"Cardio interval countdown","announceRecords":"Record announcements"}[key]||key)+" "+(value?"on":"off");
+}
+async function writeCoachSetting(key,expected,value){
+  if(!RWDB.compareAndPutCoachSetting)return {ok:false,message:"Reload BeyondRep before changing this setting."};
+  if(coachSettingValue(key)!==expected)return {ok:false,reason:"review-invalid",message:"That setting changed. Ask again."};
+  const result=await RWDB.compareAndPutCoachSetting(key,expected,value,S);
+  if(!result.saved)return {ok:false,reason:"review-invalid",message:"That setting could not be saved against the current records. Reload and try again."};
+  const stored=await RWDB.get("kv","state");
+  if(!stored||stored.settings?.[key]!==value)return {ok:false,reason:"unverified",message:"I couldn't verify that setting. Check Settings before trying again."};
+  S.settings[key]=value;
+  if(["today","settings","plan"].includes(route())&&!$("#sheet"))render();
+  return {ok:true,message:key==="workoutDayStart"?"Saved. Your workout day now starts at "+coachSettingLabel(key,value)+". Existing workout timestamps and nutrition dates are unchanged.":"Saved. "+coachSettingLabel(key,value)+"."};
+}
+async function coachSettingTurn(q,request){
+  if(request.manual){await coachPost(q,"Choose from the available Coach styles and voices in Settings → Coach settings. You can preview them there.");return true;}
+  if(request.invalid){await coachPost(q,"Tell me one exact workout-day start time, including AM or PM, for example 4 AM or 04:00. Nothing changed.");return true;}
+  const {key,value,read}=request,expected=coachSettingValue(key);
+  if(read){await coachPost(q,"Your workout day currently starts at "+coachSettingLabel(key,expected)+".");return true;}
+  if(value===expected){await coachPost(q,"That setting is already "+coachSettingLabel(key,expected)+".");return true;}
+  // A fresh, explicitly scoped confirmation also prevents unrelated pending
+  // workout reviews from interpreting the next yes as their own approval.
+  for(const {change} of CHAT)if(change?.status==="pending"){change.status="cancelled";coachChangeHandlers.delete(change.id);}
+  const title=key==="workoutDayStart"?"Start each workout day at "+coachSettingLabel(key,value):coachSettingLabel(key,value);
+  await offerCoachChange(q,{title,scopeLabel:"App settings",rows:[coachSettingLabel(key,expected)+" → "+coachSettingLabel(key,value)],coachSetting:true},
+    ()=>writeCoachSetting(key,expected,value),title+". Should I save that setting?");
+  return true;
+}
+
 async function coachChangeTurn(q, stage = "all") {
+  const settingRequest=parseCoachSettingRequest(q);
+  if(settingRequest)return coachSettingTurn(q,settingRequest);
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
@@ -14055,6 +14123,8 @@ async function coachFromFeedback(q, want) {
 async function ask(q,{typedHere=false}={}) {
   if (coachBusy) return;
   if(route()==="coach"){
+    const settingRequest=parseCoachSettingRequest(q);
+    if(settingRequest){coachBusy=true;try{await coachSettingTurn(q,settingRequest);}finally{coachBusy=false;if(route()==="coach")render();}return;}
     if(RWCoachActions.isExactSidedHistoryLead(q)){
       await reviewExactSidedHistoryCommand(q,typedHere);
       return;
@@ -15850,7 +15920,8 @@ document.addEventListener("change", async e => {
   if (t.dataset.set) { S.settings[t.dataset.set] = t.checked; if (t.dataset.set === "aiConsent") { S.settings.aiConsentProvider = t.checked ? SERVER.provider : null; if(!t.checked)S.settings.liveVoiceConsent=false; } if (t.dataset.set === "notify" && t.checked && "Notification" in window) { const p = await Notification.requestPermission(); if (p !== "granted") { S.settings.notify = false; t.checked = false; toast("Notifications not allowed"); } } await saveState(); render(); if (t.dataset.set === "aiConsent" && t.checked) resumeWorkoutReviews(); }
   if(t.id==="workoutDayStartSetting"){
     if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t.value)){render();return;}
-    S.settings.workoutDayStart=t.value;await saveState();render();return;
+    const result=await writeCoachSetting("workoutDayStart",coachSettingValue("workoutDayStart"),t.value);
+    if(!result.ok)toast(result.message);render();return;
   }
   if (t.dataset.setv) { const k = t.dataset.setv; S.settings[k] = ["bar","restDefault"].includes(k) ? +t.value || 0 : t.value; await saveState(); render(); if (k === "aiPass") resumeWorkoutReviews(); }
   if (t.dataset.travel) { S.equipProfiles = S.equipProfiles || {}; const cur = equipFor("travel"); S.equipProfiles.travel = t.checked ? [...new Set([...cur, t.dataset.travel])] : cur.filter(k => k !== t.dataset.travel); await saveState(); }
