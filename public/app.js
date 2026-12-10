@@ -17232,7 +17232,11 @@ function coachWakeName(name=cnameOf()){
   const clean=name.normalize("NFKC").toLocaleLowerCase("en-US").replace(/\u2019/g,"'").trim().replace(/[.!?,]+$/,"").trim().replace(/\s+/g," ");
   return /^[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[ '-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*$/u.test(clean)&&/\p{L}/u.test(clean)&&! /^(\p{L})\1{2,}$/u.test(clean)?name:"Coach";
 }
+// The installed bridge echoes a safe integer and may deliver it after a web
+// document reload. Keep native arm IDs document-scoped without an IPA update.
+const coachWakeDocumentBase=Math.floor(Math.random()*2**52);
 let coachWakeEpoch=0, coachWakePermissionEpoch=0, coachWakeArmed=null, nativeWakePermission=null;
+const nativeCoachWakeEpoch=()=>coachWakeDocumentBase+coachWakeEpoch;
 let coachWakeBackendId=null,nativeCoachWakeSeen=false,coachWakePollTimer=null,guidedReadyPosted=false;
 let browserWake=null, browserWakeReady=false, browserWakeLocal=false, browserWakeRetryAt=0, browserWakeFailures=0, browserWakeAudioType=null, browserWakeStartTimer=null, coachWakeOpening=false;
 const browserWakeClass=()=>window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -17478,7 +17482,7 @@ function syncCoachWake(){
   if(coachWakeOpening||backend==="native"&&!postGuidedReady())return;
   const name=coachWakeName();
   if(coachWakeArmed!==name){stopCoachWakeBridge();coachWakeArmed=name;++coachWakeEpoch;}
-  if(backend==="native")native({type:"coachWakePoll",name,epoch:coachWakeEpoch});
+  if(backend==="native")native({type:"coachWakePoll",name,epoch:nativeCoachWakeEpoch()});
   else pollBrowserWake(name,coachWakeEpoch);
 }
 window.addEventListener("rw-coach-wake-permission",async event=>{
@@ -17496,7 +17500,7 @@ window.addEventListener("rw-coach-wake-permission",async event=>{
   syncCoachWake();
 });
 window.addEventListener("rw-coach-wake",event=>{
-  if(coachWakeBackend()!=="native"||!coachWakeAllowed()||event.detail?.epoch!==coachWakeEpoch||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
+  if(coachWakeBackend()!=="native"||!coachWakeAllowed()||event.detail?.epoch!==nativeCoachWakeEpoch()||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
   openCoachAfterWake();
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopCoachWakeBridge();else syncCoachWake();});

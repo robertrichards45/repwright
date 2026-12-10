@@ -110,6 +110,16 @@ async def wake_local_music_handoff(browser):
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     await page.reload()
     await page.wait_for_function("()=>wakeMessages.some(m=>m.type==='coachWakePoll'&&m.name==='Steve')")
+    # The native wrapper can deliver a queued callback after the WKWebView
+    # reload that created its lease. A same-name fresh arm must not accept it.
+    prior_wake=await page.evaluate("()=>wakeMessages.findLast(m=>m.type==='coachWakePoll')")
+    await page.reload()
+    await page.wait_for_function("()=>wakeMessages.some(m=>m.type==='coachWakePoll'&&m.name==='Steve')")
+    await page.evaluate("""w=>dispatchEvent(new CustomEvent('rw-coach-wake',{detail:
+        {name:w.name,epoch:w.epoch}}))""",prior_wake)
+    await page.wait_for_timeout(1200)
+    await expect(page.get_by_role("dialog",name="Talk to Steve",exact=True)).to_have_count(0)
+    assert await page.evaluate("()=>!wakeMessages.some(m=>m.type==='guidedListen')")
     assert await page.evaluate("()=>wakePlayers.length===0&&webMic===0&&synthHits===0")
     await page.get_by_role("button",name="Workout music",exact=True).click()
     music=page.get_by_role("dialog",name="Workout music",exact=True)
