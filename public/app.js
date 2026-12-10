@@ -8037,7 +8037,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
-  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true && window.RW_NATIVE?.coachWake ? "checked" : ""} ${window.RW_NATIVE?.coachWake ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p class="small mute" style="margin:0">${window.RW_NATIVE?.coachWake ? "Optional on-device listening while BeyondRep is open. Say the full phrase clearly, then wait for Coach. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting." : "Requires a supported native iPhone build. Use Talk to Coach in this version."}</p>
+  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true && window.RW_NATIVE?.coachWake ? "checked" : ""} ${window.RW_NATIVE?.coachWake ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p class="small mute" style="margin:0">${window.RW_NATIVE?.coachWake ? "Optional on-device listening while BeyondRep is open. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting." : "Requires a supported native iPhone build. Use Talk to Coach in this version."}</p>
   <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
   <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideEffort === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Applies when a workout begins. This does not change your effort prompts or microphone permissions.</p>
@@ -10067,13 +10067,13 @@ function liveCoachStartBlock(passcode=S.settings.aiPass) {
   if(!hasAiConsent("openai"))return "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
   return "";
 }
-function liveCoach(previewOnly = false) {
+function liveCoach(previewOnly = false, wakeStart = false) {
   const passcode=S.settings.aiPass, unavailable=liveCoachStartBlock(passcode);
   const voiceSetting = legacyCoachVoice();
   const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
   const commandEnabled = !previewOnly && guide.enabled();
   const canAsk = !previewOnly && aiReady() && hasAiConsent(SERVER.provider) && (!SERVER.passcode || !!S.settings.aiPass);
-  const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach && (ACTIVE || commandEnabled || canAsk);
+  const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach && (ACTIVE || commandEnabled || canAsk || wakeStart);
   const speechTurn = canAsk && (canDictate || commandEnabled) ? async (messages,signal) => {
     const response = await aiCall({task:"coach", system:coachSystem(messages.filter(m => m.role === "user").at(-1)?.content || "") + "\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.", messages},
       "Coach questions", {interactive:false,signal});
@@ -10100,7 +10100,8 @@ function liveCoach(previewOnly = false) {
     previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
-    autoStart:!previewOnly && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
+    wakeStart:!previewOnly && wakeStart,
+    autoStart:!previewOnly && !wakeStart && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
     setCapture:openedWorkout?{review:words=>liveCoachSetDraft(openedWorkout,words),feedback:words=>liveCoachFeedbackDraft(openedWorkout,words),
       latest:()=>readLiveCoachSet(openedWorkout),local:!commandEnabled}:undefined,
     lastSetFeedback:openedWorkout ? {available:() => !!localLastSet(), open:() => {
@@ -15987,7 +15988,7 @@ window.addEventListener("rw-coach-wake-permission",event=>{
 window.addEventListener("rw-coach-wake",event=>{
   if(!coachWakeAllowed()||event.detail?.epoch!==coachWakeEpoch||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
   stopCoachWakeBridge();
-  liveCoach();
+  liveCoach(false,true);
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopCoachWakeBridge();else syncCoachWake();});
 document.addEventListener("focusin",()=>{if(appLoaded&&!coachWakeAllowed())stopCoachWakeBridge();});
