@@ -2230,7 +2230,8 @@ function coachPhaseGuideTurn(words){
   if(phase){
     if(!ACTIVE)return "Start your workout in Train to open the steps.";
     const shown=phaseWalkthrough(ACTIVE,phase[1].startsWith("warm")?"warmup":"cooldown");
-    return shown?"Phase steps are open. Nothing has been logged.":"This phase isn’t available right now. Check Train.";
+    return shown?(phaseGuideController?.privateWarmup?"The written warm-up steps are open. Details stay on screen. Nothing has been logged.":"Phase steps are open. Nothing has been logged."):
+      "This phase isn’t available right now. Check Train.";
   }
   const action=text==="start the phase guide"||text==="start steps"?"begin":
     text==="next step"?"next":text==="skip this step"?"skip":text==="previous step"?"previous":
@@ -2306,9 +2307,11 @@ function phaseWalkthrough(workout,phase,lift=null){
   const title=lift?`${esc(lift.name)} ${liftPhaseLabel(phase)} steps`:`${label} steps`;
   const intro=lift?"These are optional steps for this lift. Start each countdown yourself. Nothing is logged.":
     initial.routine?"Timed steps have optional countdowns. Start each countdown yourself; nothing is recorded.":"This guide doesn’t start a timer or record activity.";
-  const shortcutHelp=!lift&&!authored&&initial.routine&&guide.canListenForPhaseGuide()&&
+  const privateWarmup=!lift&&phase==="warmup"&&authored&&!initial.routine;
+  const shortcutHelp=!lift&&(privateWarmup||!authored&&initial.routine)&&guide.canListenForPhaseGuide()&&
     S.settings.guideSpoken===true&&S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false
-      ?'<p class="small mute">Use your Guided Shortcut and say “start steps”, then “next step”. For a timed step, say “start the step timer”, “pause the step timer”, “resume the step timer”, or “cancel the step timer”. At the last step say “finish guide”.</p>':"";
+      ?privateWarmup?'<p class="small mute">Use your Guided Shortcut to move between steps, not read them aloud. Say “start steps”, “next step”, or “close the guide”. The written instructions stay on screen.</p>':
+        '<p class="small mute">Use your Guided Shortcut and say “start steps”, then “next step”. For a timed step, say “start the step timer”, “pause the step timer”, “resume the step timer”, or “cancel the step timer”. At the last step say “finish guide”.</p>':"";
   const dialog=sheet(`<h3>${title}</h3><p class="small mute">Go at an easy pace. ${intro}</p>${shortcutHelp}<div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">${lift?"Close steps":"Close guide"}</button></div>`,{onDismiss:()=>clearBookmark()});
   dialog.querySelector('[data-act="close"]')?.addEventListener("click",event=>{if(event.isTrusted)clearBookmark();});
   const host=$("#phaseStepGuide",dialog);
@@ -2461,12 +2464,14 @@ function phaseWalkthrough(workout,phase,lift=null){
     return `Step ${cursor+1} of ${order.length}: ${current.steps[order[cursor]]}`;
   };
   function captureShortcutStep(){
-    if(lift||authored||!initial.routine)return null;
-    const at=cursor;
+    if(lift||(!privateWarmup&&(authored||!initial.routine)))return null;
+    const at=cursor, revision=bookmarkVisit;
+    const privateOwned=()=>!privateWarmup||revision===bookmarkVisit&&
+      !workout.interval&&!workout.outdoorRun&&!guidedWrite;
     const exactWorkout=expected, originalTimer=stepTimer;
     const capturedClock=originalTimer&&engine.phaseStepTimerView(originalTimer,timerTarget());
     const current=()=>phaseGuideController?.dialog===dialog&&document.querySelector("#sheet")===dialog&&
-      dialog.isConnected&&location.hash==="#train"&&!document.hidden&&!saving&&cursor===at&&stepTimer===originalTimer&&
+      dialog.isConnected&&location.hash==="#train"&&!document.hidden&&!saving&&cursor===at&&stepTimer===originalTimer&&privateOwned()&&
       !workout.phaseTimer&&restEnd<=Date.now()&&!pausedLiftingRestMs(workout)&&!finishingWorkout&&!workoutPhaseWrite&&
       guidedWorkoutKey(workout)===exactWorkout&&sameGuide(read());
     if(!current())return null;
@@ -2479,12 +2484,13 @@ function phaseWalkthrough(workout,phase,lift=null){
       const kind=Object.hasOwn(action,text)?action[text]:null;
       const unchanged=`No ${label.toLowerCase()} step changed. Nothing was recorded.`;
       if(!authorized()||!current())return null;
-      if(!kind)return unchanged;
+      if(!kind||privateWarmup&&!["begin","next","repeat","skip","finish","close"].includes(kind))return unchanged;
       const saved=await RWDB.get("kv","active").catch(()=>null);
       if(!authorized()||!current())return null;
       if(guidedWorkoutKey(saved)!==exactWorkout)return unchanged;
       if(kind==="close"){
-        if(at<order.length)return unchanged;
+        if(!privateWarmup&&at<order.length)return unchanged;
+        if(privateWarmup)clearBookmark();
         closeSheet();
         return `${label} guide closed. Nothing was recorded.`;
       }
@@ -2499,7 +2505,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       return advance(kind==="finish"?"next":kind);
     };
   }
-  phaseGuideController={dialog,advance,captureShortcutStep,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,
+  phaseGuideController={dialog,advance,captureShortcutStep,privateWarmup,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,
     stopAlarm:()=>stepAlarm?.controller?.abort(),invalidate:()=>{invalidated=true;clearStepTimer();draw();}};
   host.addEventListener("click",async event=>{
     const target=event.target.closest("button");
