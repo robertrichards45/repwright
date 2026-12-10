@@ -77,3 +77,30 @@ test('HTTP: reports are refused honestly when collection is off and stored once 
     assert.equal(fs.readFileSync(path.join(dir, 'r.jsonl'), 'utf8').trim().split('\n').length, 1);
   } finally { on.stop(); }
 });
+
+test('concurrent retries of one report commit once; different reports still persist',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rw-fb-race-'));
+  try {
+    const file=path.join(dir,'reports.jsonl'),store=createFeedbackStore(file);
+    const body={id:'r-race-0001',category:'audio',description:'Synthetic fixture'};
+    const replies=await Promise.all(Array.from({length:16},()=>store.submit(body)));
+    assert.equal(replies.filter(r=>r.ok&&!r.duplicate).length,1);
+    assert.equal(replies.filter(r=>r.ok&&r.duplicate).length,15);
+    assert.deepEqual(await store.submit({...body,id:'r-race-0002'}),{ok:true,duplicate:false});
+    const saved=fs.readFileSync(file,'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(saved.map(r=>r.id),['r-race-0001','r-race-0002']);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('a failed write does not reserve the report ID and the next queued retry may succeed',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rw-fb-retry-'));
+  try {
+    const file=path.join(dir,'reports.jsonl'),store=createFeedbackStore(file);
+    fs.mkdirSync(file);
+    const body={id:'r-retry-0001',category:'audio',description:'Synthetic fixture'};
+    assert.deepEqual(await store.submit(body),{ok:false,status:500});
+    fs.rmdirSync(file);
+    assert.deepEqual(await store.submit(body),{ok:true,duplicate:false});
+    assert.deepEqual(await store.submit(body),{ok:true,duplicate:true});
+    assert.equal(fs.readFileSync(file,'utf8').trim().split('\n').length,1);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
