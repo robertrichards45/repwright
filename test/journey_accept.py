@@ -28,11 +28,29 @@ async def main():
         await page.goto(BASE + "/#today"); await page.wait_for_timeout(400)
         await page.evaluate(SEED); await page.reload(); await page.wait_for_timeout(700)
 
+        # A client can identify the next action immediately, with preview
+        # and the Coach entry point ahead of the supplemental dashboard.
+        hero = page.get_by_role("region", name="Next session")
+        start = hero.get_by_role("button", name="Start workout", exact=True)
+        await expect(start).to_be_visible()
+        assert (await start.bounding_box())["y"] < 500
+        await expect(hero.get_by_role("link", name="Preview plan")).to_be_visible()
+        await expect(page.get_by_role("navigation", name="Workout shortcuts")).to_be_visible()
+        for width in (320, 390, 430):
+            await page.set_viewport_size({"width": width, "height": 844})
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert (await start.bounding_box())["height"] >= 44
+        await page.set_viewport_size({"width": 390, "height": 844})
+
         # PG.01: one tap starts today's workout; the check-in is optional.
         await page.locator("[data-act=startDay]").first.click()
         await expect(page.locator(".sheet h3")).to_have_text("Quick check-in")
         await page.locator("#rcSkip").click(); await page.wait_for_timeout(400)
         active = await page.evaluate("() => window.__rw.state.ACTIVE")
+        await page.goto(BASE + "/#today")
+        await page.get_by_role("link", name="Resume workout", exact=True).click()
+        await expect(page.locator("[data-act=finishW]").first).to_be_visible()
+        assert await page.evaluate("() => window.__rw.state.ACTIVE.id") == active["id"]
         names = [e["name"] for e in active["exercises"]]
         assert names[0] == "Barbell bench press" and len(names) == 3, names
         cardio = next(i for i, e in enumerate(active["exercises"]) if e["kind"] == "cardio")
