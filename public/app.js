@@ -844,7 +844,7 @@ function openWorkoutReminderFromPhone(){
 window.addEventListener("rw-workout-reminder-open",openWorkoutReminderFromPhone);
 window.addEventListener("rw-workout-reminders",event=>{
   const d=event.detail;
-  if(!d||d.id!==workoutPhoneAlertRequest)return;
+  if(!d||!workoutPhoneAlertRequest||d.id!==workoutPhoneAlertRequest)return;
   workoutPhoneAlertRequest="";workoutPhoneAlertRetryAt=0;
   if(d.status==="permission-required")showWorkoutPhoneAlertStatus("Phone notifications are not allowed. Check BeyondRep in iPhone Settings → Notifications.");
   else if(d.status==="scheduled"&&Number.isInteger(d.count)&&d.count>=0&&d.count<=14)
