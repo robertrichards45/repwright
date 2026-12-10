@@ -123,6 +123,9 @@ test('native wake listener is local-only, bounded, rename-aware and ignores stal
   await listen();await listen();
   assert.equal(h.starts.length,1);
   assert.equal(h.starts[0].requiresOnDeviceRecognition,true);
+  assert.equal(h.starts[0].iosVoiceProcessingEnabled,false);
+  assert.equal(h.starts[0].iosCategory.mode,'default');
+  assert.ok(h.starts[0].iosCategory.categoryOptions.includes('mixWithOthers'));
   assert.equal(h.starts[0].contextualStrings[0],'hey asshole');
   h.result('Hey asshole',0.84);h.result('Hey asshole',0.98,false);h.result('I said Hey asshole');
   assert.equal(hits,0);
@@ -157,4 +160,34 @@ test('native audio preparation reserves the microphone even before the player ex
   assert.equal(h.starts.length,1);
   h.api.stopGuidedNative();
   assert.equal(h.events.size,0);assert.equal(h.timers.size,0);
+});
+
+test('browser wake bounds failures, restores audio routing and serializes handoff',()=>{
+  const src=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
+  const body=src.slice(src.indexOf('let coachWakeEpoch='),src.indexOf('function coachWakeAllowed(){'));
+  let now=1000,seq=0,opens=0;
+  const timers=new Map(), starts=[], notices=[], navigator={audioSession:{type:'playback'}};
+  class Recognition{constructor(){starts.push(this)}start(){}abort(){this.aborted=true}}
+  let api;
+  const env={window:{SpeechRecognition:Recognition},navigator,Date:{now:()=>now},
+    setTimeout:(cb,delay)=>{timers.set(++seq,{cb,delay});return seq},clearTimeout:id=>timers.delete(id),
+    toast:msg=>notices.push(msg),coachWakeAllowed:()=>true,coachWakeName:()=> 'Coach',
+    location:{hash:'#train'},liveCoach:()=>{opens++},stopCoachWakeBridge:()=>api.stop()};
+  api=require('node:vm').runInNewContext(body+';({poll:pollBrowserWake,stop:stopBrowserWake,enable(){browserWakeReady=true;browserWakeRetryAt=0;browserWakeFailures=0},state(){return {browserWakeReady,coachWakeOpening}}})',env);
+  api.enable();api.poll('Coach',0);
+  assert.equal(navigator.audioSession.type,'auto');
+  starts.at(-1).onerror({error:'network'});assert.equal(navigator.audioSession.type,'playback');
+  now+=5000;api.poll('Coach',0);starts.at(-1).onerror({error:'network'});
+  now+=10000;api.poll('Coach',0);starts.at(-1).onerror({error:'network'});
+  assert.equal(api.state().browserWakeReady,false);assert.equal(notices.length,1);
+  now+=60000;api.poll('Coach',0);assert.equal(starts.length,3);
+  api.enable();api.poll('Coach',0);
+  const recognition=starts.at(-1);
+  recognition.onstart();
+  recognition.onresult({resultIndex:0,results:[null]});
+  recognition.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:'hey coach',confidence:0.95}}]});
+  assert.equal(recognition.aborted,true);assert.equal(opens,0);
+  api.poll('Coach',0);assert.equal(starts.length,4);
+  for(const [id,t] of [...timers]){timers.delete(id);t.cb()}
+  assert.equal(opens,1);assert.equal(api.state().coachWakeOpening,false);
 });
