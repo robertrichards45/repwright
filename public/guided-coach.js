@@ -577,6 +577,18 @@
     return root.RWAdjust;
   }
 
+  function parseSpokenAmrap(words) {
+    if(typeof words!=="string"||words.length>150||/[\r\n?]/.test(words))return null;
+    const text=words.trim().toLowerCase().replace(/[.!]$/,"");
+    if(!/^amrap set /.test(text))return null;
+    const m=new RegExp(`^amrap set(?: (${workoutNumber}))? (?:done|complete)[,:]? (${workoutNumber}) reps? at (${workoutNumber}) (pounds?|lbs?|kilograms?|kgs?)(?: (each|total))?$`).exec(text);
+    if(!m)return {invalid:true};
+    const number=m[1]===undefined?null:readWorkoutNumber(m[1]), reps=readWorkoutNumber(m[2]), weight=readWorkoutNumber(m[3]);
+    if(number!==null&&(!Number.isInteger(number)||number<1||number>99)||!Number.isInteger(reps)||reps<1||reps>200||
+       !Number.isFinite(weight)||weight<.01||weight>2000||/\.\d{3,}$/.test(m[3]))return {invalid:true};
+    return {number,reps,weight,unit:/^k/.test(m[4])?"kg":"lb",basis:m[5]??null};
+  }
+
   function parseSpokenNumberedSide(words) {
     if(typeof words!=="string"||words.length>150||/[\r\n?]/.test(words))return null;
     const text=words.trim().toLowerCase().replace(/[.!]$/,"");
@@ -850,7 +862,7 @@
     "The next set or rest timer changed. Check in again."
   ]);
   const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

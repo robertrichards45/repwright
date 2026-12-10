@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice"||p?.kind==="warmup-set-voice"||p?.kind==="occupied-substitute-voice";
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
@@ -36,6 +36,10 @@ window.RWGuidedSession = (() => {
     const exerciseRecoveryWrite=type=>type==="recover_exercise_feedback";
     const earlierBpm=(type)=>type==="save_prior_interval_bpm";
     const namedSideVoice=type=>type==="save_spoken_numbered_side";
+    const namedAmrapVoice=type=>type==="save_spoken_amrap";
+    const exactStrengthVoice=type=>namedSideVoice(type)||namedAmrapVoice(type);
+    const amrapNoWrite="No AMRAP set was logged. Use Train or start a fresh Guided Shortcut review.";
+    const strengthNoWrite=type=>namedAmrapVoice(type)?amrapNoWrite:sideVoiceNoWrite;
     const sideVoiceNoWrite="No side was logged. Use Train or start a fresh Guided Shortcut review.";
     const earlierBpmNoWrite="No interval heart rate was logged. Use Train or start a fresh Guided Shortcut review.";
     const exerciseRecoveryNoWrite="Nothing was saved. Review the unsaved answer in Train or start a fresh voice review.";
@@ -284,7 +288,7 @@ window.RWGuidedSession = (() => {
       privateReviewEpoch++;
       revokeTypedPortionLease();
       const scope = session;
-      if(privateSetVoiceReview(scope.pending)||namedSideVoice(scope.pending?.command?.type))scope.pending=null;
+      if(privateSetVoiceReview(scope.pending)||exactStrengthVoice(scope.pending?.command?.type))scope.pending=null;
       delete scope.privateSetUndo;
       const token = {};
       const ownsPanel = () => session === scope && scope.conversation === token && enabled();
@@ -823,7 +827,7 @@ window.RWGuidedSession = (() => {
         if(target.shortcutOnly){
           target.shortcutArmed=spoken===true;
           if(!spoken){if(!target.scopedWorkoutReview?.repeatVoice)scope.pending=null;endPrompt(target,false);return status(exerciseRecoveryWrite(target.scopedWorkoutReview?.command?.type)?
-            exerciseRecoveryNoWrite:earlierBpm(target.scopedWorkoutReview?.command?.type)?earlierBpmNoWrite:namedSideVoice(target.scopedWorkoutReview?.command?.type)?sideVoiceNoWrite:target.scopedWorkoutReview?.repeatVoice?"Use the written same-load review. Nothing was logged.":cardioNoWrite(target.scopedWorkoutReview?.command?.type));}
+            exerciseRecoveryNoWrite:earlierBpm(target.scopedWorkoutReview?.command?.type)?earlierBpmNoWrite:exactStrengthVoice(target.scopedWorkoutReview?.command?.type)?strengthNoWrite(target.scopedWorkoutReview?.command?.type):target.scopedWorkoutReview?.repeatVoice?"Use the written same-load review. Nothing was logged.":cardioNoWrite(target.scopedWorkoutReview?.command?.type));}
         }
         else if (spoken) listen(target.explicitFeedback === true, target.type === "effort" && !target.explicitFeedback,
           target.scopedWorkoutReview ? scopedReviewPlaybackProof : null);
@@ -1704,7 +1708,7 @@ window.RWGuidedSession = (() => {
         <button class="btn sm" data-act="guideType">Type check-in</button>
         ${canListen() ? `<button class="btn sm ghost" data-act="guideMicToggle">${micMuted() ? "Unmute microphone" : "Mute microphone"}</button>` : ""}
         ${!session.pending && cameraSet() ? '<button class="btn sm" data-act="guideHard">Too hard</button><button class="btn sm" data-act="guideRight">About right</button><button class="btn sm" data-act="guideEasy">Too easy</button>' : ''}
-        ${session.pending ? `${scopedCardioWrite(session.pending.command?.type)||exerciseRecoveryWrite(session.pending.command?.type)||earlierBpm(session.pending.command?.type)||namedSideVoice(session.pending.command?.type)||privateSetVoiceReview(session.pending)?"":`<button class="btn sm" data-act="guideConfirm">${session.pending.retryOnly?"Retry saving set":"Confirm"}</button>`}<button class="btn sm" data-act="guideCancel">Cancel</button>` : ''}
+        ${session.pending ? `${scopedCardioWrite(session.pending.command?.type)||exerciseRecoveryWrite(session.pending.command?.type)||earlierBpm(session.pending.command?.type)||exactStrengthVoice(session.pending.command?.type)||privateSetVoiceReview(session.pending)?"":`<button class="btn sm" data-act="guideConfirm">${session.pending.retryOnly?"Retry saving set":"Confirm"}</button>`}<button class="btn sm" data-act="guideCancel">Cancel</button>` : ''}
         <button class="btn sm ghost" data-act="guideStop">End guidance</button></div>${stationChoiceMarkup()}</div>`;
     }
     function type(commandOnly = false, manualPortion = null) {
@@ -2100,8 +2104,8 @@ window.RWGuidedSession = (() => {
             scope.pending=null;render();
             return status(exerciseRecoveryNoWrite);
           }
-          if(earlierBpm(pending.command?.type)||namedSideVoice(pending.command?.type)){
-            scope.pending=null;render();return status(namedSideVoice(pending.command?.type)?sideVoiceNoWrite:earlierBpmNoWrite);
+          if(earlierBpm(pending.command?.type)||exactStrengthVoice(pending.command?.type)){
+            scope.pending=null;render();return status(exactStrengthVoice(pending.command?.type)?strengthNoWrite(pending.command?.type):earlierBpmNoWrite);
           }
           if(scopedCardioWrite(pending.command?.type)){
             scope.pending=null;render();
@@ -2225,7 +2229,7 @@ window.RWGuidedSession = (() => {
       routeEpoch++;
       revokeTypedPortionLease();
       if(session){
-        if(scopedWrite(session.pending?.command?.type)||session.pending?.kind==="assisted"||session.pending?.repeatVoice||earlierBpm(session.pending?.command?.type)||namedSideVoice(session.pending?.command?.type)||privateSetVoiceReview(session.pending))session.pending=null;
+        if(scopedWrite(session.pending?.command?.type)||session.pending?.kind==="assisted"||session.pending?.repeatVoice||earlierBpm(session.pending?.command?.type)||exactStrengthVoice(session.pending?.command?.type)||privateSetVoiceReview(session.pending))session.pending=null;
         delete session.stationChoice;
         delete session.completeSetReceipt;
         delete session.privateSetUndo;
@@ -2236,14 +2240,14 @@ window.RWGuidedSession = (() => {
     });
     window.addEventListener("pagehide",()=>{
       routeEpoch++;
-      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||namedSideVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
+      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
       revokeTypedPortionLease();
       endNavigatedListen();
     });
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return;
       routeEpoch++;
-      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||namedSideVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
+      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
       revokeTypedPortionLease();
       if(!session)return;
       delete session.stationChoice;
@@ -2310,7 +2314,7 @@ window.RWGuidedSession = (() => {
         scope.spoken&&scope.followUp&&S.settings.guideSpoken===true&&S.settings.guideConfirmationMic===true&&
         canListen()&&!micMuted()&&restPhoneReadbackEnabled()&&!document.querySelector("#sheet");
     }
-    const scopedReviewSubject=change=>namedSideVoice(change.command?.type)?`this ${change.command.side} set`:earlierBpm(change.command?.type)?"this interval heart rate":change.repeatVoice?"this same load set":exerciseRecoveryWrite(change.command?.type)?"this exercise feedback":
+    const scopedReviewSubject=change=>namedAmrapVoice(change.command?.type)?"this amrap set":namedSideVoice(change.command?.type)?`this ${change.command.side} set`:earlierBpm(change.command?.type)?"this interval heart rate":change.repeatVoice?"this same load set":exerciseRecoveryWrite(change.command?.type)?"this exercise feedback":
       change.kind==="assisted"?"this assisted set":
       timedSetWrite(change.command?.type)?"this timed set":
         plannedIntervalWrite(change.command?.type)?"these intervals":plannedSteadyWrite(change.command?.type)?"this steady cardio start":
@@ -2428,12 +2432,12 @@ window.RWGuidedSession = (() => {
     function propose(change, text) {
       revokeTypedPortionLease();
       const createdAt=Date.now();
-      const pending = session.pending = {...change, description:text, createdAt, expiry:createdAt + (change.repeatVoice||earlierBpm(change.command?.type)||namedSideVoice(change.command?.type)||freshSteadyReview(change.command?.type)?30000:90000)};
+      const pending = session.pending = {...change, description:text, createdAt, expiry:createdAt + (change.repeatVoice||earlierBpm(change.command?.type)||exactStrengthVoice(change.command?.type)||freshSteadyReview(change.command?.type)?30000:90000)};
       status(text);
       render();
-      if(namedSideVoice(change.command?.type)&&canSpeakSameLoadReview(change.spokenOrigin)){
+      if(exactStrengthVoice(change.command?.type)&&canSpeakSameLoadReview(change.spokenOrigin)){
         return askPrompt({type:"confirmation",privateRead:true,question:text,
-          spokenQuestion:change.sideDraft.spoken+` Run Workout Coach Check-in again. Say confirm, followed by the words this ${change.command.side} set.`,
+          spokenQuestion:(change.amrapDraft||change.sideDraft).spoken+` Run Workout Coach Check-in again. Say confirm, followed by the words ${scopedReviewSubject(change)}.`,
           scopedWorkoutReview:pending,shortcutOnly:true,
           valid:()=>session?.pending===pending&&Date.now()<pending.expiry&&canSpeakSameLoadReview(change.spokenOrigin)&&
             workoutTarget(state().ACTIVE)===pending.command.workoutTarget});
@@ -2494,18 +2498,18 @@ window.RWGuidedSession = (() => {
         "Use a fresh Guided Shortcut for the exact set skip. Nothing was skipped.":
         "Use a fresh Guided Shortcut for the exact set correction. Nothing changed.");
       const approved=!!old&&spokenApproval?.pending===old&&spokenApproval.visible();
-      if(namedSideVoice(old?.command?.type)){
-        if(!approved)return status(sideVoiceNoWrite);
+      if(exactStrengthVoice(old?.command?.type)){
+        if(!approved)return status(strengthNoWrite(old.command.type));
         const scope=session, valid=()=>scope===session&&spokenApproval.visible()&&listenId===recognized&&
           canSpeakSameLoadReview(old.spokenOrigin)&&Date.now()<old.expiry;
         session.pending=null;
         scope.applying=true;
         let result;
-        try{result=await old.sideDraft.commit(valid);}
+        try{result=await (old.amrapDraft||old.sideDraft).commit(valid);}
         catch{}
         finally{scope.applying=false;}
         if(!valid())return;
-        if(result?.ok!==true)return status(result?.text||sideVoiceNoWrite);
+        if(result?.ok!==true)return status(result?.text||strengthNoWrite(old.command.type));
         if(currentPrompt())return toast(result.text);
         const left=state().restEnd-Date.now();
         if(state().restEnd&&left<10000)return status(result.text);
@@ -2795,6 +2799,19 @@ window.RWGuidedSession = (() => {
     }
     async function submit(text, expectedPrompt, explicitFeedback = false, scopedReviewOrigin=null, nativeReview=false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
+      if(/^(?:confirm|cancel) this amrap set[.!]?$/i.test(text.trim()))return status(amrapNoWrite);
+      const amrap=RWGuided.parseSpokenAmrap?.(text);
+      if(amrap){
+        const scope=session, origin=scopedReviewOrigin, exact=workoutTarget(state().ACTIVE);
+        const visible=()=>scope===session&&canSpeakSameLoadReview(origin);
+        if(amrap.invalid||origin?.shortcut!==true||!nativeReview||!visible()||scope.pending||expectedPrompt||currentPrompt()||
+           origin.workoutKey!==exact||Date.now()-origin.started>=18000)return status(amrapNoWrite);
+        const draft=prepareSpokenAmrap?.(amrap,visible);
+        if(!draft?.commit)return status(draft?.text||amrapNoWrite);
+        return propose({kind:"action",privateRead:true,spokenOrigin:origin,amrapDraft:draft,
+          command:{type:"save_spoken_amrap",workoutTarget:exact}},
+          `Review ${draft.summary} Run Workout Coach Check-in again and say “confirm this AMRAP set” or “cancel this AMRAP set.”`);
+      }
       if(/^(?:confirm|cancel) this (?:left|right) set[.!]?$/i.test(text.trim()))return status(sideVoiceNoWrite);
       const sideRequest=RWGuided.parseSpokenNumberedSide?.(text);
       if(sideRequest&&scopedReviewOrigin?.shortcut===true&&nativeReview){
