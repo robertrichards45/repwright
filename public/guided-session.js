@@ -2667,8 +2667,51 @@ window.RWGuidedSession = (() => {
       if(timerEdit(change.command?.type))return sayPrivateRest(text);
       return say(text,true,false,change.privateRead===true);
     }
+    async function announcePairedNext(scope,workout,n,text,proof){
+      const fallback=()=>announceSetReceipt(text);
+      const next=currentSet(), first=n.e, row=first?.sets[n.si], following=next?.e, second=following?.sets[next.si];
+      const ordinary=e=>e?.kind==="strength"&&!e.skipped&&!e.timed&&!e.assisted&&!e.sides;
+      if(!first?.group||!ordinary(first)||!ordinary(following)||!row?.id||row.t!=="n"||row.side||
+         row.done!==true||!Number.isFinite(row.at)||!second?.id||second.t!=="n"||second.side||second.done!==false||
+         next.si!==n.si||first===following||first.group!==following.group||
+         workout.exercises.filter(e=>e.group===first.group).length!==2)return fallback();
+      const exact=workoutTarget(workout), synth=window.speechSynthesis;
+      const owned=(limit=2500)=>session===scope&&enabled()&&state().ACTIVE===workout&&workoutTarget(workout)===exact&&
+        routeEpoch===proof.visit&&privateReviewEpoch===proof.epoch&&remainingPeerEpoch===proof.peer&&listenId===proof.listen&&
+        window.location?.hash==="#train"&&!document.hidden&&!micMuted()&&!scope.quiet&&!scope.localTurn&&!scope.pending&&
+        !scope.applying&&!scope.conversation&&!scope.listening&&!currentPrompt()&&!scope.stationChoice&&
+        !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
+        !state().restEnd&&!state().restPaused&&!workout.phaseTimer&&!workout.interval&&!workout.outdoorRun&&
+        scope.spoken&&state().S.settings.guideSpoken===true&&restPhoneReadbackEnabled()&&
+        currentSet()?.e===following&&following.sets[next.si]===second&&Date.now()>=proof.at&&Date.now()-proof.at<limit;
+      const audioAvailable=()=>optionalWorkoutCueAudioReady?.()===true&&!!synth&&!synth.speaking&&!synth.pending&&!request;
+      if(!owned()||!audioAvailable())return status(text);
+      status(text);
+      let timeout, verified;
+      try{
+        verified=await Promise.race([
+          Promise.all([readNextSetIdentity?.(),window.RWDB?.get("kv","state")]),
+          new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),650);})
+        ]);
+      }catch{}finally{clearTimeout(timeout);}
+      if(!owned()||!audioAvailable())return;
+      const [answer,saved]=verified??[];
+      const policy=saved?.settings;
+      if(!policy||policy.deviceRoutineReadback!==true||policy.deviceVoiceFallback===false||
+         policy.guideSpoken!==true||policy.coachMicMuted||policy.guideQuiet)return;
+      // The shared reader speaks only a built-in name and the verified next
+      // row's ordinal. It never exposes a custom label or a planned load.
+      if(!answer?.speech)return fallback();
+      const controller=request=new AbortController();
+      const watchdog=setInterval(()=>{
+        if(!owned(7000)||optionalWorkoutCueAudioReady?.()!==true)controller.abort();
+      },120);
+      try{await speakOnDevice("Set logged. "+answer.speech,controller.signal,scope.style,true);}
+      finally{clearInterval(watchdog);if(request===controller)request=null;}
+    }
     async function confirm(fromButton=false,spokenApproval=null,nativeReview=false) {
       const old = session.pending, recognized=listenId, confirmationAt=Date.now();
+      const pairedProof={visit:routeEpoch,epoch:privateReviewEpoch,peer:remainingPeerEpoch,listen:recognized,at:confirmationAt};
       if(old?.kind==="warmup-set-voice")return status("Use a fresh Guided Shortcut for the exact warm-up set. Nothing was logged.");
       if(old?.kind==="occupied-substitute-voice")return status("Use a fresh Guided Shortcut to confirm the occupied substitute. Nothing changed.");
       if(old?.kind==="cooldown-routine-voice")return status("Use a fresh Guided Shortcut for the exact cool-down change. Nothing changed.");
@@ -2855,6 +2898,10 @@ window.RWGuidedSession = (() => {
       if(old.repeatVoice&&approved)return applySpokenSameLoad(old,spokenApproval.visible,n,recognized);
       if (!n || old.set !== targetKey(n) || resting()) { render(); return say("The next set or rest timer changed. Check in again."); }
       const scope = session;
+      const origin=old.pairedOrigin;
+      const pairedSpeech=nativeReview&&origin?.shortcut===true&&origin.scope===scope&&origin.workout===ACTIVE&&
+        origin.workoutKey===old.workoutTarget&&origin.visit===pairedProof.visit&&origin.reviewEpoch===pairedProof.epoch&&
+        confirmationAt>=origin.started&&confirmationAt-origin.started<18000;
       scope.applying = true;
       let result;
       try { result = await dispatchAction({type:"log_set",fromGuided:true,target:old.target,workoutTarget:old.workoutTarget,values:old.values,
@@ -2909,6 +2956,8 @@ window.RWGuidedSession = (() => {
       const receipt=Object.hasOwn(result,"rirSaved")?`Set, effort and ${result.rirSaved} reps in reserve saved. `:result.feedbackSaved?"Set and feedback saved. ":"";
       const text = rest ? `${receipt||"Got it. "}Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : (receipt||"Logged. ") + describeStep(currentSet());
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
+      if(pairedSpeech&&!rest&&!result.feedbackSaved&&n.e.group&&restPhoneReadbackEnabled())
+        return announcePairedNext(scope,ACTIVE,n,text,pairedProof);
       return announceSetReceipt(text,{feedbackSaved:result.feedbackSaved});
     }
     function markRestReadOnlyTopic(){
@@ -4187,6 +4236,7 @@ window.RWGuidedSession = (() => {
         const usingHistory = command.load === null && !command.bodyweight && z.w === "";
         return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE),
           values:{w:String(load), r:String(command.reps), u:unit},...(feedback?{privateRead:true,setEffort:feedback.note}:{}),
+          ...(n.e.group&&nativeReview&&scopedReviewOrigin?.shortcut===true?{pairedOrigin:scopedReviewOrigin}:{}),
           ...(withRir?{setRir:command.setRir,
             retryVoiceOrigin:scopedReviewOrigin&&scopedReviewOrigin.workoutKey===workoutTarget(ACTIVE)&&
               Date.now()>=scopedReviewOrigin.started&&Date.now()-scopedReviewOrigin.started<18000?scopedReviewOrigin:null}:{}),
