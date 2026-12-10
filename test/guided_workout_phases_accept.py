@@ -48,7 +48,9 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
       }
       if(privateSteps){
         delete workout.phaseRoutines.warmup;
-        workout.authoredWarmup={version:1,steps:[{kind:'warmup',name:'My private drill',note:'local only marker pangolin',duration:'2 min'}]};
+        workout.authoredWarmup={version:1,steps:[
+          {kind:'warmup',name:'My private drill',note:'local only marker pangolin',duration:'2 min'},
+          {kind:'warmup',name:'Private mobility',note:'quiet-only heron',duration:'3 min'}]};
       }
       if(anotherTimer)workout.phaseTimer=RWWorkoutPhases.timerChange(workout,{phase:'cooldown',action:'start',minutes:5},now);
       await RWDB.put('kv','active',workout);
@@ -86,12 +88,51 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
         return
     if private_steps:
         await expect(dialog).to_contain_text("local only marker pangolin")
-        await expect(dialog.get_by_text("Use your Guided Shortcut",exact=False)).to_have_count(0)
-        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await expect(dialog).to_contain_text("The written instructions stay on screen")
+        await page.wait_for_function("()=>stepVoice.some(x=>x.includes('Details stay on screen'))")
         assert len(await listen_ids())==1 and await read()==before
-        assert await page.evaluate("()=>stepVoice.every(x=>!x.includes('pangolin')&&!x.includes('private drill')&&!x.includes('say start, followed by the word steps'))")
+        await wake(2,"start steps")
+        await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
+        await page.wait_for_function("()=>stepVoice.some(x=>x.includes('Step 1 of 2 is shown'))")
+        if private_steps=="hidden":
+            await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+            ids=await listen_ids()
+            assert len(ids)==3
+            await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+              document.dispatchEvent(new Event('visibilitychange'));}""")
+            await result(ids[-1],"next step")
+            await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
+        elif private_steps=="stale":
+            await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+            ids=await listen_ids()
+            assert len(ids)==3
+            # Move away and back while holding the previous cursor lease.
+            await dialog.get_by_role("button",name="Next step",exact=True).click()
+            await dialog.get_by_role("button",name="Previous step",exact=True).click()
+            await result(ids[-1],"next step")
+            await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
+        else:
+            await wake(3,"next step and log warm-up")
+            await page.wait_for_function("()=>stepVoice.some(x=>x.includes('No warm-up step changed'))")
+            await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
+            await wake(4,"start the step timer")
+            await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
+            await expect(dialog.get_by_role("timer",name="Step time left")).to_have_count(0)
+            await wake(5,"next step")
+            await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 2")
+            await page.wait_for_function("()=>stepVoice.some(x=>x.includes('Step 2 of 2 is shown'))")
+            await wake(6,"repeat this step")
+            await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 2")
+            await wake(7,"finish guide")
+            await expect(dialog.get_by_role("status")).to_contain_text("End of warm-up guide")
+            await wake(8,"close the guide")
+            await expect(dialog).to_have_count(0)
+        assert len(await listen_ids())==(3 if private_steps in ("hidden","stale") else 8)
+        assert await read()==before
+        assert await page.evaluate("()=>stepVoice.every(x=>!/(pangolin|private drill|private mobility|heron)/i.test(x))")
         assert not blocked,blocked
         await ctx.close()
+        print("PASS private written warm-up Shortcut:",private_steps)
         return
     await expect(dialog).to_contain_text("2 min on the stationary bike")
     await expect(dialog).to_contain_text("3 min on the rowing machine")
@@ -1429,7 +1470,8 @@ async def main():
         await complete_shortcut_journey(browser,close_preflight=True)
         await authored_phase_shortcut_steps(browser)
         await authored_phase_shortcut_steps(browser,warmup=True)
-        await authored_phase_shortcut_steps(browser,warmup=True,private_steps=True)
+        for private_mode in ("navigation","hidden","stale"):
+            await authored_phase_shortcut_steps(browser,warmup=True,private_steps=private_mode)
         await authored_phase_shortcut_steps(browser,warmup=True,after_work=True)
         await authored_phase_shortcut_steps(browser,another_timer=True)
         for bookmark in ("resume","close","changed","expired"):
