@@ -8305,7 +8305,7 @@ VIEWS.settings.after = () => {
   $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); if($("#coachWakeLabel"))$("#coachWakeLabel").textContent=`Hands-free wake phrase: “Hey ${coachWakeName()}”`; syncCoachWake(); };
   $("#coachWakeSetting").onchange = e => {
     const epoch = ++coachWakePermissionEpoch;
-    if (!e.target.checked) { S.settings.coachWakeEnabled=false; syncCoachWake(); void saveState(); return; }
+    if (!e.target.checked) { try{localStorage.removeItem("br-wake-consent-v1");}catch{} browserWakeReady=false; S.settings.coachWakeEnabled=false; syncCoachWake(); void saveState(); return; }
     if (!window.RW_NATIVE?.coachWake) { void enableBrowserCoachWake(e.target,epoch); return; }
     if (!native({type:"coachWakePermission",epoch})) { e.target.checked=false; toast("Wake phrase needs the supported native app."); }
   };
@@ -16389,12 +16389,26 @@ async function enableBrowserCoachWake(toggle,epoch){
     }
     if(!browserWakeLocal&&!window.confirm("Your browser may send microphone speech to its speech recognition provider while wake listening is enabled. BeyondRep does not send waiting audio to OpenAI. Continue?"))throw Error("consent declined");
     if(epoch!==coachWakePermissionEpoch||!toggle.checked)return;
+    try{localStorage.setItem("br-wake-consent-v1",browserWakeLocal?"local":"provider");}catch{}
     browserWakeReady=true;S.settings.coachWakeEnabled=true;await saveState();syncCoachWake();
   }catch{
     if(epoch!==coachWakePermissionEpoch)return;
     toggle.checked=false;S.settings.coachWakeEnabled=false;void saveState();
     toast("Wake listening was not enabled. Use Talk to Coach or try enabling it again.");
   }
+}
+async function restoreBrowserWake(){
+  const epoch=coachWakePermissionEpoch,C=browserWakeClass();
+  let consent=null;try{consent=localStorage.getItem("br-wake-consent-v1");}catch{}
+  let local=false;
+  if(C&&"processLocally" in C.prototype&&typeof C.available==="function"){
+    try{local=(await C.available({langs:["en-US"],processLocally:true}))==="available";}catch{}
+  }
+  if(epoch!==coachWakePermissionEpoch||!S.settings.coachWakeEnabled)return;
+  if(C&&(consent==="provider"||(consent==="local"&&local))){
+    browserWakeLocal=local;browserWakeReady=true;syncCoachWake();return;
+  }
+  S.settings.coachWakeEnabled=false;void saveState();if(route()==="settings")render();
 }
 function stopBrowserWake(){
   const r=browserWake;browserWake=null;
@@ -16420,7 +16434,7 @@ function pollBrowserWake(name,epoch){
     if(browserWake!==r)return;
     stopBrowserWake();browserWakeRetryAt=Date.now()+5000;
     if(["not-allowed","service-not-allowed","language-not-supported","audio-capture"].includes(e.error)){
-      browserWakeReady=false;S.settings.coachWakeEnabled=false;void saveState();
+      browserWakeReady=false;S.settings.coachWakeEnabled=false;try{localStorage.removeItem("br-wake-consent-v1");}catch{}void saveState();
       if(route()==="settings")render();toast("Wake listening stopped: microphone or browser speech recognition unavailable.");
     }
   };
@@ -16505,7 +16519,7 @@ const premiumBridge=RWPremium.install({
   setTimeout(reportLaunchProblems, 3000);
   native({type:"guidedReady"});
   if(coachWakeSupported()){
-    if(!window.RW_NATIVE?.coachWake&&S.settings.coachWakeEnabled){S.settings.coachWakeEnabled=false;void saveState();if(route()==="settings")render();}
+    if(!window.RW_NATIVE?.coachWake&&S.settings.coachWakeEnabled)void restoreBrowserWake();
     setInterval(syncCoachWake,1000);
   }
   void syncHeartRate();
