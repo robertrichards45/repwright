@@ -88,6 +88,11 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
     })},
     RWPremium:{install() {}},
   });
+  // Use the real date helpers in the logger's controlled local clock.
+  // Keep the existing in-memory storage mock for all persistence tests.
+  vm.runInContext(fs.readFileSync(require.resolve('../public/db.js'), 'utf8'),context);
+  for(const key of ['workoutDayStart','workoutDate','workoutBoundary','scheduleStamp'])
+    context.RWDB[key]=context.window.RWDB[key];
   const app = fs.readFileSync(require.resolve('../public/app.js'), 'utf8').split('/* ================= boot ================= */')[0];
   vm.runInContext(`${app}\nwindow.test = {sessionMinutes, newMachineDistanceUnit, estMinutes, proposeShort, setRestEnd(ms) { restEnd = ms; }, setActive(a) { ACTIVE = a; }, load, tickFn, async waitInterval() { await pendingIntervalSave?.promise; }, render, cardioInterval, plannedCardio, resumeWorkoutReviews, sessionText, planText, shareHtml, exportSetsCsv, workoutReviewData, workoutLogRecap, weekData, readPastWorkouts, buildPastSession, samePastWorkout, cardioDistance, dispatchGuidedAction,
   actionTarget() { return guidedSetKey(ACTIVE,nextOpenSet()); },
