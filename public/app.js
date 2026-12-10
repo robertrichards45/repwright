@@ -7647,12 +7647,14 @@ function profileFromForm(form, metric, previous, display=profileEntryUnits(null,
 }
 VIEWS.profile.after = () => {
   const form = $("#fitnessProfile");
+  let baseline=S.profile, expectedProfileVersion=Number(baseline.profileUpdatedAt)||0;
   form.onsubmit = async event => {
     event.preventDefault();
-    const profile = profileFromForm(new FormData(form),S.settings.units === "kg",S.profile,profileEntryUnits(S.settings,S.settings.units === "kg"));
-    try { await RWDB.putStatePreservingBody({...S,profile},{profileWeightEdited:profile.weightLb !== S.profile.weightLb}); }
-    catch (error) { warnSave(error); return; }
-    S.profile = profile;
+    const profile = profileFromForm(new FormData(form),S.settings.units === "kg",baseline,profileEntryUnits(S.settings,S.settings.units === "kg"));
+    try {
+      const saved=await RWDB.putStatePreservingBody({...S,profile},{profileWeightEdited:profile.weightLb !== baseline.weightLb,expectedProfileVersion});
+      S.profile=saved.profile;baseline=saved.profile;expectedProfileVersion=Number(baseline.profileUpdatedAt)||0;
+    } catch (error) { warnSave(error); toast("Fitness profile could not be saved. Reopen your profile and try again."); return; }
     toast("Fitness profile saved");
   };
 };
@@ -8242,7 +8244,11 @@ VIEWS.settings.after = () => {
   $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
-  $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
+  $("#firstNameSetting").onchange = async e => {
+    const firstName=e.target.value.trim().slice(0,40),expectedProfileVersion=Number(S.profile.profileUpdatedAt)||0;
+    try { const saved=await RWDB.putStatePreservingBody({...S,profile:{...S.profile,firstName}},{expectedProfileVersion}); S.profile=saved.profile; }
+    catch(error){warnSave(error);toast("Your profile changed. Reopen Settings and try again.");}
+  };
   $("#automaticWorkoutReviews").onchange = e => { S.settings.automaticWorkoutReviews = e.target.checked; void saveState(); };
   $("#guidedWarmupOffer").onchange = e => { S.settings.guidedWarmupOffer = e.target.checked; void saveState(); };
   $("#guideAutoStartSetting").onchange = e => { S.settings.guideAutoStart = e.target.checked; void saveState(); };
@@ -12275,10 +12281,10 @@ const COACH_UNDO = {
   async nutrition(u) {
     if (JSON.stringify(S.profile.foodPreferences || {}) !== u.after) return {ok:false, message:"Your nutrition targets changed after that. Edit them in your fitness profile."};
     const profile = {...S.profile, foodPreferences:JSON.parse(u.before), profileUpdatedAt:Date.now()};
-    await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false});
+    await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false,expectedProfileVersion:Number(S.profile.profileUpdatedAt)||0});
     const stored = await RWDB.get("kv", "state");
     if (JSON.stringify(stored?.profile?.foodPreferences) !== u.before) return {ok:false, message:"I couldn’t confirm the undo saved."};
-    S.profile = profile;
+    S.profile = {...S.profile,...stored.profile};
     return {ok:true, message:"Your previous nutrition targets are back."};
   },
   async gym(u) {
@@ -14357,10 +14363,10 @@ async function coachNutrition(q, request) {
     async () => {
       if (JSON.stringify(S.profile.foodPreferences || {}) !== expected) return {ok:false, stale:true, message:"Your fitness profile changed. Ask me again."};
       const profile = {...S.profile, foodPreferences:next, profileUpdatedAt:Date.now()}, old = S.profile;
-      await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false});
+      await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false,expectedProfileVersion:Number(S.profile.profileUpdatedAt)||0});
       const stored = await RWDB.get("kv", "state");
       if (JSON.stringify(stored?.profile?.foodPreferences) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t confirm your profile saved. Check it in your fitness profile."};
-      S.profile = profile;
+      S.profile = {...S.profile,...stored.profile};
       if (route() === "fuel") render();
       return {ok:true, message:`Saved: ${plan.rows.map(r => `${r.label.toLowerCase()} ${r.after}`).join(", ")}.`,
         undo:{type:"nutrition", before:JSON.stringify(old.foodPreferences || {}), after:JSON.stringify(next)}};
