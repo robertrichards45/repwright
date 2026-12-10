@@ -13028,8 +13028,9 @@ async function coachSettingTurn(q,request){
   // workout reviews from interpreting the next yes as their own approval.
   for(const {change} of CHAT)if(change?.status==="pending"){change.status="cancelled";coachChangeHandlers.delete(change.id);}
   const title=key==="workoutDayStart"?"Start each workout day at "+coachSettingLabel(key,value):coachSettingLabel(key,value);
-  await offerCoachChange(q,{title,scopeLabel:"App settings",rows:[coachSettingLabel(key,expected)+" → "+coachSettingLabel(key,value)],coachSetting:true},
-    ()=>writeCoachSetting(key,expected,value),title+". Should I save that setting?");
+  const expires=Date.now()+120000;
+  await offerCoachChange(q,{title,scopeLabel:"App settings",rows:[{label:key==="workoutDayStart"?"Workout day starts":"App preference",before:coachSettingLabel(key,expected),after:coachSettingLabel(key,value)}],coachSetting:true},
+    ()=>Date.now()<=expires?writeCoachSetting(key,expected,value):Promise.resolve({ok:false,reason:"review-invalid",message:"That settings review expired. Ask again."}),title+". Should I save that setting?");
   return true;
 }
 
