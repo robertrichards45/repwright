@@ -306,6 +306,84 @@ async def natural_rest(browser, scenario='normal'):
     print(f"PASS natural-rest chime sequencing: {scenario}")
 
 
+async def trusted_timer_confirm_releases_capture(browser,interval=False,cancel=False):
+    c=await browser.new_context(service_workers='block',viewport={'width':390,'height':844});bad=[]
+    async def guard(r):
+       if not r.request.url.startswith(BASE+'/') or r.request.method!='GET':bad.append(r.request.url);return await r.abort()
+       if r.request.url.endswith('/api/health'):return await r.fulfill(json={'ok':True,'ai':False})
+       return await r.continue_()
+    await c.route("**/*",guard)
+    await c.add_init_script(SPEECH)
+    pg=await c.new_page();await pg.clock.install();await pg.goto(BASE+"/#train")
+    await pg.get_by_role("button",name="Blank workout",exact=True).wait_for()
+    await pg.evaluate(SEED,'cardio' if interval else 'rest')
+    await pg.evaluate("""async()=>{const s=(await RWDB.get('kv','state'));Object.assign(s.settings,{sound:false,
+          deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true});await RWDB.put('kv','state',s);}""")
+    await pg.reload()
+    await pg.evaluate("()=>fixtureInstalled=true")
+    await pg.get_by_role("button",name="Guided Coach",exact=True).click()
+    await pg.locator("#guideSpoken").check();await pg.locator("#guideEffort").uncheck();await pg.locator("#guideConfirmationMic").check()
+    await pg.locator("#guideStart").click()
+    status=pg.locator("#guidedStatus");await expect(status).to_be_visible()
+    ids=lambda:pg.evaluate("()=>fixtureNative.filter(x=>x.type==='guidedListen').map(x=>x.id)")
+    read=lambda:pg.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    async def say(text):
+       n=len(await ids())
+       await pg.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+       await pg.wait_for_function("n=>fixtureNative.filter(m=>m.type==='guidedListen').length===n+1",arg=n,timeout=3000)
+       id=(await ids())[-1]
+       await pg.evaluate("([id,words])=>fixtureSpeak(id,words)",[id,text])
+       return id
+    if interval:
+       await pg.locator('[data-act="startIntervals"]').first.click()
+       await pg.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.interval")
+    original=await read()
+    await say("Pause the cardio intervals" if interval else "Pause my rest timer")
+    await expect(status).to_contain_text("Listening for confirm or cancel")
+    old=(await ids())[-1]
+    stops=lambda:pg.evaluate("()=>fixtureNative.filter(m=>m.type==='guidedStop').length")
+    n=await stops()
+    approve=pg.locator('[data-act="guideConfirm"]')
+    await approve.evaluate("button=>button.click()")
+    assert await read()==original and await stops()==n
+    if cancel:
+       canceled=pg.locator('[data-act="guideCancel"]')
+       await canceled.evaluate("button=>button.click()")
+       assert await stops()==n and await approve.count()==1 and await read()==original
+       old_button=await approve.element_handle()
+       await canceled.click()
+       await expect(status).to_contain_text("Timer change canceled. The timer is unchanged.")
+       assert await stops()==n+1 and await approve.count()==0 and await read()==original
+       await old_button.evaluate("button=>button.click()")
+       await pg.evaluate("id=>fixtureSpeak(id,'confirm')",old)
+       await say("yes")
+       assert await stops()==n+1 and await approve.count()==0 and await read()==original
+       await say("What’s next?" if interval else "Rest timer status")
+       await expect(status).to_contain_text("Spin bike" if interval else "seconds remaining")
+       assert await read()==original and not bad,bad
+       await c.close()
+       print(f"PASS trusted Guided {'interval' if interval else 'rest'} Cancel retires exact timer review with no write")
+       return
+    await approve.click()
+    await expect(status).to_contain_text("Cardio interval paused." if interval else "Rest timer paused.")
+    assert await stops()==n+1
+    frozen=await read()
+    assert frozen[0]["exercises"]==original[0]["exercises"] and frozen[1]==original[1]
+    if interval:
+       assert frozen[0]["interval"]["end"]==0 and frozen[0]["interval"]["pausedMs"]>0
+    else:
+       assert frozen[0]["restEnd"]==0 and frozen[0]["restPausedMs"]>0 and frozen[0]["restSource"]==original[0]["restSource"]
+    prior=await ids()
+    fresh=await say("What’s next?" if interval else "Rest timer status")
+    assert fresh!=old and len(await ids())==len(prior)+1
+    await expect(status).to_contain_text(re.compile(r"paused",re.I))
+    await pg.evaluate("id=>fixtureSpeak(id,'confirm')",old)
+    assert await read()==frozen and await stops()==n+1
+    assert not await pg.evaluate("()=>window.__rw.state.S.settings.coachMicMuted")
+    assert not bad,bad
+    print(f"PASS trusted Guided {'interval' if interval else 'rest'} confirmation releases only its old microphone; fresh Shortcut works")
+    await c.close()
+
 async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -828,6 +906,10 @@ async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
         if not combined_only and voice_pair is None:
             for scenario in ("normal","fallback","disabled","optout","left","hidden","selected","selected-fallback","cold","changed","style","consent","held-change","failed","wake-handoff","peer-off","peer-unrelated","peer-held"):
                 await natural_rest(browser,scenario)
+        await trusted_timer_confirm_releases_capture(browser)
+        await trusted_timer_confirm_releases_capture(browser,interval=True)
+        await trusted_timer_confirm_releases_capture(browser,cancel=True)
+        await trusted_timer_confirm_releases_capture(browser,interval=True,cancel=True)
         await browser.close()
 
 asyncio.run(main())

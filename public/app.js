@@ -17314,7 +17314,7 @@ document.addEventListener("click", async e => {
     case "guideRight": await guide.submit("about right"); break;
     case "guideEasy": await guide.submit("too easy"); break;
     case "guideConfirm": await guide.confirmFromButton(e.isTrusted); break;
-    case "guideCancel": await guide.submit("cancel"); break;
+    case "guideCancel": await (guide.cancelFromButton ? guide.cancelFromButton(e.isTrusted) : guide.submit("cancel")); break;
     case "guideStationMove": await guide.stationDecision(true); break;
     case "guideStationKeep": await guide.stationDecision(false); break;
     case "guideStop": if (A) { A.guidanceOff = true; void saveActive(); } guide.stop(); break;

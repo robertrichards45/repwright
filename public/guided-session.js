@@ -2640,6 +2640,7 @@ window.RWGuidedSession = (() => {
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
         return askPrompt({type:"confirmation", question:text, privateRead:change.privateRead===true,
+          ...(timerEdit(change.command?.type)?{timerConfirmation:pending}:{}),
           valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry});
       }
       if(timerEdit(change.command?.type))return sayPrivateRest(text);
@@ -4221,7 +4222,32 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) { privateReviewEpoch++; silence(); } } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton:trusted=>session?.pending?.kind==="assisted"?confirm(trusted===true):session?.pending?.repeatVoice?trusted===true&&confirm(true):scopedWrite(session?.pending?.command?.type)?trusted===true&&confirm(true):submit("confirm"), nextCue, captureNaturalRestHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    function cancelFromButton(trusted){
+      const owner=session, pending=owner?.pending;
+      if(!timerEdit(pending?.command?.type))return submit("cancel");
+      if(trusted!==true)return;
+      const prompt=prompted;
+      owner.pending=null;
+      if(prompt?.timerConfirmation===pending&&(!owner.listening||owner.listening.prompt===prompt))clearPrompt();
+      status("Timer change canceled. The timer is unchanged.");
+      render();
+    }
+    function confirmFromButton(trusted){
+      const owner=session, pending=owner?.pending, type=pending?.command?.type;
+      if(timerEdit(type)){
+        if(trusted!==true)return;
+        const prompt=prompted;
+        // This button owns only the exact visible timer review. Leave any
+        // other capture alone and keep the checked confirmation path.
+        if(prompt?.timerConfirmation===pending&&currentPrompt(prompt)&&pending.timerReviewVisible?.()===true&&
+           (!owner.listening||owner.listening.prompt===prompt))clearPrompt();
+        return submit("confirm");
+      }
+      if(pending?.kind==="assisted")return confirm(trusted===true);
+      if(pending?.repeatVoice||scopedWrite(type))return trusted===true&&confirm(true);
+      return submit("confirm");
+    }
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

@@ -296,3 +296,22 @@ test("deferred preload rechecks consent, offline state, and metered-data prefere
     assert.equal(h.requests.length,RWGuided.recurringCues.length);
   }finally{h.guide.stop();}
 });
+
+test("trusted timer confirm releases only its matching confirmation capture",()=>{
+  const source=readFileSync(require.resolve("../public/guided-session.js"),"utf8");
+  const start=source.indexOf("    function confirmFromButton(trusted)");
+  const code=source.slice(start,source.indexOf("    return {showPhaseNote:",start));
+  assert.ok(start>=0&&code.includes("timerConfirmation"));
+  for(const mode of ["exact","other-capture","other-prompt","expired","synthetic"]){
+    const pending={command:{type:"pause_rest_timer"},timerReviewVisible:()=>mode!=="expired"};
+    const unrelated={type:"effort"}, prompt={type:"confirmation",timerConfirmation:mode==="other-prompt"?{}:pending};
+    const session={pending,listening:{prompt:mode==="other-capture"?unrelated:prompt}};
+    const calls=[];
+    const run=runInNewContext(code+"\nconfirmFromButton",{
+      session,prompted:prompt,timerEdit:type=>type==="pause_rest_timer",currentPrompt:value=>value===prompt,
+      clearPrompt:()=>calls.push("release"),submit:words=>calls.push(words),
+    });
+    run(mode!=="synthetic");
+    assert.deepEqual(calls,mode==="exact"?["release","confirm"]:mode==="synthetic"?[]:["confirm"],mode);
+  }
+});
