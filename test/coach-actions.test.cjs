@@ -1278,3 +1278,26 @@ test("sparse bilateral History corrections select verified original labels inste
   assert.equal(plan(req).proposal.rows[0].label,"Set 2");
   assert.equal(C.planHistoryCorrection(SESSIONS,{...req,set:2},LIB,NOW).proposal.rows[0].label,"Set 2");
 });
+
+
+test("next-occurrence load edits resolve real catalog variants without treating history as a correction", () => {
+  const db = LIB.find(x => x.id === "dumbbell-lateral-raise");
+  assert.ok(db);
+  for (const words of [
+    "Yesterday I did lat raises and I did 10 pounds, but change it to 15 pounds for next time",
+    "Change dumbbell lateral raises to 15 pounds next time",
+    "Change lat raises to 15 pounds next time"
+  ]) {
+    const r = C.parseNextLoad(words);
+    assert.equal(r.weight,15);
+    assert.equal(r.unit,"lb");
+    assert.equal(C.nextLoadExercise(r.name,LIB,[db.id]).id,db.id);
+  }
+  assert.equal(C.nextLoadExercise("lat raises",LIB,[db.id,"cable-lateral-raise"]),null);
+  for (const words of [
+    "Should I change lateral raises to 15 lb next time",
+    "Change lateral raises to 15 lb next time and add two sets",
+    "Change lateral raises to 15 lb next time even if it hurts",
+    "Change lateral raises to 15 lb every time from now on"
+  ]) assert.equal(C.parseNextLoad(words),null,words);
+});
