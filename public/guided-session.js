@@ -47,7 +47,7 @@ window.RWGuidedSession = (() => {
     const resting=()=>state().restPaused||state().restEnd>0;
     let steadyHandoffAudio = null, naturalRestHandoffAudio=null;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
-    const {remainingWorkRequested,readRemainingWork}=api;
+    const {remainingWorkRequested,readRemainingWork,remainingAudioWindow}=api;
     let typedPortionLease=null, routeEpoch=0, privateReviewEpoch=0, remainingPeerEpoch=0, remainingVoice=null;
     const manualPortionTap=Symbol("on-screen Guided Voice check-in");
     const scopedReviewPlaybackProof=Symbol("completed private workout review summary");
@@ -3854,9 +3854,7 @@ window.RWGuidedSession = (() => {
         const current=()=>visible()&&peer===remainingPeerEpoch&&nativeReview&&origin?.shortcut===true&&
           listenId===id&&origin.workoutKey===exact&&workoutTarget(state().ACTIVE)===exact&&!scope.pending&&
           !expectedPrompt&&!currentPrompt()&&canSpeakPrivateGuidedReadback(origin)&&optionalWorkoutCueAudioReady?.()===true&&
-          !document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]')&&
-          !workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&!state().restPaused&&
-          (!state().restEnd||state().restEnd-Date.now()>8000)&&
+          !document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]')&&remainingAudioWindow?.(workout)===true&&
           Date.now()>=origin.started&&Date.now()-origin.started<18000;
         scope.movementReadAt=Date.now();
         const result=await readRemainingWork({audible:current()});
