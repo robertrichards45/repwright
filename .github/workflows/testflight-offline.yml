@@ -26,7 +26,7 @@ jobs:
         run: node scripts/check-ios-bridge.cjs
       - name: Exercise release gates without Apple credentials
         run: |
-          node --test scripts/testflight-build-number.test.cjs scripts/testflight-release-gate.test.cjs scripts/testflight-change-review.test.cjs scripts/testflight-acceptance-evidence.test.cjs scripts/testflight-native-preflight.test.cjs
+          node --test scripts/testflight-build-number.test.cjs scripts/testflight-release-gate.test.cjs scripts/testflight-change-review.test.cjs scripts/testflight-acceptance-evidence.test.cjs scripts/testflight-native-preflight.test.cjs scripts/testflight-dependency-audit.test.cjs
           python3 scripts/testflight-verify-test.py
           node scripts/testflight-release-gate.cjs config
       - name: Exercise review-only activation preview
@@ -58,3 +58,13 @@ jobs:
           ./node_modules/.bin/expo config --type introspect --json > "$RUNNER_TEMP/beyondrep-introspect.json"
           node ../scripts/testflight-native-preflight.cjs app.json "$RUNNER_TEMP/beyondrep-introspect.json"
           git diff --exit-code -- app.json package.json package-lock.json
+      - name: Review locked dependency advisories without automatic upgrades
+        run: |
+          for dir in . mobile; do
+            echo "Dependency audit: $dir"
+            report=$(mktemp)
+            status=0
+            (cd "$dir" && npm audit --json --audit-level=info) > "$report" || status=$?
+            node scripts/testflight-dependency-audit.cjs "$report" "$status"
+            rm -f "$report"
+          done
