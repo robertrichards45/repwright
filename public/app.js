@@ -12042,13 +12042,19 @@ const COACH_UNDO = {
     const r = await coachSessionWrite(u.sessionId, u.after, draft => { for (const k of Object.keys(draft)) delete draft[k]; Object.assign(draft, original); });
     return r.ok ? {ok:true} : r;
   },
-  async active(u) {
-    if (!ACTIVE || JSON.stringify(ACTIVE) !== u.after) return {ok:false, message:"The workout changed after that adjustment, so it can’t be undone automatically."};
+  async active(u, lease) {
+    if ((lease&&lease()!==true)||!ACTIVE || JSON.stringify(ACTIVE) !== u.after) return {ok:false, message:"The workout changed after that adjustment, so it can’t be undone automatically."};
     if (equipmentTodayWrite || guidedWrite || workoutPhaseWrite || finishingWorkout) return {ok:false, message:"The workout is saving. Try again in a moment."};
     equipmentTodayWrite = true;
     try {
-      if (!await RWDB.compareAndPutActive(u.after, JSON.parse(u.before)) || JSON.stringify(ACTIVE) !== u.after)
+      const written=await RWDB.compareAndPutActive(u.after, JSON.parse(u.before),lease?{lease}:undefined);
+      if (!written || JSON.stringify(ACTIVE) !== u.after){
+        if(written&&lease){
+          queueOtherWindowRefresh();
+          return {ok:false,reason:"unverified"};
+        }
         return {ok:false, message:"The workout changed in another window."};
+      }
       if(u.verifyReadback&&(guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))!==u.before||guidedWorkoutKey(ACTIVE)!==u.after)){
         queueOtherWindowRefresh();
         return {ok:false,reason:"unverified",message:"I couldn’t verify Undo. Reopen Train to review the workout."};
@@ -12622,48 +12628,91 @@ function reviewedNamedSetCorrection(workout,request){
   const priorLoad=set.w==null||set.w===""?"no weight logged":`${set.w} ${units}`;
   return {ok:true,exercise,ei,si,set,before:`${priorReps} · ${priorLoad}`,after,values:{r:String(reps),w:String(load),u:unit}};
 }
-async function coachNamedSetCorrection(q,request){
+async function prepareNamedSetCorrection(request,visible=()=>true){
   const workout=ACTIVE, expected=guidedWorkoutKey(workout);
   const review=reviewedNamedSetCorrection(workout,request);
-  if(!review.ok)return namedSetCorrectionNoWrite(q,review.message);
+  if(!review.ok)return review;
   const exact=await RWDB.get("kv","active").catch(()=>null);
-  if(document.hidden||ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(exact)!==expected)
-    return namedSetCorrectionNoWrite(q,"I couldn’t verify the exact current set. Check Train. Nothing changed.");
+  if(!visible()||document.hidden||ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(exact)!==expected)
+    return {ok:false,message:"I couldn’t verify the exact current set. Check Train. Nothing changed."};
   const {exercise,set,ei,si,before,after,values}=review, ordinal=request.ordinal;
   const expiry=Date.now()+90000, label=`set ${ordinal} of ${exercise.name}`;
-  return offerCoachChange(q,{title:`Correct ${label}`,localSetCorrection:true,namedSetCorrection:true,
-    scopeLabel:"This completed set only",rows:[{label:exercise.name,before,after}],
-    reason:"The rest timer, feedback, other sets and saved workout plan stay unchanged."},async()=>{
-      const stale={ok:false,reason:"review-invalid",message:"The workout or numbered set changed. Ask again before correcting it."};
-      const current=()=>!document.hidden&&Date.now()<expiry&&ACTIVE===workout&&guidedWorkoutKey(workout)===expected&&
-        workout.exercises[ei]===exercise&&exercise.sets[si]===set&&S.settings.units===values.u;
-      await waitForLocalActiveWrites();
-      if(!current())return stale;
-      if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)
-        return {ok:false,message:"Another workout update is saving. Try this review again in a moment."};
-      const draft=JSON.parse(expected);
-      Object.assign(draft.exercises[ei].sets[si],values);
-      const applied=guidedWorkoutKey(draft);
-      const unverified={ok:false,reason:"unverified",message:"I couldn’t verify that exact correction. Check Train before trying again; Undo wasn’t offered."};
-      guidedWrite=true;
-      try{
-        if(!await RWDB.compareAndPutActive(expected,draft))return stale;
-        const saved=await RWDB.get("kv","active").catch(()=>null);
-        if(!current()||guidedWorkoutKey(saved)!==applied){
-          if(ACTIVE===workout)activeSyncBase??=expected;
-          queueOtherWindowRefresh();
-          return unverified;
-        }
-        Object.assign(set,values);
-        return {ok:true,message:`Corrected ${label} to ${after}. Rest and feedback stayed unchanged.`,
-          undo:{type:"active",before:expected,after:applied,verifyReadback:true},
-          after:()=>{if(route()==="train")render();}};
-      }catch{
+  const spokenLabel=EXI.get(exercise.exId)?.n===exercise.name?label:null;
+  const safePrior=(value,min,max)=>value==null||value===""||guidedNumber(String(value),min,max);
+  const spoken=spokenLabel&&safePrior(set.r,1,200)&&safePrior(set.w,.01,2000)
+    ?`Review ${spokenLabel}. Previously ${before.replace(" · ",", ")}. Correct to ${after}. Nothing has changed.`:null;
+  const apply=async lease=>{
+    const stale={ok:false,reason:"review-invalid",message:"The workout or numbered set changed. Ask again before correcting it."};
+    const current=()=>!document.hidden&&Date.now()<expiry&&ACTIVE===workout&&guidedWorkoutKey(workout)===expected&&
+      workout.exercises[ei]===exercise&&exercise.sets[si]===set&&S.settings.units===values.u&&(!lease||lease());
+    await waitForLocalActiveWrites();
+    if(!current())return stale;
+    if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)
+      return {ok:false,message:"Another workout update is saving. Try this review again in a moment."};
+    const draft=JSON.parse(expected);
+    Object.assign(draft.exercises[ei].sets[si],values);
+    const applied=guidedWorkoutKey(draft);
+    const unverified={ok:false,reason:"unverified",message:"I couldn’t verify that exact correction. Check Train before trying again; Undo wasn’t offered."};
+    guidedWrite=true;
+    try{
+      if(!await RWDB.compareAndPutActive(expected,draft,lease?{lease:current}:undefined))return stale;
+      const saved=await RWDB.get("kv","active").catch(()=>null);
+      if(!current()||guidedWorkoutKey(saved)!==applied){
         if(ACTIVE===workout)activeSyncBase??=expected;
         queueOtherWindowRefresh();
         return unverified;
-      }finally{guidedWrite=false;}
-    },`Correct ${label} to ${after}? Open its review and choose Make this change. Nothing has changed yet.`);
+      }
+      Object.assign(set,values);
+      return {ok:true,message:`Corrected ${label} to ${after}. Rest and feedback stayed unchanged.`,
+        undo:{type:"active",before:expected,after:applied,verifyReadback:true},
+        after:()=>{if(route()==="train")render();}};
+    }catch{
+      if(ACTIVE===workout)activeSyncBase??=expected;
+      queueOtherWindowRefresh();
+      return unverified;
+    }finally{guidedWrite=false;}
+  };
+  return {ok:true,expected,expiry,label,before,after,exerciseName:exercise.name,spoken,apply};
+}
+async function coachNamedSetCorrection(q,request){
+  const review=await prepareNamedSetCorrection(request);
+  if(!review.ok)return namedSetCorrectionNoWrite(q,review.message);
+  const {label,before,after,exerciseName,apply}=review;
+  return offerCoachChange(q,{title:`Correct ${label}`,localSetCorrection:true,namedSetCorrection:true,
+    scopeLabel:"This completed set only",rows:[{label:exerciseName,before,after}],
+    reason:"The rest timer, feedback, other sets and saved workout plan stay unchanged."},()=>apply(),
+    `Correct ${label} to ${after}? Open its review and choose Make this change. Nothing has changed yet.`);
+}
+function offerGuidedNamedCorrectionUndo(result){
+  if(result?.ok!==true||!result.undo)return null;
+  result.after?.();
+  const workout=ACTIVE, rest=restEnd, expiry=Math.min(Date.now()+5000,rest>0?rest:Infinity);
+  let used=false, receipt;
+  const unavailable={ok:false,message:"Nothing was undone. This correction is no longer current."};
+  const current=()=>route()==="train"&&!document.hidden&&Date.now()<expiry&&ACTIVE===workout&&
+    restEnd===rest&&guidedWorkoutKey(workout)===result.undo.after;
+  const run=async (lease,spoken=false)=>{
+    if(used)return unavailable;
+    used=true;
+    if(spoken)receipt?.remove();
+    if(lease&&!lease())return unavailable;
+    try{
+      const undone=await COACH_UNDO.active(result.undo,lease);
+      return spoken&&undone?.ok?{...undone,undoTarget:result.undo.before}:undone;
+    }catch{
+      if(spoken){queueOtherWindowRefresh();return {ok:false,reason:"unverified"};}
+      return {ok:false,message:"I couldn’t undo the correction. Check Train."};
+    }
+  };
+  toast("Set corrected.",async()=>{
+    const undone=await run();
+    toast(undone.ok?"Correction undone.":undone.message);
+  });
+  receipt=document.querySelector(".toast");
+  return {undoByVoice(visible){
+    if(!receipt?.isConnected||!visible()||!current())return unavailable;
+    return run(()=>visible()&&current(),true);
+  }};
 }
 const skipWorkingSetUseButton="Use Make this change on that exact set review. Nothing was skipped.";
 const skipWorkingSetNoReview="There’s no skipped-set change waiting for confirmation. Use the button on any other review you mean.";
@@ -15722,7 +15771,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {
