@@ -20,9 +20,12 @@ window.RWGuidedSession = (() => {
     const separateSetRestReply=words=>/^(?:yes|yeah|yep|sure|ok|okay|confirm|do it|go ahead|apply it|save it|sounds good|no|nope|cancel)[.! ]*$/i.test(words.trim());
     const plannedIntervalWrite=type=>type==="start_reviewed_planned_intervals";
     const steadyStopWrite=type=>type==="stop_reviewed_steady_cardio";
-    const scopedCardioWrite=type=>plannedIntervalWrite(type)||steadyStopWrite(type);
+    const intervalStopWrite=type=>type==="stop_reviewed_interval_block";
+    const scopedCardioWrite=type=>plannedIntervalWrite(type)||steadyStopWrite(type)||intervalStopWrite(type);
+    const intervalStopNoWrite="No interval block was stopped. Check the exact timer in Train.";
     const steadyStopNoWrite="No cardio was stopped. Use the steady cardio timer in Train or request a fresh review.";
     const plannedIntervalNoWrite="Start the planned interval block in Train, or request a new spoken review. No interval timer started.";
+    const cardioNoWrite=type=>intervalStopWrite(type)?intervalStopNoWrite:steadyStopWrite(type)?steadyStopNoWrite:plannedIntervalNoWrite;
     const scopedWrite=type=>timedSetWrite(type)||setWithRestWrite(type)||scopedCardioWrite(type);
     const resting=()=>state().restPaused||state().restEnd>0;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
@@ -804,7 +807,7 @@ window.RWGuidedSession = (() => {
           endPrompt(target,false);
           scope.pending=null;
           render();
-          status(steadyStopWrite(target.scopedWorkoutReview.command.type)?steadyStopNoWrite:plannedIntervalNoWrite);
+          status(cardioNoWrite(target.scopedWorkoutReview.command.type));
         } else if (chained) {
           target.quietHandoff=true;
           status("Tap Type check-in to answer or skip "+(target.set?"this final set.":"the overall exercise."));
@@ -1171,6 +1174,14 @@ window.RWGuidedSession = (() => {
       return row&&row.exercise===exercise&&row.set===set&&completedHeartDraft(draft,set)?draft:null;
     }
     const unsavedIntervalHeartRate=(workout,exercise,set)=>exactCompletedHeartDraft(workout,exercise,set)?.bpm??null;
+    function hasCurrentIntervalHeartDraft(workout,timer,exercise,set){
+      if(workout!==state().ACTIVE)return false;
+      loadHeartDrafts();
+      const key=heartRowKey(workout,exercise,set), now=Date.now();
+      return [pendingHeartRateDrafts.get(key),heartRateDrafts.get(key)].some(draft=>draft&&
+        now>=draft.captured&&now-draft.captured<heartRateDraftMaxAge&&exactHeartDraftRow(draft,workout)?.set===set&&
+        sameHeartDraftRecovery(draft,workout,timer,exercise));
+    }
     function captureHeartDraft(target,bpm){
       const {workout,exercise,set}=target, clock=workout?.interval;
       const key=heartRowKey(workout,exercise,set), captured=Date.now();
@@ -1906,7 +1917,8 @@ window.RWGuidedSession = (() => {
         const valid=currentPrompt(prompt);
         const approval=text.toLowerCase().replace(/[.!]$/,"");
         const subject=scopedReviewSubject(pending);
-        const unchanged=subject==="this cardio stop"?"No cardio was stopped.":subject==="these intervals"?"No interval timer started.":
+        const unchanged=subject==="this interval stop"?"No interval block was stopped.":
+          subject==="this cardio stop"?"No cardio was stopped.":subject==="these intervals"?"No interval timer started.":
           subject==="this set and rest"?"Nothing was logged or started.":"Nothing was logged.";
         endPrompt(prompt,false);
         if(!valid||notice)return status("Voice review closed. "+unchanged);
@@ -1921,7 +1933,7 @@ window.RWGuidedSession = (() => {
         if(approval!=="confirm "+subject){
           if(scopedCardioWrite(pending.command?.type)){
             scope.pending=null;render();
-            return status(steadyStopWrite(pending.command.type)?steadyStopNoWrite:plannedIntervalNoWrite);
+            return status(cardioNoWrite(pending.command.type));
           }
           return status("Tap Confirm on the written review. "+unchanged+" "+pending.description);
         }
@@ -2119,7 +2131,8 @@ window.RWGuidedSession = (() => {
     const scopedReviewSubject=change=>change.kind==="assisted"?"this assisted set":
       timedSetWrite(change.command?.type)?"this timed set":
         plannedIntervalWrite(change.command?.type)?"these intervals":
-          steadyStopWrite(change.command?.type)?"this cardio stop":"this set and rest";
+          steadyStopWrite(change.command?.type)?"this cardio stop":
+            intervalStopWrite(change.command?.type)?"this interval stop":"this set and rest";
     function propose(change, text) {
       revokeTypedPortionLease();
       const createdAt=Date.now();
@@ -2162,7 +2175,7 @@ window.RWGuidedSession = (() => {
         return applyAssistedReview(old,approved?spokenApproval.visible:undefined);
       }
       if(scopedCardioWrite(old?.command?.type)&&!approved)
-        return status(steadyStopWrite(old.command.type)?steadyStopNoWrite:plannedIntervalNoWrite);
+        return status(cardioNoWrite(old.command.type));
       if(setWithRestWrite(old?.command?.type)&&!fromButton&&!approved)
         return status("Tap Confirm on the set and rest review. Nothing was logged or started. "+old.description);
       if(timedSetWrite(old?.command?.type)&&old.spokenOrigin&&!fromButton&&!approved)
@@ -2191,11 +2204,11 @@ window.RWGuidedSession = (() => {
         render();
         const failure = result?.reason === "storage" ? "I couldn’t save that. Try the command again."
           : "The workout or timer changed, or that action is unavailable.";
-        if(steadyStopWrite(old.command.type)){
-          const message=result?.message||steadyStopNoWrite;
+        if(steadyStopWrite(old.command.type)||intervalStopWrite(old.command.type)){
+          const message=result?.message||cardioNoWrite(old.command.type);
           if(result?.ok===true&&approved&&spokenApproval.visible()&&recognized===listenId&&
              state().ACTIVE===ACTIVE&&!ACTIVE.interval&&!scope.listening)
-            return say(message,true,false,true,"Cardio stopped and logged.");
+            return say(message,true,false,true,intervalStopWrite(old.command.type)?"Interval block stopped.":"Cardio stopped and logged.");
           return status(message);
         }
         if(plannedIntervalWrite(old.command.type))return status(result?.message||plannedIntervalNoWrite);
@@ -2386,26 +2399,28 @@ window.RWGuidedSession = (() => {
     async function submit(text, expectedPrompt, explicitFeedback = false, scopedReviewOrigin=null, nativeReview=false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       delete session.restFollowingLease;
-      if(/^(?:confirm|cancel) this cardio stop[.!]?$/i.test(text.trim())){
+      const intervalStopApproval=/^(?:confirm|cancel) this interval stop[.!]?$/i.test(text.trim());
+      if(intervalStopApproval||/^(?:confirm|cancel) this cardio stop[.!]?$/i.test(text.trim())){
         if(session.localTurn)session.localTurn.quiet=true;
-        return status(steadyStopNoWrite);
+        return status(intervalStopApproval?intervalStopNoWrite:steadyStopNoWrite);
       }
-      if(/^stop the current cardio timer[.!]?$/i.test(text.trim())){
-        const scope=session, origin=scopedReviewOrigin;
+      const intervalStop=/^stop the current interval block[.!]?$/i.test(text.trim());
+      if(intervalStop||/^stop the current cardio timer[.!]?$/i.test(text.trim())){
+        const scope=session, origin=scopedReviewOrigin, noChange=intervalStop?intervalStopNoWrite:steadyStopNoWrite;
         if(scope.localTurn)scope.localTurn.quiet=true;
         if(expectedPrompt||currentPrompt()||!origin||!canSpeakWorkoutReview(origin)||
-           Date.now()<origin.started||Date.now()-origin.started>=18000)return status(steadyStopNoWrite);
+           Date.now()<origin.started||Date.now()-origin.started>=18000)return status(noChange);
         invalidateUnscopedPainReview(scope);
         scope.applying=true;
         let review;
-        try{review=await dispatchAction({type:"review_stop_steady_cardio",target:origin.workoutKey,
+        try{review=await dispatchAction({type:intervalStop?"review_stop_interval_block":"review_stop_steady_cardio",target:origin.workoutKey,
           guidedReviewVisible:()=>canSpeakWorkoutReview(origin)});}
         catch{review=null;}
         finally{scope.applying=false;}
         if(scope!==session||!canSpeakWorkoutReview(origin))return;
-        if(!review?.ok)return status(review?.message||steadyStopNoWrite);
+        if(!review?.ok)return status(review?.message||noChange);
         return propose({kind:"action",privateRead:true,spokenOrigin:origin,
-          command:{type:"stop_reviewed_steady_cardio",workoutTarget:review.workoutTarget}},review.message);
+          command:{type:intervalStop?"stop_reviewed_interval_block":"stop_reviewed_steady_cardio",workoutTarget:review.workoutTarget}},review.message);
       }
       if(/^(?:confirm|cancel) these intervals[.!]?$/i.test(text.trim())){
         if(session.localTurn)session.localTurn.quiet=true;
@@ -2430,7 +2445,7 @@ window.RWGuidedSession = (() => {
           command:{type:"start_reviewed_planned_intervals",workoutTarget:review.workoutTarget}},review.message);
       }
       if(scopedCardioWrite(session.pending?.command?.type)){
-        const noChange=steadyStopWrite(session.pending.command.type)?steadyStopNoWrite:plannedIntervalNoWrite;
+        const noChange=cardioNoWrite(session.pending.command.type);
         if(/^cancel[.!]?$/i.test(text.trim()))invalidateUnscopedPainReview(session);
         return status(noChange);
       }
@@ -3141,7 +3156,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) { privateReviewEpoch++; silence(); } } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton:trusted=>session?.pending?.kind==="assisted"?confirm(trusted===true):scopedWrite(session?.pending?.command?.type)?trusted===true&&confirm(true):submit("confirm"), nextCue, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, exerciseDone, intervalDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton:trusted=>session?.pending?.kind==="assisted"?confirm(trusted===true):scopedWrite(session?.pending?.command?.type)?trusted===true&&confirm(true):submit("confirm"), nextCue, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

@@ -236,13 +236,13 @@ async def complete_shortcut_journey(browser):
             return await route.fulfill(json={"ok":True,"ai":False})
         return await route.continue_()
     await ctx.route("**/*",local_only)
-    await ctx.add_init_script("""window.journeyBridge=[];window.journeySpeech=[];
+    await ctx.add_init_script("""window.journeyBridge=[];window.journeySpeech=[];window.journeySpeechVoices=[];
       window.RW_NATIVE={guidedCoach:true,platform:'ios'};
       window.ReactNativeWebView={postMessage:raw=>journeyBridge.push(JSON.parse(raw))};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
       Object.defineProperty(window,'speechSynthesis',{value:{
         getVoices(){return [{name:'Fixture installed',lang:'en-US',localService:true}]},
-        cancel(){},speak(u){journeySpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+        cancel(){},speak(u){journeySpeech.push(u.text);journeySpeechVoices.push([u.text,u.voice?.name]);queueMicrotask(()=>u.onend?.());}
       }});""")
     page=await ctx.new_page()
     errors=[]
@@ -405,6 +405,11 @@ async def complete_shortcut_journey(browser):
     feedback=recap.get_by_role("region",name="Private workout feedback")
     assert not saved.get("overallFeedback")
     assert "Workout Coach Check-in" in await feedback.inner_text()
+    # The invitation is local and cannot capture a reply until another
+    # deliberate Shortcut. It also cannot contain an accepted full reply.
+    await page.wait_for_function("()=>journeySpeech.some(t=>t.startsWith('How did the whole workout feel?'))",timeout=2500)
+    assert await page.evaluate("()=>journeySpeech.filter(t=>t.startsWith('How did the whole workout feel?')).length")==1
+    assert len(await ids())==opening+2
     after_finish=len(await ids())
     await page.evaluate("""()=>{
       window.__rw.state.S.settings.guideConfirmationMic=false;
@@ -438,9 +443,15 @@ async def complete_shortcut_journey(browser):
     await expect(feedback.get_by_role("status")).to_contain_text("Nothing was saved",timeout=2500)
     assert await page.evaluate("()=>RWDB.all('sessions')")==rows
     assert (await active())["id"]=="new-workout"
+    assert not await page.evaluate("()=>journeySpeech.includes('Workout feedback saved.')")
     await page.evaluate("()=>RWDB.del('kv','active')")
     await command("Workout felt hard")
     await expect(feedback.get_by_role("status")).to_contain_text("Workout feedback saved",timeout=2500)
+    await page.wait_for_function("()=>journeySpeech.includes('Workout feedback saved.')",timeout=2500)
+    assert await page.evaluate("()=>journeySpeech.filter(t=>t==='Workout feedback saved.').length")==1
+    assert len(await ids())==after_finish+3
+    assert await page.evaluate("""()=>journeySpeechVoices.filter(([text])=>
+      text.startsWith('How did the whole workout feel?')||text==='Workout feedback saved.').map(([,name])=>name)""")==["Fixture installed","Fixture installed"]
     saved["overallFeedback"]={"version":1,"effort":None,"note":"Workout felt hard."}
     assert await page.evaluate("()=>RWDB.all('sessions')")==rows
     await reply(review_id,"Workout felt easy")
