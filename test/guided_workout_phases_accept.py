@@ -1,6 +1,7 @@
 """Browser checks for Guided Coach phase commands, including the native dictation bridge fixture."""
 import asyncio
 import os
+import re
 
 from playwright.async_api import async_playwright, expect
 
@@ -223,6 +224,118 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
     assert not forbidden and not errors,(forbidden,errors)
     await ctx.close()
     print(f"PASS natural Guided interval handoff: {mode}; no unsolicited mic, clock or phase write.")
+
+async def steady_start_shortcut(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[]
+    async def local_only(route):
+        req=route.request
+        if req.method!="GET" or not req.url.startswith(BASE+"/"):
+            blocked.append(req.url)
+            return await route.abort()
+        if req.url.split("?")[0].endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        return await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.journeyBridge=[];window.journeySpeech=[];window.journeySpeechVoices=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>journeyBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices(){return [{name:'Fixture installed',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){journeySpeech.push(u.text);journeySpeechVoices.push([u.text,u.voice?.name]);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,guideQuiet:false,guideAutoStart:false,guideEffort:false,
+        guideSpoken:true,guidedWarmupOffer:false,guideHeartRate:false,guideCardio:false,intervalCountdown:false,deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true,
+        coachMicMuted:false,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'planned-steady',name:'Steady workout',start:Date.now()-60000,swaps:[],
+        prePost:{version:1,warmup:{status:'skipped',category:'general',at:Date.now()-20000}},
+        exercises:[{uid:'bike',exId:'spin-bike-steady',name:'Private stationary bike',kind:'cardio',
+          target:{sets:1,reps:'7 min',rest:0},sets:[{id:'steady',t:'n',done:false}]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").uncheck()
+    await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
+    await page.locator("#guideConfirmationMic").check()
+    await page.locator("#guideStart").click()
+    status=page.locator("#guidedStatus")
+    phase=page.get_by_role("region",name="Workout preparation and recovery")
+    active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    ids=lambda:page.evaluate("()=>journeyBridge.filter(x=>x.type==='guidedListen').map(x=>x.id)")
+    async def reply(ident,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[ident,text])
+    async def await_listen(count):
+        await page.wait_for_function("n=>journeyBridge.filter(x=>x.type==='guidedListen').length===n",arg=count,timeout=2500)
+        return (await ids())[-1]
+    async def command(text):
+        count=len(await ids())
+        await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake'))")
+        ident=await await_listen(count+1)
+        await reply(ident,text)
+        return ident
+    initial=await active()
+    await command("start the planned steady cardio")
+    await expect(status).to_contain_text("Private stationary bike",timeout=2500)
+    await page.wait_for_function("()=>journeySpeech.some(t=>t.includes('420 seconds')&&t.includes('steady cardio start'))",timeout=2500)
+    assert len(await ids())==1 and await active()==initial
+    assert not await page.evaluate("()=>journeySpeech.some(t=>t.includes('Private stationary bike'))")
+    await command("yes")
+    await expect(status).to_contain_text("No steady cardio timer started",timeout=2500)
+    assert await active()==initial
+    await page.clock.fast_forward(2100)
+    await command("start the planned steady cardio")
+    await page.wait_for_function("()=>journeySpeech.filter(t=>t.includes('steady cardio start')).length===2",timeout=2500)
+    await page.clock.fast_forward(31000)
+    await command("confirm this steady cardio start")
+    assert await active()==initial
+    stale=await command("start the planned steady cardio")
+    await page.wait_for_function("()=>journeySpeech.filter(t=>t.includes('steady cardio start')).length===3",timeout=2500)
+    await reply(stale,"confirm this steady cardio start")
+    assert await active()==initial
+    await command("confirm this steady cardio start")
+    await expect(status).to_contain_text("Started steady cardio",timeout=2500)
+    latest=await active()
+    timer=latest["interval"]
+    assert timer["steady"] is True and timer["sets"]==["steady"] and timer["work"]==420 and timer["recovery"]==0
+    assert latest["exercises"]==initial["exercises"] and not await page.evaluate("()=>RWDB.all('sessions')")
+    assert len(await ids())==6 and not blocked and not errors,(blocked,errors)
+    await page.clock.fast_forward(2100)
+    await command("start the planned steady cardio")
+    await expect(status).to_contain_text("No steady cardio timer started",timeout=2500)
+    assert await active()==latest and len(await ids())==7
+    # No reload between the two actions: the in-memory workout must match
+    # the original persisted snapshot even when restEnd was absent at start.
+    await page.clock.fast_forward(12000)
+    old=await command("stop the current cardio timer")
+    await expect(status).to_contain_text(re.compile(r"Stop the cardio timer for|Listening for confirm or cancel"),timeout=2500)
+    await page.clock.run_for(250)
+    fresh=await await_listen(9)
+    assert await active()==latest
+    await reply(old,"confirm this cardio stop")
+    assert await active()==latest
+    await reply(fresh,"confirm this cardio stop")
+    await expect(status).to_contain_text("Cardio stopped and logged",timeout=2500)
+    stopped=await active()
+    row=stopped["exercises"][0]["sets"][0]
+    seconds=int(timer["work"]+(row["at"]-timer["end"])/1000)
+    assert 10<=seconds<=30 and row["id"]=="steady" and row["done"] and row["min"]==f"{seconds/60:.2f}"
+    assert not any(key in row for key in ("hr","dist")) and "interval" not in stopped
+    assert stopped["exercises"][0]["feedback"]["stoppedEarly"] is True
+    assert len(stopped["exercises"][0]["sets"])==1 and not await page.evaluate("()=>RWDB.all('sessions')")
+    assert not blocked and not errors,(blocked,errors)
+    await ctx.close()
+    print("PASS Chromium mock native: deliberate steady-cardio start and early stop, exact clock and records, no stale/ambient write")
 
 async def complete_shortcut_journey(browser):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -1042,6 +1155,7 @@ async def main():
 
         for mode in ("cooldown","panel","feedback","feedback-skip","remaining"):
             await natural_interval_offers_optional_cooldown(browser,mode)
+        await steady_start_shortcut(browser)
         await complete_shortcut_journey(browser)
         await authored_phase_shortcut_steps(browser)
         await authored_phase_shortcut_steps(browser,warmup=True)
