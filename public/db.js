@@ -71,8 +71,25 @@ window.RWDB = (() => {
     const date=new Date(day+"T12:00:00Z");
     return Number.isFinite(+date)&&date.toISOString().slice(0,10)===day;
   }
+  // A training day is a local civil day with a user-selected rollover.
+  // Calendar timestamps remain unchanged; Date's local constructors preserve
+  // civil dates across DST and use the first occurrence of a repeated hour.
+  const workoutDayStart=state=>{
+    const value=state?.settings?.workoutDayStart;
+    return typeof value==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)?value:"00:00";
+  };
+  function workoutBoundary(day,state,offset=0){
+    const [hours,minutes]=workoutDayStart(state).split(":").map(Number);
+    return new Date(day.getFullYear(),day.getMonth(),day.getDate()+offset,hours,minutes,0,0);
+  }
+  function workoutDate(now,state){
+    const day=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+    if(+now<+workoutBoundary(day,state))day.setDate(day.getDate()-1);
+    return day;
+  }
+
   const scheduleStamp=state=>JSON.stringify({program:state?.activeProgramId??null,start:state?.startDate??null,
-    pause:!!state?.pause,overrides:state?.dayOverrides||{},dismissed:state?.missedDismissed||{}});
+    pause:!!state?.pause,overrides:state?.dayOverrides||{},dismissed:state?.missedDismissed||{},workoutDayStart:workoutDayStart(state)});
   function applyingIntervalClock(current,next,transition,now){
     if(!["pause","resume"].includes(transition)||!current?.interval||!next?.interval||
        current.phaseTimer!=null||current.outdoorRun!=null||current.restPausedMs!=null||
@@ -106,10 +123,10 @@ window.RWDB = (() => {
   return {
     // Messages from other windows only: a BroadcastChannel never delivers to the instance that posted.
     onOtherWindowWrite: fn => { if (channel) channel.onmessage = event => fn(event.data); },
-    scheduleStamp,
+    scheduleStamp,workoutDayStart,workoutDate,workoutBoundary,
     compareAndStartScheduledWorkout: async (guard,draft,stillCurrent) => {
       const no=reason=>({saved:false,reason});
-      const {programId,programExpected,scheduleExpected,localDay,validUntil,wk,dow}=guard||{};
+      const {programId,programExpected,scheduleExpected,localDay,validUntil,wk,dow,dayStart="00:00"}=guard||{};
       if(typeof programId!=="string"||!programId||typeof programExpected!=="string"||!programExpected||
         typeof scheduleExpected!=="string"||!scheduleExpected||typeof localDay!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(localDay)||
         !Number.isFinite(validUntil)||!Number.isSafeInteger(wk)||wk<1||!Number.isInteger(dow)||dow<0||dow>6||
@@ -118,7 +135,7 @@ window.RWDB = (() => {
       let workout;
       try{workout=structuredClone(draft);}catch{return no("invalid");}
       const currentTime=()=>{
-        const now=Date.now(), date=new Date(now);
+        const now=Date.now(), date=workoutDate(new Date(now),{settings:{workoutDayStart:dayStart}});
         const today=[date.getFullYear(),date.getMonth()+1,date.getDate()].map((part,i)=>String(part).padStart(i?2:4,"0")).join("-");
         return now<validUntil&&today===localDay;
       };
@@ -137,7 +154,7 @@ window.RWDB = (() => {
           try{
             if(active.result!=null){result=no("active");return;}
             const state=settings.result, plan=program.result;
-            if(!state||state.activeProgramId!==programId||state.pause||scheduleStamp(state)!==scheduleExpected||
+            if(!state||state.activeProgramId!==programId||state.pause||scheduleStamp(state)!==scheduleExpected||workoutDayStart(state)!==dayStart||
                plan?.id!==programId||JSON.stringify(plan)!==programExpected)return;
             // nextPlanned treats any saved row for this occurrence as resolved, including skipped workouts.
             if(history.result.some(session=>session?.programId===programId&&session.wk===wk&&session.dow===dow)){
@@ -210,6 +227,26 @@ window.RWDB = (() => {
           write.onerror = () => reject(write.error);
           write.onsuccess = () => resolve({saved:true,weightChanged,weight:updated.profile?.weightLb});
         } catch (error) { reject(error); store.transaction.abort(); }
+      };
+    })),
+    // Update only the reviewed setting, never a stale copy of the entire state.
+    compareAndPutCoachSetting: (key,expected,value,fallback) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const valid=key==="workoutDayStart"?v=>typeof v==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v):
+        ["sound","intervalCountdown","announceRecords"].includes(key)?v=>typeof v==="boolean":null;
+      if(!valid||!valid(expected)||!valid(value))return resolve({saved:false,reason:"invalid"});
+      const read=store.get("state");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        try{
+          const latest=read.result||fallback;
+          if(!latest||typeof latest!=="object")return resolve({saved:false,reason:"missing"});
+          const current=key==="workoutDayStart"?workoutDayStart(latest):
+            typeof latest.settings?.[key]==="boolean"?latest.settings[key]:key!=="announceRecords";
+          if(current!==expected)return resolve({saved:false,reason:"stale",current});
+          const updated={...latest,settings:{...latest.settings,[key]:value}};
+          const write=store.put(updated,"state");
+          write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true,value});
+        }catch(error){reject(error);store.transaction.abort();}
       };
     })),
     compareAndPutGymProfiles: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
@@ -314,7 +351,7 @@ window.RWDB = (() => {
         };
       });
     },
-    compareAndPutScheduledProgram: async (id,expected,next,{startDate,validFrom=0,validUntil,dayOverridesKey,matchesOccurrence})=>{
+    compareAndPutScheduledProgram: async (id,expected,next,{startDate,validFrom=0,validUntil,dayOverridesKey,matchesOccurrence,dayStart})=>{
       const db=await open();
       return new Promise((resolve,reject)=>{
         const exact=typeof matchesOccurrence==="function";
@@ -328,7 +365,7 @@ window.RWDB = (() => {
         settings.onsuccess=()=>{
           const s=settings.result;
           const inWindow=()=>{const now=Date.now();return now>=validFrom&&now<validUntil;};
-          if(!s||s.activeProgramId!==id||s.startDate!==startDate||s.pause||!inWindow()||
+          if(!s||s.activeProgramId!==id||s.startDate!==startDate||s.pause||!inWindow()||(dayStart!==undefined&&workoutDayStart(s)!==dayStart)||
              (dayOverridesKey!==undefined&&JSON.stringify(s.dayOverrides??null)!==dayOverridesKey))return;
           const program=programs.get(id);
           program.onsuccess=()=>{
