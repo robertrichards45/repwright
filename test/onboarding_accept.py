@@ -20,7 +20,7 @@ async def main():
         # Generic welcome: four start paths and an AI disclosure; nothing owner-specific on Today or Plans.
         card = page.locator(".fp-welcome")
         await expect(card).to_be_visible()
-        for label in ["Build a plan with Coach", "Build my own", "Bring my history", "Start a blank workout"]:
+        for label in ["Build a plan with Coach", "Build my own", "Bring my history", "Start blank workout"]:
             await expect(card).to_contain_text(label)
         await expect(card).to_contain_text("Everything works without AI")
         for route in ["#today", "#plan"]:
@@ -45,7 +45,7 @@ async def main():
         await page.goto(BASE + "/#today"); await page.locator(".fp-welcome a", has_text="Bring my history").click()
         assert page.url.endswith("#connect"), page.url
         await page.goto(BASE + "/#today")
-        await page.get_by_role("button", name="Start a blank workout").first.click(); await page.wait_for_timeout(400)
+        await page.get_by_role("button", name="Start blank workout").first.click(); await page.wait_for_timeout(400)
         assert await page.evaluate("async () => !!(await RWDB.get('kv','active'))")
         await page.evaluate("async () => { await RWDB.del('kv','active'); }")
 
