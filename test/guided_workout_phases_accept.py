@@ -96,6 +96,124 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
     await ctx.close()
     print(f"PASS natural Guided interval handoff: {mode}; no unsolicited mic, clock or phase write.")
 
+async def complete_shortcut_journey(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[]
+    async def local_only(route):
+        req=route.request
+        if req.method!="GET" or not req.url.startswith(BASE+"/"):
+            blocked.append(req.url)
+            return await route.abort()
+        if req.url.split("?")[0].endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        return await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.journeyBridge=[];window.journeySpeech=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>journeyBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices(){return [{name:'Fixture installed',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){journeySpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,guideQuiet:false,guideAutoStart:false,guideEffort:true,
+        guideSpoken:true,deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true,
+        coachMicMuted:false,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'whole-shortcut',name:'Hands-free strength',start:Date.now()-600000,
+        swaps:[],phaseTargets:{version:1,warmup:2,cooldown:2},
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:1,reps:'8',rest:30},sets:[{id:'one',t:'n',u:'lb',r:'',w:'',done:false}]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").check()
+    await page.locator("#guideConfirmationMic").check()
+    await page.locator("#guideStart").click()
+    status=page.locator("#guidedStatus")
+    phase=page.get_by_role("region",name="Workout preparation and recovery")
+    active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    ids=lambda:page.evaluate("()=>journeyBridge.filter(x=>x.type==='guidedListen').map(x=>x.id)")
+    async def reply(ident,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[ident,text])
+    async def await_listen(count):
+        await page.wait_for_function("n=>journeyBridge.filter(x=>x.type==='guidedListen').length===n",arg=count,timeout=2500)
+        return (await ids())[-1]
+    async def command(text):
+        count=len(await ids())
+        await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake'))")
+        ident=await await_listen(count+1)
+        await reply(ident,text)
+        return ident
+    # No click, key, mic button or typed input from this point on. The mock
+    # names and timestamps match RN's existing one-shot recognition events.
+    initial=await active()
+    opening=len(await ids())
+    stale=await command("log warm-up for two minutes")
+    await expect(status).to_contain_text("Listening for confirm or cancel",timeout=2500)
+    await reply(stale,"confirm")
+    assert await active()==initial
+    await reply(await await_listen(opening+2),"confirm")
+    await expect(phase).to_contain_text("Warm-up: 2 min",timeout=2500)
+    assert (await active())["prePost"]["warmup"]["minutes"]==2
+
+    count=len(await ids())
+    await command("First set done: eight reps at 135 pounds, then rest for 45 seconds")
+    await page.wait_for_function("()=>journeySpeech.some(t=>t.includes('45-second rest timer'))",timeout=2500)
+    confirmation=await await_listen(count+2)
+    await reply(stale,"confirm this set and rest")
+    assert not (await active())["exercises"][0]["sets"][0]["done"]
+    await reply(confirmation,"confirm this set and rest")
+    await page.wait_for_function("()=>journeyBridge.some(x=>x.type==='restStart'&&x.seconds===45)",timeout=2500)
+    workout=await active()
+    row=workout["exercises"][0]["sets"][0]
+    assert row["done"] and row["w"]=="135" and row["r"]=="8"
+    assert workout["restEnd"]==row["at"]+45000 and workout["restSource"]["set"]=="one"
+
+    await page.wait_for_function("()=>journeySpeech.some(t=>t.includes('How did that set feel'))",timeout=2500)
+    feedback=await await_listen(count+3)
+    await reply(feedback,"This set felt hard, and I had zero reps left")
+    await expect(status).to_contain_text("0 reps in reserve",timeout=2500)
+    row=(await active())["exercises"][0]["sets"][0]
+    assert row["rir"]==0 and row["feedback"]["effort"]=="hard"
+    await command("skip")
+    await expect(status).to_contain_text("Feedback skipped",timeout=2500)
+    await page.clock.fast_forward(46000)
+    await command("what’s next?")
+    await expect(status).to_contain_text("cool-down",timeout=2500)
+    opening=len(await ids())
+    await command("log cool-down for two minutes")
+    await reply(await await_listen(opening+2),"confirm")
+    await expect(phase).to_contain_text("Cool-down: 2 min",timeout=2500)
+    opening=len(await ids())
+    await command("finish workout")
+    await page.wait_for_function("()=>journeySpeech.some(t=>t.includes('Finish the workout and save'))",timeout=2500)
+    await reply(await await_listen(opening+2),"confirm")
+    await expect(page.locator("#sheet")).to_contain_text("Workout complete",timeout=2500)
+    rows=await page.evaluate("()=>RWDB.all('sessions')")
+    assert len(rows)==1 and rows[0][0]=="whole-shortcut",rows
+    saved=rows[0][1]
+    assert saved["setCount"]==1 and saved["volumeLb"]==1080
+    assert saved["prePost"]["warmup"]["minutes"]==2 and saved["prePost"]["cooldown"]["minutes"]==2
+    actual=saved["exercises"][0]["sets"][0]
+    assert actual["rir"]==0 and actual["feedback"]["effort"]=="hard"
+    assert not await active()
+    await reply(confirmation,"confirm this set and rest")
+    assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+    assert await page.evaluate("()=>journeyBridge.filter(x=>x.type==='restStart').map(x=>x.seconds)")==[45]
+    assert not blocked and not errors,(blocked,errors)
+    await ctx.close()
+    print("PASS Guided mock hands-free journey: explicit Shortcut/voice only after setup, exact local warm-up, set/rest, feedback, cool-down and History.")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -669,6 +787,7 @@ async def main():
 
         for mode in ("cooldown","panel","feedback","feedback-skip","remaining"):
             await natural_interval_offers_optional_cooldown(browser,mode)
+        await complete_shortcut_journey(browser)
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 

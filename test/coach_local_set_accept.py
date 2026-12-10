@@ -1060,6 +1060,124 @@ async def timed_guided_review(browser):
     assert posted==[] and errors==[],(posted,errors)
     await ctx.close()
 
+async def voiced_timed_hold_review(browser):
+    """Review and commit a measured set and its one-time rest together."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                  service_workers="block",timezone_id="UTC")
+    posted=[]
+    async def local_only(route):
+        request=route.request
+        if not request.url.startswith(BASE+"/"):
+            return await route.abort()
+        if request.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"provider":"openai","passcode":False})
+        if request.method=="POST":
+            posted.append(request.url)
+            return await route.abort()
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true};window.atomicRestBridge=[];
+      window.ReactNativeWebView={postMessage:raw=>atomicRestBridge.push(JSON.parse(raw))};
+      window.privateSetSpeech=[];
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices(){return [{name:'Installed Coach fixture',localService:true,lang:'en-US'}]},cancel(){},
+        speak(u){privateSetSpeech.push(u.text);window.finishPrivateSummary=()=>u.onend?.();}
+      }});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S,now=Date.now();
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
+        guideEffort:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'voice-timed-hold',name:'Timed hold fixture',start:now-600000,swaps:[],
+        exercises:[{uid:'plank',exId:'front-plank',name:'Front plank',kind:'time',
+          target:{sets:2,reps:'30 sec',rest:0},sets:[
+            {id:'first',t:'n',done:false,sec:''},{id:'second',t:'n',done:false,sec:''}]}]});
+    }""")
+    await page.goto(BASE+"/#train")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.locator("#guideConfirmationMic").check()
+    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.evaluate("""()=>Object.assign(window.__rw.state.S.settings,
+          {deviceVoiceFallback:true,deviceRoutineReadback:true})""")
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    checkin=page.get_by_role("dialog",name="Coach check-in")
+    status=page.locator("#guidedStatus")
+    confirm=page.locator('[data-act="guideConfirm"]')
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    async def tell(text):
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await checkin.get_by_role("textbox",name="Command or question").fill(text)
+        await checkin.get_by_role("button",name="Send",exact=True).click()
+    baseline=await read()
+    listens=lambda:page.evaluate("()=>atomicRestBridge.filter(x=>x.type==='guidedListen')")
+    async def result(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    async def request(n, *, shortcut=False):
+        if shortcut:
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        else:
+            await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await result((await listens())[-1]["id"],"First set done: forty-five seconds")
+        await expect(confirm).to_be_visible()
+        await page.wait_for_function("n=>privateSetSpeech.filter(x=>x.includes('45 seconds')).length===n",arg=n)
+    await request(1)
+    assert len(await listens())==1 and await read()==baseline
+    await result((await listens())[-1]["id"],"confirm this timed set")
+    assert len(await listens())==1 and await read()==baseline
+    await confirm.evaluate("button=>button.click()")
+    assert await read()==baseline
+    await page.evaluate("()=>window.finishPrivateSummary()")
+    await page.wait_for_function("()=>atomicRestBridge.filter(x=>x.type==='guidedListen').length===2")
+    await result((await listens())[-1]["id"],"yes")
+    await tell("confirm this timed set")
+    await expect(status).to_contain_text("Use the buttons on the exact timed set review.")
+    assert await read()==baseline and len(await listens())==2
+    await tell("cancel")
+    await page.clock.set_fixed_time("2026-12-07T12:00:17Z")
+    await request(2)
+    await page.evaluate("()=>window.finishPrivateSummary()")
+    await page.wait_for_function("()=>atomicRestBridge.filter(x=>x.type==='guidedListen').length===4")
+    await page.evaluate("""()=>{
+      const write=RWDB.compareAndPutActive;
+      RWDB.compareAndPutActive=(...args)=>{
+        RWDB.compareAndPutActive=write;
+        return new Promise(resolve=>window.releaseTimedApproval=()=>resolve(write(...args)));
+      };
+    }""")
+    await result((await listens())[-1]["id"],"confirm this timed set")
+    await page.wait_for_function("()=>typeof window.releaseTimedApproval==='function'")
+    await page.goto(BASE+"/#progress")
+    await page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+    await page.goto(BASE+"/#train")
+    await page.evaluate("()=>window.releaseTimedApproval()")
+    await expect(status).to_contain_text("Check Train before trying again.")
+    assert await read()==baseline
+
+    await page.clock.set_fixed_time("2026-12-07T12:00:34Z")
+    await request(3,shortcut=True)
+    await page.evaluate("()=>window.finishPrivateSummary()")
+    await page.wait_for_function("()=>atomicRestBridge.filter(x=>x.type==='guidedListen').length===6")
+    id=(await listens())[-1]["id"]
+    await result("old","confirm this timed set")
+    assert await read()==baseline
+    await result(id,"confirm this timed set")
+    await result(id,"confirm this timed set")
+    await expect(status).to_contain_text("Saved Front plank, set 1: 45 seconds.")
+    stored=await read()
+    first,second=stored[0]["exercises"][0]["sets"]
+    assert first["id"]=="first" and first["sec"]=="45" and first["done"] is True and not first.get("r"),first
+    assert second==baseline[0]["exercises"][0]["sets"][1] and stored[1]==baseline[1]
+    assert len(await listens())==6 and not posted,posted
+    await ctx.close()
+
 async def numbered_set_once_rest(browser,*,spoken=False):
     """Review and commit a measured set and its one-time rest together."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
@@ -1391,7 +1509,7 @@ async def current_pain_is_not_retroactive_feedback(browser):
     await ctx.close()
 
 
-async def guided_exact_assistance(browser):
+async def guided_exact_assistance(browser, *, spoken=False):
     """Explicit, opt-in assisted reps cannot be confused with lifted weight."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},has_touch=True,is_mobile=True,service_workers="block")
     blocked=[]
@@ -1401,13 +1519,21 @@ async def guided_exact_assistance(browser):
             blocked.append((route.request.method,url))
             return await route.abort()
         if url.endswith("/api/health"):
-            return await route.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            return await route.fulfill(json={"ok":True,"ai":not spoken,"provider":"openai","passcode":False})
         return await route.continue_()
     await ctx.route("**/*",local)
     await ctx.add_init_script("""window.assistanceBridge=[];
       window.RW_NATIVE={guidedCoach:true,platform:'ios'};
       window.ReactNativeWebView={postMessage:raw=>assistanceBridge.push(JSON.parse(raw))};""")
+    if spoken:
+        await ctx.add_init_script("""window.assistedSpeech=[];
+          window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+          Object.defineProperty(window,'speechSynthesis',{value:{
+            getVoices(){return [{name:'Installed assisted fixture',localService:true,lang:'en-US'}]},cancel(){},
+            speak(u){assistedSpeech.push(u.text);window.endAssistedSummary=()=>u.onend?.();}
+          }});""")
     page=await ctx.new_page()
+    page.set_default_timeout(8000)
     await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
@@ -1424,7 +1550,11 @@ async def guided_exact_assistance(browser):
     }""")
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Speak workout cues",exact=True).set_checked(spoken)
+    if spoken:
+        await page.locator("#guideConfirmationMic").check()
+        await page.evaluate("""()=>Object.assign(window.__rw.state.S.settings,
+          {deviceVoiceFallback:true,deviceRoutineReadback:true})""")
     await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     async def say(words):
@@ -1438,38 +1568,82 @@ async def guided_exact_assistance(browser):
     status=page.locator("#guidedStatus")
     confirm=page.locator('[data-act="guideConfirm"]')
     exact="Set 1 done: 8 reps with 40 pounds of assistance"
-    await say(exact)
-    await expect(status).to_contain_text("8 reps with 40 lb of assistance")
-    await expect(confirm).to_be_visible()
-    assert await read()==baseline
-    await confirm.evaluate("element=>element.click()")
-    assert await read()==baseline
-    await say("yes")
-    await expect(status).to_contain_text("Tap Confirm on the assistance review")
-    assert await read()==baseline
-    await say("cancel")
-    await expect(confirm).to_have_count(0)
-    for words in ("Set 2 done: 8 reps with 40 pounds of assistance",
-                  "Set 1 done: 8 reps with 40 kilograms of assistance",
-                  "First set done: 8 reps at 40 pounds","I did 8 reps",
-                  "first set done, eight reps with forty pounds assistance",
-                  "first set done, eight reps with forty pounds of assistance and rest for thirty seconds"):
-        await say(words)
-        await expect(status).to_contain_text("Nothing was logged")
-        await expect(confirm).to_have_count(0)
+    if spoken:
+        listens=lambda:page.evaluate("()=>assistanceBridge.filter(x=>x.type==='guidedListen')")
+        async def result(id,text):
+            await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+        async def review(n):
+            await page.get_by_role("button",name="Voice check-in",exact=True).click()
+            await result((await listens())[-1]["id"],exact)
+            await expect(confirm).to_be_visible()
+            await page.wait_for_function("n=>assistedSpeech.filter(x=>x.includes('40 lb of assistance')).length===n",arg=n)
+            await result((await listens())[-1]["id"],"confirm this assisted set")
+            assert len(await listens())==2*n-1 and await read()==baseline
+            await page.evaluate("()=>window.endAssistedSummary()")
+            await page.wait_for_function("n=>assistanceBridge.filter(x=>x.type==='guidedListen').length===2*n",arg=n)
+            return (await listens())[-1]["id"]
+        first=await review(1)
+        await result(first,"yes")
+        await say("confirm this assisted set")
+        await expect(status).to_contain_text("Use the buttons on the exact assisted set review")
+        await confirm.evaluate("button=>button.click()")
         assert await read()==baseline
-    assert await page.evaluate("()=>assistanceBridge.filter(x=>x.type==='guidedListen').length")==0
-    # Preserve the existing echo window instead of making assistance bypass it.
-    await page.clock.run_for(16000)
-    await page.get_by_role("button",name="Voice check-in",exact=True).click()
-    await page.evaluate("""text=>{
-      const request=assistanceBridge.findLast(x=>x.type==='guidedListen');
-      if(!request)throw Error('Missing explicit dictation request');
-      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:request.id,text}}));
-    }""","first set done, eight reps with forty pounds of assistance")
-    await expect(confirm).to_be_visible()
-    assert await read()==baseline
-    await confirm.click()
+        await say("cancel")
+        await page.clock.run_for(17000)
+        stale=await review(2)
+        await page.evaluate("""()=>{
+          const put=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=(...args)=>{
+            RWDB.compareAndPutActive=put;
+            return new Promise(resolve=>window.releaseAssistance=()=>resolve(put(...args)));
+          };
+        }""")
+        await result(stale,"confirm this assisted set")
+        await page.wait_for_function("()=>typeof window.releaseAssistance==='function'")
+        await page.get_by_role("button",name="Mute microphone",exact=True).click()
+        await page.evaluate("()=>window.releaseAssistance()")
+        await expect(status).to_contain_text("Nothing was logged")
+        assert await read()==baseline
+        await page.get_by_role("button",name="Unmute microphone",exact=True).click()
+        await page.clock.run_for(17000)
+        final=await review(3)
+        await result(stale,"confirm this assisted set")
+        assert await read()==baseline
+        await result(final,"confirm this assisted set")
+        await result(final,"confirm this assisted set")
+    else:
+        await say(exact)
+        await expect(status).to_contain_text("8 reps with 40 lb of assistance")
+        await expect(confirm).to_be_visible()
+        assert await read()==baseline
+        await confirm.evaluate("element=>element.click()")
+        assert await read()==baseline
+        await say("yes")
+        await expect(status).to_contain_text("Tap Confirm on the assistance review")
+        assert await read()==baseline
+        await say("cancel")
+        await expect(confirm).to_have_count(0)
+        for words in ("Set 2 done: 8 reps with 40 pounds of assistance",
+                      "Set 1 done: 8 reps with 40 kilograms of assistance",
+                      "First set done: 8 reps at 40 pounds","I did 8 reps",
+                      "first set done, eight reps with forty pounds assistance",
+                      "first set done, eight reps with forty pounds of assistance and rest for thirty seconds"):
+            await say(words)
+            await expect(status).to_contain_text("Nothing was logged")
+            await expect(confirm).to_have_count(0)
+            assert await read()==baseline
+        assert await page.evaluate("()=>assistanceBridge.filter(x=>x.type==='guidedListen').length")==0
+        # Preserve the existing echo window instead of making assistance bypass it.
+        await page.clock.run_for(16000)
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await page.evaluate("""text=>{
+          const request=assistanceBridge.findLast(x=>x.type==='guidedListen');
+          if(!request)throw Error('Missing explicit dictation request');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:request.id,text}}));
+        }""","first set done, eight reps with forty pounds of assistance")
+        await expect(confirm).to_be_visible()
+        assert await read()==baseline
+        await confirm.click()
     await expect(status).to_contain_text("Logged Assisted pull-up, set 1: 8 reps with 40 lb of assistance")
     after=await read()
     row=after["exercises"][0]["sets"][0]
@@ -1478,7 +1652,9 @@ async def guided_exact_assistance(browser):
     await say(exact)
     await expect(status).to_contain_text("Nothing was logged")
     assert await read()==after
-    assert await page.evaluate("()=>assistanceBridge.filter(x=>x.type==='guidedListen').length")==1
+    assert await page.evaluate("()=>assistanceBridge.filter(x=>x.type==='guidedListen').length")==(6 if spoken else 1)
+    if spoken:
+        assert await page.evaluate("()=>assistanceBridge.filter(x=>x.type==='restStart').map(x=>x.seconds)")==[120]
     await page.reload()
     assert await read()==after
     await page.locator('[data-act="finishW"]').first.click()
@@ -1676,6 +1852,7 @@ async def main():
         await built_in_front_plank(browser)
         await scheduled_hollow_hold(browser)
         await timed_guided_review(browser)
+        await voiced_timed_hold_review(browser)
         await current_pain_is_not_retroactive_feedback(browser)
         await guided_superset_set_order(browser)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
@@ -1936,6 +2113,7 @@ async def main():
         assert after_timed[1]==before_timed[1] and paid==[] and errors==[]
 
         await guided_exact_assistance(browser)
+        await guided_exact_assistance(browser,spoken=True)
         await numbered_set_once_rest(browser)
         await numbered_set_once_rest(browser,spoken=True)
         await paired_cardio_metrics(browser)
