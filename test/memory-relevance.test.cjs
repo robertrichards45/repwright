@@ -113,3 +113,20 @@ test("outbound workout feedback never exports notes or non-structured additions"
   assert.deepStrictEqual(M.safeWorkoutFeedback({effort:"",stoppedEarly:undefined,actualMinutes:NaN}),undefined);
   assert.deepStrictEqual(M.safeWorkoutFeedback(Object.create({effort:"easy",stoppedEarly:true,actualMinutes:5})),undefined);
 });
+
+test("explicit avoid preferences survive a crowded relevance window without expanding cloud context", () => {
+  const notes=[
+    {id:"avoid",text:"Avoid deep lunges",kind:"dislike",created:1,updated:1},
+    ...Array.from({length:20},(_,i)=>({id:"ordinary-"+i,text:"Neutral grip bench press "+i,kind:"note",created:i+2,updated:i+2}))
+  ];
+  for(const q of ["bench press neutral grip",""]){
+    const result=M.relevant(notes,q);
+    assert.strictEqual(result.length,15);
+    assert.ok(result.some(e=>e.id==="avoid"));
+    assert.ok(result.some(e=>e.id==="ordinary-19"));
+    assert.match(M.promptBlock(notes,q),/Avoid deep lunges/);
+  }
+  assert.deepStrictEqual(M.relevant(notes,"bench press",1).map(e=>e.id),["avoid"]);
+  const onlyAvoid=Array.from({length:20},(_,i)=>({id:"avoid-"+i,text:"Avoid movement "+i,kind:"dislike",created:i+1,updated:i+1}));
+  assert.strictEqual(M.relevant(onlyAvoid,"",99).length,15);
+});
