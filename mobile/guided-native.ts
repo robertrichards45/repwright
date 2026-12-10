@@ -22,8 +22,10 @@ export function stopCoachWake() {
   return wasListening;
 }
 export async function requestCoachWakePermission() {
-  if (AppState.currentState !== 'active' || !recognition.supportsOnDeviceRecognition()) return false;
-  try { return (await recognition.requestPermissionsAsync()).granted; } catch { return false; }
+  try {
+    if (AppState.currentState !== 'active' || !recognition.supportsOnDeviceRecognition()) return false;
+    return (await recognition.requestPermissionsAsync()).granted;
+  } catch { return false; }
 }
 export async function listenForCoachWake(name: string, matched: () => void) {
   const phrase = coachWakePhrase(name);
@@ -36,11 +38,11 @@ export async function listenForCoachWake(name: string, matched: () => void) {
     if (finished) return;
     finished = true;
     clearTimeout(timeout);
-    subscriptions.forEach(sub => sub.remove());
+    subscriptions.forEach(sub => { try { sub.remove(); } catch {} });
     wakeStop = undefined;
     wakeNextAt = Date.now() + 1200;
-    if (started) { wakeMicReleasedAt = Date.now(); recognition.abort(); }
-    if (hit && AppState.currentState === 'active') matched();
+    if (started) { wakeMicReleasedAt = Date.now(); try { recognition.abort(); } catch {} }
+    if (hit && AppState.currentState === 'active') { try { matched(); } catch {} }
   }
   wakeStop = () => finish();
   try {
@@ -52,20 +54,24 @@ export async function listenForCoachWake(name: string, matched: () => void) {
     }
     subscriptions.push(
       recognition.addListener('result', event => {
-        const result = event.results[0];
+        const result = event?.results?.[0];
         if (result && matchesCoachWake(name, result.transcript, result.confidence, event.isFinal)) finish(true);
       }),
       recognition.addListener('end', () => finish()),
       recognition.addListener('error', () => { finish(); wakeNextAt = Date.now() + 15000; }),
     );
-    timeout = setTimeout(() => finish(), 12000);
+    // Fewer forced audio-session turnovers; iOS may still end a session earlier.
+    timeout = setTimeout(() => finish(), 45000);
+    // Passive wake does not play speech. Avoid enabling a voice-processing
+    // output path (which can change Bluetooth routing or music volume).
+    // Intentional command dictation below retains its echo-processing setup.
+    started = true;
     recognition.start({
       lang: 'en-US', requiresOnDeviceRecognition: true, continuous: true, interimResults: false,
       contextualStrings: [phrase],
-      addsPunctuation: false, iosVoiceProcessingEnabled: true,
-      iosCategory: { category: 'playAndRecord', categoryOptions: ['mixWithOthers', 'allowBluetooth', 'allowBluetoothA2DP', 'defaultToSpeaker'] },
+      addsPunctuation: false, iosVoiceProcessingEnabled: false,
+      iosCategory: { category: 'playAndRecord', mode: 'default', categoryOptions: ['mixWithOthers', 'allowBluetooth', 'allowBluetoothA2DP', 'defaultToSpeaker'] },
     });
-    started = true;
   } catch { finish(); wakeNextAt = Date.now() + 15000; }
 }
 
