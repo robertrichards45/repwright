@@ -865,7 +865,7 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycl
     await ctx.close()
 
 
-async def successive_spoken_interval_readings(browser, *, refuse=False, prior_review=None, finished_review=None):
+async def successive_spoken_interval_readings(browser, *, refuse=False, prior_review=None, finished_review=None, current_review=None):
     """Both recoveries ask once, take an exact BPM, and let the timer advance without more taps."""
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -877,6 +877,12 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
             return await route.abort()
         if url.endswith("/api/health"):
             return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        if current_review=="older-guided" and url.split("?",1)[0].endswith("/guided-session.js"):
+            response=await route.fetch()
+            source=await response.text()
+            older=source.replace('...(typeof review.recoveryScope==="string"?{recoveryScope:review.recoveryScope}:{})','...{}',1)
+            assert source!=older
+            return await route.fulfill(response=response,body=older)
         await route.continue_()
     await ctx.route("**/*",local_only)
     await ctx.add_init_script(SPEECH + """
@@ -1125,6 +1131,97 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         assert not errors and not unexpected,(errors,unexpected)
         await ctx.close()
         print(f"PASS earlier missed BPM Shortcut: {prior_review}")
+        return
+    if current_review:
+        await reach_boundary()
+        await expect(page.get_by_text("Recover · Round 1 of 2",exact=True)).to_be_visible()
+        await page.clock.run_for(450)
+        old=(await calls())[-1]["id"]
+        if current_review=="existing-draft":
+            await page.evaluate("""w=>{
+              const clock=w.interval;
+              sessionStorage.setItem('beyondrep.interval-heart-rate-retry.v1',JSON.stringify([{
+                bpm:145,captured:Date.now(),started:w.start,row:0,round:0,deadline:clock.end,
+                work:clock.work,recovery:clock.recovery,effort:'',workoutId:w.id,exerciseId:clock.exercise,
+                exId:clock.exId,setId:clock.sets[0],clockId:clock.clockId
+              }]));
+            }""",await reads())
+        await page.reload()
+        await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+        await expect(page.get_by_text("Recover · Round 1 of 2",exact=True)).to_be_visible()
+        assert await calls()==[] and await prompts()==[]
+        before=await reads()
+        assert not before["exercises"][0]["sets"][0].get("hr")
+        status=page.locator("#guidedStatus")
+        async def say(id,text):
+            await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+        async def wake():
+            count=len(await calls())
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            await page.wait_for_function("n=>cardioBridge.filter(m=>m.type==='guidedListen').length===n+1",arg=count)
+            return (await calls())[-1]["id"]
+        if current_review=="older-db":
+            await page.evaluate("""()=>{
+              delete RWDB.guardsActiveWriteLease;
+              window.currentBpmWrites=0;
+              const original=RWDB.compareAndPutActive;
+              RWDB.compareAndPutActive=(...args)=>{currentBpmWrites++;return original(...args);};
+            }""")
+        current=await wake()
+        assert current!=old
+        await result(old,189)
+        request="Log 151 as my heart rate for interval 1"
+        if current_review=="wrong-round":request="Log 151 as my heart rate for interval 2"
+        if current_review=="wrong-name":request+=" of Elliptical"
+        await say(current,request)
+        if current_review in ("older-db","wrong-round","wrong-name","existing-draft"):
+            await expect(status).to_contain_text("No interval heart rate was logged")
+            if current_review=="older-db":assert await page.evaluate("()=>currentBpmWrites")==0
+            if current_review=="existing-draft":
+                assert await page.evaluate("()=>JSON.parse(sessionStorage.getItem('beyondrep.interval-heart-rate-retry.v1'))[0].bpm")==145
+            assert await reads()==before and len(await calls())==1 and not unexpected and not errors
+            await ctx.close()
+            return
+        await expect(status).to_contain_text("Review interval 1")
+        await page.clock.run_for(450)
+        assert len(await calls())==1 and await reads()==before
+        await say(current,"Confirm this interval heart rate")
+        assert await reads()==before
+        confirm=await wake()
+        if current_review in ("hidden","expired"):
+            await page.evaluate("""()=>{
+              const write=RWDB.compareAndPutActive;
+              RWDB.compareAndPutActive=(...args)=>{
+                RWDB.compareAndPutActive=write;
+                return new Promise(resolve=>window.releaseCurrentBpm=()=>{
+                  const result=write(...args);resolve(result);return result;
+                });
+              };
+            }""")
+        await say(confirm,"yes" if current_review=="bare" else "Confirm this interval heart rate")
+        if current_review in ("hidden","expired"):
+            await page.wait_for_function("()=>typeof releaseCurrentBpm==='function'")
+            if current_review=="hidden":
+                await page.evaluate("""()=>{for(const hidden of [true,false]){
+                  Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+                  document.dispatchEvent(new Event('visibilitychange'));
+                }}""")
+            else:
+                # Run past the original recovery deadline without timer catch-up.
+                await page.evaluate("""()=>{const now=Date.now;
+                  Date.now=()=>now()+70000;}""")
+            assert await page.evaluate("()=>releaseCurrentBpm()") is False
+        elif current_review=="saved":
+            await expect(status).to_contain_text("Saved 151 BPM for interval 1")
+        else:
+            await expect(status).to_contain_text("No interval heart rate was logged")
+        await say(confirm,"Confirm this interval heart rate")
+        after=await reads()
+        if current_review=="saved":before["exercises"][0]["sets"][0]["hr"]="151"
+        assert after==before and len(await calls())==2 and not unexpected and not errors
+        assert not await page.evaluate("()=>RWDB.all('sessions')")
+        await ctx.close()
+        print(f"PASS exact current recovery after reload: {current_review}")
         return
     old_id=None
     for round_idx,bpm in enumerate((141,156)):
@@ -1574,6 +1671,8 @@ async def main():
         await spoken_steady_early_stop(browser,refusal="changed")
         await spoken_steady_early_stop(browser,refusal="replacement")
         await spoken_steady_early_stop(browser,refusal="interval")
+        for current in ("saved","bare","hidden","expired","older-db","older-guided","wrong-round","wrong-name","existing-draft"):
+            await successive_spoken_interval_readings(browser,current_review=current)
         await successive_spoken_interval_readings(browser)
         await successive_spoken_interval_readings(browser,refuse=True)
         for mode in ("saved","bare","hidden","changed"):
