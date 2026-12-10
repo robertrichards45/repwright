@@ -48,6 +48,9 @@ class ActivationPreviewTest < Minitest::Test
   def test_rejects_unsafe_yaml_tag
     assert_raises(Psych::DisallowedClass) { TestFlightActivation.parse("x: !ruby/object:Object {}") }
   end
+  def test_rejects_multi_document_yaml
+    assert_raises(ArgumentError) { TestFlightActivation.parse("a: 1\n---\na: 2\n") }
+  end
   def test_preserves_no_trailing_newline
     assert generate(ACTIVE.rstrip).start_with?(ACTIVE.rstrip + "\n")
   end
