@@ -9711,12 +9711,13 @@ function coachWorkoutContext(p) {
 const COACH_RECENT_SESSION_LIMIT = 5;
 // Sent only when the question is about changing training, so ordinary questions don't pay for these instructions.
 function coachChangeProtocol(question) {
-  const wants = window.RWCoachActions?.intent(question) || /\b(?:plan|program|routine|split|schedule|redesign|goal|strength|endurance|cardio|pft|days|minutes)\b/i.test(question);
-  return wants ? `You can change their saved plan, but only by proposing it: the app shows your proposal, the athlete confirms, and the app saves and verifies it. Never say a change is saved or done; say you've proposed it. When the athlete asks for a plan change (goal, days, time, exercises, sets, reps, load or rest), explain the change in plain words, then add exactly one fenced block:
+  // Interpret intent from the conversation, not from a vocabulary of commands.
+  return `When the athlete wants a workout edit, including a follow-up like "can we make those changes?", resolve the request from the recent conversation and current workout data. Do not repeat a question whose answer is already known. If the athlete delegates a choice, recommend a compatible option. Ask only for genuinely missing scope or details that would change the result. Advice-only questions need no change block.
+For scheduled exercise edits, present one complete proposal using exactly one fenced beyondrep-change JSON block, with kind:"routine-edit", scope:"current" (today only) or "program" (future scheduled workouts, excluding today), and operations. Include all requested edits, not just the easy ones. Example:
 \`\`\`beyondrep-change
-{"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
+{"kind":"routine-edit","scope":"program","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"prescribe","exercise":"exercise","sets":3,"reps":"8","rest":90},{"op":"add","exercise":"exercise","day":"Monday","sets":3,"reps":"10"},{"op":"remove","exercise":"exercise","day":"Monday"},{"op":"reorder","exercise":"exercise","anchor":"exercise","position":"before"}]}
 \`\`\`
-Use only those operations and exercise names from their plan or common gym exercises; use at most 12 operations. Don't copy a load to a different exercise. For corrections to past workouts, during-workout swaps or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved. Never say a workout or plan was changed, saved or updated merely because you generated advice. Only an actual verified app save can establish that.";
+Use only the supported fields, actual exercise/day names and at most 12 operations. Do not invent missing targets or drop unsupported requested changes. Do not use this block for active workout sets, warm-up/cooldown, interval timing, historical records, load changes or mixed scopes; explain the exact limitation, or direct the athlete to the dedicated on-device review. For legacy program day-count or duration requests, the existing beyondrep-change format remains available with title, reason, explicit scope program|phase|week|tomorrow and a single days or minutes operation. Never claim a change was saved until the app verifies a user-approved write. Respect restrictions and equipment, and do not copy load between exercises. For pain or warning symptoms give safety guidance and do not add load.`;
 }
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
@@ -12519,6 +12520,29 @@ function coachResumeGuided() {
 }
 // The cloud reply may carry one structured proposal. It's validated here against the saved plan and the library,
 // shown as an ordinary change card, and saved only after the athlete confirms. The text is never trusted to save.
+// Treat the model's proposed operations as untrusted data. The same local
+// occurrence, equipment, restrictions and guarded-save logic reviews every edit.
+function cloudRoutineRequest(raw){
+  if(!raw||raw.kind!=="routine-edit"||!["current","program"].includes(raw.scope)||
+     !Array.isArray(raw.operations)||!raw.operations.length||raw.operations.length>12)return null;
+  const keys={replace:["op","from","to","day"],add:["op","exercise","day","sets","reps"],remove:["op","exercise","day"],
+    prescribe:["op","exercise","day","sets","reps","rest"],reorder:["op","exercise","day","anchor","position"]};
+  const name=v=>typeof v==="string"&&v.trim().length>0&&v.length<=80&&!/[\r\n]/.test(v);
+  const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+  const reps=v=>typeof v==="string"&&/^[1-9]\d?(?:[-–][1-9]\d?)?$/.test(v);
+  const ops=[];
+  for(const o of raw.operations){
+    if(!o||typeof o!=="object"||Array.isArray(o)||!Object.hasOwn(keys,o.op)||Object.keys(o).some(k=>!keys[o.op].includes(k)))return null;
+    if(o.day!==undefined&&!name(o.day))return null;
+    if(o.op==="replace"?(!name(o.from)||!name(o.to)):!name(o.exercise))return null;
+    if(o.op==="add"&&(!int(o.sets,1,10)||!reps(o.reps)))return null;
+    if(o.op==="prescribe"&&(!["sets","reps","rest"].some(k=>Object.hasOwn(o,k))||
+       (o.sets!==undefined&&!int(o.sets,1,10))||(o.reps!==undefined&&!reps(o.reps))||(o.rest!==undefined&&!int(o.rest,0,600))))return null;
+    if(o.op==="reorder"&&(!name(o.anchor)||!["before","after"].includes(o.position)))return null;
+    ops.push({...o});
+  }
+  return {scope:raw.scope,operations:ops};
+}
 function coachCloudChange(text) {
   const parsed = RWCoachActions.extractProposal(text), {proposal,error}=parsed;
   const content=RWCoachActions.unverifiedWorkoutChangeClaim(parsed.text)
@@ -12527,11 +12551,25 @@ function coachCloudChange(text) {
   const p = prog();
   if (error) return {content:content + "\n\n(I suggested a plan change but it couldn’t be read. Ask me again.)"};
   if (!proposal) return {content};
+  if(proposal.kind==="routine-edit"){
+    const request=cloudRoutineRequest(proposal);
+    if(!request)return {content:"I couldn’t validate every requested operation and its scope. Nothing changed. Let’s review the unresolved part."};
+    const review=coachRoutineBundleReview(request,request.scope);
+    if(review.error)return {content:review.error};
+    const id=coachChangeId(), R=review.proposal;
+    coachChangeHandlers.set(id,{apply:review.apply});
+    coachChangeQuestion=null;
+    return {content:R.confirm,change:{id,status:"pending",title:R.title,rows:R.rows,reason:R.reason,scope:R.scopeLabel,major:R.major}};
+  }
+  if(proposal.kind!==undefined||!["program","phase","week","tomorrow"].includes(proposal.scope)||
+      !Array.isArray(proposal.operations)||!proposal.operations.length||proposal.operations.length>12)
+    return {content:"I couldn’t verify the complete proposal and its scope. Nothing changed."};
   if (!p) return {content:content + "\n\nYou don’t have a saved program yet, so there’s nothing to change. Build one in Plan first."};
   const tomorrow = addDays(new Date(), 1);
   const target = proposal.scope === "tomorrow" ? {week:coachWeekFor(tomorrow), dow:tomorrow.getDay()} : {week:curWeek(), dow:null};
   const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week, dow:target.dow}, coachKnownExercises());
   const skipped = plan.rejected.length ? ` I left out: ${plan.rejected.slice(0, 4).join("; ")}.` : "";
+  if (plan.rejected.length) return {content:"I couldn’t validate every proposed edit. Nothing changed. " + plan.rejected.join("; ")};
   if (!plan.next) return {content:content + `\n\nI couldn’t turn that into a valid change to your saved plan.${skipped} Nothing changed.`};
   const label = {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
   const id = coachChangeId(), expected = JSON.stringify(p), blocks = plan.next.blocks, title = plan.title;
@@ -13023,12 +13061,17 @@ async function coachRoutineBundle(q,request,scope=request.scope){
       {kind:"routineBundleScope",request,key:avoidanceStateKey()},[["current","Today only"],["program","Future workouts"]]);
   }
   coachChangeQuestion=null;
-  if(scope==="current"&&ACTIVE)return coachPost(q,"This workout is in progress. I won’t overwrite logged sets with a scheduled plan edit. I can review the remaining exercises separately.");
+  const review=coachRoutineBundleReview(request,scope);
+  if(review.error)return coachPost(q,review.error);
+  return offerCoachChange(q,review.proposal,review.apply);
+}
+function coachRoutineBundleReview(request,scope){
+  if(scope==="current"&&ACTIVE)return {error:"This workout is in progress. I won’t overwrite logged sets with a scheduled plan edit. I can review the remaining exercises separately."};
   const p=prog(),now=new Date(),occurrences=combinedCardioOccurrences(p,scope);
-  if(!occurrences?.length)return coachPost(q,"I couldn’t identify uncompleted scheduled workouts for that scope. Nothing changed.");
+  if(!occurrences?.length)return {error:"I couldn’t identify uncompleted scheduled workouts for that scope. Nothing changed."};
   const profile=combinedCardioProfile(p),lib=coachKnownExercises();
   const plan=RWCoachActions.routineBundlePlan(p,occurrences,request.operations,lib,x=>allowed(x,profile)&&!setModesFor(x).timed&&!setModesFor(x).assisted&&!setModesFor(x).sides);
-  if(plan.invalid)return coachPost(q,plan.invalid+" Nothing changed.");
+  if(plan.invalid)return {error:plan.invalid+" Nothing changed."};
   const key=avoidanceStateKey(),expected=JSON.stringify(p),guard=coachCardioScheduleGuard(now),signature=JSON.stringify(occurrences.map(({week,dow,date})=>({week,dow,date})));
   guard.matchesOccurrence=(program,settings,history,active)=>{
     const fresh=combinedCardioOccurrences(program,scope,settings,history,active,now);
@@ -13036,12 +13079,12 @@ async function coachRoutineBundle(q,request,scope=request.scope){
       JSON.stringify(combinedCardioProfile(program,null,settings))===JSON.stringify(profile);
   };
   const title="Update "+plan.count+" scheduled workout"+(plan.count===1?"":"s"),label=scope==="current"?"Today only":"Future scheduled workouts only (not today)";
-  return offerCoachChange(q,{title,rows:plan.rows,reason:"All requested edits are reviewed together. Unrelated exercises and completed workouts stay unchanged.",scopeLabel:label,major:scope==="program",avoidanceReview:true,
-    confirm:plan.rows.map(r=>r.before+" → "+r.after).join("; ")+". "+label+". Save all these changes?"},async()=>{
+  return {proposal:{title,rows:plan.rows,reason:"All requested edits are reviewed together. Unrelated exercises and completed workouts stay unchanged.",scopeLabel:label,major:scope==="program",avoidanceReview:true,
+    confirm:plan.rows.map(r=>r.before+" → "+r.after).join("; ")+". "+label+". Save all these changes?"},apply:async()=>{
     if(key!==avoidanceStateKey())return {ok:false,reason:"review-invalid",message:"The workout, plan or restrictions changed. Ask again."};
     const result=await coachProgramWrite(p.id,expected,plan.next.blocks,"Coach: "+title,guard);
     return result.ok?{ok:true,message:"Saved and verified all "+request.operations.length+" requested changes in "+plan.count+" scheduled workout"+(plan.count===1?"":"s")+". "+label+".",undo:{type:"program",programId:p.id,after:JSON.stringify(result.stored),at:result.stored.revisions[0].at}}:result;
-  });
+  }};
 }
 async function answerRoutineBundle(q,asked){
   const C=RWCoachActions;
