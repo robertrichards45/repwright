@@ -65,3 +65,19 @@ test('planning priorities never turn submaximal or missing events into failure o
   assert.equal(preparationPreview(prepareIntake(s,{...f,age:17})),null);
   assert.equal(preparationPreview({...r,draft:{...r.draft,fingerprint:'other'}}),null);
 });
+
+test('builder handoff rejects invalid adult profiles, equipment records and stale dates',()=>{
+ const {builderFields}=require('../public/fitness-test-intake-core');
+ const review=prepareIntake(s,full()), today=full().asOf;
+ for(const age of [undefined,16,121,"30"])assert.throws(()=>builderFields({...review,draft:{...review.draft,age}},'Example',['db'],today),/adult fitness/);
+ for(const equipmentIds of [null,{},['invalid/gear'],Array(101).fill('db'),[23]])assert.throws(()=>builderFields({...review,draft:{...review.draft,equipmentIds}},'Example',['db'],today),/equipment selection/);
+ for(const testDate of [undefined,'',0,'2026-12-06'])assert.throws(()=>builderFields({...review,draft:{...review.draft,testDate}},'Example',['db'],today),/again for today/);
+ assert.equal(builderFields({...review,draft:{...review.draft,testDate:null}},'Example',['db'],today).eventDate,'');
+});
+test('unknown equipment IDs always map to bounded display labels',()=>{
+ const {builderFields}=require('../public/fitness-test-intake-core');
+ const review=prepareIntake(s,{...full(),equipmentIds:['constructor','__proto__','toString','db','pool']});
+ const result=builderFields(review,'Example',['db'],full().asOf);
+ assert.deepEqual(result.gear,['db']);
+ assert.deepEqual(result.unsupported,['other equipment','pool']);
+});
