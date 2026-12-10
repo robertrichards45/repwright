@@ -48,6 +48,8 @@ function convert(reading,target) {
   if (target === 'bool') return reading.unit === 'bool' && typeof reading.value === 'boolean' ? Number(reading.value) : null;
   const a = unit(reading.unit), b = unit(target);
   if (!a || !b || a[0] !== b[0] || !finite(reading.value) || (a[0] === 'count' && !Number.isSafeInteger(reading.value))) return null;
+  // A confirmed measurement already in the target unit must retain its exact value.
+  if (reading.unit === target) return reading.value;
   const converted = reading.value * a[1] / b[1];
   return finite(converted) ? converted : null;
 }

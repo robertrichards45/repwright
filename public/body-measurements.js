@@ -56,17 +56,21 @@
       const existing=rows.get(r.date),row=existing||{date:r.date,measurementMeta:{}};
       for(const k of Object.keys(fields)) {
         if(!own(r,k)||r[k]===null) continue;
-        if(!number(r[k])) throw Error('Invalid measurement in backup');
+        if(!number(r[k])||r[k]<fields[k][3]||r[k]>fields[k][4]) throw Error('Invalid measurement in backup: '+fields[k][0]);
         const m=r.measurementMeta?.[k];
         if(m) {
           const normalized=normalize(k,m.original,m.unit,m.method);
           if(Math.abs(normalized.value-r[k])>1e-7||m.source!=='manual') throw Error('Measurement metadata needs review before restoring');
         }
         if(own(row,k)&&row[k]!==null) {
-          if(row[k]!==r[k]||(m&&JSON.stringify(row.measurementMeta[k])!==JSON.stringify(m))) conflicts++;
+          const prior=row.measurementMeta[k];
+          if(row[k]!==r[k]||(m&&(!prior||['original','unit','method','source'].some(field=>prior[field]!==m[field])))) conflicts++;
           continue;
         }
-        row[k]=r[k]; if(m) row.measurementMeta[k]={original:m.original,unit:m.unit,method:m.method,source:m.source}; added++;
+        row[k]=r[k];
+        if(m) row.measurementMeta[k]={original:m.original,unit:m.unit,method:m.method,source:m.source};
+        else delete row.measurementMeta[k];
+        added++;
       }
       if(Object.keys(fields).some(k=>own(row,k))) rows.set(row.date,row);
     }
