@@ -746,7 +746,11 @@ async function refreshFromOtherWindow() {
   const previousActive = ACTIVE, before = JSON.stringify(previousActive);
   // Only workout data is reloaded here; settings have their own merge-on-save paths and are left alone.
   const [active, sessions, programs] = await Promise.all([RWDB.get("kv", "active"), RWDB.all("sessions"), RWDB.all("programs")]);
-  if (localActiveWrites || guidedWrite || finishingWorkout) { otherWindowChanged = true; return queueOtherWindowRefresh(); }
+  // A local commit may finish while the peer reads are still pending. Do not
+  // adopt a snapshot taken before that change or retire its current timer cue.
+  if (localActiveWrites || guidedWrite || finishingWorkout || ACTIVE !== previousActive || JSON.stringify(ACTIVE) !== before) {
+    otherWindowChanged = true; return queueOtherWindowRefresh();
+  }
   const nextSess = sessions.map(x => x[1]).sort((a, b) => b.start - a.start), nextProgs = Object.fromEntries(programs);
   if (sameJson(active || null, ACTIVE) && sameJson(nextSess, SESS) && sameJson(nextProgs, PROGS)) return;
   // A Coach check-in refers to the exact in-memory set and workout. A
