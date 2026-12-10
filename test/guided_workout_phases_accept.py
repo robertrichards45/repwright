@@ -1089,7 +1089,7 @@ async def whole_phase_peer_chime(browser,mode):
     await expect(pg.locator("#phaseClock")).to_contain_text("2:00")
     peer=await c.new_page();await peer.goto(BASE+"/#settings")
     await pg.bring_to_front()
-    await pg.evaluate("""()=>{hides=0;window.phasePeerChannel=new BroadcastChannel('beyondrep-data');
+    await pg.evaluate("""()=>{hides=0;window.phasePeerSaw=false;window.phasePeerChannel=new BroadcastChannel('beyondrep-data');
             phasePeerChannel.onmessage=e=>{if(e.data?.store==='kv')window.phasePeerSaw=true;};}""")
     if mode=="held":
         await pg.evaluate("()=>holdPhaseMedia=true")
@@ -1101,7 +1101,7 @@ async def whole_phase_peer_chime(browser,mode):
     else:
         await peer.get_by_label("Timer chimes",exact=True).uncheck()
         await peer.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===false")
-    await pg.wait_for_function("()=>phasePeerSaw===true")
+    await pg.wait_for_function("()=>window.phasePeerSaw===true")
     assert await pg.evaluate("()=>hides===0&&!document.hidden")
     assert await read()==before
     if mode=="held":
