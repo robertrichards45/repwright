@@ -1849,8 +1849,25 @@ window.RWPremium = (() => {
       if(result.state==="stopped")return "Apple Music is stopped.";
       return "Apple Music request sent. Check playback status.";
     }
-    async function musicCommand(action,signal){
+    async function musicCommand(action,signal,options={}){
       if(signal?.aborted||document.hidden)return null;
+      if(action==="apple"){
+        const {action:appleAction,kind,term}=options;
+        if(!appleMusicAvailable())return {text:"In-app Apple Music requires the installed native iPhone build. Your music app was not opened.",quiet:true};
+        if(!["search","play","resume","pause","stop","next","previous","status"].includes(appleAction))return null;
+        const result=await requestAppleMusic(appleAction,{kind,term},signal);
+        if(signal?.aborted||document.hidden)return null;
+        if(result.ok&&["search","play","resume"].includes(appleAction)){
+          appleMusicSelected=true;
+          if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
+        }
+        return {text:appleMusicMessage(result,appleAction),quiet:true};
+      }
+      if(action==="previous"&&appleMusicAvailable()&&(appleMusicSelected||!musicSource)){
+        const result=await requestAppleMusic("previous",{},signal);
+        return signal?.aborted||document.hidden?null:{text:appleMusicMessage(result,"previous"),quiet:true};
+      }
+      if(action==="previous")return {text:"Previous track is available for Apple Music in the native app.",quiet:true};
       // Keep the existing file player authoritative when one is selected.
       // Otherwise let ordinary Coach playback commands control Apple Music.
       if(appleMusicAvailable()&&(appleMusicSelected||!musicPlayer||!musicSource)&&["play","resume","pause","stop","next","status"].includes(action)){
