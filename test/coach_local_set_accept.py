@@ -1870,6 +1870,64 @@ async def wake_ordinary_set_receipt(browser,mode):
                         else:
                             await expect(panel.locator("#liveCoachFeedbackQuestion")).to_contain_text("Set 2 feedback")
                             await page.wait_for_function("()=>sameWords.some(t=>t.startsWith('Set saved.')&&t.includes('Workout Coach Check-in'))")
+                            if mode.startswith("reuse-feedback-reopen"):
+                                if mode=="reuse-feedback-reopen-off":
+                                    await page.evaluate("""async()=>{const settings=await RWDB.get('kv','state');
+                                      settings.settings.guideEffort=false;await RWDB.put('kv','state',settings);}""")
+                                await page.reload()
+                                await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+                                assert await read()==saved and await count()==0
+                                launch=lambda:page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+                                await launch()
+                                await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===1")
+                                recovery_id=await token()
+                                assert recovery_id not in (ident,fresh)
+                                if mode=="reuse-feedback-reopen-stale":
+                                    await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+                                      w.restSource={...w.restSource,set:'stale-owner'};await RWDB.put('kv','active',w);}""")
+                                    saved=await read()
+                                if mode=="reuse-feedback-reopen-hidden":
+                                    await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+                                      document.dispatchEvent(new Event('visibilitychange'));}""")
+                                await reply(fresh,"review feedback for my current rest set")
+                                assert await read()==saved and await count()==1
+                                if mode=="reuse-feedback-reopen-expired":
+                                    await page.evaluate("""()=>{const get=RWDB.get;RWDB.get=async(store,key)=>{
+                                      if(store==='kv'&&key==='active'){
+                                        RWDB.get=get;await new Promise(r=>window.releaseRestCheck=r);
+                                      } return get(store,key);
+                                    };}""")
+                                await reply(recovery_id,"review feedback for my current rest set"+
+                                    (" and record that it was hard" if mode=="reuse-feedback-reopen-compound" else ""))
+                                if mode!="reuse-feedback-reopen":
+                                    if mode=="reuse-feedback-reopen-expired":
+                                        await page.wait_for_function("()=>typeof window.releaseRestCheck==='function'")
+                                        await page.clock.run_for(2600)
+                                        await page.evaluate("()=>releaseRestCheck()")
+                                    if mode!="reuse-feedback-reopen-hidden":
+                                        await expect(page.locator("#guidedStatus")).to_contain_text("Nothing was saved.")
+                                    assert await panel.count()==0 and await count()==1 and await read()==saved
+                                else:
+                                    await expect(panel.locator("#liveCoachFeedbackQuestion")).to_contain_text("Set 2 feedback")
+                                    assert await read()==saved and await count()==1
+                                    assert not await words(), "Recovery must not synthesize speech or rearm the mic"
+                                    await reply(recovery_id,"This set felt hard, and I had zero reps left")
+                                    assert await read()==saved
+                                    await launch()
+                                    await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
+                                    answer_id=await token()
+                                    assert answer_id not in (ident,fresh,recovery_id)
+                                    await reply(answer_id,"This set felt hard, and I had zero reps left")
+                                    await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 2.")
+                                    await expect(status).to_contain_text("0 reps in reserve saved.")
+                                    await page.wait_for_function("()=>sameWords.includes('Feedback saved.')")
+                                    saved["exercises"][0]["sets"][1].update({
+                                        "rir":0,"feedback":{"effort":"hard","note":"","stoppedEarly":False}})
+                                    assert await read()==saved and await count()==2
+                                assert not posts and not errors,(posts,errors)
+                                await ctx.close()
+                                print(f"PASS explicit rest feedback recovery after reload: {mode}")
+                                return
                             if mode=="reuse-feedback-changed":
                                 await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
                                   w.restSource={...w.restSource,set:'different-rest-owner'};
@@ -4641,7 +4699,9 @@ async def main():
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("reuse-save","reuse-trusted","reuse-bare","reuse-unscoped","reuse-stale","reuse-late-stale","reuse-hidden",
                      "reuse-invalid","reuse-ambiguous","reuse-unit","reuse-mixed-client","reuse-mixed-db",
-                     "reuse-feedback-answer","reuse-feedback-off","reuse-feedback-short","reuse-feedback-changed","reuse-feedback-muted"):
+                     "reuse-feedback-answer","reuse-feedback-off","reuse-feedback-short","reuse-feedback-changed","reuse-feedback-muted",
+                     "reuse-feedback-reopen","reuse-feedback-reopen-stale","reuse-feedback-reopen-hidden",
+                     "reuse-feedback-reopen-compound","reuse-feedback-reopen-off","reuse-feedback-reopen-expired"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout",
                      "passive-natural-answer","passive-final-natural-answer","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",

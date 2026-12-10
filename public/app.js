@@ -10714,7 +10714,7 @@ function liveCoachStartBlock(passcode=S.settings.aiPass) {
   if(!hasAiConsent("openai"))return "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
   return "";
 }
-function liveCoach(previewOnly = false, wakeStart = false) {
+function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback=null) {
   const passcode=S.settings.aiPass, unavailable=liveCoachStartBlock(passcode);
   const voiceSetting = legacyCoachVoice();
   const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
@@ -10731,7 +10731,21 @@ function liveCoach(previewOnly = false, wakeStart = false) {
     if (!reply) throw new Error("The coach didn’t return a reply. Tap to speak again.");
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
+  const recovered=()=>{
+    if(!recoveredRestFeedback)return false;
+    const {workout,exercise,set,exact,deadline}=recoveredRestFeedback;
+    return visibleTrainWorkout(workout)&&!document.hidden&&S.settings.guideEffort===true&&!S.settings.coachMicMuted&&
+      exact===guidedWorkoutKey(workout)&&deadline===restEnd&&deadline-Date.now()>=10000&&
+      workout.exercises.includes(exercise)&&exercise.sets.includes(set)&&!pendingCoachChange();
+  };
+  if(recoveredRestFeedback&&(!recovered()||$("#sheet")||nativeGuidedCaptureId||timerMedia||privateWorkoutDictation||
+     completedRecapSpeech||deviceMicCheck))return false;
   const releaseGuidance = guide.holdConversation();
+  if(recoveredRestFeedback&&!releaseGuidance.offerPassiveSetFeedback?.(recoveredRestFeedback.workout,
+     recoveredRestFeedback.exercise,recoveredRestFeedback.set,recovered)){
+    releaseGuidance({quietHandoff:true});
+    return false;
+  }
   let separateSetRestAt=null, scopedReadOnlyAt=null;
   releaseIdleWorkoutAudio();
   const openedWorkout = !previewOnly ? ACTIVE : null;
@@ -10757,7 +10771,7 @@ function liveCoach(previewOnly = false, wakeStart = false) {
     wakeOrdinarySet:openedWorkout&&wakeStart&&talkRoute==="#train"?
       words=>liveCoachSetDraft(openedWorkout,words,true,releaseGuidance.offerPassiveSetFeedback):null,
 
-    autoStart:!previewOnly && !wakeStart && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
+    autoStart:!previewOnly && !wakeStart && !recoveredRestFeedback && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
     setCapture:openedWorkout?{review:words=>liveCoachSetDraft(openedWorkout,words),feedback:words=>liveCoachFeedbackDraft(openedWorkout,words),
       latest:()=>readLiveCoachSet(openedWorkout),local:!commandEnabled}:undefined,
     lastSetFeedback:openedWorkout ? {available:() => !!localLastSet(), open:() => {
@@ -11025,6 +11039,7 @@ function liveCoach(previewOnly = false, wakeStart = false) {
     onDeviceCheckIn:canDictate,native,
     onSelection:(style,voice) => { S.voiceStyle = style; S.voiceEngine = voice; void saveState(); },
   });
+  if(recoveredRestFeedback)return true;
 }
 VIEWS.coach = () => {
   const cname = esc(cnameOf()), muted = S.settings.coachMicMuted;
@@ -17571,7 +17586,7 @@ window.addEventListener("pageshow",()=>{if(appLoaded)syncCoachWake();});
 const optionalWorkoutCueAudioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
   premiumBridge?.optionalCoachCueCanPlay?.()===true;
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),
   optionalWorkoutCueAudioReady,
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
   savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,prepareGuidedCooldownRoutine,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
