@@ -16565,7 +16565,7 @@ function pollBrowserWake(name,epoch){
   }catch{browserWakeFailed();}
 }
 function coachWakeAllowed(){
-  return appLoaded && coachWakeSupported() && S.settings.coachWakeEnabled===true &&
+  return appLoaded && !window.__brIntroAudioPending && coachWakeSupported() && S.settings.coachWakeEnabled===true &&
     !S.settings.coachMicMuted && !document.hidden && !$("#sheet") && !nativeGuidedCaptureId &&
     !privateWorkoutDictation && !completedRecapSpeech && !timerMedia && !deviceMicCheck && !quickBodyListen &&
     !window.speechSynthesis?.speaking &&
