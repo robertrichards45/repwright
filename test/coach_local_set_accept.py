@@ -326,9 +326,11 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
         speak(u){correctionSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}}});""")
     page=await ctx.new_page()
     page.set_default_timeout(8000)
+    if mode=="undo-rest-expiry":
+        await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async()=>{
+    await page.evaluate("""async shortRest=>{
       const s=window.__rw.state.S, n=Date.now();
       Object.assign(s.settings,{units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
         guideConfirmationMic:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
@@ -340,8 +342,8 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
       const bench={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:2,reps:'8',rest:120},
         sets:[first,{...first,id:'bench-second',r:'6',w:'145',at:n-22000}]};
       await RWDB.put('kv','active',{id:'exact-earlier-voice',name:'Exact earlier correction',start:n-600000,swaps:[],
-        restEnd:n+180000,restFor:curl.name,restSource:{exercise:'curl',set:'curl-last',at:curl.sets[0].at},exercises:[curl,bench]});
-    }""")
+        restEnd:n+(shortRest?8000:180000),restFor:curl.name,restSource:{exercise:'curl',set:'curl-last',at:curl.sets[0].at},exercises:[curl,bench]});
+    }""",mode=="undo-rest-expiry")
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
@@ -434,7 +436,7 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
         expected=copy.deepcopy(before)
         expected[0]["exercises"][1]["sets"][0].update(r="8",w="135")
         assert await read()==expected and await page.evaluate("()=>correctionWrites")==1
-        if mode in ("spoken-undo","undo-stale","undo-rest","undo-typed","undo-unverified"):
+        if mode in ("spoken-undo","undo-stale","undo-rest","undo-typed","undo-unverified","undo-rest-expiry"):
             if mode=="undo-typed":
                 await page.get_by_role("button",name="Type check-in",exact=True).click()
                 await page.locator("#guideInput").fill("Undo this set correction")
@@ -460,6 +462,10 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
                     return committed;
                   };
                 }""")
+            if mode=="undo-rest-expiry":
+                await page.clock.fast_forward(8500)
+                await expect(page.locator(".toast").get_by_role("button",name="Undo")).to_have_count(0)
+                expected=await read()
             await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
             await page.wait_for_function("()=>correctionBridge.filter(m=>m.type==='guidedListen').length===3",timeout=2500)
             undo_id=(await ids())[-1]
@@ -487,7 +493,173 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
             await page.locator(".toast").get_by_role("button",name="Undo").click()
             await expect(page.locator(".toast")).to_contain_text("Correction undone.")
             assert await read()==before
-    assert len(await ids())==(3 if mode in ("spoken-undo","undo-stale","undo-rest","undo-unverified") else 2) and not unexpected and not await page.evaluate("()=>correctionSpeech.some(t=>t.includes('pangolin'))")
+    assert len(await ids())==(3 if mode in ("spoken-undo","undo-stale","undo-rest","undo-unverified","undo-rest-expiry") else 2) and not unexpected and not await page.evaluate("()=>correctionSpeech.some(t=>t.includes('pangolin'))")
+    await ctx.close()
+
+
+async def inferred_next_set_skip_shortcut(browser, *, mode="saved"):
+    """A deliberate Shortcut can skip one verified open working set, without logging it."""
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+    unexpected=[]
+    async def local(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            unexpected.append(url)
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.correctionBridge=[];window.correctionSpeech=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>correctionBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
+        speak(u){correctionSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}}});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    if mode in ("ordinal-undo-delay","ordinal-undo-expiry"):
+        await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async mode=>{
+      const s=window.__rw.state.S,n=Date.now();
+      Object.assign(s.settings,{units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
+        guideConfirmationMic:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
+      await RWDB.put('kv','state',s);
+      const done={id:'logged',t:'n',done:true,at:n-30000,r:'7',w:'125',u:'lb',feedback:{note:'keep this note'}};
+      const bench={uid:'bench',exId:'barbell-bench-press',name:mode==='custom'?'Barbell bench press pangolin':'Barbell bench press',
+        kind:'strength',target:{sets:mode==='last'?2:3,reps:'8',rest:90},
+        sets:[done,{id:'skip-me',t:'n',done:false},...(mode==='last'?[]:[{id:'save-me',t:'n',done:false}])]};
+      const curl={uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'keep-curl',t:'n',done:false}]};
+      const w={id:'exact-inferred-skip',name:'Exact next working set',start:n-60000,
+        exercises:mode.startsWith('ordinal')?[curl,bench]:[bench,curl],swaps:[]};
+      if(mode==='ordinal-ambiguous')w.exercises.push({...structuredClone(bench),uid:'duplicate-bench'});
+      if(mode==='rest')Object.assign(w,{restEnd:n+90000,restFor:bench.name,restSource:{exercise:bench.uid,set:done.id,at:done.at}});
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+    ids=lambda:page.evaluate("()=>correctionBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    async def wake(n):
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>correctionBridge.filter(m=>m.type==='guidedListen').length===n",arg=n,timeout=2500)
+        return (await ids())[-1]
+    before=await read()
+    status=page.locator("#guidedStatus")
+    ordinal=mode.startswith("ordinal")
+    bench_index=1 if ordinal else 0
+    report=("Skip set 9 of Barbell bench press in this workout" if mode=="ordinal-wrong" else
+            "Skip set 2 of Barbell bench press in this workout") if ordinal else "Skip the next working set only"
+    if mode=="written":
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill(report)
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(status).to_contain_text("Open Coach for the on-screen review.")
+        assert await read()==before and not await ids()
+        await page.goto(BASE+"/#coach")
+        await page.locator("[data-act=coachChangeConfirm]").click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Skipped set 2")
+        await page.locator("[data-act=coachChangeUndo]").click()
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Undone.")
+        assert await read()==before and not unexpected
+        await ctx.close()
+        return
+    first=await wake(1)
+    await reply(first,report)
+    if mode in ("rest","last","custom","ordinal-wrong","ordinal-ambiguous"):
+        await expect(status).to_contain_text({"rest":"current timer before skipping","last":"last remaining working set",
+           "custom":"Use the exact set review","ordinal-wrong":"isn’t one unfinished regular working set",
+           "ordinal-ambiguous":"one exact lift with that name"}[mode])
+        assert await read()==before and len(await ids())==1
+        assert not await page.evaluate("()=>correctionSpeech.some(t=>t.includes('pangolin')||t.includes('this set skip'))")
+        assert not unexpected,unexpected
+        await ctx.close()
+        return
+    await expect(status).to_contain_text("Skip only set 2 of Barbell bench press")
+    await page.wait_for_function("()=>correctionSpeech.some(t=>t.includes('this set skip'))",timeout=2500)
+    assert len(await ids())==1 and await read()==before
+    await expect(page.locator('[data-act="guideConfirm"]')).to_have_count(0)
+    if mode in ("stale","ordinal-stale"):
+        await page.evaluate("""async index=>{
+          const w=await RWDB.get('kv','active');
+          Object.assign(w.exercises[index].sets[1],{done:true,at:Date.now(),r:'8',w:'140',u:'lb'});
+          await RWDB.put('kv','active',w);
+        }""",bench_index)
+        before=await read()
+    await page.evaluate("""mode=>{
+      const write=RWDB.compareAndPutActive;window.skipCas=0;
+      RWDB.compareAndPutActive=(...args)=>{
+        skipCas++;
+        if(mode==='hidden'||mode==='ordinal-hidden')return new Promise(resolve=>window.releaseSkip=()=>{
+          const saved=write(...args);resolve(saved);return saved;
+        });
+        return write(...args);
+      };
+    }""",mode)
+    second=await wake(2)
+    await reply(first,"confirm this set skip")
+    assert await read()==before
+    await reply(second,{"bare":"yes","ordinal-cross-confirm":"confirm this set correction"}.get(mode,"confirm this set skip"))
+    await reply(second,"confirm this set skip")
+    if mode in ("hidden","ordinal-hidden"):
+        await page.wait_for_function("()=>typeof window.releaseSkip==='function'")
+        await page.evaluate("""()=>{
+          Object.defineProperty(document,'hidden',{configurable:true,value:true});
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        assert await page.evaluate("()=>releaseSkip()") is False
+        assert await read()==before and not await page.evaluate("()=>correctionSpeech.some(t=>t.startsWith('Only the reviewed set was skipped'))")
+    elif mode in ("saved","ordinal","ordinal-undo","ordinal-undo-stale","ordinal-undo-cross","ordinal-undo-delay","ordinal-undo-expiry"):
+        await expect(status).to_contain_text("Skipped set 2 of Barbell bench press.")
+        await page.wait_for_function("()=>correctionSpeech.includes('Only the reviewed set was skipped. No set was logged.')",timeout=2500)
+        expected=copy.deepcopy(before)
+        expected[0]["exercises"][bench_index]["sets"].pop(1)
+        expected[0]["exercises"][bench_index]["target"]["sets"]=2
+        assert await read()==expected and await page.evaluate("()=>skipCas")==1
+        if mode.startswith("ordinal-undo"):
+            if mode=="ordinal-undo-stale":
+                await page.evaluate("""async()=>{
+                  const w=await RWDB.get('kv','active');
+                  Object.assign(w.exercises[0].sets[0],{done:true,r:'8',w:'40',u:'lb',at:Date.now()});
+                  await RWDB.put('kv','active',w);
+                }""")
+                expected=await read()
+            if mode in ("ordinal-undo-delay","ordinal-undo-expiry"):
+                await page.clock.fast_forward(7000 if mode=="ordinal-undo-delay" else 15000)
+                undo_button=page.locator(".toast").get_by_role("button",name="Undo")
+                if mode=="ordinal-undo-delay":
+                    await expect(undo_button).to_be_visible(timeout=2500)
+                else:
+                    await expect(undo_button).to_have_count(0)
+            undo=await wake(3)
+            verb="Undo this set correction" if mode=="ordinal-undo-cross" else "Undo this set skip"
+            await reply(second,verb)
+            assert await read()==expected
+            await reply(undo,verb)
+            await reply(undo,verb)
+            if mode in ("ordinal-undo","ordinal-undo-delay"):
+                await expect(status).to_have_text("The exact set skip was undone.")
+                await page.wait_for_function("()=>correctionSpeech.includes('The exact set skip was undone.')",timeout=2500)
+                assert await read()==before and await page.evaluate("()=>skipCas")==2
+                await expect(page.locator(".toast").get_by_role("button",name="Undo")).to_have_count(0)
+            else:
+                await expect(status).to_contain_text("Nothing was undone.")
+                assert await read()==expected and not await page.evaluate("()=>correctionSpeech.includes('The exact set skip was undone.')")
+        else:
+            await page.locator(".toast").get_by_role("button",name="Undo").click()
+            await expect(page.locator(".toast")).to_contain_text("Set skip undone.")
+            assert await read()==before
+    else:
+        await expect(status).to_contain_text({"bare":"Nothing was skipped.","ordinal-cross-confirm":"No set was corrected."}.get(mode,"set or timer changed"))
+        assert await read()==before and not await page.evaluate("()=>correctionSpeech.some(t=>t.startsWith('Only the reviewed set was skipped'))")
+    assert len(await ids())==(3 if mode.startswith("ordinal-undo") else 2) and not unexpected,unexpected
     await ctx.close()
 
 
@@ -2501,8 +2673,12 @@ async def main():
         await numbered_set_once_rest(browser,spoken=True,retry_hint="native")
         await numbered_set_once_rest(browser,spoken=True,retry_hint="typed")
         await numbered_set_once_rest(browser,spoken=True,retry_hint="uncertain")
-        for mode in ("saved","bare","changed","hidden","typed","overlap","typed-review","spoken-undo","undo-stale","undo-rest","undo-typed","undo-unverified"):
+        for mode in ("saved","bare","changed","hidden","typed","overlap","typed-review","spoken-undo","undo-stale","undo-rest","undo-typed","undo-unverified","undo-rest-expiry"):
             await named_earlier_set_shortcut(browser,mode=mode)
+        for mode in ("saved","bare","stale","hidden","rest","last","custom","written","ordinal","ordinal-wrong",
+                     "ordinal-ambiguous","ordinal-cross-confirm","ordinal-stale","ordinal-hidden",
+                     "ordinal-undo","ordinal-undo-stale","ordinal-undo-cross","ordinal-undo-delay","ordinal-undo-expiry"):
+            await inferred_next_set_skip_shortcut(browser,mode=mode)
         await paired_cardio_metrics(browser)
         await paired_cardio_metrics(browser,voice_cue="saved")
         await paired_cardio_metrics(browser,voice_cue="failure")
