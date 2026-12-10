@@ -8312,7 +8312,7 @@ VIEWS.settings.after = () => {
   $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); if($("#coachWakeLabel"))$("#coachWakeLabel").textContent=`Hands-free wake phrase: “Hey ${coachWakeName()}”`; syncCoachWake(); };
   $("#coachWakeSetting").onchange = e => {
     const epoch = ++coachWakePermissionEpoch;
-    if (!e.target.checked) { try{localStorage.removeItem("br-wake-consent-v1");}catch{} browserWakeLease(false); browserWakeReady=false; S.settings.coachWakeEnabled=false; syncCoachWake(); void saveState(); return; }
+    if (!e.target.checked) { try{localStorage.removeItem("br-wake-consent-v1");}catch{} browserWakeLease(false); browserWakeRecoveryUsed(true); browserWakeReady=false; S.settings.coachWakeEnabled=false; syncCoachWake(); void saveState(); return; }
     if (!window.RW_NATIVE?.coachWake) { void enableBrowserCoachWake(e.target,epoch); return; }
     if (!native({type:"coachWakePermission",epoch})) { e.target.checked=false; toast("Wake phrase needs the supported native app."); }
   };
@@ -16413,12 +16413,20 @@ let browserWake=null, browserWakeReady=false, browserWakeLocal=false, browserWak
 const browserWakeClass=()=>window.SpeechRecognition||window.webkitSpeechRecognition;
 // Tab-scoped, no transcript or personal data. A renderer crash may leave
 // this marker behind; never automatically reopen the mic in that tab then.
-const browserWakeLeaseKey="br-wake-running-v1";
+const browserWakeLeaseKey="br-wake-running-v1", browserWakeRecoveryKey="br-wake-recovery-v1";
+let browserWakeStableTimer=null;
 function browserWakeLease(active){
   try{if(active)sessionStorage.setItem(browserWakeLeaseKey,"1");else sessionStorage.removeItem(browserWakeLeaseKey);}catch{}
 }
 function browserWakeWasInterrupted(){
   try{return sessionStorage.getItem(browserWakeLeaseKey)==="1";}catch{return false;}
+}
+function browserWakeRecoveryUsed(reset=false){
+  try{
+    if(reset){sessionStorage.removeItem(browserWakeRecoveryKey);return false;}
+    if(sessionStorage.getItem(browserWakeRecoveryKey)==="1")return true;
+    sessionStorage.setItem(browserWakeRecoveryKey,"1");return false;
+  }catch{return true;}
 }
 function coachWakeSupported(){
   const C=browserWakeClass();
@@ -16435,7 +16443,7 @@ async function enableBrowserCoachWake(toggle,epoch){
     if(!browserWakeLocal&&!window.confirm("Your browser may send microphone speech to its speech recognition provider while wake listening is enabled. BeyondRep does not send waiting audio to OpenAI. Continue?"))throw Error("consent declined");
     if(epoch!==coachWakePermissionEpoch||!toggle.checked)return;
     try{localStorage.setItem("br-wake-consent-v1",browserWakeLocal?"local":"provider");}catch{}
-    browserWakeLease(false);browserWakeFailures=0;browserWakeRetryAt=0;browserWakeReady=true;S.settings.coachWakeEnabled=true;await saveState();syncCoachWake();
+    browserWakeLease(false);browserWakeRecoveryUsed(true);browserWakeFailures=0;browserWakeRetryAt=0;browserWakeReady=true;S.settings.coachWakeEnabled=true;await saveState();syncCoachWake();
   }catch{
     if(epoch!==coachWakePermissionEpoch)return;
     toggle.checked=false;S.settings.coachWakeEnabled=false;void saveState();
@@ -16450,18 +16458,28 @@ async function restoreBrowserWake(){
     try{local=(await C.available({langs:["en-US"],processLocally:true}))==="available";}catch{}
   }
   if(epoch!==coachWakePermissionEpoch||!S.settings.coachWakeEnabled)return;
-  if(browserWakeWasInterrupted()){
-    browserWakeReady=false;
-    toast("Wake listening did not shut down normally. To avoid another crash, turn Hey Coach off and back on in Settings when ready. Your preference is saved.");return;
-  }
   if(C&&(consent==="provider"||(consent==="local"&&local))){
-    browserWakeLocal=local;browserWakeReady=true;syncCoachWake();return;
+    browserWakeLocal=local;
+    if(browserWakeWasInterrupted()){
+      if(browserWakeRecoveryUsed()){
+        browserWakeReady=false;
+        toast("Wake listening paused after another unexpected shutdown. Re-enable in Settings to retry. Your preference is saved.");return;
+      }
+      // A single delayed recovery after reopening, not an endless crash loop.
+      browserWakeRetryAt=Date.now()+10000;
+    }
+    browserWakeReady=true;syncCoachWake();return;
   }
-  S.settings.coachWakeEnabled=false;void saveState();if(route()==="settings")render();
+  // An unavailable speech engine or device consent must not erase the saved
+  // account preference. Explicit enable is required before capturing audio.
+  browserWakeReady=false;
+  toast("Hey Coach is saved but unavailable on this device. Check microphone permission or re-enable in Settings.");
+  if(route()==="settings")render();
 }
 function stopBrowserWake(){
   const r=browserWake;browserWake=null;
   clearTimeout(browserWakeStartTimer);browserWakeStartTimer=null;
+  clearTimeout(browserWakeStableTimer);browserWakeStableTimer=null;
   if(r){r.onstart=null;r.onresult=null;r.onend=null;r.onerror=null;try{r.abort();}catch{}browserWakeLease(false);}
   if(browserWakeAudioType!==null){
     try{if(navigator.audioSession?.type==="auto")navigator.audioSession.type=browserWakeAudioType;}catch{}
@@ -16482,15 +16500,25 @@ function openCoachAfterWake(){
   if(coachWakeOpening||!coachWakeAllowed())return;
   const permissionEpoch=coachWakePermissionEpoch,name=coachWakeName(),page=location.hash;
   coachWakeOpening=true;
-  stopCoachWakeBridge();
-  // Let the OS release recognition's microphone before Coach acquires audio.
-  browserWakeRetryAt=Date.now()+3000;
+  // Never abort an iOS Web Speech session inside its own result callback.
+  // First leave that callback, then release the recognizer, then open the UI.
+  const valid=()=>permissionEpoch===coachWakePermissionEpoch&&page===location.hash&&name===coachWakeName()&&coachWakeAllowed();
   setTimeout(()=>{
-    try{
-      if(permissionEpoch===coachWakePermissionEpoch&&page===location.hash&&name===coachWakeName()&&coachWakeAllowed())liveCoach(false,true);
-    }catch{toast("Coach could not open. Try Talk to Coach.");}
-    finally{coachWakeOpening=false;}
-  },400);
+    if(!valid()){coachWakeOpening=false;return;}
+    const hadBrowserWake=!!browserWake;
+    stopCoachWakeBridge();
+    if(hadBrowserWake)browserWakeLease(true);
+    browserWakeRetryAt=Date.now()+3000;
+    setTimeout(()=>{
+      try{
+        if(valid()){
+          liveCoach(false,true);
+          if(hadBrowserWake)setTimeout(()=>{if(!browserWake)browserWakeLease(false);},2000);
+        }else if(hadBrowserWake)browserWakeLease(false);
+      }catch{if(hadBrowserWake)browserWakeLease(false);toast("Coach could not open. Try Talk to Coach.");}
+      finally{coachWakeOpening=false;}
+    },800);
+  },0);
 }
 function pollBrowserWake(name,epoch){
   if(browserWake||!browserWakeReady||coachWakeOpening||Date.now()<browserWakeRetryAt)return;
@@ -16499,9 +16527,9 @@ function pollBrowserWake(name,epoch){
   browserWake=r;
   let startedAt=null;
   const norm=t=>String(t).normalize("NFKC").toLocaleLowerCase("en-US").replace(/\u2019/g,"'").trim().replace(/[.!?,]+$/,"").trim().replace(/\s+/g," ");
-  r.onstart=()=>{if(browserWake!==r)return;startedAt=Date.now();clearTimeout(browserWakeStartTimer);browserWakeStartTimer=null;};
+  r.onstart=()=>{if(browserWake!==r)return;startedAt=Date.now();clearTimeout(browserWakeStartTimer);browserWakeStartTimer=null;browserWakeStableTimer=setTimeout(()=>{if(browserWake===r)browserWakeRecoveryUsed(true);},20000);};
   r.onresult=e=>{
-    if(browserWake!==r||epoch!==coachWakeEpoch||!coachWakeAllowed())return;
+    if(browserWake!==r||epoch!==coachWakeEpoch||coachWakeOpening||!coachWakeAllowed())return;
     browserWakeFailures=0;
     const rows=e?.results;
     if(!rows||!Number.isSafeInteger(e.resultIndex)||e.resultIndex<0)return;
