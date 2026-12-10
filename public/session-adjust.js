@@ -166,25 +166,27 @@
   // changes were used with days the plan was kept. Completion is measured from logged sets; effort counts only
   // what the user reported (check-in answers, RPE typed in). Nothing here changes a plan.
   function adjustmentOutcomes(sessions, minSample = 3) {
-    const done = [...(sessions || [])].filter(x => x && x.end && !x.completionOnly).sort((a,b) => a.start - b.start);
+    const done = (Array.isArray(sessions) ? sessions : []).filter(x => x && Number.isFinite(x.start) && Number.isFinite(x.end) && x.end > x.start && !x.completionOnly && Array.isArray(x.exercises)).sort((a,b) => a.start - b.start);
     const completion = x => {
       let planned = 0, finished = 0;
-      for (const e of x.exercises || []) for (const z of e.sets || []) {
-        if (z.t === "w") continue;
-        planned++; if (z.done && !e.skipped) finished++;
+      for (const e of x.exercises) for (const z of Array.isArray(e?.sets) ? e.sets : []) {
+        if (!z || typeof z !== "object" || typeof z.done !== "boolean" || z.t === "w") continue;
+        planned++; if (z.done === true && !e.skipped) finished++;
       }
       return planned ? finished / planned : null;
     };
     const reported = x => {
-      const efforts = (x.exercises || []).flatMap(e => [e.feedback?.effort, ...(e.sets || []).map(z => z.feedback?.effort)]).filter(Boolean);
-      const rpe = (x.exercises || []).flatMap(e => (e.sets || []).map(z => Number(z.rpe))).filter(n => n > 0);
+      const entries = x.exercises.filter(e => e && typeof e === "object");
+      const sets = e => Array.isArray(e.sets) ? e.sets.filter(z => z && typeof z === "object") : [];
+      const efforts = entries.flatMap(e => [e.feedback?.effort, ...sets(e).map(z => z.feedback?.effort)]).filter(v => ["easy","right","hard","pain"].includes(v));
+      const rpe = entries.flatMap(e => sets(e).map(z => z.rpe)).filter(v => typeof v === "number" || typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v.trim())).map(Number).filter(n => Number.isFinite(n) && n > 0 && n <= 10);
       if (!efforts.length && !rpe.length) return null;
       return {hard:efforts.some(v => v === "hard" || v === "pain") || rpe.some(n => n >= 9.5), pain:efforts.includes("pain")};
     };
     const groups = {eased:[], kept:[]};
     done.forEach((x, i) => {
       const r = x.readiness;
-      if (!r || !r.level || r.level === "keep" || r.level === "urgent") return;
+      if (!r || !["steady","ease","caution","shorten","light","reduce"].includes(r.level) || typeof r.applied !== "boolean") return;
       const next = done[i + 1];
       groups[r.applied ? "eased" : "kept"].push({completion:completion(x), effort:reported(x), next:next ? completion(next) : null});
     });

@@ -31,3 +31,30 @@ test("not comparable until both groups have enough sessions; keep, urgent and un
   assert.strictEqual(r.comparable, false);
   assert.strictEqual(A.adjustmentOutcomes([]).eased.count, 0);
 });
+
+test("invalid readiness and timestamps cannot establish comparison groups",()=>{
+  const rows=[sess(1),{...sess(2),readiness:{level:"invented",applied:true}},
+    {...sess(3),readiness:{level:"ease",applied:"false"}},{...sess(4),start:NaN},
+    {...sess(5),end:Infinity},{...sess(6),end:1},sess(7,{level:"ease",applied:false})];
+  const r=A.adjustmentOutcomes(rows);
+  assert.strictEqual(r.eased.count,1);
+  assert.strictEqual(r.kept.count,1);
+  assert.strictEqual(r.comparable,false);
+});
+test("malformed completion and effort records are not measured performance",()=>{
+  const a=sess(1,{warm:0,planned:3,done:1});
+  a.exercises[0].sets[1].done="false";
+  a.exercises[0].sets[2].rpe=Infinity;
+  a.exercises[0].feedback={effort:"unknown"};
+  const r=A.adjustmentOutcomes([a]);
+  assert.strictEqual(r.eased.completion,0.5);
+  assert.strictEqual(r.eased.reportedEffort,0);
+  assert.strictEqual(r.eased.reportedHard,0);
+  for(const value of [true,"0xA",11,NaN]){
+    const row=sess(2,{rpe:value});
+    assert.strictEqual(A.adjustmentOutcomes([row]).eased.reportedEffort,0);
+  }
+  const valid=A.adjustmentOutcomes([sess(3,{rpe:"9.5"})]);
+  assert.strictEqual(valid.eased.reportedHard,1);
+  assert.strictEqual(valid.eased.reportedEffort,1);
+});
