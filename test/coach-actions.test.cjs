@@ -588,6 +588,17 @@ test("explicit new set and exercise anchors must name the exact automatic feedba
    assert.equal(C.automaticEffortReply(input,other),false,input);
    assert.equal(C.automaticEffortReply(input),false,input);
  }
+ for(const phrase of ["That set felt hard","The set was about right","My last set felt hard",
+   "That rep felt hard","The rep was too heavy","My last rep was too easy"]){
+   assert.equal(C.automaticEffortReply(phrase,"set"),true,phrase);
+   for(const scope of ["exercise","cardio-exercise"])assert.equal(C.automaticEffortReply(phrase,scope),false,phrase);
+ }
+ for(const scope of ["set","exercise","cardio-exercise"]){
+   assert.equal(C.automaticEffortReply("That interval felt pretty hard",scope),false);
+   assert.equal(C.automaticEffortReply("That felt about right",scope),true);
+   assert.equal(C.automaticEffortReply("That felt hard",scope),true);
+   assert.equal(C.automaticEffortReply("My shoulder started hurting after that set",scope),true);
+ }
  for(const scope of ["exercise","set"]){
    assert.equal(C.automaticEffortReply("It felt good",scope),true);
    for(const text of ["Felt good","This set felt good walking to the car","This exercise was too hard to explain","This set felt good and log five reps","yes","confirm"])

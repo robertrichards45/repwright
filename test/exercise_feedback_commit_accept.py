@@ -7,7 +7,7 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
-async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=False):
+async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=False, exact_final_only=False):
     """Recognized native replies are accepted only in the exact open effort prompt."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
     posts=[]
@@ -41,7 +41,8 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
     read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
     assisted_case=[("assisted-final","This exercise felt good",True)]
     recovery_case=[(f"exercise-draft-shortcut{suffix}","This exercise felt hard",True) for suffix in ("","-stale")]
-    for mode, phrase, should_save in recovery_case if recovery_only else assisted_case if assisted_only else assisted_case+recovery_case+[
+    exact_final_case=[("final-pair","This exercise felt good",True)]
+    for mode, phrase, should_save in recovery_case if recovery_only else assisted_case if assisted_only else exact_final_case if exact_final_only else assisted_case+recovery_case+[
         ("set","I left my keys in the locker",False),
         ("exercise","This exercise felt good, but my boss called",False),
         ("set","This exercise felt good",False),
@@ -189,6 +190,18 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
             token=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen').id")
             await page.evaluate("([id,text])=>effortReply(id,text)",[old_token,"This exercise felt good"])
             assert await read()==before, "consumed final-set microphone cannot write into overall scope"
+            if mode=="final-pair":
+                base_count=await page.evaluate("()=>effortMic.filter(m=>m.type==='guidedListen').length")
+                await page.evaluate("id=>effortReply(id,'That set felt hard')",token)
+                await expect(status).to_contain_text("Nothing was saved")
+                assert await read()==before and not target.get("feedback")
+                await page.evaluate("([id,text])=>effortReply(id,text)",[token,phrase])
+                assert await read()==before
+                assert await page.evaluate("()=>effortMic.filter(m=>m.type==='guidedListen').length")==base_count
+                await page.get_by_role("button",name="Voice check-in",exact=True).click()
+                new=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen').id")
+                assert new!=token and await page.evaluate("()=>effortMic.filter(m=>m.type==='guidedListen').length")==base_count+1
+                token=new
         if mode=="cardio-draft":
             history=await page.evaluate("()=>RWDB.all('sessions')")
             await page.evaluate("""()=>{

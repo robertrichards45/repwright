@@ -794,8 +794,11 @@
     const t = normalize(raw);
     // An explicit subject is not interchangeable with the other feedback
     // prompt. Unanchored legacy replies retain the same allowlist.
-    const anchor=/^this (set|exercise)\b/.exec(t)?.[1];
-    if(anchor&&anchor!==(scope==="cardio-exercise"?"exercise":scope))return false;
+    const anchor=/^(this|that|the|my last) (set|exercise|rep|interval)\b/.exec(t);
+    if(anchor&&(scope||anchor[1]==="this")){
+      const subject=anchor[2]==="rep"?"set":anchor[2];
+      if(subject!==(scope==="cardio-exercise"?"exercise":scope))return false;
+    }
     if (singleAutomaticEffort(t)) return true;
     // Permit exactly one contrast between two known pieces of feedback. The second
     // clause has its own allowlist: no requests, unrelated context, or side intents.
