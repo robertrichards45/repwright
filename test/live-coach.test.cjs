@@ -420,8 +420,9 @@ test("reconnect passes recent turns as data, capped and role-checked", async () 
 
 test("recognized wake opens one local command window without starting paid streaming", async () => {
   const nodes = new Map(), listeners = new Map(), native = [], commands = [];
+  let unusedAudioPauses=0, focusCalls=0, sheetOptions;
   const dialog = {isConnected:true, querySelector(id) {
-    if (!nodes.has(id)) nodes.set(id,{pause(){},setAttribute(){},focus(){}});
+    if (!nodes.has(id)) nodes.set(id,{pause(){unusedAudioPauses++;},setAttribute(){},focus(){focusCalls++;}});
     return nodes.get(id);
   }};
   const document = {body:{},hidden:false,addEventListener:(event,handler)=>listeners.set(event,handler)};
@@ -432,9 +433,12 @@ test("recognized wake opens one local command window without starting paid strea
     AbortController,setTimeout,clearTimeout,MutationObserver:class{observe(){}},
     fetch(){networkCalls++;throw new Error("Unexpected network call");}
   });
-  window.RWLiveCoach.open({sheet:()=>dialog,previewAvailable:false,onDeviceCheckIn:true,
+  window.RWLiveCoach.open({sheet:(_html,options)=>{sheetOptions=options;return dialog;},previewAvailable:false,onDeviceCheckIn:true,
     wakeStart:true,autoStart:true,native:message=>native.push(message),
     commandTurn:async text=>{commands.push(text);return {text:"Your next exercise is bench press.",quiet:true};}});
+  assert.equal(sheetOptions.focusFirst,false,"wake avoids opening the keyboard");
+  assert.equal(focusCalls,0,"wake avoids immediate programmatic focus");
+  assert.equal(unusedAudioPauses,0,"unused player is not touched during microphone handoff");
   assert.equal(native.length,1,"one local microphone window");
   assert.equal(native[0].type,"guidedListen");
   assert.equal(networkCalls,0);

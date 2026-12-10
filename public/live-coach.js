@@ -59,7 +59,7 @@ window.RWLiveCoach = (() => {
         <button class="btn" id="liveCoachEnd" hidden>End conversation</button>
         ${lastSetFeedback ? '<button class="btn" id="liveCoachLastSetFeedback" hidden>Log last set feedback</button>' : ""}
         ${!previewOnly && useText ? '<button class="btn ghost" id="liveCoachUseText">Use text</button>' : ""}
-        <button class="btn ghost" id="liveCoachClose">Close</button></div>`, {onDismiss: endForegroundCall});
+        <button class="btn ghost" id="liveCoachClose">Close</button></div>`, {onDismiss: endForegroundCall, focusFirst:!wakeStart});
     const audio = dialog.querySelector("#liveCoachAudio");
     audio?.addEventListener?.("playing", () => orbSet?.("speaking"));
     const status = dialog.querySelector("#liveCoachStatus");
@@ -69,7 +69,8 @@ window.RWLiveCoach = (() => {
     const orbSet = state => { if (!orb || !orbLabel) return; orb.dataset.state = state; orbLabel.textContent = {idle:"Ready", listening:"Listening", thinking:"Thinking", speaking:"Speaking"}[state]; };
     const orbFromStatus = () => { if (!orb) return; const t = (status.textContent || "").toLowerCase(); orbSet(/listening|i'?m listening|go ahead/.test(t) ? "listening" : /thinking|connecting|waiting/.test(t) ? "thinking" : /reading|speaking/.test(t) ? "speaking" : "idle"); };
     audio?.addEventListener?.("pause", orbFromStatus); audio?.addEventListener?.("ended", orbFromStatus);
-    if (orb && typeof MutationObserver === "function") { try { new MutationObserver(orbFromStatus).observe(status, {childList:true, characterData:true, subtree:true}); } catch {} }
+    let orbObserver;
+    if (orb && typeof MutationObserver === "function") { try { orbObserver=new MutationObserver(orbFromStatus);orbObserver.observe(status, {childList:true, characterData:true, subtree:true}); } catch {} }
     const start = dialog.querySelector("#liveCoachStart");
     const sound = dialog.querySelector("#liveCoachSound");
     const mute = dialog.querySelector("#liveCoachMute");
@@ -244,9 +245,10 @@ window.RWLiveCoach = (() => {
       if (previous?.device) window.speechSynthesis?.cancel();
       const hadSource=audio.srcObject||audio.getAttribute?.("src")||previous?.url;
       audio.onended=null;
-      audio.pause();
-      audio.srcObject=null;
-      if(audio.getAttribute?.("src"))audio.removeAttribute("src");
+      // Do not touch an unused media pipeline while transferring the wake microphone.
+      if(hadSource||previous){
+        try{audio.pause();audio.srcObject=null;if(audio.getAttribute?.("src"))audio.removeAttribute("src");}catch{}
+      }
       // Reset only this element, not the system media player. Detaching a
       // source alone can leave its audio pipeline alive in a WebView.
       if(hadSource)try{audio.load?.();}catch{}
@@ -326,7 +328,8 @@ window.RWLiveCoach = (() => {
         stopSpeech(); controls();
         status.textContent = "Mic off. Tap to speak when you’re ready.";
       },automatic ? FEEDBACK_LISTEN_MS : 18000);
-      native({type:"guidedListen", id:current.id});
+      try{if(native({type:"guidedListen", id:current.id})===false)throw Error("Microphone bridge unavailable");}
+      catch{clearTimeout(current.timeout);current.controller.abort();speech=null;controls();status.textContent="Microphone unavailable. Try Tap to speak or type your command.";}
     }
     function reviewWorkoutCheckIn(words) {
       const m=/^(?:please )?(?:answer|save|log|record) (?:my |the |this )?workout check[ -]?in(?:\s*[:.,-]\s*|\s+)(.+)$/i.exec(words.trim());
@@ -1161,6 +1164,7 @@ window.RWLiveCoach = (() => {
       disposed = true;
       stop("Conversation ended.", "sheet-closed");
       observer.disconnect();
+      orbObserver?.disconnect();
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("rw-guided-result", receiveSpeech);
@@ -1183,7 +1187,7 @@ window.RWLiveCoach = (() => {
     if(!previewOnly&&!document.hidden){
       // Start in the dialog without opening the phone keyboard or mic.
       const heading=dialog.querySelector("h3");
-      if(heading){heading.setAttribute("tabindex","-1");heading.focus?.({preventScroll:true});}
+      if(heading){heading.setAttribute("tabindex","-1");if(!wakeStart)heading.focus?.({preventScroll:true});}
     }
     // A recognized wake phrase opens a single local command capture, not a
     // paid streaming session. It never grants a private write lease.
