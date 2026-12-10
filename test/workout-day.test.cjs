@@ -204,3 +204,25 @@ test("Coach physical profile field writer is atomic and preserves other records"
   assert.equal((await write("age",41,43)).saved,false);
   assert.equal(writes,1);
 });
+
+test("stale ordinary state writes cannot erase newer Coach profile edits",async()=>{
+  const src=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
+  let disk={profile:{age:42,weightLb:210,profileUpdatedAt:200},settings:{workoutDayStart:"04:00",sound:true},body:[{id:"measurement"}]};
+  let writes=0;
+  const request=value=>{const r={result:value};queueMicrotask(()=>r.onsuccess?.());return r;};
+  const store={get:()=>request(structuredClone(disk)),put:(value,key)=>{assert.equal(key,"state");writes++;disk=structuredClone(value);return request(key);},transaction:{abort(){throw Error("unexpected abort");}}};
+  const tx=(table,mode,callback)=>callback(store);
+  const fragment=src.slice(src.indexOf("    putStatePreservingBody:"),src.indexOf("    compareAndPutBody:"));
+  const write=new Function("tx","workoutDayStart","return ({"+fragment+"}).putStatePreservingBody;")(tx,D.workoutDayStart);
+  await write({profile:{age:41,weightLb:200,profileUpdatedAt:100},settings:{workoutDayStart:"00:00",sound:false},body:[]});
+  assert.equal(disk.profile.age,42);
+  assert.equal(disk.profile.weightLb,210);
+  assert.equal(disk.settings.workoutDayStart,"04:00");
+  assert.equal(disk.settings.sound,false);
+  await assert.rejects(write({...disk,profile:{...disk.profile,age:43}},{expectedProfileVersion:100}),/profile changed/);
+  assert.equal(writes,1);
+  const result=await write({...disk,profile:{...disk.profile,age:43}},{expectedProfileVersion:200});
+  assert.equal(result.profile.age,43);
+  assert.ok(result.profile.profileUpdatedAt>200);
+  assert.equal(writes,2);
+});
