@@ -1950,8 +1950,8 @@ function shareRowOrder(set,order){
 }
 let workoutPhaseWrite = false;
 const phaseCategory=workout=>sessionCategory(workout)||"general";
-function plannedPhaseActivityFits(id,program=prog()){
-  const profile=trainingProfile(program), item=EXI.get(id);
+function plannedPhaseActivityFits(id,program=prog(),userProfile=S.profile){
+  const profile=trainingProfile(program,userProfile), item=EXI.get(id);
   return !!item&&!profile.limits?.length&&allowed(item,profile);
 }
 function phaseActivityFits(workout,id){
@@ -1964,7 +1964,7 @@ function mayAdjustPhaseSetting(workout,phase) {
   return !!engine&&!!workout&&ACTIVE===workout&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
     !engine.records(workout)[phase]&&(phase==="cooldown"||!engine.hasWork(workout));
 }
-async function commitActivePhaseSetting(workout,expected,draft,phaseField,eligible){
+async function commitActivePhaseSetting(workout,expected,draft,phaseField,eligible,guard){
   await waitForLocalActiveWrites();
   if(guidedWrite||workoutPhaseWrite||finishingWorkout||equipmentTodayWrite)
     return {ok:false,message:"Another workout update is saving. Try again."};
@@ -1972,13 +1972,13 @@ async function commitActivePhaseSetting(workout,expected,draft,phaseField,eligib
   if(!eligible()||guidedWorkoutKey(workout)!==expected)return changed;
   workoutPhaseWrite=true;
   try {
-    if(!await RWDB.compareAndPutActive(expected,draft)){queueOtherWindowRefresh();return changed;}
+    if(!await RWDB.compareAndPutActive(expected,draft,guard)){queueOtherWindowRefresh();return changed;}
     if(guidedWorkoutKey(workout)===expected&&ACTIVE===workout){
       if(draft[phaseField])workout[phaseField]=draft[phaseField];
       else delete workout[phaseField];
     }else queueOtherWindowRefresh();
-    const saved=JSON.stringify(await RWDB.get("kv","active"));
-    if(saved!==JSON.stringify(draft))return {ok:false,message:"I couldn’t verify the change. Check Train before trying again."};
+    const saved=JSON.stringify(await RWDB.get("kv","active").catch(()=>null));
+    if(saved!==JSON.stringify(draft))return {ok:false,reason:"unverified",message:"I couldn’t verify the change. Check Train before trying again."};
     return {ok:true,undo:{type:"active",before:expected,after:saved}};
   }catch(error){warnSave(error);return {ok:false,message:"The change couldn’t be saved. Try again."};}
   finally{workoutPhaseWrite=false;}
@@ -10881,8 +10881,8 @@ function coachActivePhaseRequest(words) {
   const wordsToMinutes=["","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen"];
   return {phase:m[2].startsWith("warm")?"warmup":"cooldown",minutes:Number.isFinite(Number(m[3]))?Number(m[3]):wordsToMinutes.indexOf(m[3])};
 }
-async function coachActivePhaseRoutine(q,{phase,routine,routines,invalid}){
-  const reject=message=>routines!==undefined?pairedPhaseNoWrite(q,message):coachPost(q,message);
+async function coachActivePhaseRoutine(q,{phase,routine,routines,invalid},shortcut=null){
+  const reject=message=>shortcut?{error:message}:routines!==undefined?pairedPhaseNoWrite(q,message):coachPost(q,message);
   if(invalid)return reject("Give both activity sequences and the exact whole minutes for each activity, for this workout only. Nothing changed.");
   const workout=ACTIVE,engine=window.RWWorkoutPhases;
   if(!workout||!engine)return reject("Start a workout in Train before changing its activity sequence. Nothing changed.");
@@ -10921,9 +10921,26 @@ async function coachActivePhaseRoutine(q,{phase,routine,routines,invalid}){
   const title=both?"Warm-up and cool-down activity sequences":`${labels[phase]} activity sequence`;
   const confirm=both?`Set this workout’s warm-up to ${rows[0].after} and cool-down to ${rows[1].after}? The timer, log and saved plan won’t change.`:
     `Set this workout’s ${labels[phase].toLowerCase()} activity sequence to ${rows[0].after}? The timer, log and saved plan won’t change.`;
+  const eligible=()=>!unavailable()&&phases.every(key=>selected[key].every(({id})=>fits(id)));
+  if(shortcut){
+    const {owns,visible,expiry}=shortcut;
+    if(workout.phaseRoutines!=null&&workout.phaseRoutines.version!==1)
+      return reject("That saved phase format can’t be changed by Shortcut. Nothing changed.");
+    draft.phaseRoutines={...workout.phaseRoutines,version:1,cooldown:selected.cooldown};
+    const programId=workout.programId||S.activeProgramId||null;
+    const profile=JSON.stringify({profile:S.profile??null,programId:S.activeProgramId??null});
+    const preferences=JSON.stringify(PROGS[programId]?.preferences??null);
+    const current=()=>owns()&&eligible()&&guidedWorkoutKey(workout)===expected&&
+      JSON.stringify({profile:S.profile??null,programId:S.activeProgramId??null})===profile&&
+      JSON.stringify(PROGS[programId]?.preferences??null)===preferences;
+    if(!visible()||!current()||guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))!==expected||
+       !visible()||!current())return reject("The workout or cool-down changed. Nothing changed.");
+    return {detail:`This workout only: cool-down sequence, ${rows[0].after}. The timer, workout log and saved plan stay unchanged.`,
+      expiry,apply:lease=>commitActivePhaseSetting(workout,expected,draft,"phaseRoutines",()=>lease()&&current(),
+        {lease:()=>lease()&&current(),expectedRankedSwapContext:{profile,programId,preferences}})};
+  }
   return offerCoachChange(q,{title,scopeLabel:"This workout only",phaseTarget:true,rows},async()=>{
-    const result=await commitActivePhaseSetting(workout,expected,draft,"phaseRoutines",
-      ()=>!unavailable()&&phases.every(key=>selected[key].every(({id})=>fits(id))));
+    const result=await commitActivePhaseSetting(workout,expected,draft,"phaseRoutines",eligible);
     if(!result.ok)return result;
     return {...result,message:`${title} saved for this workout only. No timer started and nothing was logged.`,
       after:()=>{if(route()==="train"){render();guide.nextCue(false,true);}}};
@@ -11106,20 +11123,21 @@ async function coachFuturePhaseBundle(q,request){
     reason:"Today’s workout, other weekdays and completed logs stay unchanged. This won’t start timers or log activity.",
     confirm:`Set both activity sequences in ${plan.count} future ${weekday} ${plan.count===1?"workout":"workouts"}? Nothing changes until you confirm.`});
 }
-async function coachFuturePhaseTarget(q,request){
+async function coachFuturePhaseTarget(q,request,shortcut=null){
   if(Object.hasOwn(request,"routines"))return coachFuturePhaseBundle(q,request);
+  const reject=message=>shortcut?{error:message}:coachPost(q,message);
   const program=prog(), start=S.startDate, movement=request.activity!==undefined, steps=request.routine!==undefined;
   const engine=window.RWWorkoutPhases, activityLabel=engine?.activityLabel;
   let routine;
   if(steps)try{
     if(request.routine.some(row=>!row))throw Error("Give exact whole minutes for each activity.");
     routine=engine.readRoutine(request.phase,request.routine);
-  }catch(error){return coachPost(q,error.message+" Nothing changed.");}
-  if(request.invalid)return coachPost(q,movement?"Use stationary bike, elliptical, or rowing machine. Nothing changed.":"Use 1 to 15 whole minutes. Nothing changed.");
+  }catch(error){return reject(error.message+" Nothing changed.");}
+  if(request.invalid)return reject(movement?"Use stationary bike, elliptical, or rowing machine. Nothing changed.":"Use 1 to 15 whole minutes. Nothing changed.");
   if(!program||!start||S.pause)
-    return coachPost(q,"An active scheduled plan is needed to make that future change. Nothing changed.");
-  const fits=()=>steps?routine?.every(({id})=>plannedPhaseActivityFits(id,program)):!movement||plannedPhaseActivityFits(request.activity,program);
-  if(!fits())return coachPost(q,"That activity doesn’t fit your saved plan’s equipment or activity rules. Nothing changed.");
+    return reject("An active scheduled plan is needed to make that future change. Nothing changed.");
+  const fits=(p=program,profile=S.profile)=>steps?routine?.every(({id})=>plannedPhaseActivityFits(id,p,profile)):!movement||plannedPhaseActivityFits(request.activity,p,profile);
+  if(!fits())return reject("That activity doesn’t fit your saved plan’s equipment or activity rules. Nothing changed.");
   const mondayOrder=dow=>(dow+6)%7;
   const firstFor=now=>{
     const day=trainingDate(now);
@@ -11128,9 +11146,42 @@ async function coachFuturePhaseTarget(q,request){
   const now=new Date(),firstWeek=firstFor(now);
   const scheduleGuard=coachCardioScheduleGuard(now);
   const plan=RWCoachActions.planFuturePhaseTarget(program,{...request,firstWeek,activityLabel,readRoutine:engine?.readRoutine,routineText:engine?.routineText});
-  if(plan.invalid)return coachPost(q,plan.invalid);
+  if(plan.invalid)return reject(plan.invalid);
   const phase=request.phase==="warmup"?"Warm-up":"Cool-down", weekday=DOWL[request.weekday];
   const detail=steps?"activity sequence":movement?"opening activity":"target", value=steps?engine.routineText(routine):movement?activityLabel(request.activity):`${request.minutes} minutes`;
+  if(shortcut){
+    const {owns,visible,expiry,workout}=shortcut, expected=JSON.stringify(program), active=guidedWorkoutKey(workout);
+    const profileKey=JSON.stringify(S.profile??null), dow=request.weekday, starts=parseYmd(start);
+    if(!Number.isFinite(+starts)||ymd(starts)!==start)return reject("Your saved schedule isn’t exact. Nothing changed.");
+    const occurrences=[];
+    for(let week=firstWeek;week<=program.weeksTotal;week++){
+      const before=dayFor(program,week,dow), after=dayFor(plan.next,week,dow);
+      if(!sameJson(before?.phaseRoutines,after?.phaseRoutines)){
+        if(before?.phaseRoutines!=null&&before.phaseRoutines.version!==1)
+          return reject("A future workout uses an unsupported phase format. Nothing changed.");
+        occurrences.push({week,date:addDays(mondayOf(starts),(week-1)*7+mondayOrder(dow))});
+      }
+    }
+    if(occurrences.length!==plan.count)return reject("The future workout scope isn’t exact. Nothing changed.");
+    const available=(p,settings,history,run)=>{
+      return guidedWorkoutKey(run)===active&&JSON.stringify(settings.profile??null)===profileKey&&fits(p,settings.profile)&&
+        occurrences.every(({week,date})=>{
+          const resolved=coachCardioDay(p,date,settings,history,run);
+          return calendarDay(date)>calendarDay(trainingDate(now,settings))&&!settings.dayOverrides?.[ymd(date)]&&
+            !Object.values(settings.dayOverrides||{}).some(x=>x?.type==="moved"&&x.wk===week&&x.dow===dow)&&
+            resolved?.week===week&&resolved.dow===dow;
+        });
+    };
+    const current=()=>owns()&&guidedWorkoutKey(workout)===active&&prog()===program&&
+      JSON.stringify(program)===expected&&!S.pause&&S.startDate===start&&firstFor(new Date())===firstWeek&&available(program,S,SESS,workout);
+    const [disk,p,savedState,history]=await Promise.all([RWDB.get("kv","active"),RWDB.get("programs",program.id),
+      RWDB.get("kv","state"),RWDB.all("sessions")]).catch(()=>[]);
+    if(!visible()||!current()||JSON.stringify(p)!==expected||!savedState||
+       !available(p,savedState,history?.map(([,entry])=>entry)||[],disk))return reject("The saved workout or plan changed. Nothing changed.");
+    return {detail:`Future ${weekday}s only: cool-down sequence, ${value}, in ${plan.count} ${plan.count===1?"workout":"workouts"}. Today, other days and the workout log stay unchanged.`,
+      expiry,apply:lease=>coachProgramWrite(program.id,expected,plan.next.blocks,`Coach: cool-down sequence on future ${weekday}s`,
+        {...scheduleGuard,lease:()=>lease()&&current(),matchesOccurrence:available})};
+  }
   return offerProgramPlan(q,plan,{title:`${phase} ${detail} on future ${weekday}s`,
     label:`Future ${weekday} workouts only`,phaseTarget:true,scheduleGuard,
     revalidate:()=>prog()?.id===program.id&&!S.pause&&S.startDate===start&&firstFor(new Date())===firstWeek&&fits(),
@@ -14275,6 +14326,15 @@ function activeCardioSplitPlan(active,index,parts,title){
   const note=cardioSplitLabel(parts), before=coachCardioTimingText(active.exercises[index].target);
   return {title,after,diff:[`${original.name}: ${before} → ${note}`],expectedWorkout:guidedWorkoutKey(active)};
 }
+async function prepareGuidedCooldownRoutine(request,workout,visible){
+  const expiry=Date.now()+30000, day=trainingDay();
+  const owns=()=>Date.now()<expiry&&trainingDay()===day&&visibleTrainWorkout(workout)&&workingSetSkipClockClear(workout)&&
+    (!request.calendarToday||coachCardioActiveIsToday(workout,new Date()));
+  if(request?.phase!=="cooldown"||!Array.isArray(request.routine)||!visible()||!owns())
+    return {error:"Name one exact cool-down sequence and its scope. Nothing changed."};
+  const shortcut={owns,visible,expiry,workout};
+  return Number.isInteger(request.weekday)?coachFuturePhaseTarget(null,request,shortcut):coachActivePhaseRoutine(null,request,shortcut);
+}
 async function prepareGuidedCardioSplit(request,workout,visible){
   const denied={error:"I can only review one exact unstarted elliptical block in this workout. Nothing changed."};
   if(request.scope!=="current"||request.splitScope!=="once"||request.split?.error||
@@ -17194,7 +17254,7 @@ const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
   optionalWorkoutCueAudioReady,
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
-  savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
+  savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,prepareGuidedCooldownRoutine,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {

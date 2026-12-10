@@ -1,7 +1,7 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,nextSetIdentityRequested,readNextSetIdentity,guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, prepareGuidedCardioSplit, prepareGuidedFutureCardioSplit, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
-    const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice"||p?.kind==="warmup-set-voice"||p?.kind==="occupied-substitute-voice"||p?.kind==="cardio-split-voice";
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,nextSetIdentityRequested,readNextSetIdentity,guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, prepareGuidedCardioSplit, prepareGuidedFutureCardioSplit, prepareGuidedCooldownRoutine, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice"||p?.kind==="warmup-set-voice"||p?.kind==="occupied-substitute-voice"||p?.kind==="cardio-split-voice"||p?.kind==="cooldown-routine-voice";
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -2025,7 +2025,7 @@ window.RWGuidedSession = (() => {
       if(browserGpsAction)session.listening.browserGpsAction=browserGpsAction;
       if(deliberateScopedReview)session.listening.deliberateNativeReview=true;
       if(automaticEffort&&prompt?.type==="effort")session.listening.automaticRir=automaticRirLease(prompt);
-      if(deliberateScopedReview&&!prompt&&!session.pending&&path==="#train"&&!document.querySelector("#sheet"))
+      if(deliberateScopedReview&&!prompt&&(!session.pending||source===null&&session.pending.kind==="cooldown-routine-voice")&&path==="#train"&&!document.querySelector("#sheet"))
         session.listening.scopedReviewOrigin={scope:session,workout:state().ACTIVE,visit:routeEpoch,
           workoutKey:workoutTarget?.(state().ACTIVE),reviewEpoch:privateReviewEpoch,started:Date.now(),shortcut:source===null};
       const origin=session.listening.scopedReviewOrigin;
@@ -2622,6 +2622,7 @@ window.RWGuidedSession = (() => {
       const old = session.pending, recognized=listenId, confirmationAt=Date.now();
       if(old?.kind==="warmup-set-voice")return status("Use a fresh Guided Shortcut for the exact warm-up set. Nothing was logged.");
       if(old?.kind==="occupied-substitute-voice")return status("Use a fresh Guided Shortcut to confirm the occupied substitute. Nothing changed.");
+      if(old?.kind==="cooldown-routine-voice")return status("Use a fresh Guided Shortcut for the exact cool-down change. Nothing changed.");
       if(privateSetVoiceReview(old))return status(old.kind==="planned-set-skip-voice"?
         "Use a fresh Guided Shortcut for the exact set skip. Nothing was skipped.":
         "Use a fresh Guided Shortcut for the exact set correction. Nothing changed.");
@@ -3002,6 +3003,66 @@ window.RWGuidedSession = (() => {
            listenId!==recognized||Date.now()>=now+5000)return;
         const message=`The exact set ${undoKind} was undone.`;
         return say(message,true,false,true,message);
+      }
+      const cooldownWords=text.trim().replaceAll("’","'");
+      const cooldownApproval=/^(confirm|cancel) this (workout's|sunday|monday|tuesday|wednesday|thursday|friday|saturday) cool[- ]down change[.!]?$/i.exec(cooldownWords);
+      const cooldownLead=/^(?:confirm|cancel) .{1,110}cool[- ]down change\b/i.test(cooldownWords);
+      const cooldownRequest=scopedReviewOrigin?.shortcut===true&&(
+        window.RWCoachActions?.parseFuturePhaseRoutine?.(text)||window.RWCoachActions?.parseActivePhaseRoutine?.(text));
+      const cooldownPending=session.pending?.kind==="cooldown-routine-voice"?session.pending:null;
+      const cooldownNoWrite="Ask for a fresh exact Guided Shortcut cool-down review. Nothing changed.";
+      if(cooldownApproval||cooldownLead||cooldownPending){
+        const scope=session, pending=cooldownPending, recognition=listenId;
+        if(pending){scope.pending=null;render();}
+        if(!pending||cooldownApproval?.[2].toLowerCase()!==pending.subject||
+           cooldownApproval?.[1].toLowerCase()!=="confirm")return status(cooldownNoWrite);
+        const fresh=()=>scopedReviewOrigin?.shortcut===true&&
+          scopedReviewOrigin.workoutKey===pending.origin.workoutKey&&
+          Date.now()>=scopedReviewOrigin.started&&Date.now()-scopedReviewOrigin.started<18000;
+        const foreground=()=>canSpeakPrivateGuidedReadback(pending.origin)&&listenId===recognition&&
+          state().S.settings.guideConfirmationMic===true&&!scope.stationChoice&&!resting()&&Date.now()<pending.review.expiry;
+        if(!nativeReview||expectedPrompt||!fresh()||!pending.ready||!foreground())return status(cooldownNoWrite);
+        scope.applying=true;
+        let saved;
+        try{saved=await pending.review.apply(foreground);}
+        catch{saved={reason:"unverified",message:"I couldn’t verify that change. Check Train or Plan before trying again."};}
+        finally{scope.applying=false;}
+        if(!foreground())return;
+        if(!saved?.ok)return status(saved?.reason==="unverified"?saved.message:cooldownNoWrite);
+        const exact=workoutTarget(state().ACTIVE);
+        if(exact!==(pending.future?pending.origin.workoutKey:saved.undo?.after))return;
+        render();
+        const message=pending.future?"The exact cool-down change was saved on your selected future weekday. This workout stayed unchanged.":
+          "The exact cool-down change was saved for this workout only.";
+        return say(message,true,false,true,message);
+      }
+      if(session.cooldownFence&&separateSetRestReply(text)&&Date.now()<session.cooldownFence)return status(cooldownNoWrite);
+      if(cooldownRequest?.phase==="cooldown"){
+        const scope=session, origin=scopedReviewOrigin, recognized=listenId, now=Date.now(), workout=state().ACTIVE;
+        scope.cooldownFence=now+30000;
+        const visible=()=>canSpeakPrivateGuidedReadback(origin)&&listenId===recognized&&
+          state().S.settings.guideConfirmationMic===true&&!scope.stationChoice&&!resting()&&optionalWorkoutCueAudioReady?.()===true;
+        if(!nativeReview||expectedPrompt||scope.pending||origin.workoutKey!==workoutTarget(workout)||
+           now<origin.started||now-origin.started>=18000||!visible())return status(cooldownNoWrite);
+        const future=Number.isInteger(cooldownRequest.weekday);
+        const subject=future?["sunday","monday","tuesday","wednesday","thursday","friday","saturday"][cooldownRequest.weekday]:"workout's";
+        scope.applying=true;
+        try{
+          const review=await prepareGuidedCooldownRoutine?.({...cooldownRequest,
+            calendarToday:!future&&/\btoday(?:'s)?\b/i.test(cooldownWords)},workout,visible);
+          if(!visible())return;
+          if(!review||review.error)return status(review?.error||cooldownNoWrite);
+          const pending=scope.pending={kind:"cooldown-routine-voice",origin,review,future,subject,ready:false};
+          render();
+          const spoken=await say(review.detail,true,false,true,review.detail+
+            " Use a fresh Guided Shortcut and say confirm this "+subject+" cool-down change.");
+          if(visible()&&scope.pending===pending&&spoken&&Date.now()<review.expiry){pending.ready=true;return;}
+          if(scope.pending===pending){
+            scope.pending=null;render();
+            if(visible())return status(review.detail+" To save, reopen this change in written Coach. Nothing changed.");
+          }
+        }finally{scope.applying=false;}
+        return;
       }
       const splitReply=/^(confirm|cancel) this (future )?cardio split[.!]?$/i.exec(text.trim());
       const splitRequest=scopedReviewOrigin?window.RWCoachActions?.parseCardioSplit?.(text):null;

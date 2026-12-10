@@ -2292,7 +2292,15 @@ async def spoken_future_cardio_split(browser,mode):
         sets:[{id:id+'-row',t:'n',done:false,min:'',dist:''}]});
       const exercises=[item('elliptical','elliptical-steady','Elliptical — steady',20),
         item('bike','spin-bike-steady','Spin bike — steady',2),item('row','rowing-machine-steady','Rowing machine — steady',2)];
-      await RWDB.put('kv','active',{id:'split-fixture',name:'Fixture workout',start:now-90000,swaps:[],restEnd:0,exercises});
+      const warmup=[{id:'spin-bike-steady',minutes:2},{id:'elliptical-steady',minutes:2}];
+      if(mode.startsWith('cool-')){
+        const p=await RWDB.get('programs','plan');
+        p.blocks[0].days[0].phaseRoutines={version:1,warmup};
+        await RWDB.put('programs','plan',p);
+        exercises[0].sets[0]={...exercises[0].sets[0],done:true,min:'20',at:now-10000};
+      }
+      await RWDB.put('kv','active',{id:'split-fixture',name:'Fixture workout',start:now-90000,swaps:[],restEnd:0,exercises,
+        ...(mode.startsWith('cool-')?{phaseRoutines:{version:1,warmup}}:{})});
     }""",mode)
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
@@ -2319,6 +2327,80 @@ async def spoken_future_cardio_split(browser,mode):
     plan=lambda:page.evaluate("()=>RWDB.get('programs','plan')")
     history=lambda:page.evaluate("()=>RWDB.all('sessions')")
     active,prior,logs=await read(),await plan(),await history()
+    if mode.startswith("cool-"):
+        future=mode not in ("cool-current","cool-generic","cool-active-stale","cool-timer-stale","cool-no-audio")
+        body="cool-down sequence to 3 minutes rowing machine then 2 minutes stationary bike"
+        phrase=f"Change Monday’s {body} going forward" if future else f"Change my {body} this workout only"
+        if mode=="cool-no-audio":
+            await page.evaluate("()=>{speechSynthesis.getVoices=()=>[];}")
+        requested=await wake()
+        await reply(requested,phrase)
+        scope="Future Mondays only" if future else "This workout only"
+        if mode=="cool-no-audio":
+            await expect(status).to_contain_text(scope)
+            await expect(status).to_contain_text("reopen this change in written Coach")
+            assert await words()==[] and await count()==1
+            await reply(await wake(),"Confirm this workout’s cool-down change")
+            await expect(status).to_contain_text("Nothing changed")
+            assert await count()==2 and await read()==active and await plan()==prior and await history()==logs and not posts and not errors
+            await ctx.close()
+            print(f"PASS exact scoped Shortcut cool-down: {mode}")
+            return
+        try:
+            await expect(status).to_contain_text(scope)
+        except AssertionError as failure:
+            raise AssertionError((errors,str(failure))) from failure
+        await page.wait_for_function("scope=>sameWords.some(w=>w.includes(scope)&&w.includes('cool-down change'))",arg=scope)
+        assert await count()==1 and await read()==active and await plan()==prior and await history()==logs
+        if mode=="cool-plan-stale":
+            await page.evaluate("""async()=>{const p=await RWDB.get('programs','plan');
+              p.name='Newly edited';await RWDB.put('programs','plan',p);}""")
+            prior=await plan()
+        if mode=="cool-timer-stale":
+            await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+              w.phaseTimer={version:1,phase:'cooldown',target:120,elapsed:0,status:'running',startedAt:Date.now()-120000};
+              await RWDB.put('kv','active',w);}""")
+            active=await read()
+        if mode=="cool-active-stale":
+            await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+              w.exercises[1].target.reps='3 min';await RWDB.put('kv','active',w);}""")
+            active=await read()
+        if mode=="cool-hidden":
+            await page.evaluate("""()=>Object.defineProperty(document,'hidden',{configurable:true,value:true})""")
+        confirm="Confirm this Monday cool-down change" if future else "Confirm this workout’s cool-down change"
+        if mode=="cool-hidden":
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            await page.clock.run_for(300)
+            assert await count()==1
+        else:
+            token=await wake()
+            await reply(requested,confirm)
+            assert await read()==active and await plan()==prior
+            approval="yes" if mode=="cool-generic" else "Confirm this workout’s cool-down change" if mode=="cool-wrong" else confirm+" and extend rest 30 seconds" if mode=="cool-compound" else confirm
+            await reply(token,approval)
+            if mode in ("cool-current","cool-future"):
+                await expect(status).to_contain_text("The exact cool-down change was saved")
+                routine=[{"id":"rowing-machine-steady","minutes":3},{"id":"spin-bike-steady","minutes":2}]
+                if not future:
+                    assert await read()=={**active,"phaseRoutines":{**active["phaseRoutines"],"cooldown":routine}} and await plan()==prior
+                else:
+                    after=await plan()
+                    week1=next(b for b in after["blocks"] if b["weeks"]==[1])
+                    later=next(b for b in after["blocks"] if b["weeks"]==[2,3])
+                    assert week1["days"]==prior["blocks"][0]["days"] and later["days"][1]==week1["days"][1]
+                    assert later["days"][0]=={**week1["days"][0],"phaseRoutines":{**week1["days"][0]["phaseRoutines"],"cooldown":routine}}
+                    assert await read()==active and len(after["revisions"])==len(prior["revisions"])+1
+            else:
+                await expect(status).to_contain_text("Nothing changed")
+                assert await read()==active and await plan()==prior
+            post=await read(),await plan()
+            await reply(token,confirm)
+            await page.clock.run_for(300)
+            assert await count()==2 and post==(await read(),await plan())
+        assert await history()==logs and not posts and not errors,(posts,errors)
+        await ctx.close()
+        print(f"PASS exact scoped Shortcut cool-down: {mode}")
+        return
     await reply(await wake(),"Split Monday’s 20-minute elliptical block into 5-minute elliptical, 10-minute bike, and 5-minute row machine going forward")
     if mode=="optout":
         await expect(status).to_contain_text("Nothing changed")
@@ -4294,6 +4376,8 @@ async def main():
         for mode in ("confirmed","bare","optout","duplicate","ambiguous","stale"):
             await spoken_exact_cardio_split(browser,mode)
         for mode in ("confirmed","bare","optout","wrong-scope","hidden","moved","logged"):
+            await spoken_future_cardio_split(browser,mode)
+        for mode in ("cool-current","cool-future","cool-generic","cool-wrong","cool-active-stale","cool-plan-stale","cool-hidden","cool-timer-stale","cool-no-audio","cool-compound"):
             await spoken_future_cardio_split(browser,mode)
         for mode in ("set","feedback","missing","sided","empty","tied","custom","optout","changed"):
             await spoken_last_set_receipt(browser,mode)
