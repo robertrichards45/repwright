@@ -1193,10 +1193,13 @@
     // A duration before the source names the existing block, not the
     // replacement recipe. Keep it distinct from all destination durations.
     const sourceLabel=source.replace(/^(?:my |the )?(?:today's )?/,"").replace(/[\u2010-\u2015\u2212]/g,"-");
-    const qualifier=/^(\d{1,3})(?:-| )minutes? +(.+)$/.exec(sourceLabel);
+    // Match only the explicit source qualifier; the shared decoder cannot
+    // consume destination durations, ranges, or a noncanonical unit.
+    const qualifier=/^(\d{1,3}|[a-z]+(?:[ -][a-z]+){0,4})(?:-| )minutes? +(.+)$/.exec(sourceLabel);
     const explicitSourceDuration=!!qualifier||/(?:\b(?:minutes?|mins?|seconds?|secs?|hours?|hrs?)\b|\b\d+(?:\.\d+)?[ -]?(?:m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?|h(?:ours?|rs?)?)\b)/.test(sourceLabel);
-    const sourceSeconds=qualifier?Number(qualifier[1])*60:null;
-    const badSourceDuration=explicitSourceDuration&&(!qualifier||sourceSeconds<60||sourceSeconds>10800||
+    const sourceMinutes=qualifier?exactSetMeasurementNumber(qualifier[1]):null;
+    const sourceSeconds=qualifier?sourceMinutes*60:null;
+    const badSourceDuration=explicitSourceDuration&&(!qualifier||!Number.isInteger(sourceMinutes)||sourceSeconds<60||sourceSeconds>10800||
       /[.?!,;:\r\n]/.test(m[1])||!futureCardioTarget.test(qualifier[2]));
     const machine=cardioMachine(source);
     if(!machine&&!/\b(?:cardio|intervals?|block|it|that)\b/.test(source))return null;

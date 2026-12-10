@@ -2509,6 +2509,9 @@ async def talk_feedback_shortcut(browser,mode):
             await shortcut()
             assert await count()==3 and await read()==exact
             negatives={"passive-negated-rating":"That didn’t feel easy",
+                        "passive-final-negated-hard":"That did not feel hard",
+                        "passive-final-compound-hard":"That felt hard, extend rest 10 seconds",
+                        "passive-final-stale-hard":"That felt hard",
                         "passive-symptom-rating":"That felt easy, but my knee hurts",
                         "passive-bare-rating":"Heavy",
                         "passive-rest-command-rating":"That felt easy, extend rest 10 seconds",
@@ -2519,7 +2522,7 @@ async def talk_feedback_shortcut(browser,mode):
                         "passive-rir-rest-changed":"That felt easy, I had two reps in reserve",
                         "passive-rir-existing":"That felt easy, I had two reps in reserve"}
             if mode in negatives:
-                if mode in ("passive-rest-changed-rating","passive-lift-changed-rating","passive-rir-rest-changed","passive-rir-existing"):
+                if mode in ("passive-rest-changed-rating","passive-lift-changed-rating","passive-rir-rest-changed","passive-rir-existing","passive-final-stale-hard"):
                     await page.evaluate("""async mode=>{const w=await RWDB.get('kv','active');
                       if(mode==='passive-lift-changed-rating')w.exercises[0].exId='dumbbell-bench-press';
                       else if(mode==='passive-rir-existing')w.exercises[0].sets[0].rir=4;
@@ -2537,7 +2540,8 @@ async def talk_feedback_shortcut(browser,mode):
                 print(f"PASS exact Talk feedback Shortcut: {mode}")
                 return
             natural={"passive-natural-answer":("That felt easy","easy","Too easy"),
-                     "passive-final-natural-answer":("A little too heavy","hard","Too hard")}
+                     "passive-final-natural-answer":("A little too heavy","hard","Too hard"),
+                     "passive-final-felt-hard":("That felt hard","hard","Too hard")}
             text,effort,note=natural.get(mode,("This set felt about right","right","About right"))
             rir={"passive-rir-two":2,"passive-rir-zero":0}.get(mode)
             if rir is not None:
@@ -2559,7 +2563,7 @@ async def talk_feedback_shortcut(browser,mode):
             assert await read()==after
             assert after['restEnd']==exact['restEnd'] and after['restSource']==exact['restSource']
             assert after['exercises'][0]['sets'][1:]==exact['exercises'][0]['sets'][1:]
-            if mode in ("passive-final-answer","passive-final-natural-answer"):
+            if mode in ("passive-final-answer","passive-final-natural-answer","passive-final-felt-hard"):
                 assert after["exercises"][1]==exact["exercises"][1] and not after["exercises"][0].get("feedback")
                 assert after["restSource"]=={"exercise":"lift","set":"left","at":after["exercises"][0]["sets"][0]["at"]}
                 await expect(panel.locator("#liveCoachFeedbackQuestion")).not_to_contain_text("overall")
@@ -2716,10 +2720,13 @@ async def spoken_exact_cardio_split(browser,mode):
 
     before=await read()
     request="Split the 20-minute elliptical block into 5-minute elliptical, 10-minute bike and 5-minute row machine"
+    if mode in ("word-form","word-mismatch"):
+        duration="twenty-minute" if mode=="word-form" else "thirty minute"
+        request=f"Split the {duration} elliptical block into elliptical, bike and row machine"
     await reply(await wake(),request+(" in this workout only" if mode!="ambiguous" else " today and going forward"))
-    if mode in ("confirmed","bare","stale"):
+    if mode in ("confirmed","bare","stale","word-form"):
         await expect(status).to_contain_text("This workout only: split the 20-minute elliptical")
-        await page.wait_for_function("()=>sameWords.some(w=>w.includes('Spin bike')&&w.includes('10 min')&&w.includes('this cardio split'))")
+        await page.wait_for_function("(mins)=>sameWords.some(w=>w.includes('Spin bike')&&w.includes(mins)&&w.includes('this cardio split'))",arg="7 min" if mode=="word-form" else "10 min")
     else:
         await expect(status).to_contain_text("Nothing changed")
         assert await words()==[]
@@ -2729,11 +2736,12 @@ async def spoken_exact_cardio_split(browser,mode):
         read_expect=await page.evaluate("""async()=>{const workout=await RWDB.get('kv','active');
           workout.exercises[1].target.note='New unrelated edit';await RWDB.put('kv','active',workout);return workout;}""")
     await reply(await wake(),"yes" if mode in ("bare","optout","ambiguous") else "Confirm this cardio split")
-    if mode=="confirmed":
+    if mode in ("confirmed","word-form"):
         await expect(status).to_contain_text("The exact cardio split was saved for this workout only")
         after=await read()
-        assert [(e["exId"],e["target"]["reps"]) for e in after["exercises"][:3]]==[
-            ("elliptical-steady","5 min"),("spin-bike-steady","10 min"),("rowing-machine-steady","5 min")]
+        lengths=["7 min","7 min","6 min"] if mode=="word-form" else ["5 min","10 min","5 min"]
+        assert [(e["exId"],e["target"]["reps"]) for e in after["exercises"][:3]]==list(zip(
+            ["elliptical-steady","spin-bike-steady","rowing-machine-steady"],lengths))
         assert after["exercises"][3:]==before["exercises"][1:]
         assert {k:v for k,v in after.items() if k not in ("exercises","adjustLog")}=={k:v for k,v in before.items() if k not in ("exercises","adjustLog")}
         assert len(after["adjustLog"])==len(before.get("adjustLog",[]))+1 and after["adjustLog"][-1]["title"].startswith("Split only Elliptical")
@@ -4867,7 +4875,7 @@ async def main():
             await spoken_numbered_side(browser,mode)
         for mode in ("saved","online","bare","hidden","duplicate"):
             await spoken_amrap(browser,mode)
-        for mode in ("confirmed","bare","optout","duplicate","ambiguous","stale"):
+        for mode in ("confirmed","bare","optout","duplicate","ambiguous","stale","word-form","word-mismatch"):
             await spoken_exact_cardio_split(browser,mode)
         for mode in ("confirmed","bare","optout","wrong-scope","hidden","moved","logged"):
             await spoken_future_cardio_split(browser,mode)
@@ -4893,7 +4901,8 @@ async def main():
                      "reuse-feedback-reopen-old-db","reuse-feedback-reopen-older-guided-mute-queued"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout",
-                     "passive-natural-answer","passive-final-natural-answer","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",
+                     "passive-natural-answer","passive-final-natural-answer","passive-final-felt-hard",
+                     "passive-final-negated-hard","passive-final-compound-hard","passive-final-stale-hard","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",
                      "passive-rir-two","passive-rir-zero","passive-rir-uncertain","passive-rir-pain","passive-rir-rest-changed","passive-rir-existing",
                      "passive-final-answer","passive-final-timer","passive-final-rest-changed","passive-final-close","passive-final-short-rest","passive-final-overall"):
             await talk_feedback_shortcut(browser,mode)

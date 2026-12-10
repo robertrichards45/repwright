@@ -442,7 +442,7 @@ window.RWGuidedSession = (() => {
             // Never retain the utterance or interpret other commands as ratings.
             const rating=reply?{"too easy":"Too easy","about right":"About right","too hard":"Too hard"}[reply[1].toLowerCase()]:
               /^that felt easy[.!]?$/i.test(text)?"Too easy":
-              /^a little too heavy[.!]?$/i.test(text)?"Too hard":null;
+              /^(?:that felt hard|a little too heavy)[.!]?$/i.test(text)?"Too hard":null;
             // A short answer to this one owned card can instead give both
             // actual values. Keep only structured values, never the utterance.
             const anchored=/^(?:this set|that set|that) (?:felt|was) /i.test(text);

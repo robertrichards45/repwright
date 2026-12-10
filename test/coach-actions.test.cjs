@@ -1091,6 +1091,9 @@ test("cardio split keeps an exact source-minute qualifier separate from all dest
     ["the 20-minute elliptical block","this workout only","current"],
     ["the 20‑minute elliptical block","this workout only","current"],
     ["the 20 minute elliptical block","tomorrow only","tomorrow"],
+    ["the twenty-minute elliptical block","this workout only","current"],
+    ["the twenty minute elliptical block","tomorrow only","tomorrow"],
+    ["Monday’s twenty-minute elliptical block","going forward","program"],
     ["Monday’s 20‑minute elliptical block","going forward","program"],
     ["Monday’s 20 minute elliptical block","going forward","program"],
   ]){
@@ -1104,11 +1107,19 @@ test("cardio split keeps an exact source-minute qualifier separate from all dest
     assert.equal(parsed.split.error,"");
     assert.deepEqual(parsed.split.segments.map(x=>x.seconds),[300,600,300]);
   }
+  for(const [duration,seconds] of [["twenty-five",1500],["one hundred and eighty",10800]]){
+    const parsed=C.parseCardioSplit(`Split the ${duration}-minute elliptical block into ${parts} this workout only`);
+    assert.equal(parsed.sourceSeconds,seconds);
+    assert.equal(parsed.split.error,"");
+  }
   const unqualified=C.parseCardioSplit(`Split the elliptical into ${parts} this workout only`);
   assert.equal(Object.hasOwn(unqualified,"sourceSeconds"),false);
   assert.deepEqual(unqualified.split.segments.map(x=>x.seconds),[300,600,300]);
   for(const source of [
     "0-minute elliptical","181-minute elliptical","1.5-minute elliptical","-20-minute elliptical",
+    "twenty to thirty minute elliptical","twenty minutes or thirty minutes elliptical",
+    "a twenty minute elliptical","one hundred eighty-one minute elliptical","zero-minute elliptical",
+    "twenty-second elliptical","twenty-minute elliptical block and bike",
     "20 to 30 minute elliptical","20‑minute‑ish elliptical","20-second elliptical",
     "20-minute elliptical for another 10 minutes","elliptical for 20 minutes","20. minute elliptical","20min elliptical","20m elliptical",
   ]){
