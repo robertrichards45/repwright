@@ -1730,7 +1730,7 @@ async def wake_ordinary_set_receipt(browser,mode):
       const pending=realSide?row(mode==='duplicate'?'left':'right','n',mode==='malformed'?'L':'R'):row('regular','n');
       const lift={uid:'lift',exId:realSide?'half-kneeling-single-arm-cable-row':'barbell-bench-press',
         name:realSide?'Half-kneeling single-arm cable row':'Barbell bench press',kind:'strength',
-        sides:realSide,target:{sets:2,reps:'8',rest:30},sets:[previous,pending]};
+        sides:realSide,target:{sets:2,reps:'8',rest:mode==='reuse-feedback-short'?5:30},sets:[previous,pending]};
       if(mode==='custom'){lift.exId='c-private';lift.name='Private fixture lift';}
       if(mode==='warmup'||mode==='warmup-skipped')lift.sets.splice(1,0,{...row('warm-up','w'),
         ...(mode==='warmup-skipped'?{done:true,excludeFromWorkout:true}:{})});
@@ -1754,7 +1754,7 @@ async def wake_ordinary_set_receipt(browser,mode):
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     status=page.locator("#guidedStatus")
     await page.locator("#guideSpoken").check()
-    if mode=="shortcut-effort":
+    if mode=="shortcut-effort" or mode.startswith("reuse-feedback-") and mode!="reuse-feedback-off":
         await page.locator("#guideEffort").check()
     else:
         await page.locator("#guideEffort").uncheck()
@@ -1852,15 +1852,55 @@ async def wake_ordinary_set_receipt(browser,mode):
                     before=await read()
                 await reply(fresh,"Yes" if mode=="reuse-bare" else
                     "Confirm this set" if mode=="reuse-unscoped" else "Confirm this same load set")
-                if mode=="reuse-save":
+                if mode=="reuse-save" or mode.startswith("reuse-feedback-"):
                     await expect(status).to_contain_text("Saved Barbell bench press, set 2: 10 reps at 125 lb.")
                     saved=await read()
                     first,second=saved["exercises"][0]["sets"]
                     assert first==before["exercises"][0]["sets"][0]
                     assert second["done"] and second["r"]=="10" and second["w"]=="125" and second["u"]=="lb"
                     assert saved["restSource"]=={"exercise":"lift","set":second["id"],"at":second["at"]}
-                    assert saved["restEnd"]-second["at"]==30000
-                    await page.wait_for_function("()=>sameWords.includes('Set saved.')")
+                    assert saved["restEnd"]-second["at"]==(5000 if mode=="reuse-feedback-short" else 30000)
+                    if mode in ("reuse-save","reuse-feedback-off"):
+                        await page.wait_for_function("()=>sameWords.includes('Set saved.')")
+                    if mode.startswith("reuse-feedback-"):
+                        assert not second.get("feedback") and "rir" not in second
+                        assert await count()==2 and await read()==saved
+                        if mode in ("reuse-feedback-off","reuse-feedback-short"):
+                            await expect(panel.get_by_role("button",name="Tap to answer",exact=True)).not_to_be_visible()
+                        else:
+                            await expect(panel.locator("#liveCoachFeedbackQuestion")).to_contain_text("Set 2 feedback")
+                            await page.wait_for_function("()=>sameWords.some(t=>t.startsWith('Set saved.')&&t.includes('Workout Coach Check-in'))")
+                            if mode=="reuse-feedback-changed":
+                                await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+                                  w.restSource={...w.restSource,set:'different-rest-owner'};
+                                  await RWDB.put('kv','active',w);}""")
+                                saved=await read()
+                            if mode=="reuse-feedback-muted":
+                                await page.evaluate("()=>window.__rw.state.S.settings.coachMicMuted=true")
+                        await page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
+                        if mode!="reuse-feedback-answer":
+                            await page.clock.run_for(300)
+                            assert await count()==2 and await read()==saved
+                        else:
+                            await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===3")
+                            answer_id=await token()
+                            assert answer_id not in (ident,fresh)
+                            await reply(fresh,"This set felt hard, and I had zero reps left")
+                            assert await read()==saved
+                            await reply(answer_id,"This set felt hard, and I had zero reps left")
+                            await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 2.")
+                            await expect(status).to_contain_text("0 reps in reserve saved.")
+                            await page.wait_for_function("()=>sameWords.includes('Feedback saved.')")
+                            saved["exercises"][0]["sets"][1].update({
+                                "rir":0,"feedback":{"effort":"hard","note":"","stoppedEarly":False}})
+                            assert await read()==saved
+                            await reply(answer_id,"Too easy")
+                            await page.clock.run_for(250)
+                            assert await count()==3 and await read()==saved
+                        assert not posts and not errors,(posts,errors)
+                        await ctx.close()
+                        print(f"PASS wake-origin same-load passive feedback: {mode}")
+                        return
                     before=saved
                 else:
                     await expect(status).to_contain_text("Nothing was logged")
@@ -4600,7 +4640,8 @@ async def main():
                      "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-legacy-got","natural-legacy-bodyweight"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("reuse-save","reuse-trusted","reuse-bare","reuse-unscoped","reuse-stale","reuse-late-stale","reuse-hidden",
-                     "reuse-invalid","reuse-ambiguous","reuse-unit","reuse-mixed-client","reuse-mixed-db"):
+                     "reuse-invalid","reuse-ambiguous","reuse-unit","reuse-mixed-client","reuse-mixed-db",
+                     "reuse-feedback-answer","reuse-feedback-off","reuse-feedback-short","reuse-feedback-changed","reuse-feedback-muted"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout",
                      "passive-natural-answer","passive-final-natural-answer","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",

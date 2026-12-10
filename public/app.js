@@ -10621,7 +10621,7 @@ function liveCoachSetDraft(workout,words,wakeReview=false,releaseWakeFeedback) {
            z.at!==actual.at||actual.r!==values.r||actual.w!==values.w||actual.u!==values.u)
           return {text:"I couldn’t verify that the set saved. Check Train."};
         return {text:"Saved "+reviewed,saved:true,
-          offerFeedback:shortcut&&!repeat?()=>releaseWakeFeedback?.(workout,e,z,foreground):undefined,
+          offerFeedback:shortcut?()=>releaseWakeFeedback?.(workout,e,z,foreground):undefined,
           receiptAllowed:()=>foreground()&&!timerMedia&&!nativeGuidedCaptureId&&
             S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false&&
             (!restEnd||restEnd-Date.now()>=8000)};
