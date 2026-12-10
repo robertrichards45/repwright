@@ -8028,7 +8028,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <div class="seg seg-grid" role="radiogroup" aria-label="Coach mode">${Object.entries(COACH_MODES).map(([k, m]) => `<button type="button" role="radio" aria-checked="${coachMode() === k}" class="${coachMode() === k ? "on" : ""}" data-act="coachMode" data-mode="${k}">${esc(m.label)}</button>`).join("")}</div>
     <p class="small mute" style="margin:0" id="coachModeHelp">${esc(coachMode() === "custom" ? "Custom: you’ve set the controls below yourself. Pick a mode to reset them together." : COACH_MODES[coachMode()].help)}</p></fieldset>
   <div class="grid2">
-    <label class="f">Your coach's name<input type="text" id="coachNameSetting" maxlength="24" autocomplete="off" placeholder="Coach" value="${esc(S.settings.coachName || "")}"><span class="small mute" style="font-weight:400">Shown on Today and in coaching. The wake phrase follows your name on supported native builds.</span></label>
+    <label class="f">Your coach's name<input type="text" id="coachNameSetting" maxlength="24" autocomplete="off" placeholder="Coach" value="${esc(S.settings.coachName || "")}"><span class="small mute" style="font-weight:400">Shown on Today and in coaching. The wake phrase follows your name on supported native builds. Unusable names use Hey Coach instead.</span></label>
     <label class="f">Coaching style<select id="coachStyleSetting">${Object.entries(RWGuided.styleLabels).map(([value,label]) => `<option value="${value}" ${(S.voiceStyle || "motivational") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Workout voice<select id="coachVoiceSetting"><option value="auto" ${!legacyCoachVoice() || legacyCoachVoice() === "auto" ? "selected" : ""}>Match the delivery style</option>${RWGuided.voices.map(value => `<option value="${value}" ${legacyCoachVoice() === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}<option value="device" ${S.voiceEngine === "device" ? "selected" : ""}>Device voice (set logging only)</option></select></label>
   </div><div class="grid2">
@@ -8037,7 +8037,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
-  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true && window.RW_NATIVE?.coachWake ? "checked" : ""} ${window.RW_NATIVE?.coachWake ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(cnameOf())}”</span></label><p class="small mute" style="margin:0">${window.RW_NATIVE?.coachWake ? "Optional on-device listening while BeyondRep is open. Say the full phrase clearly, then wait for Coach. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting." : "Requires a supported native iPhone build. Use Talk to Coach in this version."}</p>
+  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true && window.RW_NATIVE?.coachWake ? "checked" : ""} ${window.RW_NATIVE?.coachWake ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p class="small mute" style="margin:0">${window.RW_NATIVE?.coachWake ? "Optional on-device listening while BeyondRep is open. Say the full phrase clearly, then wait for Coach. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting." : "Requires a supported native iPhone build. Use Talk to Coach in this version."}</p>
   <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
   <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideEffort === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Applies when a workout begins. This does not change your effort prompts or microphone permissions.</p>
@@ -8165,7 +8165,7 @@ VIEWS.settings.after = () => {
   $("#appearanceSetting").onchange = e => { S.settings.appearance = e.target.value; applyAppearance(); void saveState(); render(); };
   $("#launchSoundSetting").onchange = e => { try { localStorage.setItem("br-forged-launch-sound-v1", e.target.checked ? "1" : "0"); } catch (_) { e.target.checked = !e.target.checked; alert("Intro sound preference could not be saved on this device."); } };
   $("#textSizeSetting").onchange = e => { S.settings.textSize = e.target.value; applyTextSize(); void saveState(); render(); };
-  $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); if($("#coachWakeLabel"))$("#coachWakeLabel").textContent=`Hands-free wake phrase: “Hey ${cnameOf()}”`; syncCoachWake(); };
+  $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); if($("#coachWakeLabel"))$("#coachWakeLabel").textContent=`Hands-free wake phrase: “Hey ${coachWakeName()}”`; syncCoachWake(); };
   $("#coachWakeSetting").onchange = e => {
     const epoch = ++coachWakePermissionEpoch;
     if (!e.target.checked) { S.settings.coachWakeEnabled=false; syncCoachWake(); void saveState(); return; }
@@ -15952,6 +15952,13 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceM
 // A wake event only opens the existing Coach surface; it never commits a
 // workout action. A generation invalidates delayed native events on rename,
 // mute, navigation into a private capture, and foreground changes.
+// Mirror mobile/coach-wake.ts's syntax gate. The native recognizer remains
+// authoritative; this makes an invalid display name visibly fall back to Coach.
+function coachWakeName(name=cnameOf()){
+  if(typeof name!=="string"||name.length>24)return "Coach";
+  const clean=name.normalize("NFKC").toLocaleLowerCase("en-US").replace(/\u2019/g,"'").trim().replace(/[.!?,]+$/,"").trim().replace(/\s+/g," ");
+  return /^[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[ '-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*$/u.test(clean)&&/\p{L}/u.test(clean)&&! /^(\p{L})\1{2,}$/u.test(clean)?name:"Coach";
+}
 let coachWakeEpoch=0, coachWakePermissionEpoch=0, coachWakeArmed=null;
 function coachWakeAllowed(){
   return appLoaded && !!window.RW_NATIVE?.coachWake && S.settings.coachWakeEnabled===true &&
@@ -15965,7 +15972,7 @@ function stopCoachWakeBridge(){
 }
 function syncCoachWake(){
   if(!coachWakeAllowed()){stopCoachWakeBridge();return;}
-  const name=cnameOf();
+  const name=coachWakeName();
   if(coachWakeArmed!==name){stopCoachWakeBridge();coachWakeArmed=name;++coachWakeEpoch;}
   native({type:"coachWakePoll",name,epoch:coachWakeEpoch});
 }
@@ -15978,7 +15985,7 @@ window.addEventListener("rw-coach-wake-permission",event=>{
   syncCoachWake();
 });
 window.addEventListener("rw-coach-wake",event=>{
-  if(!coachWakeAllowed()||event.detail?.epoch!==coachWakeEpoch||event.detail?.name!==cnameOf()||coachWakeArmed!==cnameOf())return;
+  if(!coachWakeAllowed()||event.detail?.epoch!==coachWakeEpoch||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
   stopCoachWakeBridge();
   liveCoach();
 });
