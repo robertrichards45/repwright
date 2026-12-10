@@ -5074,12 +5074,62 @@ async function dispatchSetWithRest(workout,action){
   }finally{guidedWrite=false;}
 }
 const visibleTrainWorkout=workout=>ACTIVE===workout&&route()==="train"&&!document.hidden;
+// A missed reading belongs only to a naturally completed row of the same
+// still-running clock, not the current prompt or last logged set.
+const priorBpmRefusal="No interval heart rate was logged. Use Train or request an earlier completed interval with no reading.";
+function exactPriorIntervalBpm(workout,round) {
+  const t=workout?.interval, index=round-1;
+  if(!visibleTrainWorkout(workout)||!Number.isInteger(round)||index<0||index>=48||
+     !t||t.steady===true||t.phase!=="work"||hasIntervalPauseMarker(t)||!(t.end>Date.now())||
+     !Number.isInteger(t.index)||index>=t.index||!Number.isInteger(t.work)||t.work<1||
+     !Number.isInteger(t.recovery)||t.recovery<1||!Array.isArray(t.sets)||t.index>=t.sets.length||
+     typeof t.clockId!=="string"||!/^[a-z0-9]{8,64}$/.test(t.clockId)||
+     workout.phaseTimer||workout.outdoorRun||intervalClockWrite||typeof t.sets[index]!=="string"||
+     t.sets.filter(id=>id===t.sets[index]).length!==1)return null;
+  const matches=workout.exercises.filter(e=>e.uid===t.exercise), exercise=matches[0];
+  if(matches.length!==1||exercise?.kind!=="cardio"||exercise.skipped)return null;
+  const rows=exercise.sets.filter(z=>z.id===t.sets[index]), set=rows[0];
+  if(rows.length!==1||set.done!==true||set.excludeFromWorkout||set.hr||set.hrSource||
+     !Number.isFinite(set.at)||set.at>Date.now()||set.intervalClockId!==t.clockId||
+     set.intervalClockRound!==index||set.interval?.work!==t.work||set.interval?.recovery!==t.recovery||
+     guide.unsavedIntervalHeartRate?.(workout,exercise,set))return null;
+  return {exercise,set};
+}
+async function dispatchPriorIntervalBpm(workout,action) {
+  const {round,bpm,workoutTarget:expected,guidedReviewVisible}=action;
+  const visible=()=>typeof guidedReviewVisible==="function"&&guidedReviewVisible()===true&&visibleTrainWorkout(workout);
+  const noWrite=()=>({ok:false,message:priorBpmRefusal});
+  if(!visible()||typeof expected!=="string"||guidedWorkoutKey(workout)!==expected||
+     !Number.isInteger(bpm)||bpm<1||bpm>300)return noWrite();
+  const target=exactPriorIntervalBpm(workout,round);
+  if(!target)return noWrite();
+  const valid=()=>{
+    const same=exactPriorIntervalBpm(workout,round);
+    return visible()&&guidedWorkoutKey(workout)===expected&&same?.exercise===target.exercise&&same?.set===target.set;
+  };
+  if(action.type==="review_prior_interval_bpm"){
+    const saved=await RWDB.get("kv","active").catch(()=>null);
+    if(!valid()||guidedWorkoutKey(saved)!==expected)return noWrite();
+    return {ok:true,round,bpm};
+  }
+  const result=await saveGuidedPromptAnswer({type:"heartRate",workout,...target,valid,priorIntervalBpmLease:valid},String(bpm));
+  if(!result?.ok)return result?.reason==="changed"?noWrite():{ok:false,message:"I couldn’t verify that heart rate. Check Train before retrying."};
+  const saved=await RWDB.get("kv","active").catch(()=>null), ei=workout.exercises.indexOf(target.exercise), si=target.exercise.sets.indexOf(target.set);
+  if(!visible()||saved?.id!==workout.id||saved?.start!==workout.start||saved.exercises?.[ei]?.uid!==target.exercise.uid||
+     saved.exercises?.[ei]?.sets?.[si]?.id!==target.set.id||saved.exercises[ei].sets[si].hr!==String(bpm)||
+     !sameJson(saved.exercises[ei].sets[si],target.set))
+    return {ok:false,message:"I couldn’t verify that heart rate. Check Train before retrying."};
+  render();
+  return {ok:true,round,bpm,message:`Saved ${bpm} BPM for interval ${round}.`};
+}
 async function dispatchGuidedAction(action) {
   const workout=ACTIVE, ordinaryNext=nextOpenSet();
   const scopedGuidance=action?.fromGuided===true||["get_current_workout","get_exercise_history"].includes(action?.type);
   const next=scopedGuidance?guidedNextOpenSet():ordinaryNext, set=next?.e.sets[next.si];
   if(action?.type==="log_set"&&ordinaryNext?.e.group&&(!next||action.fromGuided!==true))
     return {ok:false,reason:"changed",message:pairedSetUnverified};
+  if(action?.type==="review_prior_interval_bpm"||action?.type==="save_prior_interval_bpm")
+    return dispatchPriorIntervalBpm(workout,action);
   if(intervalEditIntent(action?.type)){
     if(typeof action.target!=="string")return {ok:false,message:"The cardio interval changed. Review it in Train."};
     return changeIntervalClock(workout,action.type,action.target,true);
@@ -5720,7 +5770,7 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   }
   guidedWrite = true;
   try {
-    const scopedAnswer=typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function";
+    const scopedAnswer=typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function"||typeof target.priorIntervalBpmLease==="function";
     const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid():undefined;
     if (!await RWDB.compareAndPutActive(expected,draft,lease?{lease}:undefined)) {
       if(scopedAnswer)return {ok:false,reason:"changed"};

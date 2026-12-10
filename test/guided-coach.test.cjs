@@ -1731,3 +1731,20 @@ test("assisted set results accept exact digit and dictated word forms without un
   for(const unrelated of ["What is machine assistance?", "I did eight reps at forty pounds", "Start warm-up", "Set a reminder to ask about assistance"])
     assert.equal(p(unrelated),null,unrelated);
 });
+
+test("an explicit past-round BPM phrase keeps its exact round and reading",()=>{
+  assert.deepEqual(RWGuided.parseEarlierIntervalBpm("Log 151 as my heart rate for interval 2"),{bpm:151,round:2});
+  assert.deepEqual(RWGuided.parseEarlierIntervalBpm("Record my pulse as one fifty-one BPM for round two."),{bpm:151,round:2});
+  assert.deepEqual(RWGuided.parseEarlierIntervalBpm("Log 301 as my heart rate for interval 2"),{bpm:null,round:2});
+  assert.deepEqual(RWGuided.parseEarlierIntervalBpm("Log 151 as my heart rate for interval 0"),{bpm:151,round:null});
+  for(const text of [
+    "Should I log 151 as my heart rate for interval 2?",
+    "My heart rate was 151",
+    "Log 151 as my heart rate for the previous interval",
+    "Log -151 as my heart rate for interval 2",
+    "Log 151 as my heart rate for interval 2 and finish",
+  ]){
+    const parsed=RWGuided.parseEarlierIntervalBpm(text);
+    assert.ok(!parsed||!parsed.bpm||!parsed.round,text);
+  }
+});
