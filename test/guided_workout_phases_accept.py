@@ -8,7 +8,7 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 
-async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=False, private_steps=False, after_work=False, cooldown_bookmark=None, stale_guide_edit=None, focused=False):
+async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=False, private_steps=False, after_work=False, cooldown_bookmark=None, stale_guide_edit=None, focused=False, peer_step=None):
     """The open authored routine owns each one-shot Shortcut without another screen tap."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
     blocked=[]
@@ -29,14 +29,30 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
         getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
         speak(u){stepVoice.push(u.text);setTimeout(()=>u.onend?.(),10);}
       }});""")
+    if peer_step:
+        await ctx.add_init_script("""window.phaseTones=[];window.stepHidden=0;window.phaseMedia={plays:0,pauses:0};
+          document.addEventListener('visibilitychange',()=>{if(document.hidden)stepHidden++;});
+          window.AudioContext=class{constructor(){this.state='suspended';this.currentTime=0;this.destination={};}
+            resume(){this.state='running';return Promise.resolve();}
+            createGain(){return {connect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}}};}
+            createOscillator(){if(window.holdPhaseMedia)throw Error("Fixture uses the fallback");return {frequency:{},connect(){},
+              start(){phaseTones.push(this.frequency.value);},stop(){queueMicrotask(()=>this.onended?.());}};}
+          };
+          window.Audio=class extends EventTarget{
+            play(){if(window.holdPhaseMedia){phaseMedia.plays++;return new Promise(done=>window.releasePhaseMedia=done);}
+              return Promise.reject(Error('No alternate audio expected'));}
+            pause(){phaseMedia.pauses++;}
+          };""")
     page=await ctx.new_page()
     page.set_default_timeout(8000)
+    if peer_step:await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async ({anotherTimer,warmup,privateSteps,afterWork})=>{
+    await page.evaluate("""async ({anotherTimer,warmup,privateSteps,afterWork,peerStep})=>{
       const s=window.__rw.state.S, now=Date.now();
       Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:true,guideEffort:false,
         guideConfirmationMic:true,guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
+      if(peerStep)s.settings.sound=true;
       await RWDB.put('kv','state',s);
       const workout={id:'authored-phase-shortcut',name:'Phase fixture',start:now-120000,
         swaps:[],equipmentToday:{version:1,available:['bk','rw']},phaseRoutines:{version:1,cooldown:[{id:'spin-bike-steady',minutes:2},{id:'rowing-machine-steady',minutes:3}]},
@@ -54,7 +70,7 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
       }
       if(anotherTimer)workout.phaseTimer=RWWorkoutPhases.timerChange(workout,{phase:'cooldown',action:'start',minutes:5},now);
       await RWDB.put('kv','active',workout);
-    }""",{"anotherTimer":another_timer,"warmup":warmup,"privateSteps":private_steps,"afterWork":after_work})
+    }""",{"anotherTimer":another_timer,"warmup":warmup,"privateSteps":private_steps,"afterWork":after_work,"peerStep":peer_step})
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
@@ -255,6 +271,11 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
         await ctx.close()
         print(f"PASS authored phase guide rejects stale {'focused speech' if focused else 'Shortcut'} after {stale_guide_edit}; fresh timer works")
         return
+    if peer_step:
+        await page.evaluate("""()=>{const start=RWWorkoutPhases.startPhaseStepTimer;
+          RWWorkoutPhases.startPhaseStepTimer=(...args)=>{
+            const timer=start(...args);window.fixtureStepDeadline=timer?.deadline;return timer;
+          };}""")
     start_id=await wake(3,"start the step timer")
     await result(start_id,"start the step timer")
     clock=dialog.get_by_role("timer",name="Step time left")
@@ -262,6 +283,76 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
     await result(start_id,"cancel the step timer")
     await expect(dialog.get_by_role("button",name="Pause step timer")).to_be_visible()
     assert await read()==before
+    if peer_step:
+        changed=None
+        if peer_step!="control":
+            other=await ctx.new_page()
+            await other.goto(BASE+("/#profile" if peer_step=="restrictions" else "/#settings/coach"))
+            await page.bring_to_front()
+            await page.evaluate("""()=>{window.stepHidden=0;window.peerPhaseObserver=new BroadcastChannel('beyondrep-data');
+              peerPhaseObserver.onmessage=e=>{if(e.data?.store==='kv')window.peerPhaseSeen=true;};}""")
+            if peer_step in ("held","unknown"):
+                # Keep the owner's clock frozen while the real peer Settings
+                # UI and IndexedDB callbacks run; then cross only the timer boundary.
+                from datetime import datetime,timezone
+                near=await page.evaluate("()=>fixtureStepDeadline-500")
+                await page.clock.pause_at(datetime.fromtimestamp(near/1000,timezone.utc))
+                await page.evaluate("""()=>{const read=RWDB.readPhaseGuideOwner;
+                  RWDB.readPhaseGuideOwner=(...args)=>new Promise(resolve=>{
+                    window.releasePhasePeer=()=>read(...args).then(resolve);
+                  });}""")
+            if peer_step=="media":
+                await page.evaluate("()=>holdPhaseMedia=true")
+                await page.clock.fast_forward(121000)
+                await page.wait_for_function("()=>phaseMedia.plays===1")
+            if peer_step=="active":
+                await other.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+                  w.phaseRoutines.cooldown.reverse();await RWDB.put('kv','active',w);}""")
+                changed=await read()
+            elif peer_step=="restrictions":
+                await other.locator('#fitnessProfile input[name="limits"][value="knee"]').check()
+                await other.get_by_role("button",name="Save fitness profile").click()
+                await other.wait_for_function("async()=> (await RWDB.get('kv','state'))?.profile?.limits?.includes('knee')")
+            elif peer_step=="off":
+                await other.goto(BASE+"/#settings")
+                await other.get_by_label("Timer chimes",exact=True).uncheck()
+                await other.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.sound===false")
+            else:
+                await other.locator("#coachIntensitySetting").select_option("low")
+                await other.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings?.coachIntensity==='low'")
+            await page.wait_for_function("()=>window.peerPhaseSeen===true",polling=20)
+            assert await page.evaluate("()=>stepHidden===0&&!document.hidden")
+            if peer_step=="media":
+                await page.wait_for_function("()=>phaseMedia.pauses===1")
+                await page.evaluate("()=>releasePhaseMedia()")
+            if peer_step in ("held","unknown"):
+                await page.wait_for_function("()=>typeof window.releasePhasePeer==='function'",polling=20)
+                await dialog.get_by_role("button",name="Pause step timer",exact=True).click(force=True)
+                await expect(dialog.get_by_role("button",name="Pause step timer",exact=True)).to_be_visible()
+                if peer_step=="held":
+                    await page.clock.fast_forward(650)
+                    assert await page.evaluate("()=>phaseTones")==[]
+                    await page.evaluate("()=>releasePhasePeer()")
+                else:await page.clock.fast_forward(900)
+        if peer_step not in ("held","unknown"):await page.clock.fast_forward(121000)
+        if peer_step in ("active","restrictions","unknown"):
+            await expect(dialog).to_contain_text("Couldn’t verify" if peer_step=="unknown" else "The workout or its guidance changed")
+            assert await page.evaluate("()=>phaseTones")==[]
+        else:
+            await expect(dialog).to_contain_text("Step time is up")
+            if peer_step=="media":
+                await expect(dialog).to_contain_text("BeyondRep couldn’t start the chime")
+                assert await page.evaluate("()=>phaseMedia.plays===1&&phaseMedia.pauses===1&&phaseTones.length===0")
+            elif peer_step=="off":
+                await expect(dialog).to_contain_text("Timer chimes are off")
+                assert await page.evaluate("()=>phaseTones")==[]
+            else:
+                await expect(dialog).to_contain_text("BeyondRep started the in-app chime")
+                assert await page.evaluate("()=>phaseTones")==[660]
+        assert await read()==(changed or before) and not blocked
+        await ctx.close()
+        print(f"PASS exact authored step peer verification: {peer_step}")
+        return
     await wake(4,"pause the step timer")
     await expect(dialog.get_by_role("button",name="Resume step timer")).to_be_visible()
     await wake(5,"resume the step timer")
@@ -1545,6 +1636,8 @@ async def main():
         await authored_phase_shortcut_steps(browser,another_timer=True)
         for bookmark in ("resume","close","changed","expired"):
             await authored_phase_shortcut_steps(browser,cooldown_bookmark=bookmark)
+        for peer_step in ("control","intensity","off","active","held","unknown","restrictions","media"):
+            await authored_phase_shortcut_steps(browser,peer_step=peer_step)
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 

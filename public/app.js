@@ -777,13 +777,13 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
   // microphone lease immediately if another tab may have started a workout.
   if(privateWorkoutDictation&&(event?.store==="kv"||event?.store==="sessions"))
     stopPrivateWorkoutDictation("Workout data changed in another window. Your draft is unchanged.");
-  // The sheet defers normal refresh. Do not keep a step lease or alarm on a
-  // possibly replaced workout; the other-window event identifies only its store.
+  // The sheet defers normal refresh. Verify the exact guide owner before
+  // retiring a countdown; a kv pulse can be an unrelated Settings write.
+  if(event?.store==="kv"||event?.store==="programs")phaseGuideController?.checkPeerWorkout?.();
   if(event?.store==="kv"){
     scopedFeedbackPeerProbe?.();
-    phaseGuideController?.invalidate?.();
     if(appLoaded&&S.settings.coachWakeEnabled===true)void refreshCoachWakePolicyFromPeer();
-    if(appLoaded&&(ACTIVE?.interval||cardioChime||restEnd>0||restCompletion?.controller&&restCompletion.outcome===null))
+    if(appLoaded&&(ACTIVE?.interval||cardioChime||restEnd>0||restCompletion?.controller&&restCompletion.outcome===null||phaseGuideController?.dialog?.isConnected))
       refreshWorkoutChimePolicyFromPeer();
     privatePhysicalReadbackRevision++;
     closePrivatePhysicalReadback();
@@ -2307,6 +2307,63 @@ function phaseWalkthrough(workout,phase,lift=null){
   };
   let guideRevision=0;
   let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null;
+  let stepPeerProbe=null, stepPeerDirty=false, stepPeerSoundOff=false;
+  const invalidateGuide=(reason="changed")=>{invalidated=reason;clearStepTimer();draw();};
+  const checkPeerWorkout=()=>{
+    if(invalidated||!dialog.isConnected||phaseGuideController?.dialog!==dialog)return;
+    stepPeerDirty=true;
+    if(stepAlarm?.mediaQueued&&stepAlarm.outcome===null){
+      // A fallback start was already issued but not acknowledged. Retire
+      // that one attempted signal rather than risk replaying it after a read.
+      stepAlarm.outcome="unavailable";
+      stepAlarm.controller?.abort();
+      drawStepReached();
+    }
+    if(stepPeerProbe)return;
+    guideRevision++; // A previous speech capture may not execute through this check.
+    const exact=guidedWorkoutKey(workout), programId=workout.programId||S.activeProgramId||null;
+    const programKey=JSON.stringify(PROGS[programId]??null);
+    const contextKey=(state,program)=>{
+      if(!state?.profile||!workout.programId&&(state.activeProgramId||null)!==programId)return null;
+      const profile=trainingProfile(program,{...(RW.DEFAULT_PROFILE||{}),...state.profile});
+      return JSON.stringify([profile.equipment,profile.limits,profile.avoid,!!profile.noBodyweight,
+        profile.activityRules,state.customEx||[]]);
+    };
+    const current=()=>dialog.isConnected&&phaseGuideController?.dialog===dialog&&location.hash===ownerPath;
+    stepPeerProbe=(async()=>{
+      do{
+        stepPeerDirty=false;
+        let timeout;
+        const saved=await Promise.race([
+          typeof RWDB.readPhaseGuideOwner==="function"?RWDB.readPhaseGuideOwner(programId).catch(()=>null):null,
+          new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),750);})
+        ]).finally(()=>clearTimeout(timeout));
+        if(!current())return;
+        if(saved?.state?.settings?.sound===false){
+          stepPeerSoundOff=true;
+          if(stepAlarm?.outcome===null)stepAlarm.outcome="pausedPeer";
+          stepAlarm?.controller?.abort();
+          drawStepReached();
+        }
+        const peerContext=contextKey(saved?.state,saved?.program);
+        if(!peerContext){invalidateGuide("unverified");return;}
+        if(peerContext!==contextKey(S,PROGS[programId]??null)||
+           JSON.stringify(saved.program)!==programKey||guidedWorkoutKey(saved.active)!==exact||
+           guidedWorkoutKey(workout)!==exact||!sameGuide(read())){
+          invalidateGuide();
+          return;
+        }
+      }while(stepPeerDirty);
+    })().catch(()=>{if(current())invalidateGuide("unverified");}).finally(()=>{
+      stepPeerProbe=null;
+      if(current()&&!invalidated)tickStepTimer();
+    });
+  };
+  const phaseChimePolicy=()=>{
+    const currentPolicy=()=>invalidated?"unavailable":stepPeerSoundOff?"pausedPeer":workoutChimePeerPolicy();
+    if(!stepPeerProbe)return currentPolicy();
+    return stepPeerProbe.then(currentPolicy);
+  };
   const clearStepTimer=()=>{
     if(stepTimer)guideRevision++;
     stepAlarm?.controller?.abort();stepAlarm=null;stepTimer=null;
@@ -2333,7 +2390,9 @@ function phaseWalkthrough(workout,phase,lift=null){
     if(!dialog.isConnected)return;
     const current=read();
     if(!sameGuide(current)){
-      host.innerHTML='<p role="status">The workout or its guidance changed. Close and reopen these steps. Nothing was recorded.</p>';
+      host.innerHTML=invalidated==="unverified"?
+        '<p role="status">Couldn’t verify this workout or its guidance. Close and reopen these steps. Nothing was recorded.</p>':
+        '<p role="status">The workout or its guidance changed. Close and reopen these steps. Nothing was recorded.</p>';
       return;
     }
     const sequence=engine.stepSequence(current.steps,order);
@@ -2381,7 +2440,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       const value=`${Math.floor(view.left/60)}:${pad(view.left%60)}`;
       if(output.textContent!==value)output.textContent=value;
     }
-    if(!view.reached)return;
+    if(!view.reached||stepPeerProbe)return;
     for(const button of host.querySelectorAll('[data-step-guide="pauseTimer"],[data-step-guide="resumeTimer"]'))button.hidden=true;
     const start=host.querySelector('[data-step-guide="startTimer"]'), cancel=host.querySelector('[data-step-guide="cancelTimer"]');
     if(start){start.textContent="Restart step timer";start.hidden=false;}
@@ -2393,11 +2452,11 @@ function phaseWalkthrough(workout,phase,lift=null){
       const stillOwned=()=>stepAlarm===receipt&&stepTimer===receipt.timer&&phaseGuideController?.dialog===dialog&&
         engine.phaseStepTimerView(receipt.timer,timerTarget())?.reached===true&&sameGuide(read());
       const settle=outcome=>{
-        if(!stillOwned())return;
+        if(!stillOwned()||receipt.outcome!==null)return;
         receipt.outcome=outcome;
         drawStepReached();
       };
-      if(controller)void timerSignal(660,controller.signal,false,stillOwned).then(settle,()=>settle("unavailable"));
+      if(controller)void timerSignal(660,controller.signal,false,stillOwned,undefined,phaseChimePolicy,()=>{receipt.mediaQueued=true;}).then(settle,()=>settle("unavailable"));
     }
     drawStepReached();
   };
@@ -2408,6 +2467,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       started:" BeyondRep started the in-app chime.",
       media:" BeyondRep started the in-app chime.",
       disabled:" Timer chimes are off in Settings.",
+      pausedPeer:" Timer chimes are off in Settings.",
       hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
       unavailable:" BeyondRep couldn’t start the chime.",
       busy:" The chime didn’t play while other timer audio was active.",
@@ -2417,6 +2477,7 @@ function phaseWalkthrough(workout,phase,lift=null){
   };
   const advance=action=>{
     if(!dialog.isConnected||saving)return "The phase guide isn’t available.";
+    if(stepPeerProbe)return "Checking this workout in the other window. No phase step changed.";
     const current=read();
     if(!sameGuide(current)){clearStepTimer();draw();return "The workout changed. Reopen these steps.";}
     if(action==="pauseTimer"||action==="resumeTimer"){
@@ -2486,7 +2547,7 @@ function phaseWalkthrough(workout,phase,lift=null){
     const exactWorkout=focused?guidedWorkoutKey(workout):expected, originalTimer=stepTimer;
     const capturedClock=originalTimer&&engine.phaseStepTimerView(originalTimer,timerTarget());
     const current=()=>phaseGuideController?.dialog===dialog&&document.querySelector("#sheet")===dialog&&
-      dialog.isConnected&&location.hash===(focused?ownerPath:"#train")&&!document.hidden&&!saving&&revision===guideRevision&&
+      dialog.isConnected&&location.hash===(focused?ownerPath:"#train")&&!document.hidden&&!saving&&!stepPeerProbe&&revision===guideRevision&&
       cursor===at&&stepTimer===originalTimer&&(focused||privateOwned()&&
         !workout.phaseTimer&&restEnd<=Date.now()&&!pausedLiftingRestMs(workout))&&!finishingWorkout&&!workoutPhaseWrite&&
       guidedWorkoutKey(workout)===exactWorkout&&sameGuide(read());
@@ -2523,10 +2584,10 @@ function phaseWalkthrough(workout,phase,lift=null){
     };
   }
   phaseGuideController={dialog,advance,captureShortcutStep,privateWarmup,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,
-    stopAlarm:()=>stepAlarm?.controller?.abort(),invalidate:()=>{invalidated=true;clearStepTimer();draw();}};
+    stopAlarm:()=>stepAlarm?.controller?.abort(),checkPeerWorkout};
   host.addEventListener("click",async event=>{
     const target=event.target.closest("button");
-    if(!target||target.disabled||saving||!dialog.isConnected)return;
+    if(!target||target.disabled||saving||stepPeerProbe||!dialog.isConnected)return;
     if(target.dataset.stepMove&&cursor<0){
       if(authored)return;
       const i=Number(target.dataset.stepIndex), shifted=i+Number(target.dataset.stepMove);
@@ -4622,7 +4683,7 @@ function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=f
   });
 }
 let timerAudioVisit=0;
-async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwned,onComplete,soundPolicy) {
+async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwned,onComplete,soundPolicy,onMediaStart) {
   if(!S.settings.sound)return "disabled";
   const issued=performance.now(), visit=timerAudioVisit;
   const away=()=>signal?.aborted||stillOwned?.()===false||document.hidden||visit!==timerAudioVisit;
@@ -4647,13 +4708,14 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
     if(performance.now()-issued>1250)return "unavailable";
     if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal,onComplete))return "started";
   }
+  onMediaStart?.();
   const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete);
   if(result==="busy")return "busy";
   if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
 }
-function timerSignal(frequency,signal,diagnostic=false,stillOwned,onComplete,soundPolicy) {
-  const chime=playCountdownChime(frequency,signal,diagnostic,stillOwned,onComplete,soundPolicy);
+function timerSignal(frequency,signal,diagnostic=false,stillOwned,onComplete,soundPolicy,onMediaStart) {
+  const chime=playCountdownChime(frequency,signal,diagnostic,stillOwned,onComplete,soundPolicy,onMediaStart);
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
   return chime;
 }

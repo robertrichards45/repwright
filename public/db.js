@@ -294,6 +294,17 @@ window.RWDB = (() => {
         write.onsuccess=()=>resolve(true);
       };
     })),
+    readPhaseGuideOwner: async programId => {
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        const operation=db.transaction(["kv","programs"],"readonly"), store=operation.objectStore("kv");
+        const active=store.get("active"), state=store.get("state");
+        const program=programId?operation.objectStore("programs").get(programId):null;
+        operation.oncomplete=()=>resolve({active:active.result,state:state.result,program:program?.result??null});
+        operation.onerror=()=>reject(operation.error);
+        operation.onabort=()=>reject(operation.error);
+      });
+    },
     // Keep missing separate from either preference, especially for
     // verifying that a completed write actually committed explicit On.
     readTimerChimeSetting: async () => {
