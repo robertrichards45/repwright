@@ -52,7 +52,7 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
       const s=window.__rw.state.S, now=Date.now();
       Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:true,guideEffort:false,
         guideConfirmationMic:true,guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
-      if(peerStep)s.settings.sound=true;
+      if(peerStep)s.settings.sound=peerStep!=="local-off";
       await RWDB.put('kv','state',s);
       const workout={id:'authored-phase-shortcut',name:'Phase fixture',start:now-120000,
         swaps:[],equipmentToday:{version:1,available:['bk','rw']},phaseRoutines:{version:1,cooldown:[{id:'spin-bike-steady',minutes:2},{id:'rowing-machine-steady',minutes:3}]},
@@ -285,7 +285,7 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
     assert await read()==before
     if peer_step:
         changed=None
-        if peer_step!="control":
+        if peer_step not in ("control","local-off"):
             other=await ctx.new_page()
             await other.goto(BASE+("/#profile" if peer_step=="restrictions" else "/#settings/coach"))
             await page.bring_to_front()
@@ -343,8 +343,12 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
             if peer_step=="media":
                 await expect(dialog).to_contain_text("BeyondRep couldn’t start the chime")
                 assert await page.evaluate("()=>phaseMedia.plays===1&&phaseMedia.pauses===1&&phaseTones.length===0")
+            elif peer_step=="local-off":
+                await expect(dialog).to_contain_text("Timer chimes are off in Settings")
+                await expect(dialog).not_to_contain_text("another window")
+                assert await page.evaluate("()=>phaseTones")==[]
             elif peer_step=="off":
-                await expect(dialog).to_contain_text("Timer chimes are off")
+                await expect(dialog).to_contain_text("Timer chimes were turned off in another window")
                 assert await page.evaluate("()=>phaseTones")==[]
             else:
                 await expect(dialog).to_contain_text("BeyondRep started the in-app chime")
@@ -1044,6 +1048,89 @@ async def silent_spoken_guidance_restore(browser):
     assert not posts and await page.evaluate("()=>RWDB.get('kv','active')")==saved
     await context.close()
 
+async def whole_phase_peer_chime(browser,mode):
+    c=await browser.new_context(service_workers='block',viewport={'width':390,'height':844})
+    bad=[]
+    async def guard(r):
+        if not r.request.url.startswith(BASE+'/') or r.request.method!='GET':bad.append(r.request.url);return await r.abort()
+        if r.request.url.endswith('/api/health'):return await r.fulfill(json={'ok':True,'ai':False})
+        return await r.continue_()
+    await c.route('**/*',guard)
+    await c.add_init_script("""window.RW_NATIVE={platform:'ios',guidedCoach:true};window.nativeTrace=[];window.tones=[];window.hides=0;window.phaseMedia={plays:0,pauses:0};
+        window.ReactNativeWebView={postMessage:m=>nativeTrace.push(JSON.parse(m))};
+        document.addEventListener('visibilitychange',()=>{if(document.hidden)hides++});
+        window.Audio=class extends EventTarget{
+                play(){if(window.holdPhaseMedia){phaseMedia.plays++;return new Promise(done=>window.resumePhaseMedia=done);}
+                        return Promise.reject(Error('fixture fallback'));}
+                pause(){phaseMedia.pauses++;}
+        };
+        window.AudioContext=class{constructor(){this.state='suspended';this.currentTime=0;this.destination={};}
+                resume(){this.state='running';return Promise.resolve();}
+                createGain(){return {connect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}}};}
+                createOscillator(){if(window.holdPhaseMedia)throw Error("Fixture uses fallback");return {frequency:{},connect(){},start(){tones.push(this.frequency.value);},
+                        stop(){queueMicrotask(()=>this.onended?.());}};}
+        };""")
+    pg=await c.new_page();await pg.clock.install();await pg.goto(BASE+"/#train")
+    await pg.get_by_role("button",name="Blank workout",exact=True).wait_for()
+    cooldown=mode=="cooldown-off"
+    await pg.evaluate("""async ([cooldown,localOff])=>{const s=window.__rw.state.S,now=Date.now();
+        Object.assign(s.settings,{sound:!localOff,vibrate:false,guideAutoStart:false,aiConsent:false});
+        await RWDB.put('kv','state',s);
+        await RWDB.put('kv','active',{id:'whole-phase-timer',name:'Phase timer fixture',start:now-5000,swaps:[],
+                phaseTargets:{version:1,warmup:cooldown?null:2,cooldown:cooldown?2:null},
+                exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                        target:{sets:1,reps:'8',rest:60},sets:[{id:'working',t:'n',r:'',w:cooldown?'100':'',u:'lb',done:cooldown,...(cooldown?{r:'8',at:now-1000}:{})}]}]});}""",[cooldown,mode=="local-off"])
+    await pg.reload()
+    phase="Cool-down" if cooldown else "Warm-up"
+    await pg.get_by_role("button",name=f"Start {phase.lower()} timer",exact=True).click()
+    await pg.wait_for_function("async()=>!!(await RWDB.get('kv','active')).phaseTimer")
+    read=lambda:pg.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    before=await read()
+    await expect(pg.locator("#phaseClock")).to_contain_text("2:00")
+    peer=await c.new_page();await peer.goto(BASE+"/#settings")
+    await pg.bring_to_front()
+    await pg.evaluate("""()=>{hides=0;window.phasePeerChannel=new BroadcastChannel('beyondrep-data');
+            phasePeerChannel.onmessage=e=>{if(e.data?.store==='kv')window.phasePeerSaw=true;};}""")
+    if mode=="held":
+        await pg.evaluate("()=>holdPhaseMedia=true")
+        await pg.clock.fast_forward(121000)
+        await pg.wait_for_function("()=>phaseMedia.plays===1")
+    if mode in ("benign","local-off"):
+        await peer.locator("#coachIntensitySetting").select_option("low")
+        await peer.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.coachIntensity==='low'")
+    else:
+        await peer.get_by_label("Timer chimes",exact=True).uncheck()
+        await peer.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===false")
+    await pg.wait_for_function("()=>phasePeerSaw===true")
+    assert await pg.evaluate("()=>hides===0&&!document.hidden")
+    assert await read()==before
+    if mode=="held":
+        await pg.wait_for_function("()=>phaseMedia.pauses===1")
+        await pg.evaluate("()=>resumePhaseMedia()")
+    else:await pg.clock.fast_forward(121000)
+    receipt=pg.locator("#phaseReached")
+    await expect(receipt).to_contain_text(f"{phase} time reached")
+    if mode=="benign":
+        await pg.wait_for_function("()=>tones.length===1")
+        assert await pg.evaluate("()=>tones")==[660]
+    elif mode=="local-off":
+        await expect(receipt).to_contain_text("Timer chimes are off in Settings")
+        await expect(receipt).not_to_contain_text("another window")
+        assert await pg.evaluate("()=>tones")==[]
+    else:
+        await expect(receipt).to_contain_text("Timer chimes were turned off in another window")
+        assert await pg.evaluate("()=>tones")==[]
+        if mode=="held":
+            assert await pg.evaluate("()=>phaseMedia.plays===1&&phaseMedia.pauses===1")
+        await peer.get_by_label("Timer chimes",exact=True).check()
+        await peer.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===true")
+        await pg.clock.fast_forward(1000)
+        await expect(receipt).to_contain_text("Timer chimes were turned off in another window")
+        assert await pg.evaluate("()=>tones")==[]
+    assert await read()==before and not bad,bad
+    print(f"PASS exact whole workout phase chime policy: {mode}")
+    await c.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -1636,8 +1723,10 @@ async def main():
         await authored_phase_shortcut_steps(browser,another_timer=True)
         for bookmark in ("resume","close","changed","expired"):
             await authored_phase_shortcut_steps(browser,cooldown_bookmark=bookmark)
-        for peer_step in ("control","intensity","off","active","held","unknown","restrictions","media"):
+        for peer_step in ("control","intensity","off","active","held","unknown","restrictions","media","local-off"):
             await authored_phase_shortcut_steps(browser,peer_step=peer_step)
+        for whole_phase in ("benign","off","held","cooldown-off","local-off"):
+            await whole_phase_peer_chime(browser,whole_phase)
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 

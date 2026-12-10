@@ -783,7 +783,7 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
   if(event?.store==="kv"){
     scopedFeedbackPeerProbe?.();
     if(appLoaded&&S.settings.coachWakeEnabled===true)void refreshCoachWakePolicyFromPeer();
-    if(appLoaded&&(ACTIVE?.interval||cardioChime||restEnd>0||restCompletion?.controller&&restCompletion.outcome===null||phaseGuideController?.dialog?.isConnected))
+    if(appLoaded&&(ACTIVE?.interval||cardioChime||restEnd>0||restCompletion?.controller&&restCompletion.outcome===null||ACTIVE?.phaseTimer||phaseGuideController?.dialog?.isConnected))
       refreshWorkoutChimePolicyFromPeer();
     privatePhysicalReadbackRevision++;
     closePrivatePhysicalReadback();
@@ -2467,7 +2467,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       started:" BeyondRep started the in-app chime.",
       media:" BeyondRep started the in-app chime.",
       disabled:" Timer chimes are off in Settings.",
-      pausedPeer:" Timer chimes are off in Settings.",
+      pausedPeer:" Timer chimes were turned off in another window.",
       hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
       unavailable:" BeyondRep couldn’t start the chime.",
       busy:" The chime didn’t play while other timer audio was active.",
@@ -3726,6 +3726,12 @@ function refreshWorkoutChimePolicyFromPeer(){
         cardioChime?.controller.abort();
         const rest=restCompletion;
         if(rest?.workout===ACTIVE&&rest.outcome===null)rest.controller?.abort();
+        const phase=phaseAlarm;
+        if(phase?.outcome===null&&phase.key===phaseCueStamp(livePhaseCue())){
+          phase.outcome="pausedPeer";
+          phase.controller?.abort();
+          drawPhaseReached();
+        }
       }
     }while(peerWorkoutChimeDirty&&!peerWorkoutChimeMuted);
   })().finally(()=>{peerWorkoutChimeProbe=null;});
@@ -4401,7 +4407,7 @@ function drawPhaseReached(cue=livePhaseCue()){
   const status=$("#phaseReached");
   if(!status)return;
   const outcome=phaseAlarm&&phaseAlarm.key===phaseCueStamp(cue)?phaseAlarm.outcome:null;
-  const detail={disabled:" Timer chimes are off in Settings.",
+  const detail={disabled:" Timer chimes are off in Settings.",pausedPeer:" Timer chimes were turned off in another window.",
     hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
     unavailable:" BeyondRep couldn’t start the chime.",
     busy:" The chime didn’t play while other timer audio was active.",
@@ -4433,11 +4439,11 @@ function tickFn() {
       const stillOwned=()=>phaseAlarm===receipt&&phaseCueStamp(livePhaseCue())===key;
       if(controller){
         const settle=outcome=>{
-          if(!stillOwned())return;
+          if(!stillOwned()||receipt.outcome!==null)return;
           receipt.outcome=outcome;
           drawPhaseReached();
         };
-        void timerSignal(660,controller.signal,false,stillOwned).then(settle,()=>settle("unavailable"));
+        void timerSignal(660,controller.signal,false,stillOwned,undefined,workoutChimePeerPolicy).then(settle,()=>settle("unavailable"));
         if(S.settings.vibrate&&NATIVE()&&!navigator.vibrate)haptic("success");
       }
     }
