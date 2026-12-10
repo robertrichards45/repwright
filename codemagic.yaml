@@ -91,7 +91,7 @@ workflows:
     #   branch_patterns:
     #     - pattern: main
     #       include: true
-    #   cancel_previous_builds: true
+    #   cancel_previous_builds: false # do not cancel an in-flight upload
     # when:
     #   changeset:
     #     includes:
@@ -99,14 +99,13 @@ workflows:
     #       - 'scripts/testflight-build-number.cjs'
     #       - 'scripts/testflight-build-number.test.cjs'
     #       - 'scripts/check-ios-bridge.cjs'
+    #       - 'scripts/testflight-verify.py'
+    #       - 'scripts/testflight-verify-test.py'
     scripts:
       - name: Enforce owner opt-in and main-only distribution
         script: |
           set -euo pipefail
-          test "$CM_BRANCH" = main
-          test "$(printenv BEYONDREP_TESTFLIGHT_ENABLED || true)" = 1
-          APP_ID="$(printenv APP_STORE_APPLE_ID || true)"
-          [[ "$APP_ID" =~ ^[0-9]+$ ]]
+          node scripts/testflight-build-number.cjs --gate
       - name: Validate shared app and distribution checks
         script: |
           set -euo pipefail
@@ -114,6 +113,7 @@ workflows:
           npm test
           node scripts/check-ios-bridge.cjs
           node --test scripts/testflight-build-number.test.cjs
+          python3 scripts/testflight-verify-test.py
           cd mobile
           npm ci
           npx tsc --noEmit
@@ -121,7 +121,7 @@ workflows:
         script: |
           set -euo pipefail
           latest="$(app-store-connect get-latest-build-number "$APP_STORE_APPLE_ID" --all-versions --platform IOS)"
-          node scripts/testflight-build-number.cjs mobile/app.json "$latest" "$PROJECT_BUILD_NUMBER"
+          node scripts/testflight-build-number.cjs mobile/app.json "$latest" "$PROJECT_BUILD_NUMBER" "$BEYONDREP_TESTFLIGHT_BUILD_OFFSET"
           cd mobile
           npx expo prebuild --platform ios --clean
       - name: Sign and archive the existing native shell
@@ -133,55 +133,56 @@ workflows:
           scheme=$(basename "$workspace" .xcworkspace)
           xcode-project use-profiles --custom-export-options='{"testFlightInternalTestingOnly": true,"manageAppVersionAndBuildNumber": false}'
           xcode-project build-ipa --workspace "$workspace" --scheme "$scheme" \
+            --export-options-plist "$HOME/export_options.plist" \
             --config Release --ipa-directory "$CM_BUILD_DIR/build/testflight"
       - name: Verify signed IPA identity, version and HealthKit
         script: |
           set -euo pipefail
-          test -f "$CM_BUILD_DIR/mobile/app.json"
-          python3 - "$CM_BUILD_DIR" <<'PYTHON'
-          import glob, json, pathlib, plistlib, sys, zipfile
-          root = pathlib.Path(sys.argv[1])
-          files = glob.glob(str(root / "build/testflight/*.ipa"))
-          assert len(files) == 1, "Expected exactly one signed IPA"
-          cfg = json.loads((root / "mobile/app.json").read_text())["expo"]
-          with zipfile.ZipFile(files[0]) as archive:
-              assert archive.testzip() is None, "Corrupt IPA"
-              names = [n for n in archive.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist") and n.count("/") == 2]
-              assert len(names) == 1, "Expected one top-level app"
-              info = plistlib.loads(archive.read(names[0]))
-              assert info["CFBundleIdentifier"] == "com.robert.repwright"
-              assert info["CFBundleDisplayName"] == "BeyondRep"
-              assert info["CFBundleVersion"] == cfg["ios"]["buildNumber"]
-              assert info["CFBundleShortVersionString"] == cfg["version"]
-              assert names[0].replace("Info.plist", "embedded.mobileprovision") in archive.namelist(), "Missing distribution profile"
-          PYTHON
+          shopt -s nullglob
+          ipas=("$CM_BUILD_DIR"/build/testflight/*.ipa)
+          test "${#ipas[@]}" -eq 1
+          ipa="${ipas[0]}"
+          python3 scripts/testflight-verify.py ipa "$ipa" mobile/app.json
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
-          unzip -q "$CM_BUILD_DIR"/build/testflight/*.ipa -d "$tmp"
+          unzip -q "$ipa" -d "$tmp"
           app=$(find "$tmp/Payload" -maxdepth 1 -name '*.app' -print -quit)
           test -n "$app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
           xcrun lipo "$app/$exe" -verify_arch arm64
           codesign --verify --deep --strict "$app"
           codesign -d --entitlements :- "$app" > "$tmp/entitlements.plist"
-          /usr/libexec/PlistBuddy -c 'Print com.apple.developer.healthkit' "$tmp/entitlements.plist" | grep -Fx true
+          security cms -D -i "$app/embedded.mobileprovision" > "$tmp/profile.plist"
+          python3 scripts/testflight-verify.py signing "$tmp/profile.plist" "$tmp/entitlements.plist" "$HOME/export_options.plist"
+          python3 scripts/testflight-verify.py manifest "$ipa" mobile/app.json "$(git rev-parse HEAD)" build/testflight/manifest.json
       - name: Generate internal What to Test notes
         script: |
           set -euo pipefail
           python3 - <<'PYTHON'
-          import json, re, subprocess
+          import json, subprocess
           from pathlib import Path
           sha = subprocess.check_output(["git","rev-parse","--short","HEAD"], text=True).strip()
-          recent = subprocess.check_output(["git","log","-8","--no-merges","--format=%s","--","mobile/"], text=True).splitlines()
-          clean = lambda s: re.sub(r"[<>\x00-\x1f]", " ", s)[:160]
+          files = subprocess.check_output(["git","log","-8","--format=","--name-only","--","mobile/"], text=True).splitlines()
+          categories = set()
+          for file in files:
+              if not file.strip(): continue
+              if file.startswith("mobile/assets/"): categories.add("Native assets and branding")
+              elif file.endswith(("app.json", "package.json", "package-lock.json")): categories.add("Native configuration or dependencies")
+              elif "guided" in file.lower() or "coach" in file.lower(): categories.add("Native coaching integration")
+              else: categories.add("Native shell or supporting files")
           lines = ["BeyondRep internal build " + sha + ".",
-                   "Recent native changes (not an exact diff from your last installed build):"]
-          lines += ["- " + clean(s) for s in recent] or ["- No native commit subjects available in this checkout."]
-          lines += ["Please test sign-in, saved workout and nutrition history, guided Coach, warm-up, voice logging, rest chimes, Bluetooth audio, interruptions, and screen-lock behavior."]
+                   "Recent native change categories (not an exact diff from your last installed build):"]
+          lines += ["- " + label for label in sorted(categories)] or ["- No native changes identified in this checkout."]
+          lines += ["Test sign-in, saved workout and nutrition history, guided Coach, warm-up, voice logging, rest chimes, Bluetooth audio, interruptions, and screen-lock behavior."]
           Path("release_notes.json").write_text(json.dumps([{"language":"en-US","text":"\n".join(lines)}]))
           PYTHON
+      - name: Recheck owner distribution gate before upload
+        script: |
+          set -euo pipefail
+          node scripts/testflight-build-number.cjs --gate
     artifacts:
       - build/testflight/*.ipa
+      - build/testflight/manifest.json
       - /tmp/xcodebuild_logs/*.log
       - release_notes.json
     publishing:
