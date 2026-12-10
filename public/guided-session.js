@@ -3341,6 +3341,14 @@ window.RWGuidedSession = (() => {
       if (command.type === "cancel") { session.pending = null; render(); return reply("Canceled.",true); }
       if (command.type === "next") return reply(state().restPaused?"The rest timer is paused. "+describeStep(n):
         state().restEnd?"You’re still resting. "+describeStep(n):describeStep(n),true);
+      if(command.type==="get_saved_training_restrictions"||command.type==="get_workout_equipment"&&command.privateRead){
+        const owner=session, workout=state().ACTIVE, visit=routeEpoch, epoch=privateReviewEpoch;
+        if(owner.localTurn)owner.localTurn.quiet=true;
+        const result=await dispatchAction(command);
+        if(available()&&session===owner&&state().ACTIVE===workout&&routeEpoch===visit&&privateReviewEpoch===epoch&&!document.hidden)
+          status(result.message||"I couldn’t verify that saved information on this device.");
+        return;
+      }
       if(command.type==="get_workout_equipment"){
         const owner=session, workout=state().ACTIVE, path=window.location?.hash;
         const result=await dispatchAction(command);

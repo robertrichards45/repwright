@@ -6,6 +6,79 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
+async def local_profile_context(browser, mode="configured"):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    traffic=[]
+    async def no_provider(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            traffic.append(r.request.url);return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",no_provider)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true};window.profileBridge=[];window.profileSpeech=[];
+      window.ReactNativeWebView={postMessage:raw=>profileBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{localService:true,lang:'en-US'}],
+        cancel(){},speak(u){profileSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}}});""")
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async mode=>{
+      const s=window.__rw.state.S, n=Date.now();
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideEffort:false,
+        guidedWarmupOffer:false,guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true});
+      s.profile={...s.profile,equipment:['bb'],limitNotes:'Private note Alpha-413',avoid:'Private advice Beta-547'};
+      if(mode==='unset')delete s.profile.limits;
+      else s.profile.limits=mode==='empty'?[]:['spine','knee','Secret private imported string'];
+      await RWDB.put('kv','state',s);
+      const w={id:'local-profile-active',name:'Workout',start:n-120000,swaps:[],exercises:[
+        {uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'one',t:'n',done:false,r:'',w:'',u:'lb'}]}]};
+      if(mode!=='unset')w.equipmentToday={version:1,available:mode==='empty'?[]:['db'],
+        gym:{id:'PRIVATE-GYM-ID',label:'Private named gym'}};
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    before=await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','state'),RWDB.all('sessions'),RWDB.all('programs')])")
+    async def ask(text):
+        await field.fill(text);await field.press("Enter")
+        dialog=page.get_by_role("dialog",name="Private profile readback")
+        await expect(dialog).to_be_visible()
+        text=await dialog.inner_text()
+        await dialog.get_by_role("button",name="Done").click()
+        return text
+    limits=await ask("What training restrictions are saved?")
+    expected={"configured":"Spine loading, Knee stress","unset":"No structured training restriction list is saved",
+        "empty":"No structured training restrictions are selected","guided":"Spine loading, Knee stress","stale":"Spine loading, Knee stress"}[mode]
+    assert expected in limits,limits
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');w.equipmentToday.available=['bk'];
+          await RWDB.put('kv','active',w);}""")
+        before[0]=await page.evaluate("()=>RWDB.get('kv','active')")
+    equipment=await ask("What equipment do I have for this workout?")
+    assert {"configured":"dumbbells","guided":"dumbbells","unset":"no equipment has been confirmed","empty":"bodyweight only","stale":"couldn’t verify the equipment"}[mode] in equipment.lower(),equipment
+    await expect(page.locator("#chat .msg")).to_have_count(0)
+    chat=(await page.locator("#chat").inner_text())+limits+equipment
+    assert not any(secret in chat for secret in ("Alpha-413","Beta-547","Secret private","PRIVATE-GYM-ID","Private named gym"))
+    if mode=="guided":
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("What training restrictions are saved?")
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text(expected)
+        assert not await page.evaluate("()=>profileSpeech.some(t=>t.includes('Spine loading')||t.includes('Knee stress'))")
+        assert not await page.evaluate("()=>profileBridge.some(m=>m.type==='guidedListen')")
+    after=await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','state'),RWDB.all('sessions'),RWDB.all('programs')])")
+    assert after[0]==before[0] and after[2:]==before[2:]
+    assert after[1]["profile"]==before[1]["profile"] and not traffic,traffic
+    await ctx.close()
+
+
 async def next_saved_movement_readback(browser):
     """Read the following saved block without advancing, skipping, or calling a provider."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -907,6 +980,8 @@ async def main():
         assert not second.get("prePost") and not second.get("phaseTimer"),second
         assert await page.evaluate("()=>RWDB.all('sessions')")==archive
         assert len(sent)==2 and not errors,(sent,errors)
+        for mode in ("configured","unset","empty","guided","stale"):
+            await local_profile_context(browser,mode)
         await next_saved_movement_readback(browser)
         await resume_saved_workout_readback(browser)
         await browser.close()

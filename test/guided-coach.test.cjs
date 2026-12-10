@@ -54,6 +54,17 @@ test("equipment readback recognizes only recorded or confirmed scope",()=>{
   assert.equal(RWGuided.parse("I am at a hotel gym today").type,"workout_equipment_location");
 });
 
+test("private profile readback is explicit and does not reinterpret advice or changes",()=>{
+  assert.deepEqual(RWGuided.parse("What training restrictions are saved?"),{type:"get_saved_training_restrictions"});
+  assert.deepEqual(RWGuided.parse("What equipment do I have for this workout?"),{type:"get_workout_equipment",scope:"workout",privateRead:true});
+  for(const text of ["What training restrictions should I set?", "What training restrictions are saved for Jamie?",
+    "Show my saved training restrictions and share them", "What equipment do I need for this workout?"]){
+    const intent=RWGuided.parse(text);
+    assert.notEqual(intent.type,"get_saved_training_restrictions",text);
+    assert.notEqual(intent.privateRead,true,text);
+  }
+});
+
 test("literal check-ins recognize a finished set without treating gym chatter as a log", () => {
   assert.deepEqual(RWGuided.parse("OK Coach, I finished my set. I did six"), {
     type:"set", reps:6, load:null, unit:null, bodyweight:false,

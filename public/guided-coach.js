@@ -445,6 +445,10 @@
     if (/^(?:resume coaching|coach again)$/.test(text)) return {type:"resume_coach"};
     if (/^(?:(?:what|which) (?:saved )?gym (?:is (?:set|selected|applied) for (?:this|my) workout|am i set up for (?:today|this workout)))$/.test(text))
       return {type:"get_workout_equipment",scope:"gym"};
+    if (/^(?:what (?:training|movement) (?:restrictions|limitations) (?:are saved|are saved in my (?:fitness )?profile|do i have saved)|show my saved (?:training|movement) (?:restrictions|limitations))$/.test(text))
+      return {type:"get_saved_training_restrictions"};
+    if (/^(?:what equipment do i (?:have|have available) for (?:this|my) workout|what equipment is available for (?:this|my) workout)$/.test(text))
+      return {type:"get_workout_equipment",scope:"workout",privateRead:true};
     if (/^(?:what equipment (?:is confirmed|is set|have i confirmed|did i confirm) for (?:this|my) workout|what equipment did i confirm today|show (?:my |the )?confirmed workout equipment)$/.test(text))
       return {type:"get_workout_equipment",scope:"workout"};
     if (/^(?:what equipment (?:is listed |is saved )?in my (?:fitness )?profile|what equipment have i saved in my (?:fitness )?profile|show my saved profile equipment)$/.test(text))

@@ -5039,6 +5039,8 @@ async function dispatchGuidedAction(action) {
       return {ok:false,message:"The rest timer changed. Try the current timer instead."};
     return changeRestTimer(workout,action.deadline,"skip",action.target);
   }
+  if(privateCoachProfileRead(action))
+    return {ok:true,message:await coachPrivateProfileReadback(action,workout)};
   if(action?.type==="get_workout_equipment"){
     if(action.scope==="gym")return {ok:true,message:await coachGymSelectionReadback(workout)};
     if(["workout","profile"].includes(action.scope))
@@ -10227,6 +10229,12 @@ function liveCoach(previewOnly = false) {
       const intakeReply=coachIntakeVoiceReply(words);
       if(intakeReply)return {text:intakeReply,quiet:true};
       if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,quiet:true};
+      if(privateCoachProfileRead(localIntent)){
+        releaseGuidance.revokeUnrelatedReview?.();
+        scopedReadOnlyAt=Date.now();
+        const text=await coachPrivateProfileReadback(localIntent,ACTIVE);
+        return signal.aborted?null:{text,quiet:true};
+      }
       const gymRead=localIntent.type==="get_workout_equipment"&&localIntent.scope==="gym"?coachGymSelectionReadback(ACTIVE):null;
       const localReadback=coachLocalWorkoutRecap(words)??coachLocalFoodLog(words)??gymRead;
       if(localReadback){const text=await localReadback;return signal.aborted?null:{text,quiet:true};}
@@ -14340,6 +14348,16 @@ async function ask(q,{typedHere=false}={}) {
       finally{coachBusy=false;if(route()==="coach")render();}
       return;
     }
+    const profileRead=RWGuided.parse(q);
+    if(privateCoachProfileRead(profileRead)){
+      const path=location.hash, visit=exactSidedHistoryVisit, foreground=timerAudioVisit;
+      const answer=await coachPrivateProfileReadback(profileRead,ACTIVE);
+      if(location.hash===path&&route()==="coach"&&!document.hidden&&visit===exactSidedHistoryVisit&&foreground===timerAudioVisit)
+        sheet(`<div class="stack"><h2>Private profile readback</h2>
+          <p role="status">${esc(answer)}</p><p class="small mute">Shown on this device. This readback isn’t saved to chat.</p>
+          <button type="button" class="btn" data-act="close">Done</button></div>`);
+      return;
+    }
     if(coachSetNoteRequested(q)){await showCoachSavedSetNote(q);return;}
     if(RWGuided.isUnscopedPresentPain?.(q)){await coachPost(q,presentPainReadOnly,{movementNoWriteAt:Date.now()});return;}
     const resume=coachResumeActiveWorkout(q,()=>route()==="coach");
@@ -14719,6 +14737,40 @@ function proposeShort(mins) {
 // exercise implies the athlete has its equipment, even if the profile list is incomplete (RW-P49).
 function confirmedEquipment(list){
   return [...new Set((Array.isArray(list)?list:[]).filter(key=>typeof key==="string"&&key!=="bw"&&Object.hasOwn(RW.EQUIP,key)))].sort();
+}
+const privateCoachProfileRead=action=>action?.type==="get_saved_training_restrictions"||
+  action?.type==="get_workout_equipment"&&action.scope==="workout"&&action.privateRead===true;
+async function coachPrivateProfileReadback(action,workout){
+  if(action.type==="get_saved_training_restrictions"){
+    try{
+      const profile=(await RWDB.get("kv","state"))?.profile;
+      const saved=profile?.limits;
+      const selected=Object.entries(FITNESS_LIMITS).filter(([key])=>Array.isArray(saved)&&saved.includes(key)).map(([,label])=>label);
+      const list=selected.length?"Saved training restrictions in your fitness profile: "+selected.join(", ")+".":
+        Array.isArray(saved)?(saved.length?"No recognized structured training restrictions could be read.":"No structured training restrictions are selected in your saved fitness profile."):
+          "No structured training restriction list is saved in your fitness profile.";
+      const hasPrivate=[profile?.limitNotes,profile?.avoid].some(value=>typeof value==="string"&&value.trim());
+      return list+(selected.length&&saved.some(key=>typeof key!=="string"||!Object.hasOwn(FITNESS_LIMITS,key))?
+        " Unrecognized entries aren’t shown.":"")+(hasPrivate?" Private notes aren’t shown here.":"");
+    }catch{return "I couldn’t read the saved fitness profile on this device. Check Profile.";}
+  }
+  if(!workout)return "There isn’t an active workout with confirmed equipment. Open Train to start one.";
+  const key=guidedWorkoutKey(workout);
+  try{
+    const saved=await RWDB.get("kv","active");
+    const allowed=()=>ACTIVE===workout&&guidedWorkoutKey(workout)===key&&guidedWorkoutKey(saved)===key;
+    if(!allowed())return "I couldn’t verify the equipment for this workout. Check Train.";
+    const setup=saved.equipmentToday,gear=setup?.available;
+    if(setup?.version===1&&Array.isArray(gear)){
+      const known=confirmedEquipment(gear);
+      if(gear.some(item=>item!=="bw"&&(typeof item!=="string"||!Object.hasOwn(RW.EQUIP,item))))
+        return "I couldn’t verify every item in this workout’s equipment list. Check Train.";
+      return known.length?`Equipment confirmed for this workout only: ${known.map(id=>RW.EQUIP[id]).join(", ")}.`:
+        "Equipment confirmed for this workout only: bodyweight only.";
+    }
+    if(setup!=null)return "I couldn’t verify the equipment for this workout. Check Train.";
+    return "No equipment has been confirmed for this workout. Your saved profile and plan aren’t confirmation for this gym. To confirm, open Train → Adjust today.";
+  }catch{return "I couldn’t verify the equipment for this workout. Check Train.";}
 }
 function coachEquipmentReadback(scope,workout){
   const labels=list=>confirmedEquipment(list).map(key=>RW.EQUIP[key]);
