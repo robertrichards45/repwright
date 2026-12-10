@@ -693,7 +693,7 @@ async def spoken_steady_early_stop(browser, *, refusal=None):
     await ctx.close()
 
 
-async def spoken_interval_early_stop(browser, phase, *, refusal=None):
+async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycle=False):
     """Stopping a live interval preserves exactly recorded rounds and elapsed recovery."""
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -753,7 +753,8 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None):
     before=await read()
     await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
     old=(await ids())[-1]
-    await reply(old,"stop the current interval block")
+    await reply(old,"Pause the cardio intervals" if clock_cycle else "stop the current interval block")
+    approval="confirm" if clock_cycle else "confirm this interval stop"
     status=page.locator("#guidedStatus")
     if refusal=="draft":
         await expect(status).to_contain_text("unsaved heart rate")
@@ -761,15 +762,22 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None):
         assert await page.evaluate("()=>JSON.parse(sessionStorage.getItem('beyondrep.interval-heart-rate-retry.v1'))[0].bpm")==145
         await ctx.close()
         return
-    await expect(status).to_contain_text("Stop the interval block")
+    await expect(status).to_contain_text("Pause the current cardio interval" if clock_cycle else "Stop the interval block")
     await page.clock.run_for(250)
     await page.wait_for_function("()=>cardioBridge.filter(m=>m.type==='guidedListen').length===2")
     confirm=(await ids())[-1]
-    await reply(old,"confirm this interval stop")
+    await reply(old,approval)
     assert await read()==before
+    if refusal=="mixed-db":
+        await page.evaluate("()=>delete RWDB.guardsActiveWriteLease")
+        await reply(confirm,approval)
+        await expect(status).to_contain_text("Reload app update")
+        assert await read()==before and not unexpected and not errors
+        await ctx.close()
+        return
     if refusal=="bare":
         await reply(confirm,"yes")
-        await reply(confirm,"confirm this interval stop")
+        await reply(confirm,approval)
         await expect(status).to_contain_text("No interval block was stopped")
         assert await read()==before and not unexpected
         await ctx.close()
@@ -778,7 +786,7 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None):
         await page.clock.fast_forward((await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()"))+300)
         await expect(page.get_by_text("Recover · Round 2 of 3",exact=True)).to_be_visible()
         progressed=await read()
-        await reply(confirm,"confirm this interval stop")
+        await reply(confirm,approval)
         assert await read()==progressed and not unexpected
         await ctx.close()
         return
@@ -792,19 +800,54 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None):
             });
           };
         }""")
-        await reply(confirm,"confirm this interval stop")
+        await reply(confirm,approval)
         await page.wait_for_function("()=>typeof window.releaseIntervalStop==='function'")
         await page.evaluate("""()=>{
           Object.defineProperty(document,'hidden',{configurable:true,value:true});
           document.dispatchEvent(new Event('visibilitychange'));
         }""")
+        if clock_cycle:
+            # Coming back before the transaction runs cannot restore an expired review.
+            await page.evaluate("""()=>{
+              Object.defineProperty(document,'hidden',{configurable:true,value:false});
+              document.dispatchEvent(new Event('visibilitychange'));
+            }""")
         assert await page.evaluate("()=>releaseIntervalStop()") is False
         assert await read()==before and not unexpected
         assert not await page.evaluate("()=>__said.includes('Interval block stopped.')")
+        if clock_cycle:
+            # A rejected pause doesn't block the ordinary recovery boundary.
+            await page.clock.fast_forward((await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()"))+300)
+            await expect(page.get_by_text("Go hard · Round 3 of 3",exact=True)).to_be_visible()
+            progressed=await read()
+            assert progressed["interval"]["index"]==2 and progressed["interval"]["phase"]=="work"
+            assert progressed["exercises"][0]["sets"][0]==before["exercises"][0]["sets"][0]
+            assert progressed["exercises"][0]["sets"][1]["hr"]=="137"
+            assert progressed["exercises"][0]["sets"][1]["dist"]=="1.2 mi" and not unexpected
         await ctx.close()
         return
-    await reply(confirm,"confirm this interval stop")
-    await reply(confirm,"confirm this interval stop")
+    await reply(confirm,approval)
+    await reply(confirm,approval)
+    if clock_cycle:
+        await expect(status).to_contain_text("Cardio interval paused")
+        paused=await read()
+        assert paused["interval"]["end"]==0 and paused["interval"]["pausedMs"]>0
+        assert paused["exercises"]==before["exercises"]
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await reply((await ids())[-1],"Resume the cardio intervals")
+        await expect(status).to_contain_text("Resume the paused cardio interval")
+        await page.clock.run_for(250)
+        await page.wait_for_function("()=>cardioBridge.filter(m=>m.type==='guidedListen').length===4")
+        await reply((await ids())[-1],"confirm")
+        await expect(status).to_contain_text("Cardio interval resumed")
+        resumed=await read()
+        assert resumed["interval"]["clockId"]==before["interval"]["clockId"]
+        assert resumed["interval"]["index"]==before["interval"]["index"]
+        assert resumed["interval"]["phase"]==before["interval"]["phase"]
+        assert resumed["interval"]["end"]>0 and "pausedMs" not in resumed["interval"]
+        assert resumed["exercises"]==before["exercises"] and not errors and not unexpected,(errors,unexpected)
+        await ctx.close()
+        return
     await expect(status).to_contain_text("Interval block stopped")
     saved=await read()
     after=saved["exercises"][0]["sets"]
@@ -1523,6 +1566,9 @@ async def main():
         await spoken_interval_early_stop(browser,"work",refusal="boundary")
         await spoken_interval_early_stop(browser,"work",refusal="hidden")
         await spoken_interval_early_stop(browser,"recovery",refusal="draft")
+        await spoken_interval_early_stop(browser,"recovery",refusal="hidden",clock_cycle=True)
+        await spoken_interval_early_stop(browser,"recovery",refusal="mixed-db",clock_cycle=True)
+        await spoken_interval_early_stop(browser,"recovery",clock_cycle=True)
         await spoken_steady_early_stop(browser)
         await spoken_steady_early_stop(browser,refusal="bare")
         await spoken_steady_early_stop(browser,refusal="changed")

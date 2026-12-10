@@ -541,7 +541,8 @@ window.RWLiveCoach = (() => {
             status.textContent="That spoken set review changed. Nothing was logged.";
             return;
           }
-          const answer=/^(confirm|cancel) this set[.!]?$/i.exec(String(words).trim());
+          const answer=(draft.sameLoad?/^(confirm|cancel) this same[ -]load set[.!]?$/i:
+            /^(confirm|cancel) this set[.!]?$/i).exec(String(words).trim());
           if(answer?.[1].toLowerCase()==="confirm")
             return await saveWakeOrdinary(draft,current,true,()=>wakeShortcutAllowed?.()===true&&
               draft.shortcutAllowedNow?.()===true);
@@ -552,25 +553,35 @@ window.RWLiveCoach = (() => {
           return;
         }
         if(spoken&&setDraft?.kind==="wake-ordinary"){
-          const exact=/^(?:confirm this set|confirm)[.!]?$/i.test(String(words).trim());
+          const exact=(setDraft.sameLoad?/^confirm this same[ -]load set[.!]?$/i:
+            /^(?:confirm this set|confirm)[.!]?$/i).test(String(words).trim());
           if(current.deliberate&&exact&&!current.feedbackKey&&!current.feedbackCandidate)
             return await saveWakeOrdinary(setDraft,current,true);
-          if(current.deliberate&&/^(?:cancel this set|cancel)[.!]?$/i.test(String(words).trim())){
+          if(current.deliberate&&(setDraft.sameLoad?/^cancel(?: this same[ -]load set)?[.!]?$/i:
+            /^(?:cancel this set|cancel)[.!]?$/i).test(String(words).trim())){
             clearSetDraft();controls();status.textContent="Canceled. Nothing was logged.";return;
           }
-          status.textContent="Tap Confirm set, or tap to speak again and say confirm this set. Nothing is saved yet.";
+          status.textContent=`Tap Confirm set, or tap to speak again and say confirm ${setDraft.sameLoad?"this same load set":"this set"}. Nothing is saved yet.`;
           return;
         }
         if(spoken&&current.fromWake&&!current.feedbackKey&&!current.feedbackCandidate&&wakeOrdinarySet){
           const review=wakeOrdinarySet(words);
           if(review){
+            if(review.sameLoad){
+              const began=Date.now(), verified=await review.verifyShortcutDraft();
+              if(!isCurrent()||current.controller.signal.aborted||locallyMuted)return;
+              if(!verified||!review.canReviewNow()||Date.now()-began>=2500){
+                ownSetDraft({text:"The previous set changed. Nothing was logged."});
+                return;
+              }
+            }
             ownSetDraft(review);
             const draft=setDraft, canUseShortcut=draft?.shortcutReady?.()===true;
             const spoken=canUseShortcut?review.shortcutSpoken:review.spoken;
             if(spoken&&deviceRoutineReadback&&!locallyMuted)await speak(spoken,selection(),true,true,true,false,()=>{
               if(canUseShortcut&&setDraft===draft&&freshReview(draft)&&draft.shortcutReady?.()===true){
                 draft.shortcutHeard=true;
-                status.textContent+=" Or use the Workout Coach Check-in Shortcut and say ‘Confirm this set’.";
+                status.textContent+=` Or use the Workout Coach Check-in Shortcut and say ‘Confirm ${draft.sameLoad?"this same load set":"this set"}’.`;
               }
             });
             return;
@@ -1371,5 +1382,5 @@ window.RWLiveCoach = (() => {
       if(!speech&&!feedback?.get())listenOnce(undefined,false,false,true);
     }else if(autoStart&&!explicitStartOnly)void connect();
   }
-  return {open};
+  return {open,exactWakeSameLoad:true};
 })();

@@ -612,6 +612,8 @@ window.RWDB = (() => {
       }
       await req(store.put(next,id));return true;
     },emptyActiveLease!==undefined?"kv":undefined),
+    // This version checks the foreground lease inside the write transaction.
+    guardsActiveWriteLease: true,
     compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
