@@ -8231,6 +8231,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
   <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true && coachWakeSupported() ? "checked" : ""} ${coachWakeSupported() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional wake listening while BeyondRep is open. Browser speech recognition may process microphone audio remotely with your consent. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting. Browser wake listening may interrupt external music on iPhone; native audio mixing requires the installed iPhone build. If the browser closes unexpectedly, re-enable the listener in Settings." : "Requires native or browser speech recognition. Use Talk to Coach in this version."}</p>
+  ${!window.RW_NATIVE?.coachWake? `<label class="switch"><input type="checkbox" id="browserMusicPrioritySetting" ${browserMusicPriority()?"checked":""}> Prioritize music (pause automatic wake listening)</label><p class="small mute" style="margin:0">Keeps the browser wake microphone off, including after reopening BeyondRep. Your Hey Coach preference stays saved. Tap Talk to Coach when needed, or turn this option off to restore hands-free wake listening. iPhone browser microphone use can still interrupt other apps during an intentional conversation.</p>`:""}
   <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
   <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideEffort === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Applies when a workout begins. This does not change your effort prompts or microphone permissions.</p>
@@ -8358,6 +8359,13 @@ VIEWS.settings.after = () => {
   $("#appearanceSetting").onchange = e => { S.settings.appearance = e.target.value; applyAppearance(); void saveState(); render(); };
   $("#textSizeSetting").onchange = e => { S.settings.textSize = e.target.value; applyTextSize(); void saveState(); render(); };
   $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); if($("#coachWakeLabel"))$("#coachWakeLabel").textContent=`Hands-free wake phrase: “Hey ${coachWakeName()}”`; syncCoachWake(); };
+  if($("#browserMusicPrioritySetting"))$("#browserMusicPrioritySetting").onchange=e=>{
+    try{localStorage.setItem("br-browser-music-priority-v1",e.target.checked?"1":"0");}
+    catch{e.target.checked=!e.target.checked;toast("Music priority could not be saved.");return;}
+    if(e.target.checked)stopCoachWakeBridge();
+    else syncCoachWake();
+    toast(e.target.checked?"Music priority on. Automatic wake listening is paused; your preference is saved.":"Music priority off. Hey Coach can listen again if enabled.");
+  };
   $("#coachWakeSetting").onchange = e => {
     const epoch = ++coachWakePermissionEpoch;
     if (!e.target.checked) { try{localStorage.removeItem("br-wake-consent-v1");}catch{} browserWakeLease(false); browserWakeRecoveryUsed(true); browserWakeReady=false; S.settings.coachWakeEnabled=false; syncCoachWake(); void saveState(); return; }
@@ -10122,7 +10130,7 @@ function coachMusicTurn(words,signal) {
     return premiumBridge.musicCommand("next",signal);
   if(/^(?:play (?:the )?previous (?:song|track)|previous (?:song|track))$/.test(text))
     return premiumBridge.musicCommand("previous",signal);
-  const command=/^(play|start|resume|pause|stop) (?:my |the )?(?:workout )?music$/.exec(text);
+  const command=/^(play|start|resume|pause|stop) (?:me )?(?:my |the |some )?(?:workout )?music$/.exec(text);
   if(command)return premiumBridge.musicCommand(command[1]==="start"?"play":command[1],signal);
   const apple=/^(play|start|resume|pause|stop) (?:my )?apple music$/.exec(text);
   if(apple)return premiumBridge.musicCommand("apple",signal,{action:apple[1]==="start"?"play":apple[1]});
@@ -16497,6 +16505,10 @@ function browserWakeRecoveryUsed(reset=false){
     sessionStorage.setItem(browserWakeRecoveryKey,"1");return false;
   }catch{return true;}
 }
+function browserMusicPriority(){
+  if(window.RW_NATIVE?.coachWake)return false;
+  try{return localStorage.getItem("br-browser-music-priority-v1")==="1";}catch{return false;}
+}
 function coachWakeSupported(){
   const C=browserWakeClass();
   return !!window.RW_NATIVE?.coachWake||!!C;
@@ -16634,7 +16646,7 @@ function pollBrowserWake(name,epoch){
   }catch{browserWakeFailed();}
 }
 function coachWakeAllowed(){
-  return appLoaded && !window.__brIntroPending && coachWakeSupported() && S.settings.coachWakeEnabled===true &&
+  return appLoaded && !window.__brIntroPending && !browserMusicPriority() && coachWakeSupported() && S.settings.coachWakeEnabled===true &&
     !S.settings.coachMicMuted && !document.hidden && !$("#sheet") && !nativeGuidedCaptureId &&
     !privateWorkoutDictation && !completedRecapSpeech && !timerMedia && !deviceMicCheck && !quickBodyListen &&
     !window.speechSynthesis?.speaking &&
