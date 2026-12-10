@@ -226,3 +226,40 @@ test("Coach reads only supported saved physical facts and answers ordinary age q
   assert.match(src,/const physicalField=coachPhysicalQuestion\(q\);[\s\S]{0,260}coachPost\(q,coachPhysicalReadback\(physicalField\)/);
   assert.match(src,/const physicalField=coachPhysicalQuestion\(words\);[\s\S]{0,250}coachPhysicalReadback\(physicalField\),quiet:true/);
 });
+
+
+test("Coach profile read and edit share persisted values, preserve unrelated facts and reject stale reviews",async()=>{
+  const src=readFileSync(require.resolve("../public/app.js"),"utf8");
+  const db=readFileSync(require.resolve("../public/db.js"),"utf8");
+  const extract=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i);assert.ok(i>=0&&j>i);return s.slice(i,j);};
+  let disk={profile:{age:41,weightLb:210,goalWeightLb:185,profileUpdatedAt:7},settings:{units:"lb",workoutDayStart:"04:00"},body:[]};
+  const clone=v=>JSON.parse(JSON.stringify(v));
+  const S=clone(disk),CHAT=[],coachChangeHandlers=new Map(),posts=[];
+  let review,writes=0;
+  const request=value=>{const r={result:value};Promise.resolve().then(()=>r.onsuccess?.());return r;};
+  const store={get:()=>request(clone(disk)),put:(value,key)=>{assert.equal(key,"state");disk=clone(value);writes++;return request(key);},transaction:{abort(){throw Error("unexpected abort");}}};
+  const writer=new Function("tx","return ({"+extract(db,"    compareAndPutCoachProfileField:","    compareAndPutGymProfiles:")+"}).compareAndPutCoachProfileField;")((table,mode,callback)=>callback(store));
+  const RWDB={get:async()=>clone(disk),compareAndPutCoachProfileField:writer};
+  const api=new Function("S","KG","RWDB","CHAT","coachChangeHandlers","coachPost","offerCoachChange","route",
+    extract(src,"function fitnessProfileContext(","function profileEntryUnits(")+
+    extract(src,"function coachPhysicalFacts(","function coachSystem(")+
+    extract(src,"function parseCoachPhysicalEdit(","function parseCoachSettingRequest(")+
+    ";return {coachPhysicalQuestion,coachPhysicalReadback,parseCoachPhysicalEdit,coachPhysicalEditTurn};")
+    (S,.45359237,RWDB,CHAT,coachChangeHandlers,async(q,message)=>posts.push(message),async(q,card,commit)=>{review={card,commit};},()=>"coach");
+  assert.equal(api.coachPhysicalReadback(api.coachPhysicalQuestion("How old am I?")),"Saved age: 41 years.");
+  await api.coachPhysicalEditTurn("Change my age to 42",api.parseCoachPhysicalEdit("Change my age to 42"));
+  assert.equal(writes,0);
+  assert.equal(api.coachPhysicalReadback("age"),"Saved age: 41 years.");
+  assert.equal(review.card.rows[0].after,"42 years");
+  assert.equal((await review.commit()).ok,true);
+  assert.equal(writes,1);
+  assert.equal(api.coachPhysicalReadback("age"),"Saved age: 42 years.");
+  assert.equal(api.coachPhysicalReadback("weightLb"),"Saved body weight: 210 lb.");
+  assert.equal(disk.settings.workoutDayStart,"04:00");
+  await api.coachPhysicalEditTurn("Set my body weight to 205 pounds",api.parseCoachPhysicalEdit("Set my body weight to 205 pounds"));
+  await writer("weightLb",210,208,S);
+  assert.equal((await review.commit()).ok,false);
+  assert.equal(disk.profile.weightLb,208);
+  assert.equal(disk.profile.age,42);
+  assert.equal(writes,2);
+});
