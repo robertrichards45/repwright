@@ -8161,7 +8161,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
-  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true && window.RW_NATIVE?.coachWake ? "checked" : ""} ${window.RW_NATIVE?.coachWake ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p class="small mute" style="margin:0">${window.RW_NATIVE?.coachWake ? "Optional on-device listening while BeyondRep is open. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting." : "Requires a supported native iPhone build. Use Talk to Coach in this version."}</p>
+  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true && coachWakeSupported() ? "checked" : ""} ${coachWakeSupported() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional on-device listening while BeyondRep is open. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting." : "Requires native speech recognition or a browser with on-device speech recognition. Use Talk to Coach in this version."}</p>
   <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
   <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideEffort === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Applies when a workout begins. This does not change your effort prompts or microphone permissions.</p>
@@ -8293,6 +8293,7 @@ VIEWS.settings.after = () => {
   $("#coachWakeSetting").onchange = e => {
     const epoch = ++coachWakePermissionEpoch;
     if (!e.target.checked) { S.settings.coachWakeEnabled=false; syncCoachWake(); void saveState(); return; }
+    if (!window.RW_NATIVE?.coachWake) { void enableBrowserCoachWake(e.target,epoch); return; }
     if (!native({type:"coachWakePermission",epoch})) { e.target.checked=false; toast("Wake phrase needs the supported native app."); }
   };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
@@ -16359,21 +16360,73 @@ function coachWakeName(name=cnameOf()){
   return /^[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[ '-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*$/u.test(clean)&&/\p{L}/u.test(clean)&&! /^(\p{L})\1{2,}$/u.test(clean)?name:"Coach";
 }
 let coachWakeEpoch=0, coachWakePermissionEpoch=0, coachWakeArmed=null;
+let browserWake=null, browserWakeReady=false, browserWakeRetryAt=0;
+const browserWakeClass=()=>window.SpeechRecognition||window.webkitSpeechRecognition;
+function coachWakeSupported(){
+  const C=browserWakeClass();
+  return !!window.RW_NATIVE?.coachWake||!!(C&&"processLocally" in C.prototype&&typeof C.available==="function");
+}
+async function enableBrowserCoachWake(toggle,epoch){
+  const C=browserWakeClass();
+  try{
+    if(!coachWakeSupported()||!C)throw Error("unsupported");
+    const status=await C.available({langs:["en-US"],processLocally:true});
+    if(status!=="available")throw Error("local speech unavailable");
+    if(epoch!==coachWakePermissionEpoch||!toggle.checked)return;
+    browserWakeReady=true;S.settings.coachWakeEnabled=true;await saveState();syncCoachWake();
+  }catch{
+    if(epoch!==coachWakePermissionEpoch)return;
+    toggle.checked=false;S.settings.coachWakeEnabled=false;void saveState();
+    toast("On-device speech recognition is unavailable in this browser. Use Talk to Coach.");
+  }
+}
+function stopBrowserWake(){
+  const r=browserWake;browserWake=null;
+  if(r){r.onresult=null;r.onend=null;r.onerror=null;try{r.abort();}catch{}}
+}
+function pollBrowserWake(name,epoch){
+  if(browserWake||!browserWakeReady||Date.now()<browserWakeRetryAt)return;
+  const C=browserWakeClass();if(!C)return;
+  const r=new C();r.processLocally=true;r.lang="en-US";r.continuous=true;r.interimResults=false;
+  browserWake=r;
+  const norm=t=>String(t).normalize("NFKC").toLocaleLowerCase("en-US").replace(/\u2019/g,"'").trim().replace(/[.!?,]+$/,"").trim().replace(/\s+/g," ");
+  r.onresult=e=>{
+    if(browserWake!==r||epoch!==coachWakeEpoch||!coachWakeAllowed())return;
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const row=e.results[i],v=row[0];
+      if(row.isFinal&&v&&v.confidence>=0.85&&v.confidence<=1&&norm(v.transcript)===norm("hey "+name)){
+        stopCoachWakeBridge();liveCoach(false,true);return;
+      }
+    }
+  };
+  r.onend=()=>{if(browserWake===r){browserWake=null;browserWakeRetryAt=Date.now()+1500;}};
+  r.onerror=e=>{
+    if(browserWake!==r)return;
+    stopBrowserWake();browserWakeRetryAt=Date.now()+5000;
+    if(["not-allowed","service-not-allowed","language-not-supported","audio-capture"].includes(e.error)){
+      browserWakeReady=false;S.settings.coachWakeEnabled=false;void saveState();
+      if(route()==="settings")render();toast("Wake listening stopped: microphone or local speech unavailable.");
+    }
+  };
+  try{r.start();}catch{stopBrowserWake();browserWakeRetryAt=Date.now()+5000;}
+}
 function coachWakeAllowed(){
-  return appLoaded && !!window.RW_NATIVE?.coachWake && S.settings.coachWakeEnabled===true &&
+  return appLoaded && coachWakeSupported() && S.settings.coachWakeEnabled===true &&
     !S.settings.coachMicMuted && !document.hidden && !$("#sheet") && !nativeGuidedCaptureId &&
     !privateWorkoutDictation && !completedRecapSpeech && !timerMedia && !deviceMicCheck && !quickBodyListen &&
     !window.speechSynthesis?.speaking &&
     !document.activeElement?.matches?.("textarea,input:not([type=checkbox]):not([type=button]):not([type=submit]),[contenteditable=true]");
 }
 function stopCoachWakeBridge(){
+  stopBrowserWake();
   if(coachWakeArmed!==null){coachWakeArmed=null;++coachWakeEpoch;native({type:"coachWakeStop"});}
 }
 function syncCoachWake(){
   if(!coachWakeAllowed()){stopCoachWakeBridge();return;}
   const name=coachWakeName();
   if(coachWakeArmed!==name){stopCoachWakeBridge();coachWakeArmed=name;++coachWakeEpoch;}
-  native({type:"coachWakePoll",name,epoch:coachWakeEpoch});
+  if(window.RW_NATIVE?.coachWake)native({type:"coachWakePoll",name,epoch:coachWakeEpoch});
+  else pollBrowserWake(name,coachWakeEpoch);
 }
 window.addEventListener("rw-coach-wake-permission",event=>{
   if(event.detail?.epoch!==coachWakePermissionEpoch||!window.RW_NATIVE?.coachWake)return;
@@ -16435,7 +16488,7 @@ const premiumBridge=RWPremium.install({
   dispatchEvent(new Event("br-app-ready"));                        // the intro hands over; boot-guard stands down
   setTimeout(reportLaunchProblems, 3000);
   native({type:"guidedReady"});
-  if(NATIVE())setInterval(syncCoachWake,1000);
+  if(coachWakeSupported())setInterval(syncCoachWake,1000);
   void syncHeartRate();
   if (ACTIVE) native({type:"keepAwake", on:true});
   checkServer();
