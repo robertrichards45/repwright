@@ -215,6 +215,15 @@ test("voice setting evidence is limited to the immediately following completed a
   assert.deepEqual(await api.verifiedSettingAnswer(current),{voiceSettingReview:"r1",voiceSettingTranscript:"Yes, please."});
   assert.equal(await api.verifiedSettingAnswer(current),null,"proof is one-use");
   assert.equal(sent.at(-1).session.audio.input.transcription,null,"extra transcription ends after answer");
+  stage();prompt();speech();
+  const waiting=api.verifiedSettingAnswer(current);
+  event("conversation.item.input_audio_transcription.completed",{item_id:"wrong-item",transcript:"yes"});
+  event("conversation.item.input_audio_transcription.completed",{item_id:"reply",transcript:"no"});
+  assert.deepEqual(await waiting,{voiceSettingReview:"r1",voiceSettingTranscript:"no"},"late transcript is matched to the actual user item");
+  stage();prompt();speech();event("conversation.item.input_audio_transcription.completed",{item_id:"reply",transcript:"yes"});
+  current.muted=true;assert.equal(await api.verifiedSettingAnswer(current),null,"muting invalidates proof");current.muted=false;api.clearVoiceSettingReview(current);
+  stage();prompt();speech();event("conversation.item.input_audio_transcription.completed",{item_id:"reply",transcript:"yes"});
+  doc.hidden=true;assert.equal(await api.verifiedSettingAnswer(current),null,"background cannot approve a setting");doc.hidden=false;api.clearVoiceSettingReview(current);
   stage();prompt();speech("request");assert.equal(await api.verifiedSettingAnswer(current),null,"old utterance rejected");
   stage();speech();assert.equal(await api.verifiedSettingAnswer(current),null,"early interruption rejected");
   stage();prompt();speech();event("conversation.item.input_audio_transcription.completed",{item_id:"reply",transcript:"yes"});
