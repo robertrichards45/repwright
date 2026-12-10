@@ -25,8 +25,8 @@ test("workout day rollover crosses week/year boundaries and invalidates stale sc
 
 test("Coach parses natural rollover requests and only supported settings",()=>{
   const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
-  const source=app.slice(app.indexOf("function parseCoachSettingRequest("),app.indexOf("function coachSettingValue("));
-  const parse=new Function(source+";return parseCoachSettingRequest;")();
+  const source=app.slice(app.indexOf("function parseCoachPhysicalEdit("),app.indexOf("function coachSettingValue("));
+  const parse=new Function("KG",source+";return parseCoachSettingRequest;")(.45359237);
   for(const [words,value] of [
     ["I wanna change my new workout day to begin at 4 AM","04:00"],
     ["I want my new workout day to begin at 3 AM","03:00"],
@@ -88,7 +88,7 @@ test("setting write checks persisted value and never replaces other settings or 
 
 test("settings control is prominent and cloud approval cannot write a setting",()=>{
   const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
-  const source=app.slice(app.indexOf("function parseCoachSettingRequest("),app.indexOf("function coachSettingValue("));
+  const source=app.slice(app.indexOf("function parseCoachPhysicalEdit("),app.indexOf("function coachSettingValue("));
   const approve=new Function(source+";return settingsApproval;")();
   assert.equal(approve("Yes please."),"confirm");assert.equal(approve("cancel"),"cancel");
   assert.equal(approve("yes, change my password too"),null);assert.equal(approve("no, I meant 4 AM"),null);
@@ -160,4 +160,47 @@ test("an unrelated save from another tab cannot reset the configured workout-day
   disk=undefined;
   const initial=await write({settings:{workoutDayStart:"03:00"},body:[]});
   assert.equal(initial.settings.workoutDayStart,"03:00");
+});
+
+
+test("explicit physical-profile edits accept bounded measurements and require exact field and units",()=>{
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const source=app.slice(app.indexOf("function parseCoachPhysicalEdit("),app.indexOf("function coachSettingValue("));
+  const parse=new Function("KG",source+";return parseCoachSettingRequest;")(.45359237);
+  assert.deepEqual(parse("Change my age to 42"),{profileField:"age",value:42});
+  assert.deepEqual(parse("Coach, set my height to 5 feet 9 inches"),{profileField:"heightIn",value:69});
+  assert.deepEqual(parse("Set my body weight to 210 pounds"),{profileField:"weightLb",value:210});
+  assert.deepEqual(parse("Can you update my goal weight to 90 kg?"),{profileField:"goalWeightLb",value:198.416});
+  assert.deepEqual(parse("Update my body fat percentage to 24 percent"),{profileField:"bodyFatPct",value:24});
+  for(const [q,k] of [["set my age to 17","age"],["set my height to 5 feet 12 inches","heightIn"],["set my weight to 210","weightLb"],["set my body fat to 99%","bodyFatPct"],["change my age to 42 and delete my workout","age"]])
+    assert.deepEqual(parse(q),{profileField:k,invalid:true},q);
+  for(const q of ["change my bench weight to 200 pounds","I did 10 reps at 210 pounds","what is my age","change my password"])
+    assert.equal(parse(q),null,q);
+  assert.match(app,/if\(request.profileField\)return coachPhysicalEditTurn\(q,request\)/);
+  assert.match(app,/coachSetting:true\},\s*async\(\)=>\{/);
+  assert.match(app,/stored\?\.profile\?\.\[key\]!==value/);
+});
+test("Coach physical profile field writer is atomic and preserves other records",async()=>{
+  const src=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
+  let disk={profile:{age:41,weightLb:210,limitNotes:"no heavy lifting",profileUpdatedAt:7},settings:{workoutDayStart:"04:00",aiConsent:false},body:[{id:"measurement"}],activeProgramId:"p"};
+  let writes=0;
+  const request=value=>{const r={result:value};queueMicrotask(()=>r.onsuccess?.());return r;};
+  const store={get:()=>request(structuredClone(disk)),put:(value,key)=>{assert.equal(key,"state");writes++;disk=structuredClone(value);return request(key);},transaction:{abort(){throw Error("unexpected abort");}}};
+  const tx=(table,mode,callback)=>{assert.equal(table,"kv");assert.equal(mode,"readwrite");return callback(store);};
+  const fragment=src.slice(src.indexOf("    compareAndPutCoachProfileField:"),src.indexOf("    compareAndPutGymProfiles:"));
+  const write=new Function("tx","return ({"+fragment+"}).compareAndPutCoachProfileField;")(tx);
+  assert.equal((await write("age",40,42)).saved,false);
+  assert.equal((await write("age",41,42.5)).saved,false);
+  assert.equal((await write("password",null,42)).saved,false);
+  assert.equal(writes,0);
+  assert.equal((await write("age",41,42)).saved,true);
+  assert.equal(disk.profile.age,42);
+  assert.equal(disk.profile.weightLb,210);
+  assert.equal(disk.profile.limitNotes,"no heavy lifting");
+  assert.equal(disk.settings.workoutDayStart,"04:00");
+  assert.equal(disk.settings.aiConsent,false);
+  assert.deepEqual(disk.body,[{id:"measurement"}]);
+  assert.equal(disk.activeProgramId,"p");
+  assert.equal((await write("age",41,43)).saved,false);
+  assert.equal(writes,1);
 });
