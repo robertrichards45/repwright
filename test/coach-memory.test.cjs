@@ -47,3 +47,48 @@ test('Coach phrases ask to save preferences rather than guessing', () => {
   assert.equal(RWGuided.parse('I like the bike, can I swap the treadmill for it?').type, 'question');
   assert.equal(RWGuided.parse('I did six at 135 pounds').type, 'set');
 });
+
+
+// Exercise the actual app callback with a fake provider and database. No API calls.
+const {readFileSync} = require("node:fs");
+const {runInNewContext} = require("node:vm");
+function spokenMemoryHarness(initial, {race=false}={}) {
+  const source=readFileSync(require.resolve("../public/app.js"),"utf8");
+  const start=source.indexOf("  const speechTurn = canAsk && (canDictate || commandEnabled)");
+  const end=source.indexOf("  const releaseGuidance = guide.holdConversation();",start);
+  assert.ok(start>=0 && end>start);
+  let saved=structuredClone(initial), calls=[], sequence=0;
+  const env={canAsk:true,canDictate:true,commandEnabled:false,CHAT:structuredClone(initial),
+    chatSaving:Promise.resolve(),RWMemory:M,coachSystem:()=>"",coachChangeId:()=>String(++sequence),
+    coachChangeHandlers:new Map(),coachCloudChange:text=>({content:text}),
+    RWDB:{get:async()=>structuredClone(saved),compareAndPutCoachChat:async(expected,next)=>{
+      if(race)saved=[];
+      if(JSON.stringify(saved)!==expected)return {saved:false,current:structuredClone(saved)};
+      saved=structuredClone(next);return {saved:true,current:saved};
+    }},
+    aiCall:async payload=>{calls.push(structuredClone(payload.messages));return {text:"I can prepare that change."};}
+  };
+  const callback=runInNewContext(source.slice(start,end)+"\nspeechTurn;",env);
+  return {callback,calls,get saved(){return saved;}};
+}
+
+test("spoken general conversations persist both turns and resume after reopening without sending local-only data", async()=>{
+  const initial=[{role:"user",content:"Keep workouts indoors"},{role:"assistant",content:"We can use indoor machines"},
+    {role:"user",content:"Private set note",local:true},{role:"assistant",content:"Private readback",local:true}];
+  const first=spokenMemoryHarness(initial);
+  await first.callback([{role:"user",content:"Let's shorten the bike blocks"}],new AbortController().signal);
+  assert.deepEqual(first.saved.slice(-2).map(m=>[m.role,m.content]),[
+    ["user","Let's shorten the bike blocks"],["assistant","I can prepare that change."]]);
+  const reopened=spokenMemoryHarness(first.saved);
+  await reopened.callback([{role:"user",content:"Can we do what we discussed?"}],new AbortController().signal);
+  assert.ok(reopened.calls[0].some(m=>m.content==="Let's shorten the bike blocks"));
+  assert.ok(reopened.calls[0].some(m=>m.content==="Keep workouts indoors"));
+  assert.ok(!reopened.calls[0].some(m=>m.content.includes("Private")));
+  assert.equal(reopened.calls[0].at(-1).content,"Can we do what we discussed?");
+});
+
+test("spoken conversation does not resurrect a chat cleared in another window",async()=>{
+  const first=spokenMemoryHarness([{role:"user",content:"Previous conversation"}],{race:true});
+  await assert.rejects(first.callback([{role:"user",content:"Continue"}],new AbortController().signal),/chat changed/);
+  assert.deepEqual(first.saved,[]);
+});
