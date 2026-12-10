@@ -7025,22 +7025,24 @@ function confirmRemoveWorkoutTarget(id){
   const button=dialog.querySelector("#workoutTargetRemoveConfirm");
   button.onclick=async()=>{button.disabled=true;if(await writeWorkoutTarget(null,expected)){if(dialog.isConnected)closeSheet();}else button.disabled=false;};
 }
+// Date-only imports retain the explicitly entered calendar date.
+const progressWorkoutDay=s=>s.dateOnly===true?ymd(new Date(s.start)):trainingDay(new Date(s.start));
 VIEWS.progress = () => {
-  const now = new Date(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
+  const now = trainingDate(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
-  const byDay = {}; SESS.forEach(s => { const k = ymd(new Date(s.start)); (byDay[k] = byDay[k] || []).push(s); });
+  const byDay = {}; SESS.forEach(s => { const k = progressWorkoutDay(s); (byDay[k] = byDay[k] || []).push(s); });
   const lifted = [...new Set(SESS.flatMap(s => s.exercises.filter(e => e.kind === "strength" && !e.skipped).map(e => e.exId)))];
   if (!progEx || !lifted.includes(progEx)) progEx = lifted[0] || null;
-  const mStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-  const monthN = SESS.filter(x => x.start >= mStart && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
+  const monthKey = ymd(now).slice(0,7);
+  const monthN = SESS.filter(x => progressWorkoutDay(x).slice(0,7)===monthKey && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
   return `<div class="stack"><div class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></div>
   <div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Personal records</span></div></div>
   ${milestonesCard()}
-  ${workoutTargetsCard(now)}
+  ${workoutTargetsCard(new Date())}
   <div class="row"><a class="btn sm" href="#photos">Progress photos</a><a class="btn sm" href="#review">Program review</a>${S.settings.bodyOn ? '<a class="btn sm" href="#body">Body measurements</a>' : ""}</div>
   <div class="grid2"><a class="card qa2" href="#verdict">${ic("spark",26)}<b>Am I making progress?</b><span class="small mute">A direct verdict with the evidence</span></a><a class="card qa2" href="#checkin">${ic("progress",26)}<b>Weekly check-in</b><span class="small mute">Planned vs done, next steps</span></a></div>
   <div class="card"><div class="row between"><button class="btn sm" data-act="calNav" data-d="-1" aria-label="Previous month">‹</button><h3>${m.toLocaleDateString(undefined, {month:"long", year:"numeric"})}</h3><button class="btn sm" data-act="calNav" data-d="1" aria-label="Next month">›</button></div>
-  <div class="cal" role="group" aria-label="Workout calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === ymd() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
+  <div class="cal" role="group" aria-label="Workout calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === trainingDay() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
   <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Workouts per week, last 12 weeks</p><div id="consFig" class="barfig"></div></div>
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
   <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session (Epley estimate from your best working set — not a tested max)</p><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
@@ -7055,8 +7057,8 @@ VIEWS.progress.after = () => {
     const fields=new FormData(targetForm);
     void writeWorkoutTarget({id:uid(),name:fields.get("name"),start:fields.get("start"),end:fields.get("end"),count:Number(fields.get("count"))});
   };
-  const wk0 = mondayOf(new Date()).getTime(); const weeks = [];
-  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => x.start >= s && x.start < e); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + (x.volumeLb || 0), 0) * (S.settings.units === "kg" ? KG : 1))]); }
+  const wk0 = mondayOf(trainingDate()).getTime(); const weeks = [];
+  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => progressWorkoutDay(x)>=ymd(new Date(s)) && progressWorkoutDay(x)<ymd(new Date(e))); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + (x.volumeLb || 0), 0) * (S.settings.units === "kg" ? KG : 1))]); }
   barChart($("#consFig"), weeks.map(w => [w[0], w[1]]), {unit:" workouts"}); barChart($("#volFig"), weeks.map(w => [w[0], w[2]]), {color:"var(--chart2)", unit:" " + S.settings.units});
   const machine=$("#progMachineDistance");
   if(machine){
@@ -15942,7 +15944,7 @@ document.addEventListener("click", async e => {
     case "fav": { const id=b.dataset.ex, original=b.closest("#sheet"), returnContext=activeWrittenGuideContext(b); S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id]; await saveState(); if(original?.isConnected)exDetail(id,returnContext); break; }
     case "customEx": pickExercise("Find or create an exercise", {}, id => exDetail(id)); break;
     case "removeWorkoutTarget": confirmRemoveWorkoutTarget(b.dataset.goal);break;
-    case "calNav": { const n = new Date(); const m = calMonth || new Date(n.getFullYear(), n.getMonth(), 1); calMonth = new Date(m.getFullYear(), m.getMonth() + +b.dataset.d, 1); render(); break; }
+    case "calNav": { const n = trainingDate(); const m = calMonth || new Date(n.getFullYear(), n.getMonth(), 1); calMonth = new Date(m.getFullYear(), m.getMonth() + +b.dataset.d, 1); render(); break; }
     case "calcMode": calc.mode = b.dataset.m; render(); break;
     case "calcBump": calc.target = Math.max(0, (+calc.target || 0) + +b.dataset.d); $("#calcBody").innerHTML = calcBody(); break;
     case "exportCsv": download(`beyondrep-sets-${ymd()}.csv`, exportSetsCsv(), "text/csv"); break;
