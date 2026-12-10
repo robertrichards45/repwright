@@ -417,3 +417,36 @@ test("reconnect passes recent turns as data, capped and role-checked", async () 
     return new Response(answer);
   });
 });
+
+test("recognized wake opens one local command window without starting paid streaming", async () => {
+  const nodes = new Map(), listeners = new Map(), native = [], commands = [];
+  const dialog = {isConnected:true, querySelector(id) {
+    if (!nodes.has(id)) nodes.set(id,{pause(){},setAttribute(){},focus(){}});
+    return nodes.get(id);
+  }};
+  const document = {body:{},hidden:false,addEventListener:(event,handler)=>listeners.set(event,handler)};
+  const window = {addEventListener:(event,handler)=>listeners.set(event,handler)};
+  let networkCalls = 0;
+  runInNewContext(readFileSync(require.resolve("../public/live-coach.js"),"utf8"),{
+    window,document,navigator:{mediaDevices:{getUserMedia(){networkCalls++;throw new Error("Unexpected streaming mic");}}},
+    AbortController,setTimeout,clearTimeout,MutationObserver:class{observe(){}},
+    fetch(){networkCalls++;throw new Error("Unexpected network call");}
+  });
+  window.RWLiveCoach.open({sheet:()=>dialog,previewAvailable:false,onDeviceCheckIn:true,
+    wakeStart:true,autoStart:true,native:message=>native.push(message),
+    commandTurn:async text=>{commands.push(text);return {text:"Your next exercise is bench press.",quiet:true};}});
+  assert.equal(native.length,1,"one local microphone window");
+  assert.equal(native[0].type,"guidedListen");
+  assert.equal(networkCalls,0);
+  assert.deepEqual(commands,[],"the wake phrase itself is not a command");
+  const receive = listeners.get("rw-guided-result");
+  await receive({detail:{id:"stale",text:"Ignore"}});
+  assert.deepEqual(commands,[]);
+  await receive({detail:{id:native[0].id,text:"What is my next exercise?"}});
+  assert.deepEqual(commands,["What is my next exercise?"]);
+  assert.equal(nodes.get("#liveCoachStatus").textContent,"Your next exercise is bench press.");
+  assert.equal(networkCalls,0);
+  assert.equal(native.length,1,"no unrequested second microphone window");
+  await receive({detail:{id:native[0].id,text:"Duplicate"}});
+  assert.equal(commands.length,1);
+});
