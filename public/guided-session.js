@@ -284,7 +284,7 @@ window.RWGuidedSession = (() => {
       privateReviewEpoch++;
       revokeTypedPortionLease();
       const scope = session;
-      if(privateSetVoiceReview(scope.pending))scope.pending=null;
+      if(privateSetVoiceReview(scope.pending)||namedSideVoice(scope.pending?.command?.type))scope.pending=null;
       delete scope.privateSetUndo;
       const token = {};
       const ownsPanel = () => session === scope && scope.conversation === token && enabled();

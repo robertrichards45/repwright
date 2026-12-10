@@ -1236,6 +1236,11 @@ async def spoken_numbered_side(browser,mode):
             window.releaseSide=()=>resolve(write(expected,draft,opts));
           }):write(expected,draft,opts);
         }""")
+    if mode=="handoff":
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        panel=page.get_by_role("dialog")
+        await expect(panel.locator("#liveCoachPending")).to_be_hidden()
+        await panel.get_by_role("button",name="Close",exact=True).click()
     confirmation=await wake()
     await reply(confirmation,"Confirm this right set" if mode=="cross" else "Confirm this left set")
     if mode=="hidden":
@@ -3193,7 +3198,7 @@ async def main():
         await paired_cardio_metrics(browser)
         await paired_cardio_metrics(browser,voice_cue="saved")
         await paired_cardio_metrics(browser,voice_cue="failure")
-        for mode in ("saved","cross","hidden"):
+        for mode in ("saved","cross","hidden","handoff"):
             await spoken_numbered_side(browser,mode)
         await same_weight_review(browser)
         for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):
