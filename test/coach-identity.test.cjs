@@ -126,6 +126,8 @@ test('native wake listener is local-only, bounded, rename-aware and ignores stal
   assert.equal(h.starts[0].iosVoiceProcessingEnabled,false);
   assert.equal(h.starts[0].iosCategory.mode,'default');
   assert.ok(h.starts[0].iosCategory.categoryOptions.includes('mixWithOthers'));
+  assert.ok(h.starts[0].iosCategory.categoryOptions.includes('allowBluetoothA2DP'));
+  assert.ok(!h.starts[0].iosCategory.categoryOptions.includes('allowBluetooth'));
   assert.equal(h.starts[0].contextualStrings[0],'hey asshole');
   h.result('Hey asshole',0.84);h.result('Hey asshole',0.98,false);h.result('I said Hey asshole');
   assert.equal(hits,0);
@@ -190,4 +192,30 @@ test('browser wake bounds failures, restores audio routing and serializes handof
   api.poll('Coach',0);assert.equal(starts.length,4);
   for(const [id,t] of [...timers]){timers.delete(id);t.cb()}
   assert.equal(opens,1);assert.equal(api.state().coachWakeOpening,false);
+});
+
+test('native rapid terminal events back off without aborting a completed audio session',async()=>{
+  const h=nativeWakeHarness();
+  const listen=()=>h.api.listenForCoachWake('Coach',()=>assert.fail('no wake'));
+  for(let i=0;i<3;i++){await listen();h.events.get('end')();h.advance(1300);}
+  assert.equal(h.starts.length,3);assert.equal(h.aborts,0);
+  await listen();assert.equal(h.starts.length,3);
+  h.advance(60000);await listen();assert.equal(h.starts.length,4);
+  h.api.stopCoachWake();assert.equal(h.aborts,1);
+});
+test('browser does not automatically rearm the mic after an unclean wake shutdown',async()=>{
+  const src=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
+  const body=src.slice(src.indexOf('let coachWakeEpoch='),src.indexOf('function coachWakeAllowed(){'));
+  const values=new Map(), sessionStorage={setItem:(k,v)=>values.set(k,v),getItem:k=>values.get(k)??null,removeItem:k=>values.delete(k)};
+  const notices=[], S={settings:{coachWakeEnabled:true}};
+  let starts=0;
+  class Recognition{start(){starts++}abort(){}}
+  const env={window:{SpeechRecognition:Recognition},navigator:{audioSession:{type:'auto'}},sessionStorage,localStorage:{getItem:()=> 'provider'},S,
+    toast:msg=>notices.push(msg),syncCoachWake:()=>{},setTimeout:()=>1,clearTimeout:()=>{},Date};
+  const h=require('node:vm').runInNewContext(body+';({lease:browserWakeLease,interrupted:browserWakeWasInterrupted,restore:restoreBrowserWake,poll:pollBrowserWake,stop:stopBrowserWake,ready:()=>browserWakeReady})',env);
+  h.lease(true);await h.restore();
+  assert.equal(h.ready(),false);assert.equal(S.settings.coachWakeEnabled,true);assert.equal(notices.length,1);
+  h.lease(false);await h.restore();assert.equal(h.ready(),true);
+  h.poll('Coach',0);assert.equal(h.interrupted(),true);assert.equal(starts,1);
+  h.stop();assert.equal(h.interrupted(),false);
 });
