@@ -10112,7 +10112,7 @@ function liveCoach(previewOnly = false) {
         releaseGuidance.revokePrivateReview?.();
         return {text:coachSetNotePrivateHint,quiet:true};
       }
-      if(parseCoachContextRequest(words)||pendingCoachChange()?.coachContext&&contextApproval(words)){
+      if(parseCoachContextRequest(words)||pendingCoachChange()?.coachContext){
         releaseGuidance.revokeUnrelatedReview?.();
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,privateRead:true};
@@ -12594,7 +12594,7 @@ function trainPanelSavedPortionForm(text,workout,blocked){
 }
 async function coachVoiceTurn(words, {confirm = false} = {}) {
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
-  const stationHint=guide.stationConfirmationHint?.(words);
+  const stationHint=parseCoachContextRequest(words)||pendingCoachChange()?.coachContext?null:guide.stationConfirmationHint?.(words);
   if(stationHint)return {text:stationHint,saved:false};
   if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
   const t = RWCoachActions.normalize(words), parsed = RWGuided.parse(words);
@@ -13042,7 +13042,7 @@ function parseCoachContextRequest(input){
   if(/^(?:what (?:are my|is my) (?:saved )?(?:medical |clinician |lifting )?restrictions?|show my (?:saved )?restrictions?)\??$/.test(q))return {type:"restrictionRead"};
   if(/^(?:my )?(?:doctor|physician|clinician|physical therapist) (?:has )?cleared me (?:to (?:resume|return to) (?:heavy )?lifting|for heavy lifting)$/.test(q))
     return {type:"restrictionClear"};
-  if(!q.includes("?")&&/\b(?:my )?(?:doctor|physician|clinician|physical therapist) (?:said|told me|advised me|instructed me) (?:that )?(?:(?:i (?:must|should|can) not |i can't |i cannot |not to |no |to avoid )(?:do |doing )?(?:any )?heavy lifting)\b/.test(q))
+  if(!q.includes("?")&&!/\b(?:if|might|maybe|hypothetically|what if|unless|whether)\b/.test(q)&&/\b(?:my )?(?:doctor|physician|clinician|physical therapist) (?:said|told me|advised me|instructed me) (?:that )?(?:(?:i (?:must|should|can) not |i can't |i cannot |not to |no |to avoid )(?:do |doing )?(?:any )?heavy lifting)\b/.test(q))
     return {type:"restrictionAdd"};
   if(q.includes("?")||/\b(?:if|might|maybe|could|should i|hypothetically|wasn't|weren't|isn't broken|not broken|didn't break)\b/.test(q))return null;
   const gears=[["db","(?:adjustable )?dumbbells?"],["kb","kettlebells?"],["bb","barbells?"],["bd","resistance bands?"],["tm","treadmills?"],["el","ellipticals?"],["bk","(?:exercise |stationary )?bikes?"]];
@@ -13164,10 +13164,13 @@ async function coachChangeTurn(q, stage = "all") {
   const contextRequest=parseCoachContextRequest(q);
   if(contextRequest)return coachContextTurn(q,contextRequest);
   const contextPending=stage!=="requests"?pendingCoachChange():null;
-  if(contextPending?.coachContext&&contextApproval(q)){
-    await chatAppend({role:"user",content:q,local:true});
-    if(contextApproval(q)==="confirm")await confirmCoachChange(contextPending.id);else await cancelCoachChange(contextPending.id);
-    return true;
+  if(contextPending?.coachContext){
+    const direction=contextApproval(q);
+    if(direction){await chatAppend({role:"user",content:q,local:true});
+      if(direction==="confirm")await confirmCoachChange(contextPending.id);else await cancelCoachChange(contextPending.id);
+      return true;}
+    if(coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q))){await coachPost(q,"Please answer yes or no by itself for this exact review. Nothing changed.");return true;}
+    clearContextReviews();
   }
   const C = window.RWCoachActions;
   if (!C) return false;
@@ -14373,7 +14376,7 @@ async function ask(q,{typedHere=false}={}) {
   if (coachBusy) return;
   if(route()==="coach"){
     const contextRequest=parseCoachContextRequest(q);
-    if(contextRequest||pendingCoachChange()?.coachContext&&contextApproval(q)){
+    if(contextRequest||pendingCoachChange()?.coachContext){
       coachBusy=true;try{await coachChangeTurn(q,"all");}finally{coachBusy=false;if(route()==="coach")render();}return;
     }
     if(RWCoachActions.isExactSidedHistoryLead(q)){
