@@ -181,3 +181,44 @@ test('backup restore never silently drops malformed or duplicate local reminder 
  assert.equal(R.mergePresetBackup(null,incoming).added,1);
  assert.equal(R.mergePresetBackup({presets:[]},incoming).added,1);
 });
+
+
+test('phone alert planning is opt-in, bounded, local and never replays an elapsed reminder',()=>{
+ const state=selected({phoneAlerts:true,start:'18:00',end:'22:00',days:[1,3,5]});
+ const now=at(2026,12,7,17);
+ const alerts=R.phoneAlertPlan(state,now);
+ assert.equal(alerts[0].id,'2026-12-07');
+ assert.equal(alerts[0].at,+at(2026,12,7,18));
+ assert.equal(alerts[1].id,'2026-12-09');
+ assert.ok(alerts.length<=14);
+ assert.deepEqual(R.phoneAlertPlan(selected(),now),[]);
+ assert.deepEqual(R.phoneAlertPlan(state,now,{paused:true}),[]);
+ assert.equal(R.phoneAlertPlan(state,at(2026,12,7,19))[0].id,'2026-12-09');
+ assert.equal(R.phoneAlertPlan(state,now,{active:true})[0].id,'2026-12-09');
+ assert.equal(R.phoneAlertPlan(state,now,{starts:[+at(2026,12,7,12)]})[0].id,'2026-12-09');
+ assert.equal(R.phoneAlertPlan(state,now,{isRest:d=>d==='2026-12-07'})[0].id,'2026-12-09');
+ assert.equal(R.phoneAlertPlan({...state,action:{date:'2026-12-07',skipped:true}},now)[0].id,'2026-12-09');
+ assert.equal(R.phoneAlertPlan({...state,action:{date:'2026-12-07',until:+at(2026,12,7,19,30),used:1}},at(2026,12,7,19))[0].at,+at(2026,12,7,19,30));
+ assert.equal(R.phoneAlertPlan(selected({...state.settings,pauseThrough:'2026-12-09'}),now)[0].id,'2026-12-11');
+ assert.equal(R.phoneAlertPlan(selected({...state.settings,quietFrom:'17:00',quietUntil:'19:30'}),now)[0].at,+at(2026,12,7,19,30));
+ const overnight=selected({phoneAlerts:true,start:'22:00',end:'04:00',quietFrom:'21:00',quietUntil:'00:30'});
+ assert.equal(R.phoneAlertPlan(overnight,at(2026,12,7,21))[0].at,+at(2026,12,8,0,30));
+ const prior={...state,action:{date:'2026-12-07',used:1}};
+ assert.deepEqual(R.updateSettings(prior,{...state.settings,phoneAlerts:false}).action,prior.action);
+});
+test('phone alert planning follows the device zone and calendar rotations across DST',()=>{
+ const previous=process.env.TZ;
+ try{
+  const state=selected({phoneAlerts:true,start:'18:00',end:'22:00',days:[1]});
+  process.env.TZ='America/New_York';
+  const now=new Date('2026-12-07T15:00:00Z');
+  assert.equal(R.phoneAlertPlan(state,now)[0].at,Date.parse('2026-12-07T23:00:00Z'));
+  process.env.TZ='America/Los_Angeles';
+  assert.equal(R.phoneAlertPlan(state,now)[0].at,Date.parse('2026-12-08T02:00:00Z'));
+  process.env.TZ='America/New_York';
+  const rotation=selected({phoneAlerts:true,mode:'rotation',rotation:{anchor:'2026-03-07',pattern:'train, rest'},start:'22:00',end:'04:00',quietFrom:'23:30',quietUntil:'00:30'});
+  const alerts=R.phoneAlertPlan(rotation,new Date('2026-03-07T18:00:00Z'));
+  assert.equal(alerts[0].at,Date.parse('2026-03-08T03:00:00Z'));
+  assert.equal(alerts[1].at,Date.parse('2026-03-10T02:00:00Z'));
+ }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous;}
+});
