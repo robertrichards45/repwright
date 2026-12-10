@@ -994,8 +994,8 @@ test("typed Guided food reviews are one-use, exact, local and do not steal worko
 });
 
 test("only the exact screened final result from the on-screen Guided Voice check-in may open written food review",async()=>{
-  const native=[], calls=[], forwarded=[], saves=[], events=new Map();
-  let time=Date.now(), current=null, activeSet=0, reply=null, allowConfirmMic=false;
+  const native=[], calls=[], forwarded=[], phaseInputs=[], saves=[], events=new Map();
+  let time=Date.now(), current=null, activeSet=0, reply=null, allowConfirmMic=false, phaseOpen=false;
   class TestDate extends Date {static now(){return time;}}
   const exercise={uid:"lift",name:"Bench press",kind:"strength",target:{reps:"6–8"},
     sets:[{id:"one",t:"n",u:"lb",w:"135"},{id:"two",t:"n",u:"lb",w:"135"}]};
@@ -1014,6 +1014,14 @@ test("only the exact screened final result from the on-screen Guided Voice check
     async dispatchAction(action){saves.push(action);return {ok:true};},
     async savePromptAnswer(prompt,value){saves.push({type:prompt.type,value});return {ok:true};},
     briefTurn(text){forwarded.push(text);return reply||(RWCoachActions.parseSavedPortionIntake(text)?"Use written Coach to review a portion.":null);},
+    captureAuthoredPhaseStep(focused){
+      if(!phaseOpen||focused!==true)return null;
+      return async (text,authorized)=>{
+        assert.equal(authorized(),true);
+        phaseInputs.push(text);
+        return "No phase step changed. Nothing was recorded.";
+      };
+    },
     savedPortionTurn(text,lease){calls.push({text,lease});return true;},
     aiCall(){assert.fail("manual saved portions must not ask a provider");},
     sheet(html){
@@ -1074,10 +1082,18 @@ test("only the exact screened final result from the on-screen Guided Voice check
   await deliver(capture(),phrase("Chicken"));
   assert.equal(calls.length,1,"Siri/native wake is not the onscreen button");
   assert.equal(forwarded.at(-1),phrase("Chicken"));
+  const wakeCapture=capture();
   guide.listenForPhaseGuide();
+  assert.equal(capture(),wakeCapture,"a missing phase owner cannot start a generic microphone turn");
+  phaseOpen=true;
+  guide.listenForPhaseGuide();
+  assert.notEqual(capture(),wakeCapture,"the active phase owns a fresh scoped capture");
   await deliver(capture(),phrase("Oats"));
   assert.equal(calls.length,1,"phase-guide mic is not authorized for food");
-  assert.equal(forwarded.at(-1),phrase("Oats"));
+  assert.deepEqual(phaseInputs,[phrase("Oats")]);
+  assert.equal(forwarded.at(-1),phrase("Chicken"),"the scoped phase response cannot enter generic Coach submit");
+  assert.match(guide.controls(),/No phase step changed/);
+  phaseOpen=false;
 
   guide.listen();
   const stale=capture();

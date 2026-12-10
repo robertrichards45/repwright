@@ -3,6 +3,7 @@ import asyncio
 import copy
 import csv
 import io
+import json
 import os
 import re
 from pathlib import Path
@@ -1693,12 +1694,23 @@ async def spoken_last_set_receipt(browser,mode):
 async def wake_ordinary_set_receipt(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
     posts=[]
+    cached=mode.startswith("cached-wake-")
+    lookups=[]
+    health_online=False
+    release_cache=asyncio.Event()
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):return await r.abort()
         if r.request.url.endswith("/api/health"):
-            return await r.fulfill(json={"ok":True,"ai":mode=="online","provider":"openai","passcode":False})
+            return await r.fulfill(json={"ok":True,"ai":mode=="online" or health_online,"provider":"openai","passcode":False})
         if r.request.method!="GET":
-            posts.append((r.request.url,r.request.post_data_json));return await r.abort()
+            body=r.request.post_data_json
+            if cached and r.request.url.endswith("/api/guided-voice") and body.get("cacheOnly") is True:
+                lookups.append(body)
+                if mode in ("cached-wake-stale","cached-wake-revoke-during","cached-wake-delayed"):
+                    await release_cache.wait()
+                if mode=="cached-wake-miss":return await r.fulfill(status=404)
+                return await r.fulfill(body=b"synthetic-selected-coral-receipt",content_type="audio/mpeg")
+            posts.append((r.request.url,body));return await r.abort()
         if mode.endswith("-older-guided-mute-queued") and r.request.url.split("?",1)[0].endswith("/guided-session.js"):
             response=await r.fetch()
             # Model the old Guided call shape while leaving the actual capture path intact.
@@ -1708,8 +1720,18 @@ async def wake_ordinary_set_receipt(browser,mode):
             return await r.fulfill(response=response,body=old)
         return await r.continue_()
     await ctx.route("**/*",route)
-    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios',coachWake:true};
-      window.sameMic=[];window.sameWords=[];
+    await ctx.add_init_script(("window.fixtureCachedWake="+("true" if cached else "false")+";")+"""window.RW_NATIVE={guidedCoach:true,platform:'ios',coachWake:true};
+      window.sameMic=[];window.sameWords=[];window.wakeReceiptPlayback=[];window.fixtureReceiptRtc=0;window.cachedReceiptSizes=[];
+      if(window.fixtureCachedWake){
+      const blobURL=URL.createObjectURL.bind(URL);
+      URL.createObjectURL=blob=>{if(blob.type==='audio/mpeg')cachedReceiptSizes.push(blob.size);return blobURL(blob);};
+      window.RTCPeerConnection=class{constructor(){fixtureReceiptRtc++;throw Error('RTC must not start');}};
+      const play=HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play=function(){
+        if(this.id==='liveCoachAudio'){wakeReceiptPlayback.push(this.src);return Promise.resolve();}
+        return play.call(this);
+      };
+      }
       window.ReactNativeWebView={postMessage:raw=>sameMic.push(JSON.parse(raw))};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
       Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
@@ -1723,8 +1745,10 @@ async def wake_ordinary_set_receipt(browser,mode):
     await page.goto(BASE+"/#train")
     await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
     await page.evaluate("""async mode=>{const S=window.__rw.state.S,now=Date.now();
-      Object.assign(S.settings,{aiConsent:false,guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
-        guidedWarmupOffer:false,coachMicMuted:false,coachWakeEnabled:true,coachName:'Steve',deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout',sound:false});
+      const cached=mode.startsWith('cached-wake-');
+      if(cached){S.voiceEngine='coral';S.voiceStyle='calm';}
+      Object.assign(S.settings,{aiConsent:cached,aiConsentProvider:cached?'openai':null,guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
+        guidedWarmupOffer:false,coachMicMuted:false,coachWakeEnabled:true,coachName:'Steve',deviceRoutineReadback:mode!=='optout'&&!cached,deviceVoiceFallback:mode!=='optout'&&!cached,sound:false});
       if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
       await RWDB.put('kv','state',S);
       const realSide=false;
@@ -1784,6 +1808,12 @@ async def wake_ordinary_set_receipt(browser,mode):
     async def reply(id,text):
         await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
 
+    if cached:
+        health_online=True
+        await page.evaluate("""()=>{window.fixtureReceiptHealth=false;
+          addEventListener('rw-coach-readiness',()=>{window.fixtureReceiptHealth=true;},{once:true});
+          dispatchEvent(new Event('online'));}""")
+        await page.wait_for_function("()=>fixtureReceiptHealth")
     before=await read()
     await page.wait_for_function("()=>sameMic.some(m=>m.type==='coachWakePoll'&&m.name==='Steve')")
     await page.evaluate("""()=>{window.wakeLease=sameMic.findLast(m=>m.type==='coachWakePoll');
@@ -2102,7 +2132,7 @@ async def wake_ordinary_set_receipt(browser,mode):
     await expect(status).to_contain_text("Tap to speak again")
     if mode.startswith("natural-"):
         await expect(status).to_contain_text("set 2: 8 reps" if mode=="natural-prefix" else "set 1: 8 reps")
-    if mode=="optout":
+    if cached or mode=="optout":
         assert await words()==[]
     else:
         await page.wait_for_function("()=>sameWords.some(w=>w.includes('135')&&w.toLowerCase().includes('tap to speak again'))")
@@ -2121,6 +2151,24 @@ async def wake_ordinary_set_receipt(browser,mode):
         await page.evaluate("""async()=>{const workout=await RWDB.get('kv','active');
           workout.exercises[0].sets[1].w='20';await RWDB.put('kv','active',workout);}""")
         before=await read()
+    async def revoke_receipt_consent():
+        second=await ctx.new_page()
+        await second.goto(BASE+"/#settings")
+        consent=second.get_by_label("Allow AI features to send the needed data to OpenAI",exact=True)
+        await consent.uncheck()
+        await second.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.aiConsent===false")
+        await second.close()
+    if cached:
+        await page.evaluate("""()=>{
+          const writer=RWDB.compareAndPutActive;
+          window.fixtureWakeSetWrites=0;
+          RWDB.compareAndPutActive=(expected,draft,...opts)=>{
+            if(draft?.exercises?.[0]?.sets?.[0]?.done)fixtureWakeSetWrites++;
+            return writer(expected,draft,...opts);
+          };
+        }""")
+    if mode=="cached-wake-revoke-before":
+        await revoke_receipt_consent()
     if mode.startswith("natural-"):
         shortcut=lambda:page.evaluate("()=>dispatchEvent(new CustomEvent('rw-guided-wake',{detail:null}))")
         if mode=="natural-stale":
@@ -2192,6 +2240,50 @@ async def wake_ordinary_set_receipt(browser,mode):
         assert await token()!=ident
         await reply(await token(),"yes" if mode=="bare" else "Confirm" if mode=="legacy" else "Confirm this set")
         n=2
+    if cached:
+        await expect(status).to_contain_text("Saved Barbell bench press, set 1: 8 reps at 135 lb")
+        after=await read()
+        set1,set2=after["exercises"][0]["sets"]
+        assert set1["done"] and (set1["r"],set1["w"],set1["u"])==("8","135","lb")
+        assert set2==before["exercises"][0]["sets"][1]
+        assert after["restSource"]["set"]==set1["id"] and after["restEnd"]-set1["at"]==30000
+        await reply(await token(),"Confirm this set")
+        if mode in ("cached-wake-stale","cached-wake-revoke-during","cached-wake-delayed"):
+            for _ in range(50):
+                if lookups:break
+                await page.clock.run_for(20)
+            assert len(lookups)==1,lookups
+            if mode=="cached-wake-stale":
+                # Change only the durable rest owner while Talk still has the old workout.
+                await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+                  w.restEnd+=1000;await RWDB.put('kv','active',w);}""")
+                after=await read()
+            elif mode=="cached-wake-revoke-during":
+                await revoke_receipt_consent()
+            else:
+                ready=panel.get_by_role("button",name="Tap to speak",exact=True)
+                await expect(ready).to_be_disabled()
+                # Keep the selected cache route held beyond the one total deadline.
+                await page.clock.run_for(1800)
+                await expect(ready).to_be_enabled(timeout=1000)
+                await expect(status).to_contain_text("Saved Barbell bench press, set 1: 8 reps at 135 lb")
+                assert await page.evaluate("()=>wakeReceiptPlayback.length")==0
+            release_cache.set()
+        await expect(panel.get_by_role("button",name="Tap to speak",exact=True)).to_be_enabled()
+        if mode=="cached-wake-revoke-before":
+            assert not lookups
+        else:
+            assert len(lookups)==1 and lookups[0]["text"]=="Set logged." and lookups[0]["voice"]=="coral",lookups
+        assert "135" not in json.dumps(lookups) and "bench" not in json.dumps(lookups)
+        assert await page.evaluate("()=>wakeReceiptPlayback.length")==int(mode=="cached-wake-hit")
+        assert await page.evaluate("()=>cachedReceiptSizes")==([32] if mode=="cached-wake-hit" else [])
+        if mode=="cached-wake-delayed":await page.clock.run_for(250)
+        assert await page.evaluate("()=>fixtureWakeSetWrites")==1
+        assert await count()==2 and not await words() and await read()==after
+        assert await page.evaluate("()=>fixtureReceiptRtc")==0 and not posts and not errors,(posts,errors)
+        await ctx.close()
+        print(f"PASS exact wake set selected cache-only receipt: {mode}")
+        return
     if mode.startswith("natural-") or mode in ("voice","legacy","button","optout","shortcut","shortcut-effort","shortcut-food"):
         await expect(status).to_contain_text("Saved Barbell bench press, set "+("2" if mode=="natural-prefix" else "1")+": 8 reps at 135 lb")
         after=await read()
@@ -4789,6 +4881,8 @@ async def main():
         for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale",
                      "natural-question","natural-same","natural-compound","natural-previous",
                      "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-legacy-got","natural-legacy-bodyweight"):
+            await wake_ordinary_set_receipt(browser,mode)
+        for mode in ("cached-wake-hit","cached-wake-miss","cached-wake-stale","cached-wake-revoke-during","cached-wake-revoke-before","cached-wake-delayed"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("reuse-save","reuse-trusted","reuse-bare","reuse-unscoped","reuse-stale","reuse-late-stale","reuse-hidden",
                      "reuse-invalid","reuse-ambiguous","reuse-unit","reuse-mixed-client","reuse-mixed-db",
