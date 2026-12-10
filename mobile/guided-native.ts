@@ -17,9 +17,12 @@ type WakeConfig = { name: string; id: string; failures: number; dispatch: (event
 let wakeConfig: WakeConfig | undefined;
 let wakeStop: (() => void) | undefined;
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
+let wakeHandoffTimer: ReturnType<typeof setTimeout> | undefined;
 function pauseWake() {
   clearTimeout(wakeTimer);
+  clearTimeout(wakeHandoffTimer);
   wakeTimer = undefined;
+  wakeHandoffTimer = undefined;
   wakeStop?.();
 }
 export function disableCoachWake() {
@@ -28,7 +31,7 @@ export function disableCoachWake() {
 }
 function scheduleWake(delay = 1000) {
   clearTimeout(wakeTimer);
-  if (!wakeConfig || wakeStop || stopListening || stopPlayer || cuePreparing || AppState.currentState !== 'active') return;
+  if (!wakeConfig || wakeStop || wakeHandoffTimer || stopListening || stopPlayer || cuePreparing || AppState.currentState !== 'active') return;
   const target = wakeConfig;
   wakeTimer = setTimeout(() => {
     wakeTimer = undefined;
@@ -36,7 +39,7 @@ function scheduleWake(delay = 1000) {
   }, delay);
 }
 async function startWake(target: WakeConfig) {
-  if (wakeConfig !== target || wakeStop || stopListening || stopPlayer || cuePreparing || AppState.currentState !== 'active') return;
+  if (wakeConfig !== target || wakeStop || wakeHandoffTimer || stopListening || stopPlayer || cuePreparing || AppState.currentState !== 'active') return;
   let stopped = false, started = false, handled = false;
   const subscriptions: { remove: () => void }[] = [];
   const finish = (abort = true) => {
@@ -69,12 +72,15 @@ async function startWake(target: WakeConfig) {
         if (!coachWakeMatches(target.name, result?.transcript, event.isFinal, result?.confidence)) return;
         handled = true;
         finish();
-        // Abort local recognition before handing the microphone to Live Coach.
-        // Clear configuration so this event cannot repeatedly open a panel.
-        wakeConfig = undefined;
-        setTimeout(() => {
-          if (AppState.currentState === 'active' && !stopListening && !stopPlayer && !cuePreparing && !wakeConfig)
+        // Abort recognition before handing the mic to Live Coach. A new
+        // explicit capture, cue, mute or config cancels this pending handoff.
+        wakeHandoffTimer = setTimeout(() => {
+          wakeHandoffTimer = undefined;
+          if (wakeConfig !== target) return;
+          if (AppState.currentState === 'active' && !stopListening && !stopPlayer && !cuePreparing) {
+            disableCoachWake();
             target.dispatch({ id: target.id });
+          } else scheduleWake();
         }, 350);
       }),
       recognition.addListener('end', () => {
@@ -142,7 +148,7 @@ export function stopGuidedNative() {
 
 export async function listenOnce(dispatch: (result: ListenResult) => void) {
   if (stopListening || AppState.currentState !== 'active') return;
-  const waking = !!wakeStop;
+  const waking = !!(wakeStop || wakeHandoffTimer);
   pauseWake();
   stopGuidedPlayback();
   let finished = false, started = false;
