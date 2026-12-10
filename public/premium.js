@@ -2037,7 +2037,9 @@ window.RWPremium = (() => {
         if (["saveMeal","deleteSavedMeal","logSavedMeal"].includes(action)) await savedMealAction(action, button);
       } catch (error) { toast(error.message || "BeyondRep couldn’t finish that change."); }
     });
-    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup};
+    const optionalCoachCueCanPlay=()=>!musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&
+      (!musicPlayer||musicPlayer.paused||musicPlayer.ended);
+    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,optionalCoachCueCanPlay};
   }
   return {install};
 })();
