@@ -10359,8 +10359,27 @@ function liveCoach(previewOnly = false) {
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
       const requestedSetting=parseCoachSettingRequest(words);
-      if(requestedSetting&&!options?.confirm)return coachVoiceChange(words,options).then(result=>result?.pending?{...result,text:result.text+" End live voice, then tap Confirm on the local review to save it."}:result);
-      if(pendingCoachChange()?.coachSetting||requestedSetting)return {text:"End live voice and confirm the exact setting on the local review. Nothing was saved by this live call.",saved:false};
+      const settingPending=pendingCoachChange();
+      if(requestedSetting&&!options?.confirm){
+        return coachVoiceChange(words,options).then(result=>{
+          const review=pendingCoachChange();
+          // A read, invalid request, or no-op must not arm an older review.
+          return result?.pending&&review?.coachSetting&&review.id!==settingPending?.id&&requestedSetting.value!==undefined
+            ? {...result,voiceSettingReview:review.id}:result;
+        });
+      }
+      if(settingPending?.coachSetting||requestedSetting){
+        // A generative tool's "heard" argument is not proof the athlete said yes.
+        // Only the live panel may supply an independently matched fresh audio turn.
+        if(!options?.confirm||!settingPending?.coachSetting||options.voiceSettingReview!==settingPending.id||!options.voiceSettingTranscript)
+          return {text:"Ask me to change the setting again, or say yes or no to the exact current review. Nothing was saved.",saved:false};
+        const answer=options.voiceSettingTranscript, direction=settingsApproval(answer);
+        if(!direction)return {text:"Please say yes or no by itself. Nothing was saved.",saved:false,pending:true};
+        // Recheck identity and use the existing guarded local write and readback.
+        // Never let a queued generic confirmation approve a different card.
+        if(direction==="cancel")return cancelCoachChange(settingPending.id).then(()=>({text:"OK, I didn’t change anything.",saved:false}));
+        return confirmCoachChange(settingPending.id).then(result=>({text:result?.ok?result.message:(result?.message||"Nothing was saved. Ask me to review the setting again."),saved:result?.ok===true}));
+      }
       if(isExactSidedHistoryLead(words))return {text:exactSidedHistoryTextHint,saved:false};
       if(coachRestFoodRequest(words))return {text:combinedRestFoodHint,saved:false};
       if(coachNumberedSideLead.test(words.trim()))return {text:coachNumberedSideHint,saved:false};
@@ -13144,7 +13163,7 @@ function parseCoachSettingRequest(words){
   return null;
 }
 function settingsApproval(words){
-  const q=String(words||"").trim().toLowerCase().replace(/[.!?]+$/,"");
+  const q=String(words||"").trim().toLowerCase().replace(/[.!?]+$/,"").replace(/^yes,\s*please$/,"yes please");
   if(/^(?:yes|yes please|yeah|yep|sure|ok|okay|confirm|do it|go ahead|apply it|save it|sounds good)$/.test(q))return "confirm";
   if(/^(?:no|nope|cancel|never mind|leave it|don't save it)$/.test(q))return "cancel";
   return null;
