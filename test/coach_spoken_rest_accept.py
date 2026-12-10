@@ -238,7 +238,7 @@ async def natural_rest(browser, scenario='normal'):
     print(f"PASS natural-rest chime sequencing: {scenario}")
 
 
-async def main(combined_only=False, voice_pair=None):
+async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         context = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True, service_workers="block" if voice_pair else "allow")
@@ -290,6 +290,73 @@ async def main(combined_only=False, voice_pair=None):
             await page.get_by_role("button", name="Voice check-in", exact=True).click()
             await page.wait_for_function("n=>fixtureNative.filter(x=>x.type==='guidedListen').length>n", arg=n)
             await page.evaluate("text=>fixtureSpeak(fixtureNative.findLast(x=>x.type==='guidedListen').id,text)", text)
+
+        if rest_lease_only or (not combined_only and voice_pair is None):
+            for action in ("Pause my rest timer","Resume my rest timer","Skip my rest timer","Skip paused rest"):
+                await guide("rest")
+                if action.startswith("Resume") or action=="Skip paused rest":
+                    await say("Pause my rest timer")
+                    await say("confirm")
+                    await expect(status).to_contain_text("Rest timer paused.")
+                before=await read()
+                await say("Skip my rest timer" if action=="Skip paused rest" else action)
+                await expect(confirm).to_be_visible()
+                assert await read()==before
+                c0=await cancellations()
+                s0=await page.evaluate("()=>fixtureNative.filter(x=>x.type==='restStart').length")
+                await page.evaluate("""()=>{
+                  const write=RWDB.compareAndPutActive;
+                  RWDB.compareAndPutActive=(...args)=>{
+                    RWDB.compareAndPutActive=write;
+                    return new Promise(resolve=>window.releaseRestClock=()=>{
+                      const saving=write(...args);resolve(saving);return saving;
+                    });
+                  };
+                }""")
+                await say("confirm")
+                await page.wait_for_function("()=>typeof window.releaseRestClock==='function'")
+                result=await page.evaluate("""()=>{
+                  for(const hidden of [true,false]){
+                    Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+                    document.dispatchEvent(new Event('visibilitychange'));
+                  }
+                  return releaseRestClock();
+                }""")
+                assert result is False and await read()==before, (action,result,await read())
+                assert await cancellations()==c0
+                assert await page.evaluate("()=>fixtureNative.filter(x=>x.type==='restStart').length")==s0
+                print("PASS: queued Guided",action,"expires on rapid background and return")
+            for action in ("Pause my rest timer","Skip my rest timer"):
+                await guide("rest")
+                before=await read()
+                c0=await cancellations()
+                await page.evaluate("""()=>{
+                  const original=RWDB.compareAndPutActive;
+                  delete RWDB.guardsActiveWriteLease;
+                  window.fixtureOldRestWrites=0;
+                  RWDB.compareAndPutActive=(expected,draft,{lease,...priorOptions}={})=>{
+                    window.fixtureOldRestWrites++;
+                    return original(expected,draft,priorOptions);
+                  };
+                }""")
+                await say(action)
+                await expect(confirm).to_be_visible()
+                await say("confirm")
+                await expect(status).to_contain_text("Settings → Reload app update")
+                assert await read()==before and await cancellations()==c0
+                assert await page.evaluate("()=>fixtureOldRestWrites")==0
+                # The old writer still supports normal manual controls.
+                await page.locator('#timer button[data-act="rest"][data-d="pause"]').click()
+                await expect(page.locator("#timer")).to_contain_text("Rest paused")
+                paused=await read()
+                assert paused["restEnd"]==0 and paused["restPausedMs"]>0
+                assert paused["exercises"]==before["exercises"]
+                assert await page.evaluate("()=>fixtureOldRestWrites")==1
+                print("PASS: old cached DB refuses Guided",action,"but manual timer still works")
+            assert not blocked and not errors, (blocked, errors)
+            if rest_lease_only:
+                await browser.close()
+                return
 
         if voice_pair:
             await guide("combined",spoken=True,routine_phone=voice_pair!="opted-out")

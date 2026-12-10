@@ -213,7 +213,8 @@ function redrawAfterConnectionChange(){
   window.dispatchEvent(new Event("rw-coach-readiness"));
   // Keep the same input and keyboard while a lifter is entering a set.
   // Connection changes only need to update the header while this field is focused.
-  if(route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus")){
+  if((route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus"))||
+      (route()==="settings"&&hasWorkoutReminderDraft())){
     $("#netDot").hidden=SERVER.online;
     return;
   }
@@ -908,12 +909,24 @@ function refreshWorkoutReminder(){
   const due=workoutReminderDue(),tag=due?JSON.stringify([due,workoutReminders?.settings?.tone,S.voiceStyle]):"";
   if(host.dataset&&host.dataset.rendered!==tag){host.dataset.rendered=tag;host.innerHTML=workoutReminderCard(due);}
 }
+// Connection/health redraws must not replace the local reminder form before an explicit Save.
+const workoutReminderDraftBaselines=new WeakMap();
+function workoutReminderDraftStamp(form){
+  return JSON.stringify([...form.querySelectorAll("input,select,textarea")]
+    .filter(field=>field.id!=="reminderPresetName"&&field.id!=="reminderPresetPick")
+    .map(field=>field.type==="checkbox"?field.checked:field.value));
+}
+function hasWorkoutReminderDraft(){
+  const form=$("#workoutReminderSettings");
+  return !!form&&(form.contains(document.activeElement)||!!$("#reminderPresetName")?.value||
+    (workoutReminderDraftBaselines.has(form)&&workoutReminderDraftBaselines.get(form)!==workoutReminderDraftStamp(form)));
+}
 function workoutReminderSettings(){
   if(typeof RWWorkoutReminders==="undefined")return "";
   let c=RWWorkoutReminders.defaults;
   try{if(workoutReminders?.settings)c=RWWorkoutReminders.normalize(workoutReminders.settings);}catch{}
   const opt=(v,n,sel)=>`<option value="${esc(v)}"${v===sel?" selected":""}>${esc(n)}</option>`;
-  return `<section class="card stack" aria-label="Workout reminder settings"><h3>Workout reminders</h3>
+  return `<section id="workoutReminderSettings" class="card stack" aria-label="Workout reminder settings"><h3>Workout reminders</h3>
     <p class="small mute">Optional card on Today only. It never sends background alerts or makes up missed workouts. Use local time; a cutoff earlier than the start runs into the next morning.</p>
     <label class="switch"><input type="checkbox" id="workoutReminderEnabled"${c.enabled?" checked":""}> Show workout reminders on this device</label>
     ${RWWorkoutReminders.toneOptions ? `<label class="f">Reminder tone<select id="workoutReminderTone">${Object.entries(RWWorkoutReminders.toneOptions).map(([v,n])=>opt(v,n,c.tone||"coach")).join("")}</select></label>
@@ -1005,9 +1018,10 @@ async function changeWorkoutReminder(action,expectedDate){
   workoutReminderSaving=true;
   try{
     const before=workoutReminders,now=new Date();
-    let next;
+    let next,form,reviewedDraft;
     if(action==="save"){
-      if(route()!=="settings")return;
+      if(route()!=="settings"||!(form=$("#workoutReminderSettings")))return;
+      reviewedDraft=workoutReminderDraftStamp(form);
       const value=id=>$(id)?.value;
       const settings=RWWorkoutReminders.normalize({...readReminderScheduleForm(),enabled:!!$("#workoutReminderEnabled")?.checked,
         tone:value("#workoutReminderTone"),pauseThrough:value("#workoutReminderPauseThrough"),
@@ -1030,6 +1044,7 @@ async function changeWorkoutReminder(action,expectedDate){
       render();return toast("Workout reminders changed in another tab. Review and try again.");
     }
     workoutReminders=next;
+    if(form?.isConnected)workoutReminderDraftBaselines.set(form,reviewedDraft);
     if(route()==="today")refreshWorkoutReminder();
     toast(action==="save"?"Workout reminder settings saved.":action==="skip"?"Skipped this workout reminder window.":"Workout reminder snoozed.");
   }catch(e){toast(e.message||"Could not update the workout reminder.");}
@@ -4129,15 +4144,18 @@ async function liftingRestReadback() {
     return seconds>0?`Rest timer: ${seconds} second${seconds===1?"":"s"} remaining.`:"No rest timer is running.";
   }catch{return "I couldn’t verify the current rest timer. Check Train.";}
 }
-async function transitionPausedLiftingRest(workout,change,target,coach=false) {
+const liftingRestLeaseUpdate="This rest review needs an app update. When done training, use Settings → Reload app update. No timer was changed.";
+async function transitionPausedLiftingRest(workout,change,target,coach=false,reviewVisible) {
   const fail=(message,reason="changed")=>{
     if(!coach)toast(message);
     return {ok:false,reason,message};
   };
   const changed="The rest timer changed. Review it in Train.";
-  if(!workout||ACTIVE!==workout||typeof target!=="string")return fail(changed);
+  const lease=typeof reviewVisible==="function"?()=>visibleTrainWorkout(workout)&&reviewVisible()===true:undefined;
+  if(!workout||ACTIVE!==workout||typeof target!=="string"||lease&&!lease())return fail(changed);
+  if(lease&&RWDB.guardsActiveWriteLease!==true)return fail(liftingRestLeaseUpdate);
   await waitForLocalActiveWrites();
-  if(ACTIVE!==workout||guidedWorkoutKey(workout)!==target)return fail(changed);
+  if(ACTIVE!==workout||guidedWorkoutKey(workout)!==target||lease&&!lease())return fail(changed);
   if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)
     return fail("Another workout change is saving. Try again.","busy");
   const isPause=change==="pause", isResume=change==="resume", deadline=workout.restEnd;
@@ -4151,7 +4169,7 @@ async function transitionPausedLiftingRest(workout,change,target,coach=false) {
   let saved=false,verified=false;
   guidedWrite=restControlWrite=true;
   try {
-    saved=await RWDB.compareAndPutActive(target,draft,direction);
+    saved=await RWDB.compareAndPutActive(target,draft,lease?{...direction,lease}:direction);
     verified=saved&&guidedWorkoutKey(await RWDB.get("kv","active"))===guidedWorkoutKey(draft);
   }catch{
     if(saved)queueOtherWindowRefresh();
@@ -4180,18 +4198,20 @@ async function transitionPausedLiftingRest(workout,change,target,coach=false) {
   return {ok:true,message:isPause?"Rest timer paused. Your workout log is unchanged.":
     isResume?"Rest timer resumed. Your workout log is unchanged.":"Rest timer skipped. Your workout log is unchanged."};
 }
-async function changeRestTimer(workout,deadline,change,coachTarget=null) {
+async function changeRestTimer(workout,deadline,change,coachTarget=null,reviewVisible) {
   if(change==="pause"||change==="resume"||change==="skip"&&pausedLiftingRestMs(workout))
-    return transitionPausedLiftingRest(workout,change,coachTarget??guidedWorkoutKey(workout),typeof coachTarget==="string");
+    return transitionPausedLiftingRest(workout,change,coachTarget??guidedWorkoutKey(workout),typeof coachTarget==="string",reviewVisible);
   const coach=typeof coachTarget==="string";
+  const lease=typeof reviewVisible==="function"?()=>visibleTrainWorkout(workout)&&reviewVisible()===true:undefined;
   const fail=(message,reason="changed")=>{
     if(!coach&&message)toast(message);
     return {ok:false,reason,message};
   };
-  if (!workout || ACTIVE!==workout || workout.interval || !["-15","15","skip"].includes(change))
+  if (!workout || ACTIVE!==workout || workout.interval || !["-15","15","skip"].includes(change)||lease&&!lease())
     return fail(coach?"The rest timer changed. Review it in Train.":"");
+  if(lease&&RWDB.guardsActiveWriteLease!==true)return fail(liftingRestLeaseUpdate);
   await waitForLocalActiveWrites();
-  if (ACTIVE!==workout || workout.interval || !deadline || restEnd!==deadline || workout.restEnd!==deadline||
+  if (ACTIVE!==workout || workout.interval || !deadline || restEnd!==deadline || workout.restEnd!==deadline||lease&&!lease()||
       (coach&&(!hasExactLiftingRest(workout,deadline)||guidedWorkoutKey(workout)!==coachTarget)))
     return fail("The rest timer changed. Try the current timer instead.");
   if (guidedWrite || workoutPhaseWrite || equipmentTodayWrite || finishingWorkout)
@@ -4207,7 +4227,7 @@ async function changeRestTimer(workout,deadline,change,coachTarget=null) {
   guidedWrite=restControlWrite=true;
   let saved,verified=false;
   try {
-    saved=await RWDB.compareAndPutActive(expected,draft,coach?{restDeadline:deadline}:undefined);
+    saved=await RWDB.compareAndPutActive(expected,draft,coach?{restDeadline:deadline,lease}:undefined);
     verified=saved&&(!coach||guidedWorkoutKey(await RWDB.get("kv","active"))===guidedWorkoutKey(draft));
   } catch {
     if(saved)queueOtherWindowRefresh();
@@ -5334,12 +5354,12 @@ async function dispatchGuidedAction(action) {
   if(action?.type==="get_rest_timer")return {ok:true,message:await liftingRestReadback()};
   if(action?.type==="pause_rest_timer"||action?.type==="resume_rest_timer"){
     if(typeof action.target!=="string")return {ok:false,message:"The rest timer changed. Review it in Train."};
-    return transitionPausedLiftingRest(workout,action.type==="pause_rest_timer"?"pause":"resume",action.target,true);
+    return transitionPausedLiftingRest(workout,action.type==="pause_rest_timer"?"pause":"resume",action.target,true,action.guidedReviewVisible);
   }
   if(action?.type==="skip_rest_timer"){
     if(typeof action.target!=="string"||!Number.isFinite(action.deadline))
       return {ok:false,message:"The rest timer changed. Try the current timer instead."};
-    return changeRestTimer(workout,action.deadline,"skip",action.target);
+    return changeRestTimer(workout,action.deadline,"skip",action.target,action.guidedReviewVisible);
   }
   if(privateCoachProfileRead(action))
     return {ok:true,message:await coachPrivateProfileReadback(action,workout)};
@@ -8612,7 +8632,8 @@ VIEWS.settings.after = () => {
   if(reminderTone&&reminderTonePreview) reminderTone.onchange=() => {
     reminderTonePreview.textContent=RWWorkoutReminders.message(reminderTone.value,S.voiceStyle);
   };
-  const reminderMode=$("#workoutReminderMode"), rotation=$("#workoutReminderRotation");
+  const reminderForm=$("#workoutReminderSettings"), reminderMode=$("#workoutReminderMode"), rotation=$("#workoutReminderRotation");
+  if(reminderForm)workoutReminderDraftBaselines.set(reminderForm,workoutReminderDraftStamp(reminderForm));
   if(reminderMode&&rotation) reminderMode.onchange=()=>{rotation.open=reminderMode.value==="rotation";};
   for(const [key,units] of [["profileHeightUnit",["","in","cm"]],["profileWeightUnit",["","lb","kg"]]]){
     $("#"+key).onchange=async event=>{
