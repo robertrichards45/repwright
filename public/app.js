@@ -222,14 +222,51 @@ function redrawAfterConnectionChange(){
   render();
 }
 // Last successful health policy is for already-cached, on-device voice cues only.
-let lastCueHealth=null;
+let lastCueHealth=null, healthFlight=null;
+function readServerHealth(signal){
+  if(signal?.aborted)return Promise.reject(signal.reason);
+  if(!healthFlight){
+    const controller=new AbortController();
+    const flight=healthFlight={controller,readers:0};
+    flight.pending=fetch("/api/health",{cache:"no-store",
+      signal:AbortSignal.any([controller.signal,AbortSignal.timeout(6000)])}).then(response=>{
+      if(!response.ok)throw Error("BeyondRep is unavailable");
+      return response.json();
+    });
+    const done=()=>{if(healthFlight===flight)healthFlight=null;};
+    void flight.pending.then(done,done);
+  }
+  const flight=healthFlight;
+  flight.readers++;
+  return new Promise((resolve,reject)=>{
+    let finished=false;
+    const finish=(settle,value)=>{
+      if(finished)return;
+      finished=true;
+      signal?.removeEventListener("abort",cancel);
+      if(--flight.readers===0&&healthFlight===flight){
+        healthFlight=null;
+        flight.controller.abort();
+      }
+      settle(value);
+    };
+    const cancel=()=>finish(reject,signal.reason);
+    signal?.addEventListener("abort",cancel,{once:true});
+    void flight.pending.then(value=>finish(resolve,value),error=>finish(reject,error));
+  });
+}
+const emergencyLivePolicy=health=>health?.ok===true&&health.aiPaused===true;
+async function refreshActiveCoachPause(signal){
+  const health=await readServerHealth(signal);
+  if(signal.aborted||!emergencyLivePolicy(health))return false;
+  SERVER={...SERVER,checked:true,online:true,ai:false,paused:true};
+  return true;
+}
 async function checkServer() {
   try {
-    const r = await fetch("/api/health", {cache:"no-store"});
-    if (!r.ok) throw new Error("BeyondRep is unavailable");
-    const j = await r.json();
+    const j = await readServerHealth();
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-    SERVER = {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
+    SERVER = {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
       disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : []};
     lastCueHealth={provider,passcode:SERVER.passcode,disabled:SERVER.disabled.slice()};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
@@ -8045,7 +8082,7 @@ function shareReport(id) {
   else navigator.clipboard?.writeText(text).then(() => toast("Report copied."), () => toast("Couldn’t copy the report."));
 }
 async function refreshHealth() {
-  try { const r = await fetch("/api/health", {cache:"no-store", signal:AbortSignal.timeout(6000)}); SERVER.health = r.ok ? await r.json() : null; SERVER.healthAt = Date.now(); }
+  try { const health=await readServerHealth(); SERVER.health=health; SERVER.healthAt=Date.now(); }
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
 let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="";
@@ -10518,6 +10555,8 @@ function liveCoach(previewOnly = false, wakeStart = false) {
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
     unavailable, getLiveStartBlock:!previewOnly?()=>liveCoachStartBlock(passcode):null,
+    emergencyPaused:!previewOnly?()=>SERVER.online&&SERVER.checked&&SERVER.paused===true:null,
+    refreshEmergencyPause:!previewOnly?refreshActiveCoachPause:null,
     explicitStartOnly:unavailable===liveCoachChecking,
     previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,

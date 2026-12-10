@@ -202,6 +202,152 @@ async def delayed_health_enables_explicit_start(browser):
         await ctx.close()
 
 
+async def live_emergency_pause(browser,mode):
+    """A successful local health response can revoke only the active call."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    calls=[]; health=[]; errors=[]; unexpected=[]
+    policy={"paused":False,"hold":False,"failed":False,"malformed":False}
+    requested=asyncio.Event(); attempted=asyncio.Event(); released=asyncio.Event()
+    async def route(r):
+        url=r.request.url.split("?",1)[0]
+        if not url.startswith(BASE+"/"): return await r.abort()
+        if url.endswith("/api/health"):
+            health.append(r.request.method)
+            snapshot=policy.copy()
+            if snapshot["paused"]: attempted.set()
+            if snapshot["hold"]:
+                requested.set()
+                await released.wait()
+            try:
+                return await r.fulfill(status=503 if snapshot["failed"] else 200,
+                    json={"ok":not snapshot["failed"],"ai":not snapshot["paused"],"aiPaused":"true" if snapshot["malformed"] else snapshot["paused"],"provider":"openai","passcode":False})
+            except Exception:
+                if not snapshot["hold"]: raise
+                return
+        if url.endswith("/api/live-coach"):
+            calls.append(r.request.post_data_json)
+            return await r.fulfill(body="local mock SDP")
+        if r.request.method!="GET":
+            unexpected.append(url)
+            return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.fixturePeers=[];window.fixtureTracks=[];
+      Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
+        const t={enabled:true,stops:0, stop(){this.stops++;}};
+        fixtureTracks.push(t);return {getTracks:()=>[t],getAudioTracks:()=>[t]};}});
+      window.RTCPeerConnection=class{
+        constructor(){this.closed=0;fixturePeers.push(this);}
+        addTrack(){}
+        createDataChannel(){return this.events={closed:0,send(){},close(){this.closed++;}};}
+        async createOffer(){return {sdp:'emergency mock offer'};}
+        async setLocalDescription(offer){this.localDescription=offer;}
+        async setRemoteDescription(){this.events.onopen();}
+        close(){this.closed++;}
+        emit(type){this.events.onmessage({data:JSON.stringify({type})});}
+      };""")
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S,now=Date.now();
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,
+        guideSpoken:false,guideEffort:false,guideAutoStart:false,coachMicMuted:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'budget-workout',name:'Keep the workout',start:now-60000,restEnd:0,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',target:{sets:2,reps:'8',rest:90},
+          sets:[{id:'one',t:'n',done:true,at:now-1000,r:'8',w:'135',u:'lb'},{id:'two',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
+    }""")
+    await page.reload()
+    opener=page.get_by_role("button",name="Talk to Coach",exact=True).first
+    await opener.click()
+    panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+    start=panel.get_by_role("button",name="Start live voice",exact=True)
+    status=panel.locator("#liveCoachStatus")
+    field=panel.get_by_role("textbox",name="Command or question",exact=True)
+    await field.fill("Keep my unsent workout question")
+    await start.click()
+    await expect(status).to_contain_text("Connected")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    health_start=len(health)
+    try:
+        if mode=="observed":
+            policy.update(paused=True)
+            await page.evaluate("()=>dispatchEvent(new Event('online'))")
+        else:
+            policy.update(paused=True,hold=mode in ("stale","coalesced","route"),failed=mode=="failed",malformed=mode=="malformed")
+            await page.clock.fast_forward(35000)
+            await page.evaluate("()=>fixturePeers[0].emit('output_audio_buffer.started')")
+            if mode in ("failed","malformed"):
+                async with page.expect_response(lambda response:response.url.endswith("/api/health")):
+                    await page.clock.fast_forward(26000)
+                await page.clock.run_for(200)
+            else:
+                await page.clock.fast_forward(26000)
+            await asyncio.wait_for(attempted.wait(),timeout=5)
+            if mode in ("stale","coalesced","route"):
+                await asyncio.wait_for(requested.wait(),timeout=5)
+                if mode=="coalesced":
+                    await page.evaluate("()=>dispatchEvent(new Event('online'))")
+                    await page.clock.run_for(200)
+                    assert len(health)==health_start+1
+                elif mode=="route":
+                    await page.evaluate("()=>{location.hash='today';}")
+                    await expect(panel).to_have_count(0)
+                    policy.update(paused=False,hold=False)
+                    released.set()
+                    await page.clock.fast_forward(121000)
+                    assert await page.evaluate("()=>fixturePeers.map(p=>[p.closed,p.events.closed])")==[[1,1]]
+                    assert await page.evaluate("()=>fixtureTracks.map(t=>t.stops)")==[1]
+                    assert len(calls)==1 and len(health)==health_start+1
+                    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+                    assert not unexpected and not errors,(unexpected,errors)
+                    print("PASS Live emergency pause:",mode)
+                    return
+                else:
+                    await panel.locator("#liveCoachEnd").click()
+                    policy.update(paused=False,hold=False)
+                    released.set()
+                    await page.clock.run_for(200)
+                    await start.click()
+                    await expect(status).to_contain_text("Connected")
+                    assert await page.evaluate("()=>fixturePeers.map(p=>p.closed)")==[1,0]
+                    assert await page.evaluate("()=>fixtureTracks.map(t=>t.stops)")==[1,0]
+                    assert len(calls)==2 and len(health)==health_start+1
+                    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+                    assert not unexpected and not errors,(unexpected,errors)
+                    print("PASS Live emergency pause:",mode)
+                    return
+                released.set()
+            if mode in ("failed","malformed"):
+                await page.wait_for_function("()=>fixturePeers.length===1")
+                assert len(health)==health_start+1
+                assert await page.evaluate("()=>fixturePeers[0].closed===0 && fixtureTracks[0].stops===0")
+                assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+                assert not unexpected and not errors,(unexpected,errors)
+                print("PASS Live emergency pause:",mode)
+                return
+        await expect(status).to_contain_text("Live voice was paused")
+        await expect(start).to_be_disabled()
+        await expect(field).to_be_enabled()
+        await expect(field).to_have_value("Keep my unsent workout question")
+        assert await page.evaluate("()=>fixturePeers.map(p=>[p.closed,p.events.closed])")==[[1,1]]
+        assert await page.evaluate("()=>fixtureTracks.map(t=>t.stops)")==[1]
+        await page.evaluate("()=>fixturePeers[0].emit('output_audio_buffer.started')")
+        await page.clock.fast_forward(121000)
+        await expect(status).to_contain_text("Live voice was paused")
+        assert len(calls)==1 and len(health)==health_start+1
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        assert not unexpected and not errors,(unexpected,errors)
+    finally:
+        released.set()
+        await ctx.close()
+    print("PASS Live emergency pause:",mode)
+
+
 async def typed_timed_hold_in_talk(browser,*,stale=False,spoken=False):
     context=await browser.new_context(service_workers="block")
     calls=[]
@@ -628,6 +774,8 @@ async def main():
         await exact_named_swap_in_talk(browser,another_first=True)
         await direct_coach_entry_focus(browser)
         await delayed_health_enables_explicit_start(browser)
+        for mode in ("observed","poll","stale","coalesced","failed","malformed","route"):
+            await live_emergency_pause(browser,mode)
         await selected_reply_voice_outage(browser)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
         handshakes, other_calls = [], []
