@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, profileRead = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -771,6 +771,9 @@ window.RWLiveCoach = (() => {
         if(data.name==="beyondrep_review_set"&&setCapture&&words.trim())result=reviewSet(words);
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
+        else if(data.name==="beyondrep_read_profile"&&profileRead&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===1&&typeof args.request==="string"&&args.request.length<=160){
+          const answer=await profileRead(args.request);if(typeof answer==="string"&&answer)result={text:answer,saved:false};
+        }
         else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim())
           result=await changeTurn(words,{confirm:data.name==="beyondrep_confirm"});
       } catch { result = null; }
@@ -1056,7 +1059,7 @@ window.RWLiveCoach = (() => {
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
           signal:current.abort.signal,
           body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof context === "function" ? context() : context, greet:current.greet && !history.length,
-            ...(history.length ? {recent:history.slice(-10)} : {}), ...(changeTurn ? {changes:true} : {}), ...(setCapture ? {setCapture:true} : {}), ...selected}),
+            ...(history.length ? {recent:history.slice(-10)} : {}), ...(changeTurn ? {changes:true} : {}), ...(profileRead ? {profileRead:true} : {}), ...(setCapture ? {setCapture:true} : {}), ...selected}),
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));

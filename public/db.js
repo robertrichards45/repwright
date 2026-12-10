@@ -137,7 +137,7 @@ window.RWDB = (() => {
           try{
             if(active.result!=null){result=no("active");return;}
             const state=settings.result, plan=program.result;
-            if(!state||state.activeProgramId!==programId||state.pause||scheduleStamp(state)!==scheduleExpected||
+            if(!state||state.activeProgramId!==programId||state.pause||state.profile?.clinicianRestriction?.kind==="noHeavyLifting"||scheduleStamp(state)!==scheduleExpected||
                plan?.id!==programId||JSON.stringify(plan)!==programExpected)return;
             // nextPlanned treats any saved row for this occurrence as resolved, including skipped workouts.
             if(history.result.some(session=>session?.programId===programId&&session.wk===wk&&session.dow===dow)){
@@ -190,6 +190,13 @@ window.RWDB = (() => {
             for(const key of ["bodyWeightUnit","bodyLengthUnit"]) if(Object.hasOwn(latest.settings||{},key)) updated.settings[key]=latest.settings[key];
             if(stale&&!profileWeightEdited&&Object.hasOwn(latest.profile||{},"weightLb")) updated.profile={...next.profile,weightLb:latest.profile.weightLb};
           }
+          // Ordinary profile/setting saves cannot resurrect or erase a
+          // clinician restriction reviewed in another tab.
+          if(latest&&Object.hasOwn(latest.profile||{},"clinicianRestriction"))
+            updated.profile={...updated.profile,clinicianRestriction:latest.profile.clinicianRestriction};
+          else if(updated.profile&&Object.hasOwn(updated.profile,"clinicianRestriction")){
+            updated.profile={...updated.profile};delete updated.profile.clinicianRestriction;
+          }
           const write=store.put(updated,"state");
           write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(updated);
         } catch(error){reject(error);store.transaction.abort();}
@@ -210,6 +217,24 @@ window.RWDB = (() => {
           write.onerror = () => reject(write.error);
           write.onsuccess = () => resolve({saved:true,weightChanged,weight:updated.profile?.weightLb});
         } catch (error) { reject(error); store.transaction.abort(); }
+      };
+    })),
+    // Clinician-reported restrictions are independent of freeform notes.
+    // Only this exact, reviewed record may be changed by Coach.
+    compareAndPutClinicianRestriction: (expected,next,fallback) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      if(typeof expected!=="string"||next!==null&&(!next||next.kind!=="noHeavyLifting"||
+          next.source!=="userReportedClinician"||!Number.isSafeInteger(next.reportedAt)||next.reportedAt<=0||
+          Object.keys(next).sort().join(",")!=="kind,reportedAt,source"))return resolve(false);
+      const read=store.get("state");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        try{
+          const latest=read.result||fallback;
+          if(!latest||JSON.stringify(latest.profile?.clinicianRestriction??null)!==expected)return resolve(false);
+          const updated={...latest,profile:{...latest.profile,clinicianRestriction:next}};
+          const write=store.put(updated,"state");
+          write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
+        }catch(error){reject(error);store.transaction.abort();}
       };
     })),
     compareAndPutGymProfiles: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{

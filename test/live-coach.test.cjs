@@ -417,3 +417,22 @@ test("reconnect passes recent turns as data, capped and role-checked", async () 
     return new Response(answer);
   });
 });
+
+test("Live Coach receives a read-only profile tool only when the client supports it", async()=>{
+  const provider={name:"openai",key:"fixture"};
+  for(const profileRead of [true,false,undefined]){
+    await startCoachCall(provider,{sdp:offer,context:"Saved fitness profile: age 42; weight 210 lb.",profileRead},async(_,request)=>{
+      const session=JSON.parse(request.body.get("session"));
+      assert.match(session.instructions,/age 42; weight 210 lb/);
+      const tool=session.tools?.find(t=>t.name==="beyondrep_read_profile");
+      if(profileRead===true){
+        assert.equal(tool.type,"function");
+        assert.deepEqual(tool.parameters.required,["request"]);
+        assert.equal(tool.parameters.additionalProperties,false);
+        assert.match(session.instructions,/read-only/);
+        assert.match(session.instructions,/never invent missing fields/);
+      }else assert.equal(tool,undefined);
+      return new Response(answer);
+    });
+  }
+});
