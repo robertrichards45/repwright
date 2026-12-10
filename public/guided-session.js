@@ -3836,10 +3836,24 @@ window.RWGuidedSession = (() => {
         if(result?.text&&enabled())return status(result.text);
         return;
       }
+      const temporaryGym=nativeReview&&RWGuided.temporarySpokenGymLocation?.(text);
+      if(temporaryGym){
+        if(!api.temporaryGymTurn||session.pending||currentPrompt())
+          return status("Finish the current check-in or use Adjust today to review the equipment. Nothing changed.");
+        const owner=session, workout=state().ACTIVE, visit=routeEpoch, at=Date.now();
+        const visible=()=>session===owner&&state().ACTIVE===workout&&routeEpoch===visit&&
+          window.location?.hash==="#train"&&!document.hidden&&available()&&!micMuted()&&
+          Date.now()>=at&&Date.now()-at<90000;
+        const result=await api.temporaryGymTurn(text,{...temporaryGym,visible});
+        if(visible()&&result?.text)return restPhoneReadbackEnabled()?say(result.text,true,false,true):status(result.text);
+        return;
+      }
       // Coach-modification directive: change requests and answers to a proposed change use the shared Coach engine,
       // which proposes, waits for a spoken or typed yes, saves through validated functions and verifies the save.
       if (changeTurn && !session.pending && !currentPrompt() && ["question","workout_scope_review","confirm","cancel"].includes(command.type)) {
         const handled = await changeTurn(text);
+        if(handled?.temporaryGymReply&&handled.text)
+          return restPhoneReadbackEnabled()?say(handled.text,true,false,true):status(handled.text);
         if (handled?.text) return reply(handled.text);
       }
       // A bare "yes"/"no" answers a pending change; otherwise it is a reply to the coach's own question.

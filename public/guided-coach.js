@@ -302,6 +302,15 @@
   }
   // A plain report of present pain is not automatically feedback for a set.
   // Keep this separate from the anchored workout-feedback parser.
+  function temporarySpokenGymLocation(input){
+    if(typeof input!=="string"||input.length>140)return null;
+    const words=input.normalize("NFKC").toLowerCase().replace(/[‘’]/g,"'").trim();
+    const lead=/^(?:(?:hey |ok |okay )?coach[,:]? +)?i(?:'m| am) (?:(?:training|working out) )?(?:at|in) (?:a |the |my )?((?:different|commercial|hotel|travel|home) gym)(?=$|[ .!?,;:])/i.exec(words);
+    if(!lead)return null;
+    const tail=words.slice(lead[0].length);
+    const exact=/^ (?:today(?: only)?|for this workout(?: only)?)[.!]?$/.test(tail);
+    return {label:exact&&lead[1]!=="different gym"?lead[1]:null};
+  }
   function isUnscopedPresentPain(text){
     if(typeof text!=="string"||text.length>100||/[?\u0000-\u001f\u007f-\u009f]/.test(text))return false;
     const clean=text.normalize("NFKC").trim().toLowerCase()
@@ -892,7 +901,7 @@
     const text=String(value || "").trim();
     return text===heartRateCue || recurringCues.includes(text);
   };
-  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

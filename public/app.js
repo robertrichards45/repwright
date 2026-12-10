@@ -11109,7 +11109,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       // workout data. Typed/on-device controls go through commandTurn instead.
       if(RWGuided.isUnscopedPresentPain?.(words))return {text:presentPainReadOnly,saved:false};
       if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
-      if(RWCoachActions.parseEquipmentCap(words)?.capScope||pendingCoachChange()?.equipmentCapScope)
+      if(RWCoachActions.parseEquipmentCap(words)?.capScope||pendingCoachChange()?.equipmentCapScope||pendingCoachChange()?.spokenGymReview)
         return {text:"Use the on-device equipment review to choose today’s workout or one saved gym. Nothing was changed here.",saved:false};
       if(coachSetNoteRequested(words))return {text:coachSetNotePrivateHint,saved:false};
       if(repeatSameLoadIntent(RWGuided.parse(words).type))
@@ -13018,7 +13018,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
-    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.equipmentCapReview?{equipmentCapReview:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.rankedSubstitute?{rankedSubstitute:true}:{}),...(proposal.coachSetting?{coachSetting:true}:{})};
+    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.equipmentCapReview?{equipmentCapReview:true}:{}),...(proposal.spokenGymReview?{spokenGymReview:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.rankedSubstitute?{rankedSubstitute:true}:{}),...(proposal.coachSetting?{coachSetting:true}:{})};
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change,...(proposal.rankedSubstitute?{rankedReviewId:id}:{})});
 }
 async function confirmCoachChange(id, trusted=false) {
@@ -13055,7 +13055,7 @@ async function confirmCoachChange(id, trusted=false) {
     if (needsReview) coachChangeHandlers.delete(id);
     // Something else saved first. Re-check the same request against the latest records (once) instead of making the
     // athlete repeat it; the new proposal still needs a fresh yes.
-    if (result?.stale && handler.q && route() !== "plan" && !message.change.recurringCardioTiming&&!message.change.singleWorkingSetSkip) {
+    if (result?.stale && handler.q && route() !== "plan" && !message.change.recurringCardioTiming&&!message.change.singleWorkingSetSkip&&!message.change.spokenGymReview) {
       await coachPost(null, "Nothing was saved because the records changed. I checked again with the latest version:");
       coachReplay = true;
       try { if (!await coachChangeTurn(handler.q, "requests")) await coachPost(null, "That change no longer applies."); }
@@ -13662,7 +13662,7 @@ function trainPanelSavedPortionForm(text,workout,blocked){
   void guidedSavedPortionTurn(text,{request,workout,view,valid,take,release});
   return {opened:true};
 }
-async function coachVoiceTurn(words, {confirm = false} = {}) {
+async function coachVoiceTurn(words, {confirm = false, temporaryGym} = {}) {
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
   const stationHint=parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting?null:guide.stationConfirmationHint?.(words);
   if(stationHint)return {text:stationHint,saved:false};
@@ -13678,9 +13678,14 @@ async function coachVoiceTurn(words, {confirm = false} = {}) {
   const capture = {said:[], saved:false};
   coachCapture = capture;
   let handled;
-  try { handled = await coachChangeTurn(words, "all"); } finally { coachCapture = null; }
+  try {
+    if(temporaryGym){
+      await coachTemporarySpokenGym(words,temporaryGym);
+      handled=true;
+    }else handled=await coachChangeTurn(words,"all");
+  } finally { coachCapture = null; }
   if (!handled) return null;
-  return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:capture.saved, pending:!!pendingCoachChange() || !!coachChangeQuestion};
+  return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:capture.saved, pending:!!pendingCoachChange() || !!coachChangeQuestion,temporaryGymReply:pending?.spokenGymReview===true};
 }
 // Guided Coach picks up the updated workout; a running rest timer is left alone and the cue waits for it.
 function coachResumeGuided() {
@@ -14295,6 +14300,10 @@ async function coachChangeTurn(q, stage = "all") {
   }
   if(pending?.singleWorkingSetSkip&&approval==="confirm"){
     await coachPost(q,skipWorkingSetUseButton);
+    return true;
+  }
+  if(pending?.spokenGymReview&&approval==="confirm"&&!/^(?:confirm|yes)[.!]?$/i.test(q.trim())){
+    await coachPost(q,"Confirm the exact workout-only gym review by itself. Nothing changed.");
     return true;
   }
   if (pending && approval==="confirm") {
@@ -15312,9 +15321,32 @@ function namedGymWorkoutProposal(gym){
   }
   return {P,limits,warnings};
 }
+async function coachTemporarySpokenGym(q,{label,visible}){
+  const workout=ACTIVE, expected=guidedWorkoutKey(workout);
+  const owned=()=>visible?.()===true&&ACTIVE===workout&&guidedWorkoutKey(ACTIVE)===expected;
+  if(!owned())return;
+  const previous=pendingCoachChange();
+  if(previous?.spokenGymReview){
+    previous.status="cancelled";
+    coachChangeHandlers.delete(previous.id);
+  }
+  const refuse=message=>coachPost(q,message+" Nothing changed.",{movementNoWriteAt:Date.now()});
+  const noMatch=()=>refuse("Name one exact saved gym for this workout only, or choose the equipment in Adjust today.");
+  if(!label||!workout)return noMatch();
+  let raw, gyms;
+  try{
+    raw=(await RWDB.get("kv","gymProfiles"))??null;
+    gyms=RWNamedGyms.normalize(raw,Object.keys(RW.EQUIP));
+  }catch{return owned()?noMatch():undefined;}
+  if(!owned())return;
+  const key=name=>String(name||"").normalize("NFKC").toLowerCase().replace(/ +/g," ").trim();
+  const matches=gyms.filter(gym=>key(gym.label)===key(label));
+  if(matches.length!==1)return noMatch();
+  return coachSwitchGym(q,{gym:matches[0]},gyms,JSON.stringify(raw),owned);
+}
 // "I'm at Big Gym today": use that saved gym's equipment and its saved limits for this workout only. Exercises that
 // need missing equipment get the app's ranked substitutes; limits from the previous gym are dropped.
-async function coachSwitchGym(q, where, gyms, expectedGymProfiles) {
+async function coachSwitchGym(q, where, gyms, expectedGymProfiles, spokenGymLease) {
   if (where.unknown) return coachPost(q, gyms.length ? `I don’t have a saved gym called “${where.unknown}”. Your saved gyms: ${gyms.map(g => g.label).join(", ")}.`
     : "You don’t have any saved gyms yet. Add one in Train → Adjust today → Different gym today, and I can switch to it.");
   const gym = where.gym;
@@ -15358,10 +15390,12 @@ async function coachSwitchGym(q, where, gyms, expectedGymProfiles) {
   const review=[...P.rejected,...warnings];
   const warning=review.length?` Review before continuing: ${review.slice(0,3).join(" ")}`:"";
   const say = `${sameGym?`Review the saved ${gym.label} updates for this workout.`:`Got it, you’re at ${gym.label}.`} ${fit}${limits.length ? `, and use your saved ${gym.label} limits (${limits.join("; ")})` : ""}.${warning} Your program and other gyms don’t change. Should I set this workout up for ${gym.label}?`;
-  return offerCoachChange(q, {title:`Use ${gym.label} for this workout`, rows, reason:P.explain || "", scopeLabel:"This workout only", major:false}, async () => {
+  return offerCoachChange(q, {title:`Use ${gym.label} for this workout`, rows, reason:P.explain || "", scopeLabel:"This workout only", major:false,spokenGymReview:!!spokenGymLease}, async () => {
+    if(spokenGymLease&&(RWDB.guardsActiveWriteLease!==true||!spokenGymLease()))
+      return {ok:false,reason:"review-invalid",message:"The spoken gym review expired. Review it again in Train."};
     if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expectedWorkout)
       return {ok:false,stale:true,message:"Your workout changed after the gym review. Open a new review; nothing was changed."};
-    const r = await coachActiveWrite({...P,expectedWorkout,expectedGymProfiles});
+    const r = await coachActiveWrite({...P,expectedWorkout,expectedGymProfiles},spokenGymLease?{lease:spokenGymLease}:undefined);
     return r.ok ? {...r, message:`Set up for ${gym.label}. ${limits.length ? "Its saved limits apply today. " : ""}Your program is unchanged.`, after:() => coachResumeGuided()} : r;
   }, say);
 }
@@ -17762,7 +17796,7 @@ window.addEventListener("pageshow",()=>{if(appLoaded)syncCoachWake();});
 const optionalWorkoutCueAudioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
   premiumBridge?.optionalCoachCueCanPlay?.()===true;
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,
   optionalWorkoutCueAudioReady,
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
   savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,prepareGuidedCooldownRoutine,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
