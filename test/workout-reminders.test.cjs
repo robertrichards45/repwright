@@ -309,3 +309,33 @@ test('opening workout reminder never interrupts an active session or acts before
  assert.equal(events.length,1);assert.equal(events[0][0],'toast');
  events.length=0;fixture.set(false,null);fixture.open();assert.deepEqual(events,[]);
 });
+
+
+test('web notification bridge retries missing acknowledgements and ignores stale responses',()=>{
+ const fs=require('node:fs');
+ const web=fs.readFileSync(require.resolve('../public/app.js'),'utf8');
+ const start=web.indexOf('let workoutPhoneAlertKey='),end=web.indexOf('function plannedReminderDate(',start);
+ assert.ok(start>=0&&end>start);
+ let now=1000000,alerts=[{id:'2026-12-11',at:2000000}],send=true;
+ const sent=[],events={},status={textContent:''};
+ class Clock extends Date {constructor(){super(now);}static now(){return now;}}
+ const window={RW_NATIVE:{workoutReminders:true},RWWorkoutReminders:{phoneAlertPlan:()=>alerts},addEventListener:(name,fn)=>events[name]=fn};
+ const sync=new Function('window','RWWorkoutReminders','NATIVE','document','Date','native','$','workoutReminders','appLoaded','ACTIVE','S','SESS','plannedReminderDate','go','toast','refreshWorkoutReminder',web.slice(start,end)+'\nreturn syncWorkoutPhoneAlerts;')(window,window.RWWorkoutReminders,()=>true,{hidden:false},Clock,m=>{sent.push(m);return send;},()=>status,{settings:{enabled:true,phoneAlerts:true}},true,null,{},[],()=>true,()=>{},()=>{},()=>{});
+ const ack=(index,data)=>events['rw-workout-reminders']({detail:{id:sent[index].id,...data}});
+ sync();assert.equal(sent.length,1);assert.match(status.textContent,/Checking/);
+ sync();assert.equal(sent.length,1);
+ now+=30000;sync();assert.match(status.textContent,/timed out/);
+ ack(0,{status:'scheduled',count:5});assert.match(status.textContent,/timed out/);
+ events['rw-workout-reminders']({detail:{id:'',status:'scheduled',count:5}});assert.match(status.textContent,/timed out/);
+ now+=59000;sync();assert.equal(sent.length,1);
+ now+=1000;sync();assert.equal(sent.length,2);
+ ack(1,{status:'scheduled',count:1});sync();assert.equal(sent.length,2);assert.match(status.textContent,/1 upcoming/);
+ alerts=[];sync();assert.equal(sent.length,3);assert.match(status.textContent,/Checking/);
+ ack(1,{status:'scheduled',count:1});assert.match(status.textContent,/Checking/);
+ ack(2,{status:'permission-required'});now+=120000;sync();assert.equal(sent.length,3);assert.match(status.textContent,/not allowed/);
+ sync(true,true);assert.equal(sent.length,4);assert.equal(sent[3].requestPermission,true);
+ ack(3,{status:'error'});sync();assert.equal(sent.length,4);assert.match(status.textContent,/retry/);
+ now+=60000;send=false;sync();assert.equal(sent.length,5);assert.match(status.textContent,/Could not contact/);
+ now+=60000;send=true;sync();ack(5,{status:'scheduled',count:0});
+ assert.equal(sent.length,6);assert.match(status.textContent,/No upcoming/);
+});
