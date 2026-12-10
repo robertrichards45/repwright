@@ -1162,6 +1162,138 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
     assert not paid and not errors,(paid,errors)
     await ctx.close()
 
+async def same_weight_shortcut_receipt(browser,mode):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":mode=="cached","provider":"openai","passcode":False,"guidedCueLookup":mode=="cached"})
+        if r.request.method=="POST":
+            body=r.request.post_data_json
+            if mode=="cached" and r.request.url.endswith("/api/guided-voice") and body.get("cacheOnly"):
+                if body["text"]=="Set logged." and body["voice"]=="coral":
+                    return await r.fulfill(body=b"selected-same-load",content_type="audio/mpeg")
+                return await r.fulfill(status=404)
+            posts.append((r.request.url,body));return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.sameMic=[];window.sameWords=[];window.sameClips=[];window.sameMode="";
+      window.ReactNativeWebView={postMessage:raw=>sameMic.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return sameMode==='unarmed'?[]:[{name:'Fixture local',lang:'en-US',localService:true}]},cancel(){},speak(u){sameWords.push(u.text);if(!u.text.includes('How did that set feel?'))setTimeout(()=>u.onend?.(),0);}}});
+      window.AudioContext=class{state='running';destination={};currentTime=0;
+        resume(){return Promise.resolve();}
+        decodeAudioData(buf){return Promise.resolve({duration:.01,tag:new TextDecoder().decode(buf)});}
+        createBufferSource(){return{connect(){},disconnect(){},stop(){},start(){sameClips.push(this.buffer.tag);queueMicrotask(()=>this.onended?.());}};}
+      };""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate("""async mode=>{const S=window.__rw.state.S,now=Date.now(),ai=mode==='cached';
+      S.voiceEngine='coral';S.voiceStyle='calm';
+      Object.assign(S.settings,{aiConsent:ai,aiConsentProvider:'openai',guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
+        guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout'});
+      await RWDB.put('kv','state',S);
+      await RWDB.put('kv','active',{id:'same-load-voice',name:'Workout',start:now-90000,swaps:[],restEnd:0,
+       exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:3,reps:'8',rest:30},sets:[
+       {id:'prev',t:'n',done:true,at:now-45000,r:'8',w:'125',u:'lb'}, {id:'next',t:'n',done:false,r:'',w:'',u:'lb'}, {id:'later',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
+    }""",mode)
+    await page.reload()
+    await page.evaluate("mode=>window.sameMode=mode",mode)
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").set_checked(mode=="effort")
+    await page.locator("#guideConfirmationMic").check()
+    await page.locator("#guideStart").click()
+    await expect(status).to_be_visible()
+    if mode=="cached":
+        await page.wait_for_timeout(5000)
+    else:
+        await page.wait_for_timeout(150)
+    # Existing Guide start may try one general selected cue. It is always
+    # blocked here and is separate from reviewing or committing the set.
+    assert all(mode=="cached" and u.endswith("/api/guided-voice") and x.get("text")==
+        "Next up, Barbell bench press, set 2. Aim for 8 reps." for u,x in posts),posts
+    assert len(posts)<=1
+    posts.clear()
+    await page.evaluate("()=>{sameWords.length=0;sameMic.length=0;}")
+    count=lambda:page.evaluate("()=>sameMic.filter(x=>x.type==='guidedListen').length")
+    words=lambda:page.evaluate("()=>sameWords")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    async def wake():
+        n=await count()
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>sameMic.filter(x=>x.type==='guidedListen').length===n+1",arg=n,timeout=3000)
+        return await page.evaluate("()=>sameMic.findLast(x=>x.type==='guidedListen').id")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    before=await read()
+    first=await wake()
+    await reply(first,"Same weight, ten reps")
+    await expect(page.locator('[data-act="guideConfirm"]')).to_be_visible()
+    if mode=="unarmed":
+        await expect(status).to_contain_text("Use the written same-load review")
+    else:
+        await expect(status).to_contain_text("10 reps at 125 lb")
+    assert await read()==before
+    approved="Confirm this same load set"
+    if mode not in ("optout","unarmed"):
+        await page.wait_for_function("()=>sameWords.some(x=>x.startsWith('Set 2: 10 reps at the same weight, 125 pounds.'))",timeout=2500)
+        await page.wait_for_timeout(200)
+        assert await count()==1 and len(await words())==1
+    else:
+        assert await words()==[]
+    if mode in ("hidden","failure"):
+        await page.evaluate("""hidden=>{const write=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=(expected,draft,opts)=>opts?.lease?(hidden?new Promise(resolve=>{
+            window.releaseSameLoad=()=>resolve(write(expected,draft,opts));
+          }):Promise.resolve(false)):write(expected,draft,opts);
+        }""",mode=="hidden")
+    if mode!="optout":
+        await page.locator('[data-act="guideConfirm"]').evaluate("button=>button.click()")
+        assert await read()==before
+    await reply(first,approved)
+    assert await read()==before
+    if mode=="unarmed":
+        await page.locator('[data-act="guideConfirm"]').click()
+    else:
+        await reply(await wake(),"confirm" if mode=="bare" else approved)
+    if mode=="hidden":
+        await page.wait_for_function("()=>!!window.releaseSameLoad")
+        await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+          document.dispatchEvent(new Event('visibilitychange'));releaseSameLoad();}""")
+    if mode in ("saved","cached","unarmed","effort"):
+        if mode=="effort":
+            await expect(status).to_contain_text("How did that set feel?")
+        else:
+            await expect(status).to_contain_text("Logged Barbell bench press, set 2: 10 reps at 125 lb")
+        after=await read()
+        for i in (0,2): assert after["exercises"][0]["sets"][i]==before["exercises"][0]["sets"][i]
+        assert after["exercises"][0]["sets"][1]["done"] and after["restSource"]["set"]=="next"
+        if mode=="cached":
+            await page.wait_for_function("()=>sameClips.includes('selected-same-load')")
+            assert len(await words())==1
+        elif mode=="saved":
+            await page.wait_for_function("()=>sameWords.includes('Set logged.')")
+        elif mode=="effort":
+            await page.wait_for_function("()=>sameWords.some(x=>x.includes('How did that set feel?'))")
+            assert "Set logged." not in await words()
+        else:
+            assert await words()==[]
+    else:
+        await page.wait_for_timeout(250)
+        assert await read()==before and "Set logged." not in await words()
+        assert await page.evaluate("()=>sameClips")==[]
+    assert await count()==(1 if mode=="unarmed" else 2) and not posts and not errors,(posts,errors)
+    await ctx.close()
+    print(f"PASS same-load Shortcut review: {mode}")
+
+
 async def same_weight_review(browser):
     """Only an immediately preceding recorded normal lift can supply omitted load."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -2952,6 +3084,8 @@ async def main():
         await paired_cardio_metrics(browser,voice_cue="saved")
         await paired_cardio_metrics(browser,voice_cue="failure")
         await same_weight_review(browser)
+        for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):
+            await same_weight_shortcut_receipt(browser,mode)
         await written_preview_is_not_spoken_echo(browser)
         await browser.close()
     print("PASS Chromium: typed and deliberate Guided ordinal strength entry require review and save only the exact next set; incomplete and wrong ordinals, stale edits, and written guides do not write or call AI.")

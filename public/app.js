@@ -4511,7 +4511,7 @@ function startRest(e, set, notify = true) {
   ACTIVE.restSource={exercise:e.uid,set:set.id,at:set.at};
   if (notify) native({type:"restStart", seconds:sec, title:nextOpenSet()?.e.name || e.name});
 }
-async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false} = {}) {
+async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false,suppressFallbackCue=false} = {}) {
   const workout = ACTIVE;
   // A reviewed one-time rest is written in the same CAS as the set, but the
   // running clock is not published to the UI/native bridge until that CAS wins.
@@ -4610,7 +4610,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   if(strict&&ACTIVE===workout&&!z.done&&Number.isFinite(unmarkedAt))
     guide.reconcileAfterSetUndo?.(workout,e,z,unmarkedAt);
   render();
-  if (z.done && notifyGuide) guide.afterSet(z, e);
+  if (z.done && notifyGuide) guide.afterSet(z, e,{suppressFallbackCue});
   const committedSet=JSON.stringify(z);
   const undo = async () => {
     await waitForLocalActiveWrites();
@@ -5200,9 +5200,13 @@ async function dispatchGuidedAction(action) {
         return {ok:false,reason:"changed",message:pairedSetUnverified};
       if (!set || set.done || restEnd > Date.now() || pausedLiftingRestMs(workout)||action.target !== guidedSetKey(workout,next) ||
           (action.workoutTarget != null && action.workoutTarget !== expected)) return {ok:false, reason:"changed"};
-      const values = action.values, assistanceLease=action.guidedAssistanceLease;
-      const writeLease=typeof assistanceLease==="function"?()=>visibleTrainWorkout(workout)&&
-        values?.u===S.settings.units&&assistanceLease():undefined;
+      const values = action.values, assistanceLease=action.guidedAssistanceLease, sameLoadLease=action.guidedSameLoadLease;
+      const lease=assistanceLease??sameLoadLease;
+      const writeLease=typeof lease==="function"?()=>visibleTrainWorkout(workout)&&
+        values?.u===S.settings.units&&lease():undefined;
+      if(sameLoadLease!==undefined&&(!writeLease||assistanceLease!==undefined||!writeLease()||
+        action.fromGuided!==true||action.repeatSameLoad!==true||action.workoutTarget!==expected))
+        return {ok:false,reason:"changed",message:"The same-load review changed. Nothing was logged."};
       if(assistanceLease!==undefined&&(!writeLease||!writeLease()||action.fromGuided!==true||
         action.workoutTarget!==expected||next.e.assisted!==true||next.e.kind!=="strength"||next.e.timed||next.e.skipped||
         next.e.sides||next.e.group||workout.phaseTimer||set.t!=="n"||set.side!=null||!guidedNumber(values?.w,.01,2000)))
@@ -5231,7 +5235,8 @@ async function dispatchGuidedAction(action) {
         return {ok:false,reason:"invalid"};
       const savedValues=feedback?{...values,feedback,...(withRir?{rir:action.setRir}:{})}:values;
       await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values:savedValues,expected,
-        notifyGuide:!writeLease&&!(action.typedAssistance===true&&next.e.assisted===true),writeLease});
+        notifyGuide:!assistanceLease&&!(action.typedAssistance===true&&next.e.assisted===true),
+        suppressFallbackCue:!!sameLoadLease,writeLease});
       if(!feedback)return {ok:ACTIVE === workout, reason:"changed"};
       const committed=await RWDB.get("kv","active").catch(()=>null), row=committed?.exercises?.[next.ei]?.sets?.[next.si];
       if(committed?.id!==workout.id||committed?.start!==workout.start||committed?.exercises?.[next.ei]?.uid!==next.e.uid||

@@ -818,8 +818,8 @@ window.RWGuidedSession = (() => {
       if (currentPrompt(target) && !signal.aborted) {
         if(target.shortcutOnly){
           target.shortcutArmed=spoken===true;
-          if(!spoken){scope.pending=null;endPrompt(target,false);return status(exerciseRecoveryWrite(target.scopedWorkoutReview?.command?.type)?
-            exerciseRecoveryNoWrite:cardioNoWrite(target.scopedWorkoutReview?.command?.type));}
+          if(!spoken){if(!target.scopedWorkoutReview?.repeatVoice)scope.pending=null;endPrompt(target,false);return status(exerciseRecoveryWrite(target.scopedWorkoutReview?.command?.type)?
+            exerciseRecoveryNoWrite:target.scopedWorkoutReview?.repeatVoice?"Use the written same-load review. Nothing was logged.":cardioNoWrite(target.scopedWorkoutReview?.command?.type));}
         }
         else if (spoken) listen(target.explicitFeedback === true, target.type === "effort" && !target.explicitFeedback,
           target.scopedWorkoutReview ? scopedReviewPlaybackProof : null);
@@ -1452,7 +1452,7 @@ window.RWGuidedSession = (() => {
       const opening = rest && n && RWGuided.personalities.encourageAtRest(coachPrefs().frequency, session.rests++) ? RWGuided.exerciseEncouragement(session.style,session.line++,n.e,coachPrefs().adult) + " " : "";
       return say(opening + describe(n));
     }
-    function afterSet(set,exercise,{skipAutomaticSetQuestion=false}={}) {
+    function afterSet(set,exercise,{skipAutomaticSetQuestion=false,suppressFallbackCue=false}={}) {
       if (!enabled()) return;
       delete session.deferredPrompt;
       delete session.stationChoice;
@@ -1470,6 +1470,7 @@ window.RWGuidedSession = (() => {
       }
       if(skipAutomaticSetQuestion)return;
       if (exercise?.kind === "strength" && askSetEffort(exercise,set)) return;
+      if(suppressFallbackCue)return;
       const filmed = cameraSet();
       if (filmed?.z === set) {
         render();
@@ -1924,7 +1925,7 @@ window.RWGuidedSession = (() => {
       if(automaticEffort&&prompt?.type==="effort")session.listening.automaticRir=automaticRirLease(prompt);
       if(deliberateScopedReview&&!prompt&&!session.pending&&path==="#train"&&!document.querySelector("#sheet"))
         session.listening.scopedReviewOrigin={scope:session,workout:state().ACTIVE,visit:routeEpoch,
-          workoutKey:workoutTarget?.(state().ACTIVE),reviewEpoch:privateReviewEpoch,started:Date.now()};
+          workoutKey:workoutTarget?.(state().ACTIVE),reviewEpoch:privateReviewEpoch,started:Date.now(),shortcut:source===null};
       if(source===manualPortionTap&&typeof savedPortionTurn==="function"&&!prompt&&!session.pending&&!session.localTurn&&
          path==="#train"&&!document.querySelector("#sheet"))
         session.listening.foodTap={scope:session,workout:state().ACTIVE,path,started:Date.now()};
@@ -2067,7 +2068,8 @@ window.RWGuidedSession = (() => {
       if(prompt?.scopedWorkoutReview){
         const pending=prompt.scopedWorkoutReview, scope=session;
         const valid=currentPrompt(prompt);
-        const approval=text.toLowerCase().replace(/[.!]$/,"");
+        const spokenApproval=text.toLowerCase().replace(/[.!]$/,"");
+        const approval=pending.repeatVoice?spokenApproval.replace(/\bsame-load\b/,"same load"):spokenApproval;
         const subject=scopedReviewSubject(pending);
         const unchanged=subject==="this interval stop"?"No interval block was stopped.":
           subject==="this cardio stop"?"No cardio was stopped.":subject==="these intervals"?"No interval timer started.":
@@ -2214,7 +2216,7 @@ window.RWGuidedSession = (() => {
       routeEpoch++;
       revokeTypedPortionLease();
       if(session){
-        if(scopedWrite(session.pending?.command?.type)||session.pending?.kind==="assisted"||privateSetVoiceReview(session.pending))session.pending=null;
+        if(scopedWrite(session.pending?.command?.type)||session.pending?.kind==="assisted"||session.pending?.repeatVoice||privateSetVoiceReview(session.pending))session.pending=null;
         delete session.stationChoice;
         delete session.completeSetReceipt;
         delete session.privateSetUndo;
@@ -2225,14 +2227,14 @@ window.RWGuidedSession = (() => {
     });
     window.addEventListener("pagehide",()=>{
       routeEpoch++;
-      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||privateSetVoiceReview(session?.pending))session.pending=null;
+      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||privateSetVoiceReview(session?.pending))session.pending=null;
       revokeTypedPortionLease();
       endNavigatedListen();
     });
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return;
       routeEpoch++;
-      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||privateSetVoiceReview(session?.pending))session.pending=null;
+      if(scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||privateSetVoiceReview(session?.pending))session.pending=null;
       revokeTypedPortionLease();
       if(!session)return;
       delete session.stationChoice;
@@ -2299,7 +2301,7 @@ window.RWGuidedSession = (() => {
         scope.spoken&&scope.followUp&&S.settings.guideSpoken===true&&S.settings.guideConfirmationMic===true&&
         canListen()&&!micMuted()&&restPhoneReadbackEnabled()&&!document.querySelector("#sheet");
     }
-    const scopedReviewSubject=change=>exerciseRecoveryWrite(change.command?.type)?"this exercise feedback":
+    const scopedReviewSubject=change=>change.repeatVoice?"this same load set":exerciseRecoveryWrite(change.command?.type)?"this exercise feedback":
       change.kind==="assisted"?"this assisted set":
       timedSetWrite(change.command?.type)?"this timed set":
         plannedIntervalWrite(change.command?.type)?"these intervals":plannedSteadyWrite(change.command?.type)?"this steady cardio start":
@@ -2369,12 +2371,67 @@ window.RWGuidedSession = (() => {
       return status(result?.ok?"Exercise feedback saved.":
         result?.reason==="changed"?exerciseRecoveryNoWrite:"I couldn’t verify that save. Check Train; I won’t retry it automatically.");
     }
+    const canSpeakSameLoadReview=origin=>canSpeakWorkoutReview(origin)&&
+      !document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]')&&optionalWorkoutCueAudioReady?.()===true;
+    async function applySpokenSameLoad(old,approved,n,recognized) {
+      const scope=session, workout=state().ACTIVE, row=n?.e.sets[n.si];
+      const changed="The same-load set or workout changed. Nothing was logged.";
+      const visible=()=>scope===session&&approved()&&canSpeakSameLoadReview(old.spokenOrigin)&&
+        listenId===recognized&&!scope.listening;
+      if(!row||!visible()||old.set!==targetKey(n)||workoutTarget(workout)!==old.workoutTarget||
+         actionTarget(workout,n)!==old.target||resting())return status(changed);
+      let result, stored;
+      scope.applying=true;
+      try {
+        result=await dispatchAction({type:"log_set",fromGuided:true,target:old.target,workoutTarget:old.workoutTarget,
+          values:old.values,repeatSameLoad:true,guidedSameLoadLease:visible});
+        if(result?.ok)stored=await window.RWDB?.get("kv","active");
+      }catch{}
+      finally{scope.applying=false;}
+      if(!visible())return;
+      if(!result?.ok)return status(result?.message||"I couldn’t save or verify that set. Check Train.");
+      const saved=stored?.exercises?.[n.ei]?.sets?.[n.si];
+      if(stored?.id!==workout.id||stored?.start!==workout.start||stored.exercises?.[n.ei]?.uid!==n.e.uid||
+        saved?.id!==row.id||saved.done!==true||!Number.isFinite(saved.at)||saved.at!==row.at||
+        saved.w!==old.values.w||saved.u!==old.values.u||saved.r!==old.values.r||
+        stored.restEnd!==workout.restEnd)
+        return status("I couldn’t verify that set. Check Train before trying again.");
+      const rest=state().restEnd, seconds=Math.max(0,Math.ceil((rest-Date.now())/1000));
+      const receipt=`Logged ${n.e.name}, set ${old.number}: ${old.values.r} reps at ${old.amount}.`+
+        (seconds?" Rest for "+seconds+" seconds.":"");
+      if(currentPrompt())return toast(receipt);
+      status(receipt);
+      if((rest&&seconds<10)||!canSpeakPrivateGuidedReadback(old.spokenOrigin)||
+         optionalWorkoutCueAudioReady?.()!==true)return;
+      const line="Set logged.", key=clipKey(line,scope), cached=cachedSelectedEffort(line,scope);
+      const current=()=>visible()&&canSpeakPrivateGuidedReadback(old.spokenOrigin)&&!currentPrompt()&&
+        row.done===true&&row.at===saved.at&&row.r===saved.r&&row.w===saved.w&&row.u===saved.u&&
+        optionalWorkoutCueAudioReady?.()===true&&(!rest||rest===state().restEnd&&rest-Date.now()>=9500);
+      if(!current())return;
+      if(!cached)return say(receipt,true,false,true,line);
+      const controller=request=new AbortController();
+      const clipOwned=()=>current()&&!controller.signal.aborted&&request===controller&&
+        selectedEffortCacheAllowed(scope)&&clipKey(line,scope)===key;
+      const watchdog=setInterval(()=>{if(!clipOwned())controller.abort();},120);
+      try { await (playRestWorkoutClip||playWorkoutPrompt)(cached,controller.signal,clipOwned); }
+      finally{clearInterval(watchdog);if(request===controller)request=null;}
+    }
     function propose(change, text) {
       revokeTypedPortionLease();
       const createdAt=Date.now();
-      const pending = session.pending = {...change, description:text, createdAt, expiry:createdAt + (freshSteadyReview(change.command?.type)?30000:90000)};
+      const pending = session.pending = {...change, description:text, createdAt, expiry:createdAt + (change.repeatVoice||freshSteadyReview(change.command?.type)?30000:90000)};
       status(text);
       render();
+      if(change.repeatVoice&&canSpeakSameLoadReview(change.spokenOrigin)){
+        const subject=scopedReviewSubject(change);
+        const amount=change.amount.replace(/\blb\b/,"pounds").replace(/\bkg\b/,"kilograms");
+        return askPrompt({type:"confirmation",privateRead:true,
+          question:text+' Run Workout Coach Check-in again and say “confirm '+subject+'” or “cancel '+subject+'.”',
+          spokenQuestion:`Set ${change.number}: ${change.values.r} reps at the same weight, ${amount}. Run Workout Coach Check-in again. To approve, say confirm, followed by the words this same load set.`,
+          scopedWorkoutReview:pending,shortcutOnly:true,
+          valid:()=>session?.pending===pending&&Date.now()<pending.expiry&&canSpeakSameLoadReview(change.spokenOrigin)&&
+            workoutTarget(state().ACTIVE)===pending.workoutTarget&&actionTarget(state().ACTIVE,currentSet())===pending.target});
+      }
       if((change.kind==="assisted"||scopedWrite(change.command?.type))&&canSpeakWorkoutReview(change.spokenOrigin)){
         const subject=scopedReviewSubject(change);
         const interval=plannedCardioWrite(change.command?.type), steady=plannedSteadyWrite(change.command?.type), clock=steadyClockWrite(change.command?.type), voiceOnly=scopedCardioWrite(change.command?.type);
@@ -2414,6 +2471,9 @@ window.RWGuidedSession = (() => {
         "Use a fresh Guided Shortcut for the exact set skip. Nothing was skipped.":
         "Use a fresh Guided Shortcut for the exact set correction. Nothing changed.");
       const approved=!!old&&spokenApproval?.pending===old&&spokenApproval.visible();
+      if(old?.repeatVoice&&!fromButton&&!approved)
+        return status("Use a fresh Guided Shortcut or Confirm on the written same-load review. Nothing was logged.");
+      if(old?.repeatVoice&&prompted?.scopedWorkoutReview===old)clearPrompt();
       if(exerciseRecoveryWrite(old?.command?.type)){
         if(!approved)return status(exerciseRecoveryNoWrite);
         session.pending=null;
@@ -2551,6 +2611,7 @@ window.RWGuidedSession = (() => {
         return say(`Saved ${old.weight} ${old.unit === "kg" ? "kilograms" : "pounds"} for the next time you do ${target.name} ${ACTIVE.programId ? "in this program" : "in a custom workout"}.`);
       }
       const n = currentSet();
+      if(old.repeatVoice&&approved)return applySpokenSameLoad(old,spokenApproval.visible,n,recognized);
       if (!n || old.set !== targetKey(n) || resting()) { render(); return say("The next set or rest timer changed. Check in again."); }
       const scope = session;
       scope.applying = true;
@@ -2939,10 +3000,10 @@ window.RWGuidedSession = (() => {
         if(/^cancel[.!]?$/i.test(text.trim()))invalidateUnscopedPainReview(session);
         return status(noChange);
       }
-      const privateApproval=text.trim().match(/^(?:confirm|cancel) this (timed|assisted) set[.!]?$/i);
+      const privateApproval=text.trim().match(/^(?:confirm|cancel) this (timed|assisted|same[ -]load) set[.!]?$/i);
       if(privateApproval){
         if(session.localTurn)session.localTurn.quiet=true;
-        const subject=privateApproval[1].toLowerCase()+" set", pending=session.pending;
+        const subject=privateApproval[1].toLowerCase().replace("same-load","same load")+" set", pending=session.pending;
         return status(pending&&scopedReviewSubject(pending)==="this "+subject
           ?"Use the buttons on the exact "+subject+" review. Nothing was logged."
           :"There’s no current "+subject+" voice review. Nothing was logged.");
@@ -3148,8 +3209,11 @@ window.RWGuidedSession = (() => {
         if(!n||actionTarget(ACTIVE,n)!==reviewed.target||workoutTarget(state().ACTIVE)!==reviewed.workoutTarget)
           return status("The workout changed. Nothing was logged.");
         delete scope.movementReadAt;
+        const origin=scopedReviewOrigin, repeatVoice=origin?.shortcut===true&&origin.workoutKey===reviewed.workoutTarget&&
+          Date.now()>=origin.started&&Date.now()-origin.started<18000&&canSpeakSameLoadReview(origin);
         return propose({kind:"set",set:targetKey(n),target:reviewed.target,workoutTarget:reviewed.workoutTarget,
-          values:reviewed.values,amount:reviewed.amount,number:reviewed.setNumber,repeatSameLoad:true,privateRead:true},
+          values:reviewed.values,amount:reviewed.amount,number:reviewed.setNumber,repeatSameLoad:true,privateRead:true,
+          repeatVoice,spokenOrigin:repeatVoice?origin:null},
           `${reviewed.exercise}, set ${reviewed.setNumber}: ${reviewed.values.r} reps at ${reviewed.amount}, using the previous completed set of this exercise. Confirm or cancel.`);
       }
       if(command.type==="cancel"&&session.pending?.repeatSameLoad===true){
@@ -3685,7 +3749,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) { privateReviewEpoch++; silence(); } } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton:trusted=>session?.pending?.kind==="assisted"?confirm(trusted===true):scopedWrite(session?.pending?.command?.type)?trusted===true&&confirm(true):submit("confirm"), nextCue, captureNaturalRestHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton:trusted=>session?.pending?.kind==="assisted"?confirm(trusted===true):session?.pending?.repeatVoice?trusted===true&&confirm(true):scopedWrite(session?.pending?.command?.type)?trusted===true&&confirm(true):submit("confirm"), nextCue, captureNaturalRestHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();
