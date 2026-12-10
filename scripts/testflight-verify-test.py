@@ -4,6 +4,7 @@ import datetime as dt
 import pathlib
 import plistlib
 import tempfile
+import stat
 import unittest
 import zipfile
 import importlib.util
@@ -16,7 +17,8 @@ INFO = {"CFBundleIdentifier": v.BUNDLE, "CFBundleDisplayName": "BeyondRep", "CFB
         "CFBundleShortVersionString": "1.5.1", "CFBundleURLTypes": [{"CFBundleURLSchemes": ["repwright"]}],
         "WKAppBoundDomains": [v.DOMAIN], "CFBundleExecutable": "BeyondRep",
         **{key: "Test fixture permission" for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription",
-            "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription")}}
+            "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription",
+            "NSSpeechRecognitionUsageDescription", "NSPhotoLibraryUsageDescription")}}
 ROOT = "Payload/BeyondRep.app/"
 ENT = {"application-identifier": "TESTTEAM01." + v.BUNDLE, "com.apple.developer.team-identifier": "TESTTEAM01",
        "get-task-allow": False, "com.apple.developer.healthkit": True}
@@ -69,6 +71,35 @@ class TestIPA(unittest.TestCase):
         for name in ("../evil", "/absolute", "Payload\\bad"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 v.inspect_ipa(self.make(extra={name: b"x"}), CONFIG)
+
+    def test_path_aliases(self):
+        for names in (("Extras/Foo", "Extras/foo"), ("Extras/café", "Extras/cafe\u0301"),
+                      ("Extras/Foo/bar", "Extras/foo/baz"), ("Extras/a", "Extras/a/b"),
+                      ("Extras//bad", "Extras/good"), ("Extras/./bad", "Extras/good")):
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                v.inspect_ipa(self.make(extra={name: b"x" for name in names}), CONFIG)
+
+    def test_reject_special_archive_files(self):
+        for mode in (stat.S_IFLNK, stat.S_IFIFO, stat.S_IFCHR):
+            with self.subTest(mode=mode):
+                self.make()
+                with zipfile.ZipFile(self.file, "a") as archive:
+                    entry = zipfile.ZipInfo("Extras/special")
+                    entry.create_system = 3
+                    entry.external_attr = (mode | 0o644) << 16
+                    archive.writestr(entry, b"x")
+                with self.assertRaises(ValueError):
+                    v.inspect_ipa(self.file, CONFIG)
+
+    def test_reject_extra_domain_and_missing_permissions(self):
+        for key, value in (("WKAppBoundDomains", [v.DOMAIN, "other.example"]),
+                           ("NSSpeechRecognitionUsageDescription", ""),
+                           ("NSPhotoLibraryUsageDescription", "")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                v.inspect_ipa(self.make(info={**INFO, key: value}), CONFIG)
+
+    def test_valid_directory_entries(self):
+        self.assertEqual(v.inspect_ipa(self.make(extra={"Extras/": b"", "Extras/file": b"x"}), CONFIG)["CFBundleVersion"], "1001")
 
     def test_second_app(self):
         with self.assertRaises(ValueError):
