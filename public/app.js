@@ -10071,6 +10071,7 @@ function liveCoach(previewOnly = false) {
     // Coach. Never send locally handled workout/food/feedback turns to the cloud.
     const q = messages.filter(m => m.role === "user").at(-1)?.content;
     if (typeof q !== "string" || !q.trim()) throw new Error("No Coach question was captured.");
+    const initialChat=CHAT;
     await chatSaving;
     const raw = await RWDB.get("kv","chat"), saved = Array.isArray(raw) ? raw : [];
     const expected = JSON.stringify(saved), user = {role:"user",content:q,mid:coachChangeId()};
@@ -10078,7 +10079,7 @@ function liveCoach(previewOnly = false) {
     if(signal.aborted) throw new Error("Coach question canceled.");
     const response = await aiCall({task:"coach", system:coachSystem(q) + "\nReply in one to three short conversational sentences, no markdown in spoken prose, at most 500 characters. For a requested plan edit, include the separate structured proposal specified by the change protocol. Start with the answer.", messages:outgoing},
       "Coach questions", {interactive:false,signal});
-    if(signal.aborted) throw new Error("Coach question canceled.");
+    if(signal.aborted||CHAT!==initialChat) throw new Error("Coach question canceled.");
     const offered = typeof response.text === "string" ? coachCloudChange(response.text) : {content:""};
     if (!offered.content.trim()) throw new Error("The coach didn’t return a reply. Tap to speak again.");
     const assistant = {role:"assistant",content:offered.content,mid:coachChangeId(),...(offered.change?{change:offered.change}:{})};
@@ -10092,8 +10093,10 @@ function liveCoach(previewOnly = false) {
       if(offered.change)coachChangeHandlers.delete(offered.change.id);
       throw new Error("Coach chat changed elsewhere. This answer was not saved; please ask again.");
     }
-    if(JSON.stringify(CHAT)===expected)CHAT.splice(0,CHAT.length,...next);
-    else {const ids=new Set(CHAT.map(m=>m.mid));for(const m of [user,assistant])if(!ids.has(m.mid))CHAT.push(m);}
+    if(CHAT===initialChat){
+      if(JSON.stringify(CHAT)===expected)CHAT.splice(0,CHAT.length,...next);
+      else {const ids=new Set(CHAT.map(m=>m.mid));for(const m of [user,assistant])if(!ids.has(m.mid))CHAT.push(m);}
+    }
     const reply = offered.content.trim() + (offered.change ? " Say yes to save it, or no to leave your plan as it is." : "");
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
@@ -13008,14 +13011,14 @@ function coachNextLoadTarget(p,settings,history,active,now,request){
     if(moved.length)continue;
     seen.add(key);
     entries.push({...o,date});
-    for(const item of o.day.items||[])if(item.kind==="main")ids.push(item.exId);
+    for(const item of o.day.items||[])if(["main","acc"].includes(item.kind))ids.push(item.exId);
   }
   const ex=C.nextLoadExercise(request.name,coachKnownExercises(),ids);
   if(!ex)return null;
   for(const entry of entries){
     const items=entry.day.items.filter(i=>i.exId===ex.id);
     if(!items.length)continue;
-    if(items.length!==1||items[0].kind!=="main"||items[0].assisted||items[0].timed||items[0].sides)return null;
+    if(items.length!==1||!["main","acc"].includes(items[0].kind)||items[0].assisted||items[0].timed||items[0].sides)return null;
     const item=items[0], profile=trainingProfile(p,settings.profile);
     if(kindOf(ex)!=="strength"||!allowed(ex,profile)||setModesFor(ex).assisted||setModesFor(ex).timed||setModesFor(ex).sides)return null;
     const basis=item.loadBasis??settings.loadBasis?.[ex.id]??defaultLoadBasis(ex);
