@@ -493,6 +493,16 @@ a.fp-qa{text-decoration:none;color:var(--ink)}.fp-welcome .fp-quick{margin-top:0
 /* RW-26.01: 44px touch targets. Dense controls keep their look and get an invisible larger hit area. */
 .btn.sm,.fp-btn.sm,.thumbbar .btn.sm{min-height:44px}
 .switch,.checks label{min-height:44px}
+label.switch{justify-content:space-between}
+label.switch>input[type=checkbox]{-webkit-appearance:none;appearance:none;box-sizing:border-box;position:relative;order:1;margin:0 0 0 auto;width:51px;height:31px;min-width:51px;border:1px solid var(--line);border-radius:999px;background:#767680;cursor:pointer;transition:background .16s ease}
+label.switch>input[type=checkbox]::before{content:"";position:absolute;top:2px;left:2px;width:25px;height:25px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0004;transition:transform .16s ease}
+label.switch>input[type=checkbox]:checked{background:#248a3d;border-color:#248a3d}
+label.switch>input[type=checkbox]:checked::before{transform:translateX(20px)}
+label.switch>input[type=checkbox]:disabled{opacity:.42;cursor:not-allowed}
+label.switch>input[type=checkbox]:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+@media(prefers-reduced-motion:reduce){label.switch>input[type=checkbox],label.switch>input[type=checkbox]::before{transition:none}}
+@media(forced-colors:active){label.switch>input[type=checkbox]{appearance:auto;-webkit-appearance:auto;width:24px;min-width:24px;height:24px}label.switch>input[type=checkbox]::before{display:none}}
+
 input:not([type]),input[type=text],input[type=number],input[type=search],input[type=date],input[type=time],input[type=email],input[type=url],select{min-height:44px}
 .iconbtn{min-width:44px;min-height:44px}
 .btn.sm,.fp-btn.sm{min-width:44px}.seg button,.fp-act,.fp-chips a{min-height:44px}.fp-icon{min-width:44px;min-height:44px}
