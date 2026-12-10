@@ -62,3 +62,26 @@ Before the upgrade create a baseline using a dedicated test account: workout his
 - A Codemagic success result is not the same as Apple processing, internal availability, installed update or real-world acceptance.
 
 Record each result as PASS / FAIL / BLOCKED / NOT RUN, with evidence. At staging time every real-device result is NOT RUN.
+
+## Local acceptance record and review tool
+
+Use the manifest from the actual signed build, not a guessed version number. The local tool links recorded observations to the exact source commit, version, build number and artifact hash from that manifest. It distinguishes initial installation, a manual in-place upgrade, and an observed automatic update, so C08 is not a circular prerequisite for the first controlled automatic-update trial.
+
+Run from the repository root; use a private local directory for records and manifests. Do not commit personal device observations, raw logs or health information to this public repository.
+
+```sh
+node scripts/testflight-acceptance-evidence.cjs init initial /private/build1-manifest.json > /private/initial.json
+node scripts/testflight-acceptance-evidence.cjs assess /private/initial.json /private/build1-manifest.json
+
+node scripts/testflight-acceptance-evidence.cjs init upgrade /private/build2-manifest.json /private/build1-manifest.json > /private/upgrade.json
+node scripts/testflight-acceptance-evidence.cjs assess /private/upgrade.json /private/build2-manifest.json /private/build1-manifest.json
+
+node scripts/testflight-acceptance-evidence.cjs init automatic /private/build3-manifest.json /private/build2-manifest.json > /private/automatic.json
+node scripts/testflight-acceptance-evidence.cjs assess /private/automatic.json /private/build3-manifest.json /private/build2-manifest.json
+```
+
+Each generated record starts with NOT RUN and no observation timestamp. After real testing, fill in the iPhone model (not its serial number or identifier), iOS version, UTC observation time and scenario results. For each observed result enter an opaque local observation ID such as OBS-B01; keep the detailed reproduction evidence privately. The tool accepts no arbitrary notes or additional record fields. Observation IDs do not prove the observations exist. An incomplete report exits with status 2. Invalid or mismatched records fail validation.
+
+The initial record covers 25 scenarios, the manual upgrade 32 and the automatic update 33. Each phase repeats applicable prior scenarios on the candidate build; never copy earlier PASS results forward without retesting. C08 is included only after an actual automatic-update trial. Locked-screen hands-free behavior is separately recorded, initially NOT RUN, and must not be marked PASS unless real device evidence demonstrates it. Passing B09 as an observation of a known limitation does not prove locked-screen coaching works.
+
+The report is advisory: it validates record shape and manifest identity, not real device behavior, authenticity of the supplied manifest, Apple processing or the truth of a tester's observations. Even a complete record returns releaseAuthorized: false. The owner must independently review the actual evidence and approve a controlled activation. If locked-screen hands-free remains blocked, do not declare the full hands-free Coach ready.
