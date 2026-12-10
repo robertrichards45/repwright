@@ -689,7 +689,7 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None):
     await ctx.close()
 
 
-async def successive_spoken_interval_readings(browser, *, refuse=False, prior_review=None):
+async def successive_spoken_interval_readings(browser, *, refuse=False, prior_review=None, finished_review=None):
     """Both recoveries ask once, take an exact BPM, and let the timer advance without more taps."""
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -716,6 +716,11 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
     await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
+    if finished_review:
+        # Freeze before creating and starting this clock. Work/recovery phase
+        # advances below are driven only by explicit time steps, not host load.
+        future=await page.evaluate("()=>Date.now()+60000")
+        await page.clock.pause_at(datetime.fromtimestamp(future/1000,tz=timezone.utc))
     await page.evaluate("""async prior=>{
       const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
       Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,guideSpoken:false,guideCardio:false,guideEffort:false,
@@ -725,7 +730,7 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
       await RWDB.put('kv','active',{id:'successive-spoken-hr',name:'BPM review fixture',start:Date.now(),swaps:[],
         exercises:[{uid:'review-bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
           target:{sets:prior?3:2,reps:'30 s hard',rest:60},sets:[{id:'review-first',t:'n'},{id:'review-next',t:'n'},...(prior?[{id:'review-third',t:'n'}]:[])]}]});
-    }""",prior_review)
+    }""",prior_review or finished_review=="stopped")
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
@@ -759,7 +764,7 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
       const reply=id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'confirm these intervals'}}));
       reply(old.id);reply(current.id);reply(current.id);
     }""")
-    await expect(page.get_by_text(f"Go hard · Round 1 of {3 if prior_review else 2}",exact=True)).to_be_visible()
+    await expect(page.get_by_text(f"Go hard · Round 1 of {3 if prior_review or finished_review=="stopped" else 2}",exact=True)).to_be_visible()
     assert await page.evaluate("()=>cardioBridge.filter(m=>m.type==='restCancel').length")==native_rest_cancels+1
     reads=lambda:page.evaluate("()=>RWDB.get('kv','active')")
     prompts=lambda:page.evaluate("()=>__said.filter(x=>x.includes('average heart rate'))")
@@ -767,9 +772,113 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
     async def result(id,bpm):
         await page.evaluate("""([id,bpm])=>dispatchEvent(new CustomEvent('rw-guided-result',
           {detail:{id,text:'My heart rate was '+bpm+' BPM'}}))""",[id,bpm])
-    async def reach_boundary():
-        left=await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
-        await page.clock.fast_forward(left+250)
+    async def reach_boundary(phase=None,index=None):
+        if finished_review:
+            actual=await page.evaluate("""()=>{const t=window.__rw.state.ACTIVE.interval;
+              return t&&{phase:t.phase,index:t.index,left:t.end-Date.now()};
+            }""")
+            assert actual and actual["phase"]==phase and actual["index"]==index and actual["left"]>0,actual
+            await page.clock.fast_forward(actual["left"]+250)
+        else:
+            left=await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
+            await page.clock.fast_forward(left+250)
+    if finished_review:
+        async def say(id,text):
+            await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+        async def wake():
+            count=len(await calls())
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            await page.wait_for_function("n=>cardioBridge.filter(m=>m.type==='guidedListen').length===n+1",arg=count)
+            return (await calls())[-1]["id"]
+        total=3 if finished_review=="stopped" else 2
+        for index in (1,2):
+            # Let the prior boundary's real IndexedDB write and render settle
+            # without advancing the frozen clock into another timer phase.
+            await expect(page.get_by_text(f"Go hard · Round {index} of {total}",exact=True)).to_be_visible()
+            await reach_boundary("work",index-1)
+            await expect(page.get_by_text(f"Recover · Round {index} of {total}",exact=True)).to_be_visible()
+            await page.clock.run_for(450)
+            await say((await calls())[-1]["id"],"skip")
+            await reach_boundary("recovery",index-1)
+        if finished_review=="stopped":
+            await expect(page.get_by_text("Go hard · Round 3 of 3",exact=True)).to_be_visible()
+            await page.locator("#intervalTimer [data-act=stopIntervals]").click()
+            await page.wait_for_function("async()=>!(await RWDB.get('kv','active')).interval")
+            stopped=await reads()
+            await page.goto(BASE+"/#coach")
+            coach=lambda words:page.evaluate("words=>window.__rw.coachVoiceChange(words)",words)
+            assert (await coach("Drop the last set")).get("pending")
+            assert (await coach("Yes")).get("saved")
+            trimmed=await reads()
+            rows=trimmed["exercises"][0]["sets"]
+            assert len(rows)==trimmed["exercises"][0]["target"]["sets"]==2
+            assert rows==stopped["exercises"][0]["sets"][:2]
+            assert all(z["done"] and z["intervalClockId"]==rows[0]["intervalClockId"] and z["intervalClockRound"]==i for i,z in enumerate(rows))
+        else:
+            await page.wait_for_function("async()=>!(await RWDB.get('kv','active')).interval")
+            if finished_review=="legacy":
+                await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+                  delete w.exercises[0].sets[1].finishedIntervalClock;await RWDB.put('kv','active',w);}""")
+        await page.goto(BASE+"/#train")
+        await page.reload()
+        await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+        await page.get_by_role("button",name="Resume Guided Coach",exact=True).click()
+        status=page.locator("#guidedStatus")
+        before=await reads()
+        rows=before["exercises"][0]["sets"]
+        proof=rows[-1].get("finishedIntervalClock")
+        if finished_review in ("stopped","legacy"):
+            assert not proof
+        else:
+            assert rows[-1]["intervalClockId"]==proof["clockId"] and proof["rows"]==[z["id"] for z in rows]
+        old=await wake()
+        await say(old,"Log 151 as my heart rate for interval 2")
+        await expect(status).to_contain_text("No interval heart rate was logged")
+        assert await reads()==before
+        request=await wake()
+        await say(request,"Log 151 as my heart rate for interval 2 of Spin bike")
+        if finished_review in ("stopped","legacy"):
+            await expect(status).to_contain_text("No interval heart rate was logged")
+            assert await reads()==before
+        else:
+            await expect(status).to_contain_text("Review interval 2 of Spin bike")
+            await page.clock.run_for(450)
+            assert any("Interval 2 of Spin bike" in words and "151 beats per minute" in words for words in await page.evaluate("()=>__said"))
+            assert (await calls())[-1]["id"]==request and await reads()==before
+            await say(old,"Confirm this interval heart rate")
+            await say(request,"Confirm this interval heart rate")
+            assert await reads()==before
+            if finished_review=="duplicate":
+                await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+                  w.exercises.push({...structuredClone(w.exercises[0]),uid:'another-same-bike'});
+                  await RWDB.put('kv','active',w);}""")
+            if finished_review=="hidden":
+                await page.evaluate("""()=>{const write=RWDB.compareAndPutActive;
+                  RWDB.compareAndPutActive=(expected,draft,opts)=>opts?.lease?new Promise(resolve=>{
+                    window.releaseFinishedBpm=()=>resolve(write(expected,draft,opts));
+                  }):write(expected,draft,opts);
+                }""")
+            unchanged=await reads()
+            confirm=await wake()
+            await say(confirm,"Confirm this interval heart rate")
+            if finished_review=="hidden":
+                await page.wait_for_function("()=>!!window.releaseFinishedBpm")
+                await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+                  document.dispatchEvent(new Event('visibilitychange'));releaseFinishedBpm();}""")
+            if finished_review=="saved":
+                await expect(status).to_contain_text("Saved 151 BPM for interval 2 of Spin bike")
+                after=await reads()
+                assert after["exercises"][0]["sets"][1].pop("hr")=="151"
+                assert after==before
+            else:
+                await page.clock.run_for(450)
+                assert await reads()==unchanged
+                assert not any("Saved 151 BPM" in words for words in await page.evaluate("()=>__said"))
+        assert not await page.evaluate("()=>RWDB.all('sessions')")
+        assert not errors and not unexpected,(errors,unexpected)
+        await ctx.close()
+        print(f"PASS finished interval BPM Shortcut: {finished_review}")
+        return
     if prior_review:
         async def say(id,text):
             await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
@@ -1291,6 +1400,8 @@ async def main():
             await successive_spoken_interval_readings(browser,prior_review=mode)
         await failed_spoken_interval_reading(browser)
         await failed_spoken_interval_reading(browser,interrupted_write=True)
+        for mode in ("saved","stopped","legacy","duplicate","hidden"):
+            await successive_spoken_interval_readings(browser,finished_review=mode)
         await failed_spoken_interval_reading(browser,paused_recovery=True)
         await browser.close()
     print(f"PASS Chromium: {work}s/{rec}s intervals say 3-2-1 before each phase change; switch in Settings silences it and persists; cumulative readings preserve raw values, calculate from a confirmed start, and chart comparable readings; returning after expired hidden timers reconciles progress without late chimes; paused intervals survive reload without false chimes or extra records; delayed chimes only play for the current boundary")
