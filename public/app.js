@@ -698,7 +698,12 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
     stopPrivateWorkoutDictation("Workout data changed in another window. Your draft is unchanged.");
   // The sheet defers normal refresh. Do not keep a step lease or alarm on a
   // possibly replaced workout; the other-window event identifies only its store.
-  if(event?.store==="kv")phaseGuideController?.invalidate?.();
+  if(event?.store==="kv"){
+    phaseGuideController?.invalidate?.();
+    privatePhysicalReadbackRevision++;
+    closePrivatePhysicalReadback();
+    window.dispatchEvent(new Event("rw-private-physical-readback-revoke"));
+  }
   queueOtherWindowRefresh();
 });
 document.addEventListener("focusout", () => { if (otherWindowChanged) queueOtherWindowRefresh(); });
@@ -10597,7 +10602,7 @@ function liveCoach(previewOnly = false, wakeStart = false) {
         releaseGuidance.revokeUnrelatedReview?.();
         scopedReadOnlyAt=Date.now();
         const text=await coachPrivateProfileReadback(localIntent,ACTIVE);
-        return signal.aborted?null:{text,quiet:true};
+        return signal.aborted?null:{text,quiet:true,privateProfileReadback:localIntent.type==="get_saved_physical_field"};
       }
       const gymRead=localIntent.type==="get_workout_equipment"&&localIntent.scope==="gym"?coachGymSelectionReadback(ACTIVE):null;
       const wakeRecap=()=>wakeStart&&options?.wakeCaptureCurrent?.()===true&&!signal.aborted&&
@@ -15071,10 +15076,12 @@ async function ask(q,{typedHere=false}={}) {
     if(privateCoachProfileRead(profileRead)){
       const path=location.hash, visit=exactSidedHistoryVisit, foreground=timerAudioVisit;
       const answer=await coachPrivateProfileReadback(profileRead,ACTIVE);
-      if(location.hash===path&&route()==="coach"&&!document.hidden&&visit===exactSidedHistoryVisit&&foreground===timerAudioVisit)
-        sheet(`<div class="stack"><h2>Private profile readback</h2>
+      if(location.hash===path&&route()==="coach"&&!document.hidden&&visit===exactSidedHistoryVisit&&foreground===timerAudioVisit){
+        const panel=sheet(`<div class="stack"><h2>Private profile readback</h2>
           <p role="status">${esc(answer)}</p><p class="small mute">Shown on this device. This readback isn’t saved to chat.</p>
           <button type="button" class="btn" data-act="close">Done</button></div>`);
+        if(profileRead.type==="get_saved_physical_field")panel.dataset.privatePhysicalRead="true";
+      }
       return;
     }
     if(coachSetNoteRequested(q)){await showCoachSavedSetNote(q);return;}
@@ -15457,9 +15464,48 @@ function proposeShort(mins) {
 function confirmedEquipment(list){
   return [...new Set((Array.isArray(list)?list:[]).filter(key=>typeof key==="string"&&key!=="bw"&&Object.hasOwn(RW.EQUIP,key)))].sort();
 }
-const privateCoachProfileRead=action=>action?.type==="get_saved_training_restrictions"||
+const privateCoachProfileRead=action=>action?.type==="get_saved_physical_field"||action?.type==="get_saved_training_restrictions"||
   action?.type==="get_workout_equipment"&&action.scope==="workout"&&action.privateRead===true;
+let privatePhysicalReadbackRevision=0;
+const savedCoachPhysicalFields=Object.freeze({
+  age:["age",1,120],heightIn:["height",12,110],weightLb:["body weight",20,1500],
+  goalWeightLb:["goal weight",20,1500],bodyFatPct:["body fat",0,100]
+});
+function savedCoachPhysicalNumber(profile,field){
+  const raw=profile?.[field], [,min,max]=savedCoachPhysicalFields[field];
+  if(typeof raw!=="number"&&(typeof raw!=="string"||!/^\d+(?:\.\d+)?$/.test(raw.trim())))return null;
+  const n=Number(raw);
+  return Number.isFinite(n)&&n>=min&&n<=max&&(field!=="age"||Number.isInteger(n))?n:null;
+}
+async function coachSavedPhysicalReadback(field){
+  const unavailable="I couldn’t verify that saved profile value. Open Profile to check.";
+  if(!Object.hasOwn(savedCoachPhysicalFields,field))return unavailable;
+  const owner=S.profile, revision=privatePhysicalReadbackRevision;
+  // Compare the bounded, named field and save stamp, not anything from notes,
+  // logs/history, a birth date or another source. Do not display across a
+  // late profile load/replacement even when the original read succeeded.
+  const proof=profile=>JSON.stringify([profile?.profileUpdatedAt??null,savedCoachPhysicalNumber(profile,field)]);
+  const basis=proof(owner);
+  try{
+    const first=await RWDB.get("kv","state"), latest=await RWDB.get("kv","state");
+    if(privatePhysicalReadbackRevision!==revision||S.profile!==owner||proof(S.profile)!==basis||proof(first?.profile)!==basis||proof(latest?.profile)!==basis||
+       latest?.settings?.units!==first?.settings?.units)return unavailable;
+    const value=savedCoachPhysicalNumber(latest?.profile,field), label=savedCoachPhysicalFields[field][0];
+    if(value===null)return `No valid ${label} is saved in your fitness profile.`;
+    const metric=latest?.settings?.units==="kg", one=n=>Math.round(n*10)/10;
+    const amount=field==="age"?value+" years":field==="heightIn"?(metric?one(value*2.54)+" cm":one(value)+" inches"):
+      field==="bodyFatPct"?one(value)+"%":metric?one(value*KG)+" kg":one(value)+" lb";
+    return `Saved ${label}: ${amount}.`;
+  }catch{return unavailable;}
+}
+function closePrivatePhysicalReadback(){
+  if($("#sheet")?.dataset.privatePhysicalRead==="true")closeSheet();
+}
+window.addEventListener("hashchange",closePrivatePhysicalReadback);
+window.addEventListener("pagehide",closePrivatePhysicalReadback);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)closePrivatePhysicalReadback();});
 async function coachPrivateProfileReadback(action,workout){
+  if(action.type==="get_saved_physical_field")return coachSavedPhysicalReadback(action.field);
   if(action.type==="get_saved_training_restrictions"){
     try{
       const profile=(await RWDB.get("kv","state"))?.profile;

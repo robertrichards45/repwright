@@ -486,10 +486,17 @@ window.RWLiveCoach = (() => {
           "I couldn’t verify the timed hold. Nothing was logged.";
       }
     }
+    let privateProfileStatus=null;
+    function clearPrivateProfileStatus(){
+      if(privateProfileStatus!==null&&status.textContent===privateProfileStatus)
+        status.textContent="Private profile readback closed.";
+      privateProfileStatus=null;
+    }
     async function runTurn(current, words, spoken, assistanceLease) {
       try {
         const isCurrent = () => current === speech && !document.hidden && dialog.isConnected;
         if(spoken&&(!isCurrent()||current.controller.signal.aborted||call))return;
+        clearPrivateProfileStatus();
         if (!words) { status.textContent = "No check-in heard. Tap to try again."; return; }
         if(spoken&&current.feedbackShortcut){
           const result=await current.feedbackShortcut.apply(words);
@@ -620,6 +627,7 @@ window.RWLiveCoach = (() => {
         if (!isCurrent()) return;
         if (key || local) {
           status.textContent = local?.text || "Check for a new feedback prompt.";
+          if(local?.privateProfileReadback===true)privateProfileStatus=status.textContent;
           if (key && local?.retryFeedback && feedback?.get()?.key === key && feedbackText) {
             // Keep already recognized words on this exact workout prompt, not in AI
             // conversation history. The athlete can review, edit, or explicitly retry.
@@ -1285,6 +1293,7 @@ window.RWLiveCoach = (() => {
         listenOnce(undefined,false,false,false,draft);
     };
     const background = () => {
+      if(document.hidden)clearPrivateProfileStatus();
       if (document.hidden && (call || speech || playback || readingFeedback || setDraft)) stop("Voice stopped when BeyondRep left the foreground.", "background", {hidden:true});
       else if (!document.hidden&&getLiveStartBlock) refreshLiveAvailability();
       else if (feedbackCard) controls();
@@ -1304,6 +1313,7 @@ window.RWLiveCoach = (() => {
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("rw-guided-result", receiveSpeech);
+      window.removeEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
       window.removeEventListener("rw-guided-wake", wakeConfirmShortcut);
       window.removeEventListener("rw-coach-readiness", refreshLiveAvailability);
       document.removeEventListener("visibilitychange", background);
@@ -1319,6 +1329,7 @@ window.RWLiveCoach = (() => {
     window.addEventListener("hashchange", leave);
     window.addEventListener("pagehide", leave);
     window.addEventListener("rw-guided-result", receiveSpeech);
+    window.addEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
     if(wakeOrdinarySet||feedback?.prepareShortcut)window.addEventListener("rw-guided-wake", wakeConfirmShortcut);
     if(getLiveStartBlock)window.addEventListener("rw-coach-readiness",refreshLiveAvailability);
     document.addEventListener("visibilitychange", background);
