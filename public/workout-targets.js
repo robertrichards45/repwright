@@ -28,6 +28,12 @@
     }
     return result;
   }
+  function editableTargets(state){
+    const rows=list(state);
+    if(state!=null&&(!Array.isArray(state.targets)||rows.length!==state.targets.length))
+      throw Error('Existing workout targets need review before editing. No targets changed.');
+    return rows;
+  }
   function countWorkouts(sessions,start,end,now){
     const seen=new Set();
     for(const s of Array.isArray(sessions)?sessions:[]){
@@ -38,7 +44,7 @@
     return seen.size;
   }
   function add(state,input,sessions,now){
-    const day=ordinal(dateKey(now)),current=list(state);
+    const day=ordinal(dateKey(now)),current=editableTargets(state);
     if(day===null)throw Error('The device date is not valid.');
     if(current.length>=MAX)throw Error('Remove a target before adding another.');
     if(current.some(x=>x.id===input.id))throw Error('That target already exists.');
@@ -47,7 +53,7 @@
     return {targets:[...current,normalized({...input,baseline,baselineThrough})]};
   }
   function remove(state,id){
-    const current=list(state);
+    const current=editableTargets(state);
     if(!current.some(x=>x.id===id))throw Error('That target was not found.');
     return {targets:current.filter(x=>x.id!==id)};
   }
