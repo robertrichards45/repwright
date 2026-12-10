@@ -708,7 +708,7 @@ window.RWLiveCoach = (() => {
     }
 
     // BR3-20: why the call ended goes to the incident journal; deliberate endings are classified as such there.
-    function stop(message, reason = "user-end", evidence = {}) {
+    function stop(message, reason = "user-end", evidence = {}, musicReleaseReason = reason) {
       const previous = call;
       const checkIn = previous && feedback?.get();
       if (previous) quietHandoff = true;
@@ -740,7 +740,7 @@ window.RWLiveCoach = (() => {
         previous.stream?.getTracks().forEach(track => {try{track.stop();}catch{}});
         try{previous.events?.close();}catch{}
         try{previous.peer?.close();}catch{}
-        try{previous.releaseLocalMusic?.(reason);}catch{}
+        try{previous.releaseLocalMusic?.(musicReleaseReason);}catch{}
       }
       if(usedAudio)onAudioReleased?.();
       if (limitNotice) { limitNotice.hidden = true; limitNotice.textContent = ""; }
@@ -1138,6 +1138,13 @@ window.RWLiveCoach = (() => {
       if (event.isTrusted && !document.hidden) endForegroundCall();
       useText();
     };
+    if(!previewOnly)dialog.querySelector('a[href="#settings/coach"]')?.addEventListener?.("click",event=>{
+      // Only the explicit same-tab link hands the local track back to Train.
+      // Other sheet disposal and route changes keep their passive behavior.
+      if(call&&dialog.isConnected&&!document.hidden&&event.isTrusted&&!event.defaultPrevented&&
+         event.button===0&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey)
+        stop("Conversation ended.","user-end",{},"coach-settings");
+    });
     const background = () => {
       if (document.hidden && (call || speech || playback || readingFeedback || setDraft)) stop("Voice stopped when BeyondRep left the foreground.", "background", {hidden:true});
       else if (!document.hidden&&getLiveStartBlock) refreshLiveAvailability();
