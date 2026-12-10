@@ -1097,7 +1097,7 @@ VIEWS.today = () => {
     <div class="fp-quick"><a class="fp-qa" href="#build">${ic("coach",20)}<b>Build a plan with Coach</b><span>Answer a few questions; review before anything is saved.</span></a>
       <a class="fp-qa" href="#build/manual">${ic("train",20)}<b>Build my own</b><span>Choose days and exercises yourself.</span></a>
       <a class="fp-qa" href="#connect">${ic("progress",20)}<b>Bring my history</b><span>Import a Strong CSV or a BeyondRep backup.</span></a>
-      <button class="fp-qa" data-act="startEmpty">${ic("plus",20)}<b>Start a blank workout</b><span>Log as you go. No plan needed.</span></button></div>
+      <button class="fp-qa" data-act="startEmpty" aria-label="Start blank workout">${ic("plus",20)}<b>Start blank workout</b><span>Log as you go. No plan needed.</span></button></div>
     <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#settings">Restore a backup</a></div>
   </section>` : "";
   const ns = nx ? nx.day : null;
@@ -2762,9 +2762,10 @@ VIEWS.train = () => {
   const A = ACTIVE;
   if (!A) {
     const p = prog(); const wk = curWeek(); const b = p && blockFor(p, wk);
-    return `<div class="stack"><h1>Train</h1>
-    ${b ? `<div class="card"><div class="row between"><h3>Week ${wk} sessions</h3><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a, c) => ((a.dow + 6) % 7) - ((c.dow + 6) % 7)).map(d => `<button class="li" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${d.items.filter(i => i.kind !== "warmup").length} exercises · about ${estMinutes(d)} min</span></span>${ic("train")}</button>`).join("")}</div></div>` : ""}
-    <div class="row"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button>${SESS.length ? `<a class="btn" href="#history">Repeat a past session</a>` : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
+    return `<div class="stack train-ready"><h1>Train</h1>
+    ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${d.items.filter(i => i.kind !== "warmup").length} exercises · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
+    : `<section class="card train-schedule"><h2>No active plan</h2><p class="mute">Start a workout or choose a plan.</p><a class="btn" href="#plan">View plans</a></section>`}
+    <div class="row train-tools"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
   }
   const busy = A.exercises.filter(e => !e.skipped);
   const next = guide.enabled()?guidedNextOpenSet():nextOpenSet();
@@ -2772,11 +2773,24 @@ VIEWS.train = () => {
   const progression = busy.filter(e => e.kind === "strength").map(e => ({
     exercise:e, evidence:RWProgression.suggest(SESS, e.exId, e.target, A.programId)
   })).filter(x => x.evidence);
+  const totalSets = busy.reduce((total, exercise) => total + exercise.sets.length, 0);
+  const loggedSets = busy.reduce((total, exercise) => total + exercise.sets.filter(set => set.done).length, 0);
   return `<div class="stack logger">
-  <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2></div>
-  ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}</div>
-  <div class="row">
-  <button class="btn sm" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button><a class="btn sm" href="#plan">Switch plan</a><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div>
+  <section class="card train-overview" aria-label="Workout progress">
+    <div class="row between train-heading"><div><span class="tag">In progress</span><h1>${esc(A.name)}</h1></div>
+      <button class="btn pri" data-act="finishW">Finish</button></div>
+    ${totalSets ? `<div class="train-progress"><label for="trainSets">${loggedSets} of ${totalSets} sets logged</label><progress id="trainSets" value="${loggedSets}" max="${totalSets}"></progress></div>` : '<p class="small mute">Add an exercise to start logging sets.</p>'}
+    <div class="row train-tools">
+      <button class="btn sm" data-act="addEx">${ic("plus",18)} Add exercise</button>
+      <button class="btn sm" data-act="adjust">Adjust today</button>
+      ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
+    </div>
+  </section>
+  <div class="row train-secondary">
+    <button class="btn sm ghost" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button>
+    <a class="btn sm ghost" href="#plan">Switch plan</a>
+    <button class="btn sm ghost" data-act="cancelW">Discard</button>
+  </div>
   ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
   ${A.equipmentToday?.version===1 ? `<p class="small mute">Equipment confirmed for this workout: ${esc(confirmedEquipment(A.equipmentToday.available).map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only")}.</p>` : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
@@ -2792,10 +2806,9 @@ VIEWS.train = () => {
     return step ? `Consider adding ${step} ${evidence[0].unit} — your saved weight jump — to reach ${Math.round((Number(evidence[0].weight) + step) * 100) / 100} ${evidence[0].unit}.`
       : "Consider the smallest load increase your equipment allows."; })()} You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
-  <button class="btn block" data-act="addEx">${ic("plus",18)} Add exercise</button>
   </div>
-  <div class="thumbbar" id="thumbbar">
-    <div class="row between"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
+  <div class="thumbbar train-dock" id="thumbbar">
+    <div class="row between train-dock-tools"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
     ${premiumBridge?.musicRecoveryMarkup?.()||""}
     <p id="cardioCompletion" role="status" class="small mute" style="margin:0" ${cardioCompletionText(A)?"":"hidden"}>${esc(cardioCompletionText(A))}</p>
     <p id="restCompletion" role="status" class="small mute" style="margin:0" ${restCompletionText(A) ? "" : "hidden"}>${esc(restCompletionText(A))}</p>

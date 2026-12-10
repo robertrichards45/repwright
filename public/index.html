@@ -238,6 +238,26 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 .impday{margin:10px 0}.imp{width:100%;border-collapse:collapse;font-size:calc(14px * var(--ts,1))}.imp td{padding:6px 4px;border-top:1px solid var(--line)}.imp td.num{white-space:nowrap;text-align:right;font-size:calc(17px * var(--ts,1))}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .logger{padding-bottom:195px}
+.train-overview{display:grid;gap:14px;padding:16px;border-color:color-mix(in srgb,var(--acc) 34%,var(--line));background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--acc) 11%,transparent),transparent 64%),var(--surf)}
+.train-heading{align-items:start}
+.train-heading>div{flex:1;min-width:0}
+.train-heading h1{margin:6px 0 0;overflow-wrap:anywhere;font-size:calc(27px * var(--ts,1))}
+.train-heading>.btn{min-height:44px;flex:none}
+.train-progress{display:grid;gap:5px;font-size:calc(13px * var(--ts,1));font-weight:600;color:var(--mute)}
+.train-progress progress{display:block;width:100%;height:7px;border:0;border-radius:12px;overflow:hidden;background:var(--card2);color:var(--acc);accent-color:var(--acc)}
+.train-progress progress::-webkit-progress-bar{background:var(--card2)}
+.train-progress progress::-webkit-progress-value{background:var(--acc);border-radius:12px}
+.train-tools,.train-secondary{gap:6px}
+.train-secondary .btn{min-height:44px}
+.train-secondary [data-act=cancelW]{margin-inline-start:auto}
+.train-schedule h2{margin:0;font-size:calc(19px * var(--ts,1))}
+.train-schedule .train-session{min-height:62px;text-align:left}
+.train-schedule .train-session>svg{color:var(--acc);flex:none}
+.train-dock-tools{gap:2px 8px}
+.train-dock-tools>.row{gap:2px}
+.train-dock .tb-main{border-top:1px solid var(--line);padding-top:6px}
+@media(min-width:900px){.train-dock{padding-inline:max(16px,calc((100% - 1060px)/2))}}
+
 .sets .pv{background:none;border:0;color:var(--mute);font-size:calc(13px * var(--ts,1));cursor:pointer;min-height:36px;padding:0 4px}.sets .pv:disabled{cursor:default}
 .sets .typ.w{color:var(--warn)}.sets .typ.d{color:var(--gold)}
 .sets tr.warm td input{border-style:dashed;border-color:var(--line)}

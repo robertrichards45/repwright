@@ -51,6 +51,10 @@ async def main():
         await page.get_by_role("link", name="Resume workout", exact=True).click()
         await expect(page.locator("[data-act=finishW]").first).to_be_visible()
         assert await page.evaluate("() => window.__rw.state.ACTIVE.id") == active["id"]
+        overview = page.get_by_role("region", name="Workout progress")
+        await expect(overview.get_by_role("progressbar", name="0 of 5 sets logged")).to_have_attribute("value", "0")
+        await expect(overview.get_by_role("button", name="Add exercise")).to_be_visible()
+        await expect(page.locator("#thumbbar").get_by_role("button", name="Log set")).to_be_visible()
         names = [e["name"] for e in active["exercises"]]
         assert names[0] == "Barbell bench press" and len(names) == 3, names
         cardio = next(i for i, e in enumerate(active["exercises"]) if e["kind"] == "cardio")
@@ -64,6 +68,7 @@ async def main():
             if await sk.count(): await sk.first.click(); await page.wait_for_timeout(100)
         # Bench: both sets at a heavier weight; curl untouched; cardio minutes logged with no distance.
         await strength(0, 0, "140", "8"); await strength(0, 1, "140", "7")
+        await expect(overview.get_by_role("progressbar", name="2 of 5 sets logged")).to_have_attribute("value", "2")
         await page.locator(f'input[data-ei="{cardio}"][data-si="0"][data-in="min"]').fill("10")
         await page.locator(f'[data-act=doneSet][data-ei="{cardio}"][data-si="0"]').click(); await page.wait_for_timeout(300)
         sk = page.get_by_role("button", name="Skip", exact=True)
