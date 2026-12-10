@@ -53,3 +53,15 @@ test('target backup merge retains local conflicts, bounds capacity and rejects m
  assert.throws(()=>G.mergeBackup(local,{targets:[{...other.targets[0],count:-5}]}),/Invalid workout targets/);
  assert.throws(()=>G.mergeBackup(local,null),/Invalid workout targets/);
 });
+
+test('backup restore never silently drops malformed or duplicate local workout targets',()=>{
+ const now=at(12,7), valid=G.add(null,raw,[],now), entry=valid.targets[0];
+ const incoming=G.add(null,{...raw,id:'new-target'},[],now);
+ for(const local of [{targets:[entry,{id:'broken'}]},{targets:[entry,entry]},{targets:[entry,...Array.from({length:8},(_,i)=>({...entry,id:'more-'+i}))]},{}]){
+   const before=JSON.stringify(local);
+   assert.throws(()=>G.mergeBackup(local,incoming),/Existing workout targets need review/);
+   assert.equal(JSON.stringify(local),before);
+ }
+ assert.equal(G.mergeBackup(null,incoming).added,1);
+ assert.equal(G.mergeBackup({targets:[]},incoming).added,1);
+});
