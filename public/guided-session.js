@@ -1,7 +1,7 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,nextSetIdentityRequested,readNextSetIdentity,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
-    const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice"||p?.kind==="warmup-set-voice"||p?.kind==="occupied-substitute-voice";
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,nextSetIdentityRequested,readNextSetIdentity,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, prepareGuidedCardioSplit, prepareGuidedFutureCardioSplit, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice"||p?.kind==="warmup-set-voice"||p?.kind==="occupied-substitute-voice"||p?.kind==="cardio-split-voice";
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
@@ -2874,6 +2874,64 @@ window.RWGuidedSession = (() => {
            listenId!==recognized||Date.now()>=now+5000)return;
         const message=`The exact set ${undoKind} was undone.`;
         return say(message,true,false,true,message);
+      }
+      const splitReply=/^(confirm|cancel) this (future )?cardio split[.!]?$/i.exec(text.trim());
+      const splitRequest=scopedReviewOrigin?window.RWCoachActions?.parseCardioSplit?.(text):null;
+      const splitNoWrite="Request a fresh exact Guided Shortcut cardio split review. Nothing changed.";
+      if(splitReply){
+        const scope=session,pending=scope.pending,recognition=listenId;
+        if(scope.localTurn)scope.localTurn.quiet=true;
+        if(pending?.kind!=="cardio-split-voice"||pending.future!==!!splitReply[2])return status(splitNoWrite);
+        const foreground=origin=>canSpeakPrivateGuidedReadback(origin)&&listenId===recognition&&
+          !scope.stationChoice&&!phaseCue(currentSet())&&!resting()&&Date.now()<pending.review.expiry;
+        scope.pending=null;
+        render();
+        if(!nativeReview||expectedPrompt||!pending.ready||!foreground(pending.origin)||
+           splitReply[1].toLowerCase()==="cancel")return status(splitNoWrite);
+        scope.applying=true;
+        let result;
+        try{result=await pending.review.apply(()=>foreground(pending.origin));}
+        catch{result={reason:"unverified",message:"I couldn’t verify whether the cardio split was saved. Check Train."};}
+        finally{scope.applying=false;}
+        const active=state().ACTIVE,old=pending.origin.workout;
+        if(result?.ok&&active?.id===old.id&&active.start===old.start&&workoutTarget(active)===(pending.future?pending.origin.workoutKey:result.undo?.after)&&
+           foreground({...pending.origin,workout:active})){
+          const message=pending.future?"The exact future cardio split was saved to your plan. This workout was not changed.":
+            "The exact cardio split was saved for this workout only.";
+          return say(message,true,false,true,message);
+        }
+        if(foreground(pending.origin))return status(result?.reason==="unverified"?result.message:splitNoWrite);
+        return;
+      }
+      if(session.splitApprovalFence&&separateSetRestReply(text)){
+        if(session.pending?.kind==="cardio-split-voice"){session.pending=null;render();}
+        return status(splitNoWrite);
+      }
+      if(!splitRequest)delete session.splitApprovalFence;
+      if(splitRequest){
+        const scope=session,origin=scopedReviewOrigin,recognized=listenId,now=Date.now(),workout=state().ACTIVE;
+        scope.splitApprovalFence=true;
+        if(scope.localTurn)scope.localTurn.quiet=true;
+        const visible=()=>canSpeakPrivateGuidedReadback(origin)&&listenId===recognized&&!scope.stationChoice&&
+          !phaseCue(currentSet())&&!resting()&&optionalWorkoutCueAudioReady?.()===true;
+        if(!nativeReview||expectedPrompt||scope.pending||!origin||origin.workoutKey!==workoutTarget(workout)||
+           now<origin.started||now-origin.started>=18000||!visible())return status(splitNoWrite);
+        scope.applying=true;
+        try{
+          const future=splitRequest.splitScope==="future"&&!splitRequest.split?.error;
+          const prepare=future?prepareGuidedFutureCardioSplit:prepareGuidedCardioSplit;
+          const review=await prepare?.(splitRequest,workout,visible);
+          if(!visible())return;
+          if(!review||review.error)return status(review?.error||splitNoWrite);
+          const pending=scope.pending={kind:"cardio-split-voice",origin,review,future,ready:false};
+          render();
+          const spoken=await say(review.detail,true,false,true,review.detail+
+            (future?" Use a fresh Guided Shortcut. Say confirm, followed by the words this future cardio split.":
+              " Use a fresh Guided Shortcut. Say confirm, followed by the words this cardio split."));
+          if(visible()&&scope.pending===pending&&spoken){pending.ready=true;return;}
+          if(scope.pending===pending){scope.pending=null;render();return status(splitNoWrite);}
+        }finally{scope.applying=false;}
+        return;
       }
       const occupiedReply=/^(confirm|cancel) this occupied substitute[.!]?$/i.exec(text.trim());
       const occupiedLead=/^pick a substitute for this occupied exercise[.!]?$/i.test(text.trim());

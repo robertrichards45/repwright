@@ -354,7 +354,7 @@ window.RWDB = (() => {
         };
       });
     },
-    compareAndPutScheduledProgram: async (id,expected,next,{startDate,validFrom=0,validUntil,dayOverridesKey,matchesOccurrence,dayStart})=>{
+    compareAndPutScheduledProgram: async (id,expected,next,{startDate,validFrom=0,validUntil,dayOverridesKey,matchesOccurrence,dayStart,lease})=>{
       const db=await open();
       return new Promise((resolve,reject)=>{
         const exact=typeof matchesOccurrence==="function";
@@ -373,7 +373,7 @@ window.RWDB = (() => {
           const program=programs.get(id);
           program.onsuccess=()=>{
             if(JSON.stringify(program.result)!==expected||next?.id!==id||!inWindow())return;
-            const write=()=>{if(inWindow())programs.put(next,id).onsuccess=()=>{saved=true;};};
+            const write=()=>{if(inWindow()&&(lease===undefined||typeof lease==="function"&&lease()===true))programs.put(next,id).onsuccess=()=>{saved=true;};};
             if(!exact){write();return;}
             const active=state.get("active"),history=transaction.objectStore("sessions").getAll();
             history.onsuccess=()=>{

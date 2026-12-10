@@ -1481,6 +1481,208 @@ async def spoken_next_lift_identity(browser,mode):
     print(f"PASS exact next-lift identity: {mode}")
 
 
+async def spoken_exact_cardio_split(browser,mode):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":mode=="online","provider":"openai","passcode":False})
+        if r.request.method!="GET":
+            posts.append((r.request.url,r.request.post_data_json));return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.sameMic=[];window.sameWords=[];
+      window.ReactNativeWebView={postMessage:raw=>sameMic.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){sameWords.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate("""async mode=>{const S=window.__rw.state.S,now=Date.now();
+      Object.assign(S.settings,{aiConsent:false,guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
+        guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout',sound:false});
+      if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
+      S.profile.equipment=['el','bk','rw'];await RWDB.put('kv','state',S);
+      const item=(id,exId,name,min)=>({uid:id,exId,name,kind:'cardio',target:{sets:1,reps:min+' min',rest:0},
+        sets:[{id:id+'-row',t:'n',done:false,min:'',dist:''}]});
+      const exercises=[item('elliptical','elliptical-steady','Elliptical — steady',20),
+        item('bike','spin-bike-steady','Spin bike — steady',2),item('row','rowing-machine-steady','Rowing machine — steady',2)];
+      if(mode==='duplicate')exercises.push(item('second','elliptical-steady','Elliptical — steady',20));
+      await RWDB.put('kv','active',{id:'split-fixture',name:'Fixture workout',start:now-90000,swaps:[],restEnd:0,exercises});
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").uncheck()
+    await page.locator("#guideConfirmationMic").check()
+    await page.locator("#guideStart").click()
+    await expect(status).to_be_visible()
+    await page.clock.run_for(250)
+    await page.evaluate("()=>{sameWords.length=0;sameMic.length=0;}")
+    count=lambda:page.evaluate("()=>sameMic.filter(x=>x.type==='guidedListen').length")
+    words=lambda:page.evaluate("()=>sameWords")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    async def wake():
+        n=await count()
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>sameMic.filter(x=>x.type==='guidedListen').length===n+1",arg=n,timeout=3000)
+        return await page.evaluate("()=>sameMic.findLast(x=>x.type==='guidedListen').id")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+
+    before=await read()
+    request="Split the 20-minute elliptical block into 5-minute elliptical, 10-minute bike and 5-minute row machine"
+    await reply(await wake(),request+(" in this workout only" if mode!="ambiguous" else " today and going forward"))
+    if mode in ("confirmed","bare","stale"):
+        await expect(status).to_contain_text("This workout only: split the 20-minute elliptical")
+        await page.wait_for_function("()=>sameWords.some(w=>w.includes('Spin bike')&&w.includes('10 min')&&w.includes('this cardio split'))")
+    else:
+        await expect(status).to_contain_text("Nothing changed")
+        assert await words()==[]
+    assert await read()==before
+    read_expect=before
+    if mode=="stale":
+        read_expect=await page.evaluate("""async()=>{const workout=await RWDB.get('kv','active');
+          workout.exercises[1].target.note='New unrelated edit';await RWDB.put('kv','active',workout);return workout;}""")
+    await reply(await wake(),"yes" if mode in ("bare","optout","ambiguous") else "Confirm this cardio split")
+    if mode=="confirmed":
+        await expect(status).to_contain_text("The exact cardio split was saved for this workout only")
+        after=await read()
+        assert [(e["exId"],e["target"]["reps"]) for e in after["exercises"][:3]]==[
+            ("elliptical-steady","5 min"),("spin-bike-steady","10 min"),("rowing-machine-steady","5 min")]
+        assert after["exercises"][3:]==before["exercises"][1:]
+        assert {k:v for k,v in after.items() if k not in ("exercises","adjustLog")}=={k:v for k,v in before.items() if k not in ("exercises","adjustLog")}
+        assert len(after["adjustLog"])==len(before.get("adjustLog",[]))+1 and after["adjustLog"][-1]["title"].startswith("Split only Elliptical")
+        assert not any(z["done"] for e in after["exercises"] for z in e["sets"])
+    else:
+        await expect(status).to_contain_text("Nothing changed")
+        assert await read()==read_expect
+        assert not any("split was saved" in word for word in await words())
+    assert await count()==2 and not posts and not errors,(posts,errors)
+    await ctx.close()
+    print(f"PASS exact spoken cardio split: {mode}")
+
+
+async def spoken_future_cardio_split(browser,mode):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":mode=="online","provider":"openai","passcode":False})
+        if r.request.method!="GET":
+            posts.append((r.request.url,r.request.post_data_json));return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.sameMic=[];window.sameWords=[];
+      window.ReactNativeWebView={postMessage:raw=>sameMic.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){sameWords.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate("""async mode=>{const S=window.__rw.state.S,now=Date.now();
+      Object.assign(S.settings,{aiConsent:false,guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
+        guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout',sound:false});
+      if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
+      S.profile.equipment=['el','bk','rw'];await RWDB.put('kv','state',S);
+      const row={exId:'elliptical-steady',ex:'Elliptical — steady',kind:'cardio',reps:'20 min',sets:1,rest:0};
+      S.activeProgramId='plan';S.startDate='2026-12-07';S.dayOverrides={};delete S.pause;
+      await RWDB.put('kv','state',S);
+      await RWDB.put('programs','plan',{id:'plan',name:'Fixture plan',weeksTotal:3,revisions:[],blocks:[
+        {name:'Mon and Wed',weeks:[1,2,3],days:[{dow:1,name:'Monday',items:[row]},{dow:3,name:'Wednesday',items:[row]}]}]});
+      const item=(id,exId,name,min)=>({uid:id,exId,name,kind:'cardio',target:{sets:1,reps:min+' min',rest:0},
+        sets:[{id:id+'-row',t:'n',done:false,min:'',dist:''}]});
+      const exercises=[item('elliptical','elliptical-steady','Elliptical — steady',20),
+        item('bike','spin-bike-steady','Spin bike — steady',2),item('row','rowing-machine-steady','Rowing machine — steady',2)];
+      await RWDB.put('kv','active',{id:'split-fixture',name:'Fixture workout',start:now-90000,swaps:[],restEnd:0,exercises});
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").uncheck()
+    await page.locator("#guideConfirmationMic").check()
+    await page.locator("#guideStart").click()
+    await expect(status).to_be_visible()
+    await page.clock.run_for(250)
+    await page.evaluate("()=>{sameWords.length=0;sameMic.length=0;}")
+    count=lambda:page.evaluate("()=>sameMic.filter(x=>x.type==='guidedListen').length")
+    words=lambda:page.evaluate("()=>sameWords")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    async def wake():
+        n=await count()
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>sameMic.filter(x=>x.type==='guidedListen').length===n+1",arg=n,timeout=3000)
+        return await page.evaluate("()=>sameMic.findLast(x=>x.type==='guidedListen').id")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+
+
+    plan=lambda:page.evaluate("()=>RWDB.get('programs','plan')")
+    history=lambda:page.evaluate("()=>RWDB.all('sessions')")
+    active,prior,logs=await read(),await plan(),await history()
+    await reply(await wake(),"Split Monday’s 20-minute elliptical block into 5-minute elliptical, 10-minute bike, and 5-minute row machine going forward")
+    if mode=="optout":
+        await expect(status).to_contain_text("Nothing changed")
+        assert await words()==[]
+    else:
+        await expect(status).to_contain_text("Future Mondays only")
+        await page.wait_for_function("()=>sameWords.some(w=>w.includes('Future Mondays only')&&w.includes('10 min')&&w.includes('2 workouts'))")
+    assert await plan()==prior and await read()==active and await history()==logs
+    if mode=="hidden":
+        await page.evaluate("""()=>{
+          const put=RWDB.compareAndPutScheduledProgram;
+          RWDB.compareAndPutScheduledProgram=(id,expected,next,guard)=>{
+            Object.defineProperty(document,'hidden',{configurable:true,value:true});
+            return put(id,expected,next,{...guard,lease:()=>{
+              window.futureLeaseChecked=(window.futureLeaseChecked||0)+1;return guard.lease();
+            }}).then(result=>{window.futureWriteResult=result;return result;});
+          };
+        }""")
+    if mode=="moved":
+        await page.evaluate("""async()=>{const state=await RWDB.get('kv','state');
+          state.dayOverrides={'2026-12-14':{type:'rest'}};await RWDB.put('kv','state',state);}""")
+    if mode=="logged":
+        await page.evaluate("""()=>RWDB.put('sessions','matching-future',{id:'matching-future',programId:'plan',wk:2,dow:1,start:Date.now(),end:Date.now(),exercises:[]})""")
+        logs=await history()
+    await reply(await wake(),"yes" if mode in ("bare","optout") else
+        "Confirm this cardio split" if mode=="wrong-scope" else "Confirm this future cardio split")
+    if mode=="confirmed":
+        await expect(status).to_contain_text("The exact future cardio split was saved")
+        updated=await plan()
+        assert len(updated["revisions"])==len(prior["revisions"])+1
+        week1=next(b for b in updated["blocks"] if b["weeks"]==[1])
+        later=next(b for b in updated["blocks"] if b["weeks"]==[2,3])
+        assert week1["days"]==prior["blocks"][0]["days"] and later["days"][1]==week1["days"][1]
+        assert [(r["exId"],r["reps"]) for r in later["days"][0]["items"]]==[
+            ("elliptical-steady","5 min"),("spin-bike-steady","10 min"),("rowing-machine-steady","5 min")]
+    else:
+        if mode=="hidden":
+            await page.wait_for_function("()=>window.futureWriteResult===false&&window.futureLeaseChecked===1")
+        else:
+            await expect(status).to_contain_text("Nothing changed")
+        assert await plan()==prior
+        assert not any("split was saved" in word for word in await words())
+    assert await read()==active and await history()==logs and await count()==2 and not posts and not errors,(posts,errors)
+    await ctx.close()
+    print(f"PASS exact future spoken cardio split: {mode}")
+
+
 async def same_weight_shortcut_receipt(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
     posts=[]
@@ -3406,6 +3608,10 @@ async def main():
             await spoken_numbered_side(browser,mode)
         for mode in ("saved","online","bare","hidden","duplicate"):
             await spoken_amrap(browser,mode)
+        for mode in ("confirmed","bare","optout","duplicate","ambiguous","stale"):
+            await spoken_exact_cardio_split(browser,mode)
+        for mode in ("confirmed","bare","optout","wrong-scope","hidden","moved","logged"):
+            await spoken_future_cardio_split(browser,mode)
         for mode in ("sided","left","rest","optout","amrap","malformed","duplicate","timer","custom","warmup","warmup-skipped"):
             await spoken_next_lift_identity(browser,mode)
         await same_weight_review(browser)

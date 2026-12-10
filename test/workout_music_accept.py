@@ -191,11 +191,102 @@ async def wake_local_music_handoff(browser):
     print("PASS: mocked native named wakes preserve local music until fresh pause/resume commands and reject stale callbacks")
 
 
+async def apple_music_stays_in_train(browser):
+    """Exercise the in-app Apple Music path, with a simulated native library."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[]
+    async def local(route):
+        if not route.request.url.startswith(BASE+"/") or route.request.method not in ("GET","HEAD"):
+            blocked.append(route.request.url)
+            return await route.abort()
+        if route.request.url==BASE+"/api/health":
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.musicRequests=[];window.musicOpenCount=0;
+      window.open=()=>{musicOpenCount++;return null;};
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true};
+      window.ReactNativeWebView={postMessage:raw=>musicRequests.push(JSON.parse(raw))};
+      window.musicResult=(id,result)=>window.dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id,...result}}));
+    """)
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    await page.get_by_role("button",name="Add exercise",exact=True).click()
+    await page.locator("#pickSafe").uncheck()
+    await page.locator("#pickQ").fill("Barbell bench press")
+    await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises?.length===1")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    panel=page.get_by_role("dialog",name="Workout music",exact=True)
+    status=panel.locator("#rwAppleStatus")
+    await panel.get_by_role("button",name="Allow Apple Music access").click()
+    async def requested(count):
+        await page.wait_for_function("n=>musicRequests.filter(m=>m.type==='appleMusic').length===n",arg=count)
+        return await page.evaluate("()=>musicRequests.findLast(m=>m.type==='appleMusic')")
+    async def deliver(request,result):
+        await page.evaluate("([id,result])=>musicResult(id,result)",[request["id"],result])
+    auth=await requested(1)
+    assert auth["action"]=="authorize"
+    await deliver(auth,{"ok":False,"reason":"permission"})
+    await expect(status).to_have_text("Allow Apple Music access in Workout music first.")
+    await expect(panel).to_be_visible()
+    await expect(page).to_have_url(BASE+"/#train")
+    await panel.get_by_role("button",name="Allow Apple Music access").click()
+    grant=await requested(2)
+    assert grant["action"]=="authorize" and grant["id"]!=auth["id"]
+    await deliver(grant,{"ok":True})
+    await expect(status).to_have_text("Apple Music access is enabled.")
+    await panel.get_by_label("Find music").fill("Fixture training mix")
+    await panel.get_by_label("Search type").select_option("playlist")
+    await panel.get_by_role("button",name="Find and play",exact=True).click()
+    find=await requested(3)
+    assert (find["action"],find["kind"],find["term"])==("search","playlist","Fixture training mix")
+    await deliver(auth,{"ok":True,"state":"playing","title":"Invalid old result"})
+    await expect(status).to_have_text("Working…")
+    await deliver(find,{"ok":True,"state":"playing","title":"Fixture training mix"})
+    await expect(status).to_have_text("Playing: Fixture training mix")
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    async def dictate(words):
+        old=await page.evaluate("()=>musicRequests.filter(m=>m.type==='guidedListen').length")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await page.wait_for_function("n=>musicRequests.filter(m=>m.type==='guidedListen').length===n+1",arg=old)
+        await page.evaluate("""text=>{
+          const {id}=musicRequests.findLast(m=>m.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+        }""",words)
+    await dictate("Pause my workout music")
+    pause=await requested(4)
+    assert pause["action"]=="pause"
+    await deliver(pause,{"ok":True,"state":"paused","title":"Fixture training mix"})
+    await expect(page.locator("#guidedStatus")).to_contain_text("Paused: Fixture training mix")
+    await dictate("Resume my workout music")
+    resume=await requested(5)
+    assert resume["action"]=="resume" and resume["id"]!=pause["id"]
+    await deliver(resume,{"ok":True,"state":"playing","title":"Fixture training mix"})
+    await expect(page.locator("#guidedStatus")).to_contain_text("Playing: Fixture training mix")
+    await expect(page).to_have_url(BASE+"/#train")
+    assert len(ctx.pages)==1 and await page.evaluate("musicOpenCount") == 0
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    assert not blocked and not errors,(blocked,errors)
+    await ctx.close()
+    print("PASS: mock native Apple Music permission, library controls and Guided pause/resume stay inside Train")
+
+
 async def run():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await quiet_launch_and_music_controls(browser)
         await wake_local_music_handoff(browser)
+        await apple_music_stays_in_train(browser)
         for width in (320, 390):
             context = await browser.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
                                                 service_workers="block")

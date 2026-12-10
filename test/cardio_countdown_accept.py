@@ -307,6 +307,94 @@ async def pending_cardio_chime_ownership(browser):
     assert not posts and not errors,(posts,errors)
     await ctx.close()
 
+async def wake_handoff_at_final_recovery(browser):
+    """One foreground final-interval tone after exact local wake hand-back."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):
+            return await r.abort()
+        if r.request.url==BASE+"/api/health":
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        if r.request.method not in ("GET","HEAD"):
+            posts.append(r.request.url)
+            return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script(SPEECH+"""
+      window.wakeCardio=[];
+      window.cardioMic=0;
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true};
+      window.ReactNativeWebView={postMessage:raw=>wakeCardio.push(JSON.parse(raw))};
+      Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:()=>{
+        cardioMic++;return Promise.reject(new Error('No actual mic allowed'));
+      }});
+    """)
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const state=(await RWDB.get('kv','state'))||window.__rw.state.S,now=Date.now();
+      Object.assign(state.settings,{sound:true,guideAutoStart:false,intervalCountdown:false,
+        coachWakeEnabled:true,coachName:'Steve',coachMicMuted:false,deviceRoutineReadback:false});
+      await RWDB.put('kv','state',state);
+      const exercise={uid:'bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',
+        target:{sets:1,reps:'30 s hard',rest:60},sets:[{id:'round',t:'n',hr:'148'}]};
+      await RWDB.put('kv','active',{id:'wake-final-round',name:'Final recovery',start:now-90000,swaps:[],exercises:[exercise],
+        interval:{work:30,recovery:60,exercise:exercise.uid,exId:exercise.exId,sets:['round'],
+          index:0,phase:'recovery',end:now+12000}});
+    }""")
+    await page.reload()
+    await expect(page.get_by_text("Recover · Round 1 of 1",exact=True)).to_be_visible()
+    await page.evaluate("()=>armWorkoutAudio(true)")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    deadline=before["interval"]["end"]
+    remaining=await page.evaluate("t=>t-Date.now()",deadline)
+    await page.clock.run_for(max(0,int(remaining-4000)))
+    await page.wait_for_function("()=>wakeCardio.some(m=>m.type==='coachWakePoll'&&m.name==='Steve')")
+    await page.evaluate("""()=>{
+      window.cardioWake=wakeCardio.findLast(m=>m.type==='coachWakePoll');
+      dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:cardioWake.name,epoch:cardioWake.epoch}}));
+    }""")
+    await page.clock.run_for(900)
+    panel=page.get_by_role("dialog",name="Talk to Steve",exact=True)
+    await expect(panel).to_be_visible()
+    await page.wait_for_function("()=>wakeCardio.filter(m=>m.type==='guidedListen'&&m.source==='wake').length===1")
+    await page.evaluate("""()=>{
+      window.cardioCapture=wakeCardio.find(m=>m.type==='guidedListen');
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:cardioCapture.id,text:'Workout music status'}}));
+    }""")
+    await expect(panel.locator("#liveCoachStatus")).to_contain_text("No workout music file is selected in BeyondRep.")
+    await panel.get_by_role("button",name="Close",exact=True).click()
+    await expect(panel).to_have_count(0)
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    assert await page.evaluate("()=>[cardioTones,__said]")==[[],[]]
+    await page.evaluate("""()=>{
+      dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:cardioWake.name,epoch:cardioWake.epoch}}));
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:cardioCapture.id,text:'Stop intervals'}}));
+    }""")
+    remaining=await page.evaluate("t=>t-Date.now()",deadline)
+    assert remaining>0,"wake capture must end before the natural boundary"
+    await page.clock.run_for(int(remaining+650))
+    await expect(page.locator("#intervalTimer")).to_have_count(0)
+    await expect(page.locator("#cardioCompletion")).to_have_text("Cardio intervals complete and logged. BeyondRep started the in-app chime.")
+    after=await page.evaluate("()=>RWDB.get('kv','active')")
+    before.pop("interval")
+    before["exercises"][0]["sets"][0].update(done=True,at=deadline,min="1.50",interval={"work":30,"recovery":60})
+    assert after==before
+    await page.clock.run_for(1500)
+    await expect(panel).to_have_count(0)
+    assert await page.evaluate("()=>[cardioTones,__said,cardioMic]")==[[880],[],0]
+    assert await page.evaluate("""()=>wakeCardio.filter(m=>m.type==='guidedListen').length===1&&
+      wakeCardio.some(m=>m.type==='coachWakePoll'&&m.epoch>cardioWake.epoch)&&!wakeCardio.some(m=>m.type==='guidedCue')""")
+    assert not posts and not errors,(posts,errors)
+    await ctx.close()
+    print("PASS: natural final cardio interval chimes once after mocked native wake hand-back, with exact saved round")
+
+
 async def quiet_countdown_modes(browser, *, selected_ai=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     posts=[]
@@ -1380,6 +1468,7 @@ async def main():
         assert not errors, errors
         await return_from_sleep(browser)
         await pending_cardio_chime_ownership(browser)
+        await wake_handoff_at_final_recovery(browser)
         await quiet_countdown_modes(browser)
         await quiet_countdown_modes(browser,selected_ai=True)
         await local_countdown_tick_fallback(browser)
