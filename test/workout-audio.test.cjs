@@ -183,34 +183,22 @@ test('intro contains only Skip, keeps the four-second timeline and uses the pre-
   assert.doesNotMatch(launch,/createOscillator|createBuffer\(|Math\.random/,'nothing is synthesised or randomised at launch');
   assert.equal(f.track.starts,0);
   assert.equal(f.track.fetched,undefined,'sound off: the sound file is not even fetched');
-  assert.match(app,/id="launchSoundSetting"/);
-  assert.match(app,/localStorage.setItem\("br-forged-launch-sound-v1", e.target.checked \? "1" : "0"\)/);
+  assert.doesNotMatch(app,/launchSoundSetting|br-forged-launch-sound-v1/);
 });
-test('the pre-rendered crash is fetched, decoded and scheduled on the impact; no unsafe automatic audio',async()=>{
-  const f=await started({stored:'1'});
-  assert.equal(f.track.fetched,'brand/fp/thunder-impact.m4a');
-  assert.equal(f.track.decoded,36972);
-  assert.equal(f.track.starts,1);
-  assert.ok(Math.abs(f.track.at-.395)<.002,`scheduled at the 0.40 s impact (${f.track.at})`);
-  assert.ok(f.track.gain>0&&f.track.gain<=.92,'played below full scale');
-  assert.equal((await started({ambient:false})).track.starts,0);
+test('intro is silent in all audio modes and ignores old sound preferences',async()=>{
+  for(const options of [{stored:'1'},{stored:'0'},{audioType:'auto'},{audioType:'play-and-record'},{audioType:'ambient',audioState:'active'},{audioType:'ambient',audioState:'interrupted'},{reduced:true}]){
+    const f=await started(options);
+    assert.equal(f.track.starts,0);
+    assert.equal(f.track.fetched,undefined);
+  }
   assert.equal(launchFixture({hash:'#train'}).body.children.length,0);
-  assert.equal((await started({reduced:true})).track.starts,0);
-  const muted=launchFixture({stored:'0',preview:true});
-  muted.replay.click();assert.equal(muted.track.starts,0);
-});
-
-test('automatic intro requires explicit ambient mixing; unknown and active sessions are protected',async()=>{
-  const unknown=await started({audioType:'auto'});
-  assert.equal(unknown.track.starts,0);
-  assert.equal(unknown.track.fetched,undefined);
-  assert.equal((await started({audioType:'ambient',audioState:'active'})).track.starts,0);
-  assert.equal((await started({audioType:'ambient',audioState:'interrupted'})).track.starts,0);
-  assert.match(app,/appLoaded && !window\.__brIntroAudioPending && coachWakeSupported\(\)/);
-  assert.equal((await started({audioType:'auto',audioState:'active'})).track.starts,0);
-  assert.equal((await started({audioType:'auto',audioState:'interrupted'})).track.starts,0);
-  assert.equal((await started({audioType:'play-and-record'})).track.starts,0);
-  assert.equal((await started({audioType:'auto',stored:'0'})).track.starts,0);
+  const f=launchFixture({stored:'1',preview:true});
+  f.replay.click();
+  for(let i=0;i<6;i++)await settle();
+  assert.equal(f.track.starts,0);
+  assert.equal(f.track.fetched,undefined);
+  assert.doesNotMatch(launch,/AudioContext|audioSession|thunder-impact|fetch\(/);
+  assert.match(app,/appLoaded && !window\.__brIntroPending && coachWakeSupported\(\)/);
 });
 
 test('boot guard and launch are preloaded and start before the ordered deferred app modules',()=>{
@@ -219,7 +207,7 @@ test('boot guard and launch are preloaded and start before the ordered deferred 
   assert.ok(html.indexOf('<script src="forged-launch.js"></script>') < html.indexOf('<script src="db.js" defer></script>'));
   assert.ok(html.includes('<link rel="preload" href="forged-launch.js" as="script">'));
   for (const asset of ['shield-216.webp','wordmark-900.webp','impact-concrete.webp']) assert.ok(html.includes(`<link rel="preload" href="brand/fp/${asset}" as="image" fetchpriority="high">`),asset);
-  assert.ok(html.includes('<link rel="preload" href="brand/fp/thunder-impact.m4a" as="fetch" crossorigin fetchpriority="high">'));
+  assert.doesNotMatch(html,/thunder-impact\.m4a/);
   assert.ok(html.includes('<script src="app.js" defer></script>'));
   assert.equal((html.match(/<script src="forged-launch.js"/g)||[]).length,1);
 });
@@ -250,10 +238,10 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
 
 test('startup marks audio ownership until intro is dismissed',async()=>{
   const f=await started({audioType:'auto'});
-  assert.equal(f.window.__brIntroAudioPending,true);
+  assert.equal(f.window.__brIntroPending,true);
   const overlay=f.body.children[0];
   const controls=overlay.children.find(c=>c.className==='br-launch-controls');
   controls.children[0].click();
-  assert.equal(f.window.__brIntroAudioPending,false);
+  assert.equal(f.window.__brIntroPending,false);
   assert.equal(f.track.starts,0);
 });
