@@ -86,7 +86,7 @@ test("setting write checks persisted value and never replaces other settings or 
   assert.equal(writes,2);
 });
 
-test("settings control is prominent and cloud approval cannot write a setting",()=>{
+test("settings control is prominent and spoken approval requires independent evidence",()=>{
   const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
   const source=app.slice(app.indexOf("function parseCoachSettingRequest("),app.indexOf("function coachSettingValue("));
   const approve=new Function(source+";return settingsApproval;")();
@@ -96,7 +96,10 @@ test("settings control is prominent and cloud approval cannot write a setting",(
   assert.ok(view.indexOf('id="workoutDayStartSetting"')>0);
   assert.ok(view.indexOf('id="workoutDayStartSetting"')<view.indexOf("Units & equipment"));
   assert.match(app,/requestedSetting&&!options\?\.confirm/);
-  assert.match(app,/End live voice and confirm the exact setting on the local review/);
+  assert.match(app,/options\.voiceSettingReview!==settingPending\.id/);
+  assert.match(app,/settingsApproval\(answer\)/);
+  assert.equal(approve("Yes, go ahead."),"confirm");
+  assert.equal(approve("No, thanks."),"cancel");
 });
 test("3 AM and 4 AM boundaries work across US Eastern daylight saving transitions",()=>{
   const previous=process.env.TZ;process.env.TZ="America/New_York";
@@ -160,4 +163,66 @@ test("an unrelated save from another tab cannot reset the configured workout-day
   disk=undefined;
   const initial=await write({settings:{workoutDayStart:"03:00"},body:[]});
   assert.equal(initial.settings.workoutDayStart,"03:00");
+});
+
+test("live settings tool requires a new matching review and independently verified spoken reply",async()=>{
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const start=app.indexOf("      const requestedSetting=parseCoachSettingRequest(words);",app.indexOf("changeTurn:previewOnly"));
+  const end=app.indexOf("      if(isExactSidedHistoryLead(words))",start);
+  const parser=app.slice(app.indexOf("function parseCoachSettingRequest("),app.indexOf("function coachSettingValue("));
+  let pending=null,saves=0,cancels=0,sequence=0;
+  const run=new Function("pendingCoachChange","coachVoiceChange","confirmCoachChange","cancelCoachChange",parser+
+    "\nreturn async(words,options)=>{"+app.slice(start,end)+";return null;};")(
+    ()=>pending,
+    async(words)=>{if(words.startsWith("Change"))pending={id:"review"+(++sequence),coachSetting:true,title:"Start each workout day at 4 AM"};return {text:"Should I save that setting?",pending:!!pending};},
+    async(id)=>{assert.equal(id,pending.id);pending=null;saves++;return {ok:true,message:"Saved 4 AM."};},
+    async(id)=>{assert.equal(id,pending.id);pending=null;cancels++;});
+  const staged=await run("Change my workout day to start at 4 AM",{confirm:false});
+  assert.equal(staged.voiceSettingReview,"review1");
+  assert.equal((await run("When does my workout day start?",{confirm:false})).voiceSettingReview,undefined,"reads cannot arm old reviews");
+  assert.equal((await run("yes",{confirm:true})).saved,false,"the model's own yes is not evidence");
+  assert.equal((await run("yes",{confirm:true,voiceSettingReview:"wrong",voiceSettingTranscript:"yes"})).saved,false);
+  assert.equal((await run("yes",{confirm:true,voiceSettingReview:"review1",voiceSettingTranscript:"yes, change my password too"})).saved,false);
+  assert.equal(saves,0);
+  assert.equal((await run("yes",{confirm:true,voiceSettingReview:"review1",voiceSettingTranscript:"No, thanks."})).saved,false);
+  assert.equal(cancels,1,"actual spoken no wins over the model's yes");
+  await run("Change my workout day to start at 4 AM",{confirm:false});
+  const result=await run("yes",{confirm:true,voiceSettingReview:"review2",voiceSettingTranscript:"Yes, go ahead."});
+  assert.deepEqual(result,{text:"Saved 4 AM.",saved:true});
+  assert.equal(saves,1);
+  assert.equal(await run("yes",{confirm:true,voiceSettingReview:"review2",voiceSettingTranscript:"yes"}),null);
+  assert.equal(saves,1);
+});
+
+test("voice setting evidence is limited to the immediately following completed audio item",async()=>{
+  const source=fs.readFileSync(require.resolve("../public/live-coach.js"),"utf8");
+  const start=source.indexOf("    function settingTranscription("),end=source.indexOf("    async function runChangeTool(",start);
+  const sent=[],timers=new Map();let now=1000,seq=0;
+  const current={interruption:0,lastInputItem:"request",events:{send:data=>sent.push(JSON.parse(data))}};
+  const doc={hidden:false};
+  const api=new Function("call","document","Date","setTimeout","clearTimeout",source.slice(start,end)+
+    ";return {armVoiceSettingReview,observeVoiceSettingReview,verifiedSettingAnswer,clearVoiceSettingReview};")(
+      current,doc,{now:()=>now},(cb)=>{timers.set(++seq,cb);return seq;},id=>timers.delete(id));
+  const event=(type,fields={})=>{api.observeVoiceSettingReview(current,{type,...fields});if(type==="input_audio_buffer.speech_started")current.lastInputItem=fields.item_id;};
+  const stage=()=>{current.lastInputItem="request";assert.ok(api.armVoiceSettingReview(current,"r1","Confirm 4 AM?","origin"));};
+  const prompt=()=>{event("session.updated",{session:{audio:{input:{transcription:{model:"gpt-live-transcribe"}}}}});
+    event("response.created",{response:{id:"review-audio"}});
+    event("output_audio_buffer.started",{response_id:"review-audio"});
+    event("output_audio_buffer.stopped",{response_id:"review-audio"});};
+  const speech=(item="reply")=>{event("input_audio_buffer.speech_started",{item_id:item});event("input_audio_buffer.speech_stopped",{item_id:item});event("input_audio_buffer.committed",{item_id:item});};
+  stage();assert.equal(await api.verifiedSettingAnswer(current),null,"no spoken answer");
+  prompt();speech();event("conversation.item.input_audio_transcription.completed",{item_id:"reply",transcript:"Yes, please."});
+  assert.deepEqual(await api.verifiedSettingAnswer(current),{voiceSettingReview:"r1",voiceSettingTranscript:"Yes, please."});
+  assert.equal(await api.verifiedSettingAnswer(current),null,"proof is one-use");
+  assert.equal(sent.at(-1).session.audio.input.transcription,null,"extra transcription ends after answer");
+  stage();prompt();speech("request");assert.equal(await api.verifiedSettingAnswer(current),null,"old utterance rejected");
+  stage();speech();assert.equal(await api.verifiedSettingAnswer(current),null,"early interruption rejected");
+  stage();prompt();speech();event("conversation.item.input_audio_transcription.completed",{item_id:"reply",transcript:"yes"});
+  speech("different");assert.equal(await api.verifiedSettingAnswer(current),null,"second turn cannot reuse review");
+  stage();prompt();speech();event("conversation.item.input_audio_transcription.completed",{item_id:"reply",transcript:"yes"});
+  current.interruption++;assert.equal(await api.verifiedSettingAnswer(current),null,"connection recovery invalidates approval");
+  api.clearVoiceSettingReview(current);
+  stage();prompt();speech();event("conversation.item.input_audio_transcription.completed",{item_id:"reply",transcript:"yes"});
+  now+=46000;assert.equal(await api.verifiedSettingAnswer(current),null,"expired review cannot save");
+  api.clearVoiceSettingReview(current);
 });
