@@ -13,7 +13,7 @@ let cuePreparing = false;
 
 // One microphone owner: foreground wake recognition yields to explicit
 // dictation and workout audio. Never send ambient transcripts to the web app.
-type WakeConfig = { name: string; id: string; failures: number; dispatch: (event: { id: string; status?: string }) => void };
+type WakeConfig = { name: string; id: string; failures: number; dispatch: (event: { id: string; status?: string; state?: "listening" | "paused" }) => void };
 let wakeConfig: WakeConfig | undefined;
 let wakeStop: (() => void) | undefined;
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -66,6 +66,9 @@ async function startWake(target: WakeConfig) {
       return;
     }
     subscriptions.push(
+      recognition.addListener('start', () => {
+        if (current() && !handled) target.dispatch({ id: target.id, state: 'listening' });
+      }),
       recognition.addListener('result', event => {
         if (!current() || handled) return;
         const result = event.results[0];
@@ -86,7 +89,7 @@ async function startWake(target: WakeConfig) {
       recognition.addListener('end', () => {
         if (stopped) return;
         finish(false);
-        if (wakeConfig === target) scheduleWake(1500);
+        if (wakeConfig === target) { target.dispatch({ id: target.id, state: 'paused' }); scheduleWake(1500); }
       }),
       recognition.addListener('error', () => {
         if (stopped) return;
@@ -95,7 +98,7 @@ async function startWake(target: WakeConfig) {
         if (++target.failures >= 3) {
           disableCoachWake();
           target.dispatch({ id: target.id, status: 'Wake recognition was interrupted repeatedly. Re-enable hands-free wake in Coach settings to retry.' });
-        } else scheduleWake(10000);
+        } else { target.dispatch({ id: target.id, state: 'paused' }); scheduleWake(10000); }
       }),
     );
     recognition.start({
