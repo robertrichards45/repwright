@@ -101,6 +101,19 @@ class TestIPA(unittest.TestCase):
     def test_valid_directory_entries(self):
         self.assertEqual(v.inspect_ipa(self.make(extra={"Extras/": b"", "Extras/file": b"x"}), CONFIG)["CFBundleVersion"], "1001")
 
+    def test_reject_insecure_transport(self):
+        for ats in ({"NSAllowsArbitraryLoads": True},
+                    {"NSAllowsArbitraryLoadsInWebContent": True},
+                    {"NSAllowsArbitraryLoadsForMedia": True},
+                    {"NSExceptionDomains": {"example.com": {}}},
+                    "invalid"):
+            with self.subTest(ats=ats), self.assertRaises(ValueError):
+                v.inspect_ipa(self.make(info={**INFO, "NSAppTransportSecurity": ats}), CONFIG)
+
+    def test_allow_scoped_local_development_network(self):
+        info = {**INFO, "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": False, "NSAllowsLocalNetworking": True}}
+        self.assertEqual(v.inspect_ipa(self.make(info=info), CONFIG)["CFBundleVersion"], "1001")
+
     def test_second_app(self):
         with self.assertRaises(ValueError):
             v.inspect_ipa(self.make(extra={"Payload/Other.app/Info.plist": plistlib.dumps(INFO)}), CONFIG)
