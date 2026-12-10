@@ -5609,7 +5609,35 @@ function warmupSets(work, unit) {
   return out;
 }
 const smallestStep = unit => { const pl = S.settings.plates.filter(Boolean); const m = pl.length ? Math.min(...pl) * 2 : 5; return unit === "kg" ? rnd(m * KG, .5) || 1 : m; };
-function platesFor(target, bar, avail) { let side = (target - bar) / 2; const out = []; if (side < 0) return {out, left:side}; for (const p of avail.slice().sort((a, b) => b - a)) while (side >= p - 1e-9) { out.push(p); side -= p; } return {out, left:Math.round(side * 100) / 100}; }
+function platesFor(target, bar, avail) {
+  const side = (target - bar) / 2;
+  const out = [];
+  if (!Number.isFinite(side) || side < 0) return {out, left:side};
+
+  // Work in hundredths of a pound to avoid floating-point plate combinations.
+  const sizes = [...new Set(avail.map(Number).filter(size => Number.isFinite(size) && size >= 0.01 && size <= 100)
+    .map(size => Math.round(size * 100)))].sort((a, b) => b - a);
+  if (!sizes.length) return {out, left:Math.round(side * 100) / 100};
+  const limit = Math.min(500000, Math.floor(side * 100 + 1e-7));
+  const counts = new Int32Array(limit + 1).fill(-1);
+  const lastPlate = new Int32Array(limit + 1);
+  counts[0] = 0;
+  for (let total = 1; total <= limit; total++) {
+    for (const size of sizes) {
+      if (size > total || counts[total - size] < 0) continue;
+      const count = counts[total - size] + 1;
+      if (count > 64 || (counts[total] >= 0 && count >= counts[total])) continue;
+      counts[total] = count;
+      lastPlate[total] = size;
+    }
+  }
+  let loaded = limit;
+  while (counts[loaded] < 0) loaded--;
+  for (let remaining = loaded; remaining > 0; remaining -= lastPlate[remaining]) {
+    out.push(lastPlate[remaining] / 100);
+  }
+  return {out, left:Math.round(side * 100 - loaded) / 100};
+}
 function guidedExerciseRamp(workout){
   if(!workout||workout!==ACTIVE||route()!=="train"||!guide.canOfferExerciseRamp?.()||
      workout.interval||workout.outdoorRun||workout.phaseTimer!=null||restEnd>Date.now()||
@@ -7750,7 +7778,7 @@ function calcBody() {
   if (calc.mode === "plates") {
     const t = +calc.target || 0; const {out, left} = platesFor(t, bar, pl);
     return `<label class="f">Target weight (lb)<input type="text" inputmode="decimal" id="cTarget" value="${esc(calc.target)}" placeholder="e.g. 185"></label>
-    ${t ? `<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side · total loaded ${bar + 2 * out.reduce((a, b) => a + b, 0)} lb</span></div>${platesSvg(out)}${left > 0 ? `<p class="small" style="color:var(--warn);margin:0">Can't make ${t} exactly — closest is ${t - left * 2} lb (${left} lb short per side).</p>` : left < 0 ? `<p class="small" style="color:var(--warn);margin:0">That's lighter than the bar.</p>` : ""}` : `<p class="mute small">Enter a weight.</p>`}
+    ${t ? `<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side · total loaded ${bar + 2 * out.reduce((a, b) => a + b, 0)} lb</span></div>${platesSvg(out)}${left > 0 ? `<p class="small" style="color:var(--warn);margin:0">Can't make ${t} exactly — shown load is ${bar + 2 * out.reduce((sum, weight) => sum + weight, 0)} lb (${left} lb short per side).</p>` : left < 0 ? `<p class="small" style="color:var(--warn);margin:0">That's lighter than the bar.</p>` : ""}` : `<p class="mute small">Enter a weight.</p>`}
     <div class="seg">${[-10,-5,5,10].map(d => `<button data-act="calcBump" data-d="${d}">${d > 0 ? "+" : ""}${d}</button>`).join("")}</div>
     <p class="small mute" style="margin:0">Leg press: set your bar weight to 0 in Settings, or just read the plates per side. The sled's own weight isn't included.</p>`;
   }
