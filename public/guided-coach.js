@@ -689,15 +689,23 @@
   }
 
   function loadProposal(set, easy, camera, customStep) {
-    const current = Number(set?.w);
-    const reps = Number(set?.r);
-    if (!(current > 0) || !(reps > 0) || !["lb","kg"].includes(set.u)) return null;
-    const effort = Number(set.rpe);
-    if (easy && (effort >= 8 || camera?.slowing === true)) return null;
+    const numeric = v => typeof v === "number" ? Number.isFinite(v) :
+      typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v.trim()) && Number.isFinite(Number(v));
+    if (!numeric(set?.w) || !numeric(set?.r) || typeof easy !== "boolean") return null;
+    const current = Number(set.w), reps = Number(set.r);
+    if (!(current > 0) || !Number.isSafeInteger(reps) || !(reps > 0) || !["lb","kg"].includes(set.u)) return null;
+    const hasEffort = set.rpe != null && set.rpe !== "";
+    const effort = hasEffort && numeric(set.rpe) ? Number(set.rpe) : null;
+    if (easy && ((hasEffort && (effort === null || effort < 1 || effort > 10)) || effort >= 8 || camera?.slowing === true)) return null;
+    if (customStep != null && customStep !== "" && (!numeric(customStep) || Number(customStep) < 0)) return null;
     const custom = Number(customStep) > 0 ? Number(customStep) : null;
     const step = custom || (set.u === "kg" ? (current >= 100 ? 5 : 2.5) : (current >= 220 ? 10 : 5));
-    if (step > current * (custom ? .2 : .1) || current - step <= 0) return null;
-    return {weight:Math.round((current + (easy ? step : -step)) * 100) / 100, unit:set.u, step};
+    const maxChange = current * (custom ? .2 : .1);
+    if (step > maxChange || current - step <= 0) return null;
+    const weight = Math.round((current + (easy ? step : -step)) * 100) / 100;
+    const delta = easy ? weight - current : current - weight;
+    if (!Number.isFinite(weight) || weight <= 0 || delta <= 0 || delta > maxChange + 1e-9 || Math.abs(delta - step) > .005000001) return null;
+    return {weight, unit:set.u, step};
   }
 
   function cameraEvidence(summary) {
