@@ -526,10 +526,13 @@ window.RWDB = (() => {
       }
       await req(store.put(next,id));return true;
     },emptyActiveLease!==undefined?"kv":undefined),
-    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease}={}) => tx("kv", "readwrite", store => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
       if(intervalTransition!==undefined&&(restTransition!==undefined||restDeadline!==undefined))return resolve(false);
+      if(expectedRankedSwapContext!==undefined&&(!expectedRankedSwapContext||
+         typeof expectedRankedSwapContext.profile!=="string"||typeof expectedRankedSwapContext.preferences!=="string"||
+         expectedRankedSwapContext.programId!==null&&(typeof expectedRankedSwapContext.programId!=="string"||!expectedRankedSwapContext.programId)))return resolve(false);
       const read = store.get("active");
       read.onerror = () => reject(read.error);
       read.onsuccess = () => {
@@ -557,13 +560,27 @@ window.RWDB = (() => {
             write.onsuccess = () => resolve(true);
           } catch (error) { reject(error); }
         };
+        const verifyRankedContext=()=>{
+          if(expectedRankedSwapContext===undefined)return writeActive();
+          const {profile,programId,preferences}=expectedRankedSwapContext,state=store.get("state");
+          state.onerror=()=>reject(state.error);
+          state.onsuccess=()=>{
+            const saved=state.result;
+            if(JSON.stringify({profile:saved?.profile??null,programId:saved?.activeProgramId??null})!==profile||
+               (read.result?.programId||saved?.activeProgramId||null)!==programId)return resolve(false);
+            if(programId===null)return preferences==="null"?writeActive():resolve(false);
+            const plan=programs.get(programId);
+            plan.onerror=()=>reject(plan.error);
+            plan.onsuccess=()=>JSON.stringify(plan.result?.preferences??null)===preferences?writeActive():resolve(false);
+          };
+        };
         const verifyWarmupState=()=>{
-          if(expectedWarmupState===undefined)return writeActive();
+          if(expectedWarmupState===undefined)return verifyRankedContext();
           const state=store.get("state");
           state.onerror=()=>reject(state.error);
           state.onsuccess=()=>{
             if(JSON.stringify(state.result??null)!==expectedWarmupState)return resolve(false);
-            writeActive();
+            verifyRankedContext();
           };
         };
         if(expectedGymProfiles===undefined)return verifyWarmupState();
@@ -575,7 +592,7 @@ window.RWDB = (() => {
           verifyWarmupState();
         };
       };
-    })),
+    }),expectedRankedSwapContext?.programId!=null?"programs":undefined),
     compareAndPutActiveAndGyms: async (expectedActive,nextActive,expectedGyms,nextGyms) => {
       if(typeof expectedActive!=="string"||typeof expectedGyms!=="string")return false;
       const db=await open();

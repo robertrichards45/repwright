@@ -645,6 +645,109 @@ async def exact_same_gym_refresh(browser):
     print("  ok same named gym re-reviews exact saved cap or gear change, retaining every set and guarding stale approval/Undo")
 
 
+async def exact_delegated_substitute(browser, mode="saved"):
+    """Ranked local recommendation never grants approval to mutate the workout."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    traffic=[]
+    async def loopback(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            traffic.append((r.request.method,r.request.url));return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",loopback)
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async()=>{
+      const n=Date.now(),s=window.__rw.state.S;
+      s.activeProgramId='delegated-plan';s.startDate='2026-12-07';
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('programs','delegated-plan',{id:'delegated-plan',name:'Plan',weeksTotal:1,blocks:[]});
+      await RWDB.put('kv','active',{id:'delegated-bench',programId:'delegated-plan',name:'Workout',start:n-120000,swaps:[],
+        equipmentToday:{version:1,available:['bb','db','bn','cb','mc','rk']},
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:'8',rest:120},sets:[{id:'saved',t:'n',done:true,at:n-30000,r:'8',w:'135',u:'lb'},
+            {id:'open',t:'n',done:false,r:'',w:'',u:'lb'}]},
+          {uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',sets:[{id:'sibling',t:'n',done:false}]}]});
+    }""")
+    await page.reload()
+    async def say(text):
+        await expect(field).to_be_visible()
+        answers=page.locator("#chat .msg.a")
+        i=await answers.count()
+        await field.fill(text)
+        await field.press("Enter")
+        await expect(answers.nth(i)).to_be_visible()
+        return answers.nth(i)
+    data=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
+    before=await data()
+    offer=await say("Barbell bench press is taken")
+    await expect(offer).to_contain_text("Which one?")
+    buttons=offer.locator("[data-act=coachChoice]")
+    names=await buttons.all_text_contents()
+    assert len(names)>=2,names
+    review=await say("Whatever you think")
+    await expect(review).to_contain_text(names[0])
+    await expect(review).to_contain_text("This workout only")
+    approve=review.get_by_role("button",name="Confirm this substitute",exact=True)
+    await expect(approve).to_be_visible()
+    assert await data()==before
+    if mode=="decline":
+        review=await say("No")
+        await expect(review).to_contain_text(names[1])
+        approve=review.get_by_role("button",name="Confirm this substitute",exact=True)
+        await expect(approve).to_be_visible()
+        assert await data()==before
+    chosen=names[1 if mode=="decline" else 0]
+    await approve.evaluate("(b)=>b.click()")
+    assert await data()==before
+    answer=await say("Yes")
+    await expect(answer).to_contain_text("Use Confirm this substitute")
+    assert await data()==before
+    if mode=="other-topic":
+        await say("How long has my workout been running?")
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');w.exercises[0].sets[1].w='125';
+          await RWDB.put('kv','active',w);}""")
+        before=await data()
+    if mode in ("profile","program"):
+        await page.evaluate("""mode=>{
+          const compare=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=async(...args)=>{
+            if(mode==='profile'){
+              const state=await RWDB.get('kv','state');
+              state.profile={...state.profile,limits:['no pressing']};
+              await RWDB.put('kv','state',state);
+            }else{
+              const p=await RWDB.get('programs','delegated-plan');
+              p.preferences={avoid:'pressing'};
+              await RWDB.put('programs','delegated-plan',p);
+            }
+            window.heldRankedRecords=await Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')]);
+            return compare(...args);
+          };
+        }""",mode)
+    await approve.click()
+    if mode in ("stale","profile","program","other-topic"):
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Nothing was saved")
+        assert await data()==(await page.evaluate("()=>heldRankedRecords") if mode in ("profile","program") else before)
+    else:
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Swapped")
+        after=await data()
+        src,dst,sibling=after[0]["exercises"]
+        assert src["sets"]==before[0]["exercises"][0]["sets"][:1]
+        assert dst["name"]==chosen and len(dst["sets"])==1 and dst["sets"][0]["id"]=="open" and not dst["sets"][0]["done"]
+        assert sibling==before[0]["exercises"][1] and after[1:]==before[1:]
+        await page.reload()
+        await expect(field).to_be_visible()
+        assert await data()==after
+    assert not traffic,traffic
+    await ctx.close()
+
+
 async def exact_named_swap_with_rest(browser):
     """Named open-set swaps use the current inventory and never take over lifting rest."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -1963,6 +2066,8 @@ async def main():
         check(not errors, f"no page errors {errors}")
         await stale_gym_switch(browser)
         await exact_same_gym_refresh(browser)
+        for mode in ("saved","decline","stale","profile","program","other-topic"):
+            await exact_delegated_substitute(browser,mode)
         await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)
         await browser.close()

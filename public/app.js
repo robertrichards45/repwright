@@ -11866,7 +11866,8 @@ function showNextWorkoutEditChoice(dialog,originalRoute) {
 // suggestion. Every write goes through the app's existing compare-and-put functions and is read back before Coach
 // says it saved. Nothing here gives the model storage access: it can only fill in a proposal this code validates.
 const coachChangeHandlers = new Map();
-let coachChangeQuestion = null, coachChangeBusy = false;
+let coachChangeQuestion = null, coachChangeBusy = false, coachSwapVisit = 0;
+window.addEventListener("hashchange",()=>{coachSwapVisit++;});
 const coachChangeId = () => "cc" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const coachKnownExercises = () => EX.filter(x => !x.custom);
 function latestCoachChange() {
@@ -11909,7 +11910,7 @@ function coachChangeCard(c) {
     <b class="cc-title">${esc(c.title)}</b>
     ${c.rows?.length ? `<ul class="cc-rows">${c.rows.map(r => `<li><span class="small mute">${esc(r.label)}</span>${r.before && !/^(?:not saved|no limit saved|none|not recorded)$/i.test(r.before) ? `<span class="cc-before">${esc(r.before)}</span><span aria-hidden="true"> → </span><span class="sr-only">changes to</span>` : ""}<span class="cc-after">${esc(r.after)}</span></li>`).join("")}</ul>` : ""}
     ${c.reason ? `<p class="small mute">${esc(c.reason)}</p>` : ""}
-    ${live ? `<div class="row"><button type="button" class="btn pri sm" data-act="coachChangeConfirm" data-id="${esc(c.id)}">${c.major ? "Save to my plan" : "Make this change"}</button><button type="button" class="btn sm" data-act="coachChangeCancel" data-id="${esc(c.id)}">Cancel</button></div>`
+    ${live ? `<div class="row"><button type="button" class="btn pri sm" data-act="coachChangeConfirm" data-id="${esc(c.id)}">${c.rankedSubstitute ? "Confirm this substitute" : c.major ? "Save to my plan" : "Make this change"}</button><button type="button" class="btn sm" data-act="coachChangeCancel" data-id="${esc(c.id)}">Cancel</button></div>`
       : `<p class="small cc-status" role="status">${esc(status)}</p>`}
     ${c.status === "saved" && c.undo ? `<button type="button" class="btn sm ghost" data-act="coachChangeUndo" data-id="${esc(c.id)}">Undo</button>` : ""}</div>`;
 }
@@ -11930,24 +11931,24 @@ function coachAsk(q, question, state, choices = null, extra = null) {
 }
 function offerCoachChange(q, proposal, apply, say = null) {
   const id = coachChangeId();
-  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q});
+  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q, decline:proposal.decline});
   coachChangeQuestion = null;
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
-    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{})};
-  return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change});
+    ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.rankedSubstitute?{rankedSubstitute:true}:{})};
+  return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change,...(proposal.rankedSubstitute?{rankedReviewId:id}:{})});
 }
-async function confirmCoachChange(id) {
+async function confirmCoachChange(id, trusted=false) {
   const message = CHAT.find(m => m.change?.id === id), handler = coachChangeHandlers.get(id);
   if (!message || !handler) { toast("That suggestion has expired. Ask Coach again."); return {ok:false}; }
-  if (message.change.status !== "pending" || coachChangeBusy) return {ok:false};
+  if (message.change.status !== "pending" || coachChangeBusy || message.change.rankedSubstitute&&!trusted) return {ok:false};
   coachChangeBusy = true;
   message.change.status = "saving";
   if (route() === "coach") render();
   let result;
-  try { result = await handler.apply(); }
+  try { result = await handler.apply(id); }
   catch (error) { console.warn("Coach change failed", error?.name || "error"); result = {ok:false, message:"The change couldn’t be written on this device."}; }
   finally { coachChangeBusy = false; }
   if (result?.ok) {
@@ -11981,7 +11982,8 @@ async function confirmCoachChange(id) {
       return result;
     }
     const failure="Nothing was saved. "+(result?.message||"Try again.");
-    if(message.change.singleWorkingSetSkip&&needsReview)await workingSetSkipNoWrite(null,failure);
+    if(message.change.rankedSubstitute&&needsReview)await rankedSubstituteNoWrite(null,failure);
+    else if(message.change.singleWorkingSetSkip&&needsReview)await workingSetSkipNoWrite(null,failure);
     else if(message.change.namedSetCorrection&&needsReview)await namedSetCorrectionNoWrite(null,failure);
     else await coachPost(null,failure);
   }
@@ -11994,6 +11996,7 @@ async function cancelCoachChange(id) {
   coachChangeHandlers.delete(id);
   if(message.change.singleWorkingSetSkip)await workingSetSkipNoWrite(null,"The set-skip review was canceled. Nothing was skipped.");
   else if(message.change.namedSetCorrection)await namedSetCorrectionNoWrite(null,"The correction review was canceled. No set changed.");
+  else if(message.change.rankedSubstitute)await rankedSubstituteNoWrite(null,"The substitute was canceled.");
   else await coachPost(null, "OK, I didn’t change anything.");
 }
 async function undoCoachChange(id) {
@@ -12241,11 +12244,13 @@ function coachActiveExercise(name, said = name) {
 }
 // The app's existing ranked substitution (same movement, target muscles, difficulty, profile and equipment).
 // When the busy piece is the exercise's own equipment, leave that equipment out of the choices.
-function coachSubstitutes(exercise, limit = 3, busy = false) {
+function coachSubstituteGear(exercise,busy){
   const movement = exOf(exercise.exId), gear = (movement.e || "").split("|")[0].split("+").filter(k => k !== "bw");
   const own = busy ? gear.filter(k => !["bb","db","kb","bd"].includes(k)) : [];
-  const available = workoutEquipment(ACTIVE.exercises).filter(k => !own.includes(k));
-  return rankSwaps(exercise, available, ACTIVE.exercises).filter(({x}) => equipmentModeFit(exercise, x) && x.id !== exercise.exId)
+  return workoutEquipment(ACTIVE.exercises).filter(k => !own.includes(k));
+}
+function coachSubstitutes(exercise, limit = 3, busy = false) {
+  return rankSwaps(exercise, coachSubstituteGear(exercise,busy), ACTIVE.exercises).filter(({x}) => equipmentModeFit(exercise, x) && x.id !== exercise.exId)
     .slice(0, limit).map(({x}) => x);
 }
 function refusedNamedActiveReplacement(q,message){
@@ -13072,6 +13077,37 @@ async function coachChangeTurn(q, stage = "all") {
     }
   }
   const approval=coachApprovalDirection(text,parsed);
+  if(stage!=="requests"){
+    const ranked=coachChangeQuestion?.rankedOffer, delegate=rankedDelegationWords(q);
+    if(ranked&&(delegate||approval)&&CHAT.findLast(row=>row.role==="assistant")?.rankedOfferId===ranked.id){
+      if(coachCapture||route()!=="coach"){await coachPost(q,"Use typed Coach to review this workout substitute. Nothing changed.");return true;}
+      if(delegate)await coachChooseRankedSubstitute(q,ranked);
+      else if(approval==="cancel"){coachChangeQuestion=null;await rankedSubstituteNoWrite(q,"The substitute offer was declined.");}
+      else await coachPost(q,"Choose a substitute or say ‘Whatever you think’ first. Nothing changed.",{rankedOfferId:ranked.id});
+      return true;
+    }
+    if(pending?.rankedSubstitute&&(delegate||approval)){
+      if(!coachCapture&&route()==="coach"&&/^(?:no|nope)[.!]?$/i.test(q.trim())){
+        const handler=coachChangeHandlers.get(pending.id);
+        pending.status="cancelled";
+        coachChangeHandlers.delete(pending.id);
+        if(handler?.decline&&CHAT.findLast(row=>row.role==="assistant")?.rankedReviewId===pending.id)
+          await handler.decline(q);
+        else await rankedSubstituteNoWrite(q,"The substitute was declined.");
+      }else if(!coachCapture&&approval==="cancel"){
+        await chatAppend({role:"user",content:q,local:true});await cancelCoachChange(pending.id);
+      }else{
+        const same=CHAT.findLast(row=>row.role==="assistant")?.rankedReviewId===pending.id;
+        await coachPost(q,"Use Confirm this substitute on the exact review. Nothing changed.",same?{rankedReviewId:pending.id}:null);
+      }
+      return true;
+    }
+    const last=CHAT.findLast(row=>row.role==="assistant");
+    if(delegate&&(ranked||coachChangeQuestion?.kind==="substitute"||last?.rankedSubstituteNoWrite||last?.rankedOfferId)){
+      await rankedSubstituteNoWrite(q,"There’s no current ranked substitute offer to choose from.");return true;
+    }
+    if(approval&&last?.rankedSubstituteNoWrite===true){await rankedSubstituteNoWrite(q,"Start a new substitute review first.");return true;}
+  }
   if(pending?.namedSetCorrection&&approval==="confirm"){
     await coachPost(q,namedSetCorrectionButton);
     return true;
@@ -13184,6 +13220,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "replace") return coachReplace(q, asked.request, scope);
   if (asked.kind === "swapScope") return coachSwapScoped(q, asked, scope);
   if (asked.kind === "substitute") {
+    if(asked.rankedOffer)return coachChooseRankedSubstitute(q,asked.rankedOffer,[],scope);
     const to = EX.find(x => x.id === scope), exercise = ACTIVE?.exercises.find(e => e.uid === asked.uid);
     if (!to || !exercise) return coachPost(q, "That workout changed. Ask me again.");
     if (asked.reason === "dislike") return coachAsk(q, `Use ${to.n} instead of ${exercise.name} just today, or for all future workouts too?`,
@@ -13356,12 +13393,62 @@ async function coachReplace(q, request, scope) {
     reason:`Sets and reps stay the same. The ${from.n} weight isn’t copied because ${to.n} loads differently; your first session finds a starting weight.`,
     confirm:`I’ll replace ${from.n} with ${to.n} in ${plan.count || 0} planned ${plan.count === 1 ? "workout" : "workouts"} (${target.label.toLowerCase()}). Sets and reps stay; the old weight isn’t copied. Save it?`});
 }
+const rankedDelegationWords=q=>/^(?:whatever you think(?: is best)?|you (?:choose|pick)|pick the best substitute)[.!]?$/i.test(q.trim());
+const rankedSubstituteNoWrite=(q,message)=>coachPost(q,message+" Nothing changed.",{rankedSubstituteNoWrite:true});
+function rankedProfileStamp(settings){
+  return JSON.stringify({profile:settings?.profile??null,programId:settings?.activeProgramId??null});
+}
+function rankedProgramId(workout,settings=S){return workout.programId||settings?.activeProgramId||null;}
+async function coachChooseRankedSubstitute(q,offer,excluded=[],requiredId=null){
+  if(coachChangeQuestion?.rankedOffer===offer)coachChangeQuestion=null;
+  const {workout,exercise,expected,visit,expires}=offer;
+  const valid=()=>!coachCapture&&route()==="coach"&&!document.hidden&&coachSwapVisit===visit&&Date.now()<expires&&
+    ACTIVE===workout&&guidedWorkoutKey(workout)===expected&&workout.readiness?.level!=="urgent"&&
+    !workout.exercises.some(e=>e.skipped==="pain"||exerciseReportedPain(e));
+  if(!valid())return rankedSubstituteNoWrite(q,"The workout or substitute offer changed. Ask again.");
+  const programId=rankedProgramId(workout),profile=rankedProfileStamp(S);
+  const preferences=JSON.stringify(programId?PROGS[programId]?.preferences??null:null);
+  const [saved,savedState,savedProgram]=await Promise.all([
+    RWDB.get("kv","active"),RWDB.get("kv","state"),programId?RWDB.get("programs",programId):null
+  ]).catch(()=>[]);
+  if(!valid()||guidedWorkoutKey(saved)!==expected||rankedProfileStamp(savedState)!==profile||
+     JSON.stringify(savedProgram?.preferences??null)!==preferences||rankedProfileStamp(S)!==profile||rankedProgramId(workout)!==programId)
+    return rankedSubstituteNoWrite(q,"The workout, equipment or restrictions changed. Ask again.");
+  const allowedNow=to=>valid()&&rankedProfileStamp(S)===profile&&rankedProgramId(workout)===programId&&
+    JSON.stringify(programId?PROGS[programId]?.preferences??null:null)===preferences&&
+    !namedActiveSwapIssue(workout,exercise,to)&&hasEquip(to.e,coachSubstituteGear(exercise,true));
+  const to=offer.ids.filter(id=>!excluded.includes(id)&&(!requiredId||requiredId===id))
+    .map(id=>EXI.get(id)).find(candidate=>candidate&&!candidate.custom&&allowedNow(candidate));
+  if(!to)return rankedSubstituteNoWrite(q,"No other substitute from this offer fits what’s available.");
+  const prepared=prepareActiveSwap(workout,exercise,to);
+  if(prepared.error)return rankedSubstituteNoWrite(q,prepared.error);
+  const {P,open}=prepared;
+  P.expectedRankedSwapContext={profile,programId,preferences};
+  const nextExcluded=[...excluded,to.id];
+  return offerCoachChange(q,{title:P.title,rows:[{label:"Remaining sets",before:`${exercise.name} × ${open}`,after:`${to.n} × ${open} · pick a starting weight`}],
+    scopeLabel:"This workout only",rankedSubstitute:true,activeReplacement:true,
+    decline:words=>coachChooseRankedSubstitute(words,offer,nextExcluded),
+    confirm:`I’d choose ${to.n} for the remaining ${open===1?"set":"sets"} of ${exercise.name}. Completed sets and your plan stay as they are. Use Confirm this substitute to approve.`},
+  async(id)=>{
+    const lease=()=>CHAT.findLast(row=>row.role==="assistant")?.rankedReviewId===id&&allowedNow(to);
+    if(!lease())return {ok:false,reason:"review-invalid",message:"The workout, equipment or current review changed. Ask again."};
+    const result=await coachActiveWrite(P,{lease});
+    if(!result.ok)return result.reason==="unverified"?result:{...result,reason:"review-invalid",stale:false};
+    return {...result,message:`Swapped only the remaining ${open===1?"set":"sets"} to ${to.n} for this workout.`};
+  });
+}
 async function coachOfferSubstitutes(q, exercise, reason) {
   const options = coachSubstitutes(exercise, 3, reason === "busy");
   if (!options.length) return coachPost(q, `I don’t have a same-movement alternative for ${exercise.name} with your equipment. You can skip it or tell me what’s free.`);
   const lead = reason === "busy" ? `No problem. These work the same muscles as ${exercise.name}:` : `Fair enough. Instead of ${exercise.name}, you could do:`;
-  return coachAsk(q, `${lead} ${options.map(x => x.n).join(", ")}. Which one?`, {kind:"substitute", uid:exercise.uid, reason},
-    options.map(x => [x.id, x.n]));
+  const workout=ACTIVE,canonical=EXI.get(exercise.exId)?.n,words=RWCoachActions.normalize(q).replace(/[^a-z0-9 ]/g," ");
+  const exactSource=canonical&&(" "+words.replace(/ +/g," ")+" ").includes(" "+RWCoachActions.normalize(canonical).replace(/[^a-z0-9 ]/g," ").replace(/ +/g," ")+" ");
+  const rankedOffer=reason==="busy"&&!coachCapture&&route()==="coach"&&workout?.id&&exercise.uid&&exactSource&&
+    workout.exercises.filter(row=>row.uid===exercise.uid).length===1&&
+    workout.exercises.filter(row=>!row.skipped&&(row.exId===exercise.exId||row.name===exercise.name)).length===1?
+    {id:coachChangeId(),workout,exercise,expected:guidedWorkoutKey(workout),visit:coachSwapVisit,expires:Date.now()+90000,ids:options.map(x=>x.id)}:null;
+  return coachAsk(q, `${lead} ${options.map(x => x.n).join(", ")}. Which one?`, {kind:"substitute", uid:exercise.uid, reason,rankedOffer},
+    options.map(x => [x.id, x.n]),rankedOffer?{rankedOfferId:rankedOffer.id}:null);
 }
 async function coachSwapScoped(q, asked, scope) {
   const exercise = ACTIVE?.exercises.find(e => e.uid === asked.uid), to = EX.find(x => x.id === asked.to);
@@ -14704,8 +14791,8 @@ async function applyWorkoutProposal(P,fromCoach=false,thenEdit=false,lease){
   equipmentTodayWrite=true;
   let committed=false;
   try{
-    const guard=P.expectedGymProfiles===undefined&&lease===undefined?undefined:
-      {...(P.expectedGymProfiles===undefined?{}:{expectedGymProfiles:P.expectedGymProfiles}),...(lease?{lease}:{})};
+    const guard=P.expectedGymProfiles===undefined&&P.expectedRankedSwapContext===undefined&&lease===undefined?undefined:
+      {...(P.expectedGymProfiles===undefined?{}:{expectedGymProfiles:P.expectedGymProfiles}),...(P.expectedRankedSwapContext===undefined?{}:{expectedRankedSwapContext:P.expectedRankedSwapContext}),...(lease?{lease}:{})};
     const both=P.gymUpdate!==undefined;
     const applied=JSON.stringify(next), appliedGyms=both?JSON.stringify(P.gymUpdate.next):undefined;
     const saved=both?await RWDB.compareAndPutActiveAndGyms(expected,next,P.gymUpdate.expected,P.gymUpdate.next)
@@ -15733,7 +15820,7 @@ document.addEventListener("click", async e => {
     case "diagClear":
       if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Tap again to delete everything"; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "Delete all"; } }, 5000); break; }
       await RWDB.put("kv", "incidents", RWIncidents.empty()); render(); toast("Detected problems deleted."); break;
-    case "coachChangeConfirm": await confirmCoachChange(b.dataset.id); break;
+    case "coachChangeConfirm": await confirmCoachChange(b.dataset.id,e.isTrusted); break;
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
     case "clearChat": if($("#coachIn"))$("#coachIn").value=""; CHAT = []; chatUnsaved = []; RWDB.put("kv", "chat", CHAT); render(); break;
