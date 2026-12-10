@@ -8,7 +8,7 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 
-async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=False, private_steps=False, after_work=False):
+async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=False, private_steps=False, after_work=False, cooldown_bookmark=None):
     """The open authored routine owns each one-shot Shortcut without another screen tap."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
     blocked=[]
@@ -105,6 +105,45 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
     await wake(2,"start steps")
     await expect(dialog).to_contain_text("Use your Guided Shortcut")
     await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 3")
+    if cooldown_bookmark:
+        await wake(3,"next step")
+        await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 3")
+        await expect(dialog.get_by_role("status")).to_contain_text("rowing machine")
+        await wake(4,"start the step timer")
+        await expect(dialog.get_by_role("timer",name="Step time left")).to_have_text("3:00")
+        assert await read()==before
+        bookmark=await page.evaluate("()=>JSON.parse(sessionStorage.getItem('beyondrep.cooldown-step.v1'))")
+        assert set(bookmark)=={'version','id','start','phase','fingerprint','index','at'}
+        assert bookmark['phase']=='cooldown' and bookmark['id']==before[0]['id'] and bookmark['index']==1
+        warmup_pointer={**bookmark,'phase':'warmup'}
+        await page.evaluate("v=>sessionStorage.setItem('beyondrep.warmup-step.v1',JSON.stringify(v))",warmup_pointer)
+        if cooldown_bookmark=="close":
+            await dialog.get_by_role("button",name="Close guide",exact=True).click()
+            assert not await page.evaluate("()=>sessionStorage.getItem('beyondrep.cooldown-step.v1')")
+        elif cooldown_bookmark=="changed":
+            await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+              w.phaseRoutines.cooldown.reverse();await RWDB.put('kv','active',w);}""")
+            before=await read()
+        elif cooldown_bookmark=="expired":
+            await page.evaluate("""()=>{const key='beyondrep.cooldown-step.v1',x=JSON.parse(sessionStorage.getItem(key));
+              x.at=Date.now()-31*60000;sessionStorage.setItem(key,JSON.stringify(x));}""")
+        await page.reload()
+        await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
+        assert not await listen_ids() and not await page.evaluate("()=>stepVoice.length")
+        await wake(1,"guide me through cool-down steps")
+        if cooldown_bookmark=="resume":
+            await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 3")
+            await expect(dialog.get_by_role("status")).to_contain_text("rowing machine")
+            await expect(dialog.get_by_role("button",name="Start step timer",exact=True)).to_be_visible()
+            await expect(dialog.get_by_role("timer",name="Step time left")).to_have_text("")
+        else:
+            await expect(dialog.get_by_role("button",name="Start steps",exact=True)).to_be_visible()
+            assert not await page.evaluate("()=>sessionStorage.getItem('beyondrep.cooldown-step.v1')")
+        assert await page.evaluate("()=>JSON.parse(sessionStorage.getItem('beyondrep.warmup-step.v1'))")==warmup_pointer
+        assert len(await listen_ids())==1 and await read()==before and not blocked
+        await ctx.close()
+        print(f"PASS authored cool-down same-tab bookmark: {cooldown_bookmark}")
+        return
     start_id=await wake(3,"start the step timer")
     await result(start_id,"start the step timer")
     clock=dialog.get_by_role("timer",name="Step time left")
@@ -1389,6 +1428,8 @@ async def main():
         await authored_phase_shortcut_steps(browser,warmup=True,private_steps=True)
         await authored_phase_shortcut_steps(browser,warmup=True,after_work=True)
         await authored_phase_shortcut_steps(browser,another_timer=True)
+        for bookmark in ("resume","close","changed","expired"):
+            await authored_phase_shortcut_steps(browser,cooldown_bookmark=bookmark)
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 

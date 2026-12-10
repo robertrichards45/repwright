@@ -615,7 +615,8 @@ window.RWLiveCoach = (() => {
         }
         const local = key ? await feedback.answer(key,words,current.controller.signal,
           current.feedbackKey ? (spoken ? "spoken" : "typed") : undefined) :
-          await commandTurn?.(words,current.controller.signal,{installedVoicePrivateReadback:true});
+          await commandTurn?.(words,current.controller.signal,{installedVoicePrivateReadback:true,
+            wakeCaptureCurrent:()=>spoken&&current.fromWake&&isCurrent()&&!locallyMuted&&!current.controller.signal.aborted});
         if (!isCurrent()) return;
         if (key || local) {
           status.textContent = local?.text || "Check for a new feedback prompt.";
@@ -630,7 +631,10 @@ window.RWLiveCoach = (() => {
           // A cold selected-voice cache stays text-only unless the athlete
           // explicitly chose the phone voice for routine readbacks.
           const line=key?(local?.spokenReceipt==="Feedback saved."?"Feedback saved.":""):status.textContent;
-          if (spoken && line && !local?.muted && !local?.quiet)
+          if(!key&&spoken&&current.fromWake&&local?.privateWakeRecap&&deviceRoutineReadback&&local.recapCurrent?.()===true&&
+             !playback&&!readingFeedback&&!window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending)
+            await speak(local.privateWakeRecap,selection(),true,true,true);
+          else if (spoken && line && !local?.muted && !local?.quiet)
             await speak(line,selection(),deviceRoutineReadback,local?.privateRead === true,!!key,!!key);
           return;
         }
