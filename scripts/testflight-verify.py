@@ -1,0 +1,108 @@
+"""Offline IPA metadata and signing-policy checks; no network or credentials."""
+import argparse
+import datetime as dt
+import hashlib
+import json
+import pathlib
+import plistlib
+import stat
+import zipfile
+
+BUNDLE = "com.robert.repwright"
+DOMAIN = "repwright-production.up.railway.app"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def inspect_ipa(ipa, config):
+    ios = config["ios"]
+    require(ios["bundleIdentifier"] == BUNDLE and config["name"] == "BeyondRep", "Unexpected configured identity")
+    with zipfile.ZipFile(ipa) as archive:
+        names = archive.namelist()
+        require(len(names) == len(set(names)), "Duplicate archive paths")
+        for item in archive.infolist():
+            parts = pathlib.PurePosixPath(item.filename).parts
+            require(parts and not item.filename.startswith("/") and "\\" not in item.filename
+                    and ".." not in parts, "Unsafe archive path")
+            require(not stat.S_ISLNK(item.external_attr >> 16), "Unexpected archive symlink")
+        require(archive.testzip() is None, "Corrupt IPA")
+        plists = [n for n in names if n.startswith("Payload/") and n.endswith(".app/Info.plist") and n.count("/") == 2]
+        require(len(plists) == 1, "Expected exactly one top-level iPhone app")
+        info = plistlib.loads(archive.read(plists[0]))
+        root = plists[0].rsplit("/", 1)[0]
+        expected = {"CFBundleIdentifier": BUNDLE, "CFBundleDisplayName": "BeyondRep",
+                    "CFBundleVersion": ios["buildNumber"], "CFBundleShortVersionString": config["version"]}
+        for key, value in expected.items():
+            require(info.get(key) == value, "Unexpected " + key)
+        require(any("repwright" in u.get("CFBundleURLSchemes", []) for u in info.get("CFBundleURLTypes", [])), "Missing app URL scheme")
+        require(DOMAIN in info.get("WKAppBoundDomains", []), "Missing trusted app-bound domain")
+        for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription"):
+            require(isinstance(info.get(key), str) and bool(info[key].strip()), "Missing " + key)
+        exe = info.get("CFBundleExecutable", "")
+        require(isinstance(exe, str) and exe and "/" not in exe and "\\" not in exe and exe not in (".", ".."), "Invalid executable name")
+        require(root + "/" + exe in names, "Missing executable")
+        require(root + "/embedded.mobileprovision" in names, "Missing distribution profile")
+        require(root + "/_CodeSignature/CodeResources" in names, "Missing code signature resources")
+    return expected
+
+
+def verify_signing(profile, signed, export_options, now=None):
+    now = now or dt.datetime.now(dt.timezone.utc)
+    expiry = profile.get("ExpirationDate")
+    if isinstance(expiry, dt.datetime) and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=dt.timezone.utc)
+    require(isinstance(expiry, dt.datetime) and expiry > now, "Expired or missing profile")
+    require(not profile.get("ProvisionedDevices") and not profile.get("ProvisionsAllDevices"), "Not an App Store distribution profile")
+    require(export_options.get("testFlightInternalTestingOnly") is True, "Internal-only export policy missing")
+    require(export_options.get("manageAppVersionAndBuildNumber") is False, "Xcode build-number override enabled")
+    require(export_options.get("method") in ("app-store", "app-store-connect"), "Unexpected export method")
+    permitted = profile.get("Entitlements", {})
+    team = signed.get("com.apple.developer.team-identifier")
+    require(isinstance(team, str) and team and team in profile.get("TeamIdentifier", []), "Signing team mismatch")
+    for entitlements in (permitted, signed):
+        require(entitlements.get("application-identifier") == team + "." + BUNDLE, "App identifier mismatch")
+        require(entitlements.get("get-task-allow", False) is False, "Debug signing is not allowed")
+        require(entitlements.get("com.apple.developer.healthkit") is True, "Missing HealthKit entitlement")
+
+
+def write_manifest(ipa, info, commit, output):
+    require(len(commit) == 40 and all(c in "0123456789abcdef" for c in commit), "Invalid commit SHA")
+    digest = hashlib.sha256()
+    with open(ipa, "rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    pathlib.Path(output).write_text(json.dumps({
+        "sourceCommit": commit, "bundleIdentifier": info["CFBundleIdentifier"],
+        "marketingVersion": info["CFBundleShortVersionString"], "buildNumber": info["CFBundleVersion"],
+        "ipaSha256": digest.hexdigest(), "distribution": "internal-testflight-only"
+    }, indent=2) + "\n")
+
+
+def load_plist(path):
+    with open(path, "rb") as source:
+        return plistlib.load(source)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=("ipa", "signing", "manifest"))
+    parser.add_argument("paths", nargs="+")
+    args = parser.parse_args()
+    if args.mode == "ipa":
+        ipa, config = args.paths
+        inspect_ipa(ipa, json.loads(pathlib.Path(config).read_text())["expo"])
+    elif args.mode == "signing":
+        profile, signed, export = args.paths
+        verify_signing(load_plist(profile), load_plist(signed), load_plist(export))
+    else:
+        ipa, config, commit, output = args.paths
+        info = inspect_ipa(ipa, json.loads(pathlib.Path(config).read_text())["expo"])
+        write_manifest(ipa, info, commit, output)
+    print("PASS: " + args.mode)
+
+
+if __name__ == "__main__":
+    main()
