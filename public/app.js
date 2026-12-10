@@ -3600,6 +3600,9 @@ async function changeIntervalClock(workout,type,target,coach=false,reviewVisible
       queueOtherWindowRefresh();
       return fail(stale);
     }
+    // Any verified transition retires an earlier invitation, including
+    // Coach transitions that intentionally do not announce on resume.
+    pausedIntervalBpmInvitations.delete(timer);
     timer.end=draft.interval.end;
     if(review.mode==="pause"){
       timer.pausedMs=draft.interval.pausedMs;
@@ -3618,6 +3621,32 @@ async function changeIntervalClock(workout,type,target,coach=false,reviewVisible
       if(focusInside&&!document.hidden)$(`#intervalTimer [data-act="${pausedIntervalMs(workout?.interval)?"intervalResume":"intervalPause"}"]`)?.focus();
     }
   }
+}
+const pausedIntervalBpmInvitations=new WeakMap();
+async function changeIntervalClockFromTrain(workout,pause,trusted){
+  const target=guidedWorkoutKey(workout), match=trusted&&visibleTrainWorkout(workout)?exactIntervalRound(workout):null;
+  const {timer,exercise,set}=match??{};
+  if(!timer||timer.phase!=="recovery")
+    return changeIntervalClock(workout,pause?"pause_cardio_interval":"resume_cardio_interval",target);
+  const capture=pause?guide.captureIntervalBpmResume?.(workout,timer,exercise,set):null;
+  const ticket=!pause?pausedIntervalBpmInvitations.get(timer):null;
+  const result=await changeIntervalClock(workout,pause?"pause_cardio_interval":"resume_cardio_interval",target);
+  if(!result?.ok||ACTIVE!==workout||workout.interval!==timer)return result;
+  if(pause){
+    if(capture&&pausedIntervalMs(timer)>=12000)
+      pausedIntervalBpmInvitations.set(timer,{capture,frozen:guidedWorkoutKey(workout)});
+    else pausedIntervalBpmInvitations.delete(timer);
+    return result;
+  }
+  if(!ticket||ticket.frozen!==target)return result;
+  const resumed=guidedWorkoutKey(workout), round=timer.index+1;
+  const stillReviewed=()=>{
+    const exact=exactCurrentRecoveryBpm(workout,round);
+    return ACTIVE===workout&&workout.interval===timer&&guidedWorkoutKey(workout)===resumed&&
+      exact?.exercise===exercise&&exact?.set===set;
+  };
+  if(stillReviewed())void ticket.capture(stillReviewed);
+  return result;
 }
 const hasSteadyPauseMarker=timer=>timer?.steady===true&&(timer.end===0||Object.hasOwn(timer,"steadyPausedMs"));
 function pausedSteadyMs(timer){
@@ -3820,6 +3849,21 @@ function noteCardioCompletion(workout,exercise,row,intervals,signal){
     receipt.outcome=outcome;
     drawCardioCompletion();
   });
+}
+async function speakCompletedIntervalNext(workout,exercise,row,receipt,boundary,signal,visit,expected){
+  // This optional cue follows the timer chime. It is never replayed on a
+  // resumed visit, after a failed write, or instead of a disabled chime.
+  const owns=()=>visit?.()===true&&cardioCompletion===receipt&&receipt?.row===row&&receipt.intervals&&
+    ["started","media"].includes(receipt.outcome)&&visibleTrainWorkout(workout)&&ownsCardioCompletion(receipt,workout)&&
+    guidedWorkoutKey(workout)===expected&&!peerWorkoutChimeMuted&&S.settings.sound===true;
+  const [outcome]=await Promise.all([signal,new Promise(done=>setTimeout(done,1200))]);
+  if(!["started","media"].includes(outcome)||!owns()||Date.now()-boundary>4000||!optionalWorkoutCueAudioReady())return;
+  const [saved,prefs]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state")]).catch(()=>[]);
+  const policy=prefs?.settings;
+  if(!owns()||Date.now()-boundary>4000||guidedWorkoutKey(saved)!==expected||policy?.sound!==true||
+     policy.guideSpoken!==true||policy.deviceRoutineReadback!==true||policy.deviceVoiceFallback===false||
+     policy.coachMicMuted||policy.guideQuiet)return;
+  void guide.intervalDone?.(exercise,row,owns,true);
 }
 function startIntervals(exercise) {
   const workout = ACTIVE;
@@ -4177,6 +4221,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
       completed.at(-1)?.id===clock.sets.at(-1)?completed.at(-1):null;
     if(terminalRow)attachFinishedIntervalClock(draft,exercise,clock,terminalRow);
     const terminal=terminalRow?cardioTerminalSignal(workout,timer,boundary,now,retry):null;
+    const continuationVisit=terminal&&!retry&&S.settings.deviceRoutineReadback===true?guide.captureSteadyVisit?.(true):null;
     if(!terminal&&boundary!==null&&!stop&&!retry&&foregroundTimerDeadline(boundary)){
       haptic("success");
       void cardioTimerSignal(workout,timer,draft.interval?.phase==="recovery"?520:880,!draft.interval);
@@ -4232,7 +4277,11 @@ function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
       if(!stop&&!draft.interval&&clock.index===clock.sets.length){
         toast("Cardio intervals complete");
         const final=terminalRow&&live.sets.find(row=>row.id===terminalRow.id);
-        if(final)void guide.intervalDone?.(live,final);
+        if(final){
+          void guide.intervalDone?.(live,final);
+          if(continuationVisit&&terminal)void speakCompletedIntervalNext(workout,live,final,cardioCompletion,
+            boundary,terminal,continuationVisit,guidedWorkoutKey(draft));
+        }
         else void guide.exerciseDone?.(live);
       }
     }
@@ -17233,8 +17282,9 @@ document.addEventListener("click", async e => {
       break;
     }
     case "startIntervals": startIntervals(A?.exercises[ei]); break;
-    case "intervalPause": await changeIntervalClock(A,"pause_cardio_interval",guidedWorkoutKey(A)); break;
-    case "intervalResume": await changeIntervalClock(A,"resume_cardio_interval",guidedWorkoutKey(A)); break;
+    case "intervalPause": case "intervalResume":
+      await changeIntervalClockFromTrain(A,a==="intervalPause",e.isTrusted&&b.isConnected);
+      break;
     case "steadyPause": case "steadyResume": {
       if(!e.isTrusted||!b.isConnected||!visibleTrainWorkout(A))break;
       const result=await dispatchSteadyClock(A,{type:a==="steadyPause"?"apply_pause_steady_cardio":"apply_resume_steady_cardio",
