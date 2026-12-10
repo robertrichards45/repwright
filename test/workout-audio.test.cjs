@@ -218,3 +218,27 @@ test('boot guard and launch are preloaded and start before the ordered deferred 
   assert.ok(html.includes('<script src="app.js" defer></script>'));
   assert.equal((html.match(/<script src="forged-launch.js"/g)||[]).length,1);
 });
+
+test('Apple Music bridge correlates results, cleans up, and declines unavailable builds',async()=>{
+  const premium=readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const code=premium.slice(premium.indexOf('    let appleMusicSequence='),premium.indexOf('    async function musicCommand(action,signal)'));
+  const messages=[],listeners=new Map(),timers=new Map();let sequence=0;
+  const window={RW_NATIVE:{appleMusic:true},ReactNativeWebView:{postMessage:data=>messages.push(JSON.parse(data))},
+    addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:(k,fn)=>{if(listeners.get(k)===fn)listeners.delete(k);}};
+  const h=runInNewContext(code+';({request:requestAppleMusic,message:appleMusicMessage})',{
+    window,document:{hidden:false},setTimeout:(fn)=>{timers.set(++sequence,fn);return sequence;},clearTimeout:id=>timers.delete(id)
+  });
+  const pending=h.request('search',{kind:'playlist',term:'Workout'});
+  const msg=messages[0];assert.equal(msg.type,'appleMusic');assert.equal(msg.kind,'playlist');assert.equal(msg.term,'Workout');
+  listeners.get('rw-apple-music')({detail:{id:'stale',ok:true}});
+  assert.equal(listeners.size,1);
+  listeners.get('rw-apple-music')({detail:{id:msg.id,ok:true,state:'starting'}});
+  assert.equal(h.message(await pending,'search'),'Apple Music playback requested.');
+  assert.equal(listeners.size,0);assert.equal(timers.size,0);
+  const controller=new AbortController(),next=h.request('status',{},controller.signal);
+  controller.abort();assert.equal((await next).reason,'cancelled');assert.equal(timers.size,0);
+  const timeout=h.request('pause');for(const fn of [...timers.values()])fn();
+  assert.equal((await timeout).reason,'timeout');assert.equal(listeners.size,0);
+  window.RW_NATIVE.appleMusic=false;assert.equal((await h.request('play')).ok,false);
+  assert.equal(messages.length,3);
+});

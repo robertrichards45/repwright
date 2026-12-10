@@ -15,6 +15,7 @@
       "infoPlist": {
         "CFBundleDisplayName": "BeyondRep",
         "NSCameraUsageDescription": "BeyondRep's camera coach watches your squat set to count reps and measure depth and lowering speed. Analysis runs on your iPhone; nothing is uploaded.",
+        "NSAppleMusicUsageDescription": "BeyondRep uses your music library when you choose Apple Music playback in your workout.",
         "NSMicrophoneUsageDescription": "BeyondRep uses the microphone when you start Live Coach or a guided workout check-in.",
         "NSLocationWhenInUseUsageDescription": "BeyondRep uses your location during outdoor GPS tracking to measure distance.",
         "NSPhotoLibraryUsageDescription": "BeyondRep lets you pick a meal photo or a progress photo when you choose to.",
