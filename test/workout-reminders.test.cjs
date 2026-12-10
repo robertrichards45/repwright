@@ -339,3 +339,48 @@ test('web notification bridge retries missing acknowledgements and ignores stale
  now+=60000;send=true;sync();ack(5,{status:'scheduled',count:0});
  assert.equal(sent.length,6);assert.match(status.textContent,/No upcoming/);
 });
+
+
+test('opt-in phone follow-ups respect cadence, cutoff, quiet time, workout completion and manual actions',()=>{
+ const state=selected({phoneAlerts:true,phoneRepeatMinutes:30,start:'18:00',end:'22:00',days:[1,3,5]});
+ const now=at(2026,12,7,17),date='2026-12-07';
+ const plan=(s=state,t=now,flags={})=>R.phoneAlertPlan(s,t,flags);
+ const today=list=>list.filter(x=>x.id===date).map(x=>[x.at,x.slot||0]);
+ const t=(h,m=0,d=7)=>+at(2026,12,d,h,m);
+ assert.deepEqual(today(plan()),[[t(18),0],[t(18,30),1],[t(19),2],[t(19,30),3]]);
+ assert.deepEqual(today(plan(state,at(2026,12,7,18,40))),[[t(19),2],[t(19,30),3]]);
+ assert.deepEqual(today(plan(selected({...state.settings,quietFrom:'18:20',quietUntil:'19:10'}))),[[t(18),0],[t(19,30),3]]);
+ assert.deepEqual(today(plan(selected({...state.settings,end:'19:00'}))),[[t(18),0],[t(18,30),1]]);
+ assert.deepEqual(today(plan(state,at(2026,12,7,18,40),{starts:[t(18,10)]})),[]);
+ assert.deepEqual(today(plan(state,at(2026,12,7,18,40),{active:true})),[]);
+ assert.deepEqual(today(plan({...state,action:{date,skipped:true}})),[]);
+ assert.deepEqual(today(plan({...state,action:{date,until:t(19,20),used:1}},at(2026,12,7,19))),[[t(19,20),0],[t(19,50),1],[t(20,20),2],[t(20,50),3]]);
+ assert.deepEqual(today(plan(selected({...state.settings,start:'23:30',end:'01:00'}),at(2026,12,7,22))),[[t(23,30),0],[t(0,0,8),1],[t(0,30,8),2]]);
+ assert.equal(today(plan(selected({...state.settings,phoneRepeatMinutes:0}))).length,1);
+ assert.equal(plan(selected({...state.settings,days:[0,1,2,3,4,5,6]})).length,56);
+ assert.throws(()=>selected({...state.settings,phoneRepeatMinutes:1}),/repeat interval/);
+ const action={date,used:1,until:t(19)};
+ assert.deepEqual(R.updateSettings({...state,action},{...state.settings,phoneRepeatMinutes:60}).action,action);
+});
+test('native repeat slots are independently validated, deduplicated and cancelled without affecting rest alarms',async()=>{
+ const fs=require('node:fs');
+ const native=fs.readFileSync(require.resolve('../mobile/App.tsx'),'utf8');
+ const start=native.indexOf('const WORKOUT_ALERT_PREFIX'),end=native.indexOf("// react-native-webview's class typings");
+ assert.ok(start>=0&&end>start);
+ const source=native.slice(start,end).replace('let workoutAlertQueue: Promise<unknown>','let workoutAlertQueue').replace('raw: unknown, requestPermission: boolean','raw, requestPermission').replace('new Map<string, number>()','new Map()').replaceAll('new Set<string>()','new Set()');
+ const rows=new Map([['rest-other',{identifier:'rest-other'}]]);
+ let calls=0;
+ const notifications={SchedulableTriggerInputTypes:{DATE:'date'},getPermissionsAsync:async()=>({granted:true,canAskAgain:true}),getAllScheduledNotificationsAsync:async()=>[...rows.values()],cancelScheduledNotificationAsync:async id=>{rows.delete(id);},scheduleNotificationAsync:async q=>{calls++;rows.set(q.identifier,q);return q.identifier;}};
+ const sync=new Function('Notifications',source+'\nreturn syncWorkoutAlerts;')(notifications);
+ const now=Date.now(),base={id:'2026-12-11',at:now+86400000},alerts=Array.from({length:4},(_,slot)=>({...base,slot,at:base.at+slot*1800000}));
+ assert.deepEqual(await sync(alerts,false),{status:'scheduled',count:4});assert.equal(rows.size,5);
+ await sync(alerts,false);assert.equal(calls,4);
+ assert.equal((await sync([alerts[0],{...alerts[0],at:base.at+60000}],false)).status,'invalid');
+ assert.equal((await sync([alerts[0],{...alerts[0],slot:1}],false)).status,'invalid');
+ assert.equal((await sync([{...base,slot:4}],false)).status,'invalid');
+ assert.deepEqual(await sync(alerts.slice(2),false),{status:'scheduled',count:2});assert.equal(rows.size,3);
+ assert.deepEqual(await sync([],false),{status:'scheduled',count:0});assert.ok(rows.has('rest-other'));
+ const many=Array.from({length:56},(_,i)=>({id:'2026-12-'+String(10+Math.floor(i/4)),slot:i%4,at:now+3600000+Math.floor(i/4)*86400000+(i%4)*1800000}));
+ assert.deepEqual(await sync(many,false),{status:'scheduled',count:56});
+ assert.equal((await sync([...many,{...base,at:now+1000}],false)).status,'invalid');assert.equal(rows.size,57);
+});
