@@ -8098,6 +8098,24 @@ function plateEquipmentField() {
 }
 function machineResistanceField() { return `<label class="f">Starting resistance (lb, optional)<input id="cMachineBase" type="text" inputmode="decimal" maxlength="12" value="${esc(calc.machineBase)}"></label>
         <p class="small mute">Enter it only if the machine lists a starting resistance that can be added to the plate weight.</p>`; }
+function targetPlatesReviewButton(out) {
+  const plates = out.join(", ");
+  return `<button class="btn sm" type="button" id="cReviewTargetPlates" data-plates="${esc(plates)}">Use these plates in Loaded plates</button>`;
+}
+function reviewTargetPlates(shownPlates) {
+  const machine = calc.loadedEquipment !== "barbell";
+  const base = plateBarValue(machine ? calc.machineBase : S.settings.bar);
+  const target = plateTargetValue(machine ? calc.machineTarget : calc.target);
+  const points = calc.loadedEquipment === "singleHorn" ? 1 : 2;
+  if (target === null || target < (base ?? 0) || (base === null && (!machine || calc.machineBase.trim()))) return false;
+  const plates = platesFor(target, base ?? 0, S.settings.plates, points).out.join(", ");
+  if (plates !== shownPlates) return false;
+  if (points === 1) calc.machineHorn = plates;
+  else if (machine) calc.machineLeft = calc.machineRight = plates;
+  else calc.leftPlates = calc.rightPlates = plates;
+  calc.mode = "loaded";
+  return true;
+}
 function machineTargetBody(plateSizes) {
   const target = plateTargetValue(calc.machineTarget);
   const base = plateBarValue(calc.machineBase);
@@ -8113,7 +8131,8 @@ function machineTargetBody(plateSizes) {
     const total = +(plates + (base ?? 0)).toFixed(6);
     result = `<div class="kpi"><span class="v">${out.join(" + ") || "No plates"}</span><span class="l">${points === 1 ? "On the loading horn" : "On each side"}</span></div>
       <p class="small mute">Plates ${plates} lb${base === null ? "" : ` · Starting resistance ${base} lb · Total ${total} lb`}</p>
-      ${left > 1e-7 ? `<p class="small" style="color:var(--warn)">Can’t make ${target} lb exactly with your configured plate sizes. Shown ${platesOnly ? "plate weight" : "total"} is ${total} lb.</p>` : ""}`;
+      ${left > 1e-7 ? `<p class="small" style="color:var(--warn)">Can’t make ${target} lb exactly with your configured plate sizes. Shown ${platesOnly ? "plate weight" : "total"} is ${total} lb.</p>` : ""}
+      ${targetPlatesReviewButton(out)}`;
   }
   return `${plateEquipmentField()}${machineResistanceField()}
     <label class="f">${platesOnly ? "Target plate weight (lb)" : "Target total weight (lb)"}<input id="cMachineTarget" type="text" inputmode="decimal" maxlength="8" value="${esc(calc.machineTarget)}"></label>
@@ -8167,7 +8186,8 @@ function calcBody() {
     else{
       const {out,left}=platesFor(t,barWeight,pl), loaded=plateShownLoad(barWeight,out);
       result=`<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side · total loaded ${loaded} lb</span></div>${platesSvg(out)}
-        ${left>1e-7 ? `<p class="small" style="color:var(--warn);margin:0">Can't make ${t} exactly — shown load is ${loaded} lb (${esc(String(plateShortfall(left)))} lb short per side).</p>` : ""}`;
+        ${left>1e-7 ? `<p class="small" style="color:var(--warn);margin:0">Can't make ${t} exactly — shown load is ${loaded} lb (${esc(String(plateShortfall(left)))} lb short per side).</p>` : ""}
+        ${targetPlatesReviewButton(out)}`;
     }
     return `${plateEquipmentField()}<label class="f">Target weight (lb)<input type="text" inputmode="decimal" id="cTarget" value="${esc(calc.target)}" placeholder="e.g. 185"></label>
     ${result}
@@ -8188,6 +8208,18 @@ function calcBody() {
 VIEWS.tools.after = () => {
   const b = $("#calcBody");
   b.addEventListener("click", e => {
+    const review = e.target.closest("#cReviewTargetPlates");
+    if (review && calc.mode === "plates") {
+      clearTimeout(b._t);
+      if (reviewTargetPlates(review.dataset.plates)) {
+        render();
+        $('[data-act="calcMode"][data-m="loaded"]')?.focus();
+      } else {
+        b.innerHTML = calcBody();
+        $("#cReviewTargetPlates")?.focus();
+      }
+      return;
+    }
     if (!e.target.closest("#cCopyLeftPlates") || calc.mode !== "loaded" || calc.loadedEquipment === "singleHorn") return;
     if (calc.loadedEquipment === "barbell") calc.rightPlates = calc.leftPlates;
     else calc.machineRight = calc.machineLeft;
@@ -8214,7 +8246,7 @@ VIEWS.tools.after = () => {
     if (t.id === "cMachineRight") calc.machineRight = t.value;
     if (t.id === "cMachineHorn") calc.machineHorn = t.value;
     if (t.id === "cTarget") calc.target = t.value; if (t.id === "cW") calc.w = t.value; if (t.id === "cR") calc.r = t.value;
-    clearTimeout(b._t); b._t = setTimeout(() => { const id = t.id, pos = t.selectionStart; b.innerHTML = calcBody(); const n = $("#" + id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } }, 400);
+    clearTimeout(b._t); b._t = setTimeout(() => { const focused = b.contains(document.activeElement) ? document.activeElement : null; const id = focused?.id, pos = focused?.selectionStart; b.innerHTML = calcBody(); const n = id ? $("#" + id) : null; if (n) { n.focus(); if (pos != null) { try { n.setSelectionRange(pos, pos); } catch {} } } }, 400);
   });
 };
 

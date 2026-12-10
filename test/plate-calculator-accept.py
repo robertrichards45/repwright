@@ -47,6 +47,9 @@ async def main():
         await page.get_by_label("Target total weight (lb)").fill("115")
         await expect(results).to_contain_text("On the loading horn")
         await expect(results).to_contain_text("Total 115 lb")
+        await page.get_by_role("button", name="Use these plates in Loaded plates").click()
+        await expect(page.get_by_label("Plates on loading horn (lb)")).to_have_value("45")
+        await expect(results).to_contain_text("115 lb")
 
         await page.get_by_role("button", name="Loaded plates", exact=True).click()
         await expect(page.get_by_role("button", name="Copy left plates to right")).to_have_count(0)
