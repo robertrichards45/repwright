@@ -8009,6 +8009,7 @@ VIEWS.more = () => `<div class="stack"><h1>More</h1>${moreGroups().map(([title, 
   <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
+  <div class="card stack"><h3>Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
   <div class="card stack"><h3>Units & equipment</h3><div class="grid2"><label class="f">Display units<select data-setv="units"><option ${st.units === "lb" ? "selected" : ""}>lb</option><option ${st.units === "kg" ? "selected" : ""}>kg</option></select></label><label class="f">Bar weight (lb)<input type="text" inputmode="decimal" data-setv="bar" value="${st.bar}"></label><label class="f">Default rest (s)<input type="text" inputmode="numeric" data-setv="restDefault" value="${st.restDefault}"></label></div>
   <p class="small mute" style="margin:0">Changing units only changes how weights are shown — every set keeps the unit it was logged in.</p>
   <label class="f">Default cardio machine distance unit<select id="cardioDistanceDefault">${CARDIO_DISTANCE_UNITS.map(([value,label])=>`<option value="${value}" ${value===(st.cardioDistanceDefault||"")?"selected":""}>${label}</option>`).join("")}</select></label>
@@ -8019,7 +8020,6 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
-  <div class="card stack"><h3>Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -10072,7 +10072,7 @@ function liveCoach(previewOnly = false) {
   const previewAvailable = aiReady() && SERVER.provider === "openai" && (!SERVER.passcode || !!S.settings.aiPass);
   const commandEnabled = !previewOnly && guide.enabled();
   const canAsk = !previewOnly && aiReady() && hasAiConsent(SERVER.provider) && (!SERVER.passcode || !!S.settings.aiPass);
-  const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach && (ACTIVE || commandEnabled || canAsk);
+  const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach;
   const speechTurn = canAsk && (canDictate || commandEnabled) ? async (messages,signal) => {
     const response = await aiCall({task:"coach", system:coachSystem(messages.filter(m => m.role === "user").at(-1)?.content || "") + "\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.", messages},
       "Coach questions", {interactive:false,signal});
@@ -10130,7 +10130,7 @@ function liveCoach(previewOnly = false) {
         return {text:isExactSidedHistoryLead(words)?exactSidedHistoryTextHint:coachNumberedSideHint,quiet:true};
       }
       const localIntent=RWGuided.parse(words), restIntent=localIntent.type;
-      if(parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting&&coachApprovalDirection(RWCoachActions.normalize(words),localIntent)){
+      if(parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting){
         releaseGuidance.revokeUnrelatedReview?.();
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,privateRead:true};
@@ -10282,7 +10282,7 @@ function liveCoach(previewOnly = false) {
     typedAssistanceForm:openedWorkout?(words,options)=>liveCoachTypedAssistanceDraft(openedWorkout,words,options):undefined,
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
-      if(parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting&&coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words)))return coachVoiceChange(words,options);
+      if(parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting)return {text:"Use Tap to speak or Coach chat for the local settings review. I can change the workout-day start there after your confirmation. Nothing was changed by this live call.",saved:false};
       if(isExactSidedHistoryLead(words))return {text:exactSidedHistoryTextHint,saved:false};
       if(coachRestFoodRequest(words))return {text:combinedRestFoodHint,saved:false};
       if(coachNumberedSideLead.test(words.trim()))return {text:coachNumberedSideHint,saved:false};
@@ -12596,7 +12596,7 @@ function trainPanelSavedPortionForm(text,workout,blocked){
 }
 async function coachVoiceTurn(words, {confirm = false} = {}) {
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
-  const stationHint=guide.stationConfirmationHint?.(words);
+  const stationHint=parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting?null:guide.stationConfirmationHint?.(words);
   if(stationHint)return {text:stationHint,saved:false};
   if(coachOverallFeedbackRequested(words))return {text:coachPrivateFeedbackHint,saved:false};
   const t = RWCoachActions.normalize(words), parsed = RWGuided.parse(words);
@@ -13059,6 +13059,12 @@ function parseCoachSettingRequest(words){
   if(/^(?:change|set|switch|make) (?:your|my coach'?s?|the coach'?s?) (?:voice|personality|coaching style|style)\b/.test(q))return {manual:true};
   return null;
 }
+function settingsApproval(words){
+  const q=String(words||"").trim().toLowerCase().replace(/[.!?]+$/,"");
+  if(/^(?:yes|yes please|yeah|yep|sure|ok|okay|confirm|do it|go ahead|apply it|save it|sounds good)$/.test(q))return "confirm";
+  if(/^(?:no|nope|cancel|never mind|leave it|don't save it)$/.test(q))return "cancel";
+  return null;
+}
 function coachSettingValue(key){
   return key==="workoutDayStart"?RWDB.workoutDayStart(S):typeof S.settings[key]==="boolean"?S.settings[key]:key!=="announceRecords";
 }
@@ -13098,10 +13104,13 @@ async function coachChangeTurn(q, stage = "all") {
   if(settingRequest)return coachSettingTurn(q,settingRequest);
   const settingsPending=stage!=="requests"?pendingCoachChange():null;
   if(settingsPending?.coachSetting){
-    const direction=coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q));
+    const direction=settingsApproval(q);
     if(direction){await chatAppend({role:"user",content:q,local:true});
       if(direction==="confirm")await confirmCoachChange(settingsPending.id);else await cancelCoachChange(settingsPending.id);
       return true;}
+    if(coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q))){await coachPost(q,"Answer yes or no by itself to save this exact setting. Nothing changed.");return true;}
+    settingsPending.status="cancelled";coachChangeHandlers.delete(settingsPending.id);
+    await persistCoachChat();
   }
   const C = window.RWCoachActions;
   if (!C) return false;
@@ -14275,7 +14284,7 @@ async function ask(q,{typedHere=false}={}) {
   if(route()==="coach"){
     const settingRequest=parseCoachSettingRequest(q);
     if(settingRequest){coachBusy=true;try{await coachSettingTurn(q,settingRequest);}finally{coachBusy=false;if(route()==="coach")render();}return;}
-    if(pendingCoachChange()?.coachSetting&&coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q))){await coachChangeTurn(q,"answers");return;}
+    if(pendingCoachChange()?.coachSetting){coachBusy=true;try{await coachChangeTurn(q,"answers");}finally{coachBusy=false;if(route()==="coach")render();}return;}
     if(RWCoachActions.isExactSidedHistoryLead(q)){
       await reviewExactSidedHistoryCommand(q,typedHere);
       return;
