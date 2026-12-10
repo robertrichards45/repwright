@@ -5290,10 +5290,15 @@ async function dispatchGuidedAction(action) {
         return {ok:false,reason:"changed",message:pairedSetUnverified};
       if (!set || set.done || restEnd > Date.now() || pausedLiftingRestMs(workout)||action.target !== guidedSetKey(workout,next) ||
           (action.workoutTarget != null && action.workoutTarget !== expected)) return {ok:false, reason:"changed"};
-      const values = action.values, assistanceLease=action.guidedAssistanceLease, sameLoadLease=action.guidedSameLoadLease;
-      const lease=assistanceLease??sameLoadLease;
+      const values = action.values, assistanceLease=action.guidedAssistanceLease, sameLoadLease=action.guidedSameLoadLease, wakeLease=action.wakeOrdinarySetLease;
+      const lease=assistanceLease??sameLoadLease??wakeLease;
       const writeLease=typeof lease==="function"?()=>visibleTrainWorkout(workout)&&
         values?.u===S.settings.units&&lease():undefined;
+      if(wakeLease!==undefined&&(!writeLease||!writeLease()||assistanceLease!==undefined||sameLoadLease!==undefined||
+         action.workoutTarget!==expected||action.setEffort!==undefined||Object.hasOwn(action,"setRir")||
+         next.e.kind!=="strength"||next.e.assisted||next.e.timed||next.e.skipped||next.e.group||
+         next.e.sides||set.t!=="n"||set.side||workout.phaseTimer||workout.outdoorRun))
+        return {ok:false,reason:"changed",message:"The spoken review changed. Nothing was logged."};
       if(sameLoadLease!==undefined&&(!writeLease||assistanceLease!==undefined||!writeLease()||
         action.fromGuided!==true||action.repeatSameLoad!==true||action.workoutTarget!==expected))
         return {ok:false,reason:"changed",message:"The same-load review changed. Nothing was logged."};
@@ -5326,7 +5331,7 @@ async function dispatchGuidedAction(action) {
       const savedValues=feedback?{...values,feedback,...(withRir?{rir:action.setRir}:{})}:values;
       await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values:savedValues,expected,
         notifyGuide:!assistanceLease&&!(action.typedAssistance===true&&next.e.assisted===true),
-        suppressFallbackCue:!!sameLoadLease,writeLease});
+        suppressFallbackCue:!!(sameLoadLease||wakeLease),writeLease});
       if(!feedback)return {ok:ACTIVE === workout, reason:"changed"};
       const committed=await RWDB.get("kv","active").catch(()=>null), row=committed?.exercises?.[next.ei]?.sets?.[next.si];
       if(committed?.id!==workout.id||committed?.start!==workout.start||committed?.exercises?.[next.ei]?.uid!==next.e.uid||
@@ -10229,11 +10234,13 @@ function liveCoachTypedAssistanceDraft(workout,words,{authorized,blocked}){
     return {text:"Logged "+summary,saved:true};
   }};
 }
-function liveCoachSetDraft(workout,words) {
+function liveCoachSetDraft(workout,words,wakeReview=false) {
   const parsed=RWGuided.parse(words), explicitKind=parsed.type;
   if(setWithRestIntent(explicitKind))return {text:parsed.separateActions?separateSetRestHint:setWithRestHint};
   if(repeatSameLoadIntent(explicitKind))
     return {text:"Use the Guided or typed Coach check-in to review the previous load locally. Nothing was logged."};
+  if(wakeReview&&(explicitKind!=="set"||!Number.isInteger(parsed.ordinal)||parsed.setEffort||
+     Object.hasOwn(parsed,"setRir")||parsed.nextStationBusy))return null;
   if(explicitKind==="incomplete_numbered_set")return {text:incompleteNumberedSetHelp};
   const label=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)\s*[:.,-]?\s*(.+)$/i.exec(words.trim());
   const ordinals={first:1,second:2,third:3,fourth:4,fifth:5,sixth:6};
@@ -10265,6 +10272,28 @@ function liveCoachSetDraft(workout,words) {
   const canRetry=()=>ACTIVE===workout&&!document.hidden&&Date.now()<expires&&S.settings.units===units&&
     !workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&!pausedLiftingRestMs(workout)&&!(restEnd>Date.now())&&
     guidedWorkoutKey(workout)===workoutTarget&&guidedSetKey(workout,nextOpenSet())===target;
+  if(wakeReview){
+    const entry=EXI.get(e.exId), known=entry&&!entry.custom&&!String(e.exId).startsWith("c-");
+    const reviewed=`${e.name}, set ${number}: ${command.reps} reps at ${amount}.`;
+    const step="Tap to speak again and say confirm this set, or tap Confirm set. Nothing is saved yet.";
+    return {kind:"wake-ordinary",text:`${reviewed} ${step}`,summary:reviewed,
+      spoken:known?`${entry.n}, set ${number}: ${command.reps} reps at ${amount}. Tap to speak again. Then say confirm, followed by this set. Nothing is saved yet.`:"Tap to speak again. Then say confirm, followed by this set. Nothing is saved yet.",
+      commit:async lease=>{
+        const foreground=()=>typeof lease==="function"&&lease()&&route()==="train"&&!S.settings.coachMicMuted;
+        if(!foreground()||!canRetry())return {text:"That set review expired or changed. Nothing was logged."};
+        const values={w:command.bodyweight?"":String(command.load),r:String(command.reps),u:units};
+        const result=await dispatchGuidedAction({type:"log_set",target,workoutTarget,values,wakeOrdinarySetLease:foreground});
+        if(!result.ok)return {text:result.message||"I couldn’t verify that the set saved. Check Train."};
+        const saved=await RWDB.get("kv","active").catch(()=>null), actual=saved?.exercises?.[next.ei]?.sets?.[next.si];
+        if(ACTIVE!==workout||guidedWorkoutKey(saved)!==guidedWorkoutKey(workout)||actual?.id!==z.id||actual?.done!==true||
+           z.at!==actual.at||actual.r!==values.r||actual.w!==values.w||actual.u!==values.u)
+          return {text:"I couldn’t verify that the set saved. Check Train."};
+        return {text:"Saved "+reviewed,saved:true,
+          receiptAllowed:()=>foreground()&&!timerMedia&&!nativeGuidedCaptureId&&
+            S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false&&
+            (!restEnd||restEnd-Date.now()>=8000)};
+      }};
+  }
   return {text:"The set is ready to review. Tap Confirm set in BeyondRep. Nothing was logged yet."+(busy?" The next station is a separate choice; confirming this set won’t change the order.":""),summary,canRetry,commit:async()=>{
     if(!canRetry())return {text:"That set review expired or the workout changed. Nothing was logged."};
     const result=await dispatchGuidedAction({type:"log_set",target,workoutTarget,
@@ -10386,6 +10415,9 @@ function liveCoach(previewOnly = false, wakeStart = false) {
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
     // A pending workout capture is more important than reconnecting to a general conversation.
     wakeStart:!previewOnly && wakeStart,
+    wakeOrdinarySet:openedWorkout&&wakeStart&&talkRoute==="#train"?
+      words=>liveCoachSetDraft(openedWorkout,words,true):null,
+
     autoStart:!previewOnly && !wakeStart && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
     setCapture:openedWorkout?{review:words=>liveCoachSetDraft(openedWorkout,words),feedback:words=>liveCoachFeedbackDraft(openedWorkout,words),
       latest:()=>readLiveCoachSet(openedWorkout),local:!commandEnabled}:undefined,
@@ -11625,6 +11657,61 @@ async function readNextSetTarget(metric,{withSpeech=false}={}) {
   }
   if(resting)answer.push(`Your current rest timer is ${paused?"paused":"running"}; that’s separate from this target.`);
   return `Next planned set: ${name}, set ${label}. ${answer.join(" ")}`;
+}
+const guidedLastSetStatusMode=words=>{
+  const request=coachSetStatusRequest(words);
+  return request&&!request.history&&["record","feedback"].includes(request.mode)?request.mode:null;
+};
+async function readGuidedLastSetStatus(mode){
+  const active=ACTIVE,expected=guidedWorkoutKey(active), saved=await RWDB.get("kv","active").catch(()=>null);
+  const uncertain="I couldn’t verify the last saved set in this workout. Check Train.";
+  if(!active||ACTIVE!==active||guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected||
+     !Array.isArray(saved.exercises)||saved.exercises.some(e=>!e?.uid||!Array.isArray(e.sets)||
+       e.sets.some(z=>!z||typeof z!=="object"||typeof z.done!=="boolean"))||
+     new Set(saved.exercises.map(e=>e.uid)).size!==saved.exercises.length)return uncertain;
+  const rows=saved.exercises.flatMap(exercise=>exercise.sets.flatMap((set,si)=>
+    set.done&&!set.excludeFromWorkout?[{exercise,set,si}]:[]));
+  const plain=text=>({text,speech:text});
+  if(!rows.length)return plain("No set has been saved in this workout yet.");
+  if(rows.some(({set})=>!Number.isFinite(set.at)||set.at<saved.start||set.at>Date.now()))return uncertain;
+  const latestAt=Math.max(...rows.map(({set})=>set.at)), newest=rows.filter(({set})=>set.at===latestAt);
+  if(newest.length!==1)return uncertain;
+  const {exercise:e,set:z,si}=newest[0];
+  if(typeof z.id!=="string"||!z.id||saved.exercises.flatMap(e=>e.sets).filter(row=>row.id===z.id).length!==1)return uncertain;
+  const row=deriveSetPositions(e)[si], number=row?.working;
+  let label;
+  if(z.t==="w")label="warm-up set";
+  else if(Number.isSafeInteger(number)&&number>=1&&number<=99)label=z.t==="a"?`AMRAP set ${number}`:`set ${number}`;
+  if(!label||!["n","a","w","f"].includes(z.t)||
+     z.side&&(e.sides!==true||z.t!=="n"||!["L","R"].includes(z.side)||
+       (z.side==="R"?e.sets[si-1]?.side!=="L"||e.sets[si-1]?.done!==true:e.sets[si+1]?.side!=="R"))||
+     e.sides===true&&!z.side&&z.t!=="w")return uncertain;
+  if(z.side)label+=z.side==="L"?" left":" right";
+  const name=typeof e.name==="string"?e.name.replace(/\s+/g," ").trim().slice(0,75):"";
+  if(!name)return uncertain;
+  const entry=EXI.get(e.exId), builtIn=entry&&!entry.custom&&!String(e.exId).startsWith("c-")&&entry.n?.length<=75;
+  const f=z.feedback, hasFeedback=Object.hasOwn(EFFORTS,f?.effort)||f?.stoppedEarly===true||
+    typeof f?.note==="string"&&f.note.trim()!==""||e.kind==="strength"&&validActualRir(z.rir);
+  const numberIs=(value,min,max,integer=false)=>{
+    const n=String(value??"");
+    return /^\d{1,5}(?:\.\d{1,6})?$/.test(n)&&+n>=min&&+n<=max&&(!integer||Number.isInteger(+n));
+  };
+  const values=[];
+  if(e.kind==="strength"||builtInTimedHold(e,z)){
+    if(e.timed||builtInTimedHold(e,z)){
+      if(numberIs(z.sec,1,7200,true))values.push(`${+z.sec} seconds`);
+    } else {
+      if(numberIs(z.r,1,1000,true))values.push(`${+z.r} ${+z.r===1?"rep":"reps"}`);
+      if(numberIs(z.w,.01,2000)&&["lb","kg"].includes(z.u))values.push(`${+z.w} ${z.u==="kg"?"kilograms":"pounds"}${e.assisted?" assistance":e.loadBasis==="each"?" each":e.loadBasis==="total"?" total":""}`);
+    }
+  } else if(e.kind==="cardio"&&numberIs(z.min,.01,1440))values.push(`${+z.min} minutes`);
+  const format=title=>{
+    const location=`${title}, ${label}`;
+    if(mode==="feedback")return hasFeedback?`Feedback was saved for ${location}.`:`No feedback is saved for ${location}.`;
+    return values.length?`Last saved: ${location}, ${values.join(", ")}.`:
+      `The last set was marked complete: ${location}. No verified measurements are saved for that set.`;
+  };
+  return {text:format(name),speech:builtIn?format(entry.n):null};
 }
 async function readCommittedSetStatus(mode, requestedHistory) {
   let result;
@@ -16870,7 +16957,7 @@ window.addEventListener("pageshow",()=>{if(appLoaded)syncCoachWake();});
 const optionalWorkoutCueAudioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
   premiumBridge?.optionalCoachCueCanPlay?.()===true;
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
   optionalWorkoutCueAudioReady,
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
   savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,

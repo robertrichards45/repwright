@@ -158,6 +158,23 @@ async def pending_cardio_chime_ownership(browser):
     page=await ctx.new_page()
     await page.add_init_script(SPEECH + """
       window.cardioResumes=[];
+      window.cardioFallback=[];
+      const HTMLAudio=window.Audio;
+      window.Audio=function(src){
+        if(!window.useCardioFallback)return new HTMLAudio(src);
+        const audio=new EventTarget();
+        audio.src=src;
+        audio.play=()=>{
+          cardioFallback.push(['request']);
+          return new Promise(resolve=>{window.finishCardioFallback=()=>{
+            if(audio.src)cardioFallback.push(['start']);
+            resolve();
+          };});
+        };
+        audio.pause=()=>cardioFallback.push(['pause']);
+        window.cardioFallbackPlayer=audio;
+        return audio;
+      };
       const OriginalAudio=window.AudioContext;
       window.AudioContext=class extends OriginalAudio {
         constructor(){super();window.cardioContext=this;}
@@ -183,7 +200,7 @@ async def pending_cardio_chime_ownership(browser):
           await RWDB.put('kv','state',state);
           const exercise={uid:'bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',
             target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'one',t:'n'},{id:'two',t:'n'}]};
-          const final=mode==='natural-completion';
+          const final=['natural-completion','os-interrupted'].includes(mode);
           if(final)exercise.sets[0].done=true;
           await RWDB.put('kv','active',{id:'tone-'+mode,name:'Cardio tone',start:now-1000,swaps:[],exercises:[exercise],
             interval:{work:30,recovery:60,exercise:exercise.uid,exId:exercise.exId,sets:['one','two'],
@@ -191,9 +208,12 @@ async def pending_cardio_chime_ownership(browser):
         }""",mode)
         await page.reload()
         await expect(page.locator("#intervalTimer")).to_be_visible()
-        await page.evaluate("""async()=>{await armWorkoutAudio(true);
-          window.cardioTones=[];window.cardioContext.state='suspended';window.deferCardioResume=true;
-        }""")
+        await page.evaluate("""async mode=>{await armWorkoutAudio(true);
+          const interrupted=mode.startsWith('os-interrupted');
+          window.useCardioFallback=interrupted;
+          window.cardioTones=[];window.cardioContext.state=interrupted?'interrupted':'suspended';
+          window.deferCardioResume=true;
+        }""",mode)
         # Move only wall time to the boundary, keeping the 400 ms async-audio
         # deadline independent of the simulated interval duration.
         await page.evaluate("""()=>{
@@ -201,7 +221,7 @@ async def pending_cardio_chime_ownership(browser):
           Date.now=()=>prev()+offset;
           return tickIntervals(Date.now());
         }""")
-        if mode=="natural-completion":
+        if mode in ("natural-completion","os-interrupted"):
             await expect(page.locator("#intervalTimer")).to_have_count(0)
             assert not (await page.evaluate("()=>RWDB.get('kv','active')")).get("interval")
         else:
@@ -222,6 +242,31 @@ async def pending_cardio_chime_ownership(browser):
     await unlock()
     assert await page.evaluate("()=>cardioTones")==[880], "a naturally finished interval can chime after its own removal"
     await expect(page.locator("#cardioCompletion")).to_have_text("Cardio intervals complete and logged. BeyondRep started the in-app chime.")
+
+    # An interrupted OS audio engine can recover after the shared
+    # 400 ms boundary: only the already-selected media fallback may sound.
+    await seed("os-interrupted")
+    await page.clock.run_for(410)
+    assert await page.evaluate("()=>cardioFallback")==[['request']]
+    await page.evaluate("()=>finishCardioFallback()")
+    await expect(page.locator("#cardioCompletion")).to_have_text("Cardio intervals complete and logged. BeyondRep started the in-app chime.")
+    await unlock()
+    assert await page.evaluate("()=>[cardioContext.state,cardioTones,cardioFallback]")==["running",[],[['request'],['start']]]
+    await page.evaluate("()=>cardioFallbackPlayer.dispatchEvent(new Event('ended'))")
+    assert await page.evaluate("()=>cardioFallback")==[['request'],['start'],['pause']]
+
+    # If the athlete stops the owning timer while media activation is
+    # pending, it must release the source before either late promise.
+    await seed("os-interrupted-stale")
+    await page.clock.run_for(410)
+    assert await page.evaluate("()=>cardioFallback")==[['request']]
+    await page.locator('[data-act=stopIntervals]').evaluate("button=>button.click()")
+    await expect(page.locator("#intervalTimer")).to_have_count(0)
+    assert await page.evaluate("()=>[cardioFallbackPlayer.src,cardioFallback]")==["",[['request'],['pause']]]
+    await page.evaluate("()=>finishCardioFallback()")
+    await unlock()
+    await page.clock.run_for(200)
+    assert await page.evaluate("()=>[cardioTones,cardioFallback]")==[[],[['request'],['pause']]]
 
     await seed("stopped")
     await page.locator('[data-act=stopIntervals]').evaluate("button=>button.click()")

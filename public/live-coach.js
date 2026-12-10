@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -313,7 +313,7 @@ window.RWLiveCoach = (() => {
       if (!onDeviceCheckIn || locallyMuted || speech || call || document.hidden) return;
       if (feedbackKey) attemptedFeedback = feedbackKey;
       stopPlayback();
-      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, id:`voice-${Date.now()}-${Math.random()}`};
+      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, fromWake, deliberate, id:`voice-${Date.now()}-${Math.random()}`};
       // Only the trusted general Tap to speak can authorize one private
       // exact set preview. Auto prompts and scoped feedback never carry it.
       if(deliberate&&!automatic&&!feedbackKey&&!current.feedbackCandidate&&!setDraft&&!setSaving&&
@@ -379,10 +379,32 @@ window.RWLiveCoach = (() => {
       controls();
       return result;
     }
+    async function saveWakeOrdinary(draft,owner,authorized){
+      const visible=()=>authorized&&freshReview(draft)&&draft===setDraft&&dialog.isConnected&&!document.hidden&&
+        location.hash===openerRoute&&!locallyMuted&&!call&&(owner?speech===owner&&!owner.controller.signal.aborted:!speech);
+      if(setSaving||!visible())return;
+      setSaving=true;
+      controls();
+      try{
+        const result=await draft.commit(visible);
+        if(!visible())return;
+        status.textContent=result.text;
+        if(result.saved&&result.receiptAllowed?.()&&!feedback?.get?.()&&!playback&&
+           !window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending&&deviceRoutineReadback)
+          await speak("Set saved.",selection(),true,true,true);
+      }catch{
+        if(visible())status.textContent="I couldn’t verify that the set saved. Check Train.";
+      }finally{
+        if(setDraft===draft)clearSetDraft();
+        setSaving=false;
+        controls();
+      }
+    }
     if(setReview){
       setSave.onclick=async event=>{
         const draft=setDraft;
         if(!draft||setSaving||document.hidden||!dialog.isConnected)return;
+        if(draft.kind==="wake-ordinary")return saveWakeOrdinary(draft,null,event?.isTrusted===true);
         if(["typed-assistance","typed-timed","typed-side","typed-set-rest","typed-active-swap"].includes(draft.kind)&&(!event.isTrusted||call||speech)){
           status.textContent=draft.kind==="typed-active-swap"?"Tap Make this change while Live voice is closed. Nothing changed.":
             "Tap Confirm set while Live voice is closed. Nothing was logged.";
@@ -479,6 +501,27 @@ window.RWLiveCoach = (() => {
             : /^(?:skip|no reading|don['’]t know)[.!]?$/i.test(text) || !!catalog?.parseHeartRate?.(text));
           if (!micOptOut && !reply) {
             status.textContent = "Nothing was saved. Tap to answer or type your feedback.";
+            return;
+          }
+        }
+        if(spoken&&setDraft?.kind==="wake-ordinary"&&["mute_coach_mic","pause_coach"].includes(catalog?.parse?.(words)?.type)){
+          clearSetDraft();controls();
+        }
+        if(spoken&&setDraft?.kind==="wake-ordinary"){
+          const exact=/^(?:confirm this set|confirm)[.!]?$/i.test(String(words).trim());
+          if(current.deliberate&&exact&&!current.feedbackKey&&!current.feedbackCandidate)
+            return await saveWakeOrdinary(setDraft,current,true);
+          if(current.deliberate&&/^(?:cancel this set|cancel)[.!]?$/i.test(String(words).trim())){
+            clearSetDraft();controls();status.textContent="Canceled. Nothing was logged.";return;
+          }
+          status.textContent="Tap Confirm set, or tap to speak again and say confirm this set. Nothing is saved yet.";
+          return;
+        }
+        if(spoken&&current.fromWake&&!current.feedbackKey&&!current.feedbackCandidate&&wakeOrdinarySet){
+          const review=wakeOrdinarySet(words);
+          if(review){
+            ownSetDraft(review);
+            if(review.spoken&&deviceRoutineReadback&&!locallyMuted)await speak(review.spoken,selection(),true,true,true);
             return;
           }
         }
@@ -597,7 +640,8 @@ window.RWLiveCoach = (() => {
       if (!words || speech || call || document.hidden) return;
       textInput.value = "";
       const reviewKind=setDraft?.kind;
-      const reply=["typed-timed","typed-side","typed-set-rest","typed-active-swap"].includes(reviewKind)?catalog?.parse?.(words)?.type:null;
+      const reply=["typed-timed","typed-side","typed-set-rest","typed-active-swap","wake-ordinary"].includes(reviewKind)?
+        (/^confirm this set[.!]?$/i.test(words)&&reviewKind==="wake-ordinary"?"confirm":catalog?.parse?.(words)?.type):null;
       if(reply==="confirm"||reply==="cancel"){
         if(event.isTrusted&&reply==="cancel"){clearSetDraft();controls();}
         status.textContent=reviewKind==="typed-active-swap"
@@ -605,6 +649,7 @@ window.RWLiveCoach = (() => {
           :(reply==="cancel"?"Nothing was logged.":"Tap Confirm set on the written review. Nothing was logged.");
         return;
       }
+      if(setDraft?.kind==="wake-ordinary"){clearSetDraft();controls();}
       if(typedNamedSwap){
         const visible=()=>event.isTrusted&&dialog.isConnected&&!call&&!speech&&!document.hidden&&
           !feedback?.get?.()&&!pendingCommand?.()&&(!setDraft||setDraft.kind==="typed-active-swap");
