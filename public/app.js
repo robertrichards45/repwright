@@ -5321,23 +5321,44 @@ function exactPriorIntervalBpm(workout,round) {
      guide.unsavedIntervalHeartRate?.(workout,exercise,set))return null;
   return {exercise,set};
 }
+function exactCurrentRecoveryBpm(workout,round,name) {
+  const clock=workout?.interval;
+  if(!visibleTrainWorkout(workout)||workout?.guidanceOff||clock?.phase!=="recovery"||
+     round!==clock.index+1||pendingIntervalSave||intervalSaveIssue||
+     finishingWorkout||workoutPhaseWrite||equipmentTodayWrite||RWDB.guardsActiveWriteLease!==true)return null;
+  const match=exactRunningIntervalStop(workout,clock);
+  if(!match)return null;
+  const {exercise,set}=match, label=EXI.get(exercise.exId)?.n;
+  const normalize=text=>RWCoachActions.normalize(typeof text==="string"?text:"").replace(/[–—]/g,"-").replace(/\s*-\s*/g,"-");
+  const known=[label,exercise.name].map(normalize);
+  if(!label||name&&!known.some(value=>value&&(value===normalize(name)||value.replace(/-intervals$/,"")===normalize(name)))||
+     set.hr||set.hrSource||guide.hasCurrentIntervalHeartDraft?.(workout,clock,exercise,set))return null;
+  return {exercise,set,label,recoveryScope:JSON.stringify([clock.clockId,clock.index,clock.end,exercise.uid,set.id])};
+}
 async function dispatchPriorIntervalBpm(workout,action) {
-  const {round,bpm,name,workoutTarget:expected,guidedReviewVisible}=action;
+  const {round,bpm,name,workoutTarget:expected,guidedReviewVisible,recoveryScope}=action;
   const visible=()=>typeof guidedReviewVisible==="function"&&guidedReviewVisible()===true&&visibleTrainWorkout(workout);
   const noWrite=()=>({ok:false,message:priorBpmRefusal});
   if(!visible()||typeof expected!=="string"||guidedWorkoutKey(workout)!==expected||
      !Number.isInteger(bpm)||bpm<1||bpm>300)return noWrite();
-  const targetFor=()=>name?exactCompletedNamedIntervalBpm(workout,round,name):exactPriorIntervalBpm(workout,round);
+  const preview=action.type==="review_prior_interval_bpm";
+  const targetFor=()=>{
+    if(recoveryScope!==undefined||preview&&workout?.interval?.phase==="recovery"){
+      const recovery=exactCurrentRecoveryBpm(workout,round,name);
+      return recovery&&(preview||recovery.recoveryScope===recoveryScope)?recovery:null;
+    }
+    return name?exactCompletedNamedIntervalBpm(workout,round,name):exactPriorIntervalBpm(workout,round);
+  };
   const target=targetFor();
   if(!target)return noWrite();
   const valid=()=>{
     const same=targetFor();
-    return visible()&&guidedWorkoutKey(workout)===expected&&same?.exercise===target.exercise&&same?.set===target.set;
+    return visible()&&guidedWorkoutKey(workout)===expected&&same?.exercise===target.exercise&&same?.set===target.set&&same?.recoveryScope===target.recoveryScope;
   };
-  if(action.type==="review_prior_interval_bpm"){
+  if(preview){
     const saved=await RWDB.get("kv","active").catch(()=>null);
     if(!valid()||guidedWorkoutKey(saved)!==expected)return noWrite();
-    return {ok:true,round,bpm,label:target.label};
+    return {ok:true,round,bpm,label:target.label,recoveryScope:target.recoveryScope};
   }
   const result=await saveGuidedPromptAnswer({type:"heartRate",workout,...target,valid,priorIntervalBpmLease:valid},String(bpm));
   if(!result?.ok)return result?.reason==="changed"?noWrite():{ok:false,message:"I couldn’t verify that heart rate. Check Train before retrying."};

@@ -3038,7 +3038,8 @@ window.RWGuidedSession = (() => {
         if(!eligible())return;
         if(!review?.ok)return status(review?.message||earlierBpmNoWrite);
         return propose({kind:"action",privateRead:true,spokenOrigin:origin,intervalLabel:review.label,
-          command:{type:"save_prior_interval_bpm",...previousBpm,workoutTarget:exact}},
+          command:{type:"save_prior_interval_bpm",...previousBpm,workoutTarget:exact,
+            ...(typeof review.recoveryScope==="string"?{recoveryScope:review.recoveryScope}:{})}},
           `Review interval ${previousBpm.round}${review.label?" of "+review.label:""}: ${previousBpm.bpm} BPM. Run Workout Coach Check-in again and say “confirm this interval heart rate” or “cancel this interval heart rate.”`);
       }
       delete session.restFollowingLease;
