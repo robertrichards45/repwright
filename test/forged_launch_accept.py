@@ -10,7 +10,7 @@ FIXTURE = """() => {
   window.introAudio = {made:0, played:0, closed:0};
   const realTimeout = window.setTimeout.bind(window);
   window.setTimeout = (fn, ms, ...args) => realTimeout(fn, ms === 180 ? 10000 : ms, ...args);
-  Object.defineProperty(navigator,"audioSession",{configurable:true,value:{type:"ambient"}});
+  Object.defineProperty(navigator,"audioSession",{configurable:true,value:{type:"ambient",state:"inactive"}});
   window.AudioContext = class {
     constructor(){window.introAudio.made++;this.state="suspended";this.sampleRate=8000;this.currentTime=0;this.destination={};}
     resume(){if(window.introResumeImmediately){this.state="running";return Promise.resolve();} return new Promise(resolve=>{window.releaseIntroAudio=()=>{this.state="running";resolve()}});}
@@ -68,7 +68,7 @@ async def main():
         await page.add_init_script("localStorage.setItem('br-forged-launch-sound-v1','1')")
         await page.goto(BASE+"/#today")
         await expect(page.locator(".br-launch")).to_be_visible()
-        await page.wait_for_function("introAudio.made === 1")
+        await page.wait_for_function("() => introAudio.made === 1")
         await page.evaluate("location.hash='coach'")
         await expect(page.get_by_role("button",name="Talk to Coach",exact=True).first).to_be_visible()
         assert await page.locator(".br-launch").count() == 0
@@ -84,7 +84,7 @@ async def main():
           window.setTimeout = (fn,ms,...args) => schedule(fn,ms===180?10000:ms,...args);""")
         await page.goto(BASE)
         await expect(page.locator(".br-launch")).to_be_visible()
-        await page.wait_for_function("introAudio.made === 1")
+        await page.wait_for_function("() => introAudio.made === 1")
         await page.evaluate("""() => {navigator.audioSession.type = 'play-and-record'; releaseIntroAudio()}""")
         await expect(page.locator(".br-launch")).to_be_visible()
         assert await page.evaluate("introAudio") == {"made":1,"played":0,"closed":1}
@@ -112,8 +112,9 @@ async def main():
         page = await default_audio.new_page()
         await page.add_init_script("navigator.audioSession.type='auto'; navigator.audioSession.state='inactive'; window.introResumeImmediately=true;")
         await page.goto(BASE)
-        await page.wait_for_function("introAudio.made === 1")
-        await page.wait_for_function("introAudio.played === 1")
+        await expect(page.locator(".br-launch.br-go")).to_be_visible()
+        await expect(page.locator(".br-launch")).to_have_count(0, timeout=10000)
+        assert await page.evaluate("introAudio") == {"made":0,"played":0,"closed":0}
         assert await page.evaluate("navigator.audioSession.type") == "auto"
         await default_audio.close()
 
@@ -128,10 +129,10 @@ async def main():
         cracks = page.locator("img.br-launch-cracks")
         await expect(cracks).to_have_count(1)
         await expect(cracks).to_have_attribute("src","brand/fp/impact-concrete.webp")
-        await page.wait_for_function("document.querySelector('img.br-launch-cracks')?.naturalWidth===760")
+        await page.wait_for_function("() => document.querySelector('img.br-launch-cracks')?.naturalWidth===760")
         await expect(page.locator(".br-launch")).to_have_css("animation-duration","4s")
         await expect(page.locator(".br-launch-controls button")).to_have_count(1)
-        await page.wait_for_function("introAudio.played === 1")
+        await page.wait_for_function("() => introAudio.played === 1")
         await page.get_by_role("button",name="Skip",exact=True).click()
         assert await page.locator(".br-launch").count() == 0
         assert await page.evaluate("introAudio.closed") == 1
