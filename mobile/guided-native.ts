@@ -104,18 +104,18 @@ export async function listenOnce(dispatch: (result: ListenResult) => void) {
   let finished = false, started = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const subscriptions: { remove: () => void }[] = [];
-  function finish(result?: ListenResult) {
+  function finish(result?: ListenResult, terminal = false) {
     if (finished) return;
     finished = true;
     clearTimeout(timeout);
-    subscriptions.forEach(sub => sub.remove());
+    subscriptions.forEach(sub => { try { sub.remove(); } catch {} });
     stopListening = undefined;
-    if (started) recognition.abort();
-    if (result) dispatch(result);
+    if (started && !terminal) { try { recognition.abort(); } catch {} }
+    if (result) { try { dispatch(result); } catch {} }
   }
   stopListening = finish;
   try {
-    const handoffDelay = Math.max(interruptedWake ? 300 : 0, 300 - (Date.now() - wakeMicReleasedAt));
+    const handoffDelay = Math.max(interruptedWake ? 800 : 0, 800 - (Date.now() - wakeMicReleasedAt));
     if (handoffDelay > 0) await new Promise(resolve => setTimeout(resolve, handoffDelay));
     if (finished) return;
     if (!recognition.supportsOnDeviceRecognition()) {
@@ -130,7 +130,7 @@ export async function listenOnce(dispatch: (result: ListenResult) => void) {
     }
     subscriptions.push(
       recognition.addListener('result', event => {
-        const result = event.results[0];
+        const result = event?.results?.[0];
         if (!event.isFinal || !result?.transcript?.trim()) return;
         if (result.confidence >= 0 && result.confidence < 0.65) {
           finish({ notice: 'I couldn’t separate that command from the background. Try again or type it.' });
@@ -138,8 +138,8 @@ export async function listenOnce(dispatch: (result: ListenResult) => void) {
         }
         finish({ text: result.transcript.trim().slice(0, 160) });
       }),
-      recognition.addListener('end', () => finish({ notice: 'I didn’t hear a clear command. Check in again or type it.' })),
-      recognition.addListener('error', () => finish({ notice: 'Voice check-in was interrupted. Try again or type it.' })),
+      recognition.addListener('end', () => finish({ notice: 'I didn’t hear a clear command. Check in again or type it.' }, true)),
+      recognition.addListener('error', () => finish({ notice: 'Voice check-in was interrupted. Try again or type it.' }, true)),
     );
     timeout = setTimeout(() => finish({ notice: 'Mic off. Check in again when you’re ready.' }), 7000);
     recognition.start({
