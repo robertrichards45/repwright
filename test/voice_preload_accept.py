@@ -71,6 +71,8 @@ async def main():
         for mode in ("same", "changed", "held-change"):
             await quiet_live_handoff(browser,resume_mode="recover",native_receipt=mode)
         await failed_checkin_voice(browser)
+        for mode in ("denied", "cold-success", "device", "denied-final", "denied-offline"):
+            await selected_heart_checkin(browser,mode)
         await final_effort_never_generates_audio(browser)
         await final_effort_never_generates_audio(browser,after_offline="nonfinal")
         await final_effort_never_generates_audio(browser,after_offline="final")
@@ -634,6 +636,108 @@ async def failed_checkin_voice(browser):
     assert await page.evaluate("()=>effortBridge.filter(x=>x.type==='guidedListen').length")==1
     assert not unexpected and not errors,(unexpected,errors)
     await ctx.close()
+
+
+async def selected_heart_checkin(browser, mode):
+    question="What was your average heart rate? Say the number, or say skip."
+    attempts=[]; unexpected=[]
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    async def route(r):
+        url=r.request.url.split("?")[0]
+        if not url.startswith(BASE+"/"): return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"passcode":True,"provider":"openai","guidedCueLookup":True})
+        if url.endswith("/api/guided-voice"):
+            req=r.request.post_data_json
+            attempts.append(req)
+            if mode=="cold-success" and req.get("cacheOnly") is not True and req["voice"]=="coral" and req["text"]==question:
+                return await r.fulfill(body=b"ID3-cold-coral-heart-checkin",content_type="audio/mpeg")
+            return await r.fulfill(status=503,json={"error":"Synthetic selected voice outage"})
+        if r.request.method!="GET":
+            unexpected.append(url)
+            return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""
+      window.cueTrail=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:m=>{const data=JSON.parse(m);if(data.type==='guidedListen')cueTrail.push(data);}};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices(){return [{name:'Fixture installed voice',lang:'en-US',localService:true}]},cancel(){},
+        speak(u){cueTrail.push({type:'phone',text:u.text,voice:u.voice?.name});setTimeout(()=>u.onend?.(),0);}
+      }});
+      window.AudioContext=class{
+        state='running'; destination={}; currentTime=0;
+        resume(){return Promise.resolve();}
+        createGain(){return {gain:{value:1},connect(){},disconnect(){}};}
+        async decodeAudioData(bytes){return {duration:.1,fixture:new TextDecoder().decode(bytes)};}
+        createBufferSource(){return {connect(){},disconnect(){},stop(){},start(){
+          cueTrail.push({type:'clip',fixture:this.buffer.fixture});setTimeout(()=>this.onended?.(),0);
+        }};}
+      };
+    """)
+    page=await ctx.new_page()
+    page.on("pageerror",lambda err:unexpected.append(str(err)))
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async mode=>{
+      const s=window.__rw.state.S,now=Date.now();
+      s.voiceStyle='calm';s.voiceEngine='coral';
+      Object.assign(s.settings,{aiPass:'fixture',aiConsent:true,aiConsentProvider:'openai',
+        liveVoiceConsent:false,guideAutoStart:false,guideSpoken:true,guideEffort:mode==='denied-final',
+        guideHeartRate:true,coachMicMuted:false,guidedWarmupOffer:false,
+        deviceVoiceFallback:true,deviceRoutineReadback:mode==='device'});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'selected-heart-checkin',name:'Cardio cue workout',start:now-60000,swaps:[],
+        exercises:[{uid:'bike',exId:'spin-bike',kind:'cardio',name:'Spin Bike',
+          target:{sets:mode==='denied-final'?1:2,reps:'easy'},sets:[{id:'first',t:'n',done:false,min:'2',dist:'0.3'},
+            ...(mode==='denied-final'?[]:[{id:'next',t:'n',done:false,min:'',dist:''}])]}]});
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideHeartRate").check()
+    if mode=="denied-final": await page.locator("#guideEffort").check()
+    await page.locator("#guideStart").click()
+    assert not any(req.get("text")==question for req in attempts),attempts
+    await page.evaluate("()=>{cueTrail.length=0;}")
+    if mode=="denied-offline":
+        await page.evaluate("()=>Object.defineProperty(navigator,'onLine',{get:()=>false})")
+    await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+    await page.wait_for_function("q=>cueTrail.some(m=>m.type==='guidedListen')||document.querySelector('#guidedStatus')?.textContent.includes('Tap Heart rate')",arg=question)
+    trace=await page.evaluate("()=>cueTrail.filter(m=>m.type!=='phone'||m.text.includes('average heart rate'))")
+    if mode.startswith("denied"):
+        assert trace==[],trace
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        dialog=page.get_by_role("dialog",name="Coach check-in")
+        await expect(dialog).to_contain_text("Spin Bike · Set 1")
+        await dialog.get_by_role("textbox",name="Heart rate (BPM)").fill("148")
+        await dialog.get_by_role("button",name="Save check-in",exact=True).click()
+    else:
+        assert [m["type"] for m in trace]==["clip" if mode=="cold-success" else "phone","guidedListen"],trace
+        if mode=="cold-success": assert trace[0]["fixture"]=="ID3-cold-coral-heart-checkin",trace
+        else: assert trace[0]["voice"]=="Fixture installed voice",trace
+        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'148 bpm'}}))""",trace[1]["id"])
+    await page.wait_for_function("""async()=>String((await RWDB.get('kv','active'))?.exercises[0].sets[0].hr)==='148'""")
+    first,*later=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
+    assert first["id"]=="first" and first["done"] and first["min"]=="2" and first["dist"]=="0.3",first
+    if mode=="denied-final":
+        assert later==[],later
+        await expect(page.locator("#guidedStatus")).to_contain_text("Tap Voice check-in or type how this set or exercise felt.")
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await expect(page.get_by_role("dialog",name="Coach check-in")).to_contain_text("Spin Bike · Overall exercise")
+        assert await page.evaluate("()=>!cueTrail.some(m=>m.type==='guidedListen')")
+    else:
+        assert len(later)==1 and later[0]["id"]=="next" and not later[0]["done"] and not later[0].get("hr"),later
+    requests=[req for req in attempts if req["text"]==question]
+    if mode=="denied-offline":
+        assert requests==[],requests
+    else:
+        assert len(requests)==1 and requests[0].get("cacheOnly") is not True and requests[0]["voice"]=="coral",requests
+    assert not unexpected,unexpected
+    await ctx.close()
+    print("PASS selected BPM feedback:",mode)
 
 
 asyncio.run(main())
