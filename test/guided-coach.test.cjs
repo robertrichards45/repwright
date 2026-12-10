@@ -1734,3 +1734,20 @@ test("QA: natural numbered set report accepts I did without losing the explicit 
   assert.equal(RWGuided.parse("Set 48 done: 8 reps at 40 pounds").ordinal,48);
   assert.notEqual(RWGuided.parse("Set 49 done: 8 reps at 40 pounds").type,"set");
 });
+
+
+test("QA: explicit finished-my-numbered-set reports preserve the ordinal and question guard", () => {
+  assert.deepEqual(RWGuided.parse("I finished my first set, six reps at 135 pounds"),
+    {type:"set",reps:6,load:135,unit:"lb",bodyweight:false,ordinal:1});
+  assert.deepEqual(RWGuided.parse("Hey Coach, I just finished my second set: eight reps at fifty kilograms"),
+    {type:"set",reps:8,load:50,unit:"kg",bodyweight:false,ordinal:2});
+  assert.deepEqual(RWGuided.parse("I finished my first set, six reps"),
+    {type:"incomplete_numbered_set",ordinal:1});
+  for (const phrase of ["I finished my first set, six reps at 135 pounds?",
+    "I finished my first set, six reps at 135 pounds, not really",
+    "I haven't finished my first set, six reps at 135 pounds",
+    "Did I finish my first set, six reps at 135 pounds?"]) {
+    assert.equal(RWGuided.parse(phrase).type,"question",phrase);
+  }
+  assert.equal(RWGuided.parse("I finished my warm-up").type,"workout_phase_finished");
+});
