@@ -8162,7 +8162,6 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   ${workoutReminderSettings()}
   <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-    <label class="switch"><input type="checkbox" id="launchSoundSetting" ${(() => { try { return localStorage.getItem("br-forged-launch-sound-v1") !== "0" ? "checked" : ""; } catch (_) { return ""; } })()}> Intro impact sound</label>
     <p class="small mute" style="margin:0">Plays when your device permits it without interrupting other audio. Separate from workout timer chimes.</p>
     <a class="btn" href="forged-intro.html">Preview launch intro</a></div>
   <div class="card stack"><h3>Features</h3>${tg("nutritionOn", "Show nutrition")}${tg("bodyOn", "Track body measurements")}</div>
@@ -8307,7 +8306,6 @@ VIEWS.settings.after = () => {
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
   $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
   $("#appearanceSetting").onchange = e => { S.settings.appearance = e.target.value; applyAppearance(); void saveState(); render(); };
-  $("#launchSoundSetting").onchange = e => { try { localStorage.setItem("br-forged-launch-sound-v1", e.target.checked ? "1" : "0"); } catch (_) { e.target.checked = !e.target.checked; alert("Intro sound preference could not be saved on this device."); } };
   $("#textSizeSetting").onchange = e => { S.settings.textSize = e.target.value; applyTextSize(); void saveState(); render(); };
   $("#coachNameSetting").onchange = e => { S.settings.coachName = e.target.value.trim().slice(0, 24); void saveState(); if($("#coachWakeLabel"))$("#coachWakeLabel").textContent=`Hands-free wake phrase: “Hey ${coachWakeName()}”`; syncCoachWake(); };
   $("#coachWakeSetting").onchange = e => {
@@ -16565,7 +16563,7 @@ function pollBrowserWake(name,epoch){
   }catch{browserWakeFailed();}
 }
 function coachWakeAllowed(){
-  return appLoaded && coachWakeSupported() && S.settings.coachWakeEnabled===true &&
+  return appLoaded && !window.__brIntroPending && coachWakeSupported() && S.settings.coachWakeEnabled===true &&
     !S.settings.coachMicMuted && !document.hidden && !$("#sheet") && !nativeGuidedCaptureId &&
     !privateWorkoutDictation && !completedRecapSpeech && !timerMedia && !deviceMicCheck && !quickBodyListen &&
     !window.speechSynthesis?.speaking &&

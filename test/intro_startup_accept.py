@@ -1,6 +1,6 @@
-"""Cinematic intro and start-up reliability: timeline, pre-rendered assets, sound outcomes, accessibility,
+"""Cinematic intro and start-up reliability: timeline, pre-rendered assets, permanent silence, accessibility,
 hold-until-ready, bounded recovery (one automatic reload, then a Retry screen, never a loop, never data loss),
-the service worker offline path and the launch diagnostics. Uses the real Web Audio decoder (no fakes) and
+the service worker offline path and the launch diagnostics. Verifies no intro audio is requested and
 blocks every request that leaves this server."""
 import asyncio, json, os, time
 from playwright.async_api import async_playwright, expect
@@ -32,24 +32,23 @@ async def main():
         audio_ok = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"), args=["--autoplay-policy=no-user-gesture-required"])
         strict = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
 
-        print("Timeline, assets and synchronised sound (first launch, then a cached launch)")
+        print("Timeline, assets and permanent silence (first launch, then a cached launch)")
         ctx = await fresh(audio_ok); page = await ctx.new_page(); errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE + "/"); await wait_ready(page); await page.wait_for_timeout(4300)
         ev = events(await trace_of(page))
-        for name in ["launch", "script-init", "first-frame", "intro-shown", "assets-available", "animation-start", "impact", "audio-requested", "audio-started", "app-ready", "intro-completed"]:
+        for name in ["launch", "script-init", "first-frame", "intro-shown", "assets-available", "animation-start", "impact", "app-ready", "intro-completed"]:
             check(name in ev, f"diagnostic event recorded: {name}")
         gap = ev["impact"]["t"] - ev["animation-start"]["t"]
         check(380 <= gap <= 460, f"impact lands about 0.40 s into the sequence ({gap} ms)")
         check(await page.evaluate("document.querySelector('img.br-launch-cracks')") is None, "intro removed after hand-over")
         check("fracture-late" not in ev, "fracture texture ready by the impact")
-        check(ev["audio-started"]["lead"] >= 0, f"crash scheduled on the impact, not late ({ev['audio-started']['lead']} ms ahead)")
-        check(await page.evaluate("localStorage.getItem('br-forged-launch-audio-result-v1')") == "played", "sound outcome reported as played")
+        check(not any(k.startswith("audio-") for k in ev), "no intro audio events")
         check(not errors, "no page errors")
         check(await page.locator(".br-launch").count() == 0, "intro hands over to the app")
         cached = await page.evaluate("""async()=>{const ks=await caches.keys();const c=await caches.open(ks.find(k=>k.startsWith('rw-v')));
-          return [!!await c.match('brand/fp/impact-concrete.webp'),!!await c.match('brand/fp/thunder-impact.m4a'),!!await c.match('boot-guard.js')]}""")
-        check(all(cached), "texture, thunder and boot guard are in the offline cache")
+          return [!!await c.match('brand/fp/impact-concrete.webp'),!await c.match('brand/fp/thunder-impact.m4a'),!!await c.match('boot-guard.js')]}""")
+        check(all(cached), "texture and boot guard cached, former sound omitted")
         await page.close()
         page = await ctx.new_page()
         await page.goto(BASE + "/"); await wait_ready(page)
@@ -64,17 +63,17 @@ async def main():
         check(await page2.evaluate("document.querySelector('#view').textContent.length > 20"), "app renders offline")
         await ctx.set_offline(False); await ctx.close()
 
-        print("Sound blocked, sound off, missing assets")
+        print("Silent launch under different audio conditions and missing assets")
         ctx = await fresh(strict, autoplay=True); page = await ctx.new_page()
         await page.goto(BASE + "/"); await wait_ready(page); await page.wait_for_timeout(900)
         ev = events(await trace_of(page))
-        check("audio-blocked" in ev and "audio-started" not in ev, "browser that refuses sound: recorded as blocked, nothing plays late")
+        check(not any(k.startswith("audio-") for k in ev), "no audio requested regardless of browser policy")
         await page.wait_for_timeout(3500); check(await page.locator(".br-launch").count() == 0, "intro still completes without sound")
         await ctx.close()
         ctx = await fresh(audio_ok, sound="0"); page = await ctx.new_page()
         await page.goto(BASE + "/"); await wait_ready(page); await page.wait_for_timeout(900)
         ev = events(await trace_of(page))
-        check("audio-requested" not in ev, "sound off in Settings: no audio requested")
+        check("audio-requested" not in ev, "legacy sound preference ignored: no audio requested")
         check(await page.evaluate("localStorage.getItem('br-forged-launch-sound-v1')") == "0", "existing preference preserved")
         await ctx.close()
         ctx = await fresh(audio_ok); errors = []
@@ -83,7 +82,7 @@ async def main():
         page = await ctx.new_page(); page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE + "/"); await wait_ready(page); await page.wait_for_timeout(4300)
         ev = events(await trace_of(page))
-        check("audio-unavailable" in ev and "audio-started" not in ev, "missing sound file: skipped and recorded")
+        check(not any(k.startswith("audio-") for k in ev), "missing former sound file has no effect")
         check(await page.locator(".br-launch").count() == 0 and not errors, "missing assets: intro completes, no errors")
         await ctx.close()
 
@@ -104,7 +103,7 @@ async def main():
         await page.close()
         page = await ctx.new_page(); await page.goto(BASE + "/"); await expect(page.locator(".br-launch")).to_be_visible()
         await page.evaluate("()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))}")
-        check(await page.locator(".br-launch").count() == 0, "backgrounded: intro and sound stop")
+        check(await page.locator(".br-launch").count() == 0, "backgrounded: intro stops")
         await ctx.close()
 
         print("Slow start: the branded frame holds instead of revealing an unready screen")
@@ -165,6 +164,6 @@ async def main():
         check(await page.get_by_role("alertdialog").count() == 0, "screen clears itself when the app arrives")
         await ctx.close()
         await audio_ok.close(); await strict.close()
-    print("PASS intro and start-up: timeline, real decoded sound on the impact, blocked/off/missing paths, reduced motion, Skip, background, hold-until-ready, single bounded recovery, offline, diagnostics.")
+    print("PASS intro and start-up: timeline, silent launch, missing artwork fallback, reduced motion, Skip, background, hold-until-ready, single bounded recovery, offline, diagnostics.")
 
 asyncio.run(main())

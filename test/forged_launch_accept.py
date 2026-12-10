@@ -10,7 +10,7 @@ FIXTURE = """() => {
   window.introAudio = {made:0, played:0, closed:0};
   const realTimeout = window.setTimeout.bind(window);
   window.setTimeout = (fn, ms, ...args) => realTimeout(fn, ms === 180 ? 10000 : ms, ...args);
-  Object.defineProperty(navigator,"audioSession",{configurable:true,value:{type:"ambient"}});
+  Object.defineProperty(navigator,"audioSession",{configurable:true,value:{type:"ambient",state:"inactive"}});
   window.AudioContext = class {
     constructor(){window.introAudio.made++;this.state="suspended";this.sampleRate=8000;this.currentTime=0;this.destination={};}
     resume(){if(window.introResumeImmediately){this.state="running";return Promise.resolve();} return new Promise(resolve=>{window.releaseIntroAudio=()=>{this.state="running";resolve()}});}
@@ -68,12 +68,11 @@ async def main():
         await page.add_init_script("localStorage.setItem('br-forged-launch-sound-v1','1')")
         await page.goto(BASE+"/#today")
         await expect(page.locator(".br-launch")).to_be_visible()
-        await page.wait_for_function("introAudio.made === 1")
+        await expect(page.locator(".br-launch.br-go")).to_be_visible()
         await page.evaluate("location.hash='coach'")
         await expect(page.get_by_role("button",name="Talk to Coach",exact=True).first).to_be_visible()
         assert await page.locator(".br-launch").count() == 0
-        await page.evaluate("releaseIntroAudio()")
-        assert await page.evaluate("introAudio") == {"made":1,"played":0,"closed":1}
+        assert await page.evaluate("introAudio") == {"made":0,"played":0,"closed":0}
         assert await page.evaluate("localStorage.getItem('br-forged-launch-sound-v1')") == "1"
         await home.close()
 
@@ -84,10 +83,10 @@ async def main():
           window.setTimeout = (fn,ms,...args) => schedule(fn,ms===180?10000:ms,...args);""")
         await page.goto(BASE)
         await expect(page.locator(".br-launch")).to_be_visible()
-        await page.wait_for_function("introAudio.made === 1")
-        await page.evaluate("""() => {navigator.audioSession.type = 'play-and-record'; releaseIntroAudio()}""")
+        await expect(page.locator(".br-launch.br-go")).to_be_visible()
+        await page.evaluate("""() => {navigator.audioSession.type = 'play-and-record'}""")
         await expect(page.locator(".br-launch")).to_be_visible()
-        assert await page.evaluate("introAudio") == {"made":1,"played":0,"closed":1}
+        assert await page.evaluate("introAudio") == {"made":0,"played":0,"closed":0}
         await changed.close()
 
         quiet = await context_for(browser)
@@ -100,20 +99,16 @@ async def main():
         await page.get_by_role("button",name="Start blank workout",exact=True).focus()
         assert await page.locator(".br-launch").count() == 0
         await page.evaluate("location.hash='settings'")
-        sound = page.locator("#launchSoundSetting")
-        await expect(sound).not_to_be_checked()
-        await sound.check()
-        assert await page.evaluate("localStorage.getItem('br-forged-launch-sound-v1')") == "1"
-        await sound.uncheck()
-        assert await page.evaluate("localStorage.getItem('br-forged-launch-sound-v1')") == "0"
+        await expect(page.locator("#launchSoundSetting")).to_have_count(0)
         await quiet.close()
 
         default_audio = await context_for(browser)
         page = await default_audio.new_page()
         await page.add_init_script("navigator.audioSession.type='auto'; navigator.audioSession.state='inactive'; window.introResumeImmediately=true;")
         await page.goto(BASE)
-        await page.wait_for_function("introAudio.made === 1")
-        await page.wait_for_function("introAudio.played === 1")
+        await expect(page.locator(".br-launch.br-go")).to_be_visible()
+        await expect(page.locator(".br-launch")).to_have_count(0, timeout=10000)
+        assert await page.evaluate("introAudio") == {"made":0,"played":0,"closed":0}
         assert await page.evaluate("navigator.audioSession.type") == "auto"
         await default_audio.close()
 
@@ -128,15 +123,15 @@ async def main():
         cracks = page.locator("img.br-launch-cracks")
         await expect(cracks).to_have_count(1)
         await expect(cracks).to_have_attribute("src","brand/fp/impact-concrete.webp")
-        await page.wait_for_function("document.querySelector('img.br-launch-cracks')?.naturalWidth===760")
+        await page.wait_for_function("() => document.querySelector('img.br-launch-cracks')?.naturalWidth===760")
         await expect(page.locator(".br-launch")).to_have_css("animation-duration","4s")
         await expect(page.locator(".br-launch-controls button")).to_have_count(1)
-        await page.wait_for_function("introAudio.played === 1")
+        assert await page.evaluate("introAudio.played") == 0
         await page.get_by_role("button",name="Skip",exact=True).click()
         assert await page.locator(".br-launch").count() == 0
-        assert await page.evaluate("introAudio.closed") == 1
-        await expect(page.locator("#forged-audio-result")).to_contain_text("Audio playback started")
+        assert await page.evaluate("introAudio") == {"made":0,"played":0,"closed":0}
+        await expect(page.locator("#forged-audio-result")).to_have_count(0)
         await browser.close()
-    print("PASS forged launch: cold deep links skip splash, navigation and keyboard dismiss it, automatic audio yields to non-ambient mode, explicit preview still plays.")
+    print("PASS forged launch: cold deep links skip splash, navigation and keyboard dismiss it, launch and explicit preview never create audio.")
 
 asyncio.run(main())
