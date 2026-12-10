@@ -229,6 +229,26 @@ window.RWDB = (() => {
         } catch (error) { reject(error); store.transaction.abort(); }
       };
     })),
+    // Update only the reviewed setting, never a stale copy of the entire state.
+    compareAndPutCoachSetting: (key,expected,value,fallback) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const valid=key==="workoutDayStart"?v=>typeof v==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v):
+        ["sound","intervalCountdown","announceRecords"].includes(key)?v=>typeof v==="boolean":null;
+      if(!valid||!valid(expected)||!valid(value))return resolve({saved:false,reason:"invalid"});
+      const read=store.get("state");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        try{
+          const latest=read.result||fallback;
+          if(!latest||typeof latest!=="object")return resolve({saved:false,reason:"missing"});
+          const current=key==="workoutDayStart"?workoutDayStart(latest):
+            typeof latest.settings?.[key]==="boolean"?latest.settings[key]:key!=="announceRecords";
+          if(current!==expected)return resolve({saved:false,reason:"stale",current});
+          const updated={...latest,settings:{...latest.settings,[key]:value}};
+          const write=store.put(updated,"state");
+          write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true,value});
+        }catch(error){reject(error);store.transaction.abort();}
+      };
+    })),
     compareAndPutGymProfiles: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("gymProfiles");
       read.onerror=()=>reject(read.error);
