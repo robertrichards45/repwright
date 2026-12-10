@@ -1864,6 +1864,7 @@ window.RWGuidedSession = (() => {
       native({type:"guidedStop"});
       if(enabled())status("Mic off. Check in again when ready.");
     }
+    const exactMicOptOut=text=>/^(?:mute (?:coach|(?:(?:my|the) )?mic(?:rophone)?)|stop listening)[.!?]*$/i.test(text);
     window.addEventListener("rw-guided-result", event => {
       if (!enabled() || !session.listening || session.listening.id !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
@@ -1880,6 +1881,10 @@ window.RWGuidedSession = (() => {
         const unchanged=subject==="this set and rest"?"Nothing was logged or started.":"Nothing was logged.";
         endPrompt(prompt,false);
         if(!valid||notice)return status("Voice review closed. "+unchanged);
+        if(exactMicOptOut(text)){
+          setMicMuted(true);
+          return;
+        }
         if(approval==="cancel "+subject){
           scope.pending=null;render();
           return status("Canceled. "+unchanged);
@@ -1897,7 +1902,7 @@ window.RWGuidedSession = (() => {
       if(automaticEffort && prompt?.type === "effort"){
         // A fully matched mic opt-out is handled directly, never sent to the
         // general command parser. The original feedback question stays open.
-        if(/^(?:mute (?:coach|(?:(?:my|the) )?mic(?:rophone)?)|stop listening)[.!?]*$/i.test(text)){
+        if(exactMicOptOut(text)){
           setMicMuted(true);
           return;
         }
