@@ -9796,7 +9796,7 @@ function coachWorkoutContext(p) {
 const COACH_RECENT_SESSION_LIMIT = 5;
 // Sent only when the question is about changing training, so ordinary questions don't pay for these instructions.
 function coachChangeProtocol(question) {
-  const wants = window.RWCoachActions?.intent(question) || /\b(?:plan|program|routine|split|schedule|redesign|goal|strength|endurance|cardio|pft|days|minutes)\b/i.test(question);
+  const wants = window.RWCoachActions?.intent(question) || /\b(?:plan|program|routine|split|schedule|redesign|goal|strength|endurance|cardio|pft|days|minutes|change|edit|modify|adjust|update|replace|remove|add|weight|load|reps|sets|rest|next time)\b/i.test(question);
   return wants ? `You can change their saved plan, but only by proposing it: the app shows your proposal, the athlete confirms, and the app saves and verifies it. Never say a change is saved or done; say you've proposed it. When the athlete asks for a plan change (goal, days, time, exercises, sets, reps, load or rest), explain the change in plain words, then add exactly one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
@@ -10067,13 +10067,34 @@ function liveCoach(previewOnly = false) {
   const canAsk = !previewOnly && aiReady() && hasAiConsent(SERVER.provider) && (!SERVER.passcode || !!S.settings.aiPass);
   const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach && (ACTIVE || commandEnabled || canAsk);
   const speechTurn = canAsk && (canDictate || commandEnabled) ? async (messages,signal) => {
-    const response = await aiCall({task:"coach", system:coachSystem(messages.filter(m => m.role === "user").at(-1)?.content || "") + "\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.", messages},
+    // General spoken questions share the same persisted conversation as typed
+    // Coach. Never send locally handled workout/food/feedback turns to the cloud.
+    const q = messages.filter(m => m.role === "user").at(-1)?.content;
+    if (typeof q !== "string" || !q.trim()) throw new Error("No Coach question was captured.");
+    await chatSaving;
+    const raw = await RWDB.get("kv","chat"), saved = Array.isArray(raw) ? raw : [];
+    const expected = JSON.stringify(saved), user = {role:"user",content:q,mid:coachChangeId()};
+    const outgoing = RWMemory.outboundChat([...saved,user]);
+    if(signal.aborted) throw new Error("Coach question canceled.");
+    const response = await aiCall({task:"coach", system:coachSystem(q) + "\nReply in one to three short conversational sentences, no markdown in spoken prose, at most 500 characters. For a requested plan edit, include the separate structured proposal specified by the change protocol. Start with the answer.", messages:outgoing},
       "Coach questions", {interactive:false,signal});
-    // A structured proposal in a spoken reply becomes a change card; only the plain words are spoken.
+    if(signal.aborted) throw new Error("Coach question canceled.");
     const offered = typeof response.text === "string" ? coachCloudChange(response.text) : {content:""};
-    if (offered.change) await chatAppend({role:"assistant",content:offered.content,local:true,change:offered.change});
+    if (!offered.content.trim()) throw new Error("The coach didn’t return a reply. Tap to speak again.");
+    const assistant = {role:"assistant",content:offered.content,mid:coachChangeId(),...(offered.change?{change:offered.change}:{})};
+    const next = [...saved,user,assistant].slice(-200);
+    // Compare-and-put prevents an old voice answer resurrecting a cleared chat
+    // or overwriting a newer typed conversation from another window.
+    let result;
+    try { result=await RWDB.compareAndPutCoachChat(expected,next); }
+    catch(error){if(offered.change)coachChangeHandlers.delete(offered.change.id);throw error;}
+    if(!result.saved){
+      if(offered.change)coachChangeHandlers.delete(offered.change.id);
+      throw new Error("Coach chat changed elsewhere. This answer was not saved; please ask again.");
+    }
+    if(JSON.stringify(CHAT)===expected)CHAT.splice(0,CHAT.length,...next);
+    else {const ids=new Set(CHAT.map(m=>m.mid));for(const m of [user,assistant])if(!ids.has(m.mid))CHAT.push(m);}
     const reply = offered.content.trim() + (offered.change ? " Say yes to save it, or no to leave your plan as it is." : "");
-    if (!reply) throw new Error("The coach didn’t return a reply. Tap to speak again.");
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
   const releaseGuidance = guide.holdConversation();
@@ -12612,7 +12633,7 @@ function coachCloudChange(text) {
   const target = proposal.scope === "tomorrow" ? {week:coachWeekFor(tomorrow), dow:tomorrow.getDay()} : {week:curWeek(), dow:null};
   const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week, dow:target.dow}, coachKnownExercises());
   const skipped = plan.rejected.length ? ` I left out: ${plan.rejected.slice(0, 4).join("; ")}.` : "";
-  if (!plan.next) return {content:content + `\n\nI couldn’t turn that into a valid change to your saved plan.${skipped} Nothing changed.`};
+  if (!plan.next || plan.rejected.length) return {content:"I couldn’t prepare every requested change safely."+skipped+" Nothing changed. Let’s resolve the missing details before reviewing the complete change."};
   const label = {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
   const id = coachChangeId(), expected = JSON.stringify(p), blocks = plan.next.blocks, title = plan.title;
   coachChangeHandlers.set(id, {apply:async () => {
