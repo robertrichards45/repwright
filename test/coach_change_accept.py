@@ -830,6 +830,8 @@ async def exact_cardio_split_source_duration(browser):
       RWDB.get('programs','source-duration-plan'),RWDB.all('sessions')])""")
     approval=page.locator('[data-act="coachChangeConfirm"]')
     async def say(text):
+        # The previous turns rehydrate before the input becomes usable.
+        await expect(field).to_be_visible()
         answers=page.locator("#chat .msg.a")
         prior=await answers.count()
         await field.fill(text)

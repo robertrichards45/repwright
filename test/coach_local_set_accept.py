@@ -1060,7 +1060,7 @@ async def timed_guided_review(browser):
     assert posted==[] and errors==[],(posted,errors)
     await ctx.close()
 
-async def voiced_timed_hold_review(browser):
+async def voiced_timed_hold_review(browser, *, mute_word=None):
     """Review and commit a measured set and its one-time rest together."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
@@ -1128,6 +1128,32 @@ async def voiced_timed_hold_review(browser):
         await result((await listens())[-1]["id"],"First set done: forty-five seconds")
         await expect(confirm).to_be_visible()
         await page.wait_for_function("n=>privateSetSpeech.filter(x=>x.includes('45 seconds')).length===n",arg=n)
+    if mute_word:
+        await request(1)
+        await page.evaluate("()=>window.finishPrivateSummary()")
+        await page.wait_for_function("()=>atomicRestBridge.filter(x=>x.type==='guidedListen').length===2")
+        first=(await listens())[-1]["id"]
+        await result(first,"My music should stop listening")
+        await expect(status).to_contain_text("Tap Confirm on the written review.")
+        await expect(page.get_by_role("button",name="Mute microphone",exact=True)).to_be_visible()
+        assert await read()==baseline
+        await tell("cancel")
+        await page.clock.set_fixed_time("2026-12-07T12:00:17Z")
+        await request(2)
+        await page.evaluate("()=>window.finishPrivateSummary()")
+        await page.wait_for_function("()=>atomicRestBridge.filter(x=>x.type==='guidedListen').length===4")
+        second=(await listens())[-1]["id"]
+        await result(first,mute_word)
+        await expect(page.get_by_role("button",name="Mute microphone",exact=True)).to_be_visible()
+        await result(second,mute_word)
+        await expect(page.get_by_role("button",name="Unmute microphone",exact=True)).to_be_visible()
+        await expect(confirm).to_have_count(0)
+        await page.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.coachMicMuted===true")
+        await result(second,"confirm this timed set")
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        assert await read()==baseline and len(await listens())==4 and not posted,posted
+        await ctx.close()
+        return
     await request(1)
     assert len(await listens())==1 and await read()==baseline
     await result((await listens())[-1]["id"],"confirm this timed set")
@@ -1853,6 +1879,8 @@ async def main():
         await scheduled_hollow_hold(browser)
         await timed_guided_review(browser)
         await voiced_timed_hold_review(browser)
+        await voiced_timed_hold_review(browser,mute_word="stop listening")
+        await voiced_timed_hold_review(browser,mute_word="mute my microphone")
         await current_pain_is_not_retroactive_feedback(browser)
         await guided_superset_set_order(browser)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)

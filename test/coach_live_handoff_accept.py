@@ -22,12 +22,18 @@ async def direct_coach_entry_focus(browser):
             return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
         await route.continue_()
     await ctx.route("**/*",local)
+    # A boot-time health response remounts Today. Observe the app event
+    # from before navigation, then test the keyboard on the settled view.
+    await ctx.add_init_script("""window.addEventListener('rw-coach-readiness',
+      ()=>{window.fixtureCoachReady=true},{once:true})""")
     page=await ctx.new_page()
     await page.goto(BASE+"/#today")
+    await page.wait_for_function("()=>window.fixtureCoachReady===true")
     opener=page.get_by_role("button",name="Talk to Coach",exact=True)
     panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
     async def open_panel():
         await opener.focus()
+        await expect(opener).to_be_focused()
         await page.keyboard.press("Enter")
         await expect(panel).to_be_visible()
         await expect(panel.get_by_role("heading",name="Talk to Coach",exact=True)).to_be_focused()
