@@ -10282,7 +10282,9 @@ function liveCoach(previewOnly = false) {
     typedAssistanceForm:openedWorkout?(words,options)=>liveCoachTypedAssistanceDraft(openedWorkout,words,options):undefined,
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
     changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
-      if(parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting)return {text:"Use Tap to speak or Coach chat for the local settings review. I can change the workout-day start there after your confirmation. Nothing was changed by this live call.",saved:false};
+      const requestedSetting=parseCoachSettingRequest(words);
+      if(requestedSetting&&!options?.confirm)return coachVoiceChange(words,options).then(result=>result?.pending?{...result,text:result.text+" End live voice, then tap Confirm on the local review to save it."}:result);
+      if(pendingCoachChange()?.coachSetting||requestedSetting)return {text:"End live voice and confirm the exact setting on the local review. Nothing was saved by this live call.",saved:false};
       if(isExactSidedHistoryLead(words))return {text:exactSidedHistoryTextHint,saved:false};
       if(coachRestFoodRequest(words))return {text:combinedRestFoodHint,saved:false};
       if(coachNumberedSideLead.test(words.trim()))return {text:coachNumberedSideHint,saved:false};
@@ -13036,7 +13038,10 @@ const timedSetCheckInHint="In Train, open Guided Coach and say or type an exact 
 // controls are intentionally outside this registry.
 function parseCoachSettingRequest(words){
   if(typeof words!=="string"||words.length>160)return null;
-  const q=words.trim().toLowerCase().replace(/[’‘]/g,"'").replace(/[.!?]+$/,"").replace(/\s+/g," ").replace(/^(?:hey coach[, ]+|coach[, ]+)?(?:please )?/,"");
+  const q=words.trim().toLowerCase().replace(/[’‘]/g,"'").replace(/[.!?]+$/,"").replace(/\s+/g," ").replace(/^(?:hey coach[, ]+|coach[, ]+)?(?:please )?/,"")
+    .replace(/^(?:can|could|would|will) you (?:please )?/,"")
+    .replace(/^i (?:want|would like|need) (?:my |the )?((?:new )?(?:workout|training) day) to (?:start|begin) at /,"set my $1 to ")
+    .replace(/^(?:change|set) when (?:my |the )?((?:new )?(?:workout|training) day) (?:starts|begins) to /,"set my $1 to ");
   const day=/(?:new )?(?:workout|training) day(?:'s)?(?: start time| rollover| cutoff)?/;
   if(day.test(q)){
     if(/^(?:what(?:'s| is| time)|when (?:does|will)|show me|tell me)\b/.test(q)&&!/\b(?:change|set|move)\b/.test(q))return {key:"workoutDayStart",read:true};
@@ -14284,7 +14289,7 @@ async function ask(q,{typedHere=false}={}) {
   if(route()==="coach"){
     const settingRequest=parseCoachSettingRequest(q);
     if(settingRequest){coachBusy=true;try{await coachSettingTurn(q,settingRequest);}finally{coachBusy=false;if(route()==="coach")render();}return;}
-    if(pendingCoachChange()?.coachSetting){coachBusy=true;try{await coachChangeTurn(q,"answers");}finally{coachBusy=false;if(route()==="coach")render();}return;}
+    if(pendingCoachChange()?.coachSetting){coachBusy=true;let handled;try{handled=await coachChangeTurn(q,"answers");}finally{coachBusy=false;if(route()==="coach")render();}if(handled)return;}
     if(RWCoachActions.isExactSidedHistoryLead(q)){
       await reviewExactSidedHistoryCommand(q,typedHere);
       return;
