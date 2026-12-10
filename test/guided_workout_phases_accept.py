@@ -225,7 +225,7 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
     await ctx.close()
     print(f"PASS natural Guided interval handoff: {mode}; no unsolicited mic, clock or phase write.")
 
-async def steady_start_shortcut(browser, *, natural=False, direct_stop=False):
+async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, handoff=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     blocked=[]
     async def local_only(route):
@@ -251,22 +251,24 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False):
     await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async()=>{
+    await page.evaluate("""async mode=>{
       const s=window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:false,guideQuiet:false,guideAutoStart:false,guideEffort:false,
-        guideSpoken:true,guidedWarmupOffer:false,guideHeartRate:false,guideCardio:false,intervalCountdown:false,deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true,
+      Object.assign(s.settings,{aiConsent:false,guideQuiet:false,guideAutoStart:false,guideEffort:!!mode,
+        guideSpoken:true,guidedWarmupOffer:false,guideHeartRate:!!mode,guideCardio:false,intervalCountdown:false,deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true,
         coachMicMuted:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'planned-steady',name:'Steady workout',start:Date.now()-60000,swaps:[],
         prePost:{version:1,warmup:{status:'skipped',category:'general',at:Date.now()-20000}},
         exercises:[{uid:'bike',exId:'spin-bike-steady',name:'Private stationary bike',kind:'cardio',
-          target:{sets:1,reps:'7 min',rest:0},sets:[{id:'steady',t:'n',done:false}]}]});
-    }""")
+          target:{sets:1,reps:'7 min',rest:0},sets:[{id:'steady',t:'n',done:false}]},
+          ...(mode?[{uid:'next-lift',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+            target:{sets:1,reps:'8',rest:30},sets:[{id:'next',t:'n',r:'',w:'',done:false}]}]:[])]});
+    }""",handoff)
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").check()
-    await page.locator("#guideEffort").uncheck()
-    await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
+    await page.locator("#guideEffort").set_checked(bool(handoff))
+    await page.get_by_label("Ask for my heart rate during cardio",exact=True).set_checked(bool(handoff))
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
     status=page.locator("#guidedStatus")
@@ -284,6 +286,19 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False):
         ident=await await_listen(count+1)
         await reply(ident,text)
         return ident
+    if handoff=="music":
+        import io, wave
+        wav=io.BytesIO()
+        with wave.open(wav,"wb") as tone:
+            tone.setparams((1,2,8000,0,"NONE","not compressed"))
+            tone.writeframes(b"\0\0"*8000*30)
+        await page.get_by_role("button",name="Workout music",exact=True).click()
+        music=page.get_by_role("dialog",name="Workout music")
+        await music.locator("#rwAudioFile").set_input_files(
+            {"name":"Steady fixture.wav","mimeType":"audio/wav","buffer":wav.getvalue()})
+        await music.get_by_role("button",name="Play",exact=True).click()
+        await expect(music.get_by_role("status")).to_have_text("Playing: Steady fixture.wav")
+        await music.get_by_role("button",name="Done",exact=True).click()
     initial=await active()
     await command("start the planned steady cardio")
     await expect(status).to_contain_text("Private stationary bike",timeout=2500)
@@ -314,7 +329,47 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False):
     await command("start the planned steady cardio")
     await expect(status).to_contain_text("No steady cardio timer started",timeout=2500)
     assert await active()==latest and len(await ids())==7
-    if direct_stop:
+    if handoff:
+        await page.clock.fast_forward(await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()+250"))
+        await expect(page.locator("#cardioCompletion")).to_contain_text("Cardio complete and logged",timeout=2500)
+        bpm=await await_listen(8)
+        await expect(status).to_contain_text("Listening for your BPM")
+        await reply(stale,"My heart rate was 199 BPM")
+        assert not (await active())["exercises"][0]["sets"][0].get("hr")
+        await reply(bpm,"My heart rate was 141 BPM")
+        effort=await await_listen(9)
+        await expect(status).to_contain_text("Listening for your feedback")
+        if handoff=="stale":
+            await page.evaluate("()=>{location.hash='#today';}")
+            await expect(page.locator("#guidedStatus")).to_have_count(0)
+            await page.evaluate("()=>{location.hash='#train';}")
+            await expect(status).to_be_visible()
+        if handoff=="no-routine":
+            await page.evaluate("()=>{window.__rw.state.S.settings.deviceRoutineReadback=false;}")
+        if handoff=="no-installed-voice":
+            await page.evaluate("()=>{window.speechSynthesis.getVoices=()=>[{name:'Network fixture',lang:'en-US',localService:false}];}")
+        await page.clock.run_for(1250)
+        await reply(effort,"skip" if handoff=="skip" else "This exercise felt about right")
+        if handoff!="stale":
+            await expect(status).to_contain_text("Next up, Barbell bench press",timeout=2500)
+        workout=await active()
+        row=workout["exercises"][0]["sets"][0]
+        assert row["id"]=="steady" and row["min"]=="7.00" and row["hr"]=="141" and row["done"]
+        if handoff in ("saved","no-routine","no-installed-voice","music"):
+            assert workout["exercises"][0]["feedback"]["effort"]=="right"
+        else:
+            assert not workout["exercises"][0].get("feedback")
+        spoken="Your next exercise is ready."
+        audio=await page.evaluate("prefix=>journeySpeech.filter(line=>line.includes(prefix))",spoken)
+        assert audio==([spoken] if handoff in ("saved","skip") else []),(handoff,audio)
+        assert not await page.evaluate("""()=>journeySpeech.some(t=>t.includes('141')||
+            t.includes('Private stationary bike')||t.includes('Barbell bench press'))""")
+        assert workout["exercises"][1]==initial["exercises"][1] and not workout.get("interval")
+        assert len(await ids())==9
+        if handoff=="music":
+            await page.get_by_role("button",name="Workout music",exact=True).click()
+            await expect(page.get_by_role("dialog",name="Workout music").get_by_role("status")).to_have_text("Playing: Steady fixture.wav")
+    elif direct_stop:
         # No reload between the two actions: the in-memory workout must match
         # the original persisted snapshot even when restEnd was absent at start.
         await page.clock.fast_forward(12000)
@@ -399,7 +454,8 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False):
         assert row["hr"]=="133" and row["dist"]=="0.28 mi" and not stopped.get("interval")
     assert not blocked and not errors,(blocked,errors)
     await ctx.close()
-    print("PASS Chromium mock native: deliberate steady-cardio start and early stop, exact clock and records, no stale/ambient write")
+    print("PASS Chromium mock native: verified steady handoff audio policy:",handoff) if handoff else print(
+        "PASS Chromium mock native: deliberate steady-cardio start and early stop, exact clock and records, no stale/ambient write")
 
 async def complete_shortcut_journey(browser):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -1219,6 +1275,8 @@ async def main():
 
         for mode in ("cooldown","panel","feedback","feedback-skip","remaining"):
             await natural_interval_offers_optional_cooldown(browser,mode)
+        for handoff in ("saved","skip","stale","no-routine","no-installed-voice","music"):
+            await steady_start_shortcut(browser,handoff=handoff)
         await steady_start_shortcut(browser,direct_stop=True)
         await steady_start_shortcut(browser)
         await steady_start_shortcut(browser,natural=True)
