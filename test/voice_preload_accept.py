@@ -68,6 +68,8 @@ async def main():
         await quiet_live_handoff(browser)
         await quiet_live_handoff(browser,resume_mode="recover")
         await quiet_live_handoff(browser,resume_mode="cancel")
+        for mode in ("same", "changed", "held-change"):
+            await quiet_live_handoff(browser,resume_mode="recover",native_receipt=mode)
         await failed_checkin_voice(browser)
         await final_effort_never_generates_audio(browser)
         await final_effort_never_generates_audio(browser,after_offline="nonfinal")
@@ -330,7 +332,7 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
         assert not errors,errors
         await ctx.close()
 
-async def quiet_live_handoff(browser,*,resume_mode=None):
+async def quiet_live_handoff(browser,*,resume_mode=None,native_receipt=None):
     # No native speech bridge: use normal browser controls, stubbed WebRTC
     # microphone, and Audio playback that records only the chosen clip bytes.
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,
@@ -468,26 +470,73 @@ async def quiet_live_handoff(browser,*,resume_mode=None):
     await expect(status).to_contain_text("Next up, Barbell bench press")
     assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[[],[],expected_mics]
     lookups_before=len(requested)
-    await page.get_by_role("button",name="Type check-in",exact=True).click()
-    checkin=page.get_by_role("dialog",name="Coach check-in")
-    await checkin.get_by_role("textbox",name="Command or question").fill("I did seven at 135 pounds")
-    await checkin.get_by_role("button",name="Send",exact=True).click()
+    async def select_ash():
+        await page.evaluate("()=>{location.hash='#settings/coach';}")
+        await page.locator("#coachVoiceSetting").select_option("ash")
+        await page.evaluate("()=>{location.hash='#train';}")
+        await expect(status).to_be_visible()
+    async def speak(words):
+        await page.evaluate("""text=>{
+          const before=receiptBridge.filter(m=>m.type==='guidedListen').length;
+          dispatchEvent(new CustomEvent('rw-guided-wake'));
+          const windows=receiptBridge.filter(m=>m.type==='guidedListen');
+          if(windows.length!==before+1)throw Error("No exact Shortcut listen opened");
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:windows.at(-1).id,text}}));
+        }""",words)
+    if native_receipt:
+        if native_receipt=="changed":
+            await select_ash()
+        await page.evaluate("()=>{window.receiptBridge=[];window.RW_NATIVE={guidedCoach:true,platform:'ios'}; "
+                            "window.ReactNativeWebView={postMessage:raw=>receiptBridge.push(JSON.parse(raw))};}")
+        await speak("I did seven at 135 pounds")
+    else:
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        checkin=page.get_by_role("dialog",name="Coach check-in")
+        await checkin.get_by_role("textbox",name="Command or question").fill("I did seven at 135 pounds")
+        await checkin.get_by_role("button",name="Send",exact=True).click()
     confirm=page.locator('[data-act="guideConfirm"]')
     await expect(confirm).to_be_visible()
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     assert not before["exercises"][0]["sets"][1].get("done")
     assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[[],[],expected_mics]
-    await confirm.click()
+    if native_receipt:
+        if native_receipt=="held-change":
+            await page.evaluate("""()=>{
+              const read=FileReader.prototype.readAsDataURL;
+              FileReader.prototype.readAsDataURL=function(blob){
+                window.releaseReceipt=()=>read.call(this,blob);
+              };
+            }""")
+        await speak("confirm")
+    else:
+        await confirm.click()
     await expect(status).to_contain_text("Take 30 seconds")
-    await page.wait_for_function("()=>voiceClips.length===1")
+    if native_receipt=="held-change":
+        await page.wait_for_function("()=>!!window.releaseReceipt")
+        # A settings update can also arrive without leaving this view. The
+        # identity guard, not merely a route change, must stop native bytes.
+        await page.evaluate("()=>{window.__rw.state.S.voiceEngine='ash';releaseReceipt();}")
+    if not native_receipt:
+        await page.wait_for_function("()=>voiceClips.length===1")
+    elif native_receipt=="same":
+        await page.wait_for_function("()=>receiptBridge.some(m=>m.type==='guidedCue')")
+    else:
+        await page.wait_for_timeout(150)
     after=await page.evaluate("()=>RWDB.get('kv','active')")
     row=after["exercises"][0]["sets"][1]
     assert (row["r"],row["w"],row["done"])==("7","135",True)
     assert after["exercises"][0]["sets"][0]==before["exercises"][0]["sets"][0]
-    assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[["ID3-selected-coral-ack"],[],expected_mics]
+    if native_receipt:
+        native_cues=await page.evaluate("()=>receiptBridge.filter(m=>m.type==='guidedCue').map(m=>atob(m.audio))")
+        assert native_cues==(["ID3-selected-coral-ack"] if native_receipt=="same" else []),(native_receipt,native_cues)
+        assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls,receiptBridge.filter(m=>m.type==='guidedListen').length]")==[[],[],0,2]
+    else:
+        assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[["ID3-selected-coral-ack"],[],expected_mics]
     assert len(requested)==lookups_before and len(handshakes)==expected_mics and not unexpected and not errors,(requested,unexpected,errors)
     await ctx.close()
-    if resume_mode:
+    if native_receipt:
+        print("PASS Chromium mock native: spoken set + confirm, offline receipt policy:",native_receipt)
+    elif resume_mode:
         print("PASS Chromium web: Guided resumes silently after reload; explicit offline set uses only the restored selected clip")
     else:
         print("PASS Chromium web: Live disconnect hands Guided back quietly; explicit offline set replays the selected cached voice only")

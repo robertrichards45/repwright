@@ -2158,7 +2158,10 @@ function phaseWalkthrough(workout,phase,lift=null){
   const title=lift?`${esc(lift.name)} ${liftPhaseLabel(phase)} steps`:`${label} steps`;
   const intro=lift?"These are optional steps for this lift. Start each countdown yourself. Nothing is logged.":
     initial.routine?"Timed steps have optional countdowns. Start each countdown yourself; nothing is recorded.":"This guide doesn’t start a timer or record activity.";
-  const dialog=sheet(`<h3>${title}</h3><p class="small mute">Go at an easy pace. ${intro}</p><div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">${lift?"Close steps":"Close guide"}</button></div>`);
+  const shortcutHelp=phase==="cooldown"&&!lift&&initial.routine&&guide.canListenForPhaseGuide()&&
+    S.settings.guideSpoken===true&&S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false
+      ?'<p class="small mute">Use your Guided Shortcut and say “start steps”, then “next step”. For a timed step, say “start the step timer”, “pause the step timer”, “resume the step timer”, or “cancel the step timer”. At the last step say “finish guide”.</p>':"";
+  const dialog=sheet(`<h3>${title}</h3><p class="small mute">Go at an easy pace. ${intro}</p>${shortcutHelp}<div class="stack" id="phaseStepGuide"></div><div class="row">${guide.canListenForPhaseGuide()?'<button class="btn" data-act="phaseGuideVoice">Speak a guide command</button>':""}<button class="btn" data-act="close">${lift?"Close steps":"Close guide"}</button></div>`);
   const host=$("#phaseStepGuide",dialog);
   const draw=()=>{
     if(!dialog.isConnected)return;
@@ -2299,7 +2302,46 @@ function phaseWalkthrough(workout,phase,lift=null){
     if(authored)return `Step ${cursor+1} of ${order.length} is shown in the phase guide.`;
     return `Step ${cursor+1} of ${order.length}: ${current.steps[order[cursor]]}`;
   };
-  phaseGuideController={dialog,advance,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,
+  function captureShortcutStep(){
+    if(phase!=="cooldown"||lift||!initial.routine)return null;
+    const at=cursor;
+    const exactWorkout=expected, originalTimer=stepTimer;
+    const capturedClock=originalTimer&&engine.phaseStepTimerView(originalTimer,timerTarget());
+    const current=()=>phaseGuideController?.dialog===dialog&&document.querySelector("#sheet")===dialog&&
+      dialog.isConnected&&location.hash==="#train"&&!document.hidden&&!saving&&cursor===at&&stepTimer===originalTimer&&
+      !workout.phaseTimer&&restEnd<=Date.now()&&!pausedLiftingRestMs(workout)&&!finishingWorkout&&!workoutPhaseWrite&&
+      guidedWorkoutKey(workout)===exactWorkout&&sameGuide(read());
+    if(!current())return null;
+    return async (words,authorized)=>{
+      const text=words.trim().toLowerCase().replace(/[.!]$/,"");
+      const action={"start steps":"begin","next step":"next","previous step":"previous","repeat this step":"repeat",
+        "skip this step":"skip","finish guide":"finish","close the guide":"close",
+        "start the step timer":"startTimer","pause the step timer":"pauseTimer",
+        "resume the step timer":"resumeTimer","cancel the step timer":"cancelTimer"};
+      const kind=Object.hasOwn(action,text)?action[text]:null;
+      const unchanged="No cool-down step changed. Nothing was recorded.";
+      if(!authorized()||!current())return null;
+      if(!kind)return unchanged;
+      const saved=await RWDB.get("kv","active").catch(()=>null);
+      if(!authorized()||!current())return null;
+      if(guidedWorkoutKey(saved)!==exactWorkout)return unchanged;
+      if(kind==="close"){
+        if(at<order.length)return unchanged;
+        closeSheet();
+        return "Cool-down guide closed. Nothing was recorded.";
+      }
+      if(kind==="finish"&&at!==order.length-1)return unchanged;
+      const target=timerTarget(), clock=stepTimer&&engine.phaseStepTimerView(stepTimer,target);
+      if(["startTimer","pauseTimer","resumeTimer","cancelTimer"].includes(kind)){
+        if(!target||!!clock!==!!capturedClock||clock?.paused!==capturedClock?.paused||
+           clock?.reached!==capturedClock?.reached)return "The step timer changed or is unavailable. Nothing was recorded.";
+        return advance(kind);
+      }
+      if(clock&&!clock.reached&&kind!=="repeat")return "The step timer is active. No step changed.";
+      return advance(kind==="finish"?"next":kind);
+    };
+  }
+  phaseGuideController={dialog,advance,captureShortcutStep,tickTimer:tickStepTimer,cancelTimer:clearStepTimer,
     stopAlarm:()=>stepAlarm?.controller?.abort(),invalidate:()=>{invalidated=true;clearStepTimer();draw();}};
   host.addEventListener("click",async event=>{
     const target=event.target.closest("button");
@@ -3339,19 +3381,89 @@ function startIntervals(exercise) {
   const sets = exercise.sets.filter(z => !z.done).map(z => z.id);
   if (!duration || !sets.length) return;
 
-  cardioCompletion=null;
   guide.clearHeartRate?.();
   restEnd = workout.restEnd = 0;
   delete workout.restSource;
   invalidateRestCompletion();
   native({type:"restCancel"});
-  workout.interval = {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work",
-    end:Date.now() + duration.work * 1000,...(duration.steady?{}:{clockId:uid()})};
+  workout.interval = newIntervalClock(exercise,duration,sets,Date.now());
+  showStartedInterval(workout,exercise,duration,true);
+}
+function newIntervalClock(exercise,duration,sets,now){
+  return {...duration, exercise:exercise.uid, exId:exercise.exId, sets, index:0, phase:"work",
+    end:now + duration.work * 1000,...(duration.steady?{}:{clockId:uid()})};
+}
+function showStartedInterval(workout,exercise,duration,announce){
+  cardioCompletion=null;
   void actx?.resume().catch(() => {});
   void cardioTimerSignal(workout,workout.interval,880);
-  void saveActive();
+  if(announce)void saveActive();
   render();
-  void guide.cardioStarted?.(exercise,duration);
+  if(announce)void guide.cardioStarted?.(exercise,duration);
+}
+const plannedIntervalStartRefused="I couldn’t verify the next planned interval block. Check Train. No interval timer started.";
+function exactPlannedIntervalStart(workout){
+  if(!visibleTrainWorkout(workout)||!workout||workout.guidanceOff||workout.interval||workout.outdoorRun||
+     workout.phaseTimer||phaseGuideController?.dialog?.isConnected||restEnd>Date.now()||
+     workout.restEnd>Date.now()||pausedLiftingRestMs(workout)||typeof workout.id!=="string"||!workout.id||
+     !Number.isFinite(workout.start))return null;
+  const next=guidedNextOpenSet(), e=next?.e, target=e?.target;
+  if(e?.kind!=="cardio"||e.group||e.skipped||typeof e.exId!=="string"||!e.exId||
+     typeof e.name!=="string"||!/^[^\r\n]{1,100}$/.test(e.name)||typeof e.uid!=="string"||!e.uid||
+     workout.exercises.filter(row=>row.uid===e.uid).length!==1||next.si!==0||!Array.isArray(e.sets)||
+     e.sets.length<2||e.sets.length>48||target?.sets!==e.sets.length||
+     e.sets.some(row=>row.done||row.t!=="n"||row.side||typeof row.id!=="string"||!row.id)||
+     new Set(e.sets.map(row=>row.id)).size!==e.sets.length)return null;
+  if(!Number.isInteger(target.rest)||typeof target.reps!=="string"||!/^(?:[0-9]{1,2}:[0-5][0-9]|[0-9]{1,4} *[-–]? *(?:seconds?|secs?|s|minutes?|mins?|m))(?: +(?:hard|brisk|easy|fast))?$/i.test(target.reps.trim()))return null;
+  const duration=cardioTiming(e);
+  if(!duration||duration.steady||!Number.isInteger(duration.work)||duration.work<5||duration.work>3600||
+     !Number.isInteger(duration.recovery)||duration.recovery<8||duration.recovery>3600)return null;
+  return {e,duration,sets:e.sets.map(row=>row.id)};
+}
+async function dispatchPlannedIntervalStart(workout,action){
+  const fail=()=>({ok:false,message:plannedIntervalStartRefused});
+  const visible=()=>typeof action.guidedReviewVisible==="function"&&action.guidedReviewVisible()===true&&visibleTrainWorkout(workout);
+  await waitForLocalActiveWrites();
+  if(!visible()||guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)return fail();
+  const expected=guidedWorkoutKey(workout), planned=exactPlannedIntervalStart(workout);
+  if(!planned)return fail();
+  const {e,duration,sets}=planned;
+  const text=`${e.name}: ${sets.length} rounds, ${duration.work} seconds work and ${duration.recovery} seconds recovery per round.`;
+  if(action.type==="review_start_planned_intervals"){
+    if(action.target!==expected||guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))!==expected||
+       !visible()||guidedWorkoutKey(workout)!==expected)return fail();
+    return {ok:true,workoutTarget:expected,message:text};
+  }
+  if(action.workoutTarget!==expected)return fail();
+  guidedWrite=true;
+  try{
+    const draft=JSON.parse(expected);
+    draft.restEnd=0;
+    delete draft.restSource;
+    draft.interval=newIntervalClock(e,duration,sets,0);
+    const saved=await RWDB.compareAndPutActive(expected,draft,{lease:()=>{
+      if(!visible()||guidedWorkoutKey(workout)!==expected||!exactPlannedIntervalStart(workout))return false;
+      draft.interval.end=Date.now()+duration.work*1000;
+      return true;
+    }});
+    if(!saved){queueOtherWindowRefresh();return fail();}
+    if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected){
+      queueOtherWindowRefresh();
+      return {ok:false,message:"Check Train to verify whether the interval started."};
+    }
+    workout.interval=draft.interval;
+    restEnd=workout.restEnd=0;
+    delete workout.restSource;
+    invalidateRestCompletion();
+    native({type:"restCancel"});
+    if(visible()){
+      guide.clearHeartRate?.();
+      showStartedInterval(workout,e,duration,false);
+    }else if(route()==="train")render();
+    return {ok:true,message:"Started "+text};
+  }catch{
+    return {ok:false,message:"I couldn’t verify the interval start. Check Train before retrying."};
+  }finally{guidedWrite=false;}
 }
 function logInterval(set, work, recovery, end, effort, naturalClock=null) {
   set.done = true;
@@ -4648,6 +4760,8 @@ async function dispatchGuidedAction(action) {
     if(typeof action.target!=="string")return {ok:false,message:"The cardio interval changed. Review it in Train."};
     return changeIntervalClock(workout,action.type,action.target,true);
   }
+  if(action?.type==="review_start_planned_intervals"||action?.type==="start_reviewed_planned_intervals")
+    return dispatchPlannedIntervalStart(workout,action);
   if(action?.type==="preview_set_with_rest"||action?.type==="log_set_with_rest")
     return dispatchSetWithRest(workout,action);
   if(action?.type==="preview_numbered_timed_set"||action?.type==="log_timed_set")
@@ -15415,7 +15529,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureCooldownStep:()=>phaseGuideController?.captureShortcutStep(),savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {

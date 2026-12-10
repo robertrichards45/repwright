@@ -7,6 +7,106 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 
+async def authored_cooldown_shortcut_steps(browser, *, another_timer=False):
+    """The open authored cool-down owns each one-shot Shortcut without another screen tap."""
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+    blocked=[]
+    async def local(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            blocked.append(url)
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.stepVoice=[];window.stepBridge=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>stepBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
+        speak(u){stepVoice.push(u.text);setTimeout(()=>u.onend?.(),10);}
+      }});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async anotherTimer=>{
+      const s=window.__rw.state.S, now=Date.now();
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:true,guideEffort:false,
+        guideConfirmationMic:true,guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
+      await RWDB.put('kv','state',s);
+      const workout={id:'authored-cooldown-shortcut',name:'Cooldown fixture',start:now-120000,
+        swaps:[],equipmentToday:{version:1,available:['bk','rw']},phaseRoutines:{version:1,cooldown:[{id:'spin-bike-steady',minutes:2},{id:'rowing-machine-steady',minutes:3}]},
+        exercises:[{uid:'bike',exId:'spin-bike-intervals',kind:'cardio',name:'Spin bike',
+          target:{sets:1,reps:'30 s hard',rest:60},sets:[{id:'logged',t:'n',done:true,at:now-1000,min:'1.5'}]}]};
+      if(anotherTimer)workout.phaseTimer=RWWorkoutPhases.timerChange(workout,{phase:'cooldown',action:'start',minutes:5},now);
+      await RWDB.put('kv','active',workout);
+    }""",another_timer)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.locator("#guideConfirmationMic").check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    listen_ids=lambda:page.evaluate("()=>stepBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
+    async def result(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    async def wake(n,text):
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        ids=await listen_ids()
+        assert len(ids)==n,ids
+        if n>1:
+            await result(ids[-2],"next step")
+        await result(ids[-1],text)
+        return ids[-1]
+    before=await read()
+    await wake(1,"guide me through cool-down steps")
+    dialog=page.get_by_role("dialog",name="Cool-down steps")
+    await expect(dialog).to_contain_text("2 min on the stationary bike")
+    await expect(dialog).to_contain_text("3 min on the rowing machine")
+    if another_timer:
+        assert before[0]["phaseTimer"]
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        assert len(await listen_ids())==1
+        assert await read()==before and not blocked,blocked
+        await ctx.close()
+        return
+    await expect(dialog).to_contain_text("Use your Guided Shortcut")
+    await wake(2,"start steps")
+    await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 3")
+    start_id=await wake(3,"start the step timer")
+    await result(start_id,"start the step timer")
+    clock=dialog.get_by_role("timer",name="Step time left")
+    await expect(clock).to_have_text("2:00")
+    await result(start_id,"cancel the step timer")
+    await expect(dialog.get_by_role("button",name="Pause step timer")).to_be_visible()
+    assert await read()==before
+    await wake(4,"pause the step timer")
+    await expect(dialog.get_by_role("button",name="Resume step timer")).to_be_visible()
+    await wake(5,"resume the step timer")
+    await expect(dialog.get_by_role("button",name="Pause step timer")).to_be_visible()
+    await wake(6,"cancel the step timer")
+    await expect(dialog.get_by_role("button",name="Start step timer")).to_be_visible()
+    await expect(clock).to_have_text("")
+    await wake(7,"finish my workout")
+    await page.wait_for_function("()=>stepVoice.some(x=>x.includes('No cool-down step changed'))")
+    await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 3")
+    await wake(8,"next step")
+    await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 3")
+    await page.wait_for_function("()=>stepVoice.some(x=>x.includes('Step 2 of 3')&&x.includes('rowing machine'))")
+    await wake(9,"next step")
+    await expect(dialog.get_by_role("status")).to_contain_text("Step 3 of 3")
+    last=await wake(10,"finish guide")
+    await result(last,"close the guide")
+    await expect(dialog.get_by_role("status")).to_contain_text("End of cool-down guide")
+    await wake(11,"close the guide")
+    await expect(dialog).to_have_count(0)
+    assert await read()==before and len(await listen_ids())==11 and not blocked,blocked
+    await ctx.close()
+
+
 async def natural_interval_offers_optional_cooldown(browser, mode):
     """The final timed interval hands off even when effort and BPM questions are off."""
     effort=mode.startswith("feedback")
@@ -125,18 +225,22 @@ async def complete_shortcut_journey(browser):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S;
       Object.assign(s.settings,{aiConsent:false,guideQuiet:false,guideAutoStart:false,guideEffort:true,
-        guideSpoken:true,deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true,
+        guideSpoken:true,guideHeartRate:true,guideCardio:false,intervalCountdown:false,deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true,
         coachMicMuted:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
-      await RWDB.put('kv','active',{id:'whole-shortcut',name:'Hands-free strength',start:Date.now()-600000,
-        swaps:[],phaseTargets:{version:1,warmup:2,cooldown:2},
+      await RWDB.put('kv','active',{id:'whole-shortcut',name:'Hands-free mixed workout',start:Date.now()-600000,
+        swaps:[],equipmentToday:{version:1,available:['bb','bn','bk','rw']},phaseTargets:{version:1,warmup:2,cooldown:2},
+        phaseRoutines:{version:1,cooldown:[{id:'spin-bike-steady',minutes:2},{id:'rowing-machine-steady',minutes:3}]},
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
-          target:{sets:1,reps:'8',rest:30},sets:[{id:'one',t:'n',u:'lb',r:'',w:'',done:false}]}]});
+          target:{sets:1,reps:'8',rest:30},sets:[{id:'one',t:'n',u:'lb',r:'',w:'',done:false}]},
+          {uid:'bike',exId:'spin-bike-intervals',kind:'cardio',name:'Spin bike',target:{sets:2,reps:'30 s hard',rest:60},
+           sets:[{id:'round-1',t:'n',done:false},{id:'round-2',t:'n',done:false}]}]});
     }""")
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").check()
+    await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
     status=page.locator("#guidedStatus")
@@ -189,7 +293,61 @@ async def complete_shortcut_journey(browser):
     await expect(status).to_contain_text("Feedback skipped",timeout=2500)
     await page.clock.fast_forward(46000)
     await command("what’s next?")
+    await expect(status).to_contain_text("Spin bike",timeout=2500)
+    opening=len(await ids())
+    await command("start the planned intervals")
+    await page.wait_for_function("()=>journeySpeech.some(t=>t.includes('2 rounds, 30 seconds work and 60 seconds recovery'))",timeout=2500)
+    assert not (await active()).get("interval")
+    interval_confirmation=await await_listen(opening+2)
+    await reply(confirmation,"confirm these intervals")
+    assert not (await active()).get("interval")
+    await reply(interval_confirmation,"confirm these intervals")
+    await expect(page.get_by_text("Go hard · Round 1 of 2",exact=True)).to_be_visible(timeout=2500)
+    async def interval_boundary():
+        left=await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
+        await page.clock.fast_forward(left+250)
+    previous=interval_confirmation
+    for index,bpm in enumerate((141,156),start=1):
+        count=len(await ids())
+        await interval_boundary()
+        await expect(page.get_by_text(f"Recover · Round {index} of 2",exact=True)).to_be_visible(timeout=2500)
+        answer=await await_listen(count+1)
+        await reply(previous,"My heart rate was 179 BPM")
+        await reply(answer,f"My heart rate was {bpm} BPM")
+        await reply(answer,"My heart rate was 188 BPM")
+        await expect(page.locator("#intervalHeartStatus")).to_have_text(f"Saved {bpm} bpm.",timeout=2500)
+        assert (await active())["exercises"][1]["sets"][index-1]["hr"]==str(bpm)
+        previous=answer
+        after_bpm=len(await ids())
+        await interval_boundary()
+        if index==1:
+            await expect(page.get_by_text("Go hard · Round 2 of 2",exact=True)).to_be_visible(timeout=2500)
+    await expect(page.locator("#cardioCompletion")).to_contain_text("Cardio intervals complete and logged.",timeout=2500)
+    await reply(await await_listen(after_bpm+1),"skip")
     await expect(status).to_contain_text("cool-down",timeout=2500)
+
+    await command("guide me through cool-down steps")
+    guide=page.get_by_role("dialog",name="Cool-down steps")
+    await expect(guide).to_contain_text("2 min on the stationary bike",timeout=2500)
+    await expect(guide).to_contain_text("3 min on the rowing machine",timeout=2500)
+    before_steps=await active()
+    await command("start steps")
+    await expect(guide).to_contain_text("Step 1 of 3",timeout=2500)
+    await command("start the step timer")
+    await expect(guide.get_by_role("timer",name="Step time left")).to_have_text("2:00",timeout=2500)
+    await page.clock.fast_forward(121000)
+    await expect(guide).to_contain_text("Step time is up",timeout=2500)
+    assert await active()==before_steps
+    await command("next step")
+    await expect(guide).to_contain_text("Step 2 of 3",timeout=2500)
+    # Intentionally skip the optional second activity; only log two minutes actually timed.
+    await command("skip this step")
+    await expect(guide).to_contain_text("Step 3 of 3",timeout=2500)
+    await command("finish guide")
+    await expect(guide).to_contain_text("End of cool-down guide",timeout=2500)
+    await command("close the guide")
+    await expect(guide).to_have_count(0,timeout=2500)
+    assert await active()==before_steps
     opening=len(await ids())
     await command("log cool-down for two minutes")
     await reply(await await_listen(opening+2),"confirm")
@@ -202,17 +360,30 @@ async def complete_shortcut_journey(browser):
     rows=await page.evaluate("()=>RWDB.all('sessions')")
     assert len(rows)==1 and rows[0][0]=="whole-shortcut",rows
     saved=rows[0][1]
-    assert saved["setCount"]==1 and saved["volumeLb"]==1080
+    assert saved["setCount"]==3 and saved["volumeLb"]==1080
     assert saved["prePost"]["warmup"]["minutes"]==2 and saved["prePost"]["cooldown"]["minutes"]==2
     actual=saved["exercises"][0]["sets"][0]
     assert actual["rir"]==0 and actual["feedback"]["effort"]=="hard"
+    rounds=saved["exercises"][1]["sets"]
+    assert [row["id"] for row in rounds]==["round-1","round-2"]
+    assert [row["hr"] for row in rounds]==["141","156"]
+    assert all(row["done"] and row["interval"]=={"work":30,"recovery":60} for row in rounds)
     assert not await active()
     await reply(confirmation,"confirm this set and rest")
     assert await page.evaluate("()=>RWDB.all('sessions')")==rows
     assert await page.evaluate("()=>journeyBridge.filter(x=>x.type==='restStart').map(x=>x.seconds)")==[45]
+    assert await page.evaluate("()=>journeySpeech.filter(t=>t.includes('average heart rate')).length")==2
+    # Inspection after the spoken workout has ended, not a tap required to finish it.
+    await page.goto(BASE+"/#session/whole-shortcut")
+    await page.reload()
+    await expect(page.get_by_role("heading",name="Hands-free mixed workout",exact=True)).to_be_visible()
+    await expect(page.get_by_text("135×8",exact=False)).to_be_visible()
+    await expect(page.get_by_text("Avg. heart rate 141 bpm (entered)",exact=False)).to_be_visible()
+    await expect(page.get_by_text("Avg. heart rate 156 bpm (entered)",exact=False)).to_be_visible()
+    assert await page.evaluate("()=>RWDB.all('sessions')")==rows
     assert not blocked and not errors,(blocked,errors)
     await ctx.close()
-    print("PASS Guided mock hands-free journey: explicit Shortcut/voice only after setup, exact local warm-up, set/rest, feedback, cool-down and History.")
+    print("PASS Guided mock hands-free journey: explicit Shortcut/voice only after setup, exact local warm-up, set/rest with zero RIR, both cardio rounds and BPMs, authored timed cool-down and History.")
 
 async def main():
     async with async_playwright() as p:
@@ -788,6 +959,8 @@ async def main():
         for mode in ("cooldown","panel","feedback","feedback-skip","remaining"):
             await natural_interval_offers_optional_cooldown(browser,mode)
         await complete_shortcut_journey(browser)
+        await authored_cooldown_shortcut_steps(browser)
+        await authored_cooldown_shortcut_steps(browser,another_timer=True)
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 

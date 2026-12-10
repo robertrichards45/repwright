@@ -441,6 +441,118 @@ async def local_countdown_tick_fallback(browser):
     assert not blocked,blocked
     await ctx.close()
 
+async def successive_spoken_interval_readings(browser, *, refuse=False):
+    """Both recoveries ask once, take an exact BPM, and let the timer advance without more taps."""
+    """On failed or interrupted saves, the reading stays an exact draft until manual review."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    unexpected=[]
+    async def local_only(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            unexpected.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script(SPEECH + """
+      window.cardioBridge=[];
+      window.SpeechSynthesisUtterance=class {constructor(text){this.text=text}};
+      window.speechSynthesis.getVoices=()=>[{name:'Installed HR fixture',localService:true,lang:'en-US',default:true}];
+      window.speechSynthesis.speak=u=>{__said.push(u.text);setTimeout(()=>u.onend?.(),20);};
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>cardioBridge.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
+      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,guideSpoken:false,guideCardio:false,guideEffort:false,
+        guideConfirmationMic:true,deviceVoiceFallback:true,deviceRoutineReadback:true,intervalCountdown:false,guidedWarmupOffer:false,
+        coachMicMuted:false,aiConsent:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'successive-spoken-hr',name:'BPM review fixture',start:Date.now(),swaps:[],
+        exercises:[{uid:'review-bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+          target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'review-first',t:'n'},{id:'review-next',t:'n'}]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.locator("#guideConfirmationMic").check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await page.evaluate("""()=>{
+      dispatchEvent(new Event('rw-guided-wake'));
+      const first=cardioBridge.findLast(m=>m.type==='guidedListen');
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:first.id,text:'start the planned intervals'}}));
+    }""")
+    await expect(page.locator("#guidedStatus")).to_contain_text("30 seconds work")
+    assert await page.evaluate("()=>!(window.__rw.state.ACTIVE.interval)")
+    native_rest_cancels=await page.evaluate("()=>cardioBridge.filter(m=>m.type==='restCancel').length")
+    await page.clock.run_for(450)
+    await page.wait_for_function("()=>cardioBridge.filter(m=>m.type==='guidedListen').length===2")
+    if refuse:
+        before=await page.evaluate("()=>RWDB.get('kv','active')")
+        await page.evaluate("""()=>{
+          const id=cardioBridge.findLast(m=>m.type==='guidedListen').id;
+          const reply=text=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+          reply('yes');reply('confirm these intervals');
+        }""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("No interval timer started.")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before and not errors and not unexpected
+        assert await page.evaluate("()=>cardioBridge.filter(m=>m.type==='restCancel').length")==native_rest_cancels
+        await ctx.close()
+        return
+    await page.evaluate("""()=>{
+      const [old,current]=cardioBridge.filter(m=>m.type==='guidedListen');
+      const reply=id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'confirm these intervals'}}));
+      reply(old.id);reply(current.id);reply(current.id);
+    }""")
+    await expect(page.get_by_text("Go hard · Round 1 of 2",exact=True)).to_be_visible()
+    assert await page.evaluate("()=>cardioBridge.filter(m=>m.type==='restCancel').length")==native_rest_cancels+1
+    reads=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    prompts=lambda:page.evaluate("()=>__said.filter(x=>x.includes('average heart rate'))")
+    calls=lambda:page.evaluate("()=>cardioBridge.filter(m=>m.type==='guidedListen')")
+    async def result(id,bpm):
+        await page.evaluate("""([id,bpm])=>dispatchEvent(new CustomEvent('rw-guided-result',
+          {detail:{id,text:'My heart rate was '+bpm+' BPM'}}))""",[id,bpm])
+    async def reach_boundary():
+        left=await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
+        await page.clock.fast_forward(left+250)
+    old_id=None
+    for round_idx,bpm in enumerate((141,156)):
+        await reach_boundary()
+        await expect(page.get_by_text(f"Recover · Round {round_idx+1} of 2",exact=True)).to_be_visible()
+        await page.clock.run_for(450)  # complete the mocked installed-voice prompt
+        spoken=await prompts()
+        assert len(spoken)==round_idx+1,spoken
+        heard=await calls()
+        assert len(heard)==round_idx+3,heard
+        listen_id=heard[-1]["id"]
+        if old_id is not None:
+            await result(old_id,177)
+        await result(listen_id,bpm)
+        await result(listen_id,188)
+        await expect(page.locator("#intervalHeartStatus")).to_have_text(f"Saved {bpm} bpm.")
+        during=await reads()
+        assert during["exercises"][0]["sets"][round_idx]["hr"]==str(bpm)
+        assert during["interval"]["index"]==round_idx and during["interval"]["phase"]=="recovery"
+        old_id=listen_id
+        await reach_boundary()
+        if round_idx==0:
+            await expect(page.get_by_text("Go hard · Round 2 of 2",exact=True)).to_be_visible()
+            assert len(await calls())==3
+    await expect(page.locator("#cardioCompletion[role=status]")).to_contain_text("Cardio intervals complete and logged.")
+    final=await reads()
+    rows=final["exercises"][0]["sets"]
+    assert all(z["done"] and z["interval"]=={"work":30,"recovery":60} for z in rows)
+    assert [z["hr"] for z in rows]==["141","156"] and "interval" not in final
+    assert len(await calls())==4 and len(await prompts())==2 and not errors and not unexpected,(errors,unexpected)
+    await ctx.close()
+
 async def failed_spoken_interval_reading(browser, *, interrupted_write=False, paused_recovery=False):
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -843,6 +955,8 @@ async def main():
         await quiet_countdown_modes(browser)
         await quiet_countdown_modes(browser,selected_ai=True)
         await local_countdown_tick_fallback(browser)
+        await successive_spoken_interval_readings(browser)
+        await successive_spoken_interval_readings(browser,refuse=True)
         await failed_spoken_interval_reading(browser)
         await failed_spoken_interval_reading(browser,interrupted_write=True)
         await failed_spoken_interval_reading(browser,paused_recovery=True)
