@@ -62,8 +62,12 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
     listen_ids=lambda:page.evaluate("()=>stepBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
     async def result(id,text):
         await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
-    async def wake(n,text):
+    async def wake(n,text,*,deferred=False):
         await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        if deferred:
+            # After reload, this one event first verifies the persisted Guided
+            # workout in IndexedDB. Wait for its capture, never resend the wake.
+            await page.wait_for_function("n=>stepBridge.filter(m=>m.type==='guidedListen').length>=n",arg=n)
         ids=await listen_ids()
         assert len(ids)==n,ids
         if n>1:
@@ -130,7 +134,7 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
         await page.reload()
         await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
         assert not await listen_ids() and not await page.evaluate("()=>stepVoice.length")
-        await wake(1,"guide me through cool-down steps")
+        await wake(1,"guide me through cool-down steps",deferred=True)
         if cooldown_bookmark=="resume":
             await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 3")
             await expect(dialog.get_by_role("status")).to_contain_text("rowing machine")
