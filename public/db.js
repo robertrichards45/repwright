@@ -252,6 +252,24 @@ window.RWDB = (() => {
         }catch(error){reject(error);store.transaction.abort();}
       };
     })),
+    // Update exactly one explicitly reviewed physical-profile value.
+    compareAndPutCoachProfileField: (key,expected,value,fallback) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const limits={age:[18,120],heightIn:[35,100],weightLb:[55,1000],goalWeightLb:[55,1000],bodyFatPct:[1,80]};
+      const range=Object.hasOwn(limits,key)?limits[key]:null;
+      if(!range||typeof value!=="number"||!Number.isFinite(value)||value<range[0]||value>range[1]||(key==="age"&&!Number.isInteger(value)))return resolve({saved:false,reason:"invalid"});
+      const read=store.get("state");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        try{
+          const latest=read.result||fallback;
+          if(!latest||typeof latest.profile!=="object"||!latest.profile)return resolve({saved:false,reason:"missing"});
+          if((latest.profile[key]??null)!==expected)return resolve({saved:false,reason:"stale"});
+          const profile={...latest.profile,[key]:value,profileUpdatedAt:Math.max(Date.now(),(Number(latest.profile.profileUpdatedAt)||0)+1)};
+          const write=store.put({...latest,profile},"state");
+          write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true,profile});
+        }catch(error){reject(error);store.transaction.abort();}
+      };
+    })),
     compareAndPutGymProfiles: (expected,next) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("gymProfiles");
       read.onerror=()=>reject(read.error);
